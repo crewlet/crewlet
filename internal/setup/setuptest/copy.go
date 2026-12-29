@@ -80,7 +80,10 @@ func VerdictProblem(v setup.Verdict, secrets ...string) string {
 	if n := Words(v.Summary); n > MaxSummaryWords {
 		return "the summary runs to " + strconv.Itoa(n) + " words: " + v.Summary
 	}
-	said := []string{v.Summary}
+	said := []string{v.Summary, v.Said}
+	if v.Outcome == setup.VerifyPartly && len(v.Warnings) == 0 {
+		return "it works in part, and nothing says what does not"
+	}
 	for _, fact := range v.Facts {
 		if problem := factProblem(fact); problem != "" {
 			return "a fact " + problem + ": " + fact.Label + ", " + fact.Value
@@ -134,7 +137,7 @@ func warningProblem(outcome setup.VerifyOutcome, warning setup.Warning) string {
 		return "action " + problem
 	}
 	if warning.Title == "" {
-		if outcome == setup.VerifyWorks {
+		if outcome == setup.VerifyWorks || outcome == setup.VerifyPartly {
 			return "on a working credential names no risk"
 		}
 		return ""
@@ -146,8 +149,9 @@ func warningProblem(outcome setup.VerifyOutcome, warning setup.Warning) string {
 }
 
 // Spoken is everything v tells a person, in reading order: its summary, each
-// fact as "label: value" and each warning as its title and action, so a test
-// asserts on what is read rather than on which list carries it.
+// fact as "label: value", each warning as its title and action, and what was said
+// word for word, so a test asserts on what is read rather than on which list
+// carries it.
 func Spoken(v setup.Verdict) string {
 	said := []string{v.Summary}
 	for _, fact := range v.Facts {
@@ -155,6 +159,9 @@ func Spoken(v setup.Verdict) string {
 	}
 	for _, warning := range v.Warnings {
 		said = append(said, strings.TrimSpace(warning.Title+" "+warning.Action))
+	}
+	if v.Said != "" {
+		said = append(said, v.Said)
 	}
 	return strings.Join(said, " | ")
 }

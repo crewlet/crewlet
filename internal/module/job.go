@@ -14,7 +14,8 @@ import (
 // there. What is decided is decided as at every other app: the program says how things
 // are at its own.
 type Jobs struct {
-	// Chat is there for an app that people talk in, where it is the company's chat.
+	// Chat is there for an app that people talk in. Each such app wakes the agents named in a
+	// message there, and is the company's chat where the company names it for that.
 	Chat *Chat
 
 	// CodeHost is there for an app that hosts code (internal/codehost).

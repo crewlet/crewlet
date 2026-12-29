@@ -459,6 +459,8 @@ var payloadShapes = map[string]struct {
 	"a GitLab runner token's":  {url: true, shape: "glrt-" + strings.Repeat("Ab3_", 6)},
 	"a Google client secret's": {url: true, shape: "GOCSPX-" + strings.Repeat("Ab3_", 6)},
 	"a DigitalOcean token's":   {url: true, shape: "dop_v1_" + strings.Repeat("ab3", 8)},
+	"a machine token's": {url: true, shape: "cwl_pat_019948a2-7c1e-7000-8000-0123456789ab_17_" +
+		strings.Repeat("ab3", 8)},
 }
 
 // A PAYLOAD IS KEPT FROM THE SHAPE RULES, WHOLE: one spelling by chance what a

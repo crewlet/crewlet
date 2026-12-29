@@ -55,6 +55,45 @@ func TestTheObjectsBlockIsValidated(t *testing.T) {
 	}
 }
 
+// WHAT EVERY NODE IS TOLD OF NAMES ITS CREDENTIALS AND HOLDS NONE: one that is written out, on its own or beside a name, is refused, and the
+// refusal doesn't quote it.
+//
+// Mutations: take what is written for a name; take a name with something around it; say which credential it was by quoting it.
+func TestAStoreThatEveryNodeIsToldOfNamesItsCredentials(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		id, secret string // as written
+		names      [2]string
+		refuses    []string
+	}{
+		"two names": {"${FILES_ID}", "${FILES_KEY}", [2]string{"FILES_ID", "FILES_KEY"}, nil},
+		"none":      {"", "", [2]string{}, nil},
+		"both written out": {"AKIAEXAMPLE", "example-secret", [2]string{},
+			[]string{"store.objects.s3.access_key_id", "store.objects.s3.secret_access_key"}},
+		"a name within": {"${FILES_ID}", "example-${FILES_KEY}", [2]string{}, []string{"store.objects.s3.secret_access_key"}},
+	} {
+		id, secret, err := config.StoreObjects{Backend: config.ObjectBackendS3,
+			S3: config.S3Bucket{AccessKeyID: tc.id, SecretAccessKey: tc.secret}}.KeyNames()
+		if (err != nil) != (len(tc.refuses) > 0) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err == nil {
+			if got := [2]string{id, secret}; got != tc.names {
+				t.Errorf("%s: they are kept as %q, want %q", name, got, tc.names)
+			}
+			continue
+		}
+		for _, field := range tc.refuses {
+			if !strings.Contains(err.Error(), field) {
+				t.Errorf("%s: the refusal doesn't name %s: %v", name, field, err)
+			}
+		}
+		if strings.Contains(err.Error(), "example-") || strings.Contains(err.Error(), "AKIA") {
+			t.Errorf("%s: the refusal holds the credential: %v", name, err)
+		}
+	}
+}
+
 // AN S3 ENDPOINT NO REQUEST CAN REACH IS REFUSED, naming the field, and every
 // form the client reaches is accepted. Refused: a port outside 1 to 65535, an
 // IPv6 zone holding `]`, `%` or a space, and an endpoint the client refuses at
@@ -146,6 +185,32 @@ func TestTheObjectsIdentityNamesWhereTheFilesAre(t *testing.T) {
 	for _, other := range []config.StoreObjects{c, d, nats} {
 		if other.Identity() == a.Identity() {
 			t.Errorf("%q is the same identity as %q", other.Identity(), a.Identity())
+		}
+	}
+}
+
+// THE FLEET'S RECORD SAYS WHICH STORE IT IS AND NOTHING ELSE: no credential, nor the room the store takes on the
+// broker. Read back, it names the same store.
+//
+// Mutations: record the keys; record the reservation; record the default as nothing.
+func TestTheRecordSaysWhichStoreItIsAndNothingElse(t *testing.T) {
+	t.Parallel()
+	bucket := config.S3Bucket{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
+		Prefix: "acme/", PathStyle: true}
+	keyed := bucket
+	keyed.AccessKeyID, keyed.SecretAccessKey = "${KEY_ID}", "${KEY}"
+	for name, tc := range map[string]struct{ of, want config.StoreObjects }{
+		"a bucket": {config.StoreObjects{Backend: config.ObjectBackendS3, S3: keyed},
+			config.StoreObjects{Backend: config.ObjectBackendS3, S3: bucket}},
+		"the broker's own": {config.StoreObjects{NatsMaxBytes: 2 << 30},
+			config.StoreObjects{Backend: config.ObjectBackendNATS}},
+	} {
+		recorded, err := tc.of.Recorded()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := config.RecordedStoreObjects(recorded); err != nil || got != tc.want {
+			t.Errorf("%s is recorded as %s, which reads (%+v, %v); want %+v", name, recorded, got, err, tc.want)
 		}
 	}
 }

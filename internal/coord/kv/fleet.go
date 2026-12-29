@@ -280,8 +280,8 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	mailboxes  none: an age cannot tell a present seat from a removed one, and
 //	           would forget a mailbox still retaining mail
 
-//	objects    none: an expired record lets a node record another backend,
-//	           splitting the company's files between two stores
+//	objects    none: the collector's and the trash reaper's next holder goes on
+//	           from the last report, however long ago that was
 //	custody    thirty-two days, a day past the event log's retention: it must
 //	           outlive every row it can be asked about
 //	uploads    thirty hours, the longest hold a reservation or a seat's save
@@ -551,8 +551,8 @@ type FleetStore struct {
 	// Node-wide round-trip estimates ([roundTrip]) of the buckets whose
 	// compare-and-swap loops are not coalesced ([casRetry]); positionTrips is
 	// the positions register's (feed marks, MCP checks and restarts).
-	claimTrips, spendTrips, noticeTrips, custodyTrips, objectTrips, followTrips, runTrips, chatReadTrips roundTrip
-	positionTrips, nodeStatusTrips                                                                       roundTrip
+	claimTrips, spendTrips, noticeTrips, custodyTrips, followTrips, runTrips, chatReadTrips roundTrip
+	positionTrips, nodeStatusTrips                                                          roundTrip
 
 	// jumped, set only by this package's tests, is how far every handle on one
 	// store has moved the clock [FleetStore.StoreClock] reads forward
@@ -2206,7 +2206,7 @@ func (f *FleetStore) PurgeMeets(ctx context.Context, cutoff time.Time) (int64, e
 // decode is passed over: the watcher keeps what it last knew.
 func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.MeetUpdate, error) {
 	key := encodeKey(id.String())
-	current, w, err := watchUnder(ctx, f.js, f.meets, key, "the meet "+id.String())
+	on, err := watchUnder(ctx, f.js, f.meets, key, "the meet "+id.String())
 	if err != nil {
 		return nil, err
 	}
@@ -2217,21 +2217,18 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 		m, err := decodeMeet(id, kve.Value())
 		return coord.MeetUpdate{Meet: m, Found: true}, err == nil
 	}
-	// held is the revision last delivered or passed over, a marker's included.
-	var held uint64
 	first, firstRead := coord.MeetUpdate{}, true
-	if kve, ok := current[key]; ok {
-		held = kve.Revision()
+	if kve, ok := on.latest[key]; ok {
 		first, firstRead = state(kve)
 	}
 	if !firstRead {
-		_ = w.Stop()
+		_ = on.w.Stop()
 		return nil, unavailable("read the meet "+id.String(), errors.New("its record does not decode"))
 	}
 	out := make(chan coord.MeetUpdate)
 	go func() {
 		defer close(out)
-		defer func() { _ = w.Stop() }()
+		defer func() { _ = on.w.Stop() }()
 		send := func(u coord.MeetUpdate) bool {
 			select {
 			case out <- u:
@@ -2247,14 +2244,13 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 			select {
 			case <-ctx.Done():
 				return
-			case kve, ok := <-w.Updates():
+			case kve, ok := <-on.w.Updates():
 				if !ok {
 					return
 				}
-				if kve == nil || kve.Key() != key || kve.Revision() <= held {
+				if !on.news(kve) {
 					continue
 				}
-				held = kve.Revision()
 				if u, read := state(kve); read && !send(u) {
 					return
 				}

@@ -253,7 +253,8 @@ const (
 	// of that bound, and an unknown half is the third value, and it
 	// BLOCKS. Failing open here is a lost update, which is not
 	// recoverable; failing open where a claim is deduplicated is a
-	// duplicate delivery, which is.
+	// duplicate delivery, which is. On the log of emails it is also that this
+	// node can't tell yet whether the log lost records that a node had read.
 	ReasonFloorUnknown Reason = "floor_unknown"
 
 	// ReasonUsageUnknown says the log's usage could not be read before an
@@ -331,7 +332,9 @@ const (
 	// whose rows are newer than the copy. This node's own rows are the log's
 	// history, so only its WRITES refuse, and they do until the operator
 	// settles which history the fleet keeps — a write made before that is one
-	// the restored reanchor of the peer would apply nowhere.
+	// the restored reanchor of the peer would apply nowhere. Or, on the log of
+	// emails, email isn't stopped yet for what the log lost, which the engine
+	// does by itself.
 	ReasonLogTruncated Reason = "log_truncated"
 
 	// ReasonWrongStream — the log under this domain's name is not the

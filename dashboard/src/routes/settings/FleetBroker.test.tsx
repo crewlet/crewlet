@@ -59,15 +59,29 @@ function engine(reply: { status: number; body: unknown }): URL[] {
   return sent;
 }
 
-function panel(a?: FleetBrokerAnswer, error?: string, onChanged?: () => void) {
+function panel(
+  a?: FleetBrokerAnswer,
+  error?: string,
+  onChanged?: () => void,
+  onRemove: (node: string) => void = () => {},
+) {
   // IN A ROUTER, because a live node's name links to its own fleet page.
   return render(
     <ToastProvider>
       <Router>
-        <BrokerMembership answer={a} error={error} onChanged={onChanged} />
+        <BrokerMembership answer={a} error={error} onRemove={onRemove} onChanged={onChanged} />
       </Router>
     </ToastProvider>,
   );
+}
+
+/** Has the voter that was node-c, which nobody can name, taken out of the group. */
+function takeOut(onChanged?: () => void) {
+  const gone = peerOf("node-c");
+  panel(nameless(answer(), "node-c"), undefined, onChanged);
+  fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
+  fireEvent.change(screen.getByLabelText(`Type ${gone} to confirm`), { target: { value: gone } });
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
 }
 
 describe("broker membership", () => {
@@ -123,7 +137,7 @@ describe("broker membership", () => {
     expect(screen.getByText("Unknown broker")).toBeTruthy();
     expect(screen.getByText("no live node")).toBeTruthy();
     expect(screen.getByText("unknown")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Remove from the group" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove the node" })).toBeTruthy();
   });
 
   // A NODE THAT RESTARTS IS A VOTER NO LIVE NODE IS, and no member to remove: its
@@ -196,6 +210,7 @@ describe("broker membership", () => {
         <BrokerMembership
           error="unauthorized"
           refusal={{ reason: "no_grant", grants: ["admin"] }}
+          onRemove={() => {}}
         />
       </Router>,
     );
@@ -233,132 +248,67 @@ describe("broker membership", () => {
   test("removing a voter nobody can name types its peer id and goes by the peer route", async () => {
     const gone = peerOf("node-c");
     const sent = engine({ status: 200, body: { node: "", peer: gone, by: "node-a" } });
-    panel(nameless(answer(), "node-c"));
-    expect(screen.getByText(`peer ${gone}`)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    fireEvent.change(screen.getByLabelText(`Type ${gone} to confirm`), {
-      target: { value: gone },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const onChanged = vi.fn();
+    takeOut(onChanged);
     // SAID BY ITS TOAST, and the dialog closes: no line is left inside it.
-    await waitFor(() => expect(toastText()).toMatch(/is no longer a voter/));
+    await waitFor(() => expect(toastText()).toContain(`peer ${gone} is no longer a voter`));
     expect(toastText()).toContain("Removed through node-a's system account.");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(sent[0]!.pathname).toBe(`/fleet/broker/remove-peer/${gone}`);
-    expect(sent[0]!.searchParams.get("confirm")).toBe(gone);
-  });
-
-  test("removing a gone member types its id and sends no force", async () => {
-    const sent = engine({
-      status: 200,
-      body: { node: "node-c", by: "node-a", group: { cluster: "acme", peers: [] } },
-    });
-    const onChanged = vi.fn();
-    panel(answer(), undefined, onChanged);
-    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    const remove = screen.getByRole("button", { name: "Remove" });
-    expect((remove as HTMLButtonElement).disabled).toBe(true);
-    // A GONE MEMBER NEEDS NO FORCE, so the dialog asks for none.
-    expect(screen.queryByText("Remove it although it is running")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
-      target: { value: "node-c" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(toastText()).toContain("node-c is no longer a voter"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.pathname).toBe("/fleet/broker/remove/node-c");
-    expect(sent[0]!.searchParams.get("confirm")).toBe("node-c");
-    expect(sent[0]!.searchParams.get("force")).toBeNull();
+    expect(sent.map((to) => to.pathname)).toEqual([`/fleet/broker/remove-peer/${gone}`]);
+    expect(Object.fromEntries(sent[0]!.searchParams)).toEqual({ confirm: gone });
     expect(onChanged).toHaveBeenCalled();
   });
 
-  test("a member still running is removed only as a second, forced decision", async () => {
-    // node-b is live AS A MEMBER, and the finding asks for its removal: the
-    // engine refuses a running member unforced, since it rejoins the group
-    // at its next restart.
-    const a = answer();
-    a.findings = [
-      { kind: "dead_member", node: "node-b", peer: peerOf("node-b"), detail: "wedged" },
-    ];
-    const sent = engine({
-      status: 200,
-      body: { node: "node-b", peer: peerOf("node-b"), by: "node-a" },
-    });
-    panel(a);
+  // NOT BEFORE IT IS TYPED: the quorum that every node runs on changes with it.
+  // Mutation: have the button wait for nothing.
+  test("a voter is taken out only once its id is typed", () => {
+    const gone = peerOf("node-c");
+    panel(nameless(answer(), "node-c"));
     fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    fireEvent.change(screen.getByLabelText("Type node-b to confirm"), {
-      target: { value: "node-b" },
-    });
-    const remove = screen.getByRole("button", { name: "Remove" }) as HTMLButtonElement;
-    expect(remove.disabled).toBe(true);
-    fireEvent.click(screen.getByText("Remove it although it is running"));
-    expect(remove.disabled).toBe(false);
-    fireEvent.click(remove);
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]!.searchParams.get("force")).toBe("true");
+    const remove = () => screen.getByRole<HTMLButtonElement>("button", { name: "Remove" }).disabled;
+    expect(remove()).toBe(true);
+    const typed = screen.getByLabelText(`Type ${gone} to confirm`);
+    fireEvent.change(typed, { target: { value: gone.slice(1) } });
+    expect(remove()).toBe(true);
+    fireEvent.change(typed, { target: { value: gone } });
+    expect(remove()).toBe(false);
   });
 
-  // A NODE THAT RESTARTS WHILE ITS REMOVAL IS TYPED was dead when the button was
-  // pressed, and is on its way back when it is sent.
-  // Mutations: ask for force by the live nodes alone, or for one that somebody stopped, which
-  // the engine removes as it is.
-  test("a member on its way back is removed only as a forced decision", () => {
-    const { rerender } = panel(answer());
-    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    const asksForce = (over?: Partial<AwayNode>) => {
-      const a = answer();
-      if (over) {
-        a.away.push({ ...a.away[0]!, node: "node-c", peer: peerOf("node-c"), ...over });
-      }
-      rerender(
-        <ToastProvider>
-          <Router>
-            <BrokerMembership answer={a} />
-          </Router>
-        </ToastProvider>,
-      );
-      return screen.queryByText("Remove it although it is running") !== null;
-    };
-    expect(asksForce()).toBe(false);
-    expect(asksForce({ state: "starting" })).toBe(true);
-    expect(asksForce({ reason: "stop", state: "draining" })).toBe(true);
-    expect(asksForce({ reason: "stop", state: "stopped" })).toBe(false);
+  // A MEMBER THAT IS GONE FOR GOOD GOES WITH ITS NODE, which leaves the group and everything else
+  // that counts it.
+  // Mutation: take the voter out of the group alone, and the state logs go on waiting for the node.
+  test("a dead member's button asks for its node's removal", () => {
+    const sent = engine({ status: 200, body: {} });
+    const onRemove = vi.fn();
+    panel(answer(), undefined, undefined, onRemove);
+    fireEvent.click(screen.getByRole("button", { name: "Remove the node" }));
+    expect(onRemove.mock.calls).toEqual([["node-c"]]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent).toEqual([]);
   });
 
-  test("a voter whose node now runs as a leaf is removed without force", async () => {
-    // The member sat-eu-1 was is gone for good: its node is alive as a LEAF,
-    // whose broker runs no JetStream and never rejoins — so the engine removes
-    // it unforced, and the dialog must not ask for a decision it does not need.
+  // A NODE THAT LIVES ON AS A LEAF IS NO NODE TO REMOVE: only the member it was is gone, whose
+  // vote is taken out by itself, by the id the group counts it by.
+  // Mutation: read the finding's name alone, and a node at work is offered for removal.
+  test("a voter whose node now runs as a leaf leaves the group alone", async () => {
     const a = answer();
-    a.group!.peers.push({
-      name: "sat-eu-1",
-      peer: peerOf("sat-eu-1"),
-      current: false,
-      offline: true,
-      active: 0,
-    });
+    const peer = peerOf("sat-eu-1");
+    a.group!.peers.push({ name: "sat-eu-1", peer, current: false, offline: true, active: 0 });
     a.findings = [
-      {
-        kind: "dead_member",
-        node: "sat-eu-1",
-        peer: peerOf("sat-eu-1"),
-        detail: "its node now runs as a leaf",
-      },
+      { kind: "dead_member", node: "sat-eu-1", peer, detail: "its node now runs as a leaf" },
     ];
-    const sent = engine({
-      status: 200,
-      body: { node: "sat-eu-1", peer: peerOf("sat-eu-1"), by: "node-a" },
-    });
-    panel(a);
+    const sent = engine({ status: 200, body: { node: "sat-eu-1", peer, by: "node-a" } });
+    const onRemove = vi.fn();
+    panel(a, undefined, undefined, onRemove);
     fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    expect(screen.queryByText("Remove it although it is running")).toBeNull();
     fireEvent.change(screen.getByLabelText("Type sat-eu-1 to confirm"), {
       target: { value: "sat-eu-1" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]!.searchParams.get("force")).toBeNull();
+    expect(sent[0]!.pathname).toBe(`/fleet/broker/remove-peer/${peer}`);
+    expect(Object.fromEntries(sent[0]!.searchParams)).toEqual({ confirm: peer });
+    expect(onRemove).not.toHaveBeenCalled();
   });
 
   test("a refusal reaches the operator with the engine's own detail and hint", async () => {
@@ -370,12 +320,7 @@ describe("broker membership", () => {
         hint: "bring enough members back for a quorum",
       },
     });
-    panel(answer());
-    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
-      target: { value: "node-c" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    takeOut();
     await waitFor(() =>
       expect(screen.getByText(/bring enough members back for a quorum/)).toBeTruthy(),
     );
@@ -391,14 +336,6 @@ describe("broker membership", () => {
   // answer cut short is a refusal; say an unread answer as a proxy's whatever
   // its mark, and the one cut short says something in front answered.
   test("the engine's unreadable_body is its refusal; a body nobody could read is no answer", async () => {
-    const press = () => {
-      panel(answer());
-      fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-      fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
-        target: { value: "node-c" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    };
     engine({
       status: 400,
       body: {
@@ -406,7 +343,7 @@ describe("broker membership", () => {
         message: "The request body did not arrive in full. Send it again.",
       },
     });
-    press();
+    takeOut();
     await waitFor(() =>
       expect(
         screen.getByText("The request body did not arrive in full. Send it again."),
@@ -425,7 +362,7 @@ describe("broker membership", () => {
           }),
       ),
     );
-    press();
+    takeOut();
     await waitFor(() => expect(screen.getByText(/No answer/)).toBeTruthy());
     expect(
       screen.getByText(/a 400 came back but could not be read, so nothing here knows what it said/),
@@ -441,12 +378,7 @@ describe("broker membership", () => {
       status: 409,
       body: { error: "conflict", message: "The group moved while this was asked." },
     });
-    panel(answer());
-    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
-      target: { value: "node-c" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    takeOut();
     await waitFor(() =>
       expect(screen.getByText("The group moved while this was asked.")).toBeTruthy(),
     );
@@ -458,12 +390,7 @@ describe("broker membership", () => {
   // Mutation: say `message` after the sentence, and "conflict" is drawn.
   test("a refusal naming no sentence says the dashboard's words for its code, not the code", async () => {
     engine({ status: 409, body: { error: "conflict" } });
-    panel(answer());
-    fireEvent.click(screen.getByRole("button", { name: "Remove from the group" }));
-    fireEvent.change(screen.getByLabelText("Type node-c to confirm"), {
-      target: { value: "node-c" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    takeOut();
     // THE REFUSAL DRAWN, in whatever words: a wrong one fails below at once.
     await waitFor(() => expect(screen.getAllByText(/conflict/).length).toBeGreaterThan(0));
     expect(screen.queryByText("conflict")).toBeNull();

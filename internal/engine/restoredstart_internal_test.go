@@ -296,7 +296,7 @@ func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 			d := stageRestoredUsage(t, true, past, false)
 
 			// ADOPTED, by a node that has no rows.
-			c, back := bootNodeWith(t, &d.c, d.cfg, d.offered)
+			c, back := adoptsAtBoot(t, &d.c, d.cfg, d.offered)
 			if at := c.core.Load().log.Domain(usageName).runner.Committed(); at.Generation != 1 {
 				t.Errorf("the copy stands at %s, want the generation after its own: %s", at, howItJoined(t, c))
 			}
@@ -330,11 +330,47 @@ func TestANodeReadsARestoredLogFromTheFirstRecordSince(t *testing.T) {
 func TestACopyOfALogNobodyRestoredKeepsItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	d := stageRestoredUsage(t, false, false, false)
-	c, _ := bootNodeWith(t, &d.c, d.cfg, d.offered)
+	c, _ := adoptsAtBoot(t, &d.c, d.cfg, d.offered)
 	d.holdsSince(t, c)
 	if at := c.core.Load().log.Domain(usageName).runner.Committed(); at.Generation != 0 || at.Seq < d.checkpoint {
 		t.Errorf("the copy stands at %s, want generation 0 from %d", at, d.checkpoint)
 	}
+}
+
+// A NODE WITH NO ROWS THAT WAS OFFERED NOTHING AT ITS BOOT ASKS AGAIN AS IT RUNS. It comes up
+// meanwhile, reads alone what the logs still hold, and takes no seat: a log of its lost its start,
+// so only a snapshot fills it. A peer that has one later is found without a restart, and what this
+// node read alone is no reason against that peer's older copy of the same log.
+//
+// Mutations: only the boot asks, or a checkpoint at zero is no reason to, and the node stays without
+// the tracker's rows for good; an answer of nobody ends the asking.
+func TestANodeWithNoRowsAdoptsASnapshotOfferedAfterItsBoot(t *testing.T) {
+	t.Parallel()
+	d := stageRestoredUsage(t, true, true, false)
+	c, back := bootNode(t, &d.c, d.cfg)
+	s := c.core.Load().log
+	days := s.Domain(usageName)
+	waitUntil(t, 20*time.Second, "node C to read the usage log alone", func() bool {
+		stats, err := days.log.Stats(t.Context())
+		return err == nil && days.runner.Committed().Seq >= stats.LastSeq
+	})
+	const tail = `SELECT COUNT(*) FROM usage_turns WHERE day = ? AND node = 'tail-0'`
+	if n, lacks := adoptions(t, back), countRows(t, c, tail, restoredDay) == 0; n != 0 || !lacks || c.StateLogHydrated(t.Context()) {
+		t.Fatalf("node C adopted %d snapshots with none on offer, lacks what the restore took: %v, and admits seats: %v",
+			n, lacks, c.StateLogHydrated(t.Context()))
+	}
+
+	waitUntil(t, 30*time.Second, "node C to ask as it runs, and hear of none", func() bool {
+		s.publishPositions(t.Context())
+		s.rejoinMu.Lock()
+		defer s.rejoinMu.Unlock()
+		return !s.rejoining && s.rejoinPause > 0
+	})
+
+	d.offered(back)
+	adoptsAfter(t, c, 0)
+	d.holdsSince(t, c)
+	waitUntil(t, 20*time.Second, "node C to admit seats", hydrated(t, c))
 }
 
 // A NODE THAT WAS AWAY WHILE A LOG WAS RESTORED FINDS IT RESTORED, also where the log was
@@ -397,6 +433,17 @@ func reanchorForced(t *testing.T, e *Engine, running *runningLog) {
 	}
 }
 
+// registered is where the register has the nodes, as a tick reads it: what the trim finds there again before its purge
+// is never behind it, and a position that only a test holds would be.
+func registered(t *testing.T, back *Backends) []coord.NodePositions {
+	t.Helper()
+	rows, err := back.Fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatalf("read where the nodes stand: %v", err)
+	}
+	return rows
+}
+
 // trimBelow removes running's records below to as a tick does, whatever its terms permit.
 func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	t.Helper()
@@ -417,7 +464,7 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if first, err := r.apply(t.Context(), running.log, running.domain, at.Generation, statelog.TrimDecision{
 		To: to, Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
 	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, edge,
-		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
+		fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
 		t.Fatalf("trim %s below %d: %d, %v", name, to, first, err)
 	}
 }

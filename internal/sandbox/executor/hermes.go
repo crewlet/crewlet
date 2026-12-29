@@ -206,9 +206,10 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// cuts off here the next clear does ([Hermes.homeRestore]); a deleted box has no such file.
 	line("htidy() { %s; }", hermesTidy(paths))
 	defineWaits, watchWaits, waitsShown := hermesWaits(paths)
-	b.WriteString(defineWaits)
+	define, launch, last := hermesClient(req, paths)
+	b.WriteString(defineWaits + define)
 	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; %sendgw; end "$harness"; harness=
-%shput; finish; htidy; exit "$1"; }`, ending, waitsShown)
+%s%shput; finish; htidy; exit "$1"; }`, ending, waitsShown, last)
 	line(`trap 'endgw; hput; htidy' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	// NO GATEWAY WHILE THE STORE IS RESTORED OR RENEWED, nor one an earlier run
@@ -239,12 +240,11 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 		q(paths.HermesRunStart()), q(paths.HermesStateDB()))
 	b.WriteString(hermesSpentBefore(paths))
 	line(`set -- -c "$sid"; [ "$k" = yes ] || set -- "$@" --create-if-missing`)
-	define, launch := hermesClient(req, paths)
-	b.WriteString(define)
 	b.WriteString(recordsDue())
 	launched := launchWatched(launch, strings.TrimSpace(watchWaits), paths) + waitsShown
 	b.WriteString(launched + hermesDiscard(paths, launched))
 	line(`endgw; hput`)
+	b.WriteString("waited\n" + last) // a turn of Hermes's own goes on until the gateway is gone
 	line(`st=$(sed -n 's/^Session: *\([A-Za-z0-9_-]*\)$/\1/p' %s 2> /dev/null | head -n 1)`, q(paths.HermesStderr()))
 	b.WriteString(hermesIndex(paths))
 	b.WriteString(hermesRecordLines(paths))

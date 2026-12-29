@@ -312,7 +312,7 @@ func TestAHomeFileTheClearCannotLookAtFailsItsOwnHarnessAlone(t *testing.T) {
 	if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
 		t.Errorf("the clear answered %v with the home's Kimi Code mcp.json out of its reach, want it to go on", err)
 	}
-	if _, err := holdHomeBytes(t.Context(), box, p.KimiMCPConfig(), p.KimiHomeMCPConfig()); err == nil ||
+	if _, err := holdHomeBytes(t.Context(), box, p.kimiSettings()); err == nil ||
 		!strings.Contains(err.Error(), "the box home's "+p.KimiMCPConfig()+" cannot be held and put back: ") {
 		t.Errorf("Kimi Code's launch answered %v, want it refused for the mcp.json it cannot reach", err)
 	}

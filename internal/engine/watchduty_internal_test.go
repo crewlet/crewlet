@@ -3,10 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -55,9 +52,9 @@ func TestTheWatchDutyIsHeldOnlyWhereTheFlowDutyWouldBeWhilePickupRuns(t *testing
 		t.Fatalf("a worker node with no live projection held the duty %v (%v), the lease is %q",
 			held, err, holder())
 	}
-	var off, jira config.Company
+	var off, elsewhere config.Company
 	off.Scheduling.WorkPickup.Enabled = org.Off()
-	jira.Tracker.Backend = config.TrackerJira
+	elsewhere.Tracker.Backend = "desk"
 	for _, step := range []struct {
 		what    string
 		company config.Company
@@ -67,7 +64,7 @@ func TestTheWatchDutyIsHeldOnlyWhereTheFlowDutyWouldBeWhilePickupRuns(t *testing
 		{"a live node serving the API, pickup on", config.Company{}, true, "owner-i"},
 		{"the same node once pickup is off", off, true, ""},
 		{"the same node, pickup on again", config.Company{}, true, "owner-i"},
-		{"the same node once the tracker is Jira", jira, true, ""},
+		{"the same node once the tracker is an app's", elsewhere, true, ""},
 		{"the same node, Worklet again", config.Company{}, true, "owner-i"},
 		{"the same node once its projection is not live", config.Company{}, false, ""},
 	} {
@@ -218,23 +215,6 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	kept, err := runs.WatchRuns(ctx)
 	if err != nil || len(kept) != 1 || string(kept["w-b"]) != string(notDue) {
 		t.Errorf("the runs kept after the tick are %q (%v), want w-b's alone, as it was", kept, err)
-	}
-}
-
-// A VENDOR'S RATE LIMIT IS TOLD FROM ITS OTHER REFUSALS: a module's vendor that asks
-// to wait, or a 429 from a vendor whose client keeps the status, however wrapped, and
-// never a refusal of the credential.
-func TestAVendorsRateLimitIsToldFromItsOtherRefusals(t *testing.T) {
-	t.Parallel()
-	limited := http.StatusTooManyRequests
-	for err, want := range map[error]bool{
-		fmt.Errorf("check: probe: %w", &googleauth.APIError{Status: limited}): true,
-		&googleauth.APIError{Status: http.StatusForbidden}:                    false,
-		errors.New("gitlab: 429 Too Many Requests, said in words only"):       false,
-	} {
-		if got := watchRateLimited(err); got != want {
-			t.Errorf("watchRateLimited(%v) = %v, want %v", err, got, want)
-		}
 	}
 }
 

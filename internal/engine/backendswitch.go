@@ -14,9 +14,9 @@ import (
 // follows the core's logs, run from boot whatever the company says (core.go):
 // rebuilding it at an apply would rebuild the index and feeds and re-run every
 // boot reconcile on a config edit. So a revision turning a native half on or
-// off activates `ok`, changes nothing until a restart, and is warned about by
-// [Engine.reconcileNative] at each activation asking for it (a re-activation
-// is somebody asking again). A restart's reapply agrees with the runtime it
+// off activates `ok`, changes only what agents work in ([Engine.agentHalves])
+// until a restart, and is warned about by [Engine.reconcileNative] at each
+// activation asking for it. A restart's reapply agrees with the runtime it
 // built, since `crewlet run` boots on the store's revision; a node that missed
 // the revision boots on its old company and says it once more at first apply.
 
@@ -84,8 +84,8 @@ func (s backendSwitch) detail() string {
 
 // backendSwitches is every choice c makes that a runtime built with b does not
 // serve: a change of WHETHER a half is native, the one thing the runtime was
-// built around. Moving between two vendors (jira to none) is not one, since a
-// vendor's parser is rebuilt live by its reconciler. In a fixed order:
+// built around. Moving between two that are not (a connection to none) is not
+// one, since a connection's parser is rebuilt live ([Engine.reconcileModules]). In a fixed order:
 // tracker, knowledge, chat, then Gitlet, whose axis names no vendor, so any
 // change of it is one. PURE, so the rule is tested without an engine;
 // [Engine.sayBackendSwitches] says each.

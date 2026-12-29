@@ -44,7 +44,7 @@ func robotsAnswer(offer seataccess.Options, want seataccess.Desired,
 	return seataccess.Answer{Kind: robotsKind, Name: "Acme Robots", Options: []seataccess.Options{offer},
 		Seats: []seataccess.SeatAnswer{{Handle: "sre", Name: "Site Reliability Engineer",
 			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{robots: {
-				Desired: want, Observed: have, Tool: seataccess.ToolLive, Plan: []seataccess.Step{}}}}}}
+				Desired: want, Observed: have, Tool: seataccess.ToolBuiltin, Plan: []seataccess.Step{}}}}}}
 }
 
 // AN AGENT'S GRANTS, ITS OWN REQUESTS AND WHAT THE CONNECTION LACKS ARE WORDED.
@@ -222,7 +222,6 @@ func TestARequestIsKeptForAModulesConnectionToo(t *testing.T) {
 	}
 	for lane, kind := range map[seataccess.Lane]integration.Kind{
 		robots: robotsKind, "robots_eu": "robots_eu", seataccess.LaneSSH: integration.KindSSH,
-		seataccess.LaneJira: integration.KindAtlassian,
 	} {
 		if err := requests.Put(t.Context(), at(kind, lane)); err != nil {
 			t.Errorf("a request at %s was not kept: %v", lane, err)

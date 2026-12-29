@@ -591,7 +591,7 @@ func TestALinkedOrEmptyCodexHomeFileComesBackAsItWas(t *testing.T) {
 			if err := os.WriteFile(file, []byte(own), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)+
+			if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box, "")+
 				" && printf 'run = 1\\n' > "+shellword.Quote(config)).CombinedOutput(); err != nil {
 				t.Fatalf("holding the config: %v\n%s", err, out)
 			}
@@ -686,7 +686,7 @@ func TestADanglingHomeLinkComesBackAsItWas(t *testing.T) {
 	}
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	for range 2 {
-		if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)+
+		if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box, "")+
 			" && printf 'run = 1\\n' > "+shellword.Quote(config)).CombinedOutput(); err != nil {
 			t.Fatalf("holding the config: %v\n%s", err, out)
 		}
@@ -780,7 +780,7 @@ func TestAHomeFileIsHeldWholeOrNotAtAll(t *testing.T) {
 			bin, cuts := t.TempDir(), filepath.Join(t.TempDir(), "cuts")
 			cut := "#!" + sh + "\nhead -c 5 \"$1\" > \"$2\"\necho \"$1\" >> " + shellword.Quote(cuts) + "\n" + c.ends + "\n"
 			writeHostProgram(t, filepath.Join(bin, "cp"), []byte(cut), 0o700)
-			hold := holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box)
+			hold := holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box, "")
 			cmd := exec.Command(sh, "-c", hold)
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			if out, err := cmd.CombinedOutput(); err == nil {
@@ -842,7 +842,7 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 			}
 			withNoteHelper(t, p)
 			sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
-			if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box)).CombinedOutput(); err != nil {
+			if out, err := exec.Command(sh, "-c", holdHomeShell(config, p.CodexHomeConfig(), p.Box, "")).CombinedOutput(); err != nil {
 				t.Fatalf("holding the config: %v\n%s", err, out)
 			}
 			runCodexRepoGate(t, p, work, "")
@@ -872,9 +872,11 @@ func TestARestoreWhosePutBackFailsStillRemovesTheCopies(t *testing.T) {
 			if out, err = exec.Command(sh, scriptFile(t, codexRestoreHome(p))).CombinedOutput(); err != nil {
 				t.Errorf("the next restore: %v, saying %q", err, out)
 			}
-			if got := skillsIn(t, p); len(got) != 0 || readHome(t, config) != "PERSON\n" {
-				t.Errorf("after the next restore the home's skills are %q and its config.toml reads %q, want none and the person's",
-					got, readHome(t, config))
+			if got := skillsIn(t, p); len(got) != 0 {
+				t.Errorf("after the next restore the home's skills are %q, want none", got)
+			}
+			if _, err = os.Lstat(config); !os.IsNotExist(err) || !strings.Contains(string(out), "was deleted during the run") {
+				t.Errorf("after the next restore the deleted config.toml stands (%v), saying %q, want it to stay deleted and that said", err, out)
 			}
 		})
 	}

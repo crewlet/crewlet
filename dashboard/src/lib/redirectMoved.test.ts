@@ -56,7 +56,7 @@ test("a client is signed in again where a person signs in: a server's page or a 
 test("a page finds its client by any connection sharing it, and nothing while none is stale", () => {
   expect(staleClientOf(notices, ["acme_club"])).toBe(app);
   expect(staleClientOf(notices, ["acme_shop"])).toBe(app);
-  expect(staleClientOf(notices, ["google_cloud"])).toBeUndefined();
+  expect(staleClientOf(notices, ["acme_cloud"])).toBeUndefined();
   expect(staleClientOf(notices, ["search"])).toBeUndefined();
   expect(staleClientOf(notices.slice(0, 1), ["acme_club"])).toBeUndefined();
   expect(staleClientOf(undefined, ["acme_club"])).toBeUndefined();

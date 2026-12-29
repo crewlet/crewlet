@@ -64,6 +64,7 @@ import type {
   MachineMemory,
   MachinePressure,
   MachineShare,
+  NodeRemoval,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -1776,14 +1777,8 @@ export interface ConfigRole {
   [key: string]: unknown;
 }
 
-/**
- * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: an Atlassian account ID.
- */
-export type HumanContactKey = "atlassian_account_id";
-
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
-export type HumanContact = { [K in HumanContactKey]?: string } & {
+export type HumanContact = {
   /** The account at each connection to an installed module, by the connection. */
   accounts?: Record<string, string>;
 };
@@ -2839,7 +2834,9 @@ export interface RetentionDomain {
    *  which finding is behind a `wrong_stream`. ABSENT while it serves them. */
   not_ready?: RetentionRefusal;
   /** Why it refuses this domain's WRITES while serving its reads — a peer's
-   *  rows hold records the log lost (`log_truncated`). */
+   *  rows hold records the log lost (`log_truncated`) or, on the log of emails,
+   *  email isn't stopped yet for what it lost, or the node can't tell whether
+   *  it lost any (`floor_unknown`). */
   writes_refused?: RetentionRefusal;
   /** While the answering node finds that the log lost records some node's rows
    *  hold: how far each node's rows reach on it. ABSENT otherwise. */
@@ -2873,8 +2870,11 @@ export interface RetentionRowsReach {
   seq: number;
   /** Kept open, so a standing a newer node names is shown rather than dropped. */
   rows: RetentionRowsStanding | (string & {});
-  /** The one that reaches furthest of those holding what the log lost. */
+  /** The one that reaches furthest of those holding what the log lost. No node
+   *  is while another had read further than that one's rows reach. */
   furthest: boolean;
+  /** How far the node had read, where its rows hold less now. ABSENT elsewhere. */
+  read?: number;
 }
 
 /** Why the answering node refuses a domain. */
@@ -2922,6 +2922,9 @@ export interface RetentionNode {
   /** What it does where it takes no work and still runs or comes back, or that
    *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
+  /** How far somebody's removal of it is, ABSENT for a node that nobody removed.
+   *  The engine refuses to readmit it by itself: it is had back whole. */
+  removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
@@ -3048,6 +3051,9 @@ export interface RetentionGateResult {
   op_id: string;
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
+  /** As of when it is known what the evicted node had read, or that it isn't,
+   *  in a sentence. Absent on a readmission. */
+  gives_up?: string;
   domains: RetentionGateDomain[];
 }
 
@@ -3074,6 +3080,9 @@ export interface RetentionGateDomain {
   /** Where the record is durable — ABSENT for `unknown`, which has none: a
    *  zero position would read as a record at the log's origin. */
   position?: { stream: string; generation: number; seq: number };
+  /** What the evicted node had read of this log that the log doesn't hold,
+   *  and its eviction gives up, in a sentence. Absent where there is none. */
+  gives_up?: string;
   /** Why the log gave no outcome, and the refusal's name (`log_full`,
    *  `evicted`, …) where it was a refusal. */
   error?: string;
@@ -3181,6 +3190,8 @@ export interface FleetAnswer {
   unmanned_roles: string[];
   /** The nodes that take no work now, in the order they were told. */
   away: AwayNode[];
+  /** Those that somebody removed, and hasn't had back all the way, in the order of that. */
+  removals: NodeRemoval[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -3282,7 +3293,7 @@ export interface KnowledgeAnswer {
 // Worklet and Doclet
 // ---------------------------------------------------------------------------
 //
-// These are the engine's OWN backends. A company on Jira or Confluence has
+// These are the engine's OWN backends. A company on other apps has
 // none of these questions registered at all, and the screens say so rather
 // than drawing an empty board. Every field here is the Go type's own JSON
 // tag; the wire shape is the `worklet` and `doclet` packages' own types (for
@@ -4725,13 +4736,11 @@ export interface PageDetail {
  */
 export type { LogPosition };
 export type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,
   SetupStep,
   SetupToolState,
-  SetupTrouble,
   SetupVerdict,
   SetupVerdictFact,
   SetupVerdictWarning,
@@ -6511,13 +6520,17 @@ export interface SecretRow {
   /** Whether no reveal answers the value: one stored from Settings › MCP &
    *  tools, which the engine reads for its `${VAR}` and never hands back. */
   write_only: boolean;
+  /** The setup of an integration that this key was made for and nobody has finished: the
+   *  connection it would make, what that is to, and what a person reads for it. Null for a
+   *  key of no such setup, and absent where the node could not read the settings. */
+  made_for?: { connection: string; title: string; name: string } | null;
 }
 
 /**
  * One `${VAR}` the active company document names, and the field that names it.
  *
  * `GET /config/references` answers a list of these. `path` is the operator's
- * own spelling of the field — `roles[0].mcp_env.atlassian.JIRA_API_TOKEN` — so it
+ * own spelling of the field — `roles[0].mcp_env.notes.NOTES_API_TOKEN` — so it
  * is something they can find, and a credential with several readers appears
  * once per reader.
  */
@@ -7405,7 +7418,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | (string & {});
+  backend: "native" | (string & {});
   id: string;
   key: string;
   project: string;

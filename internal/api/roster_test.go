@@ -44,8 +44,6 @@ roles:
     llm: zulu
   - name: Founder
     kind: human
-    contact:
-      atlassian_account_id: acc-founder
 units:
   - name: Engineering
     roles:

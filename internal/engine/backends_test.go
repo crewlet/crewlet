@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -82,10 +83,14 @@ func testKeyMaterial(t *testing.T) string {
 	return secrets.EncodeKey(key)
 }
 
-// parsedCompany is the company of doc.
+// parsedCompany is the company of doc, which may install the made-up desk
+// (moduletest.Installed).
 func parsedCompany(t *testing.T, doc string) *config.Company {
 	t.Helper()
-	c, err := config.ParseCompany([]byte(doc))
+	c, err := config.ParseCompanyDocument([]byte(doc))
+	if err == nil {
+		err = c.JudgeModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}, (*config.Company).Validate)
+	}
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

@@ -294,6 +294,12 @@ var nodeEstatePlacements = []placement{
 			"replaces that file at exactly the moment the finding has to be " +
 			"judged against the file that replaced it.",
 	},
+	{
+		Table: "statelog_read_to",
+		Why: "How far THIS node ever read each log, which it holds its rows " +
+			"to once its replicated file was lost or replaced: beside that " +
+			"file, or it would go with what it speaks for.",
+	},
 
 	// -----------------------------------------------------------------
 	// An index over rows that live in the other estate. Derived, droppable

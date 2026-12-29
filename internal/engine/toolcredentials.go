@@ -9,96 +9,39 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A tool server is started only with what its configuration references: every
-// `${VAR}` its values name resolves, or it is held back, as waiting for a pass
-// that will mint it, as stopped on a person, or as failed for a value nobody
-// holds; a key goes without its value only where declared optional, and
+// `${VAR}` its values name resolves, or it is held back, as waiting for the
+// integration that issues it, as stopped on a person, or as failed for a value
+// nobody holds; a key goes without its value only where declared optional, and
 // [resolveServer] is the one place that is decided (package doc, "Tool server
 // credentials").
 
-// seatMinter is a provisioning pass that mints seats' OWN credentials: it
-// creates an account per agent at its vendor and seals each one's credential
-// under the variable the seat's configuration points at.
-//
-// seatPlan is the only declaration of that plan, each one
-// [Engine.seatAccessPlan] under the names the access sync seals into
-// ([seataccess.SinkName]); [Engine.mintedFor] and
-// [Engine.atlassianCredentialSealed] read it, so what the sync seals and what
-// a child waits for cannot drift. Held by
-// TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan and
-// TestAVendorPlanIsReadOnlyThroughSeatPlan (which lets a teardown read the
-// plan too: it removes what may have been created).
-type seatMinter interface {
-	setup.Pass
-
-	// seatPlan is the plan this pass mints seats' credentials by under c, or
-	// [integration.ErrNotConfigured] where c asks it to mint none: its block
-	// absent, switched off, or without provisioning (accounts made by hand,
-	// whose variables are the operator's to supply).
-	seatPlan(c *Company) (*provision.Plan, error)
-}
-
-// seatPlan is every agent that is on at Jira or Confluence, whose Atlassian
-// account the access sync creates.
-func (p *atlassianPass) seatPlan(c *Company) (*provision.Plan, error) {
-	return p.engine.seatAccessPlan(c, integration.KindAtlassian)
-}
-
-// mintedFor is every variable a provisioning pass this build runs writes one
-// seat's credentials into under c — its token and, where the vendor assigns
-// one, its address — each with the integration that mints it.
-//
-// A pass whose plan cannot be derived mints nothing; why is its own finding,
-// on its integration's status.
+// mintedFor is every variable that an integration issues the seat with handle at
+// use under c ([Engine.seatIssuers]), each with the integration that issues it: a
+// value naming one waits on the integration's own step (a person setting the agent
+// up there), so it is told as waiting, never as a secret the operator forgot
+// (package doc, "Seat credentials issued at use").
 func (e *Engine) mintedFor(c *Company, handle string) map[string]integration.Kind {
 	var out map[string]integration.Kind
-	for _, pass := range e.setupPasses() {
-		minter, ok := pass.(seatMinter)
-		if !ok {
-			continue
-		}
-		plan, err := minter.seatPlan(c)
-		if err != nil || plan == nil {
-			continue
-		}
-		for _, seat := range plan.Seats {
-			if seat.Handle != handle {
-				continue
-			}
-			for _, name := range append([]string{seat.TokenVar}, seat.AlsoVars...) {
-				if name == "" {
-					continue
-				}
-				if out == nil {
-					out = map[string]integration.Kind{}
-				}
-				out[name] = pass.Kind()
-			}
-		}
-	}
-	// Credentials issued at use wait on an integration's step as a seal does
-	// (a person installing the agent's app), so a value naming one is
-	// told as waiting, never as a secret the operator forgot (package doc,
-	// "Seat credentials issued at use").
 	for _, issuer := range e.seatIssuers(c) {
-		if name := issuer.variable(c, handle); name != "" {
-			if out == nil {
-				out = map[string]integration.Kind{}
-			}
-			out[name] = issuer.kind()
+		name := issuer.variable(c, handle)
+		if name == "" {
+			continue
 		}
+		if out == nil {
+			out = map[string]integration.Kind{}
+		}
+		out[name] = issuer.kind()
 	}
 	return out
 }
 
 // seatMint is what one seat's values may be waiting for: the variables an
-// integration mints or issues for the seat ([Engine.mintedFor]), and the
-// first of the seat's issued tokens as this read asked for them
+// integration issues the seat ([Engine.mintedFor]), and the first
+// of the seat's issued tokens as this read asked for them
 // ([seatToken]), which say why one that could not be issued went without.
 // Nil, a shared server's, mints nothing: it acts as no seat.
 type seatMint struct {
@@ -135,7 +78,7 @@ func (m *seatMint) issuedAs(name, value string) bool {
 	return ok && issued.Token == value
 }
 
-// kind is the integration that mints or issues name for the seat, if any.
+// kind is the integration that issues name for the seat, if any.
 func (m *seatMint) kind(name string) (integration.Kind, bool) {
 	if m == nil {
 		return "", false
@@ -153,17 +96,15 @@ func (m *seatMint) unissued(name string) issueFailure {
 	return m.token.failure(name)
 }
 
-// atUse is the words of the integration that issues name at use, and false
-// for a variable a pass seals, whose value arrives with the seal.
-func (m *seatMint) atUse(name string) (issuedWords, bool) {
+// words are those of the integration that issues name for the seat.
+func (m *seatMint) words(name string) issuedWords {
 	if m == nil {
-		return issuedWords{}, false
+		return issuedWords{}
 	}
-	t := m.token.link(name)
-	if t == nil {
-		return issuedWords{}, false
+	if t := m.token.link(name); t != nil {
+		return t.issuer.words()
 	}
-	return t.issuer.words(), true
+	return issuedWords{}
 }
 
 // issueFailure is a credential the engine went to issue a seat at use and
@@ -191,7 +132,7 @@ type credentialMissing struct {
 	// optional: "the server", or "the run".
 	reader string
 
-	// unset are the variables nothing sets and nothing this engine mints, and
+	// unset are the variables nothing sets and no integration issues, and
 	// empty the ones set to nothing: the operator's, with different remedies.
 	unset, empty []string
 
@@ -203,24 +144,16 @@ type credentialMissing struct {
 	// which the launch's wait outlasted ([seatMint]): a launch's alone.
 	moved bool
 
-	// issued are those of unset that a seat's own block holds (its bot's or
-	// account's credential), which the integration's provision command can
-	// seal too; nothing seals a server's own setting that way.
-	issued []string
-
 	// optional names, by the keys holding one of unset or empty, where each
 	// could be declared optional, for the remedy. Only the server's own keys:
 	// never a seat's block, the identity it acts as, and never a key holding a
 	// variable the url needs, which would still hold the server back.
 	optional map[string]string
 
-	// minting are the variables a provisioning pass mints for this seat, by
-	// the integration that mints each.
+	// minting are the variables an integration issues this seat, by the
+	// integration that issues each, and words are each integration's own.
 	minting map[string]integration.Kind
-
-	// atUse are the integrations among minting's that issue their variable
-	// at use rather than seal it ([seatIssuer]), with their words.
-	atUse map[integration.Kind]issuedWords
+	words   map[integration.Kind]issuedWords
 
 	// unissued are the variables the engine could not issue this seat at use,
 	// each with why ([seatToken.unissued]): a failure retried on the restart
@@ -230,7 +163,7 @@ type credentialMissing struct {
 
 	// stopped is, for each minting integration that cannot until a person
 	// acts, what its last pass recorded ([mintStopped]): the rest of the
-	// sentence after "will not mint". Empty where nothing judged or stops it.
+	// sentence after "will not issue". Empty where nothing judged or stops it.
 	stopped map[integration.Kind]string
 
 	// unsure is, for each minting integration whose last pass's findings
@@ -311,7 +244,7 @@ func resolveServer(
 		if l.seat {
 			offer = ""
 		}
-		gap.hold(l.key, missing, server.OptionalKey(l.key), offer, l.seat)
+		gap.hold(l.key, missing, server.OptionalKey(l.key), offer)
 	}
 	m := gap.missing(seat, "the server")
 	if m == nil {
@@ -338,18 +271,16 @@ type refGap struct {
 	// pinned are variables something with no key needs — a server's url —
 	// so declaring a key holding one optional would start nothing.
 	pinned map[string]bool
-	// issued are variables a seat's own block holds.
-	issued map[string]bool
 }
 
 // hold records missing, the references key's value lacks, and reports whether
 // the key holds anything back. optional is whether the key is declared
 // optional; where is where it could be, or "" where the remedy never offers
-// it; issued is whether a seat's own block wrote the value.
+// it.
 //
-// A DECLARED KEY STILL HOLDS BACK WHAT A PASS MINTS FOR THE SEAT: that value
-// is coming, and left out the child would act as nobody until the seal.
-func (g *refGap) hold(key string, missing []string, optional bool, where string, issued bool) bool {
+// A DECLARED KEY STILL HOLDS BACK WHAT AN INTEGRATION ISSUES THE SEAT: that
+// value is coming, and left out the child would act as nobody until then.
+func (g *refGap) hold(key string, missing []string, optional bool, where string) bool {
 	holds := false
 	for _, name := range missing {
 		if _, minted := g.mint.kind(name); optional && !minted {
@@ -357,12 +288,6 @@ func (g *refGap) hold(key string, missing []string, optional bool, where string,
 		}
 		holds = true
 		g.names = append(g.names, name)
-		if issued {
-			if g.issued == nil {
-				g.issued = map[string]bool{}
-			}
-			g.issued[name] = true
-		}
 		if where == "" || optional {
 			continue
 		}
@@ -398,11 +323,6 @@ func (g *refGap) missing(seat, reader string) *credentialMissing {
 		return nil
 	}
 	m.reader = reader
-	for _, name := range m.unset {
-		if g.issued[name] {
-			m.issued = append(m.issued, name)
-		}
-	}
 	for _, name := range append(slices.Clone(m.unset), m.empty...) {
 		if g.pinned[name] {
 			continue
@@ -418,8 +338,8 @@ func (g *refGap) missing(seat, reader string) *credentialMissing {
 }
 
 // credentialGap sorts variables that resolved to nothing into the stories
-// (issued for this seat and refused this time, minted or issued for this seat
-// and not yet there, set to nothing, set nowhere), each named once, in the
+// (issued for this seat and refused this time, issued for this seat and not yet
+// there, set to nothing, set nowhere), each named once, in the
 // order given. Nil when there are none.
 func credentialGap(
 	seat string, names []string, env *config.Resolver, mint *seatMint,
@@ -455,12 +375,10 @@ func credentialGap(
 				m.minting = map[string]integration.Kind{}
 			}
 			m.minting[name] = kind
-			if said, atUse := mint.atUse(name); atUse {
-				if m.atUse == nil {
-					m.atUse = map[integration.Kind]issuedWords{}
-				}
-				m.atUse[kind] = said
+			if m.words == nil {
+				m.words = map[integration.Kind]issuedWords{}
 			}
+			m.words[kind] = mint.words(name)
 			continue
 		}
 		// SET TO NOTHING IS NOT UNSET: "export it" would send the operator
@@ -474,8 +392,8 @@ func credentialGap(
 	return m
 }
 
-// waiting reports a child held back for provisioning alone, which is not a
-// failure: everything it lacks, a pass will mint, and nothing that pass has
+// waiting reports a child held back for an integration alone, which is not a
+// failure: everything it lacks, one will issue, and nothing its last pass has
 // recorded says a person must act first.
 func (m *credentialMissing) waiting() bool {
 	return len(m.unset) == 0 && len(m.empty) == 0 && len(m.stopped) == 0 && len(m.unissued) == 0 &&
@@ -505,26 +423,17 @@ func (m *credentialMissing) reading() bool {
 	return true
 }
 
-// arrival is what a value that is only waiting arrives with: the seal, for
-// a credential a pass seals into the store, or each issuer's own step, for
-// one the engine issues at use ([issuedWords.arrival]).
+// arrival is what a value that is only waiting arrives with: each issuer's own
+// step ([issuedWords.arrival]).
 func (m *credentialMissing) arrival() string {
-	const sealed = "the seal reaches this node"
 	var steps []words.Said
 	for _, kind := range m.mintingKinds() {
-		said, atUse := m.atUse[kind]
-		if !atUse {
-			return sealed
-		}
-		steps = append(steps, words.Said(said.arrival))
-	}
-	if len(steps) == 0 {
-		return sealed
+		steps = append(steps, words.Said(m.words[kind].arrival))
 	}
 	return words.And(steps)
 }
 
-// mintingKinds are the integrations that mint what m waits for, in name order.
+// mintingKinds are the integrations that issue what m waits for, in name order.
 func (m *credentialMissing) mintingKinds() []integration.Kind {
 	kinds := make(map[integration.Kind]struct{}, len(m.minting))
 	for _, kind := range m.minting {
@@ -533,7 +442,7 @@ func (m *credentialMissing) mintingKinds() []integration.Kind {
 	return slices.Sorted(maps.Keys(kinds))
 }
 
-// judged is m weighed against what each integration minting one of its
+// judged is m weighed against what each integration issuing one of its
 // variables last recorded, keyed by integration, as the fleet holds it.
 //
 // A FRESH VALUE, never m changed in place: the status record's writer judges a
@@ -587,7 +496,7 @@ func unsaid(state integration.State) bool {
 }
 
 // unsaidWhy is why an [unsaid] state cannot say, the end of "whether the
-// <kind> integration will mint ${…} cannot be read: ". A cut first, which no
+// <kind> integration will issue ${…} cannot be read: ". A cut first, which no
 // read of the record undoes; then a read in flight, which is no failure.
 func unsaidWhy(state integration.State) unsaidOf {
 	switch n := state.FindingsRecord.NamesOmitted; {
@@ -605,17 +514,14 @@ func unsaidWhy(state integration.State) unsaidOf {
 }
 
 // mintStopped reports whether an integration's last recorded pass says it will
-// not mint seat's credentials until a person acts, and if so the end of "the
-// <kind> integration will not mint ${…}". Read off the pass's own conclusion,
+// not issue seat's credentials until a person acts, and if so the end of "the
+// <kind> integration will not issue ${…}". Read off the pass's own conclusion,
 // never re-derived: a second answer beside the pass's would drift.
 //
 // Stopped by a disconnect; by a finding about this seat a person owes
-// ([integration.Actor]), where one the engine or vendor owes means work on it
+// ([integration.Actor]), where one the engine owes means work on it
 // is in hand whatever else is reported; or by a report a person owes at a
-// phase before identities ([integration.Phase]), which reached no seat. A pass
-// that minted this seat and reported such a finding about something else
-// (a webhook's token) reads as stopped until the seal reaches this node,
-// seconds later.
+// phase before identities ([integration.Phase]), which reached no seat.
 func mintStopped(state integration.State, seat string) (string, bool) {
 	if state.TearingDown() {
 		return "it is being disconnected", true
@@ -649,12 +555,12 @@ func mintStopped(state integration.State, seat string) (string, bool) {
 }
 
 // beforeIdentities reports a phase at a station an integration passes before
-// its pass reaches any seat's identity — in [integration.Phases]' order, the
-// ones ahead of [integration.PhaseProvisioning]. A phase this build does not
-// know is at no station it can place.
+// its pass reaches any seat's identity: in [integration.Phases]' order, the ones
+// ahead of [integration.PhaseActivating], from which on the engine carries it
+// forward itself. A phase this build does not know is at no station it can place.
 func beforeIdentities(p integration.Phase) bool {
 	at := slices.Index(integration.Phases, p)
-	return at >= 0 && at < slices.Index(integration.Phases, integration.PhaseProvisioning)
+	return at >= 0 && at < slices.Index(integration.Phases, integration.PhaseActivating)
 }
 
 // reason says what is missing and how to supply it, or what is awaited — no
@@ -664,21 +570,12 @@ func beforeIdentities(p integration.Phase) bool {
 func (m *credentialMissing) reason() string {
 	var parts []string
 	if len(m.unset) > 0 {
-		// Only a seat's bot or account can also be sealed by its
-		// integration's provision command.
-		how := "crewlet secrets set"
-		switch {
-		case len(m.issued) == len(m.unset):
-			how += ", or the integration's provision command"
-		case len(m.issued) > 0:
-			how += ", or for " + varRefs(m.issued) + " the integration's provision command"
-		}
-		parts = append(parts, fmt.Sprintf("%s %s and nothing this engine runs mints %s: "+
-			"seal %s (%s), which a running node re-activates the company for as it "+
+		parts = append(parts, fmt.Sprintf("%s %s and no integration issues %s: "+
+			"seal %s (crewlet secrets set), which a running node re-activates the company for as it "+
 			"stores it (POST /config/reload for one stored with the engine stopped), "+
 			"or set %s in the engine's own environment and restart it",
 			varRefs(m.unset), plural(m.unset, "is not set", "are not set"),
-			plural(m.unset, "it", "them"), plural(m.unset, "it", "them"), how,
+			plural(m.unset, "it", "them"), plural(m.unset, "it", "them"),
 			plural(m.unset, "it", "them")))
 	}
 	if len(m.empty) > 0 {
@@ -715,10 +612,7 @@ func (m *credentialMissing) reason() string {
 			}
 		}
 		slices.Sort(names)
-		verb := "mint"
-		if said, atUse := m.atUse[kind]; atUse {
-			verb = said.verb
-		}
+		verb := m.words[kind].verb
 		if why, stopped := m.stopped[kind]; stopped {
 			parts = append(parts, fmt.Sprintf("the %s integration will not %s %s %s",
 				kind, verb, varRefs(names), why))
@@ -836,7 +730,7 @@ func asWritten(items []string) string {
 	return words.And(said)
 }
 
-// mintingStates reads the fleet's record of every integration that mints a
+// mintingStates reads the fleet's record of every integration that issues a
 // variable one of missing waits for, keyed by integration: nil when nothing
 // waits on one, or when the record could not be read, which
 // [credentialMissing.judged] takes as "cannot say". One status read by its key

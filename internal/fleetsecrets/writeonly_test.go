@@ -22,7 +22,8 @@ func mustSetWriteOnly(t *testing.T, s *fleetsecrets.Store, name, value string) {
 }
 
 // A write-only value reaches the resolver and no reveal: Get and Values refuse it
-// unopened. Mutation: let Get open it, and this is red.
+// unopened. Mutations: let Get open it; have Resolve refuse it, or open the
+// engine's own rows.
 func TestAWriteOnlyValueIsResolvedAndNeverRevealed(t *testing.T) {
 	t.Parallel()
 	s, _ := fleetStore(t, ring(t, "k1"))
@@ -36,6 +37,18 @@ func TestAWriteOnlyValueIsResolvedAndNeverRevealed(t *testing.T) {
 	}
 	if all["MCP_LINEAR_AUTHORIZATION"] != fakeHeader {
 		t.Fatal("the resolver's snapshot does not hold the write-only value, so no ${VAR} reaches it")
+	}
+
+	for name, want := range map[string]string{"MCP_LINEAR_AUTHORIZATION": fakeHeader, "GITLAB_TOKEN": "glpat-not-a-real-token"} {
+		if is, resolveErr := s.Resolve(t.Context(), name); resolveErr != nil || is != want {
+			t.Errorf("${%s} doesn't resolve to what it holds (%v)", name, resolveErr)
+		}
+	}
+	if _, err = s.Resolve(t.Context(), "NOBODY_SET_IT"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("a name that no row has resolves with %v, want it said to be absent", err)
+	}
+	if _, err = s.Resolve(t.Context(), "iam/blind-index-key"); !errors.Is(err, secrets.ErrReservedName) {
+		t.Errorf("a row of the engine's own resolves with %v, want it refused", err)
 	}
 
 	value, err := s.Get(t.Context(), "MCP_LINEAR_AUTHORIZATION")

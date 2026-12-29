@@ -2,7 +2,9 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -31,6 +33,11 @@ type GateAnswer struct {
 
 	// Complete reports whether every log holds the record durably.
 	Complete bool `json:"complete"`
+
+	// GivesUp says of an eviction as of when it is known what the node had
+	// read, or that it isn't: what no log's own GivesUp can name is given up
+	// too. Absent on a readmission, and where no log took the eviction.
+	GivesUp string `json:"gives_up,omitempty"`
 
 	Domains []GateDomainAnswer `json:"domains"`
 }
@@ -62,6 +69,10 @@ type GateDomainAnswer struct {
 	// at the log's origin, and the gesture may never have reached the log.
 	Position *statelog.Position `json:"position,omitempty"`
 
+	// GivesUp says what the evicted node had read of this log that the log
+	// doesn't hold, which its eviction gives up. Absent where there is none.
+	GivesUp string `json:"gives_up,omitempty"`
+
 	// Error is why the log gave no outcome, and Reason the refusal's name
 	// in the vocabulary every write refusal uses, so a caller can tell
 	// `log_full` from `evicted` without reading the sentence. Reason is
@@ -80,12 +91,28 @@ type GateDomainAnswer struct {
 	Hint    string                `json:"hint,omitempty"`
 }
 
+// readKnown is [GateAnswer.GivesUp] of result.
+func readKnown(result engine.GateResult) string {
+	switch known := result.ReadKnown; {
+	case known == nil:
+		return ""
+	case known.Unread:
+		return fmt.Sprintf("What %s had read couldn't be looked up. Whatever the logs don't hold of it is given up with it", result.Node)
+	case known.Report.IsZero():
+		return fmt.Sprintf("%s has no report of what it had read, so that isn't known. Whatever the logs don't hold of it is "+
+			"given up with it", result.Node)
+	default:
+		return fmt.Sprintf("What %s had read is known by its report of %s. Whatever it read after that and the logs don't hold "+
+			"is given up too", result.Node, known.Report.Format(time.RFC3339))
+	}
+}
+
 // RenderGate is the one rendering of a gesture's result — see [GateAnswer].
 func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 	out := GateAnswer{
 		Node: result.Node, Evicted: evict, OpID: result.OpID,
-		Complete: result.Complete(),
-		Domains:  make([]GateDomainAnswer, 0, len(result.Domains)),
+		Complete: result.Complete(), GivesUp: readKnown(result),
+		Domains: make([]GateDomainAnswer, 0, len(result.Domains)),
 	}
 	for _, d := range result.Domains {
 		entry := GateDomainAnswer{Domain: d.Domain, Stream: d.Stream, OpID: d.OpID}
@@ -104,6 +131,10 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 				position := d.Position
 				entry.Position = &position
 			}
+		}
+		if d.GivesUp != nil {
+			entry.GivesUp = fmt.Sprintf("%s had read %s up to %s, and the log doesn't hold that. What "+
+				"it alone had read there is given up with it", result.Node, d.Stream, d.GivesUp)
 		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor here — the engine's one judgement, so

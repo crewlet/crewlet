@@ -86,12 +86,18 @@ func gateAnswerScenarios() map[string]engine.GateResult {
 		return engine.GateResult{Node: "node-4", OpID: gesture, Domains: domains}
 	}
 	at := appliedOn(1, logs[1], gesture, "evict", "node-4").Position
+	givesUp := result(engine.DomainGate{
+		Outcome: statelog.OutcomeApplied, Position: at, GivesUp: &statelog.HeldRecord{
+			StreamCreatedAt: time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC), Generation: 1, Seq: 4633,
+			StoredAt: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)}})
+	givesUp.ReadKnown = &engine.ReadKnown{Report: time.Date(2026, 9, 21, 12, 0, 5, 0, time.UTC)}
 	return map[string]engine.GateResult{
 		"applied": result(engine.DomainGate{
 			Outcome: statelog.OutcomeApplied, Position: at}),
 		"pending": result(engine.DomainGate{
 			Outcome: statelog.OutcomePending, Position: at}),
-		"unknown": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
+		"gives_up": givesUp,
+		"unknown":  result(engine.DomainGate{Outcome: statelog.OutcomeUnknown}),
 		"unvouched": result(engine.DomainGate{Outcome: statelog.OutcomeUnknown,
 			Unvouched: true}),
 		"log_full": result(engine.DomainGate{Err: fmt.Errorf("%s: %w", logs[1].Name(),

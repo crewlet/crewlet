@@ -122,14 +122,12 @@ type issuerRig struct {
 }
 
 // issuerCases is every issuer the shared paths serve, each built fresh by its
-// rig: refused builds it with the vendor refusing every issue. Google Cloud's runs
-// through its own fake, a module's through a made-up desk's file; the fake cloud's
-// proves no path keys on a kind.
+// rig: refused builds it with the vendor refusing every issue. A module's runs through
+// a made-up desk's file; the fake cloud's proves no path keys on a kind.
 var issuerCases = []struct {
 	name string
 	rig  func(t *testing.T, refused bool) issuerRig
 }{
-	{"google cloud", googleCloudRig},
 	{"a module", deskRig},
 	{"a second issuer", func(t *testing.T, refused bool) issuerRig {
 		// CONNECTED TO NOTHING, so the fake is the only issuer that issues anything.
@@ -300,14 +298,13 @@ func TestEveryIssuerMeetsTheContract(t *testing.T) {
 	}
 }
 
-// twoIssuers is a company on Google Cloud whose `builder` is issued its token there
-// and the fake cloud's, and whose `idle` waits on a person turning it on there.
+// twoIssuers is a company on the desk whose `builder` is issued its session there
+// and the fake cloud's token, and whose `idle` waits on a person turning it on there.
 func twoIssuers(t *testing.T) (*Engine, *Company, *fakeIssuer) {
 	t.Helper()
-	c := googleCloudCompany(t)
-	e := googleCloudEngine(t, c, newSeatGoogle(t), time.Now().Add(-time.Hour))
+	e, c := deskEngine(t, deskIssues(time.Hour))
 	fake := newFakeIssuer("builder", "planner", "idle")
-	e.issuers = append(e.seatIssuers(nil), fake)
+	e.issuers = append(e.seatIssuers(c), fake)
 	return e, c, fake
 }
 
@@ -319,7 +316,7 @@ func TestTwoIssuersOnOneSeatAreOneResolution(t *testing.T) {
 	t.Parallel()
 	e, c, _ := twoIssuers(t)
 	got := e.mintedFor(c, "builder")
-	if got[builderGoogle] != integration.KindGoogleCloud || got[builderFake] != fakeCloud {
+	if got[buildersDesk] != deskName || got[builderFake] != fakeCloud {
 		t.Fatalf("mintedFor = %v, want both variables, each its integration's", got)
 	}
 	env, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
@@ -327,14 +324,14 @@ func TestTwoIssuersOnOneSeatAreOneResolution(t *testing.T) {
 	for link := tokens; link != nil; link = link.next {
 		chain = append(chain, link.name)
 	}
-	if strings.Join(chain, ",") != builderGoogle+","+builderFake {
-		t.Errorf("the resolution chains %v, want Google Cloud's then the fake's", chain)
+	if len(chain) == 0 || !slices.Contains(chain, buildersDesk) || slices.Index(chain, builderFake) != len(chain)-1 {
+		t.Errorf("the resolution chains %v, want the desk's then the fake's", chain)
 	}
-	if !strings.HasPrefix(env.Value("${"+builderGoogle+"}"), "ya29.seat-") ||
+	if !strings.HasPrefix(env.Value("${"+buildersDesk+"}"), "session-") ||
 		!strings.HasPrefix(env.Value("${"+builderFake+"}"), "fake_issued_") {
 		t.Error("one resolution did not answer both of the seat's issued variables")
 	}
-	if tokens.link(builderFake).SourceName() == tokens.link(builderGoogle).SourceName() {
+	if tokens.link(builderFake).SourceName() == tokens.link(buildersDesk).SourceName() {
 		t.Error("the two sources are named alike, so a shadow warning cannot say which hid a value")
 	}
 }
@@ -352,16 +349,16 @@ func TestRenewalArmsAtTheEarliestRenewTime(t *testing.T) {
 			e, c, fake := twoIssuers(t)
 			fake.renewIn = renewIn
 			_, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
-			tokens.Lookup(builderGoogle)
+			tokens.link(buildersDesk).Lookup(buildersDesk)
 			tokens.link(builderFake).Lookup(builderFake)
-			google, _ := tokens.link(builderGoogle).issued()
+			desk, _ := tokens.link(buildersDesk).issued()
 			fk, _ := tokens.link(builderFake).issued()
-			want := google.RenewAt
+			want := desk.RenewAt
 			if fk.RenewAt.Before(want) {
 				want = fk.RenewAt
 			}
 			if at, ok := tokens.renewAt(); !ok || !at.Equal(want) {
-				t.Errorf("the resolution renews at %v, want the earlier of %v and %v", at, google.RenewAt, fk.RenewAt)
+				t.Errorf("the resolution renews at %v, want the earlier of %v and %v", at, desk.RenewAt, fk.RenewAt)
 			}
 		})
 	}
@@ -375,19 +372,19 @@ func TestTokenFilesAreRefreshedPerVariable(t *testing.T) {
 	t.Parallel()
 	e, _, fake := twoIssuers(t)
 	delete(fake.ready, "builder")
-	const googlePath, fakePath = ".config/crewlet/google-token", ".config/crewlet/fake-token"
+	const deskPath, fakePath = ".config/crewlet/desk-token", ".config/crewlet/fake-token"
 	defaults := []sandbox.SetupStep{{Name: "auth", Files: map[string]string{
-		googlePath: "${" + builderGoogle + "}", fakePath: "${" + builderFake + "}",
+		deskPath: "${" + buildersDesk + "}", fakePath: "${" + builderFake + "}",
 	}}}
 	box := sandbox.NewFakeSandbox("box-1")
-	box.Put(googlePath, "ya29.expired")
+	box.Put(deskPath, "session-expired")
 	box.Put(fakePath, "fake_expired")
 	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
 	job := run.TurnID + "/" + run.LaunchID
 
 	e.refreshTokenFiles(t.Context(), defaults, run, box, takesEveryToken)
-	if held, _ := box.ReadFile(t.Context(), googlePath); !strings.HasPrefix(string(held), "ya29.seat-") {
-		t.Errorf("Google Cloud's file holds %q while the other variable waits, want its issued token", held)
+	if held, _ := box.ReadFile(t.Context(), deskPath); !strings.HasPrefix(string(held), "session-") {
+		t.Errorf("the desk's file holds %q while the other variable waits, want its issued token", held)
 	}
 	if held, _ := box.ReadFile(t.Context(), fakePath); string(held) != "fake_expired" {
 		t.Errorf("a file whose variable was not issued was rewritten to %q", held)
@@ -448,8 +445,8 @@ func TestAVendorThatHangsHoldsUpNoRefresh(t *testing.T) {
 	}
 }
 
-// EACH VARIABLE'S STORY IS ITS OWN ISSUER'S: one waiting on a person at Google
-// Cloud and one its vendor refused are told in one sentence, each in its issuer's words,
+// EACH VARIABLE'S STORY IS ITS OWN ISSUER'S: one waiting on a person at the
+// desk and one its vendor refused are told in one sentence, each in its issuer's words,
 // and two waits arrive with both issuers' steps.
 func TestEachIssuersStoryIsToldInItsWords(t *testing.T) {
 	t.Parallel()
@@ -457,18 +454,18 @@ func TestEachIssuersStoryIsToldInItsWords(t *testing.T) {
 	fake.refuse = errors.New("fakecloud: POST /token: 503: unavailable")
 	fake.passes = true
 	idle := c.Org.AgentSeatByHandle("idle")
-	googleIdle, fakeIdle := "GOOGLE_CLOUD_ACCESS_TOKEN_IDLE", "FAKECLOUD_TOKEN_IDLE"
+	deskIdle, fakeIdle := "MODULE_DESK__SESSION__IDLE", "FAKECLOUD_TOKEN_IDLE"
 	env, tokens := e.seatResolver(t.Context(), c, idle, toolTokenLife)
-	if env.Value("${"+googleIdle+"} ${"+fakeIdle+"}") != " " {
+	if env.Value("${"+deskIdle+"} ${"+fakeIdle+"}") != " " {
 		t.Fatal("a seat waiting on a person, refused by the other vendor, was issued a credential")
 	}
-	m := credentialGap("idle", []string{googleIdle, fakeIdle}, env,
+	m := credentialGap("idle", []string{deskIdle, fakeIdle}, env,
 		&seatMint{kinds: e.mintedFor(c, "idle"), token: tokens})
 	says := m.Error()
 	for _, want := range []string{
 		"${" + fakeIdle + "} could not be issued: fakecloud: POST /token: 503: unavailable; " +
 			fake.words().retried,
-		"waiting for the google_cloud integration to issue ${" + googleIdle + "}",
+		"waiting for the desk integration to issue ${" + deskIdle + "}",
 	} {
 		if !strings.Contains(says, want) {
 			t.Errorf("the sentence does not say %q: %s", want, says)
@@ -481,10 +478,10 @@ func TestEachIssuersStoryIsToldInItsWords(t *testing.T) {
 	fake.refuse = nil
 	delete(fake.ready, "idle")
 	env, tokens = e.seatResolver(t.Context(), c, idle, toolTokenLife)
-	env.Value("${" + googleIdle + "} ${" + fakeIdle + "}")
-	m = credentialGap("idle", []string{googleIdle, fakeIdle}, env,
+	env.Value("${" + deskIdle + "} ${" + fakeIdle + "}")
+	m = credentialGap("idle", []string{deskIdle, fakeIdle}, env,
 		&seatMint{kinds: e.mintedFor(c, "idle"), token: tokens})
-	for _, want := range []string{"it starts once ", fake.words().arrival, googleCloudSeatIssuer{}.words().arrival} {
+	for _, want := range []string{"it starts once ", fake.words().arrival, tokens.link(deskIdle).issuer.words().arrival} {
 		if !m.waiting() || !strings.Contains(m.Error(), want) {
 			t.Errorf("two waits are told as %q, want it to say %q", m.Error(), want)
 		}

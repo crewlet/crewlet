@@ -1,8 +1,8 @@
 // Package reads is what a check reads with, built in this one place for both
 // of its callers: a plan's step and a watch. It holds the vendor probes the
-// engine's credentials hold, the probers that run them, and the company's
+// company's connections hold, the probers that run them, and the company's
 // values and public hosts a check is bound to (internal/check's Bounds). The
-// caller hands in what only the engine holds (its HTTP client, what its atlas
+// caller hands in what only the engine holds (its connections, what its atlas
 // read), so this package imports no store and no engine package.
 //
 // # Two reads
@@ -22,19 +22,13 @@ package reads
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/envref"
-	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
@@ -43,8 +37,6 @@ var log = logging.Get("check.reads")
 
 // Deps is what the caller hands in.
 type Deps struct {
-	// HTTP reaches the vendors; nil takes each client's own.
-	HTTP *http.Client
 	// Atlas reads the company's targets the engine's atlas holds; nil reads
 	// none.
 	Atlas func(ctx context.Context) (AtlasValues, error)
@@ -78,8 +70,8 @@ type Reads struct {
 
 // For is the reads for binding a check: every probe offered is one its
 // prober's credential holds. An error is the atlas read failing.
-func For(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) (Reads, error) {
-	r, all, err := open(ctx, c, env, d)
+func For(ctx context.Context, c *config.Company, d Deps) (Reads, error) {
+	r, all, err := open(ctx, c, d)
 	if err != nil {
 		return Reads{}, err
 	}
@@ -90,8 +82,8 @@ func For(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) (
 
 // ForRuns is the reads for running a bound check: every probe of an
 // integration with a prober, asking none whether it holds the read.
-func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) (Reads, error) {
-	r, all, err := open(ctx, c, env, d)
+func ForRuns(ctx context.Context, c *config.Company, d Deps) (Reads, error) {
+	r, all, err := open(ctx, c, d)
 	if err != nil {
 		return Reads{}, err
 	}
@@ -106,7 +98,7 @@ func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, d Dep
 
 // open builds the probers and the bounds but the probes, and beside them every probe
 // that is declared.
-func open(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) (Reads, check.Probes, error) {
+func open(ctx context.Context, c *config.Company, d Deps) (Reads, check.Probes, error) {
 	if c == nil {
 		c = &config.Company{}
 	}
@@ -121,8 +113,7 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) 
 	if d.Connections != nil {
 		connected = d.Connections(held.Connections)
 	}
-	values := valuesOf(c, env)
-	probers := probersOf(ctx, c, env, d)
+	values, probers := map[string]map[string][]string{}, map[string]check.Prober{}
 	for name, of := range connected {
 		values[name], probers[name] = of.Values, of.Prober
 	}
@@ -135,11 +126,9 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) 
 	}, declared(connected), nil
 }
 
-// declared is every integration's declared probes and every connection's, an
-// integration's together.
+// declared is every connection's declared probes, a connection's together.
 func declared(connected map[string]connection.Checks) check.Probes {
 	var out check.Probes
-	out = append(out, googlecloud.Probes()...)
 	for _, name := range slices.Sorted(maps.Keys(connected)) {
 		out = append(out, connected[name].Probes...)
 	}
@@ -180,76 +169,4 @@ func held(ctx context.Context, probers map[string]check.Prober, declared check.P
 	}
 	wg.Wait()
 	return slices.Concat(kept...)
-}
-
-// probersOf is each integration's prober the company connects. One that
-// cannot be built is left out and logged; one not connected is left out.
-func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) map[string]check.Prober {
-	out := map[string]check.Prober{}
-	add := func(kind integration.Kind, build func() (check.Prober, error)) {
-		pr, err := build()
-		switch {
-		case errors.Is(err, integration.ErrNotConfigured):
-		case err != nil:
-			log.WarnContext(ctx, "check_prober_unbuilt", "integration", string(kind), "error", err.Error())
-		default:
-			out[string(kind)] = pr
-		}
-	}
-	add(integration.KindGoogleCloud, func() (check.Prober, error) {
-		client, err := googlecloud.ClientFor(c, env, d.HTTP)
-		if err != nil {
-			return nil, err
-		}
-		return googlecloud.NewProber(client, preparedProjects(c, env)), nil
-	})
-	return out
-}
-
-// valuesOf is the company's value of each bound parameter, by integration.
-func valuesOf(c *config.Company, env *config.Resolver) map[string]map[string][]string {
-	out := map[string]map[string][]string{}
-	if projects := preparedProjects(c, env); len(projects) > 0 {
-		out[string(integration.KindGoogleCloud)] = map[string][]string{"project": projects}
-	}
-	return out
-}
-
-// preparedProjects are the Google Cloud projects the company prepared for
-// Crewlet as config names them: the identity project and every seat's.
-func preparedProjects(c *config.Company, env *config.Resolver) []string {
-	var out []string
-	if g := c.Integrations.GoogleCloud; g != nil && g.Provisioning != nil {
-		out = append(out, g.Provisioning.IdentityProject)
-	}
-	for role := range c.EachRole() {
-		if g := role.Integrations.GoogleCloud; g != nil {
-			out = append(out, g.Projects...)
-		}
-	}
-	kept := out[:0]
-	for _, p := range out {
-		if p = deref(env, p); config.GoogleCloudProjectID(p) && !slices.Contains(kept, p) {
-			kept = append(kept, p)
-		}
-	}
-	slices.Sort(kept)
-	return kept
-}
-
-// deref is v with its `${VAR}` references resolved through env, "" where one
-// does not resolve.
-func deref(env *config.Resolver, v string) string {
-	v = strings.TrimSpace(v)
-	if !envref.Has(v) {
-		return v
-	}
-	if env == nil {
-		return ""
-	}
-	out, unresolved := env.Expand(v)
-	if len(unresolved) > 0 {
-		return ""
-	}
-	return strings.TrimSpace(out)
 }

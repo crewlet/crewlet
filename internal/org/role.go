@@ -36,17 +36,9 @@ const (
 	KindHuman RoleKind = "human"
 )
 
-// Transport is an external surface a human seat can be reached on: one of the
-// engine's own integrations below, or the name of a connection to an app
-// ([PeopleApp]).
+// Transport is an external surface a human seat can be reached on: the name of a
+// connection to an app ([PeopleApp]).
 type Transport string
-
-// The transports a typed contact identity can name. Jira and Confluence are two
-// transports over one Atlassian account id.
-const (
-	TransportJira       Transport = "jira"
-	TransportConfluence Transport = "confluence"
-)
 
 // ValidHandle reports whether s is a registry-safe seat handle: lowercase
 // alphanumerics and hyphens, starting with an alphanumeric, at most
@@ -70,19 +62,13 @@ type EnvLookup func(name string) (string, bool)
 // on each external surface, and the ids inbound webhooks carry when that
 // person acts.
 //
-// Every field takes a literal id or exactly one whole-value ${VAR}
+// Every account is a literal id or exactly one whole-value ${VAR}
 // reference — instance-specific ids cannot ship in a config file that gets
 // committed. A reference is stored VERBATIM and resolved at consumption
 // time by [HumanContact.ResolvedIdentities]; it is never case-mangled,
 // because variable names are case-sensitive and a lowercased reference is
 // permanently unresolvable.
 type HumanContact struct {
-	// AtlassianAccountID is an Atlassian Cloud account id — one id covers
-	// both Jira and Confluence: assignments, <ri:user> mention markup, and
-	// sender attribution on inbound webhooks. Kept in the case it was
-	// written, as the opaque id Atlassian issues.
-	AtlassianAccountID string `yaml:"atlassian_account_id,omitempty" json:"atlassian_account_id,omitempty"`
-
 	// Accounts are the person's accounts at the company's connected apps, by the
 	// connection's name. One at a connection that is gone, or whose module says
 	// nothing of people or was not read, stands for nobody and is kept.
@@ -120,82 +106,31 @@ func (a PeopleApp) Fold(account string) string {
 	return strings.ToLower(account)
 }
 
-// contactField describes one identity field: what an operator writes, and where
-// the value lives. Each holds an OPAQUE id (an Atlassian account id):
-// nothing says two that differ in case are one account, so none is folded.
-type contactField struct {
-	// key is the config key, so an error names what the operator typed
-	// rather than a Go field name they have never seen.
-	key string
-
-	// value addresses the field, so normalisation and validation write
-	// through the same table they read through: adding a surface is one
-	// entry here rather than an edit in four loops.
-	value func(*HumanContact) *string
-}
-
-// Indices into contactFields. Named so the transport table below reads as
-// a mapping rather than as magic numbers.
-const (
-	fieldAtlassianAccountID = iota
-)
-
-// contactFields is every identity a contact can carry, in config order.
-// Treat as immutable.
-var contactFields = []contactField{
-	{key: "atlassian_account_id", value: func(c *HumanContact) *string { return &c.AtlassianAccountID }},
-}
-
-// contactTransports is THE transport-to-field table: which field carries a
-// given transport's external id, in the order identities are enumerated.
-//
-// Single source of truth beside [HumanContact.Accounts] — registration, party
-// resolution and identity rendering all derive from the two, so a new surface
-// reaches every consumer at once. Jira and Confluence deliberately share one
-// field.
-var contactTransports = []struct {
-	transport Transport
-	field     int
-	title     string
-}{
-	{TransportJira, fieldAtlassianAccountID, "Jira"},
-	{TransportConfluence, fieldAtlassianAccountID, "Confluence"},
-}
-
-// accountsKey begins the [Identity.Key] of an account at a connection.
-const accountsKey = "accounts."
-
 // AccountKey is where a contact has the person's account at a connection, as
 // [Identity.Key] says it.
-func AccountKey(connection string) string { return accountsKey + connection }
+func AccountKey(connection string) string { return "accounts." + connection }
 
 // Identity is one external account a human seat can be reached at.
 type Identity struct {
 	Transport  Transport
 	ExternalID string
 
-	// Key is where the contact has the account: `atlassian_account_id`, `accounts.<name>`.
-	// Two surfaces that know a person by one account share it, and two accounts
-	// that only read alike do not.
+	// Key is where the contact has the account: `accounts.<name>`. Two surfaces that
+	// know a person by one account share it, and two accounts that only read alike
+	// do not.
 	Key string
 
 	// Title is how people name the surface.
 	Title string
 
-	// Mention is how an agent names the person in what it writes there, for a
-	// surface whose module says how. Empty elsewhere.
+	// Mention is how an agent names the person in what it writes there, for an
+	// app whose module says how. Empty at any other: the person is known there
+	// and not reached.
 	Mention string
 }
 
-// Mentionable reports whether agents can name the person there: on a typed surface,
-// whose way of naming people they know, and at an app whose module says how. At
-// any other app the person is known and not reached.
-func (i Identity) Mentionable() bool {
-	return i.Mention != "" || !strings.HasPrefix(i.Key, accountsKey)
-}
-
-// contactAccount is one account a contact has a value for, a typed field's or a
-// connection's, with what every reader of a contact asks of it.
+// contactAccount is one account a contact has a value for, with what every reader
+// of a contact asks of it.
 type contactAccount struct {
 	key  string // under `contact`, dotted
 	path []any  // the same, from the seat
@@ -214,7 +149,8 @@ type contactAccount struct {
 	mention []string
 }
 
-// identities is what the account stands for as id, in the table's order.
+// identities is what the account stands for as id: at its own connection, then
+// at each that rests on it.
 func (a contactAccount) identities(id string) []Identity {
 	out := slices.Clone(a.as)
 	for i := range out {
@@ -226,27 +162,12 @@ func (a contactAccount) identities(id string) []Identity {
 	return out
 }
 
-// all is every account the contact has a value for: the typed fields in the table's
-// order, then the connections' by name.
+// all is every account the contact has a value for, by its connection's name.
 func (c *HumanContact) all() []contactAccount {
 	if c == nil {
 		return nil
 	}
 	var out []contactAccount
-	for i, f := range contactFields {
-		at := f.value(c)
-		if *at == "" {
-			continue
-		}
-		a := contactAccount{key: f.key, path: []any{"contact", f.key},
-			value: *at, set: func(v string) { *at = v }}
-		for _, t := range contactTransports {
-			if t.field == i {
-				a.as = append(a.as, Identity{Transport: t.transport, Title: t.title})
-			}
-		}
-		out = append(out, a)
-	}
 	for _, name := range slices.Sorted(maps.Keys(c.Accounts)) {
 		if c.Accounts[name] == "" {
 			continue
@@ -283,8 +204,8 @@ func (c *HumanContact) Clone() *HumanContact {
 	return &dup
 }
 
-// Normalize strips whitespace and lowercases the literal values of the
-// case-normalised fields. It is idempotent.
+// Normalize strips whitespace and lowercases the literal accounts at an app
+// whose accounts ignore case. It is idempotent.
 //
 // Whitespace goes first: it is never part of any of these ids, and a padded
 // reference (" ${VAR} ") would otherwise fail the whole-value test and be
@@ -316,7 +237,7 @@ func (c *HumanContact) Validate() error {
 }
 
 // faults is [HumanContact.Validate] with each failure attached to the
-// identity field it is about, relative to the seat that carries the contact.
+// account it is about, relative to the seat that carries the contact.
 func (c *HumanContact) faults() []fieldError {
 	var out []fieldError
 	for _, a := range c.all() {
@@ -362,8 +283,8 @@ func (c *HumanContact) Identities() []Identity {
 }
 
 // ResolvedIdentities returns the pairs ready to consume: every ${VAR}
-// reference resolved through lookup, then lowercased for the
-// case-normalised transports. A nil lookup reads the process environment.
+// reference resolved through lookup, then lowercased for an app whose
+// accounts ignore case. A nil lookup reads the process environment.
 //
 // An identity whose reference does not resolve is OMITTED. The raw ${VAR}
 // text would poison registration, prompts and mention markup with a string
@@ -709,13 +630,6 @@ type Role struct {
 	// wire form: it is what an MCP server's grant to a unit is decided from,
 	// since a grant to a unit reaches the seats beneath it at any depth.
 	UnitKeys []string `yaml:"-" json:"-"`
-
-	// AccessLanes is every integration lane this agent seat is on at
-	// (`roles[].integrations.<lane>.enabled`), sorted. Set where the config
-	// layer builds the organization, because the lanes are written on the
-	// authored seat; derived, and not part of the wire form. It is what a
-	// tool server bound to a vendor's per-seat credential is granted by.
-	AccessLanes []string `yaml:"-" json:"-"`
 
 	BehavioralGuidelines []string `yaml:"behavioral_guidelines,omitempty" json:"behavioral_guidelines,omitempty"`
 

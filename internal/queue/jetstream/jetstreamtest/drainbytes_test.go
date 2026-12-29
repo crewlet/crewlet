@@ -62,14 +62,17 @@ func TestAFleetsMailKeepsItsOrderPastADrainsBytes(t *testing.T) {
 	for msg := range batch.Messages() {
 		first = append(first, msg)
 	}
+	if len(first) != 3 {
+		t.Fatalf("a former holder has %d messages to hand back, want 3", len(first))
+	}
+	await := takenBack(t, nc)
 	for _, msg := range first {
 		if err := msg.Nak(); err != nil {
 			t.Fatalf("Nak: %v", err)
 		}
 	}
-	if len(first) != 3 || nc.Flush() != nil {
-		t.Fatalf("a former holder handed back %d messages, want 3", len(first))
-	}
+	// BEFORE THE NEXT HOLDER READS: a read that comes first finds 4 the oldest.
+	await(3)
 
 	var mu sync.Mutex
 	var ran []int

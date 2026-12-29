@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,21 +15,18 @@ import (
 // a convention, which is the whole point.
 //
 // What the compiler CANNOT hold is a new handler minting its own verified{}
-// out of nothing to get past the signature. It would build, it would pass every
-// behavioural test that did not think to send a forgery at that particular
-// route, and it would reopen the exact hole. So the mint sites are asserted
-// against the source, the way this repository asserts every other rule no
-// runtime observation can carry.
+// out of nothing to get past the signature, or taking a proof and changing what
+// it proves: it would build, and pass every behavioural test that did not think
+// to send a forgery at that particular route. So both are asserted against the
+// source, the way this repository asserts every other rule no runtime
+// observation can carry.
 
-// mintSites are the functions allowed to construct a verified.
+// mintSites are the functions allowed to construct a verified, and the one
+// that puts it to its delivery.
 //
-//   - authenticate is the shared HMAC gate for four of the routes.
-//   - forgeWebhook checks a JWT rather than an HMAC, so it cannot go through
-//     that gate — and it is the one place where a second mint site is
-//     justified rather than convenient.
-//   - prove is authenticate for the company's modules, each of whose files
-//     says which of three checks its deliveries pass.
-var mintSites = map[string]bool{"authenticate": true, "forgeWebhook": true, "prove": true}
+// ONE EACH: prove is the gate for every connection, each of whose module's file
+// says which of three checks its deliveries pass, and accept is what it guards.
+var mintSites = map[string]string{"verified": "prove", "filed": "accept"}
 
 func TestOnlyTheGuardsMintAVerifiedDelivery(t *testing.T) {
 	t.Parallel()
@@ -47,14 +45,21 @@ func TestOnlyTheGuardsMintAVerifiedDelivery(t *testing.T) {
 				if !isLit {
 					return true
 				}
-				if ident, isIdent := lit.Type.(*ast.Ident); isIdent && ident.Name == "verified" {
-					mints[fn.Name.Name]++
-					if !mintSites[fn.Name.Name] {
-						t.Errorf("%s: %s mints a verified{} outside the guards, "+
-							"which lets a delivery reach the queue and the event "+
-							"store without a credential being checked",
-							fset.Position(lit.Pos()), fn.Name.Name)
-					}
+				ident, isIdent := lit.Type.(*ast.Ident)
+				if !isIdent || mintSites[ident.Name] == "" {
+					return true
+				}
+				// A REFUSAL RETURNS AN EMPTY ONE beside its false, which proves
+				// nothing: only a filled one is a mint, and outside the gate
+				// neither may be written.
+				if len(lit.Elts) > 0 {
+					mints[ident.Name]++
+				}
+				if fn.Name.Name != mintSites[ident.Name] {
+					t.Errorf("%s: %s mints a %s{} outside the guards, "+
+						"which lets a delivery reach the queue and the event "+
+						"store without a credential being checked",
+						fset.Position(lit.Pos()), fn.Name.Name, ident.Name)
 				}
 				return true
 			})
@@ -64,11 +69,49 @@ func TestOnlyTheGuardsMintAVerifiedDelivery(t *testing.T) {
 	// The control. Without it this test passes for a package that renamed
 	// the type, deleted the gate, or never had one — the false-green every
 	// source-level assertion is one refactor away from.
-	for site := range mintSites {
-		if mints[site] == 0 {
-			t.Errorf("%s mints no verified{}, so this guard is watching a gate "+
-				"that no longer exists", site)
+	for name, site := range mintSites {
+		if mints[name] != 1 {
+			t.Errorf("%s mints %d filled %s{}, want one: with none this guard is "+
+				"watching a gate that no longer exists", site, mints[name], name)
 		}
+	}
+}
+
+// WHAT A PROOF NAMES IS NEVER REWRITTEN, by whoever holds it: a delivery proven
+// for one connection would be filed under another.
+func TestNothingRewritesWhatADeliveryWasProvenFor(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	names := map[string]bool{}
+	for _, file := range parseEveryGoFile(t, fset, ".") {
+		ast.Inspect(file, func(n ast.Node) bool {
+			if spec, isType := n.(*ast.TypeSpec); isType && spec.Name.Name == "verified" {
+				for _, field := range spec.Type.(*ast.StructType).Fields.List {
+					for _, name := range field.Names {
+						names[name.Name] = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	if len(names) == 0 {
+		t.Fatal("a verified names nothing, so this guard is asserting about nothing")
+	}
+	for _, file := range parseEveryGoFile(t, fset, ".") {
+		ast.Inspect(file, func(n ast.Node) bool {
+			assign, isAssign := n.(*ast.AssignStmt)
+			if !isAssign {
+				return true
+			}
+			for _, to := range assign.Lhs {
+				if sel, isSel := to.(*ast.SelectorExpr); isSel && names[sel.Sel.Name] {
+					t.Errorf("%s: %s is assigned, and what a delivery was proven for is only read",
+						fset.Position(to.Pos()), sel.Sel.Name)
+				}
+			}
+			return true
+		})
 	}
 }
 
@@ -97,7 +140,8 @@ func TestAcceptCannotBeReachedWithoutOne(t *testing.T) {
 	t.Fatal("Receiver.accept not found — this guard is asserting about nothing")
 }
 
-// parseEveryGoFile parses every .go file in dir.
+// parseEveryGoFile parses every .go file in dir but the tests, which no
+// delivery goes through.
 //
 // Not parser.ParseDir, which Go 1.25 deprecated because it associates files
 // with packages without consulting build tags. A guard wants EVERY file
@@ -113,6 +157,9 @@ func parseEveryGoFile(t *testing.T, fset *token.FileSet, dir string) []*ast.File
 	}
 	files := make([]*ast.File, 0, len(paths))
 	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
 		file, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			t.Fatalf("parsing %s: %v", path, err)

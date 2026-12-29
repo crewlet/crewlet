@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -19,6 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -33,20 +37,30 @@ import (
 type fleetOfStreams struct {
 	queue.EventQueue
 	t       *testing.T
+	writes  sync.Mutex // holds a change of the streams apart from who else reads them
 	streams map[string]*servedStream
-	// down is the servers that don't run, silent those that don't say what they hold, room the most that one may store, where
-	// a case gives it a limit, and promised what its streams may take together.
-	down, silent   []string
-	room, promised map[string]int64
-	askedFor       int                       // how many copies the servers were last asked about
-	unlisted       error                     // why the broker doesn't say which streams there are
-	unsaid         error                     // why none of its servers can be asked
-	refuses        func(stream string) error // nil refuses nothing
-	wrote          []string
+	// down is the servers that don't run, gone those that the broker counts no more, silent those that don't say what they hold, room
+	// the most that one may store, where a case gives it a limit, and promised what its streams may take together.
+	down, gone, silent []string
+	room, promised     map[string]int64
+	// needs is by how many copies of each stream a node goes, and needless why nobody can tell.
+	needs    copiesNeeded
+	needless error
+	audited  []types.FleetSettingsChanged
+	askedFor int                       // how many copies the servers were last asked about
+	unlisted error                     // why the broker doesn't say which streams there are
+	unsaid   error                     // why none of its servers can be asked
+	refuses  func(stream string) error // nil refuses nothing
+	wrote    []string
 
 	records *coordmemory.Fleet
 	now     time.Time
 	held    bool
+}
+
+// servers are those that the broker counts.
+func (w *fleetOfStreams) servers() []string {
+	return slices.DeleteFunc(slices.Clone(fleetServers), func(server string) bool { return slices.Contains(w.gone, server) })
 }
 
 // servedStream is a stream as it is, whose leader knows of its copies what its raft log says.
@@ -82,13 +96,19 @@ func streamsOf(t *testing.T, bytes map[string]uint64) *fleetOfStreams {
 	return w
 }
 
-// toldQueue is one node's own queue over the fleet, with how many copies it was last told are set.
+// toldQueue is one node's own queue over the fleet, with how many copies it was last told are set and what it published.
 type toldQueue struct {
 	*fleetOfStreams
-	copies atomic.Int64
+	copies    atomic.Int64
+	published []*events.Event
 }
 
 func (q *toldQueue) CopiesSet(copies int) { q.copies.Store(int64(copies)) }
+
+func (q *toldQueue) Publish(_ context.Context, _ string, ev *events.Event) error {
+	q.published = append(q.published, ev)
+	return nil
+}
 
 func (w *fleetOfStreams) CopiesSet(int) {}
 
@@ -96,6 +116,8 @@ func (w *fleetOfStreams) FleetStreams(context.Context) ([]jetstream.FleetStream,
 	if w.unlisted != nil {
 		return nil, w.unlisted
 	}
+	w.writes.Lock()
+	defer w.writes.Unlock()
 	var out []jetstream.FleetStream
 	for _, name := range slices.Sorted(maps.Keys(w.streams)) {
 		out = append(out, w.led(name))
@@ -131,9 +153,9 @@ func (w *fleetOfStreams) members(_ context.Context, streams []jetstream.FleetStr
 	if w.unsaid != nil {
 		return nil, w.unsaid
 	}
-	group := groupOf(fleetServers...)
+	group := groupOf(w.servers()...)
 	var stores []shortcopy.Member
-	for i, server := range fleetServers {
+	for i, server := range w.servers() {
 		if group.Peers[i].Offline = slices.Contains(w.down, server); group.Peers[i].Offline || slices.Contains(w.silent, server) {
 			continue
 		}
@@ -167,16 +189,22 @@ func (w *fleetOfStreams) write(name string, left bool, what string, set func(*se
 			return fmt.Errorf("jetstream: write %s: %w", name, err)
 		}
 	}
+	w.writes.Lock()
+	defer w.writes.Unlock()
 	set(w.streams[name])
 	w.wrote = append(w.wrote, name+what)
 	return nil
 }
 
-// SetStreamCopies has the servers that run take the copies that are to come before the others do, as the broker does.
+// SetStreamCopies has the servers that run take the copies that are to come before the others do, as the broker does, which refuses more
+// of them than it has servers.
 func (w *fleetOfStreams) SetStreamCopies(_ context.Context, name string, copies int, left bool) error {
+	if copies > len(w.servers()) {
+		return fmt.Errorf("jetstream: write %s: %w", name, &natsjs.APIError{Code: 400, ErrorCode: 10005, Description: "no suitable peers for placement"})
+	}
 	return w.write(name, left, fmt.Sprintf("=%d", copies), func(s *servedStream) {
 		s.Copies, s.Sure, s.Placed, s.Moving, s.Refilling = copies, min(s.Sure, s.Has, copies), copies, true, false
-		free := slices.DeleteFunc(slices.Clone(fleetServers), func(server string) bool { return slices.Contains(s.on, server) })
+		free := slices.DeleteFunc(w.servers(), func(server string) bool { return slices.Contains(s.on, server) })
 		slices.SortStableFunc(free, func(a, b string) int { return slices.Index(w.down, a) - slices.Index(w.down, b) })
 		s.on = append(s.on, free[:max(copies-len(s.on), 0)]...)
 	})
@@ -263,6 +291,26 @@ func (w *fleetOfStreams) has(name string, copies int) {
 	w.made(name)
 }
 
+// loses has server gone for good: the broker counts it no more, and each stream that had a copy on it goes on with the others.
+func (w *fleetOfStreams) loses(server string) {
+	w.gone = append(w.gone, server)
+	for _, s := range w.streams {
+		s.on = slices.DeleteFunc(slices.Clone(s.on), func(on string) bool { return on == server })
+		s.Placed, s.Has = len(s.on), len(s.on)
+		delete(s.holds, server)
+	}
+}
+
+// set is what the fleet is set to, as "" where nobody ever did, and by whom.
+func (w *fleetOfStreams) set() (settings, by string) {
+	w.t.Helper()
+	is, _, err := w.records.FleetSettings(w.t.Context())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return string(is.Settings), is.By
+}
+
 // wants has the fleet set to settings, a node's file in JSON.
 func (w *fleetOfStreams) wants(settings string) {
 	w.t.Helper()
@@ -279,7 +327,12 @@ func (w *fleetOfStreams) wants(settings string) {
 // holder is a node over the fleet.
 func (w *fleetOfStreams) holder(node string) *fleetSettingsDuty {
 	return &fleetSettingsDuty{claim: func(context.Context) (bool, error) { return w.held, nil }, records: w.records, streams: w,
-		ask: w.members, node: node, now: func() time.Time { return w.now }, raises: &fleetSettingsRaises{}}
+		ask: w.members, rests: func(_ context.Context, copies int) (*CopiesRestedOn, []string, error) {
+			who, unsaid := w.needs.over(copies, nil)
+			return who, unsaid, w.needless
+		},
+		audit: func(_ context.Context, change types.FleetSettingsChanged) { w.audited = append(w.audited, change) },
+		node:  node, now: func() time.Time { return w.now }, raises: &fleetSettingsRaises{}}
 }
 
 // looks has f look once, a second after the last look, and fails where it didn't write what is said, or tell of path as is
@@ -438,13 +491,13 @@ func TestACopyCountsByBothWords(t *testing.T) {
 	w.looks(f, copiesPath, "1 of 1 have 3", "A~3")
 }
 
-// A STREAM THAT LOST A COPY FOR GOOD IS NOT DONE ANY MORE, as those of a server that somebody took out aren't until another has
-// the room. It is asked for the copies that it is to have already, so there is nothing to write (internal/shortcopy fills it).
-// Once a server has taken it, it waits for nobody. One whose copy only goes to another server has them all along.
+// A STREAM ASKS FOR NO MORE COPIES THAN IT HAS SERVERS: one that does takes no new reader. After a server is gone for good each goes on with as
+// many as it has others, which it isn't done with, and says what it waits for. Once the broker counts another server it gets its copy back, one
+// stream after the other. One whose copy only goes to another server has them all along, and so has one whose server is only down.
 //
-// Mutations: count it as done by what it is asked for, or as undone for as long as it moves; write it again at every look;
-// leave out what it waits for, or say it of a copy that is being made.
-func TestAStreamThatLostACopyWaitsForAServer(t *testing.T) {
+// Mutations: leave the streams as they are; have one that is being moved, or whose server is only down, ask for fewer; count one as done by what
+// it is asked for; ask the broker for more copies than it has servers; leave out what they wait for.
+func TestAStreamAsksForNoMoreCopiesThanItHasServers(t *testing.T) {
 	t.Parallel()
 	w := streamsOf(t, map[string]uint64{"A": 10, "B": 20})
 	for name := range w.streams {
@@ -454,18 +507,160 @@ func TestAStreamThatLostACopyWaitsForAServer(t *testing.T) {
 	w.wants(`{"stream":{"replicas":3}}`)
 	w.looks(f, copiesPath, "2 of 2 have 3")
 	a := w.streams["A"]
-	a.Moving = true
+	a.Moving, a.Placed = true, 2
 	w.looks(f, copiesPath, "2 of 2 have 3")
-	a.Moving, a.Placed, a.Has, a.on = false, 2, 2, a.on[:2]
-	delete(a.holds, "node-c")
-	if next := w.looks(f, copiesPath, `1 of 2 have 2: the broker has found no server for every copy of "A"`); next != fleetSettingsLook {
+	a.Moving, a.Placed = false, 3
+	w.down = []string{"node-c"}
+	w.looks(f, copiesPath, "2 of 2 have 3")
+
+	w.loses("node-c")
+	const waits = `0 of 2 have 2: "A" and 1 more can't keep 3 copies: the broker has 2 servers, and each copy takes one of its own`
+	if next := w.looks(f, copiesPath, waits, "A=2", "B=2"); next != fleetSettingsStep {
+		t.Errorf("it looks again after %s once it has asked for fewer, want %s", next, fleetSettingsStep)
+	}
+	w.made("A")
+	w.made("B")
+	if next := w.looks(f, copiesPath, waits); next != fleetSettingsLook {
 		t.Errorf("it looks again after %s with nothing on its way, want %s", next, fleetSettingsLook)
 	}
 	w.now = w.now.Add(2 * fleetSettingsQuiet)
-	a.Placed, a.Moving, a.on = 3, true, slices.Clone(fleetServers)
-	w.looks(f, copiesPath, "1 of 2 have 2")
+	w.looks(f, copiesPath, waits)
+	w.gone, w.down = nil, nil
+	w.looks(f, copiesPath, "0 of 2 have 2", "A=3")
 	w.made("A")
-	w.looks(f, copiesPath, "2 of 2 have 3")
+	w.looks(f, copiesPath, "1 of 2 have 2", "A~3", "B=3")
+	w.made("B")
+	w.looks(f, copiesPath, "2 of 2 have 3", "B~3")
+}
+
+// HOW MANY COPIES THE STREAMS HAD IS ON RECORD BEFORE ANY OF THEM ASKS FOR FEWER, where nobody ever said how many there are to be: as Crewlet's
+// own change, once, beside what is set already. So they come back to that by themselves. What somebody said meanwhile goes before it.
+//
+// Mutations: ask for fewer in the look that keeps it, or where it couldn't be kept; keep the fewest that any has; leave out what is set already,
+// or who set this; audit a change that somebody else came before; write it again at every look; go on without it once there are servers again.
+func TestHowManyCopiesThereWereIsKeptBeforeAnyIsGivenUp(t *testing.T) {
+	t.Parallel()
+	const before, after = `{"stream":{"event_retention_hours":48}}`, `{"stream":{"event_retention_hours":48,"replicas":3}}`
+	fleet := func() (*fleetOfStreams, *fleetSettingsDuty) {
+		w := streamsOf(t, map[string]uint64{"A": 10, "B": 20})
+		w.has("A", 2)
+		w.has("B", 3)
+		w.wants(before)
+		w.loses("node-c")
+		return w, w.holder("node-a")
+	}
+	w, f := fleet()
+	if next := w.looks(f, copiesPath, "0 of 0 have null"); next != fleetSettingsStep {
+		t.Errorf("it looks again after %s once that is kept, want %s", next, fleetSettingsStep)
+	}
+	if set, by := w.set(); set != after || by != "Crewlet" {
+		t.Errorf("the fleet is set to %s by %s, want %s", set, by, after)
+	}
+	const waits = " can't keep 3 copies: the broker has 2 servers, and each copy takes one of its own"
+	w.looks(f, copiesPath, `0 of 2 have 2: "B"`+waits, "B=2")
+	w.made("B")
+	w.looks(f, copiesPath, `0 of 2 have 2: "A" and 1 more`+waits)
+	w.gone = nil
+	w.looks(f, copiesPath, "0 of 2 have 2", "A=3")
+	if want := []types.FleetSettingsChanged{{ActorName: "Crewlet", ActorKind: string(iam.ActorSystem), Outcome: types.AuditApplied,
+		Settings: []types.FleetSettingMove{{Name: copiesPath, After: "3"}}}}; !reflect.DeepEqual(w.audited, want) {
+		t.Errorf("the audit record says %+v, want %+v", w.audited, want)
+	}
+
+	w, f = fleet()
+	f.records = &hurriedSettings{FleetSettingsRecords: w.records, before: func() { w.wants(`{"stream":{"replicas":2}}`) }}
+	w.looks(f, copiesPath, "0 of 0 have null")
+	w.looks(f, copiesPath, "2 of 2 have 2", "B=2")
+	if set, by := w.set(); set != `{"stream":{"replicas":2}}` || by != "alice" || len(w.audited) > 0 {
+		t.Errorf("with two set meanwhile the fleet is set to %s by %s, and the audit record says %+v", set, by, w.audited)
+	}
+
+	w, f = fleet()
+	lost := errors.New("coordination timed out")
+	f.records = &hurriedSettings{FleetSettingsRecords: w.records, fails: lost}
+	w.now = w.now.Add(time.Second)
+	if _, err := f.look(t.Context()); !errors.Is(err, lost) || len(w.wrote) > 0 || len(w.audited) > 0 {
+		t.Errorf("where that can't be kept it writes %q, audits %+v and ends with %v", w.wrote, w.audited, err)
+	}
+}
+
+// hurriedSettings is the fleet's record where somebody else writes it first, or that takes no write.
+type hurriedSettings struct {
+	coord.FleetSettingsRecords
+	before func()
+	fails  error
+}
+
+func (h *hurriedSettings) SetFleetSettings(ctx context.Context, s coord.FleetSettings) (coord.FleetSettings, bool, error) {
+	if h.fails != nil {
+		return coord.FleetSettings{}, false, h.fails
+	}
+	h.before()
+	return h.FleetSettingsRecords.SetFleetSettings(ctx, s)
+}
+
+// NO STREAM ASKS FOR FEWER COPIES THAN A NODE THAT RUNS GOES BY, which couldn't start again: it is said which node that is, and once it goes by
+// fewer they do.
+//
+// Mutations: ask for fewer all the same, or where nobody could tell; leave out who goes by more.
+func TestNoStreamAsksForFewerCopiesThanANodeGoesBy(t *testing.T) {
+	t.Parallel()
+	w := streamsOf(t, map[string]uint64{"A": 10, "B": 20})
+	for name := range w.streams {
+		w.has(name, 3)
+	}
+	w.wants(`{"stream":{"replicas":3}}`)
+	w.loses("node-c")
+	f := w.holder("node-a")
+	w.needs = copiesNeeded{"node-a": 0, "node-b": 3}
+	w.looks(f, copiesPath, `0 of 2 have 2: the broker has found no server for every copy of "A" and 1 more, and nothing new can read them `+
+		`meanwhile: "node-b" goes by 3 copies `+"(`stream.sync`)")
+	w.needs, w.needless = nil, errors.New("no word of any node")
+	w.now = w.now.Add(time.Second)
+	if _, err := f.look(t.Context()); !errors.Is(err, w.needless) || len(w.wrote) > 0 {
+		t.Errorf("where nobody can tell it writes %q and ends with %v", w.wrote, err)
+	}
+	w.needless = nil
+	w.looks(f, copiesPath, `0 of 2 have 2: "A" and 1 more can't keep 3 copies: the broker has 2 servers, and each copy takes one of its own`, "A=2", "B=2")
+}
+
+// WHAT A REMOVED SERVER LEAVES OF THE STREAMS IS SEEN TO AS ITS REMOVAL COMES ON, by whichever node does that: nothing new can read them before.
+// It goes by what the nodes say of themselves, and Crewlet's own change is on the audit record.
+//
+// Mutations: leave the removals' word to the next look; go by nothing that a node says; leave the change off the audit record.
+func TestWhatARemovedServerLeavesIsSeenToAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet, w := newBrokerFleet(t), streamsOf(t, map[string]uint64{"A": 10})
+		w.records = fleet.record
+		w.has("A", 3)
+		fleet.present(t, member("node-b", everyRole...))
+		fleet.restsOn(t, "node-b", 3)
+		q := &toldQueue{fleetOfStreams: w}
+		e := &Engine{id: "node-a", backends: &Backends{Queue: q, Coord: fleet.leases, Fleet: fleet.record}, boot: &config.Bootstrap{}}
+		e.profile.Roles, e.profile.Broker = placement.DefaultRoles(), placement.BrokerClient // Somebody else's broker, whose servers nobody asks.
+		e.startFleetSettings(t.Context())
+		e.startNodeRemovals(t.Context())
+		time.Sleep(fleetSettingsLook / 2) // Halfway to the next look.
+		synctest.Wait()
+		w.loses("node-c")
+		asksFor(t, fleet.record, nil, "node-c")
+		synctest.Wait()
+		if set, _ := w.set(); set != `{"stream":{"replicas":3}}` || len(w.wrote) > 0 {
+			t.Errorf("while node-b goes by 3 copies the fleet is set to %q, and it writes %q", set, w.wrote)
+		}
+		fleet.restsOn(t, "node-b", 0)
+		cameTo(t, fleet.record, "node-c", coord.RemovalLeaves)
+		synctest.Wait()
+		if want := []string{"A=2"}; !slices.Equal(w.wrote, want) {
+			t.Errorf("as the removal comes on it writes %q, want %q", w.wrote, want)
+		}
+		if len(q.published) != 1 || q.published[0].Type != "fleet_settings_changed" || q.published[0].Actor() != "Crewlet" {
+			t.Errorf("the audit record got %+v, want Crewlet's own change", q.published)
+		}
+		e.stopNodeRemovals()
+		e.stopFleetSettings()
+	})
 }
 
 // NO SERVER IS FILLED BY A COPY: one that has stored the most it may writes nothing any more, and once most of them have, the
@@ -879,16 +1074,21 @@ func TestTheEventsAgeIsKept(t *testing.T) {
 // WHERE NOBODY SET ANYTHING NOTHING IS WRITTEN, whatever the streams have, and the record says what that is: of copies the
 // fewest that a stream has, and how many have no more.
 //
-// Mutations: write what this node's file says; tell the most that any has; count every stream as having it.
+// Mutations: write what this node's file says; tell the most that any has; count every stream as having it; set the fleet to what the streams
+// have though each has its servers.
 func TestWhatNobodySetIsOnlyTold(t *testing.T) {
 	t.Parallel()
 	w := streamsOf(t, map[string]uint64{"A": 30, "B": 20, "E": 10})
 	w.has("B", 3)
+	w.down = []string{"node-c"}
 	f := w.holder("node-a")
 	if next := w.looks(f, copiesPath, "2 of 3 have 1"); next != fleetSettingsLook {
 		t.Errorf("it looks again after %s, want %s", next, fleetSettingsLook)
 	}
 	w.looks(f, agePath, "1 of 1 have 24")
+	if set, by := w.set(); set != "" || by != "" {
+		t.Errorf("the fleet is set to %s by %s, want nothing", set, by)
+	}
 }
 
 // A SERVER THAT RESTARTS TAKES NOTHING BACK of what the fleet has come to: a stream that doesn't answer is as it last was, and only

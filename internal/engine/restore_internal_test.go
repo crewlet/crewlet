@@ -216,13 +216,34 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// ITS OWN SNAPSHOT, which reads every log further than the backup, and a file that isn't of one.
+	snapshots := target.Store.SnapshotDirFor()
+	snapshot, strange := filepath.Join(snapshots, "snapshot-later.json"), filepath.Join(snapshots, "notes.txt")
+	if err = os.MkdirAll(snapshots, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	further := statelog.Manifest{V: statelog.ManifestVersion, TakenAt: time.Now().UTC(), Domains: map[string]statelog.DomainPosition{}}
+	for _, d := range registeredDomains() {
+		further.Domains[d.Name()] = statelog.DomainPosition{Stream: d.Stream().Name, Seq: 1<<20 + 1,
+			Holds: statelog.ConsumedRecord{Seq: 1 << 20}}
+	}
+	taken, err := json.Marshal(further)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, body := range map[string][]byte{snapshot: taken, strange: []byte("{")} {
+		if err = os.WriteFile(file, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	report, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: true})
 	if !errors.Is(err, ErrNotEmpty) {
 		t.Fatalf("a dry run onto a node holding a company = %v, want ErrNotEmpty", err)
 	}
-	if len(report.Held) != 2+len(manifest.Streams) {
-		t.Errorf("the dry run reports the node holding %v, want its two store files and "+
-			"the %d streams restored into it", report.Held, len(manifest.Streams))
+	if len(report.Held) != 3+len(manifest.Streams) || !strings.Contains(err.Error(), snapshots) {
+		t.Errorf("the dry run reports the node holding %v (%v), want its two store files, its snapshots and "+
+			"the %d streams restored into it", report.Held, err, len(manifest.Streams))
 	}
 	_, err = Restore(ctx, target, RestoreOptions{From: dir})
 	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), target.Store.Path) ||
@@ -230,8 +251,35 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 		t.Fatalf("a restore onto a node holding a company = %v, want ErrNotEmpty naming "+
 			"its store file and its streams", err)
 	}
+	for _, d := range registeredDomains() {
+		reads := " up to 1048576 "
+		if !d.ClaimsIdentity() {
+			reads = " up to 1048577 " // its rows name no record, so how far they read is all there is
+		}
+		if !strings.Contains(err.Error(), d.Stream().Name+reads) {
+			t.Errorf("the refusal %v doesn't say that the snapshot reads %s further", err, d.Stream().Name)
+		}
+	}
 	if after, err := os.Stat(target.Store.Path); err != nil || !os.SameFile(before, after) {
 		t.Fatalf("a refused restore replaced the node's store file (%v)", err)
+	}
+	if _, err = os.Stat(snapshot); err != nil {
+		t.Fatalf("a refused restore removed the node's snapshot (%v)", err)
+	}
+
+	// ONE THAT CAN'T PLACE THE DATABASES leaves the snapshots, which may be all that is left of what they held.
+	inTheWay := target.Store.Path + ".restoring"
+	if err = os.MkdirAll(filepath.Join(inTheWay, "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Restore(ctx, target, RestoreOptions{From: dir, Force: true}); !errors.Is(err, ErrPartlyRestored) {
+		t.Fatalf("a restore that can't place a database = %v, want ErrPartlyRestored", err)
+	}
+	if _, err = os.Stat(snapshot); err != nil {
+		t.Fatalf("it removed the node's snapshot (%v)", err)
+	}
+	if err = os.RemoveAll(inTheWay); err != nil {
+		t.Fatal(err)
 	}
 
 	report, err = Restore(ctx, target, RestoreOptions{From: dir, Force: true})
@@ -244,10 +292,17 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	if after, err := os.Stat(target.Store.Path); err != nil || os.SameFile(before, after) {
 		t.Fatalf("the forced restore kept the node's old store file (%v)", err)
 	}
+	if _, err = os.Stat(snapshot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the forced restore kept a snapshot of the rows it replaced (%v)", err)
+	}
+	if _, err = os.Stat(strange); err != nil {
+		t.Fatalf("the forced restore removed a file that is no snapshot (%v)", err)
+	}
 	restored, err := New(ctx, Options{Bootstrap: target, Company: directoryConfig(t)})
 	if err != nil {
 		t.Fatalf("boot the node a forced restore replaced: %v", err)
 	}
+	asksNothing(t, restored)
 	restored.Stop(context.Background())
 }
 
@@ -293,32 +348,38 @@ func TestARestoreIsRefusedOnANodeThatCannotTakeOneAlone(t *testing.T) {
 	}
 }
 
-// A BACKUP IS REFUSED ON A NODE WHOSE OBJECT STORE IS ANOTHER KIND: files that
-// ride the broker's bucket onto `s3`, and an `s3` backup's directory onto
-// `nats`; and a backup without streams onto a node with no external broker.
+// A BACKUP IS REFUSED ON A NODE THAT CANNOT TAKE ALL OF IT: files that ride the
+// broker's bucket onto `s3`, and onto the node's own broker, one server by
+// itself, a backup without streams or with streams of several copies. Another's
+// broker decides that itself, and files in a directory go wherever the node says.
 func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
 	t.Parallel()
-	nats, s3 := testBootstrap(t), testBootstrap(t)
+	nats, s3, external := testBootstrap(t), testBootstrap(t), testBootstrap(t)
 	s3.Store.Objects.Backend = config.ObjectBackendS3
-	streams := []backup.StreamArtifact{{Name: "OBJ_crewlet_files"}}
-	cases := map[string]struct {
-		b *config.Bootstrap
-		m backup.Manifest
+	external.Stream = config.Stream{Type: config.StreamNATS, URL: "nats://broker.example:4222"}
+	streams := func(copies int) []backup.StreamArtifact {
+		return []backup.StreamArtifact{{Name: "CREWLET_A", Config: json.RawMessage("{}"), State: json.RawMessage("{}")},
+			{Name: "OBJ_crewlet_files", Config: json.RawMessage(fmt.Sprintf(`{"num_replicas":%d}`, copies)), State: json.RawMessage("{}")}}
+	}
+	rides, apart := &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}, &backup.ObjectArtifact{Dir: "objects"}
+	for name, c := range map[string]struct {
+		b    *config.Bootstrap
+		m    backup.Manifest
+		want error
 	}{
-		"bucket files onto s3": {&s3, backup.Manifest{Streams: streams,
-			Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}},
-		"an s3 directory onto nats": {&nats, backup.Manifest{Streams: streams,
-			Objects: &backup.ObjectArtifact{Dir: "objects"}}},
-		"no streams onto an embedded broker": {&nats, backup.Manifest{}},
-	}
-	for name, c := range cases {
-		if err := fits(c.b, c.m); !errors.Is(err, ErrRestoreTarget) {
-			t.Errorf("%s = %v, want ErrRestoreTarget", name, err)
+		"bucket files onto s3":                     {&s3, backup.Manifest{Streams: streams(1), Objects: rides}, ErrRestoreTarget},
+		"bucket files onto nats":                   {&nats, backup.Manifest{Streams: streams(1), Objects: rides}, nil},
+		"an s3 directory onto s3":                  {&s3, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
+		"an s3 directory onto nats":                {&nats, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
+		"no streams onto an embedded broker":       {&nats, backup.Manifest{}, ErrRestoreTarget},
+		"no streams onto an external one":          {&external, backup.Manifest{}, nil},
+		"three copies onto an embedded broker":     {&nats, backup.Manifest{Streams: streams(3)}, ErrRestoreTarget},
+		"three copies onto an external one":        {&external, backup.Manifest{Streams: streams(3)}, nil},
+		"an s3 directory onto an external cluster": {&external, backup.Manifest{Objects: apart}, nil},
+	} {
+		if err := fits(c.b, c.m); !errors.Is(err, c.want) {
+			t.Errorf("%s = %v, want %v", name, err, c.want)
 		}
-	}
-	if err := fits(&nats, backup.Manifest{Streams: streams,
-		Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}); err != nil {
-		t.Errorf("bucket files onto nats = %v, want it to fit", err)
 	}
 }
 

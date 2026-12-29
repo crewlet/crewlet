@@ -1145,9 +1145,6 @@ func New(opts Options) (*App, error) {
 	sources.Verifiable = func(ctx context.Context) []string {
 		return opts.Runtime.Snapshot(ctx).VerifiableSources
 	}
-	sources.Held = func(ctx context.Context) map[string]string {
-		return opts.Runtime.Snapshot(ctx).IngressHolds
-	}
 	// WHAT THIS PRINCIPAL MAY DO, from the SAME catalogue the act route
 	// serves and the same authority every one of its tools is decided by:
 	// a list computed anywhere else would be a second opinion about which
@@ -1615,9 +1612,7 @@ func (o Options) missing() error {
 		{"Sources.Coord", o.Sources.Coord == nil},
 		{"Inbound.Publisher", o.Inbound.Publisher == nil},
 		{"Inbound.Claims", o.Inbound.Claims == nil},
-		{"Inbound.Secrets", o.Inbound.Secrets == nil},
 		{"Inbound.SettingsAt", o.Inbound.SettingsAt == nil},
-		{"Inbound.CloudIDs", o.Inbound.CloudIDs == nil},
 		{"Config", o.Config == nil},
 		{"Secrets", o.Secrets == nil},
 		{"Setup", o.Setup == nil},
@@ -1726,18 +1721,16 @@ func deploymentPolicy(pattern string) authz.Policy {
 }
 
 // Inbound is what the webhook edge needs that only the surrounding process
-// has: somewhere to republish a delivery, the epoch's verification material,
-// and the cross-process dedupe.
+// has: somewhere to republish a delivery, and the cross-process dedupe.
 //
 // The rest (whether a revision is active, the clock) comes from the app, so it
-// cannot be wired differently here than elsewhere on this node. It needs no
-// event log or live stream: a delivery's row and live envelope both come from
-// the record it PUBLISHES, through the publish listener and every node's
-// projection. Publisher, Claims, Secrets and SettingsAt are required; see
-// [Options]. Mounted on every node serving the API, each of which runs the
-// queue a delivery is republished onto.
+// cannot be wired differently here than elsewhere on this node. It needs no event
+// log or live stream: a delivery's row and live envelope both come from the
+// record it PUBLISHES, through the publish listener and every node's projection.
+// Publisher, Claims and SettingsAt are required; see [Options]. Mounted on every
+// node serving the API, each of which runs the queue a delivery is republished
+// onto.
 type Inbound struct {
-	Secrets   func() webhooks.Secrets
 	Publisher queue.Publisher
 	Claims    coord.Claims
 
@@ -1749,14 +1742,6 @@ type Inbound struct {
 	// asked for one again, for as long as it can. See [webhooks.Options.Deliveries].
 	Deliveries webhooks.DeliveryMemory
 
-	// Keys verifies Forge invocation tokens. Nil uses Atlassian's
-	// published JWKS.
-	Keys webhooks.KeySource
-
-	// CloudIDs reads a url-named Cloud site's cloud id for the Forge route:
-	// the engine's one reader, shared with the node's passes and setup.
-	CloudIDs webhooks.CloudIDSource
-
 	// Modules answers for the company's modules. See [webhooks.Options.Modules].
 	Modules webhooks.Modules
 }
@@ -1766,12 +1751,9 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 	now func() time.Time) error {
 
 	receiver, err := webhooks.New(webhooks.Options{
-		Secrets:    in.Secrets,
 		Publisher:  in.Publisher,
 		Claims:     in.Claims,
 		Deliveries: in.Deliveries,
-		Keys:       in.Keys,
-		CloudIDs:   in.CloudIDs,
 		Configured: a.Configured,
 		SettingsAt: in.SettingsAt,
 		Now:        now,

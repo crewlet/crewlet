@@ -83,7 +83,7 @@ type BoxFileLine struct {
 
 // BoxLine is one variable in a seat's box: Name set to Value, as configured
 // and never what it resolves to. A credential holds the seat's own sealed or
-// issued name as a whole reference (`${GOOGLE_CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
+// issued name as a whole reference (`${CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
 // literal or a reference, or one of the box's files' paths from its home
 // (`~/.config/crewlet/token`).
 type BoxLine struct {
@@ -110,6 +110,10 @@ type Answer struct {
 
 	// Name is what the integration is called ([KindNameIn]).
 	Name string `json:"name"`
+
+	// Unconnected is an integration that the company has no use of
+	// ([Unconnected]): an agent that is on waits for it.
+	Unconnected bool `json:"unconnected"`
 
 	// Syncing is a sync in flight for this kind, started at StartedAt.
 	Syncing   bool      `json:"syncing"`
@@ -254,8 +258,6 @@ type OfferRefusal struct {
 	Field  RefusalField `json:"field"`
 	Detail string       `json:"detail"`
 
-	// Offered is what the vendor offers instead, where a list says it;
-	// Required is the level a set must hold ([Options.RequiredLevel]).
-	Offered  []string `json:"offered,omitempty"`
-	Required string   `json:"required,omitempty"`
+	// Offered is what the vendor offers instead, where a list says it.
+	Offered []string `json:"offered,omitempty"`
 }
