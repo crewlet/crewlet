@@ -31,11 +31,10 @@ func (e *Engine) askedOf(req Request, turn *turnctx.Turn, heard prefetch.Heard) 
 // wokeBy is what evs, which woke turn, say, by who wrote it: each message by its label
 // ([notify.SalientMessages]), under the name of a colleague who isn't the one that asked.
 //
-// A TITLE IS THE COMPANY'S ON A SURFACE OF THE ENGINE'S ALONE. A vendor's app doesn't say who wrote one, and a
-// stranger's ticket is handed on with it. NOR IS ITS TEXT AN ORDER there but where whoever caused the notice wrote it
-// themselves ([notify.SalientMessage.ByActor]): a colleague's comment is theirs, and a ticket that they hand on may be
-// anybody's, or an agent's that wrote it at work with an outsider's words, which was looked up for nobody but whoever
-// acted ([types.ExternalNotification.SentFor]). Where evs say nothing the turn has its feed line, the engine's.
+// A TITLE IS THE COMPANY'S ON A SURFACE OF THE ENGINE'S ALONE: a vendor's app doesn't say who wrote one. A TEXT IS AN
+// ORDER THERE ONLY WHERE WHOEVER CAUSED THE NOTICE WROTE IT ([notify.SalientMessage.ByActor]): a ticket that a
+// colleague hands on may be anybody's, or an agent's from work with an outsider's words, which is looked up for
+// whoever acted alone ([types.ExternalNotification.SentFor]). Where evs say nothing the turn has its feed line.
 //
 // WHAT AN AGENT WROTE AT WORK THAT CAME WITH AN OUTSIDER'S WORDS IS NO ORDER (ADR-0109), whoever's change woke
 // the turn: its message, the title it gave, the reason of the wait it set. A colleague who assigns such an

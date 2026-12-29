@@ -14,20 +14,18 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 )
 
-// A VENDOR'S NOTICE SAYS WHOSE WORDS THE AGENT THAT CAUSED IT WAS AT WORK WITH (ADR-0109), as the engine
-// answers it for that agent and the time in which it may have been written: an outsider's, none, or that
-// it can't be told, which a service with nobody to ask says too. Nobody is asked of a person's notice, or of one
-// that the engine's own surface sends, whose writer says it. A notice of what an agent's own act came to asks of
-// all it did until then, and starts as its own work where no run of that is left, and there alone. WHO CAUSED IT
-// IS ONE ID: the actor the app names, never the name beside it, which anybody there gives themselves.
-//
-// ONE THAT NAMES NOBODY WHO CAUSED IT is the woken agent's own work with words that can't be told, a name without an
-// account being nobody; and an account that nobody here holds is a stranger's, which no carrier may say otherwise.
+// A VENDOR'S NOTICE SAYS WHOSE WORDS THE AGENT THAT CAUSED IT WAS AT WORK WITH (ADR-0109), as the engine answers it
+// for that agent and the time in which it may have been written: an outsider's, none, or that it can't be told, which
+// a service with nobody to ask says too. Nobody is asked of a person's notice, or of the engine's own surface's, whose
+// writer says it. A notice of what an agent's own act came to asks of all it did until then, and starts as its own
+// work where no run of that is left. WHO CAUSED IT IS ONE ID: the actor the app names, never the name beside it. ONE
+// THAT NAMES NOBODY is the woken agent's own work with words that can't be told, a name without an account being
+// nobody; an account that nobody here holds is a stranger's, which no carrier may say otherwise.
 //
 // Mutations, each red: ask of the seat that is woken; ask up to the instant the notice arrives, by the two minutes
-// before that, or of a comment from the start; leave a notice unsaid where it can't be told, an agent's own act's among
-// them and one that names nobody, or that act's untold where its run is gone; take a stranger's account for nobody;
-// look up the sender alone, or beside an actor that is a person's or that nobody here holds.
+// before that, or of a comment from the start; leave a notice unsaid where it can't be told, an own act's or one that
+// names nobody, or an own act's untold where its run is gone; take a stranger's account for nobody; look up the
+// sender alone, or beside an actor that is a person's or that nobody here holds.
 func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 	t.Parallel()
 	const theirs, late = "email:7d9f3b52-1111-4222-8333-444455556666", 76 * time.Hour
