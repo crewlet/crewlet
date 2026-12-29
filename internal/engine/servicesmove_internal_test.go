@@ -2,11 +2,14 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
@@ -15,6 +18,8 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -199,4 +204,63 @@ func TestAnAgentWorksWhereItsCompanyDoesAndItsNodeCan(t *testing.T) {
 			t.Errorf("the services that wait for a restart are %v, want %v", e.AwaitingRestart(e.Company().Config), want)
 		}
 	})
+}
+
+// A KEY NAMES A TASK OF THE TRACKER THAT THE COMPANY USES. One that moved to another tracker
+// and kept Gitlet may have two items under one key, and a change that names it means the new
+// one: Worklet's would be recorded on the change, and closed by its merge.
+//
+// Mutation: give the code tools the tracker that the node holds, or that of the company
+// before the apply, and the key still names the old task.
+func TestAChangeNamesNoTaskOfATrackerThatTheCompanyLeft(t *testing.T) {
+	t.Parallel()
+	const hosted = "code: {backend: gitlet}\n"
+	e := newSandboxNode(t, parseCompany(t, withOurs()+hosted))
+	servesCodeReads(t, e)
+	at := time.Now().UTC()
+	project := fmt.Sprintf("K%05d", seededProjects.Add(1))
+	mustApply(t, e, "the project", func() (worklet.WriteResult, error) {
+		return writesProject(t, e, statelog.NewOpID(at, "project"), project)
+	})
+	id := project + "-t"
+	mustApply(t, e, "the task", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.CreateTask(t.Context(), statelog.NewOpID(at, "create"), worklet.Task{
+			V: worklet.DocumentVersion, ID: id, Project: project, Type: "task", Title: "Ship it",
+			Assignee: "ceo", Status: worklet.StatusTodo, StatusGroup: worklet.GroupNotStarted,
+			Priority: worklet.PriorityNormal, CreatedAt: at, UpdatedAt: at}, nil)
+	})
+	task, err := e.native.Load().trackerReader.Task(t.Context(), id, worklet.DetailWants{},
+		statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists := func() tools.Result {
+		t.Helper()
+		entry, ok := e.ToolsFor("ceo").Lookup(builtin.CodeListChangesTool)
+		if !ok {
+			t.Fatal("an agent of a company that hosts its code on Gitlet can't list its changes")
+		}
+		c := e.Company()
+		res, err := entry.Tool.(tools.SeatCallable).CallForTurn(t.Context(), &turnctx.Turn{
+			RunID: statelog.NewOpID(time.Now(), ""), Seat: c.Org.AgentSeatByHandle("ceo"), Org: c.Org,
+			Lookups: turnctx.NewLookups(), Holds: turnctx.NewHolds(nil)}, map[string]any{"work": task.Task.Key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for _, step := range []struct {
+		company string
+		on      bool
+	}{{"", true}, {withoutOurs + hosted, false}, {withOurs() + hosted, true}} {
+		if step.company != "" {
+			applyOK(t, e, step.company)
+		}
+		if res := lists(); res.Failed == step.on || !step.on && !strings.Contains(res.Output, "`<backend>:<id>`") {
+			t.Errorf("on Worklet: %t, and %s names a task of Worklet's: %+v", step.on, task.Task.Key, res)
+		}
+		if deps := CodeToolDeps(e); (deps.Tasks != nil) != step.on || (deps.Closer != nil) != step.on {
+			t.Errorf("on Worklet: %t, and a merge can close a task of Worklet's: %t", step.on, deps.Closer != nil)
+		}
+	}
 }
