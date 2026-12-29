@@ -1,6 +1,6 @@
 /**
- * GitHub as the company's own code host: a connection to an installed module,
- * whose `link_hosts` row says how its pages are addressed and written.
+ * The company's apps as `link_hosts` answers them: each a connection to an
+ * installed module, whose row says how its pages are addressed and written.
  */
 
 import type { LinkHost } from "~/contract/integrations.ts";
@@ -60,8 +60,25 @@ export function groupedHost(owners: string[], url = "https://git.example.com"): 
   };
 }
 
-/** The mark drawn in `el`: a vendor's own, the logo a module brought, or none. */
-export function markIn(el: Element): string | null {
-  const vendor = el.querySelector("[data-vendor]")?.getAttribute("data-vendor");
-  return vendor ?? (el.querySelector("img") ? "logo" : null);
+/** A chat at `url`, a workspace of the company's, whose file says where a message is. */
+export function chatHost(url: string): LinkHost {
+  return {
+    url: `${url}/archives`,
+    app: {
+      title: "Acme Lounge",
+      logo: '<svg id="Lounge"/>',
+      forms: [
+        {
+          address: `${url}/archives/{channel}/{message}`,
+          shown: `Message in ${new URL(url).host}`,
+          change: false,
+        },
+      ],
+    },
+  };
+}
+
+/** The mark drawn in `el`: the logo a module brought, or none. */
+export function markIn(el: Element): "logo" | null {
+  return el.querySelector("img.module-logo") ? "logo" : null;
 }

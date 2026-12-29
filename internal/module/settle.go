@@ -52,6 +52,11 @@ type spot struct {
 	// host says that it is part of a host.
 	host bool
 
+	// brought says that the front of the host may be what the vendor said to the program:
+	// only a link is drawn there, and no request goes to it. It is where the agents are and
+	// not which one an agent is, so nothing here is the engine's own word for one.
+	brought bool
+
 	// optional says that what it stands in is left out where there is no
 	// value for it, so an option may lack one of the others' further values.
 	optional bool
@@ -203,7 +208,8 @@ func (h *held) pair() Make {
 func (h *held) mayLack(further string) bool {
 	s := h.setting
 	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle || s.MayLack(further)) ||
-		h.keep != nil && h.keep.SignIn != nil && h.keep.SignIn.Optional
+		h.keep != nil && (h.keep.SignIn != nil && h.keep.SignIn.Optional ||
+			h.keep.Shape != nil && further != "" && h.keep.Shape.mayLack(further))
 }
 
 // parts are the values of a credential that is several, nil for any other.
@@ -215,9 +221,9 @@ func (h *held) parts() []Kept {
 }
 
 // hasFurther reports a credential with a part of that name, a key with a public half of
-// it, a text whose pattern has a group of it, an address where it is [addressHost], or a
-// choice whose options have a further value of it: every one, or some of them where the
-// spot can do without.
+// it, a text or a kept value whose pattern has a group of it, an address where it is
+// [addressHost], or a choice whose options have a further value of it: every one, or some of
+// them where the spot can do without.
 func (h *held) hasFurther(name string, some bool) bool {
 	switch {
 	case h.setting != nil && h.setting.Kind == SettingURL:
@@ -226,6 +232,8 @@ func (h *held) hasFurther(name string, some bool) bool {
 		return slices.Contains(h.setting.parts(), name)
 	case h.pair() != "":
 		return slices.Contains(h.pair().Publics(), name)
+	case h.keep != nil && h.keep.Shape != nil:
+		return slices.Contains(h.keep.Shape.parts(), name)
 	case h.setting == nil || h.setting.Kind != SettingChoice:
 		return slices.ContainsFunc(h.parts(), func(p Kept) bool { return p.Name == name })
 	}
@@ -462,7 +470,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	case u.spot.identity && scope == agentHalf.String() && !slices.Contains([]string{"handle", "short"}, name):
 		u.at.fail(notWho, u.place)
 		return
-	case scope == agentHalf.String() && u.spot.half == agentHalf && slices.Contains(engineOwn, name):
+	case scope == agentHalf.String() && u.spot.half == agentHalf && !u.spot.brought && slices.Contains(engineOwn, name):
 		if u.spot.signs {
 			u.at.fail(noSecret, u.place)
 		}
@@ -613,6 +621,12 @@ func (r *reader) settleHost(u use, v *held) {
 	text := u.at.node.Value
 	whole := text == "{"+u.place+"}" && u.place == valuePlace(u.place)
 	switch {
+	case u.spot.brought && v.keep != nil:
+		// NOBODY READ IT before people press the link, so the file writes whose name it ends
+		// in, two parts at least: `.example.com`, and not `.com`.
+		if end := text[strings.LastIndex(text, "}")+1:]; !strings.HasPrefix(end, ".") || strings.Count(end, ".") < 2 {
+			u.at.fail("names {%s}, which nobody of the company reads: write what the host's name ends in after it, as {%[1]s}.example.com", u.place)
+		}
 	case v.setting == nil:
 		u.at.fail("names {%s}, which is no setting", u.place)
 	case v.setting.Kind == SettingChoice:
@@ -659,6 +673,11 @@ func known(u use, values map[half]map[string]*held) string {
 			}
 			if len(v.parts()) == 0 {
 				names = append(names, own)
+			}
+			if v.keep != nil {
+				for _, p := range v.keep.Shape.parts() {
+					names = append(names, own+"."+p)
+				}
 			}
 			if v.setting == nil {
 				continue
