@@ -34,7 +34,10 @@
 // and whoever made it puts the object again. That takes no clock, and nobody's word that every node knows: what step 3
 // waits for only saves a put its second try.
 //
-// GOING BACK is the same steps toward the store that the files came from, from wherever the move was.
+// THE RECORD SAYS HOW FAR A MOVE IS, and [Next] what comes next: from the record, the store that the files are to be in,
+// what the nodes say of themselves and the last pass, and from nothing else. So a [Mover] may end at any moment, and
+// whoever looks next goes on. Somebody who wants the files elsewhere on the way, or back, only says where: what comes next
+// leads there from wherever they are.
 //
 // # What can't be read whole
 //
@@ -42,6 +45,9 @@
 // left may be the only thing to repair it from, so somebody has to bring the file back or delete it first. Whether a row
 // names it is asked of rows as new as the logs, since the ones that a node holds may be older. What the company isn't owed
 // is left behind ([Report.Left]): the engine builds it again, or nothing names it.
+//
+// SO DOES A STORE THAT DOESN'T ANSWER, until it does or somebody gives it up ([Look.Without]). What it still gives then is
+// copied first, and only what no other store has is lost with it.
 //
 // ANY OTHER FAILURE IS THAT OBJECT'S ALONE ([Report.Failed]): the pass goes on, and the next one tries it again. Only
 // [failedInARow] of them with none done between are the store's, and end the pass.
