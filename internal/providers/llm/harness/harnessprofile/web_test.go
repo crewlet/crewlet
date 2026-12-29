@@ -77,8 +77,8 @@ func TestWebDeniedIsRefusedOnAProfileWithNoDenial(t *testing.T) {
 	}
 }
 
-// A HARNESS WITH NO WEB TOOL RUNS DENIED AS IT STANDS. A profile saying it has
-// none on any route (no_web_tools) has nothing for a denial to turn off, so an
+// A HARNESS WITH NO WEB TOOL RUNS DENIED AS IT STANDS. A profile saying its calls
+// have none (no_web_tools) has nothing for a denial to turn off, so an
 // entry's `web_tools: denied` is accepted and runs the seats' argv and seeds,
 // and the profile counts as one that can run without the web.
 //
