@@ -63,6 +63,7 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 				"detail", "what this member knew of its short copies can't be read or cleaned up; they are found again within a minute of its start")
 		}
 	}
+	copiesBlocks(storeDir)
 	unread(finishHalves(storeDir))
 	kept, err := setAsideIn(storeDir, func(string) bool { return true }, time.Now())
 	unread(err)

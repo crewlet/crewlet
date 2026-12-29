@@ -284,11 +284,11 @@
 //
 // While the whole copy is down, the short ones have nobody to compare with that holds
 // more, and one leads until it is back. Where that one compacted its raft log
-// meanwhile, its snapshot makes the whole copy short too, before any look, and nothing
-// is left to compare with. NO ABSENCE IS SHORT ENOUGH: a member compacts every two to
-// three minutes from its own start, after 8 MB or 65,536 writes, and as soon as it is
-// elected if it never did. Measured: absences of 40 s that met the first cost the whole
-// copy in 33 of 40, and ones of up to 10 s that met none cost it in none of 160. A member that
+// meanwhile, its snapshot makes the whole copy short too, before any look. Then the files
+// that its member keeps are what is left (internal/shortcopy/lastwhole), and no alarm says so.
+// NO ABSENCE IS SHORT ENOUGH: a member compacts every two to three minutes from its own
+// start, after 8 MB or 65,536 writes, and when elected if it never did. Measured: absences of
+// 40 s that met the first cost the copy in 33 of 40, and ones of up to 10 s in none of 160. A member that
 // lost messages and comes back with others that were stopped before the last one can do
 // the same within milliseconds of its election: a race the hand-over can lose.
 // A consumer led by a short copy until the look, or of a single copy placed on it,
@@ -390,8 +390,9 @@ type streamCopy struct {
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []peerID
-	// leads is whether it leads the stream, and leader who does by its account.
+	// leads is whether it leads the stream, ledFor for how long, and leader who does by its account.
 	leads  bool
+	ledFor time.Duration
 	leader peerID
 
 	msgs, first, last uint64
@@ -459,6 +460,9 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 				moving: s.Cluster.Desired != nil, members: []peerID{member}, stands: streamOf(s)}
 			if c.msgs > 0 {
 				c.firstAt = s.State.FirstTime
+			}
+			if c.leads && s.Cluster.LeaderSince != nil {
+				c.ledFor = info.Now.Sub(*s.Cluster.LeaderSince)
 			}
 			if leader != "" && leader != member {
 				c.members = append(c.members, leader)

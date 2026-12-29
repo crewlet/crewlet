@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
+	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 )
 
 const (
@@ -218,7 +219,7 @@ func HeldAlone(storeDir, self string) ([]string, error) {
 // Forget removes what a member's last run left for its next start, for one that runs
 // alone from now on: it has nobody to be refilled from.
 func Forget(storeDir string) error {
-	return errors.Join(removeState(storeDir, listFile), removeState(storeDir, knownFile))
+	return errors.Join(removeState(storeDir, listFile), removeState(storeDir, knownFile), forgetWholes(storeDir))
 }
 
 func readKnown(storeDir string) (map[string]known, error) {
@@ -280,7 +281,7 @@ func removeState(storeDir, name string) error {
 
 // blockSizes is the block files of a directory with their sizes.
 func blockSizes(dir string) (map[string]int64, error) {
-	names, _, err := blocksIn(dir)
+	names, _, err := lastwhole.BlocksIn(dir)
 	if err != nil {
 		return nil, err
 	}

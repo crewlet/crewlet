@@ -361,6 +361,7 @@
 | `brokerleave` | Decides, among the embedded broker's members, whether one of them can leave the cluster now. |
 | `brokerleave/brokerleavetest` | TEST-ONLY: carries the members' questions and answers between them in one process, each to whom a test lets it reach. |
 | `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes every lead off it, and refills and reports it until whole. |
+| `shortcopy/lastwhole` | Keeps the blocks that a member's stream copies had when every copy was last whole, as second names for the server's own files. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
 | `jwks` | The one cached, singleflight reader of a published JSON Web Key Set (RSA keys only): what the Forge relay verifies Atlassian's signed token against, and the one place that decides what a key set is trusted to say. |

@@ -112,6 +112,10 @@ type Watch struct {
 	// and mends whether this one does ([mender.tidies]).
 	judging sync.Mutex
 	mends   bool
+	// wholes is that one's too, kept what [Watch.Kept] says, and needed what [Watch.LeaveFree] was told.
+	wholes wholes
+	kept   Kept
+	needed func() (int64, error)
 }
 
 // Start begins comparing the copies ns keeps under storeDir, stopped telling which of them it

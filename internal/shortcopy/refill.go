@@ -105,6 +105,8 @@ type mender struct {
 	keeping bool
 	// warned is when the room the old blocks take was last warned about.
 	warned time.Time
+	// untold is the old blocks that are no copy's taken anew ([outcomeUntold]), by stream.
+	untold map[string][]*aside
 }
 
 func newMender(w *Watch) *mender {
@@ -192,6 +194,7 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	m.ends.next()
 	m.raiseLeft(ctx, own, now)
 	kept, err := m.keep(ctx, own, now)
+	m.renews(ctx, own, now)
 	m.halts(own, now)
 	m.takeNext(ctx, own, kept, err, now)
 }
@@ -225,6 +228,7 @@ func (m *mender) tidies(ctx context.Context, now time.Time) {
 	}
 	m.ends.next()
 	_, _ = m.keep(ctx, own, now) // It logs what it can't read, and tries again.
+	m.renews(ctx, own, now)
 }
 
 // halts notes which of the short streams take no writes now, and without whom.
@@ -753,6 +757,7 @@ func (w *Watch) lacksRoom(leader streamCopy) string {
 		return "the volume's free space can't be read: " + err.Error()
 	}
 	if needs := int64(leader.bytes) + roomLeft; free < needs {
+		w.wholes.wanted = max(w.wholes.wanted, needs)
 		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
 	}
 	return ""
@@ -1023,8 +1028,13 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	if err != nil {
 		log.Warn("stream_blocks_unread", "error", err, "detail", "what is set aside on this member can't be read or cleaned up; tried again in a few seconds")
 	}
-	out, filling := map[string][]*aside{}, map[string]Short{}
+	out, untold, filling := map[string][]*aside{}, map[string][]*aside{}, map[string]Short{}
+	gaveUp, bytes := 0, int64(0)
 	for _, a := range all {
+		into := out
+		if a.Outcome == outcomeUntold {
+			into = untold
+		}
 		state := m.groupOf(ctx, a.Stream, own, now)
 		switch since, seen := m.short[a.Stream]; {
 		case state != groupShort:
@@ -1043,17 +1053,22 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		if a.Outcome == outcomeOpen && !a.used {
 			filling[a.Stream] = a.short()
 		}
-		if a.look(state, now) {
+		noRoom := a.Outcome == outcomeUntold && m.w.wholes.tight
+		if a.look(state, now) || noRoom {
 			if removeErr := a.remove(); removeErr != nil {
 				log.Warn("stream_blocks_unread", "error", removeErr)
-				out[a.Stream] = append(out[a.Stream], a)
+				into[a.Stream] = append(into[a.Stream], a)
+				continue
+			}
+			if noRoom {
+				gaveUp, bytes = gaveUp+1, bytes+a.Bytes
 				continue
 			}
 			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes,
 				"detail", "every copy of the stream has been whole for three days, so the blocks this member set aside are gone")
 			continue
 		}
-		out[a.Stream] = append(out[a.Stream], a)
+		into[a.Stream] = append(into[a.Stream], a)
 		if !a.Whole.Equal(was) || a.Seen.Sub(a.noted) >= noteEvery || open && a.Outcome != outcomeOpen {
 			if noteErr := a.note(); noteErr != nil {
 				log.Warn("stream_blocks_unread", "stream", a.Stream, "error", noteErr)
@@ -1071,8 +1086,9 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
 	m.w.remember()
-	m.keeping = len(out) > 0
-	if m.keeping && now.Sub(m.warned) >= awayFor {
+	m.givenUp(gaveUp, bytes)
+	m.untold, m.keeping = untold, len(out)+len(untold) > 0
+	if len(out) > 0 && now.Sub(m.warned) >= awayFor {
 		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {
 			m.warned = now
 			log.Warn("stream_blocks_hold_space", "dir", filepath.Join(m.w.storeDir, AsideDir), "streams", len(out), "free_bytes", free,

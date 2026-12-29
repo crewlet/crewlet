@@ -5,17 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
+	"github.com/crewlet/crewlet/internal/shortcopy/lastwhole"
 )
 
 const (
@@ -40,9 +39,8 @@ const (
 	// unfinished ends the name of a directory not all blocks are in yet.
 	unfinished = ".part"
 
-	// blocksDir and blockSuffix are nats-server's: a stream's messages, in files
-	// numbered from 1.
-	blocksDir, blockSuffix = "msgs", ".blk"
+	// blocksDir is nats-server's: a stream's messages.
+	blocksDir = lastwhole.BlocksDir
 
 	// roomLeft is what a volume keeps free beside a copy taken anew: a full one
 	// stops every stream of the member. What a backup leaves free too.
@@ -75,6 +73,9 @@ const (
 	// log, after a crash while that one was let go, or since the log couldn't be moved
 	// ([aside.takeLog]). It says nothing of the volume's files, so it doesn't count as a try.
 	outcomeCut outcome = "cut"
+	// outcomeUntold is no copy taken anew, but blocks this member had when all copies were last whole, of which
+	// nobody can tell why they went ([mender.renews]).
+	outcomeUntold outcome = "untold"
 )
 
 // aside is a copy set aside, and what its note says.
@@ -246,7 +247,7 @@ func (a *aside) known() known {
 // anew.
 func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 	from := filepath.Join(streamDir(storeDir, k.Stream), blocksDir)
-	blocks, last, err := blocksIn(from)
+	blocks, last, err := lastwhole.BlocksIn(from)
 	if err != nil {
 		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", k.Stream, err)
 	}
@@ -263,12 +264,7 @@ func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 		}
 	}
 	if err == nil {
-		err = os.Rename(part.dir, a.dir)
-	}
-	for _, dir := range []string{filepath.Dir(a.dir), filepath.Join(storeDir, AsideDir), storeDir} {
-		if err == nil {
-			err = hostbox.SyncDir(dir)
-		}
+		err = part.named(storeDir, a.dir)
 	}
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", k.Stream, err),
@@ -276,6 +272,17 @@ func setAside(storeDir string, k known, now time.Time) (*aside, error) {
 	}
 	a.Bytes = part.Bytes
 	return a, nil
+}
+
+// named gives a's directory, which has all its blocks, the name dir.
+func (a *aside) named(storeDir, dir string) error {
+	err := os.Rename(a.dir, dir)
+	for _, in := range []string{filepath.Dir(dir), filepath.Join(storeDir, AsideDir), storeDir} {
+		if err == nil {
+			err = hostbox.SyncDir(in)
+		}
+	}
+	return err
 }
 
 func (a *aside) fill(from string, blocks []string, last string) error {
@@ -287,7 +294,7 @@ func (a *aside) fill(from string, blocks []string, last string) error {
 		at := filepath.Join(from, name)
 		var err error
 		if name == last {
-			err = copyFile(at, filepath.Join(to, name))
+			err = lastwhole.CopyBlock(at, filepath.Join(to, name))
 		} else {
 			err = os.Link(at, filepath.Join(to, name))
 		}
@@ -307,45 +314,6 @@ func (a *aside) fill(from string, blocks []string, last string) error {
 		return err
 	}
 	return errors.Join(hostbox.SyncDir(to), hostbox.SyncDir(a.dir))
-}
-
-func copyFile(from, to string) (err error) {
-	in, err := os.Open(from) //nolint:gosec // the node's own store directory
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // likewise
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, out.Close()) }()
-	if _, err = io.Copy(out, in); err != nil {
-		return err
-	}
-	return out.Sync()
-}
-
-// blocksIn is the block files of a directory, and the last of them: the one with
-// the highest number.
-func blocksIn(dir string) (names []string, last string, err error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, "", err
-	}
-	highest := uint64(0)
-	for _, e := range entries {
-		number, isBlock := strings.CutSuffix(e.Name(), blockSuffix)
-		n, err := strconv.ParseUint(number, 10, 64)
-		if !isBlock || err != nil {
-			continue
-		}
-		names = append(names, e.Name())
-		if last == "" || n > highest {
-			highest, last = n, e.Name()
-		}
-	}
-	return names, last, nil
 }
 
 // setAsideIn reads what a member has set aside, and removes what one that stopped

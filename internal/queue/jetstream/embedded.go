@@ -427,6 +427,23 @@ func (q *Queue) CopiesSetAside() []shortcopy.SetAside {
 	return q.embedded.copies.SetAside()
 }
 
+// LastWholeCopies is the blocks that this node's embedded broker keeps of copies as they were when all were last
+// whole ([shortcopy.Watch.Kept]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) LastWholeCopies() shortcopy.Kept {
+	if q.embedded == nil {
+		return shortcopy.Kept{}
+	}
+	return q.embedded.copies.Kept()
+}
+
+// LeaveFree tells this node's embedded broker how much of its volume the blocks of [Queue.LastWholeCopies] may not
+// take ([shortcopy.Watch.LeaveFree]).
+func (q *Queue) LeaveFree(bytes func() (int64, error)) {
+	if q.embedded != nil {
+		q.embedded.copies.LeaveFree(bytes)
+	}
+}
+
 // UncomparedCopies is the copies that couldn't be compared with another member's for ten minutes
 // ([shortcopy.Watch.Uncompared]). Nothing where [Queue.ShortCopies] has none.
 func (q *Queue) UncomparedCopies() []shortcopy.Uncompared {
