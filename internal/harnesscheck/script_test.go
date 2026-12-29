@@ -64,6 +64,7 @@ const (
 	leaveBrief   = "check-brief-leave: start a command beside you, answer, and answer again if you are told more"
 	leaveAnswer  = "check-answer-leave"
 	leftBrief    = "check-brief-left: work beside your caller until you are stopped"
+	barredBrief  = "check-brief-barred: call each tool you are to be refused, then answer"
 	wokenAnswer  = "check-answer-woken"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
@@ -155,8 +156,10 @@ type script struct {
 	brief bool
 	// broke is each brief whose first reply was cut short ([script.cutShort]).
 	broke map[string]bool
-	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with.
+	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with, and barred
+	// the calls it makes under [barredBrief], one a request.
 	delegates string
+	barred    []wiretest.Call
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -215,6 +218,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		// Waited for, or the run may end before its sub-agent asks again.
 		return called(r.Tools[at].Call(map[string]any{"description": "the check's work", "prompt": belowBrief,
 			"subagent_type": "general-purpose", "run_in_background": false}))
+	case r.Prompted(barredBrief):
+		if at := len(r.Results); at < len(s.barred) {
+			return called(s.barred[at])
+		}
+		return answered(firstAnswer)
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
 	case ofItsLeft(r):

@@ -22,7 +22,8 @@
 // model's words once where a reply was cut short and asked for again, waits for what its
 // memory asks of a turn once it is answered and says which model refused it, and is held to its
 // cap; that has every tool its harness offers a person's session but those it is
-// refused by name, where it is refused some so ([rig.refused]);
+// refused by name, where it is refused some so ([rig.refused]), each call of one refused
+// where its harness offers it all the same ([rig.refusal]);
 // its session, kept with every field its harness wrote and carried into
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a
