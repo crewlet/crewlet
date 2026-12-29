@@ -584,12 +584,12 @@ func TestAnAnswerGoesOnlyToWhoWrote(t *testing.T) {
 		}, tools.RefusalInvalid, "about no email, so there is nobody to answer"},
 		"another agent's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
-		}, "", "Nothing is sent"},
+		}, tools.RefusalForbidden, "is another agent's, who alone writes in it"},
 		"another agent's email, handed on": {func(m *mails) *turnctx.Turn {
 			turn := m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
 			turn.ConversationKey = "worklet:ENG-1"
 			return turn
-		}, tools.RefusalForbidden, "to another agent, who alone can answer them"},
+		}, tools.RefusalForbidden, "is another agent's, who alone writes in it"},
 		"a system's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.comes(email.WhoSystem, "x"))
 		}, tools.RefusalForbidden, "A system or a site that the company listed sent this email, and nobody reads an answer to it"},
