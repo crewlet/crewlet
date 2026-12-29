@@ -147,7 +147,7 @@ test.each([
   fireEvent.change(field, { target: { value: typed } });
   save();
   expect(await screen.findByText(why)).toBeTruthy();
-  expect(foot()).toBe("Nothing was savedFix the fields marked above.");
+  expect(foot()).toBe("Nothing was savedFix what is marked above.");
   await waitFor(() => expect(document.activeElement).toBe(field));
   expect(sent(calls)).toHaveLength(who === "the engine" ? 2 : 0);
   // GONE WITH THE NEXT KEY: it was said of what stood there at the press.

@@ -441,7 +441,7 @@ describe("the form that sets email up", () => {
     expect(contact.getAttribute("aria-describedby")!.split(" ")).toContain(
       said.closest("[id]")!.id,
     );
-    expect(screen.getByText("Fix the fields marked above.")).toBeTruthy();
+    expect(screen.getByText("Fix what is marked above.")).toBeTruthy();
     expect(saves(calls)).toEqual([]);
   });
 
@@ -617,7 +617,12 @@ describe("the stop", () => {
     expect(dialog.textContent).toContain(KEEPS);
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
     expect(await screen.findByText("Write why, for whoever finds email stopped.")).toBeTruthy();
-    type(within(dialog).getByRole("textbox", { name: "Why" }), " a trial ");
+    const foot = dialog.querySelector(".modal-outcome")!;
+    expect(foot.textContent).toBe("Email wasn’t stoppedFix what is marked above.");
+    const why = within(dialog).getByRole("textbox", { name: "Why" });
+    await waitFor(() => expect(document.activeElement).toBe(why));
+    type(why, " a trial ");
+    expect(foot.textContent).toBe("");
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
     // THE ENGINE STILL ANSWERS THAT EMAIL IS ON, for some seconds: the page doesn't.
     expect(await screen.findByText(/^Email is stopped: nothing comes in/)).toBeTruthy();

@@ -272,7 +272,7 @@ test("the engine's refusal of a rule is said in the sheet, and nothing is saved"
   expect(
     within(sheet).getByText("ops-lead is not a person; an escalation goes to people"),
   ).toBeTruthy();
-  expect(within(sheet).getByText("Fix the fields marked above.")).toBeTruthy();
+  expect(within(sheet).getByText("Fix what is marked above.")).toBeTruthy();
   expect(within(sheet).queryByText(refusal)).toBeNull();
   expect(writes(calls)).toEqual([]);
 });

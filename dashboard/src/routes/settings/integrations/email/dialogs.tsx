@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { FormField, Text, Textarea, useToast } from "@crewlethq/ui";
+import { FormRefused, useMarkedFields } from "~/components/FormRefused.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
 import { Refused } from "~/components/Refused.tsx";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
@@ -46,9 +47,11 @@ export function StopDialog({
       : length > EMAIL_STOP_REASON_MAX_RUNES
         ? `Shorten it to ${EMAIL_STOP_REASON_MAX_RUNES} characters.`
         : undefined;
+  const { id, goToMarked } = useMarkedFields();
 
   async function stop() {
     setAsked(true);
+    if (wrong) goToMarked();
     if (wrong || busy) return;
     setBusy(true);
     setRefused("");
@@ -82,31 +85,39 @@ export function StopDialog({
       submitting={busy}
       onClose={onClose}
       onConfirm={stop}
-      outcome={<Refused>{refused}</Refused>}
+      outcome={
+        asked && wrong ? (
+          <FormRefused title="Email wasn’t stopped" />
+        ) : (
+          <Refused>{refused}</Refused>
+        )
+      }
     >
       <Text as="p">
         Nothing comes in and nothing leaves until an administrator lets email go on. {STOP_KEEPS}
       </Text>
-      <FormField
-        label="Why"
-        helper="For whoever finds email stopped."
-        error={asked ? wrong : undefined}
-        limit={{ length, max: EMAIL_STOP_REASON_MAX_RUNES }}
-      >
-        {(field) => (
-          <Textarea
-            id={field.id}
-            aria-describedby={field.describedBy}
-            aria-invalid={field.invalid || undefined}
-            error={field.invalid}
-            autoResize
-            rows={2}
-            value={reason}
-            readOnly={busy}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        )}
-      </FormField>
+      <div id={id}>
+        <FormField
+          label="Why"
+          helper="For whoever finds email stopped."
+          error={asked ? wrong : undefined}
+          limit={{ length, max: EMAIL_STOP_REASON_MAX_RUNES }}
+        >
+          {(field) => (
+            <Textarea
+              id={field.id}
+              aria-describedby={field.describedBy}
+              aria-invalid={field.invalid || undefined}
+              error={field.invalid}
+              autoResize
+              rows={2}
+              value={reason}
+              readOnly={busy}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          )}
+        </FormField>
+      </div>
     </ConfirmModal>
   );
 }

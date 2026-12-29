@@ -30,6 +30,7 @@ import {
   Skeleton,
   Text,
 } from "@crewlethq/ui";
+import { FormRefused } from "~/components/FormRefused.tsx";
 import { Modal } from "~/components/Modal.tsx";
 import { KeyedRefused } from "~/components/Refused.tsx";
 import { PencilGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
@@ -157,7 +158,7 @@ export function ServiceAccountDialog({
           </>
         )
       }
-      outcome={<KeyedRefused answer={write.answer} />}
+      outcome={loginField.stopped ? <FormRefused /> : <KeyedRefused answer={write.answer} />}
     >
       {created ? (
         <Text as="p" variant="body">
@@ -505,7 +506,7 @@ export function EditPersonDialog({
           </>
         )
       }
-      outcome={<KeyedRefused answer={write.answer} />}
+      outcome={loginField.stopped ? <FormRefused /> : <KeyedRefused answer={write.answer} />}
     >
       <FormField
         label="Name"
@@ -589,14 +590,18 @@ export function EditPersonDialog({
  */
 function useLoginField(problem: string | null) {
   const [shown, setShown] = useState(false);
+  const [pressed, setPressed] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   return {
     ref,
     error: shown ? (problem ?? undefined) : undefined,
+    /** The login stopped the form's press, which its dialog says on the foot. */
+    stopped: pressed && problem !== null,
     onBlur: () => setShown(true),
     /** Whether the login is refused; says so, and focuses the field, if it is. */
     refuse: () => {
       setShown(true);
+      setPressed(true);
       if (problem) ref.current?.focus();
       return problem !== null;
     },
