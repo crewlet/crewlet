@@ -6278,8 +6278,9 @@ last of them.
 
 **`evictions_unreadable`** is `true` on an identity-claiming log's row when the
 answering node could not read that log's evictions while assembling the report
-(a failed store read, or its replicated estate closed for a snapshot adoption's
-rename or a shutdown), and absent otherwise. An unread log contributes no
+(a failed store read, its replicated estate closed for a snapshot adoption's
+rename or a shutdown, or a log that a reanchor on another node has left it behind
+on and that has no leader now), and absent otherwise. An unread log contributes no
 tombstone, so every node reads as **not** evicted there and stays counted (the
 trim's conservative side), and "not evicted" is then not an answer. Read it
 before concluding a node was readmitted; both `crewlet retention status` and
@@ -9148,7 +9149,8 @@ count, drain state, start time and `admin`, and no posture, never the `serve`
 its readiness probe falls back to.
 
 `appliers_ready` of `appliers_total` counts the node's state-log appliers (one
-per domain, run by every data node from boot) and how many are current. It
+per domain, run by every data node from boot) and how many are current; one
+whose log has no leader can't tell, and counts as not. It
 differs from `config_epoch`: a node can hold the current revision and still be
 applying the records its copy derives from, and a node that is behind keeps its
 seats but claims no new ones until level ([a copy that is

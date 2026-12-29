@@ -9,8 +9,7 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/nats-io/nats.go/jetstream"
-
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -119,14 +118,14 @@ const serverVersionKey = "_nats.ver"
 // A LOG LINE AND NOT A REFUSAL: while a cluster is upgraded one server at a
 // time, some stream's leader is nearly always an old one, and refusing would
 // keep every node down until the last is done.
-func (q *Queue) nameHolder(stream string, info *jetstream.StreamInfo) {
-	if q.cfg.URL == "" || info == nil || info.Cluster == nil {
+func (q *Queue) nameHolder(stream string, set jsapi.Settings) {
+	// A server in no cluster names itself; a member that names none leads nothing.
+	leader := set.Leader
+	if q.cfg.URL == "" || leader == "" {
 		return
 	}
-	// A server in no cluster names itself.
-	leader := info.Cluster.Leader
 	server := fmt.Sprintf("the server %q, which leads the stream %q,", leader, stream)
-	announced, says := info.Config.Metadata[serverVersionKey]
+	announced, says := set.Config.Metadata[serverVersionKey]
 	err := runsASupportedRelease(server, announced)
 	if !says {
 		err = fmt.Errorf("%w: %s says no version of its own, as none before 2.11 does: "+

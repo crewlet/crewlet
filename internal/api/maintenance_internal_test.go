@@ -72,12 +72,12 @@ func TestAMaintenanceNodeServesAFilesBytesAndWritesNone(t *testing.T) {
 // no floor it published, and a report of zeros there would claim a perfectly
 // trimmed log.
 //
-// Mutation: answer a source whatever RetentionReport says and the maintenance
+// Mutation: answer a source whatever TrimArmed says and the maintenance
 // node registers the question; answer nil always and the node in service
 // loses it. Each goes red.
 func TestARetentionSourceIsAnsweredWhereATrimRuns(t *testing.T) {
 	t.Parallel()
-	source := RetentionSource(t.Context(), nodeEngine(t, ""))
+	source := RetentionSource(nodeEngine(t, ""))
 	if source == nil {
 		t.Fatal("a node in service answers no retention question")
 	}
@@ -85,7 +85,7 @@ func TestARetentionSourceIsAnsweredWhereATrimRuns(t *testing.T) {
 		t.Errorf("a node in service answers its retention question with %T, "+
 			"want its trim's report", source(t.Context()))
 	}
-	if RetentionSource(t.Context(), nodeEngine(t, statelog.ModeMaintenance)) != nil {
+	if RetentionSource(nodeEngine(t, statelog.ModeMaintenance)) != nil {
 		t.Error("a node in a maintenance mode, which arms no trim, answers a " +
 			"retention question")
 	}
