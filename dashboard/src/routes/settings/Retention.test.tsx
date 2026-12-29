@@ -655,9 +655,13 @@ test("the checks say what was left out for what a re-anchor gave up", () => {
     />,
   );
   expect(
-    screen.getByText(/^12 changes were left out.*generation 4.*room-3 at 812, written by node-b\.$/),
+    screen.getByText(
+      /^12 changes made before generation 4 was opened were left out.*room-3 at 812, written by node-b\.$/,
+    ),
   ).toBeTruthy();
-  expect(screen.getByText(/^1 change was left out.*generation 2.* at 90/)).toBeTruthy();
+  expect(
+    screen.getByText(/^1 change made before generation 2 was opened was left out.* at 90/),
+  ).toBeTruthy();
 });
 
 // A DOMAIN THIS NODE REFUSES SAYS SO ABOVE EVERYTHING ELSE ABOUT IT, NAMING THE

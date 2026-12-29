@@ -334,8 +334,8 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 				refusalCode(*r), r.Detail)
 		}
 		for _, left := range d.LeftOut {
-			fmt.Fprintf(stdout, "LEFT OUT %s: %s, for what they build on was given up when generation %d was opened. "+
-				"The newest is %s.\n", d.Domain, words.Count(int(left.Count), "record", "records"), left.Generation, left.Newest)
+			fmt.Fprintf(stdout, "LEFT OUT %s: %s written before generation %d was opened, since what they build on was "+
+				"given up. The newest is %s.\n", d.Domain, words.Count(int(left.Count), "record", "records"), left.Generation, left.Newest)
 		}
 	}
 

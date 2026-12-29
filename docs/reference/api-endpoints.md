@@ -6233,9 +6233,10 @@ node's `read` is past the rows that reach furthest, no node is `furthest`.
 
 **`left_out`** is present where the answering node left out records because they
 [build on what a reanchor gave up](../guides/retention.md#what-goes-with-a-decided-loss).
-It has an entry for each such reanchor, the newest first: the `generation` it
-opened, the `count`, and the `newest` record left out (`seq`, `kind`, `subject`,
-`writer`, `op_id`, `stored_at`).
+It has an entry for each `generation` that was opened after such records were
+written, the newest first, with their `count` and the `newest` of them (`seq`,
+`kind`, `subject`, `writer`, `op_id`, `stored_at`). Two nodes at one record of
+one generation say the same.
 
 Each node's per-domain row carries **`generation_state`**: `current`, `left`
 (a generation the log has since left, or a stream it had before it was built

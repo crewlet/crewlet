@@ -166,8 +166,8 @@ type DomainReport struct {
 	LostRecords []RowsReach `json:"lost_records,omitempty"`
 
 	// LeftOut is the records that this node left out because they build on what
-	// a reanchor gave up, by the reanchor and the newest first
-	// ([ReasonRowLost]); absent where there are none.
+	// a reanchor gave up, by the generation that was opened after they were
+	// written and the newest first ([ReasonRowLost]); absent where there are none.
 	LeftOut []LeftOut `json:"left_out,omitempty"`
 
 	// Prose is the sentence a blocked trim leads with: the answer to the

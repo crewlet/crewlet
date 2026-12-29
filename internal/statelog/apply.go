@@ -332,6 +332,8 @@ type Runner struct {
 	// [Runner.loadCursor]: a record one of them made void is consumed into no row
 	// ([reanchorRows.voids]).
 	reanchors reanchorRows
+	// leftOut is what these rows left out, by the generation it was written in ([tables.readLeftOut]).
+	leftOut   map[uint32]LeftOut
 	deferred  Deferral
 	hasDefer  bool
 	appliedAt time.Time
@@ -2333,6 +2335,10 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 			return err
 		}
 		at, created := row.at, row.created
+		leftOut, err := r.tables.readLeftOut(ctx, tx)
+		if err != nil {
+			return err
+		}
 		d, hasDefer, err := r.tables.oldestDeferred(ctx, tx)
 		if err != nil {
 			return err
@@ -2341,7 +2347,7 @@ func (r *Runner) loadCursor(ctx context.Context) error {
 		defer r.mu.Unlock()
 		// The abandoned generations travel with the checkpoint: this loop may be
 		// resuming part-way through them, after a restart or over a peer's snapshot.
-		r.reanchors = row.reanchors
+		r.reanchors, r.leftOut = row.reanchors, leftOut
 		if found {
 			if at.Packed() != r.cursor.Packed() {
 				r.stopped = nil // another file's rows: the stop was over the last one's
@@ -3081,12 +3087,12 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil
 	}
-	opened, lacks, err := r.lacks(ctx, tx, rec)
+	lacks, err := r.lacks(ctx, tx, rec)
 	if err != nil {
 		return applyResult{}, err
 	}
 	if lacks {
-		return applyResult{gated: true, reason: ReasonRowLost}, r.tables.countLeftOut(ctx, tx, opened, rec)
+		return applyResult{gated: true, reason: ReasonRowLost}, r.tables.nameLeftOut(ctx, tx, rec)
 	}
 	var out applyResult
 	opts.Malformed = out.malformed.say

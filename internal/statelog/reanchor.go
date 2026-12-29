@@ -2466,6 +2466,14 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		placed.NewestAt = AppliedInstant(in.RemovedAt)
 	}
 
+	past := uint64(0) // of a deleted log, all of it
+	if plan.Case != ReanchorRecreated {
+		if past, err = d.leftOutPast(post, t, in, plan.Cursor, lacked); err != nil {
+			return ReanchorPlan{}, stoppedReanchor(err, "what this node's rows left out couldn't be held against %s. Nothing "+
+				"is committed, so re-running the reanchor repeats it", spec.Name)
+		}
+	}
+
 	// THE ONE CHECKPOINT, and with it who is evicted. A log built again is read from its
 	// beginning, so of the deleted one's only those this record carries stay, each from the
 	// record on: a log deleted again before the applier comes to it would lose them. Where
@@ -2494,7 +2502,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		}
 		row := reanchorRow{from: plan.From, staleAfter: plan.StaleAfter, takenOver: takenOver, held: sayRows[0].Held,
 			lacked: lacked, missed: missed}
-		if err := t.reanchorCursor(post, tx, placed, row, plan.keeps(), d.Now()); err != nil {
+		if err := t.reanchorCursor(post, tx, placed, row, plan.keeps(), past, d.Now()); err != nil {
 			return err
 		}
 		return t.endReanchors(post, tx, before)

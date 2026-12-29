@@ -1554,9 +1554,9 @@ export function Checks({ domain: d }: { domain: RetentionDomain }) {
 function LeftOut({ domain: d }: { domain: RetentionDomain }) {
   return d.left_out?.map((left) => (
     <p key={left.generation} className="t-caption muted">
-      {left.count === 1 ? "1 change was" : `${left.count} changes were`} left out. Another change
-      that it builds on was lost when this log was re-anchored into generation {left.generation}.
-      The newest is {left.newest.subject} at {left.newest.seq}
+      {left.count === 1 ? "1 change" : `${left.count} changes`} made before generation{" "}
+      {left.generation} was opened {left.count === 1 ? "was" : "were"} left out, since something
+      they build on was lost. The newest is {left.newest.subject} at {left.newest.seq}
       {left.newest.writer && `, written by ${left.newest.writer}`}.
     </p>
   ));

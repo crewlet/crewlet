@@ -1,10 +1,11 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -29,17 +30,28 @@ type Builder interface {
 	HoldsRow(ctx context.Context, tx *sql.Tx, row Subject) (bool, error)
 }
 
-// lostTo is whether a record of generation gen was decided from rows that a reanchor went on without, and
-// the generation the newest such reanchor opened.
+// lostTo is whether a record of generation gen was decided from rows that a reanchor went on without.
 //
-// BELOW THAT GENERATION ONLY: whoever wrote in it, or in one after it, had the rows the reanchor kept.
-func (rows reanchorRows) lostTo(gen uint32) (opened uint32, lost bool) {
+// BELOW THE GENERATION THAT ONE OPENED ONLY: whoever wrote in it, or in one after it, had the rows the
+// reanchor kept.
+func (rows reanchorRows) lostTo(gen uint32) bool {
 	for i, r := range rows {
 		if gen < r.opened && r.wentWithout(rows[i+1:]) {
-			return r.opened, true
+			return true
 		}
 	}
-	return 0, false
+	return false
+}
+
+// openedAfter is the first generation these rows stand after that was opened once gen was, 0 for none. ONE THAT IS OVER
+// COUNTS: each generation record names it ([saysRows]), so every node says the same.
+func (rows reanchorRows) openedAfter(gen uint32) (opened uint32) {
+	for _, r := range rows { // the newest first
+		if r.opened > gen {
+			opened = r.opened
+		}
+	}
+	return opened
 }
 
 // wentWithout is whether the rows r re-anchored went on without records that others were told are applied:
@@ -51,95 +63,70 @@ func (r reanchorRow) wentWithout(older reanchorRows) bool {
 		len(older) > 0 && r.held.Generation < older[0].opened
 }
 
-// LeftOut is the records that were left out because they build on what a reanchor gave up ([ReasonRowLost]).
+// LeftOut is the records that were left out because they build on what a reanchor gave up ([ReasonRowLost]), of
+// those written before one generation was opened and since the one before it was.
+//
+// BY WHEN THEY WERE WRITTEN, never by the reanchor that lost what they build on. Rows that ran through know
+// which one that was, and rows that read the log again don't: the newest generation record says what all of
+// them lack together ([ReanchoredRows.Missed]). Which generations were opened, both know.
 type LeftOut struct {
-	// Generation is the one that reanchor opened.
-	Generation uint32 `json:"generation,omitempty"`
+	// Generation is the one that was opened next.
+	Generation uint32 `json:"generation"`
 
 	// Count is how many, and Newest the last of them.
-	Count  uint64     `json:"count,omitempty"`
-	Newest TailRecord `json:"newest,omitzero"`
+	Count  uint64     `json:"count"`
+	Newest TailRecord `json:"newest"`
 }
 
-// add counts rec.
-func (l *LeftOut) add(rec Record) {
-	l.Count++
-	l.Newest = TailRecord{Seq: rec.Position.Seq, Kind: rec.Kind, Subject: rec.Subject.String(), Writer: rec.Writer,
-		OpID: rec.OpID, StoredAt: rec.StoredAt}
-}
-
-// lacks is whether rec builds on a row that these rows went on without, and the generation the reanchor that
-// gave it up opened. False too where nothing was given up.
-func (r *Runner) lacks(ctx context.Context, tx *sql.Tx, rec Record) (opened uint32, lacks bool, err error) {
-	builder, builds := r.applier.(Builder)
-	if !builds {
-		return 0, false, nil
+// add counts more, of which newest is the last.
+func (l *LeftOut) add(count uint64, newest TailRecord) {
+	l.Count += count
+	if newest.Seq > l.Newest.Seq {
+		l.Newest = newest
 	}
-	opened, lost := r.reanchors.lostTo(rec.Gen)
-	if !lost {
-		return 0, false, nil
+}
+
+// lacks is whether rec builds on a row that these rows went on without, false too where nothing was given up.
+func (r *Runner) lacks(ctx context.Context, tx *sql.Tx, rec Record) (bool, error) {
+	builder, builds := r.applier.(Builder)
+	if !builds || !r.reanchors.lostTo(rec.Gen) {
+		return false, nil
 	}
 	needs, err := builder.BuildsOn(rec)
 	if err != nil {
-		return 0, false, fmt.Errorf("statelog: read what the record at %s builds on: %w", rec.Position, err)
+		return false, fmt.Errorf("statelog: read what the record at %s builds on: %w", rec.Position, err)
 	}
 	for _, row := range needs {
 		held, err := builder.HoldsRow(ctx, tx, row)
 		if err != nil {
-			return 0, false, fmt.Errorf("statelog: read whether %s is held, for the record at %s: %w", row,
+			return false, fmt.Errorf("statelog: read whether %s is held, for the record at %s: %w", row,
 				rec.Position, err)
 		}
 		if !held {
-			return opened, true, nil
+			return true, nil
 		}
 	}
-	return 0, false, nil
+	return false, nil
 }
 
-// countLeftOut adds rec to what the reanchor into generation opened left out, in the transaction that leaves
-// it out: a count of its own would miss one, or count one twice, wherever a node stops between the two.
-func (t tables) countLeftOut(ctx context.Context, tx *sql.Tx, opened uint32, rec Record) error {
-	var text string
-	if err := tx.QueryRowContext(ctx, `SELECT left_out FROM statelog_reanchored WHERE stream = ? AND generation = ?`,
-		t.stream, int64(opened)).Scan(&text); err != nil {
-		return fmt.Errorf("statelog: read what %s's reanchor into generation %d left out: %w", t.stream, opened, err)
-	}
-	var out LeftOut
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		return fmt.Errorf("statelog: decode what %s's reanchor into generation %d left out: %w", t.stream, opened, err)
-	}
-	out.add(rec)
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		return fmt.Errorf("statelog: encode what %s's reanchor into generation %d left out: %w", t.stream, opened, err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE statelog_reanchored SET left_out = ? WHERE stream = ? AND generation = ?`,
-		string(encoded), t.stream, int64(opened)); err != nil {
-		return fmt.Errorf("statelog: count what %s's reanchor into generation %d left out: %w", t.stream, opened, err)
-	}
-	return nil
-}
-
-// noteLeftOut is [tables.countLeftOut] in this process's memory, once its transaction committed.
+// noteLeftOut is [tables.nameLeftOut] in this process's memory, once its transaction committed.
 func (r *Runner) noteLeftOut(rec Record) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	opened, _ := r.reanchors.lostTo(rec.Gen)
-	// A COPY: whoever asks about a record reads the rows it took, without this lock ([Runner.Voided]).
-	r.reanchors = slices.Clone(r.reanchors)
-	for i := range r.reanchors {
-		if r.reanchors[i].opened == opened {
-			r.reanchors[i].leftOut.add(rec)
-		}
+	if r.leftOut == nil {
+		r.leftOut = map[uint32]LeftOut{}
 	}
+	left := r.leftOut[rec.Gen]
+	left.add(1, TailRecord{Seq: rec.Position.Seq, Kind: rec.Kind, Subject: rec.Subject.String(), Writer: rec.Writer,
+		OpID: rec.OpID, StoredAt: AppliedInstant(rec.StoredAt)})
+	r.leftOut[rec.Gen] = left
 }
 
 // MayLeaveOut is whether a record of generation gen is left out where what it builds on was given up ([Voids]).
 func (r *Runner) MayLeaveOut(gen uint32) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, lost := r.reanchors.lostTo(gen)
-	return lost && r.LeavesOut()
+	return r.reanchors.lostTo(gen) && r.LeavesOut()
 }
 
 // LeavesOut is whether this log's applier can say what a record builds on ([Builder]), so that one is left
@@ -149,17 +136,17 @@ func (r *Runner) LeavesOut() bool {
 	return builds
 }
 
-// LeftOut is what each reanchor these rows stand after left out so far, the newest first, without those that
-// left out nothing.
-func (r *Runner) LeftOut() (out []LeftOut) {
+// LeftOut is what these rows left out so far, by the generation that was opened next, the newest first.
+func (r *Runner) LeftOut() []LeftOut {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, row := range r.reanchors {
-		if row.leftOut.Count > 0 {
-			left := row.leftOut
-			left.Generation = row.opened
-			out = append(out, left)
-		}
+	next := map[uint32]LeftOut{}
+	for gen, left := range r.leftOut {
+		opened := r.reanchors.openedAfter(gen)
+		sum := next[opened]
+		sum.Generation = opened
+		sum.add(left.Count, left.Newest)
+		next[opened] = sum
 	}
-	return out
+	return slices.SortedFunc(maps.Values(next), func(a, b LeftOut) int { return cmp.Compare(b.Generation, a.Generation) })
 }

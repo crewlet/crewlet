@@ -2842,8 +2842,8 @@ export interface RetentionDomain {
    *  hold: how far each node's rows reach on it. ABSENT otherwise. */
   lost_records?: RetentionRowsReach[];
   /** What the answering node left out because it builds on what a re-anchor gave
-   *  up, by the generation that one opened, the newest first. ABSENT where
-   *  nothing was. */
+   *  up, by the generation that was opened after it was written, the newest
+   *  first. ABSENT where nothing was. */
   left_out?: RetentionLeftOut[];
   /** The sentence a blocked trim leads with. */
   prose?: string;
@@ -2868,7 +2868,7 @@ export interface RetentionDomain {
   backup_at?: string;
 }
 
-/** The changes left out for what one re-anchor gave up, and the newest of them. */
+/** The changes left out that were made before one generation was opened, and the newest of them. */
 export interface RetentionLeftOut {
   generation: number;
   count: number;

@@ -1545,7 +1545,7 @@ func (w *fleetWorld) evictedBefore(n *fleetNode, created time.Time, seq uint64) 
 }
 
 var fleetTables = []string{"chat_evictions", "chat_ops", "chat_log_generations", "statelog_cursor", "statelog_anchor",
-	"statelog_consumed", "statelog_reanchored", "chat_channels", "chat_channel_names", "chat_autojoin", "chat_members"}
+	"statelog_consumed", "statelog_reanchored", "statelog_left_out", "chat_channels", "chat_channel_names", "chat_autojoin", "chat_members"}
 
 // adopts installs from's rows, as a snapshot of them does.
 func (n *fleetNode) adopts(from *fleetNode) {
