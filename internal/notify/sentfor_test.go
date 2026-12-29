@@ -16,10 +16,8 @@ import (
 // answers it for that agent and the two minutes before the instant the app gives: an outsider's, none, or that
 // it can't be told, which a service with nobody to ask says too. Nobody is asked of a person's notice, or of one
 // that the engine's own surface sends, whose writer says it. A notice of what an agent's own act came to asks of
-// all it did until then, and starts as its own work where no run of that is left, and there alone.
-//
-// WHO CAUSED IT IS ONE ID: the actor the app names, never the name beside it, which anybody there gives
-// themselves, so nobody who takes an agent's account id for a name has their notice taken for the agent's work.
+// all it did until then, and starts as its own work where no run of that is left, and there alone. WHO CAUSED IT
+// IS ONE ID: the actor the app names, never the name beside it, which anybody there gives themselves.
 //
 // Mutations, each red: ask of the seat that is woken; ask up to the instant the notice arrives, or of a comment
 // from the start; leave a notice unsaid where it can't be told, an agent's own act's among them, or that act's
