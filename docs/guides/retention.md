@@ -105,9 +105,13 @@ point **down**: each is a floor, never a horizon.
 | `applied` | the lowest committed position over the **counted set** of nodes |
 | `min_hold` | the lowest live pin — a backup copying the log, a joining node fetching a snapshot and replaying its tail, or a node [going back to its own](#putting-a-nodes-own-snapshot-back) |
 | `backup_floor` | what has left the host |
-| `snapshot_floor` | the *k*-th highest verified snapshot position over the counted set |
+| `snapshot_floor` | the *k*-th highest verified snapshot position over the counted set, of the snapshots a node could adopt: none from another generation, none past the log's end |
 | `feed_ack_floor` | how far **that log's own** wake feed has acknowledged |
 | `age_floor` | the newest sequence older than `min_age`, on the log's own clock |
+
+A position, a backup or a hold past the log's end is from before the log was restored, and
+says nothing of what was written since. It blocks the trim until the node is re-anchored, a
+new backup is taken or the hold is gone. A snapshot past it isn't counted.
 
 The **counted set** of a log is every node the trim waits for there: each node
 that has reported a position on the log, and each **live data node** even before
