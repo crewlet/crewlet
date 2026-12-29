@@ -4497,8 +4497,8 @@ whether it can join. A seat is asked at most sixteen times while the same runs w
 work and calls together; past that, new work waits unasked until one of them
 stops, or starts where it waits no longer, and a call is told that the seat finishes
 its work first.
-Each decision is logged `seat_intake_decided` with its reason and charged to the
-seat and the company as
+Each decision is logged `seat_intake_decided`, and why, in the seat's own words, at
+`debug` alone (`seat_intake_reason`). It is charged to the seat and the company as
 [`intake`](../guides/budgets-and-spend.md#auxiliary-spend); one on new work is
 counted on `crewlet.seat.wakes.routed` too.
 
