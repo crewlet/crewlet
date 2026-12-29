@@ -27,9 +27,9 @@ import (
 // for a run's script to start: it logs its arguments and route, then each line
 // the script writes it, and answers the nth report of the agent at rest with
 // work with the nth of words. A word `@N <line>` waits for such a report saying
-// N heard, and `#N <line>` for one of N pieces of work; `given <line>` answers
-// the next `given` instead, and `working <line>` the next report of the agent
-// at work. It returns the helper's path and its log's.
+// N heard, `#N <line>` for one of N pieces of work, and `=N <line>` for one with N
+// steps left; `given <line>` answers the next `given` instead, and `working <line>`
+// the next report of the agent at work. It returns the helper's path and its log's.
 func holdHelper(t *testing.T, words ...string) (string, string) {
 	t.Helper()
 	node := prereqtest.OnPath(t, "node", "the stand-in hold client runs under it",
@@ -41,6 +41,7 @@ func holdHelper(t *testing.T, words ...string) (string, string) {
 const fs = require("node:fs")
 const log = %q
 const words = %s
+const waits = { "@": (r, n) => r.said >= n, "#": (r, n) => r.work.length >= n, "=": (r, n) => r.steps_left === n }
 fs.appendFileSync(log, JSON.stringify({ argv: process.argv.slice(2), route: process.env.CREWLET_HOLD_URL }) + "\n")
 let n = 0
 let partial = ""
@@ -52,11 +53,11 @@ process.stdin.on("data", (chunk) => {
     fs.appendFileSync(log, line + "\n")
     const heard = JSON.parse(line)
     const word = words[n] ?? ""
-    const at = /^([@#])(\d+) /.exec(word)
+    const at = /^([@#=])(\d+) /.exec(word)
     if ("given" in heard && word.startsWith("given ")) process.stdout.write(words[n++].slice(6) + "\n")
     else if (heard.report?.working && word.startsWith("working ")) process.stdout.write(words[n++].slice(8) + "\n")
     else if (heard.report && !heard.report.working && heard.report.work.length > 0 && word !== "" && !/^(given|working) /.test(word) &&
-      (at === null || (at[1] === "@" ? heard.report.said : heard.report.work.length) >= Number(at[2]))) process.stdout.write(words[n++].slice(at === null ? 0 : at[0].length) + "\n")
+      (at === null || waits[at[1]](heard.report, Number(at[2])))) process.stdout.write(words[n++].slice(at === null ? 0 : at[0].length) + "\n")
   }
 })
 `, node, log, said), 0o700)
@@ -141,7 +142,8 @@ func kimiNoteTurn(id string) map[string]string {
 func kimiStoppedRecords() map[string]string {
 	return map[string]string{"agent-0": `{"type":"turn.ended","agentId":"agent-0","turnId":0,"reason":"cancelled"}` + "\n",
 		"main": `{"type":"task.terminated","agentId":"main","info":{"taskId":"agent-l90zd02w","description":"research the flake","status":"failed","detached":true,"stopReason":"Aborted by the user","kind":"agent","agentId":"agent-0"},"time":3}` + "\n" +
-			`{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"system"},"promptId":"task:agent-l90zd02w:failed","turnId":2,"trigger":"normal","time":3}` + "\n" +
+			`{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"task","taskId":"agent-l90zd02w","status":"failed","notificationId":"task:agent-l90zd02w:failed"},` +
+			`"promptId":"task:agent-l90zd02w:failed","turnId":2,"trigger":"notify","time":3}` + "\n" +
 			`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s2","turnId":"2","step":1},"time":3}` + "\n" +
 			`{"type":"turn.ended","agentId":"main","turnId":2,"reason":"completed","durationMs":5,"time":3}` + "\n"}
 }
@@ -223,6 +225,7 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 		}
 	}
 	probe.onCancel = func(string) { probe.grow(kimiStoppedRecords()) }
+	probe.onStop = func() { probe.grow(map[string]string{"main": kimiTaskEnds("bash-pjx2t8hn", "", "killed")}) }
 	probe.idle <- struct{}{}
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {
@@ -287,16 +290,24 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 func kimiStarted(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // kimiTurnEvents is the events of the main agent's turn id, begun at started and
-// opened by the item opener: a message of words, then its end with outcome.
+// opened by the item opener: a message of words, then the end of its one step and its
+// own, with outcome.
 func kimiTurnEvents(id string, started time.Time, opener, words, outcome string) []string {
 	const of = `,"session_id":"session_probe","agent_id":"main"}`
+	finish := "end_turn"
+	if outcome != "completed" {
+		finish = "interrupted"
+	}
+	step := `{"index":1,"outcome":"` + outcome + `","finish_reason":"` + finish + `"}`
 	return []string{
 		`{"type":"turn.started","turn":{"turn_id":"` + id + `","kind":"agent","status":"running","started_at":"` + kimiStarted(started) +
 			`","steps":[]}` + of,
 		`{"type":"item.ended","turn_id":"` + id + `","item":` + opener + of,
 		`{"type":"item.ended","turn_id":"` + id + `","item":{"type":"assistant_message","item_id":"` + id +
 			`:0","step_index":1,"status":"ended","outcome":"completed","text":"` + words + `"}` + of,
-		`{"type":"turn.ended","turn":{"turn_id":"` + id + `","kind":"agent","status":"ended","outcome":"` + outcome + `"}` + of,
+		`{"type":"turn.updated","turn_id":"` + id + `","step":` + step + of,
+		`{"type":"turn.ended","turn":{"turn_id":"` + id + `","kind":"agent","status":"ended","outcome":"` + outcome +
+			`","steps":[` + step + `]}` + of,
 	}
 }
 
@@ -380,12 +391,12 @@ func TestAKimiRunTheEngineEndedIsAsItsAgentLeftIt(t *testing.T) {
 // (bgtwo.stream.jsonl, the two turns Kimi opened on its sub-agents' ends made to say
 // other words, the last to fail): the first of them answers only a run that had said
 // nothing, and what follows a person's note steered into one answers the note. Nor is
-// a run stopped at its turn cap where that kept its main agent from hearing of what
-// the engine's end stopped.
+// a run stopped at its turn cap where that cut such a turn (bgtwocapped.stream.jsonl,
+// its last turn made to end cut).
 //
 // Mutations, each red: take each turn's words; take none, whatever the run had said; take
 // every such turn's of a run that had said nothing; go on leaving out a turn a note
-// joined; read the cap's end off the sub-agent it left unheard, whoever ended the run.
+// joined; read the cap's end off the last turn of all.
 func TestAKimiRunsRecordedTurnsAfterTheEnginesEndLeaveItsAnswerAlone(t *testing.T) {
 	t.Parallel()
 	const first, second, capped = `"t_07509cf28900"`, `"t_43a19444fc35"`, `"t_ef7b603ada92"`
@@ -420,6 +431,11 @@ func TestAKimiRunsRecordedTurnsAfterTheEnginesEndLeaveItsAnswerAlone(t *testing.
 	ended, at := endedAs(recorded, first)
 	note := `{"type":"item.ended","turn_id":` + first + `,"item":` + kimiOpenedByNote + `}`
 	cut := lines("bgtwocapped")
+	for i, line := range cut {
+		if strings.Contains(line, `"type":"turn.ended"`) && strings.Contains(line, capped) {
+			cut[i] = strings.Replace(line, `},"outcome":"completed","ended_at"`, `},"outcome":"interrupted","ended_at"`, 1)
+		}
+	}
 	cutEnded, _ := endedAs(cut, capped)
 	for _, tc := range []struct {
 		name    string
@@ -432,8 +448,8 @@ func TestAKimiRunsRecordedTurnsAfterTheEnginesEndLeaveItsAnswerAlone(t *testing.
 		{"ended with nothing said", slices.DeleteFunc(slices.Clone(ended),
 			func(l string) bool { return strings.Contains(l, `"text":"MAIN-DONE"`) }), "FIRST", true},
 		{"ended, and a note steered in after", slices.Insert(slices.Clone(ended), at+3, note), "FIRST", true},
-		{"stopped at its turn cap, as recorded", cut, "MAIN-DONE", false},
-		{"ended, and at its turn cap after", cutEnded, "MAIN-DONE", true},
+		{"cut at its turn cap", cut, "MAIN-DONE", false},
+		{"ended, and cut at its turn cap after", cutEnded, "MAIN-DONE", true},
 	} {
 		dec := &kimiEvents{}
 		for _, line := range tc.stream {

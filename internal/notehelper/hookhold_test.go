@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,7 +57,7 @@ func (r *stopRig) ask(e *bubbleEngine) stopAsk {
 			defer r.mu.Unlock()
 			r.stopped++
 		},
-		due: noteDue, take: take,
+		due: noteDue, take: take, endWait: hookEndWait,
 	}
 }
 
@@ -99,7 +100,7 @@ func newGrokBox(t *testing.T) grokBox {
 	b := grokBox{f: hookFlags(t, dir), stop: read("hold-stop.json"), home: home, subID: grokSub, shellID: grokShellID,
 		sub:      filepath.Join(project, "agent-transcripts", grokSession, "subagents", grokSub+".jsonl"),
 		terminal: filepath.Join(project, "terminals", grokShellID+".txt")}
-	b.f.threadFile = filepath.Join(dir, "thread")
+	b.f.threadFile, b.f.out = filepath.Join(dir, "thread"), filepath.Join(dir, "said")
 	write(t, b.f.threadFile, grokSession+"\n")
 	write(t, b.f.config, "{}")
 	write(t, b.sub, read("hold-subagent.jsonl"))
@@ -519,10 +520,8 @@ func TestWorkKeepsItsIDAcrossLooks(t *testing.T) {
 			}
 		}, first: []heldWork{museSub, museLoop}, after: []heldWork{museLoop}},
 		{name: "agy", look: func(t *testing.T) (hookLook, func()) {
-			transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
-			lines := strings.SplitAfter(readFixture(t, "agy/1.5.30/hold-transcript.jsonl"), "\n")
-			write(t, transcript, strings.Join(lines[:7], ""))
-			return newAgyWatch(transcript, false, "").look, func() { write(t, transcript, strings.Join(lines[:8], "")) }
+			b := newAgyBox(t)
+			return b.watch(t).look, func() { b.steps(t, 8) }
 		}, first: []heldWork{agy("2", beat), agy("3", "sleep 2; echo SHORT"),
 			agy("4", `trap '' TERM; echo "quoted"; while :; do date +%s >> $HOME/beat; sleep 1; done`)},
 			after: []heldWork{agy("2", beat),
@@ -565,12 +564,12 @@ func TestACommandsCredentialNeverLeavesInAName(t *testing.T) {
 	token := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)[:36]
 	command := `curl -H "Authorization: token ` + token + `" https://api.example.com/repos` + "\nsleep 100000" +
 		strings.Repeat(" x", holdNameBytes)
-	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
-	step, _ := json.Marshal(map[string]any{"step_index": 2, "source": "MODEL", "status": "RUNNING",
+	b := newAgyBox(t)
+	step, _ := json.Marshal(map[string]any{"step_index": 2, "source": "MODEL", "type": agyStepped, "status": agyRunning,
 		"content": "Tool is running as a background task with task id: c0ffee00-0000-4000-8000-000000000001/task-2\n" +
 			"Task Description: " + command + "\nTask logs are available at: file:///box/task-2.log"})
-	write(t, transcript, string(step)+"\n")
-	work, err := newAgyWatch(transcript, false, "").look(t.Context())
+	write(t, b.kept.transcript(), string(step)+"\n")
+	work, err := b.watch(t).look(t.Context())
 	if err != nil || len(work) != 1 {
 		t.Fatalf("the look is %+v (%v), want the one command", work, err)
 	}
@@ -613,6 +612,79 @@ func TestANoteIsCutToTheHarnesssCeiling(t *testing.T) {
 				t.Errorf("the note reads as cut %v (%d bytes), want %v, the rest the note's own start", got,
 					len(reason), c.cut)
 			}
+		})
+	}
+}
+
+// A RUN HELD FOR A SUB-AGENT IS REPORTED AS THE LAST STEP UNDER ITS CAP IS SPENT, since
+// the engine waits for none past it: once, and at none of the steps before it, since each
+// report is written to the run's record. A shell asks no model anything, so beside one
+// alone no step is counted, unless its end wakes a sub-agent.
+//
+// Mutations, each red: say it never, or at each step; count beside a shell alone; leave
+// out one that wakes a sub-agent; take a count that cannot be read for none left.
+func TestARunHeldForASubAgentIsReportedAsItsLastStepIsSpent(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		work  []heldWork
+		tells bool
+	}{
+		"a sub-agent":                {work: []heldWork{sub}, tells: true},
+		"a sub-agent beside a shell": {work: []heldWork{shell, sub}, tells: true},
+		"a shell that wakes one":     {work: []heldWork{{ID: "b1", Kind: "shell", Name: "make", Wakes: true}}, tells: true},
+		"a shell":                    {work: []heldWork{shell}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				count, reads := func() (*int, error) { return new(3), nil }, 0
+				left := func(context.Context) (*int, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					reads++
+					return count()
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				src := newHoldSource()
+				_, _, changed, _ := src.now()
+				go watchHook(ctx, func(context.Context) ([]heldWork, error) { return c.work, nil }, 2, left, src, defaultPacing)
+				for _, stage := range []struct {
+					name  string
+					count func() (*int, error)
+					says  bool
+					want  *holdReport
+				}{
+					{"at first", func() (*int, error) { return new(3), nil }, true, &holdReport{Work: c.work, Said: 2}},
+					{"with one left", func() (*int, error) { return new(1), nil }, false, &holdReport{Work: c.work, Said: 2}},
+					{"with no count", func() (*int, error) { return nil, errors.New("half a line") }, false,
+						&holdReport{Work: c.work, Said: 2}},
+					{"with none left", func() (*int, error) { return new(0), nil }, c.tells, &holdReport{Work: c.work, Said: 2,
+						StepsLeft: map[bool]*int{true: new(0)}[c.tells]}},
+				} {
+					mu.Lock()
+					count = stage.count
+					mu.Unlock()
+					time.Sleep(10 * time.Second)
+					said := false
+					select {
+					case <-changed:
+						said = true
+					default:
+					}
+					var got *holdReport
+					got, _, changed, _ = src.now()
+					if said != stage.says || !reflect.DeepEqual(got, stage.want) {
+						t.Errorf("%s: a report to make %v, %+v; want %v, %+v", stage.name, said, got, stage.says, stage.want)
+					}
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if (reads != 0) != c.tells {
+					t.Errorf("its steps were counted %d times, want any: %v", reads, c.tells)
+				}
+			})
 		})
 	}
 }

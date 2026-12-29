@@ -583,7 +583,7 @@ func codexFinish(paths Paths) string {
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	sessions := shellword.Quote(paths.CodexSessions())
 	lost := codexLostRead(paths.CodexServerLog())
-	b.WriteString(unreadRecordShell + codexNamed)
+	b.WriteString(unreadRecordShell + codexNamed + codexOwn)
 	line(`settled() {`)
 	b.WriteString(codexSettledLine(paths))
 	line(`}`)
@@ -713,34 +713,41 @@ const codexStep = `s/` + codexRecordOpens + codexStepOpens + `,"turn_id":"\([^" 
 //
 // CODEX WRITES NO LINE AS IT ASKS, so one is out after each line it asks on (a
 // turn's start, where it may ask for a compaction before any other line, its
-// context, a person's message, the last result its open calls waited for)
-// until the response's token_usage_record or the turn's end, a refused one's
-// included. A DROPPED REPLY LEAVES NO RECORD, SO A TURN'S STEPS OUTNUMBER ITS
-// RECORDS, less each compaction's own, the one before its `compacted`, and one
-// whose calls had not ended, of a turn a rollout names alone: the memory's agent
-// keeps none. Counted, never by time. Measured on 0.171.0 and 0.180.0.
-var codexRequests = `awk ` + shellword.Quote(`function over() { if (o) u = 1; if (n > 0 && l != "") r[l]--; n = o = 0; l = "" } `+
+// context, a message within it, another agent's too, the last result its open calls
+// waited for) until the response's token_usage_record, the turn's end, a refused
+// one's too, or a stop ([codexCutCall]). A DROPPED REPLY LEAVES NO RECORD, SO A
+// TURN'S STEPS OUTNUMBER ITS RECORDS, less each compaction's own, before its
+// `compacted`, and one whose calls had not ended, of a turn a rollout names: the
+// memory's agent keeps none. Counted, never by time. Measured on 0.171.0 and 0.180.0.
+var codexRequests = `awk ` + shellword.Quote(`function over() { if (o) u = 1; if (n > 0 && l != "") r[l]--; n = o = b = 0; l = "" } `+
 	`$1 == "file" { over(); f = 1; next } !f { if ($1 == "step") { s[$2]++; w = 1 } else if ($1 == "log") g = 1; next } `+
 	`/^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"/ { `+
 	`if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call"/) n++; `+
-	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call_output"/) { if (n > 0) n--; o = !n } `+
-	`else if (/^[^}]*"type":"turn_context"/ || /^[^}]*"type":"event_msg","payload":[{]"type":"task_started"/) { n = 0; o = 1; own[key("turn_id")] = 1 } `+
-	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"message"/ && /"role":"user"/ && !/<turn_aborted>/) o = !n; `+
+	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call_output"/) { if (n > 0) n--; if (/`+codexCutCall+`/) b = 0; o = b && !n } `+
+	`else if (/^[^}]*"type":"turn_context"/ || /^[^}]*"type":"event_msg","payload":[{]"type":"task_started"/) { n = 0; o = b = 1; own[key("turn_id")] = 1 } `+
+	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"agent_message"/ || (/^[^}]*"type":"response_item","payload":[{]"type":"message"/ && /"role":"user"/ && !/<turn_aborted>/)) { if (b) o = !n } `+
 	`else if (/^[^}]*"type":"compacted"/) { if (l != "") r[l]--; l = "" } `+
-	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) { o = 0; if (l != "" && (l in own)) e = 1 } `+
+	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) { o = b = 0; if (l != "" && (l in own)) e = 1 } `+
+	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"turn_aborted"/) b = 0; `+
 	`else if (/^[^}]*"type":"token_usage_record"/) { o = 0; l = ""; i = key("response_id"); if (!(i in seen)) { seen[i] = 1; l = key("turn_id"); r[l]++ } } } `+
 	`function key(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `+
 	`END { over(); for (t in s) if ((t in own) && s[t] > r[t] + 0) d = 1; `+
 	`if (u) print "\n" `+awkString(unansweredMark)+`; if (d) print "\n" `+awkString(droppedMark)+`; `+
 	`if (e && g && !w) print "\n" `+awkString(lostUnwordedMark)+` }`)
 
+// codexCutCall matches the whole result of a call a stop cut short, a program's
+// (measured on 0.180.0) or a tool's (its source). ITS TURN ASKS NOTHING MORE, on what
+// its other calls bring neither, though Codex records those in the calls' order, so
+// after it.
+const codexCutCall = `"output":"(aborted by user after [0-9.]+s|Wall time: [0-9.]+ seconds\\naborted by user)"`
+
 // codexRequestsRead is the part of `finish` that runs [codexRequests] over the
 // run's own rollout, past what it held before ($rr, "" where it could not be
-// read, said already), and its sub-agents'.
+// read, said already), and its sub-agents' own lines.
 func codexRequestsRead(paths Paths) string {
 	log := shellword.Quote(paths.CodexServerLog())
 	return fmt.Sprintf(`{ ! crplain %[1]s || { echo log; sed -n %[2]s %[1]s 2> /dev/null; }; [ -z "$rr" ] || { printf '\nfile\n'; crpast "$before" "$rr" 2> /dev/null; }
-%[3]s | while IFS= read -r sf; do ! crplain "$sf" || { printf '\nfile\n'; cat "$sf" 2> /dev/null; }; done; } | %[4]s`+"\n",
+%[3]s | while IFS= read -r sf; do ! crplain "$sf" || { printf '\nfile\n'; codexown "$sf" 2> /dev/null; }; done; } | %[4]s`+"\n",
 		log, shellword.Quote(codexStep), codexSpawnedRollouts(paths), codexRequests)
 }
 
@@ -786,6 +793,15 @@ const codexNamed = `codexnamed() { cm=$(head -n 1 "$1" 2> /dev/null) || return 2
   case $cm in *'"session_id":"'"$2"'"'*) return 0 ;; *'"session_id":"'*) return 1 ;; esac
   case "$(head -n 1 "$1" 2> /dev/null; echo x)" in *'
 x') return 2 ;; esac; return 1; }
+`
+
+// codexOwn defines codexown, the lines of the rollout $1 but for those a v2
+// sub-agent's opens with (0.171.0, 0.180.0, measured): a copy of its caller's, that
+// one's turns, calls and results among them, whose `ordinal` is below the one the
+// first line says its own start at. A token_usage_record is never among them.
+const codexOwn = `codexown() { awk 'NR == 1 && match($0, /"subagent_history_start_ordinal":[0-9]+/) { own = substr($0, RSTART + 33, RLENGTH - 33) + 0 }
+  NR > 1 && own && match($0, /^[{]"timestamp":"[^"]*","ordinal":[0-9]+/) { at = substr($0, RSTART, RLENGTH); sub(/.*:/, "", at); if (at + 0 < own) next }
+  { print }' "$1"; }
 `
 
 // codexSpawnedRecord opens a token_usage_record line, as Codex 0.171.0 writes
@@ -869,7 +885,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result {
 func (Codex) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexUndelivered(), p.CodexUndelivered()+".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexHanded(), p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),

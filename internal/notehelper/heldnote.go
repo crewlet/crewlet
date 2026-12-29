@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"sync"
 	"time"
 )
 
@@ -83,17 +82,16 @@ func fewerSteps(ctx context.Context, left func(context.Context) (*int, error), n
 	return err == nil && has != nil && *has < n
 }
 
-// oneAtATime is left called by one goroutine at a time: a count reads on from
-// where it last stopped, and both the ask and its watch for a note read it.
-func oneAtATime(left func(context.Context) (*int, error)) func(context.Context) (*int, error) {
-	if left == nil {
-		return nil
-	}
-	var mu sync.Mutex
-	return func(ctx context.Context) (*int, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		return left(ctx)
+// byStepsLeft is asked, but short where asked would let the harness go ([errHookLets]) for
+// a turn the run has too few steps for ([toldSteps]). COUNTED ONCE SOMETHING ENDED, never
+// before: a sub-agent at work spends the same steps, its last as late as its end.
+func byStepsLeft(left func(context.Context) (*int, error), asked, short hookLook) hookLook {
+	return func(ctx context.Context) ([]heldWork, error) {
+		work, err := asked(ctx)
+		if errors.Is(err, errHookLets) && fewerSteps(ctx, left, toldSteps) {
+			return short(ctx)
+		}
+		return work, err
 	}
 }
 

@@ -205,7 +205,9 @@ func checkedField(kind integration.Kind, seat, field, value string,
 		}
 		return setup.Requirement{}, field + " is not something a check can be made of."
 	}
-	if strings.TrimSpace(value) == "" {
+	// AN OPTIONAL ANSWER MAY BE LEFT OUT OF A CHECK, as it may of a save. A secret that is
+	// stored may not: its box is empty on a form that has one, and the check is of the box.
+	if strings.TrimSpace(value) == "" && (target.Required || target.Kind == setup.KindSecret && target.Present) {
 		return setup.Requirement{}, "Enter the value to check."
 	}
 	// THE REST OF THE FORM IS HELD TO THE SAME LIST, the way a submission's
@@ -259,21 +261,24 @@ func (s *Service) dereference(value string) (resolved, missing string) {
 
 // formValues is [setup.Check.Value] over one request: what was typed, else
 // what the document holds (a whole `${VAR}` read through this node's
-// chain), else the field's default.
+// chain), else the field's default. A field sent empty was emptied, so what
+// the document holds is not read for it; a secret's box is empty until
+// somebody replaces it.
 //
 // THROUGH [setup.Deref] FOR THE STORED HALF, the rule the form's own links
 // are drawn by, so the address a check is made against is the address the
 // form displayed.
 func (s *Service) formValues(typed map[string]string, against []setup.Requirement) func(string) string {
 	return func(field string) string {
-		if value := strings.TrimSpace(typed[field]); value != "" {
+		value, sent := typed[field]
+		if value = strings.TrimSpace(value); value != "" {
 			return value
 		}
 		for _, r := range against {
 			if r.Field != field {
 				continue
 			}
-			if stored := setup.Deref(r.Stored, s.resolve); stored != "" {
+			if stored := setup.Deref(r.Stored, s.resolve); stored != "" && (!sent || r.Kind == setup.KindSecret) {
 				return stored
 			}
 			return strings.TrimSpace(r.Default)

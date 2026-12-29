@@ -42,20 +42,31 @@ type LinkForm struct {
 	Change  bool   `json:"change"`
 }
 
+// ModuleApp is an app that the company's modules connect, as whatever it is the
+// vendor of is drawn. A LOGO TRAVELS IN THIS ANSWER ALONE, which a page asks for
+// once: a package may bring one of hundreds of kilobytes, and an atlas page asks
+// its own questions again every half minute.
+type ModuleApp struct {
+	Title string `json:"title"`
+
+	// Logo is an SVG file as [LinkApp]'s is.
+	Logo string `json:"logo"`
+}
+
 // linkHosts answers where the company's own apps live in a browser: the base
 // a person opens a pull request, a channel or an issue at, per configured app.
 // The `integrations` answer is an administrator's; THIS IS THE LEAST A READER
 // NEEDS, AND IT IS EVERYBODY'S: a base address per app, a code
-// host's OWNERS and what a module publishes of its app ([LinkApp]), no
-// repository, credential or health.
+// host's OWNERS and what a module publishes of its app ([LinkApp], [ModuleApp]),
+// no repository, credential or health.
 //
 // NO CREDENTIAL IS IN THE ADDRESS: a module's own setting for one takes a scheme, a
 // host and a path, and refuses a user, a query and a fragment (internal/module).
 func (s Sources) linkHosts(ctx context.Context, _ Params) (any, error) {
 	company, _ := s.Company()
-	hosts := []LinkHost{}
+	hosts, apps := []LinkHost{}, map[string]ModuleApp{}
 	if company == nil {
-		return map[string]any{"hosts": hosts}, nil
+		return map[string]any{"hosts": hosts, "apps": apps}, nil
 	}
 	if s.ModuleLinks != nil {
 		for _, h := range s.ModuleLinks(ctx) {
@@ -63,7 +74,10 @@ func (s Sources) linkHosts(ctx context.Context, _ Params) (any, error) {
 			hosts = append(hosts, h)
 		}
 	}
-	return map[string]any{"hosts": hosts}, nil
+	if s.ModuleApps != nil {
+		apps = s.ModuleApps(ctx)
+	}
+	return map[string]any{"hosts": hosts, "apps": apps}, nil
 }
 
 // topOwners is each owner by the first part of its path alone. A module's settings may

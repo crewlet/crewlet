@@ -308,6 +308,12 @@ type Requirement struct {
 	// offers a Test control for it. See [Probe].
 	Checkable bool `json:"checkable,omitempty"`
 
+	// CheckWhen is the answer to another field, or to this one, under which a form
+	// offers this field's Test, for one that is asked for under others too: a name
+	// that is tested alone until a choice asks for a key, which is tested then. Nil
+	// is wherever it is asked.
+	CheckWhen *Gate `json:"check_when,omitempty"`
+
 	// CheckNote is, for a credential that cannot be checked ahead, when the
 	// vendor proves it (a signing secret, by its first signed delivery). A
 	// check of the field answers it as [VerifyUnchecked]; a form says it after More.

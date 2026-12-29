@@ -1,0 +1,24 @@
+{"type":"system","subtype":"init"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_main_1","model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_main_1_0","name":"Bash","input":{"command":"sleep 601","description":"waits 601","run_in_background":true}}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_main_1","model":"claude-opus-5-5","role":"assistant","content":[{"type":"tool_use","id":"toolu_main_1_1","name":"Bash","input":{"command":"sleep 600","description":"waits 600","run_in_background":true}}]}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bhedwv49h","task_type":"local_bash","description":"waits 600"}]}
+{"type":"system","subtype":"task_started","task_id":"bhedwv49h","tool_use_id":"toolu_main_1_1","task_type":"local_bash","is_backgrounded":true,"description":"waits 600"}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_main_1_1","is_error":false}]}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bhedwv49h","task_type":"local_bash","description":"waits 600"},{"task_id":"bjqer8uky","task_type":"local_bash","description":"waits 601"}]}
+{"type":"system","subtype":"task_started","task_id":"bjqer8uky","tool_use_id":"toolu_main_1_0","task_type":"local_bash","is_backgrounded":true,"description":"waits 601"}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_main_1_0","is_error":false}]}}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_main_2","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"A1"}]}}
+{"type":"system","subtype":"hook_started","hook_event":"Stop"}
+{"type":"system","subtype":"task_updated","task_id":"bjqer8uky","patch":{"status":"killed","end_time":1798534029517}}
+{"type":"system","subtype":"task_notification","task_id":"bjqer8uky","tool_use_id":"toolu_main_1_0","status":"stopped"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bhedwv49h","task_type":"local_bash","description":"waits 600"}]}
+{"type":"system","subtype":"hook_response","hook_event":"Stop","outcome":"success","exit_code":0}
+{"duration_api_ms":164,"stop_reason":"end_turn","session_id":"0d61a751-8aaf-4d1f-adc8-97f715e11b72","total_cost_usd":0.008212,"usage":{"input_tokens":2003,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10},"terminal_reason":"completed","is_error":false,"num_turns":3,"subtype":"success","api_error_status":null,"result":"A1","type":"result","queued_turn_count":0,"result_index":0,"model_usage_since_last_result":{"claude-opus-5-5":{"inputTokens":2003,"outputTokens":10,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.008212}}}
+{"type":"system","subtype":"init"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_main_3","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"A2"}]}}
+{"type":"system","subtype":"hook_started","hook_event":"Stop"}
+{"type":"system","subtype":"task_notification","task_id":"bhedwv49h","tool_use_id":"toolu_main_1_1","status":"stopped"}
+{"type":"system","subtype":"task_updated","task_id":"bhedwv49h","patch":{"status":"killed","end_time":1798534038297}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[]}
+{"type":"system","subtype":"hook_response","hook_event":"Stop","outcome":"error","exit_code":1}
+{"duration_api_ms":183,"stop_reason":"end_turn","session_id":"0d61a751-8aaf-4d1f-adc8-97f715e11b72","total_cost_usd":0.012324000000000002,"usage":{"input_tokens":1003,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5},"terminal_reason":"completed","origin":{"kind":"task-notification","producer":"session-task"},"is_error":false,"num_turns":1,"subtype":"success","api_error_status":null,"result":"A2","type":"result","queued_turn_count":0,"result_index":1,"model_usage_since_last_result":{"claude-opus-5-5":{"inputTokens":1003,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.004112}}}

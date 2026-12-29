@@ -11,7 +11,7 @@
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import {
   IN_FLIGHT,
@@ -967,6 +967,70 @@ test("each pass says who started it", async () => {
   fireEvent.keyDown(window, { key: "Enter" });
   expect(await screen.findByText(/^started .* by Crewlet, ended /)).toBeTruthy();
   vi.unstubAllGlobals();
+});
+
+// A PASS THAT COULD NOT RUN SAYS WHY IN A PERSON'S WORDS, as the page above the list does,
+// with the fault itself folded under the opened row; one nobody has words for says itself.
+// It looked at nothing, so it never says that it found nothing.
+// Mutation: read `error` before `problem` in the row or under it.
+test("a pass that failed says what the fault comes to", async () => {
+  const fault = "the program of the module desk has no answer (failed): Post …";
+  const problem = "Acme Desk could not be reached: the connection failed.";
+  const entry: Entry = {
+    key: "ssh",
+    name: "SSH",
+    description: "Your own servers",
+    vendor: "ssh",
+    surfaces: [{ key: "ssh", name: "SSH" }],
+    doc: "ssh",
+  };
+  for (const [says, more] of [
+    [problem, { problem }],
+    [fault, {}],
+  ] as const) {
+    const run = {
+      run_id: "one",
+      key: "ssh",
+      state: "failed",
+      cause: "loop",
+      started_at: "2026-11-30T10:00:00Z",
+      ended_at: "2026-11-30T10:00:01Z",
+      error: fault,
+      ...more,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        engineJson(
+          String(input).endsWith("/runs") ? { scope: "this node", runs: [run] } : run,
+          200,
+        ),
+      ),
+    );
+    render(
+      <TestClient>
+        <Router>
+          <SetupPasses entry={entry} kinds={["ssh"]} />
+        </Router>
+      </TestClient>,
+    );
+    const cell = await screen.findByText(says);
+    const row = cell.closest("[role=row], tr")!;
+    if (says === problem) expect(row.textContent).not.toContain("Post");
+    expect(row.querySelector(`[title="${says}"]`)).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "j" });
+    fireEvent.keyDown(window, { key: "Enter" });
+    await screen.findByText(/^started .* by Crewlet, ended /);
+    const note = document.querySelector(".int-row-note")!;
+    expect(note.querySelectorAll(".int-note-problem")[1]?.textContent).toBe(says);
+    expect(note.textContent).not.toContain("nothing outstanding");
+    expect(within(note as HTMLElement).queryByRole("button", { name: "Details" }) !== null).toBe(
+      says === problem,
+    );
+    cleanup();
+    vi.unstubAllGlobals();
+  }
 });
 
 // WHAT WAS MADE AT ONCE NEVER READS AS MADE HOURS LATER. Several of the loop's

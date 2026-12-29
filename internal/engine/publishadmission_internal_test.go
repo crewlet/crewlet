@@ -339,7 +339,7 @@ func (b blindPresence) ListLive(ctx context.Context, class coord.Class) ([]coord
 // heard of by its row, which a node that publishes writes for as long as it runs, by the admission of its next process, and by its presence,
 // which one that comes back has before either.
 //
-// Mutations: count it although it is out; let one go that is still on its way out; go by the row alone, by the admission alone, or by the
+// Mutations: count it although it is out; pass over a row that can't be read, or fail on it; let one go that is still on its way out; go by the row alone, by the admission alone, or by the
 // removal whatever came since; pass over one that has a presence; take presences that can't be read for none.
 func TestARemovedNodeMayPublishAgainOnceItIsHeardOf(t *testing.T) {
 	t.Parallel()
@@ -363,6 +363,17 @@ func TestARemovedNodeMayPublishAgainOnceItIsHeardOf(t *testing.T) {
 		}},
 		"it writes its row": {may: "node-7,node-8", then: func(t *testing.T, _ *Engine, fleet *coordmem.Fleet) error {
 			removed(t, fleet, coord.RemovalOut)
+			fleet.JumpStoreClock(time.Second)
+			return fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-7", At: time.Now().UTC()})
+		}},
+		"it is out, and its row can't be read": {may: "node-8", then: func(t *testing.T, e *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalOut)
+			e.backends.Fleet = rowUnread{e.backends.Fleet, "node-7"}
+			return nil
+		}},
+		"it writes its row, which can't be read": {may: "node-7,node-8", then: func(t *testing.T, e *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalOut)
+			e.backends.Fleet = rowUnread{e.backends.Fleet, "node-7"}
 			fleet.JumpStoreClock(time.Second)
 			return fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-7", At: time.Now().UTC()})
 		}},
