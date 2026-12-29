@@ -285,9 +285,9 @@ type heldSecrets struct {
 }
 
 // storedSecret is what a write did: the author the row records, and (through
-// a running node) the paths of the active revision that read each name and
-// the re-activation the node made, nil where nothing reads any of them or the
-// store was written directly.
+// a running node) the paths that read each name and the re-activation the node
+// made, nil where the active revision reads none of them or the store was
+// written directly.
 type storedSecret struct {
 	Author secrets.Author
 	ReadBy map[string][]string
@@ -300,6 +300,7 @@ type storedSecret struct {
 // directly.
 type removedSecret struct {
 	Removed bool
+	ReadBy  []string // the paths that read it, through a running node
 	Reload  *configapi.Reloaded
 }
 
@@ -820,10 +821,30 @@ func namedValuesFrom(r io.Reader, names []string) (map[string]string, error) {
 // applied the company.
 func (t *secretTarget) writtenNote(written storedSecret) string {
 	if t.throughNode {
-		return reloadNote(written.Reload)
+		return withFiles(reloadNote(written.Reload), written.Reload, filesSecretNote, slices.Collect(maps.Values(written.ReadBy))...)
 	}
 	return secretsStoppedNote
 }
+
+// withFiles is note, on what reload did for a value written or removed, with files, what that is for the bucket of the company's files,
+// where one of readBy is a setting that says how the whole fleet reaches it: no re-activation has any part in that.
+func withFiles(note string, reload *configapi.Reloaded, files string, readBy ...[]string) string {
+	switch {
+	case !slices.ContainsFunc(slices.Concat(readBy...), config.OfFiles):
+		return note
+	case reload == nil:
+		return files
+	default:
+		return note + "\n" + files
+	}
+}
+
+// filesSecretNote is a write of a value that the bucket of the company's files is reached with.
+const filesSecretNote = "The whole fleet reaches the bucket of the company's files with it: each node that runs takes it up within a minute."
+
+// filesSecretRemovalNote is [filesSecretNote] for an unset: a node that has its bucket open keeps what it opened that with.
+const filesSecretRemovalNote = "The whole fleet reaches the bucket of the company's files with it: a node that starts now can't open that " +
+	"bucket, unless its own environment has the value. Store it again."
 
 // removalNote is [secretTarget.writtenNote] for an unset: who stops resolving
 // the removed value, and when. Through a node, what the node's re-activation
@@ -831,7 +852,7 @@ func (t *secretTarget) writtenNote(written storedSecret) string {
 // [secretsStoppedRemovalNote].
 func (t *secretTarget) removalNote(removed removedSecret) string {
 	if t.throughNode {
-		return removalReloadNote(removed.Reload)
+		return withFiles(removalReloadNote(removed.Reload), removed.Reload, filesSecretRemovalNote, removed.ReadBy)
 	}
 	return secretsStoppedRemovalNote
 }
