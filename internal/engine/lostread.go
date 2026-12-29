@@ -180,9 +180,14 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 		return err
 	}
 	if lost != nil {
-		if gone, evictErr := s.gaveUpByEviction(ctx, domain, on, lost); evictErr != nil {
+		gone, stands, evictErr := s.gaveUpByEviction(ctx, domain, on, lost)
+		if evictErr != nil {
 			return evictErr
-		} else if gone {
+		}
+		if stands {
+			lost.Evicted = s.nodeID
+		}
+		if gone {
 			return s.goesOnWithout(ctx, domain, runner, &lost.Read, "this node was evicted after it had read that, which "+
 				"gives its rows up, so it asks nothing and serves the log as its rows have it now")
 		}
@@ -271,35 +276,44 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, l
 //
 // BY THE BROKER'S INSTANTS, which grow along one log ([statelog.LostRead.GivenUpBy]). So an eviction that is here and
 // later than a record that isn't was written after the log lost that. What the node read after an eviction nobody gave up.
+// stands is whether one is in force, given up by it or not: the node then has no other way than another eviction.
 func (s *stateLog) gaveUpByEviction(ctx context.Context, domain statelog.Domain, on *jetstream.DomainLog,
-	lost *statelog.LostRead) (bool, error) {
+	lost *statelog.LostRead) (gave, stands bool, err error) {
 
 	lister, lists := domain.(evictionLister)
 	if !lists {
-		return false, nil
+		return false, false, nil
 	}
 	verifier, err := s.verifierFor(domain)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	standings, err := statelog.NewStandings(ctx, domain, domain.Stream(), statelog.StandingOf(on, verifier), s.estate().Reader())
 	if err != nil {
-		return false, err
+		return false, false, err
+	}
+	stands, said, err := standings.Evicted(ctx, s.nodeID)
+	if err != nil {
+		return false, false, err
 	}
 	at, err := standings.EvictedAt(ctx, s.nodeID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	rows, err := lister.Evictions(ctx, s.estate().Reader())
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	for _, row := range rows {
-		if row.NodeID == s.nodeID && row.At.After(at) {
+		if row.NodeID != s.nodeID {
+			continue
+		}
+		if row.At.After(at) {
 			at = row.At
 		}
+		stands = said && stands || !said && !row.Back
 	}
-	return lost.GivenUpBy(at), nil
+	return lost.GivenUpBy(at), stands, nil
 }
 
 // readPast is what node had read of each log that the log doesn't hold, by its row in the register: what an eviction of
