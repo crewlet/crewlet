@@ -57,7 +57,7 @@ type Company interface {
 	// is the listed system or site, where p proves that it wrote, and else an outsider.
 	Writer(ctx context.Context, to email.Target, p mailproof.Result, doubt email.Doubt) (email.Party, error)
 	// Own are the company's own domains, the one that the agents' mail domain is below among
-	// them, and with them every name below one.
+	// them, and with them every name below one. They are in lower case, as [mailtext.Address.Domain] is.
 	Own(ctx context.Context) ([]string, error)
 }
 
@@ -76,7 +76,7 @@ type Options struct {
 	Company Company
 	Book    Book
 
-	// Domain is the agents' mail domain and Contact where a person can turn, as the
+	// Domain is the agents' mail domain, in lower case, and Contact where a person can turn, as the
 	// company's settings have them now.
 	Domain, Contact func() string
 
