@@ -572,7 +572,7 @@ export function DisconnectDialog({
         <Callout
           variant="danger"
           role="alert"
-          title={stuck ? `${name} hasn’t let the disconnect finish` : undefined}
+          title={stuck ? `Disconnecting ${name} hasn’t finished yet` : undefined}
           action={
             // The way out of a teardown that can never succeed, offered only after one failed.
             first ? undefined : (
