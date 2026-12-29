@@ -35,7 +35,7 @@ import (
 func (s *mailLoop) reads() (r statelog.Reading, detail string) {
 	s.Helper()
 	synctest.Wait()
-	s.e.emailReading(&r)
+	s.e.emailReading(s.Context(), &r)
 	for _, a := range statelog.Evaluate(r) {
 		if a.Kind != statelog.KindEmailNotSent {
 			s.Errorf("what waits for a mail server raises %s", a.Kind)
@@ -57,8 +57,8 @@ func (s *mailLoop) waiting() map[string]float64 {
 	return all
 }
 
-// AN OPERATOR HEARS WHAT HOLDS EMAIL UP, in words that say what to do: at once where a server
-// sends nothing since its address changed, and after half an hour where a step could not be
+// AN OPERATOR HEARS WHAT HOLDS EMAIL UP, in words that say what to do: after five minutes where a
+// server sends nothing since its address changed, and after half an hour where a step could not be
 // taken. What nobody could have taken is not late: the email of a paused agent, one behind
 // another to the same domain, and whatever waited while email was off.
 //
@@ -159,6 +159,8 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 
 		w.address.says(coord.MailNo)
 		w.sleeps(emailAgain)
+		nothing("at the first look at a changed address, when another server may just be started that the name leads to")
+		w.sleeps(statelog.EmailNotTakenAlarm + time.Second)
 		if _, detail := s.reads(); detail != "this mail server sends none of the agents' emails. as told" {
 			t.Errorf("with a changed address: %q", detail)
 		}
@@ -264,6 +266,20 @@ func TestWhatNoServerWorksOnIsHeard(t *testing.T) {
 			t.Errorf("a node without the role asks for the others (%v), and says %+v", err, seats.email.backlog.lanes)
 		}
 	})
+}
+
+// A NODE THAT KNOWS NO COMPANY YET IS ASKED FOR ITS ALARMS ALL THE SAME, from its first minute on, and has nothing
+// to say of email.
+//
+// Mutation: ask what holds back sending before it is known that this server works.
+func TestANodeWithoutACompanyHoldsNoEmailUp(t *testing.T) {
+	t.Parallel()
+	e := emailNode(coordmem.NewFleet(), "node-a", nil)
+	read := doorReading(t, e)
+	e.emailReading(t.Context(), &read)
+	if alarms := statelog.Evaluate(read); len(alarms) > 0 {
+		t.Errorf("a node that knows no company yet says %+v", alarms)
+	}
 }
 
 // failing is what the loop of s said last in the log that it failed with, "" where it goes well.

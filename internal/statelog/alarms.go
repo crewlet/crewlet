@@ -681,7 +681,8 @@ type Reading struct {
 	EmailHiddenWhy string
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
-	// though it works on them, in whole sentences, and empty where it sends.
+	// though it works on them, in whole sentences, and empty where it sends or
+	// the mail server's name leads to another live one, which is to send them.
 	// EmailLateStep is the step that an email has waited longest for of those
 	// that this server could take: "agents", "checks" or "deliveries".
 	// EmailLateFor is how long, EmailLateCount how many wait for that step and

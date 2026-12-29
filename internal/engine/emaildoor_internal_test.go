@@ -834,12 +834,12 @@ func doorReading(t *testing.T, e *Engine) statelog.Reading {
 // door or an open one: what this one would say is to change a DNS entry that is right. Nor does it of
 // its lock, which nobody asks after there, so that no trial would ever end it. Once the other one is
 // gone nobody takes email, and this one says it, with what its own tests say. A store that can't be read
-// for a moment ends no alarm, and begins none. THE OTHER WAY ROUND the one that the name leads to counts for
-// no email what an open door has that the name has left.
+// for a moment ends no alarm, and begins none, here or beside the one that says it. THE OTHER WAY ROUND the
+// one that the name leads to counts for no email what an open door has that the name has left.
 //
 // Mutations, each red: tell of every shut door, or of a lock that nobody tries any more; stay silent
 // whatever the others do; count the other one only while its door is shut, or for its open door alone; forget
-// since when where the others can't be read, or begin there.
+// since when where the others can't be read, or that one of them says it, or begin there.
 func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -861,6 +861,9 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 					t.Fatalf("beside a server whose door is %s, and whose tests are %+v, this one tells an operator %+v", other, its, got)
 				}
 				time.Sleep(time.Minute / 2) // within the presence of the other one
+			}
+			if e.emailDoorReading(gone, &blind); blind.EmailShutFor != 0 || blind.EmailShutWhy != "" {
+				t.Errorf("with a store that can't be read, beside a server whose door is %s, this one says %+v", other, blind)
 			}
 		}
 		silent(coord.MailOpen)

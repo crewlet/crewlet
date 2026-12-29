@@ -461,7 +461,7 @@ func TestAMovedServerGoesOnReceiving(t *testing.T) {
 				}
 			}
 			var tells statelog.Reading
-			if e.emailReading(&tells); (tells.EmailHeldBack != "") != (got != nil && got.Answer == coord.MailNo) {
+			if e.emailReading(t.Context(), &tells); (tells.EmailHeldBack != "") != (got != nil && got.Answer == coord.MailNo) {
 				t.Errorf("%s: an operator hears %q", what, tells.EmailHeldBack)
 			}
 		}
@@ -532,7 +532,7 @@ func TestNothingLeavesBeforeTheWayOutIsProven(t *testing.T) {
 			time.Sleep(time.Hour + time.Minute)
 			synctest.Wait()
 			var tells statelog.Reading
-			e.emailReading(&tells)
+			e.emailReading(t.Context(), &tells)
 			if held := e.emailSendingHeld(); !e.emailDoorOpen() || (held != nil) != is.holds || (tells.EmailHeldBack != "") != is.tells {
 				t.Errorf("with %q the door is %s, sending is held back by %+v, and an operator hears %q", is.answer, e.mailStatus().State, held, tells.EmailHeldBack)
 			}

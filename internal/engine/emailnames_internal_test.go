@@ -84,7 +84,7 @@ func alarmsFor(t *testing.T, e *Engine, d time.Duration) (first map[statelog.Kin
 		time.Sleep(statelog.AlarmInterval)
 		synctest.Wait()
 		read := doorReading(t, e)
-		e.emailReading(&read)
+		e.emailReading(t.Context(), &read)
 		up = map[statelog.Kind]string{}
 		for _, a := range statelog.Evaluate(read) {
 			if a.Kind != statelog.KindEmailNotTaken && a.Kind != statelog.KindEmailNotSent {

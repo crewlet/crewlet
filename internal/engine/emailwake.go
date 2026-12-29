@@ -33,6 +33,10 @@ import (
 // A LANE FOR EACH KIND OF STEP, so that none waits for another's: an agent is woken while a
 // slow server takes its time over a delivery.
 
+// emailDeliveries is the lane of the emails that are to be sent. It alone waits for the tests that hold back
+// sending ([Engine.emailReading]).
+const emailDeliveries = "deliveries"
+
 // emailLane is one kind of step.
 type emailLane struct {
 	name string
@@ -98,7 +102,7 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 			step: func(_, work context.Context, m email.Message) error { return e.tellOfEmail(work, book, m) }},
 		{name: "checks", states: []email.State{email.StateChecking}, most: e.emailChecksAtOnce, ripe: e.emailChecksShut,
 			step: func(ctx, work context.Context, m email.Message) error { return e.checkEmail(ctx, work, book, since, m) }},
-		{name: "deliveries", states: []email.State{email.StateWaiting},
+		{name: emailDeliveries, states: []email.State{email.StateWaiting},
 			most: func() int { return mailserver.Deliveries }, ripe: e.emailDeliverable,
 			knows: func(ctx context.Context, r email.Ripe, m email.Message) (bool, error) {
 				return emailTakenBefore(ctx, book, r, m)

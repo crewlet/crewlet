@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHAT WAITS FOR A MAIL SERVER'S LOOP, for the alarm `email_not_sent` and the gauge
@@ -177,7 +178,7 @@ func (w *emailIdle) run(ctx, _ context.Context) error {
 	switch {
 	case err != nil: // Nothing is known that wasn't, so what was said stands.
 		return fmt.Errorf("whether another server works on the company's emails can't be read: %w", err)
-	case others.work, others.sayFor(own):
+	case others.work, len(others.sayFor(own)) > 0:
 		w.hush()
 		return nil
 	}
@@ -210,13 +211,10 @@ func (w *emailIdle) hush() {
 }
 
 // emailReading fills an alarm reading with what keeps the emails that this mail server is to work on.
-func (e *Engine) emailReading(out *statelog.Reading) {
-	if e.emailWorks() {
-		// ONLY A NO IS TOLD AT ONCE. A test that can't tell yet is how each start begins, and
-		// where it lasts the emails that wait for it say so.
-		if held := e.emailSendingHeld(); held != nil && held.Answer == coord.MailNo {
-			out.EmailHeldBack = held.Said
-		}
+func (e *Engine) emailReading(ctx context.Context, out *statelog.Reading) {
+	var theirs []string
+	if e.emailWorks() { // Any other node may not even know its company yet.
+		out.EmailHeldBack, theirs = e.emailHeldBack(ctx)
 	}
 	b := &e.email.backlog
 	b.mu.Lock()
@@ -226,4 +224,30 @@ func (e *Engine) emailReading(out *statelog.Reading) {
 			out.EmailLateStep, out.EmailLateCount, out.EmailLateFor, out.EmailLateWhy = w.lane, w.count, w.late, w.why
 		}
 	}
+	if len(theirs) > 0 && out.EmailLateStep == emailDeliveries {
+		out.EmailLateWhy = "The mail server's name leads to " + words.And(theirs) + ", and not here, so what holds them up is there."
+	}
+}
+
+// emailHeldBack is why nothing that agents write leaves this server while it works, as an operator is to hear it at
+// once, "" for silence, and which other ones the mail server's name leads to instead.
+//
+// WHERE THE NAME LEADS TO ANOTHER LIVE SERVER THIS ONE HOLDS NOTHING UP: that one is to send them all, and says
+// itself what keeps it from it. Where none is seen that it leads to, this one says it no sooner than that nobody
+// takes email: each hears in its own minute that the name has moved, and one that starts anew is soon back.
+func (e *Engine) emailHeldBack(ctx context.Context) (said string, theirs []string) {
+	held, own := e.emailSendingHeld(), e.mailTested()
+	switch {
+	case held == nil, held.Answer != coord.MailNo:
+		// ONLY A NO IS TOLD AT ONCE. A test that can't tell yet is how each start begins, and
+		// where it lasts the emails that wait for it say so.
+		return "", nil
+	case emailAnswer(own.Tests, emailAddressTest).Answer != coord.MailNo:
+		return held.Said, nil
+	}
+	since, theirs := e.emailNotTaken(ctx, own)
+	if len(theirs) > 0 || since <= statelog.EmailNotTakenAlarm {
+		return "", theirs
+	}
+	return held.Said, nil
 }

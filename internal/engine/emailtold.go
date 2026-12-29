@@ -46,6 +46,8 @@ type emailTold struct {
 	// shut is since when this node has found no server that takes the company's email, though it
 	// is on, zero while one does.
 	shut time.Time
+	// meant is the other live servers that the name of email led to when they could be read last.
+	meant []string
 	// hidden are those of whom nobody could tell who they are, by what became of them, and met is when
 	// the last one came from the internet who began to bring an email.
 	hidden map[door.Outcome]emailHidden
@@ -177,22 +179,12 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	told.mu.Lock()
 	out.EmailLockOpen = told.past
 	told.mu.Unlock()
-	others, err := e.mailPeers(ctx)
-	taken := others.take
-	switch {
-	case err != nil: // Nothing is known that wasn't, so what stood goes on.
-		told.mu.Lock()
-		taken = told.shut.IsZero()
-		told.mu.Unlock()
-	case !e.mailServer(): // Whatever keeps the mail servers from it they say themselves.
-		taken = others.there
-	}
-	since := told.notTaken(taken)
+	since, theirs := e.emailNotTaken(ctx, own)
 	switch {
 	case !e.mailServer():
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
-	case others.sayFor(own): // Nobody meant this one to take email.
+	case len(theirs) > 0: // Nobody meant this one to take email.
 	case TakesEmail(own): // Who has the room keeps email out, and only the time counts in which strangers found none.
 		out.EmailShutFor, out.EmailShutWhy = min(since, full.For), filledBy(full)
 	default:
@@ -200,15 +192,39 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	}
 }
 
-// mailPeers is how the company's email stands on the other live nodes: whether one of them can be a mail
-// server, whether one takes email, whether one works on what was taken, and whether one is there that the
-// name leads to, which says itself what keeps it from either.
-type mailPeers struct{ there, take, work, meant bool }
+// emailNotTaken is for how long this node has found no server that takes the company's email, and which other
+// ones are to say why, where that is not for this one, which stands as own says ([mailPeers.sayFor]).
+func (e *Engine) emailNotTaken(ctx context.Context, own *coord.MailStatus) (since time.Duration, theirs []string) {
+	told := &e.email.told
+	others, err := e.mailPeers(ctx)
+	taken := others.take
+	if !e.mailServer() { // Whatever keeps the mail servers from it they say themselves.
+		taken = others.there
+	}
+	told.mu.Lock()
+	if err != nil { // NOTHING IS KNOWN THAT WASN'T, so what stood goes on and nothing begins.
+		others.meant, taken = told.meant, told.shut.IsZero()
+	}
+	told.meant = others.meant
+	told.mu.Unlock()
+	return told.notTaken(taken), others.sayFor(own)
+}
 
-// sayFor is whether what keeps the company's email is theirs to say, and not that of this server, which
-// stands as own says: the name leads to one of them and not here.
-func (p mailPeers) sayFor(own *coord.MailStatus) bool {
-	return p.meant && emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo
+// mailPeers is how the company's email stands on the other live nodes: whether one of them can be a mail
+// server, whether one takes email, whether one works on what was taken, and which ones the name leads to.
+type mailPeers struct {
+	there, take, work bool
+	meant             []string
+}
+
+// sayFor is which of them are to say what keeps the company's email, and not this server, which stands as
+// own says: those that the name leads to while it doesn't lead here. ALL THAT THIS ONE COULD SAY IS TO CHANGE
+// THE DNS BACK, whichever of its tests says no: the SPF entry too is right without its address.
+func (p mailPeers) sayFor(own *coord.MailStatus) []string {
+	if emailAnswer(own.Tests, emailAddressTest).Answer != coord.MailNo {
+		return nil
+	}
+	return p.meant
 }
 
 func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
@@ -225,8 +241,11 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 			continue
 		}
 		is.take, is.work = is.take || TakesEmail(r.Mail), is.work || r.Mail.Works
-		is.meant = is.meant || r.Mail.State != coord.MailOff && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
+		if r.Mail.State != coord.MailOff && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes {
+			is.meant = append(is.meant, node)
+		}
 	}
+	slices.Sort(is.meant)
 	return is, nil
 }
 
