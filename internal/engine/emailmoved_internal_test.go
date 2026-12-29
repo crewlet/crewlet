@@ -143,14 +143,12 @@ func (m *movedName) silence(when string) {
 	}
 }
 
-// WHEN THE NAME MOVES, THE SERVER THAT IT LEADS TO SPEAKS. Two servers work on one company's email and the name
-// moves from the first to the second. Whatever keeps that one from taking email it says itself after five
-// minutes, on the first day or later: the open door of the other one is nobody's way in any more. The one that
-// the name has left says nothing of what it lacks, which is only its old place in the DNS, unless no server is
-// left that the name leads to. Where all is well neither says a word, though they hear of the move one after the
-// other, the second one is started anew later, and emails wait there for each other at a slow receiver. An email
-// that an agent writes then leaves once, from the second one. Where that one works on none the first one says that
-// it waits, and where to look. Its log says all the time why it sends nothing.
+// WHEN THE NAME MOVES, THE SERVER THAT IT LEADS TO SPEAKS. The name moves from the first of two servers to the
+// second. Whatever keeps that one from taking email it says itself after five minutes, since the open door of the
+// other one is nobody's way in any more. The one that the name has left says nothing of what it lacks, unless no
+// server is left that the name leads to. Where all is well neither says a word, though they hear of the move one
+// after the other, the second one is started anew, and emails wait for each other at a slow receiver. An email that
+// an agent writes then leaves once, from the second one, or the first one says that it waits, and where to look.
 //
 // Mutations, each red: count an open door that the name has left; ask where it leads once an hour; tell at once
 // that a server sends nothing since the name left it; tell it beside the one that the name leads to, or leave out
@@ -170,22 +168,19 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 	left := "points to " + mailTwo.String() + ", and this server is " + mailOne.String()
 	for name, is := range map[string]struct {
 		lacks  string             // the test of the second one that says no from its first day on
-		later  func(m *movedName) // what comes three hours after the move
-		back   time.Duration      // when the second one runs again after that, zero for never
+		later  func(m *movedName) // what comes three hours after the move, where it lacks nothing
+		blind  time.Duration      // for how long after that no server can read how the others stand
+		anew   time.Duration      // how long the second one is gone after that, until it is started anew
 		alarms map[string]raised  // what an operator hears then, or without that after the move
 		waits  bool               // whether the email waits that an agent writes then
 		mended func(m *movedName) // what lets it leave
 	}{
-		"and all is well": {later: func(m *movedName) { m.gone["node-b"] = true }, back: 3 * time.Minute},
-		"and a receiver is slow": {back: 3 * time.Minute, later: func(m *movedName) {
+		"and all is well": {anew: 3 * time.Minute},
+		"and a receiver is slow": {blind: 45 * time.Minute, anew: 3 * time.Minute, later: func(m *movedName) {
 			m.outside.hangs(m.outside.before, "slow.example")
 			for range 5 { // The last of them is tried an hour after the first one.
 				m.toDana("slow.example")
 			}
-			m.presence.fail.Store(true)
-			m.fleetPasses(45 * time.Minute)
-			m.presence.fail.Store(false)
-			m.gone["node-b"] = true
 		}},
 		"whose port is taken from the first day": {lacks: emailPortTest, alarms: map[string]raised{notTaken: soon("as told")}},
 		"that can't lock in what opens an email": {lacks: emailLockTest, waits: true, alarms: map[string]raised{notTaken: soon("as told"),
@@ -211,13 +206,18 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 				}
 
 				m.leadsTo(mailTwo)
-				if m.begins(); is.later != nil {
+				if m.begins(); is.lacks == "" {
 					m.fleetPasses(3 * time.Hour)
 					m.silence("within three hours after the move")
-					m.begins()
-					is.later(m)
-					if is.back > 0 { // It is started anew.
-						m.fleetPasses(is.back)
+					if m.begins(); is.later != nil {
+						is.later(m)
+					}
+					m.presence.fail.Store(is.blind > 0)
+					m.fleetPasses(is.blind)
+					m.presence.fail.Store(false)
+					if is.anew > 0 {
+						m.gone["node-b"] = true
+						m.fleetPasses(is.anew)
 						m.gone["node-b"] = false
 					}
 				}
