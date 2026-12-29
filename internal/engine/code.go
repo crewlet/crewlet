@@ -137,7 +137,7 @@ func (e *Engine) codeRemoteCredentials() config.CodeRemoteCredentials {
 //
 // CARRIED, because the revision that turns the host off cannot hold its
 // settings (validation refuses them without the backend), yet a runtime built
-// with the host keeps serving it until a restart ([backendSwitches]). Read off
+// with the host keeps serving it until a restart ([codeSwitch]). Read off
 // that revision, the running committer would hold pushes to the DEFAULT
 // limits, and the retention duty would purge by the default seven days a
 // repository kept restorable for a year: a purge has no undo.
@@ -155,10 +155,9 @@ func carriedCode(next, prev *Company) *config.Code {
 // OperatorCode is Gitlet's estate seam as the API's routes and the host reach
 // it, the router's on every node for [OperatorWork]'s reason; false where this
 // node's RUNNING runtime was not built with `code.backend: gitlet` (no hosted
-// code, turned on but not restarted, or no native runtime yet). Which halves a
-// node runs is [Engine.halvesAtStart]'s one answer.
+// code, turned on but not restarted, or no native runtime yet).
 func OperatorCode(e *Engine) (estate.CodeSeam, bool) {
-	if e.router == nil || !e.halvesAtStart().code {
+	if built, _ := e.runtimeBuilt(); e.router == nil || built != config.CodeGitlet {
 		return estate.CodeSeam{}, false
 	}
 	return e.router.Code(), true

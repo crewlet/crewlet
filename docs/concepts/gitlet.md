@@ -109,7 +109,7 @@ At most 10 000 repositories a document: a typo guard two orders of magnitude pas
 | Change nothing | **Nothing** but one fleet-wide record, the activation's fence (below), never a record a repository. |
 | Remove a repository | **Deleted**: it takes no push; rows and packs are kept. Declaring it again under its name within `code.deleted_retention_days` **restores** it: refs and packs as they were, settings as now declared. |
 | Leave it removed past `code.deleted_retention_days` | **Purged** by the `code-retention` duty, in bounded steps; its name is free again (see [Deletion and purge](#deletion-and-purge)). |
-| Turn Gitlet off | **Nothing is deleted.** A node whose native runtime is running keeps serving Gitlet until its restart (see [A native backend changes at a restart](control-plane.md#a-native-backend-changes-at-a-restart)); a revision without Gitlet reconciles no repository. |
+| Turn Gitlet off | **Nothing is deleted.** A node whose native runtime is running keeps serving Gitlet until its restart (see [Gitlet changes at a restart](control-plane.md#gitlet-changes-at-a-restart)); a revision without Gitlet reconciles no repository. |
 
 Only repositories the **configuration** manages are reconciled: one somebody else created is never deleted for being absent from `code.repos`.
 
