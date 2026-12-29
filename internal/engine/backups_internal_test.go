@@ -119,7 +119,8 @@ func TestWhatTheBrokerKeepsLeavesTheBackupsTheirRoom(t *testing.T) {
 	if got := needs(); err != nil || got != wants {
 		t.Errorf("beside the next backup %d bytes are left, want %d (%v)", got, wants, err)
 	}
-	set, err := e.backupSchedule(func() time.Time { return time.Now().Add(24 * time.Hour) })
+	var ahead time.Duration
+	set, err := e.backupSchedule(func() time.Time { return time.Now().Add(ahead) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,10 +129,11 @@ func TestWhatTheBrokerKeepsLeavesTheBackupsTheirRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ahead = 24 * time.Hour // PAST ITS FIRST, which it places by its clock as it is made, and past the one that there is
 	schedule.Run(ctx)
 	e.ownBackups.Store(schedule)
 	if got := needs(); got != wants+5 {
-		t.Errorf("with one refused for want of %d bytes %d are left", wants+5, got)
+		t.Errorf("with one refused for want of %d bytes %d are left, by a schedule that says %+v", wants+5, got, schedule.Status())
 	}
 	e.ownBackups.Store(nil)
 	room, err := e.backups.Room(e.boot.Stream.StoreDir)
