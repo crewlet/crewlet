@@ -1346,14 +1346,15 @@ func TestWhatANodeRaisesOfTheFleetsSettings(t *testing.T) {
 }
 
 // EVERY SETTING THAT THE WHOLE FLEET HAS ONE VALUE OF IS BROUGHT ABOUT, and nothing else is: one that a person could set and no
-// node carried out would be a promise.
+// node carried out would be a promise. Those that say where the files are another duty goes by
+// ([TestEverySettingOfWhereTheFilesAreIsGoneBy]).
 //
 // Mutations: take a row out of the table, or a setting out of config's list; leave a change of one unjudged.
 func TestEverySettingOfTheFleetIsBroughtAbout(t *testing.T) {
 	t.Parallel()
 	var want, got []string
 	for _, s := range config.Settings() {
-		if config.RuleOf(s.Path).Class == config.SettingFleet {
+		if config.RuleOf(s.Path).Class == config.SettingFleet && !config.OfFiles(s.Path) {
 			want = append(want, s.Path)
 		}
 	}

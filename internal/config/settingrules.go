@@ -30,8 +30,8 @@ const (
 	SettingProcedure SettingClass = "procedure"
 
 	// SettingFleet has one value for the whole fleet, which an administrator changes once while every
-	// node works ([FleetSettings]). What a node's own file gives is what its streams are made with, before
-	// anybody has set it, so a change of one node's file is no way to change it.
+	// node works ([FleetSettings]). What a node's own file gives is what it starts with before anybody has
+	// set it, so a change of one node's file is no way to change it.
 	SettingFleet SettingClass = "fleet"
 )
 
@@ -49,7 +49,13 @@ type SettingRule struct {
 	// How is where a [SettingProcedure]'s steps are, or how a [SettingFleet] is changed, a page and its
 	// heading's anchor: "docs/guides/node-settings.md#moving-a-nodes-files". Empty for the other classes.
 	How string `json:"how,omitempty"`
+	// Person is whether only a person signed in as themselves changes it, never Ask Crewlet: each
+	// [SettingPerson], and those of a [SettingFleet] that say where the company's data goes.
+	Person bool `json:"person"`
 }
+
+// personRule is that of a [SettingPerson].
+var personRule = SettingRule{Class: SettingPerson, Person: true}
 
 // A SETTING is a path of fields down to a value that is no struct, so a list or a map is ONE setting:
 // `api.auth.tokens` and `node.labels` are, as `store.path` is.
@@ -89,8 +95,6 @@ var personSettings = []string{
 	"api.external_url", "api.public.external_url", "api.artifacts.external_url",
 	// Where a credential or the company's data goes on another machine.
 	"stream.credentials", "stream.token", "stream.tls",
-	"store.objects.s3.region", "store.objects.s3.path_style",
-	"store.objects.s3.access_key_id", "store.objects.s3.secret_access_key",
 	"backup.offsite.s3", "platform_mail", "artifacts.render.browser_url", "gitlet.import_allow_private",
 	// A library the engine loads, and a file it appends to and renames, whatever that file is.
 	"dictation.recognizer_dir", "logging.file.path",
@@ -101,8 +105,11 @@ var personSettings = []string{
 }
 
 // fleetSettings are the settings of [FleetSettings], each with what carries it out in the engine's duty for it
-// (internal/engine/fleetsettings.go).
+// (internal/engine/fleetsettings.go, and filesmove.go for those that say where the company's files are).
 var fleetSettings = []string{
+	"store.objects.backend", "store.objects.s3.endpoint", "store.objects.s3.region", "store.objects.s3.bucket",
+	"store.objects.s3.prefix", "store.objects.s3.path_style", "store.objects.s3.access_key_id",
+	"store.objects.s3.secret_access_key",
 	"store.objects.nats_max_bytes", "stream.event_retention_hours", "stream.replicas",
 	"stream.access_log_max_bytes", "stream.advisor_log_max_bytes", "stream.artifact_data_log_max_bytes",
 	"stream.artifacts_log_max_bytes", "stream.assistant_log_max_bytes", "stream.atlas_log_max_bytes",
@@ -117,9 +124,7 @@ const dataRole = "node.roles[data]"
 
 // procedureSettings are the settings each procedure is for, by where its steps are.
 var procedureSettings = map[string][]string{
-	"docs/concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only": {"coordination.lease_ttl_seconds"},
-	"docs/concepts/object-store.md#moving-the-files-to-a-bucket": {
-		"store.objects.backend", "store.objects.s3.endpoint", "store.objects.s3.bucket", "store.objects.s3.prefix"},
+	"docs/concepts/coordination.md#the-lease-ttl-bounds-seats-and-presence-only":     {"coordination.lease_ttl_seconds"},
 	"docs/concepts/secret-store.md#keeping-the-keyring-in-vault":                     {"secrets.vault"},
 	"docs/concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost": {"secrets"},
 	"docs/guides/deployment.md#an-external-nats-server":                              {"stream.type", "stream.url"},
@@ -138,10 +143,11 @@ var settingRules = func() map[string]SettingRule {
 		out[path] = SettingRule{Class: SettingOpen}
 	}
 	for _, path := range personSettings {
-		out[path] = SettingRule{Class: SettingPerson}
+		out[path] = personRule
 	}
 	for _, path := range fleetSettings {
-		out[path] = SettingRule{Class: SettingFleet, How: "docs/guides/node-settings.md#settings-of-the-whole-fleet"}
+		out[path] = SettingRule{Class: SettingFleet, How: "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+			Person: OfFiles(path)}
 	}
 	for how, paths := range procedureSettings {
 		for _, path := range paths {
@@ -197,7 +203,7 @@ func RuleOf(path string) SettingRule {
 	if rule, ok := nearest(settingRules, path); ok {
 		return rule
 	}
-	return SettingRule{Class: SettingPerson}
+	return personRule
 }
 
 // nearest is what said has for path, or else for the nearest block above it.
