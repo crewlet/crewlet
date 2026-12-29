@@ -188,13 +188,25 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 
 // WHAT IS KEPT FOR ANSWERS FILLS A BUDGET AS WHAT IS USED UP DOES, since no other email gets those places:
 // the notice that administrators get goes by this state. One that every agent has is shown from nine
-// tenths on, before its agent takes nothing more.
+// tenths on, before its agent takes nothing more. WHAT IS GONE FROM IT IS GONE FROM EACH PART OF IT,
+// whoever used it up: how much is left, how that stands, and what one more email hears until when.
 //
-// Mutation: go by what is used up alone, show a budget only once nothing is left of it, or say that a
-// part of it has more left than the whole.
+// Mutation: go by what is used up alone, show a budget only once nothing is left of it, or let a part of
+// it say any of the four as if there were no larger one, or none but the whole.
 func TestWhatIsKeptForAnswersFillsABudget(t *testing.T) {
 	t.Parallel()
-	c := emailCompany(t, budgetedDoc)
+	c, midnight := emailCompany(t, budgetedDoc), time.Date(2026, time.December, 30, 0, 0, 0, 0, time.UTC)
+	used := func(agent string, of book.Share, used, held, limit int) email.Used {
+		u := email.Used{Agent: agent, Counter: of.Named(book.CounterSent), Period: string(period.Day), Used: used, Held: held,
+			Ceiling: limit, May: email.MayYes}
+		if used+held >= limit {
+			u.May = email.MayLater
+		}
+		if used >= limit {
+			u.Opens = midnight
+		}
+		return u
+	}
 	for _, tc := range []struct {
 		used, held int
 		state      types.BudgetState
@@ -208,17 +220,14 @@ func TestWhatIsKeptForAnswersFillsABudget(t *testing.T) {
 		{10, 0, types.BudgetRefusing, true},
 		{9, 4, types.BudgetRefusing, true}, // as after the limit was lowered
 	} {
-		var used []email.Used
+		var all []email.Used
 		for _, agent := range []string{"", "ben"} {
-			for _, share := range book.Shares() { // outsiders have nothing of what is used up
-				u := email.Used{Agent: agent, Counter: share.Named(book.CounterSent), Period: string(period.Day), Ceiling: 10}
-				if share == book.ShareAll {
-					u.Used, u.Held = tc.used, tc.held
-				}
-				used = append(used, u)
+			all = append(all, used(agent, book.ShareAll, tc.used, tc.held, 10))
+			for _, part := range book.Parts() { // outsiders have nothing of what is used up
+				all = append(all, used(agent, part, 0, 0, 10))
 			}
 		}
-		got := emailBudgets(c.Config, used)
+		got := emailBudgets(c.Config, all)
 		if len(got) == 0 || got[0].Agent != "" || got[0].State != tc.state || got[0].Left != max(0, 10-tc.used-tc.held) {
 			t.Errorf("of 10 with %d used up and %d kept the company is shown %+v, want it %s", tc.used, tc.held, got, tc.state)
 		}
@@ -226,10 +235,20 @@ func TestWhatIsKeptForAnswersFillsABudget(t *testing.T) {
 			t.Errorf("of 10 with %d used up and %d kept ben's is shown: %t, want %t", tc.used, tc.held, shown, tc.shown)
 		}
 		for _, its := range got[0].Shares {
-			if its.Left != got[0].Left {
-				t.Errorf("of 10 with %d left %s are said to have %d", got[0].Left, its.Of.Whose(), its.Left)
+			want := got[0].EmailRoom
+			want.Used, want.Held = 0, 0
+			if its.EmailRoom != want {
+				t.Errorf("of 10 with %d used up and %d kept %s are said to have %+v, want %+v", tc.used, tc.held, its.Of.Whose(), its.EmailRoom, want)
 			}
 		}
+	}
+
+	// New writers are outsiders too, so they find what all of those have used up, and when that is over.
+	got := emailBudgets(c.Config, []email.Used{used("", book.ShareAll, 8, 0, 10), used("", book.ShareOutsiders, 8, 0, 8),
+		used("", book.ShareNew, 0, 5, 5)})
+	want := EmailRoom{Held: 5, Limit: 5, State: types.BudgetRefusing, May: email.MayLater, Until: midnight}
+	if len(got) != 1 || got[0].State != types.BudgetOK || got[0].Shares[1].EmailRoom != want {
+		t.Errorf("where outsiders have used up their part the budgets are %+v, want %+v of new writers", got, want)
 	}
 }
 

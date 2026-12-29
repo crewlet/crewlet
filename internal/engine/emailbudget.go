@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -59,7 +60,7 @@ type EmailBudget struct {
 }
 
 // EmailShare is one of those parts: that of all outsiders, or of those of them whom no agent has
-// answered yet. No more is left of it than there is of the ones that it is a part of.
+// answered yet. What is gone from the larger ones is gone from it too ([EmailRoom.within]).
 type EmailShare struct {
 	Of book.Share `json:"of"`
 	EmailRoom
@@ -91,6 +92,20 @@ func newEmailRoom(u email.Used) EmailRoom {
 		r.State = types.BudgetRefusing
 	case float64(u.Used+u.Held) >= BudgetNearFraction*float64(u.Ceiling):
 		r.State = types.BudgetNear
+	}
+	return r
+}
+
+// within is r as a part of a larger room: what that one lacks this one lacks too, whoever used it up.
+func (r EmailRoom) within(larger EmailRoom) EmailRoom {
+	r.Left = min(r.Left, larger.Left)
+	states := []types.BudgetState{types.BudgetOK, types.BudgetNear, types.BudgetRefusing}
+	if slices.Index(states, larger.State) > slices.Index(states, r.State) {
+		r.State = larger.State
+	}
+	theirs, its := slices.Index(email.Mays, larger.May), slices.Index(email.Mays, r.May)
+	if theirs > its || theirs == its && larger.Until.After(r.Until) {
+		r.May, r.Until = larger.May, larger.Until
 	}
 	return r
 }
@@ -131,17 +146,12 @@ func emailBudgets(c *config.Company, used []email.Used) []EmailBudget {
 		key, own := c.EmailBudgetKey(u.Agent, u.Counter)
 		b := EmailBudget{Agent: u.Agent, Counts: u.Counter, Period: period.Period(u.Period), ResetsAt: u.Until,
 			EmailRoom: newEmailRoom(u), Setting: key + "." + u.Period}
-		left, hasRoom := b.Left, b.State == types.BudgetOK
-		for _, share := range book.Shares() {
-			if share == book.ShareAll {
-				continue
-			}
-			its := EmailShare{Of: share, EmailRoom: newEmailRoom(of[window{u.Agent, share.Named(u.Counter), u.Period}])}
-			left, hasRoom = min(left, its.Left), hasRoom && its.State == types.BudgetOK
-			its.Left = left
-			b.Shares = append(b.Shares, its)
+		smallest := b.EmailRoom
+		for _, share := range book.Parts() {
+			smallest = newEmailRoom(of[window{u.Agent, share.Named(u.Counter), u.Period}]).within(smallest)
+			b.Shares = append(b.Shares, EmailShare{Of: share, EmailRoom: smallest})
 		}
-		if !own && hasRoom {
+		if !own && smallest.State == types.BudgetOK {
 			continue
 		}
 		if u.Slow {
