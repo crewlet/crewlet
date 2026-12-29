@@ -376,8 +376,10 @@ type Message struct {
 	Party  Party
 	// For is whom the turn worked for that wrote an email which answers none, within what it held:
 	// the agent's own seat where nobody had asked for it. What becomes of the email is told for them.
-	// It is nil of every other email.
-	For *types.WorkingFor
+	// It is nil of every other email. ForAccount is the account that they had in their seat then, and
+	// empty where they had none: an agent, and somebody whom the chart knows by their contacts alone.
+	For        *types.WorkingFor
+	ForAccount string
 	// Return is the return address of an email of ours.
 	Return             mailtext.Address
 	Subject, MessageID string   `untrusted:"name"`
@@ -463,11 +465,12 @@ type Draft struct {
 	Another, Again bool
 	Agent          string
 	Subject        string
-	// To is whom it goes to where it answers nobody, and For whom the turn works for that writes it
-	// ([Message.For]).
-	To   Party
-	For  *types.WorkingFor
-	Body Body
+	// To is whom it goes to where it answers nobody, and For whom the turn works for that writes it,
+	// with their account ([Message.For]).
+	To         Party
+	For        *types.WorkingFor
+	ForAccount string
+	Body       Body
 	// Size is the Body's where that is left out ([Draft.Unread]).
 	Size int64
 }

@@ -40,6 +40,7 @@ func (r *Row) columns() []column {
 		{"writer_key", &r.WriterKey}, {"domain_key", &r.DomainKey}, {"ref", &r.Ref}, {"sealed", &r.Sealed},
 		{"size", &r.Size}, {"object", orNull{&r.Object}}, {"object_hash", &r.ObjectHash},
 		{"object_size", &r.ObjectSize}, {"working_for", carrier{&r.WorkingFor}},
+		{"working_for_account", orNull{&r.WorkingForAccount}},
 	}...)
 }
 

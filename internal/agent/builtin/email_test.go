@@ -96,12 +96,14 @@ func receiverAt(_ context.Context, to mailtext.Address) (email.Party, error) {
 }
 
 // mailRequesters are whom a turn can work for there, beside those of [codeRequesters]: lena, who
-// leads nobody.
+// leads nobody, and has an account.
 func mailRequesters() requesters {
 	all := codeRequesters()
-	all["lena"] = iam.Principal{Kind: iam.KindPerson, Login: "lena@example.com", Seat: "lena", Stage: iam.StageActive, Grants: iam.Apps}
+	all["lena"] = iam.Principal{Kind: iam.KindPerson, ID: lenasAccount, Login: "lena@example.com", Seat: "lena", Stage: iam.StageActive, Grants: iam.Apps}
 	return all
 }
+
+var lenasAccount = uuid.MustParse("0198f2a4-6c1e-7d3a-9b52-4f8e0c7a1d63")
 
 // signUpsAt gives an agent an address at each of sites.
 func signUpsAt(sites ...string) func(context.Context, string, string) (string, []string, error) {

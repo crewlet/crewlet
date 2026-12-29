@@ -369,7 +369,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
-		if draft.For, err = t.deps.worksFor(ctx, turn); err != nil {
+		if draft.For, draft.ForAccount, err = t.deps.worksFor(ctx, turn); err != nil {
 			return nodeFailure(ctx, tool, err, "Could not tell whom this turn works for", "Nothing was sent."), nil
 		}
 	}

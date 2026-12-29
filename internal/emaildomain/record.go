@@ -17,6 +17,7 @@ var versionedFields = statelog.RecordFields{
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 	{Name: "Row.WorkingFor", Op: string(OpChange), Path: []string{"mutation", "rows", "working_for"}},
+	{Name: "Row.WorkingForAccount", Op: string(OpChange), Path: []string{"mutation", "rows", "working_for_account"}},
 }
 
 // OpKind is what a record does.

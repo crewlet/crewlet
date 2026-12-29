@@ -99,10 +99,12 @@ type Row struct {
 	ObjectHash string `json:"object_hash,omitempty"`
 	ObjectSize int64  `json:"object_size,omitempty"`
 
-	// WorkingFor is whom an email that answers none was written for ([email.Message.For]). IN THE
-	// CLEAR, as on every log that carries one: a build that doesn't know it keeps the record back,
-	// and among what is sealed it would drop it without a word.
-	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
+	// WorkingFor is whom an email that answers none was written for, and WorkingForAccount their
+	// account ([email.Message.For]). IN THE CLEAR, as on every log that carries one: a build that
+	// doesn't know them keeps the record back, and among what is sealed it would drop them without a
+	// word.
+	WorkingFor        *types.WorkingFor `json:"working_for,omitempty"`
+	WorkingForAccount string            `json:"working_for_account,omitempty"`
 }
 
 // Count is one number of the book ([book.Count]).
@@ -206,7 +208,7 @@ func split(r book.Row) (Row, private) {
 		Who: r.Party.Who, At: micros(r.At), New: r.New, SPF: r.SPF,
 		SameKey: r.Keys.Same, WordKey: r.Keys.Word, MessageKey: r.Keys.Message, ReturnKey: r.Keys.Return,
 		AddressKey: r.Keys.Address, WriterKey: r.Keys.Writer, DomainKey: r.Keys.Domain, Ref: r.Keys.Ref,
-		Size: r.Size, WorkingFor: r.For,
+		Size: r.Size, WorkingFor: r.For, WorkingForAccount: r.ForAccount,
 	}, private{Address: r.Party.Address, Name: r.Party.Name, Seat: r.Party.Seat, Proof: r.Party.Proof,
 		Return: r.Return, Subject: r.Subject, MessageID: r.MessageID, Refers: r.Refers,
 		Reason: r.Reason}
@@ -221,7 +223,7 @@ func joined(r Row, p private) (book.Row, error) {
 			For:    r.WorkingFor,
 			SPF:    r.SPF,
 			Return: p.Return, Subject: p.Subject, MessageID: p.MessageID, Refers: p.Refers,
-			Tries: r.Tries, Rewrites: r.Rewrites, Size: r.Size,
+			Tries: r.Tries, Rewrites: r.Rewrites, Size: r.Size, ForAccount: r.WorkingForAccount,
 			At: instant(r.At), Due: instant(r.DueAt), AnswerBy: instant(r.AnswerBy),
 		},
 		Keys: book.Keys{Agent: r.AgentKey, Same: r.SameKey, Word: r.WordKey, Message: r.MessageKey,

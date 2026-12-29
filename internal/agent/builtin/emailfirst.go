@@ -369,17 +369,20 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn, talk mailTa
 }
 
 // worksFor is whom an email is written for that a turn begins, within what they hold here, as all that
-// it hands on is ([workingForOf]). Where the turn works for nobody that is the agent, by its own seat:
-// an email that names nobody is told as a stranger's.
-func (d EmailDeps) worksFor(ctx context.Context, turn *turnctx.Turn) (*types.WorkingFor, error) {
+// it hands on is ([workingForOf]), and their account. Where the turn works for nobody that is the agent,
+// by its own seat: an email that names nobody is told as a stranger's.
+func (d EmailDeps) worksFor(ctx context.Context, turn *turnctx.Turn) (by *types.WorkingFor, account string, err error) {
 	ceiling, err := ceilingOf(ctx, turn, turn.Handle(), d.Requesters)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if by := workingForOf(ceiling); by != nil {
-		return by, nil
+	if by = workingForOf(ceiling); by == nil {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: turn.Handle()}, "", nil
 	}
-	return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: turn.Handle()}, nil
+	if id := ceiling.Principal.ID; id != uuid.Nil {
+		account = id.String()
+	}
+	return by, account, nil
 }
 
 // orderIn is who asked for an email that a turn begins, and for what, and empty where that is deleted. IN

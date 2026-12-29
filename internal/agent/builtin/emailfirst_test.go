@@ -911,10 +911,12 @@ func TestTheAnswerToAFirstEmailGoesOnInItsThread(t *testing.T) {
 
 // AN EMAIL THAT ANSWERS NOBODY SAYS FOR WHOM IT WAS WRITTEN, within what they held in that turn, and the
 // turn that hears what became of it is theirs and held to the same: never its receiver's, who here may
-// use every app. What nobody asked for is the agent's own work and stays that. An answer says nobody,
-// since it is for whoever wrote.
+// use every app. It says their account too, where they have one, since somebody else can have their seat by
+// then. What nobody asked for is the agent's own work and stays that. An answer says nobody, since it is for
+// whoever wrote.
 //
-// Mutation: name the receiver, leave out what the turn was held to, or name nobody where nobody asked.
+// Mutation: name the receiver, leave out what the turn was held to or the account, name nobody where nobody
+// asked, or say what came with the turn and not what it is held to.
 func TestAFirstEmailSaysWhoAskedForIt(t *testing.T) {
 	t.Parallel()
 	every, one := iam.Expand(iam.Apps), []iam.Grant{iam.GrantWorklet}
@@ -952,8 +954,12 @@ func TestAFirstEmailSaysWhoAskedForIt(t *testing.T) {
 						t.Fatalf("premise: an email to %s answers %+v", to, res)
 					}
 					draft := m.ours()[0]
-					if !reflect.DeepEqual(draft.For, c.want) {
-						t.Fatalf("it was written for %+v, want %+v", draft.For, c.want)
+					account := ""
+					if c.want.Seat == "lena" {
+						account = lenasAccount.String()
+					}
+					if !reflect.DeepEqual(draft.For, c.want) || draft.ForAccount != account {
+						t.Fatalf("it was written for %+v by the account %q, want %+v by %q", draft.For, draft.ForAccount, c.want, account)
 					}
 					by, err := builtin.CeilingOfTurn(t.Context(), m.turnOf(draft), mailRequesters())
 					m.must(err)
