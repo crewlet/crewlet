@@ -173,7 +173,7 @@ test("a module's text is listed empty and shown once its program wrote it", asyn
 });
 
 // WHAT A MODULE'S PROGRAM WRITES waits for the program, which a node readies once. Mutation:
-// say that the block cannot be drawn.
+// say that it cannot be written.
 test("a block is asked for again until its program is ready", async () => {
   vi.useFakeTimers();
   let asked = 0;
