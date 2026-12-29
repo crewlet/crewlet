@@ -82,9 +82,6 @@ type EmailDeps struct {
 	// settings list no such site; sites are those they list. Nil where they list none, and then
 	// there is no [SignUpEmailTool].
 	SignUp func(ctx context.Context, agent, site string) (address string, sites []string, err error)
-
-	// SaidSince is [Deps.SaidSince], which [Register] sets.
-	SaidSince SaidSince
 }
 
 func (d EmailDeps) serves() bool {
@@ -326,7 +323,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if types.InEmail(turn.ConversationKey) { // what was said to the run that planned this one: the book has the emails alone
 		m.ask.Order, m.ask.Proposed = with(m.ask.Order, turn.Asked.Order), with(m.ask.Proposed, turn.Asked.Proposed)
 	}
-	if err := t.deps.SaidSince.goOn(ctx, turn, &m.ask.TurnAsked); err != nil {
+	if err := t.deps.Past.Said.goOn(ctx, turn, &m.ask.TurnAsked); err != nil {
 		return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was sent."), nil
 	}
 	if len(m.subject) > mailtext.MaxSubject { // and not cut, or it would leave without its end

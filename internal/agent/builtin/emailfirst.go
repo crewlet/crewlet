@@ -334,7 +334,7 @@ func givenSubject(args map[string]any) string { return mailtext.OneLine(argStrin
 // hand-on carries ([types.WorkingFor]), and never where an email of a listed system or a site started
 // it: that works for nobody, and its words are no order. AND WHERE AN OUTSIDER'S WORDS CAME WITH THE
 // WORK ([types.WorkingFor.WordsOf]) only once one of the company's people has written to this run
-// themselves ([SaidSince.to]), which is then the order. One that goes again had that word already.
+// themselves ([SaidSince.free]), which is then the order. One that goes again had that word already.
 //
 // ASKED HERE AND NOT OF [authz.Ceiling.Unbounded], which holds for an outsider's turn too.
 func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn, talk mailTalk, again bool) *tools.Result {
@@ -351,15 +351,15 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn, talk mailTa
 	}
 	// apart is why a turn whose work came with an outsider's words begins none, and nil for any other.
 	apart := func() *tools.Result {
-		if ceiling.WordsOf == "" || again {
+		if again {
 			return nil
 		}
-		said, err := d.SaidSince.to(ctx, turn)
+		free, err := d.Past.Said.free(ctx, turn, ceiling)
 		switch {
 		case err != nil:
 			r := nodeFailure(ctx, SendEmailTool, err, "Could not read what you were told since", "Nothing was sent.")
 			return &r
-		case slices.ContainsFunc(said, func(s Said) bool { return s.Orders }):
+		case free:
 			return nil
 		case ceiling.WordsOf == types.WordsUntold:
 			return no("It can't be told whether the words of somebody outside the company are in this work, and with those in it, " +

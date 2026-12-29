@@ -227,7 +227,7 @@ What the agent itself had said there stands beside the order as its own words. S
 
 ### Whose words came with the work
 
-An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. The agent hears that, and asks one of your people: what they write to it themselves is then the order.
+An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. Of the agent's emails it sees that outsider's conversation at most, since what it finds may stand on the item for them to ask about. The agent hears that, and asks one of your people: what they write to it themselves is then the order.
 
 - **It lasts until one of your people writes on the item**, whatever they write. Moving it doesn't count, as to another project or under another item, since that happens to an item with others too. An agent's write doesn't end it either.
 - **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
@@ -259,6 +259,7 @@ You can ask an agent what came in and have it write to somebody. `list_emails` s
 | for anybody else | none |
 | by itself or for a schedule | its conversations |
 | on an email | the one that this email is in |
+| for any of them, where [an outsider's words](#whose-words-came-with-the-work) came with the work | the one with that outsider at most, until one of your people writes to it there |
 
 An administrator who doesn't lead the agent reads its email [as people do](#who-can-read-it), since [no turn works with an administrator's rights](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md). What the checks held back is neither shown nor mentioned, and neither is what a [site](#systems-and-sign-ups) sent, whose code is the agent's alone.
 

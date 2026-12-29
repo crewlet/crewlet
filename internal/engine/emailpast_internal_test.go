@@ -112,6 +112,8 @@ func TestAConversationGoesOnWithWhatItsNextTurnMaySee(t *testing.T) {
 			sees: executorkeep.EmailsAll},
 		"the email's writer": {works: asOutsider(hersThread), base: "read", told: []string{"plain", "read"}, holds: hersThread,
 			sees: executorkeep.EmailsOfThread},
+		"its own work with their words": {works: types.WithWords(nil, "swe", hersThread), base: "read", told: []string{"plain", "read"},
+			holds: hersThread, sees: executorkeep.EmailsOfThread},
 	} {
 		searched := &sightsAsked{}
 		k := newConversingLaunch(t, 0, 0, func(o *sandbox.CoordinatorOptions) { o.Searches = searched })

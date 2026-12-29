@@ -52,6 +52,8 @@ type emailTalks struct {
 	Next string `json:"next,omitempty"`
 	// Older is set at the end, where the agent has more emails than one call looks through.
 	Older string `json:"older,omitempty"`
+	// Only is why there is one conversation at most, where the turn sees no other.
+	Only string `json:"only,omitempty"`
 }
 
 // emailTalk is one conversation, as its newest email has it.
@@ -86,13 +88,14 @@ func (t *listEmails) Call(ctx context.Context, args map[string]any) (tools.Resul
 
 func (t *listEmails) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	const tool = ListEmailsTool
-	if no := t.deps.maySee(ctx, turn, tool); no != nil {
+	one, no := t.deps.maySee(ctx, turn, tool)
+	if no != nil {
 		return *no, nil
 	}
 	if t.deps.isOff() {
 		return refused(tools.RefusalForbidden, tool+" shows nothing: the company's email is off at the moment."), nil
 	}
-	newest, more, err := t.newest(ctx, turn.Handle())
+	newest, more, err := t.newest(ctx, turn.Handle(), one.thread)
 	if err != nil {
 		return nodeFailure(ctx, tool, err, "Could not look up your emails", ""), nil
 	}
@@ -108,7 +111,7 @@ func (t *listEmails) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 		return *no, nil
 	}
 	build := func(k int) (*foreignRead, any) {
-		read, page := newForeignRead(turn, turn.Handle()), emailTalks{Conversations: []emailTalk{}}
+		read, page := newForeignRead(turn, turn.Handle()), emailTalks{Conversations: []emailTalk{}, Only: one.only}
 		for _, m := range newest[:k] {
 			page.Conversations = append(page.Conversations, asTalk(m))
 			if m.Party.Who == email.WhoPerson {
@@ -132,11 +135,11 @@ func (t *listEmails) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 	return compactAnswer(rendered, "Go on with `from`.")
 }
 
-// newest is the newest email of each conversation of agent's, of those that it may see, and
-// whether it has more emails than were looked through.
-func (t *listEmails) newest(ctx context.Context, agent string) (newest []email.Message, more bool, err error) {
+// newest is the newest email of each conversation of agent's, of those that it may see, or of thread
+// alone where that names one, and whether it has more emails than were looked through.
+func (t *listEmails) newest(ctx context.Context, agent string, thread uuid.UUID) (newest []email.Message, more bool, err error) {
 	seen := map[uuid.UUID]bool{}
-	f := email.Filter{Agent: agent, States: slices.Concat(email.LetIn, shownOut), Kinds: shownKinds, UpToDate: true}
+	f := email.Filter{Agent: agent, Thread: thread, States: slices.Concat(email.LetIn, shownOut), Kinds: shownKinds, UpToDate: true}
 	for range talkLooks {
 		var page []email.Message
 		if page, more, err = t.deps.Book.List(ctx, f); err != nil {
@@ -186,26 +189,37 @@ func asTalk(m email.Message) emailTalk {
 	return talk
 }
 
-// maySee is nil where a turn may look at all of the agent's conversations, by the one decision about
-// them ([EmailSightOf]), and why not otherwise.
-func (d EmailDeps) maySee(ctx context.Context, turn *turnctx.Turn, tool string) *tools.Result {
+// oneTalk is the one conversation that a turn may look up, and why no other. The zero one is all of them.
+type oneTalk struct {
+	thread uuid.UUID
+	only   string
+}
+
+// maySee is which of the agent's conversations a turn may look up, by the one decision about them
+// ([EmailSightOf]), or why none.
+func (d EmailDeps) maySee(ctx context.Context, turn *turnctx.Turn, tool string) (oneTalk, *tools.Result) {
 	if _, err := turn.RequireSeat(); err != nil {
 		r := notInATurn(tool)
-		return &r
+		return oneTalk{}, &r
 	}
 	if !d.serves() {
 		r := refusedBy(tools.RefusalUnavailable, waitless(), tool+" is unavailable: this node has no book of emails.")
-		return &r
+		return oneTalk{}, &r
 	}
 	sight, why, err := d.Past.sight(ctx, turn)
+	if err != nil {
+		return oneTalk{}, unseen(tool, "your emails", err)
+	}
+	_, _, isMail := mailThread(turn)
+	thread, isOne := types.EmailThread(sight.Conversation)
 	switch {
-	case err != nil:
-		return unseen(tool, "your emails", err)
 	case sight.Scope == executorkeep.EmailsAll:
-		return nil
-	case sight.Scope == executorkeep.EmailsOfThread:
+		return oneTalk{}, nil
+	case sight.Scope == executorkeep.EmailsOfThread && isMail:
 		why = sentence(why, ifOffers(ctx, ReadEmailTool, "`"+ReadEmailTool+"` without `conversation` shows it."))
+	case sight.Scope == executorkeep.EmailsOfThread && isOne:
+		return oneTalk{thread: thread, only: capitalize(why)}, nil
 	}
 	r := refused(tools.RefusalForbidden, tool+" shows nothing here: "+why)
-	return &r
+	return oneTalk{}, &r
 }

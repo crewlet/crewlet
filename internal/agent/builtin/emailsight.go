@@ -18,6 +18,8 @@ type EmailRights struct {
 	Requesters Requesters
 	Chart      authz.Chart
 	Clock      fleettime.Clock
+	// Said is what was written to the turn's run since that began.
+	Said SaidSince
 }
 
 // EmailSightOf is THE DECISION which of its agent's emails a turn sees: in the book (emaillist.go), and
@@ -27,7 +29,8 @@ type EmailRights struct {
 // All of them in the agent's own work and a schedule's, and in work for a person who may read this
 // agent's email themselves ([authz.ActionEmailRead]). WORK THAT AN EMAIL STARTED SEES ITS OWN
 // CONVERSATION AND NO OTHER ONE, and an outsider's never does: what somebody else wrote is not theirs
-// to hear of. None for anybody else. An error is that it can't be told, and never one of these.
+// to hear of. NOR DOES WORK THAT CAME WITH THEIR WORDS ([SaidSince.free]), since what it finds stands
+// where theirs came from. None for anybody else. An error is that it can't be told, and never one of these.
 //
 // NOT WHETHER THE COMPANY HAS EMAIL: the past holds what was read while it had.
 func EmailSightOf(ctx context.Context, turn *turnctx.Turn, r EmailRights) (executorkeep.EmailSight, error) {
@@ -65,9 +68,24 @@ func (r EmailRights) sight(ctx context.Context, turn *turnctx.Turn) (_ executork
 			return sees, "only the people who lead you may read your email, and this turn works for somebody else.", nil
 		}
 	}
-	sees.Scope = executorkeep.EmailsAll
-	return sees, "", nil
+	free, err := r.Said.free(ctx, turn, ceiling)
+	switch {
+	case err != nil:
+		return executorkeep.EmailSight{}, "", err
+	case free:
+		sees.Scope = executorkeep.EmailsAll
+		return sees, "", nil
+	case ceiling.WordsOf == types.WordsUntold:
+		return sees, "it can't be told whether the words of somebody outside the company are in this work, and with those in it " +
+			"you see no email. " + aPersonOpens, nil
+	}
+	sees.Scope, sees.Conversation = executorkeep.EmailsOfThread, ceiling.WordsOf
+	return sees, "the words of somebody outside the company are in this work, and in it you see their conversation and no other " +
+		"one. " + aPersonOpens, nil
 }
+
+// aPersonOpens ends why work with an outsider's words sees less of the agent's emails with what helps.
+const aPersonOpens = "If you need another one, ask one of the company's people: once they have written to you here, you see all."
 
 // errNoChart is the decision asked of a surface that was wired with no chart.
 var errNoChart = errors.New("builtin: this surface knows no chart to decide by who reads an agent's email")

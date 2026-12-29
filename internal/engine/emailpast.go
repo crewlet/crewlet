@@ -20,7 +20,7 @@ import (
 
 // emailRights is what that decision is made of on this node.
 func (e *Engine) emailRights() builtin.EmailRights {
-	return builtin.EmailRights{Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e), Clock: e.FleetTime()}
+	return builtin.EmailRights{Requesters: turnRequesters{engine: e}, Chart: ChartAuthorityOf(e), Clock: e.FleetTime(), Said: e.saidSince}
 }
 
 // emailPast is what the tools ask about their agent's past.

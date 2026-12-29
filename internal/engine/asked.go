@@ -104,6 +104,11 @@ func seatLead(by []provenance.Author, known string) string {
 	return by[0].Seat + ": "
 }
 
+// saidSince is [runSteers.said] on this node.
+func (e *Engine) saidSince(ctx context.Context, turn string) ([]builtin.Said, error) {
+	return e.runSteers.said(ctx, turn, e.leads)
+}
+
 // said is what was written to turnID's run since that began ([builtin.SaidSince]), read off its record
 // at each call: the answers to its questions, as leads opens them, then the notes to it and the messages
 // that joined it, in the order they were filed. A run with no record was written nothing, and what this

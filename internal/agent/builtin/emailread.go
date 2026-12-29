@@ -152,12 +152,16 @@ func (t *readEmail) talk(ctx context.Context, turn *turnctx.Turn, named string) 
 		}
 		return t.deps.talk(ctx, turn, tool)
 	}
-	if refusal := t.deps.maySee(ctx, turn, tool); refusal != nil {
+	one, refusal := t.deps.maySee(ctx, turn, tool)
+	if refusal != nil {
 		return mailTalk{}, refusal
 	}
 	talk := mailTalk{agent: turn.Handle()}
 	var err error
-	if talk.thread, err = uuid.Parse(named); err == nil {
+	if talk.thread, err = uuid.Parse(named); err == nil && one.thread != uuid.Nil && talk.thread != one.thread {
+		return no(refused(tools.RefusalForbidden, tool+" shows nothing here: "+one.only))
+	}
+	if err == nil {
 		filter := email.Filter{Thread: talk.thread, Agent: talk.agent, Kinds: shownKinds, UpToDate: true}
 		if talk.emails, talk.more, err = t.deps.Book.List(ctx, filter); err != nil {
 			return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", ""))

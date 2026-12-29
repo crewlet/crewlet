@@ -178,8 +178,8 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		deps.Health.Requesters = deps.Requesters
 	}
 
-	deps.Emails.Requesters = deps.Requesters
-	deps.Email.SaidSince, deps.Email.Past = deps.SaidSince, deps.Emails
+	deps.Emails.Requesters, deps.Emails.Said = deps.Requesters, deps.SaidSince
+	deps.Email.Past = deps.Emails
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}
 
 	withdraw := deps.Withdraw

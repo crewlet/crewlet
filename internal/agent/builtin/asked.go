@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
@@ -93,6 +94,16 @@ func (s SaidSince) to(ctx context.Context, turn *turnctx.Turn) ([]Said, error) {
 		}
 	}
 	return said, nil
+}
+
+// free reports whether the work of turn, whose ceiling is c, goes by no outsider's words: none came with it, or one
+// of the company's people has written to this run themselves since ([SaidSince.to]).
+func (s SaidSince) free(ctx context.Context, turn *turnctx.Turn, c authz.Ceiling) (bool, error) {
+	if c.WordsOf == "" {
+		return true, nil
+	}
+	said, err := s.to(ctx, turn)
+	return slices.ContainsFunc(said, func(s Said) bool { return s.Orders }), err
 }
 
 // byPeople reports whether each of by, and somebody at all, is one of the company's people, by the chart
