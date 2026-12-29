@@ -192,7 +192,7 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	case !e.mailServer():
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
-	case others.sayFor(own): // Nobody meant this one to take email, as long as anybody could know whom they did.
+	case others.sayFor(own): // Nobody meant this one to take email. Of two that hear different things each says so in the end.
 		if others.split && since > statelog.EmailMovingAlarm {
 			out.EmailShutFor, out.EmailShutWhy = since, others.hearOtherwise()
 		}
