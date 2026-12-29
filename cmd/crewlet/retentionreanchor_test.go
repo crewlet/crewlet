@@ -59,6 +59,8 @@ type fakeReanchorNode struct {
 
 	// reanchorLeavesOut is what it says of later records that build on a loss.
 	reanchorLeavesOut string
+	// reanchorGivesBack is what it says a loss gives back.
+	reanchorGivesBack string
 	reanchorOwnCopy   bool
 
 	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
@@ -121,6 +123,9 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		}
 		if n.reanchorLeavesOut != "" {
 			body["leaves_out"] = n.reanchorLeavesOut
+		}
+		if n.reanchorGivesBack != "" {
+			body["gives_back"] = n.reanchorGivesBack
 		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
@@ -307,10 +312,11 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
 	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
 	node.reanchorLeavesOut = "Records that build on what is given up may be left out too"
+	node.reanchorGivesBack = "Go through who lost access lately"
 	said = prompt()
 	at := -1
 	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
-		node.reanchorLeavesOut + ".\n",
+		node.reanchorLeavesOut + ".\n", node.reanchorGivesBack + ".\n",
 		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
 		next := strings.Index(said, want)
 		if next <= at {

@@ -959,6 +959,11 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["leaves_out"] != node.view.LeavesOut {
 		t.Fatalf("a reanchor that gives records up answered %v, want what goes with them", body)
 	}
+	// AND WHAT IT GIVES BACK to somebody it was taken from.
+	node.view.GivesBack = "Go through who lost access lately"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["gives_back"] != node.view.GivesBack {
+		t.Fatalf("a reanchor that gives access back answered %v, want its word", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {

@@ -1097,6 +1097,11 @@ type ReanchorView struct {
 	// on a log that leaves none out.
 	LeavesOut string
 
+	// GivesBack says, where the reanchor gives something up, what of a domain a loss gives back that
+	// somebody had taken away ([givesBack]), to look at again afterwards. Empty where nothing is given
+	// up, or on a log whose domain names nothing.
+	GivesBack string
+
 	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
 	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
 	OwnSnapshot *OwnSnapshot
@@ -1182,12 +1187,21 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	if splitting := in.Splitting(); splitting != nil {
 		view.Splitting = toldOrError(splitting)
 	}
-	if view.Discarding+view.Lacking+view.ReadElsewhere != "" && running.runner.LeavesOut() {
-		view.LeavesOut = "Records that were written later and build on what is given up may be left out too. " +
-			"`crewlet retention status` counts them afterwards and names the newest"
+	if view.Discarding+view.Lacking+view.ReadElsewhere != "" {
+		if running.runner.LeavesOut() {
+			view.LeavesOut = "Records that were written later and build on what is given up may be left out too. " +
+				"`crewlet retention status` counts them afterwards and names the newest"
+		}
+		if domain, ok := running.domain.(givesBack); ok {
+			view.GivesBack = domain.GivesBack()
+		}
 	}
 	return view, nil
 }
+
+// givesBack is a domain some of whose records take something away from somebody, so that giving one up
+// gives it back. The sentence says what, and what to do about it.
+type givesBack interface{ GivesBack() string }
 
 // trimOf is what floor says of the log that is as log, read on node self: nothing where it is of an earlier one, or
 // says nothing of its first record.
