@@ -305,6 +305,8 @@ type fleetNode struct {
 	runner *statelog.Runner
 	// drained is told as the applier has read the log to its end.
 	drained chan struct{}
+	// failing is told as the applier only fails ([fleetApplier]).
+	failing chan error
 	gate    *chatlet.GateWriter
 	// astray is whether the rows hold what a restored log lost ([fleetWorld.shorten]), and shared
 	// the last sequence up to which they are still this log's.
@@ -470,7 +472,7 @@ func newFleetWorld(t *testing.T, names ...string) *fleetWorld {
 func (w *fleetWorld) join(id string) *fleetNode {
 	db, estate := storetest.OpenEstate(w.t, filepath.Join(w.t.TempDir(), id+".db"), store.Options{}, 1)
 	w.t.Cleanup(func() { _ = db.Close() })
-	n := &fleetNode{w: w, id: id, db: db, estate: estate, drained: make(chan struct{}, 1), took: map[string]bool{},
+	n := &fleetNode{w: w, id: id, db: db, estate: estate, drained: make(chan struct{}, 1), failing: make(chan error, 1), took: map[string]bool{},
 		left: map[string]bool{}, given: map[string]bool{}}
 	w.nodes = append(w.nodes, n)
 	n.build()
@@ -505,7 +507,7 @@ func (n *fleetNode) build() {
 	w.must(err)
 	created, _ := w.log.CreatedAt(ctx)
 	n.runner, err = statelog.NewRunner(statelog.RunnerDeps{
-		Domain: chatlet.Domain{}, Spec: spec, Verifier: w.verifier, Applier: chatlet.NewApplier(n.id, nil),
+		Domain: chatlet.Domain{}, Spec: spec, Verifier: w.verifier, Applier: &fleetApplier{Applier: chatlet.NewApplier(n.id, nil), n: n},
 		Fetch: &fleetFetch{l: w.log}, Log: w.log, Node: n.db, DB: n.estate, Checkpoint: cp.At,
 		CheckpointKeyedTo: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt,
 		CheckpointOpener: cp.Opener, StreamCreatedAt: created, NodeID: n.id,
@@ -741,7 +743,35 @@ func (n *fleetNode) pastEnd() bool {
 	return n.keyed(created) && max(cp.At.Seq, cp.Opener.Seq) > last
 }
 
-// follow runs the applier until it has read the log to its end, or stops.
+// stuckAfter is how many times in a row a node's applier fails before the case does: not at once, since the store
+// runs a transaction again that met another.
+const stuckAfter = 5
+
+// fleetApplier is the chat log's applier, which tells n once it only fails: a real one tries again for ever, and a
+// case would end in a time-out that names nothing.
+type fleetApplier struct {
+	*chatlet.Applier
+	n      *fleetNode
+	failed int
+}
+
+func (a *fleetApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opts statelog.ApplyOptions) (int, error) {
+	wrote, err := a.Applier.Apply(ctx, tx, rec, opts)
+	if err == nil || ctx.Err() != nil {
+		a.failed = 0
+		return wrote, err
+	}
+	if a.failed++; a.failed == stuckAfter {
+		select {
+		case a.n.failing <- fmt.Errorf("%s at %s: %w", rec.Kind, rec.Position, err):
+		default:
+		}
+	}
+	return wrote, err
+}
+
+// follow runs the applier until it has read the log to its end, or stops. One that can't get past a record fails
+// the case.
 func (n *fleetNode) follow(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -755,6 +785,10 @@ func (n *fleetNode) follow(ctx context.Context) {
 	case <-n.drained:
 		cancel()
 		<-done
+	case err := <-n.failing:
+		cancel()
+		<-done
+		n.w.fails("%s's log stands still, since its applier can't get past %v", n.id, err)
 	case <-done:
 	}
 }
