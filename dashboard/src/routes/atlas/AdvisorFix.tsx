@@ -227,7 +227,7 @@ function Disagreements({ entries }: { entries: readonly AdvisorAtlasEntry[] }) {
   const now = useNow();
   const asked = useMemo(() => ({ kind: "disagreement", limit: REVIEW_ROWS }), []);
   const review = useQuery("atlas_review", asked);
-  const namer = useSourceNamer(review.data?.source_titles);
+  const namer = useSourceNamer(review.data);
   const items = useMemo(() => {
     const named = new Set(entries.map((entry) => entry.id));
     return (review.data?.items ?? []).filter((item: AtlasReviewItem) => named.has(item.entry.id));

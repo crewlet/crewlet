@@ -122,8 +122,8 @@ export function read(over: Partial<AtlasRead> = {}): AtlasRead {
       { source: "integrations", complete: true },
     ],
     withheld: 0,
-    vendor_titles: {},
-    source_titles: {},
+    vendor_apps: {},
+    connections: {},
     ...over,
   };
 }
@@ -134,6 +134,8 @@ export interface AtlasFixture {
   edges: AtlasMapEdge[];
   /** The activity answers as a count the engine cut at its bytes. */
   activityCut?: boolean;
+  /** The installed apps that its vendors are, as an answer brings them. */
+  apps?: AtlasRead["vendor_apps"];
 }
 
 /** The map answer for a fixture, every group open unless named closed. */
@@ -160,7 +162,7 @@ export function mapAnswer(
   );
   const drawn = new Set(shown.map((node) => node.id));
   return {
-    ...read(over.read),
+    ...read({ vendor_apps: fixture.apps ?? {}, ...over.read }),
     lanes: LANES.map((lane) => ({
       lane,
       band: BAND.has(lane),
@@ -187,7 +189,7 @@ export function facetsAnswer(
     return out;
   };
   return {
-    ...read(over),
+    ...read({ vendor_apps: fixture.apps ?? {}, ...over }),
     kinds: count((node) => node.kind),
     lanes: count((node) => node.lane),
     vendors: count((node) => node.vendor),
@@ -216,7 +218,7 @@ export function entriesAnswer(
       : fixture.nodes;
   const rows = ordered.slice(after, after + page);
   return {
-    ...read(),
+    ...read({ vendor_apps: fixture.apps ?? {} }),
     rows,
     ...(after + page < ordered.length ? { next_cursor: String(after + page) } : {}),
     total: ordered.length,

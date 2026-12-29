@@ -9,7 +9,7 @@
  * day. Nothing here is a rate, a latency or an estimate.
  */
 
-import { VendorMark } from "@crewlethq/icons";
+import { Fragment } from "react";
 import {
   ActivityStrip,
   Card,
@@ -28,18 +28,16 @@ import type {
   AtlasFacetsAnswer,
   AtlasReviewKind,
   AtlasSummary,
-  AtlasVendor,
   AtlasWord,
 } from "~/contract/atlas.ts";
 import { href } from "~/app/router.tsx";
 import { fmtCountShort, fmtDate } from "~/lib/format.ts";
 import type { QueryResult } from "~/lib/useQuery.ts";
-import { EntryDisc } from "./parts.tsx";
+import { EntryDisc, vendorIcon } from "./parts.tsx";
 import {
   ACTIVITY_CUT,
   HEALTH,
   HEALTH_ORDER,
-  VENDORS,
   vendorFace,
   WORDS,
   WORD_COLORS,
@@ -130,10 +128,18 @@ export function Band({
     value: facets.words[word] ?? 0,
     color: WORD_COLORS[word],
   }));
-  // ONLY THE VENDORS WITH A MARK stand here, and a module's has none.
-  const marks = (Object.entries(facets.vendors) as [AtlasVendor, number][])
-    .filter(([vendor, count]) => count > 0 && vendorFace(vendor).mark)
-    .sort((a, b) => b[1] - a[1] || VENDORS[a[0]].name.localeCompare(VENDORS[b[0]].name));
+  // ONLY THE VENDORS WITH A LOGO OR A MARK stand here.
+  const apps = facets.vendor_apps;
+  const marks = Object.entries(facets.vendors)
+    .filter(([, count = 0]) => count > 0)
+    .map(([vendor, count = 0]) => ({
+      vendor,
+      count,
+      name: vendorFace(vendor, apps).name,
+      icon: vendorIcon(vendor, apps, { titled: true }),
+    }))
+    .filter((one) => one.icon)
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   return (
     <div className="atlas-band" data-beside={beside ? "sheet" : undefined}>
       <Card padding="md" className="atlas-band__tile atlas-band__tile--entries">
@@ -192,7 +198,7 @@ export function Band({
                       className="atlas-band__entry"
                       onClick={() => onShow(row.id)}
                     >
-                      <EntryDisc entry={row} size="md" />
+                      <EntryDisc entry={row} apps={apps} size="md" />
                       <span className="atlas-band__entry-words">
                         <Text variant="body" truncate className="atlas-band__name">
                           {row.name}
@@ -223,12 +229,9 @@ export function Band({
           </Text>
           {marks.length > 0 && (
             <span className="atlas-band__marks">
-              {marks.map(([vendor]) => {
-                const mark = VENDORS[vendor].mark;
-                return mark ? (
-                  <VendorMark key={vendor} vendor={mark} size="sm" title={VENDORS[vendor].name} />
-                ) : null;
-              })}
+              {marks.map(({ vendor, icon }) => (
+                <Fragment key={vendor}>{icon}</Fragment>
+              ))}
             </span>
           )}
           <StackedBar segments={sources} />

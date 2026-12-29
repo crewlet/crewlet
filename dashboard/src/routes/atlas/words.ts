@@ -164,7 +164,6 @@ export const VENDORS: Readonly<Record<AtlasVendor, { name: string; mark?: MarkVe
   aws: { name: "AWS", mark: "aws" },
   anthropic: { name: "Anthropic" },
   apple: { name: "Apple", mark: "apple" },
-  atlassian: { name: "Atlassian", mark: "atlassian" },
   cloudflare: { name: "Cloudflare", mark: "cloudflare" },
   datadog: { name: "Datadog", mark: "datadog" },
   digitalocean: { name: "DigitalOcean", mark: "digitalocean" },
@@ -184,18 +183,26 @@ export const VENDORS: Readonly<Record<AtlasVendor, { name: string; mark?: MarkVe
 /** A vendor as an answer names it: one the engine knows, or an installed module's word. */
 export type VendorWord = NonNullable<AtlasSummary["vendor"]>;
 
+/** The installed modules' vendors, as an answer brings them. */
+export type VendorApps = AtlasRead["vendor_apps"];
+
 /**
- * A vendor's name and mark. One the kit does not know is an installed module's:
- * called by its title in the answer that names it, and by its own word where that
- * answer has none, as after the module is gone.
+ * A vendor's name, and its logo or mark. AN INSTALLED MODULE SAYS ITS OWN, of a
+ * vendor the engine knows too. After the module is gone the engine's stand, and
+ * the vendor's own word where it has none.
  */
 export function vendorFace(
   vendor: string,
-  titles?: AtlasRead["vendor_titles"],
-): { name: string; mark?: MarkVendor } {
-  if (Object.hasOwn(VENDORS, vendor)) return VENDORS[vendor as AtlasVendor];
+  apps?: VendorApps,
+): { name: string; logo?: string; mark?: MarkVendor } {
+  const known = Object.hasOwn(VENDORS, vendor) ? VENDORS[vendor as AtlasVendor] : undefined;
+  const app = apps && Object.hasOwn(apps, vendor) ? apps[vendor] : undefined;
   const word = vendor.replaceAll("_", " ");
-  return { name: titles?.[vendor] ?? word.charAt(0).toUpperCase() + word.slice(1) };
+  return {
+    name: app?.title ?? known?.name ?? word.charAt(0).toUpperCase() + word.slice(1),
+    logo: app?.logo || undefined,
+    mark: known?.mark,
+  };
 }
 
 /** What a source of the atlas is called: its vendor's name, and the servers by what they are. */
@@ -314,21 +321,15 @@ export const FACTS: Readonly<Record<AtlasFact, string>> = {
   state_since: "In this state since",
 };
 
-/** The forges a repository's key names by their host. */
-const FORGE_HOSTS: Readonly<Record<string, string>> = {
-  "github.com": "GitHub",
-  "gitlab.com": "GitLab",
-};
-
 /** What a fact is called on an entry. A fact of each host says whose it is:
- *  "Visibility on GitHub" beside "Visibility in Gitlet", never one row with
- *  two values. A host the atlas has no name for is named by its address. */
+ *  "Visibility on github.com" beside "Visibility in Gitlet", never one row
+ *  with two values. */
 export function factLabel(fact: Pick<AtlasFactView, "fact" | "of">): string {
   const label = FACTS[fact.fact];
   if (!fact.of) return label;
   const host = fact.of.key.split("/", 1)[0] ?? "";
   if (host === "gitlet") return `${label} in Gitlet`;
-  return `${label} on ${FORGE_HOSTS[host] ?? host}`;
+  return `${label} on ${host}`;
 }
 
 /** The facts of meaning, which only people and the settings decide. */

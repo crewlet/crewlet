@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
@@ -84,12 +85,18 @@ func (e *Engine) ModuleLinks(ctx context.Context) []ModuleLinks {
 		if len(links.Forms) == 0 {
 			continue
 		}
-		page, err := e.modules.Page(ctx, conn.Package)
-		if err != nil {
-			log.DebugContext(ctx, "module_logo_unread", "module", conn.Installed, "error", err)
-		}
-		links.Logo = page.Logo
+		links.Logo = e.ModuleLogo(ctx, conn.Package)
 		out = append(out, links)
 	}
 	return out
+}
+
+// ModuleLogo is the logo of a module the settings name, an SVG file and somebody else's.
+// It is empty where the module's package could not be read.
+func (e *Engine) ModuleLogo(ctx context.Context, m config.Module) string {
+	page, err := e.modules.Page(ctx, m)
+	if err != nil {
+		log.DebugContext(ctx, "module_logo_unread", "module", m.Source, "error", err)
+	}
+	return page.Logo
 }

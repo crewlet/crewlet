@@ -153,10 +153,11 @@ export function neighbourhood(
   now: number,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const { summaries, lines, chosen } = placed(self.id, down, up);
-  const nodes: GraphNode[] = [{ ...cardOf(self, now), lane: "self" }];
+  const apps = { ...up?.vendor_apps, ...down?.vendor_apps };
+  const nodes: GraphNode[] = [{ ...cardOf(self, now, apps), lane: "self" }];
   for (const [id, { cluster }] of chosen) {
     const summary = summaries.get(id);
-    if (summary) nodes.push({ ...cardOf(summary, now), lane: cluster });
+    if (summary) nodes.push({ ...cardOf(summary, now, apps), lane: cluster });
   }
   return {
     nodes,

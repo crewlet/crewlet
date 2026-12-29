@@ -97,11 +97,6 @@ var stays = map[string]map[string]string{
 // named are the apps that each file named when the gate arrived, and still does. It only
 // shrinks.
 var named = map[string]string{
-	// The vendors of the atlas.
-	"dashboard/src/contract/atlas.ts":     "atlassian",
-	"dashboard/src/routes/atlas/words.ts": "atlassian",
-	"internal/atlas/vendor.go":            "atlassian",
-
 	// The changes at a code host.
 	"dashboard/src/routes/advisor/rows.tsx":   "github",
 	"dashboard/src/routes/chatlet/Attach.tsx": "github",

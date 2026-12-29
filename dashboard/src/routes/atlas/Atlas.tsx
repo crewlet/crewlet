@@ -144,7 +144,7 @@ export function Atlas() {
         </span>
       </PageToolbar>
       {adding && <AddEntry onClose={() => setAdding(false)} />}
-      <ActiveFilters filters={filters} titles={facets.data?.vendor_titles} />
+      <ActiveFilters filters={filters} apps={facets.data?.vendor_apps} />
       <IgnoredFilters ignored={ignored} />
       <Coverage
         facets={facets.data}

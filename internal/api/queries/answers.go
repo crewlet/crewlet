@@ -132,6 +132,10 @@ type Sources struct {
 	// (linkhosts.go); nil brings none.
 	ModuleLinks func(ctx context.Context) []LinkHost
 
+	// ModuleLogo is the logo of a module the settings name, empty where its
+	// package could not be read; nil reads none.
+	ModuleLogo func(ctx context.Context, m config.Module) string
+
 	// Atlas is the atlas's reads on this node (atlas.go); nil serves no
 	// atlas question.
 	Atlas AtlasReads

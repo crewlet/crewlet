@@ -573,6 +573,32 @@ test.each([768, 390])("a grown company's page does not scroll sideways at %ipx",
   expect(sidewaysScrollers(host!)).toEqual([]);
 });
 
+// AN APP THE ENGINE HAS NEVER HEARD OF STANDS AS ANY OTHER, by the title and the
+// logo of its module: on its group's card, in its rows and among the marks of
+// where the atlas comes from. Mutation: pass one of the three no apps.
+test("an installed app is drawn by its own logo wherever the page shows its vendor", async () => {
+  const company = generatedCompany(300);
+  const desk = summary("service", "Support queue", { vendor: "acme_desk", health: "alerting" });
+  const logo =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>';
+  await mount(1440, {
+    ...company,
+    nodes: [desk, ...company.nodes],
+    apps: { acme_desk: { title: "Acme Desk!", logo } },
+  });
+  const ofDesk = (selector: string) =>
+    drawn(selector).filter((el) => el.textContent?.includes("Acme Desk!"));
+  // A row has it twice, on the entry's disc and before the vendor's name.
+  for (const [place, logos] of [
+    [".crewlet-graph-canvas__card--group", 1],
+    [".crewlet-data-grid__row", 2],
+  ] as const) {
+    await eventually(() => expect(ofDesk(place).length, place).toBe(1));
+    expect(ofDesk(place)[0]!.querySelectorAll("img.module-logo").length, place).toBe(logos);
+  }
+  expect(document.querySelector('.module-logo[title="Acme Desk!"]')).not.toBeNull();
+});
+
 // WHAT A LARGE MAP MOUNTS IS ONE CARD A GROUP, never one an entry, at three
 // hundred entries and at two thousand alike: that keeps a large company quick
 // to draw, and a count says so on any machine, where a clock says how loaded

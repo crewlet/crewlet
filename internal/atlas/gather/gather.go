@@ -173,13 +173,14 @@ type Answer struct {
 	Coverage []Coverage        `json:"coverage"`
 	Withheld []derive.Withheld `json:"withheld,omitempty"`
 
-	// VendorTitles is how people call each vendor in View that is an installed
-	// module's ([derive.Settings.VendorTitles]).
-	VendorTitles map[atlas.Vendor]string `json:"vendor_titles"`
+	// VendorApps is each vendor that is an installed module's
+	// ([derive.Settings.VendorApps]). Not sent as it is: a reader is shown the
+	// logo, never how the settings pin the package.
+	VendorApps map[atlas.Vendor]derive.App `json:"-"`
 
-	// SourceTitles is how people call each connection to one, by the name its
-	// claims are in ([derive.Settings.SourceTitles]).
-	SourceTitles map[string]string `json:"source_titles"`
+	// Connections is each connection to one, by the name its claims are in
+	// ([derive.Settings.Connections]).
+	Connections map[string]derive.Connection `json:"connections"`
 
 	// Recorded is every live claim the log answered, folded into View, for a
 	// caller that decides on one the view does not show (a person's "not the
@@ -211,8 +212,8 @@ var ErrNoSource = errors.New("not served here, or not readable by this reader")
 func Read(ctx context.Context, src Sources, req Request) Answer {
 	settings := derive.FromSettings(req.Company, req.Revision, req.Deployment)
 	var derived []derive.Derived
-	answer := Answer{Revision: req.Revision, Clock: req.Clock, VendorTitles: settings.VendorTitles(),
-		SourceTitles: settings.SourceTitles()}
+	answer := Answer{Revision: req.Revision, Clock: req.Clock, VendorApps: settings.VendorApps(),
+		Connections: settings.Connections()}
 	take := func(d derive.Derived) {
 		derived = append(derived, d)
 		answer.Withheld = append(answer.Withheld, d.Withheld...)

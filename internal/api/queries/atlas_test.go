@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -469,6 +470,30 @@ func rich(t *testing.T) atlas.View {
 	}, atlasNow)
 }
 
+// WHAT AN INSTALLED APP IS CALLED AND LOOKS LIKE COMES WITH EVERY ANSWER, to every
+// reader of the atlas; how the settings pin its package does not.
+func TestAnInstalledAppIsSentAsPeopleKnowIt(t *testing.T) {
+	t.Parallel()
+	s := atlasSources(atlasCode())
+	ask := func() (apps, connections any) {
+		answer := askAtlas(asAtlasReader(t), t, s, "atlas_facets", nil)
+		return answer["vendor_apps"], answer["connections"]
+	}
+	app := map[string]any{"title": "Acme Desk", "logo": ""}
+	if apps, _ := ask(); !reflect.DeepEqual(apps, map[string]any{"desk": app}) {
+		t.Errorf("without a reader of packages the apps are %v", apps)
+	}
+	s.ModuleLogo = func(_ context.Context, m config.Module) string { return "<svg>" + m.Digest + "</svg>" }
+	app["logo"] = "<svg>" + moduletest.Digest + "</svg>"
+	apps, connections := ask()
+	if !reflect.DeepEqual(apps, map[string]any{"desk": app}) {
+		t.Errorf("the apps are %v", apps)
+	}
+	if want := map[string]any{"desk": map[string]any{"title": "Acme Desk", "vendor": "desk"}}; !reflect.DeepEqual(connections, want) {
+		t.Errorf("the connections are %v", connections)
+	}
+}
+
 // THE ATLAS ANSWERS ARE THEIR DECLARED SHAPES: every answer and every row
 // the dashboard declares in contract/atlas.ts is what the questions send,
 // both ways, read from the real questions over acme and, for the members only
@@ -531,6 +556,8 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	for iface, rows := range map[string][]map[string]any{
 		"AtlasRead":          answers,
 		"AtlasCoverage":      pluck(answers, "coverage"),
+		"AtlasVendorApp":     {asMap(t, asMap(t, facets["vendor_apps"])["desk"])},
+		"AtlasConnection":    {asMap(t, asMap(t, facets["connections"])["desk"])},
 		"AtlasSummary":       summaries,
 		"AtlasEntriesAnswer": {entries},
 		"AtlasMapLane":       listOf(t, mp["lanes"]),

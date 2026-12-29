@@ -118,7 +118,7 @@ export function EntryHead({
       ? [
           {
             label: "Vendor",
-            value: <VendorName vendor={answer.vendor} titles={answer.vendor_titles} />,
+            value: <VendorName vendor={answer.vendor} apps={answer.vendor_apps} />,
           },
         ]
       : []),
@@ -135,6 +135,7 @@ export function EntryHead({
           health: answer.health,
           word: entry.word,
         }}
+        apps={answer.vendor_apps}
         size="lg"
       />
       <ObjectHeader
@@ -338,8 +339,8 @@ function factProperty(
 
 /** The entry's facts, grouped, each with its source, when it was seen and its confidence word. */
 export function Facts({ answer, now }: { answer: AtlasEntryAnswer; now: number }) {
-  const { entry, source_titles: titles } = answer;
-  const namer = useSourceNamer(titles);
+  const { entry } = answer;
+  const namer = useSourceNamer(answer);
   const facts = entry.facts.filter((fact) => fact.fact !== "name");
   const group = (name: string, pick: (fact: AtlasFactView) => boolean): PropertyGroup => ({
     name,

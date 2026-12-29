@@ -1381,6 +1381,8 @@ var contract = []Entry{
 	{"AtlasSourceState", ReadUnion, "internal/api/queries.TestTheDashboardNamesEveryAtlasWord"},
 	{"AtlasRead", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasCoverage", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
+	{"AtlasVendorApp", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
+	{"AtlasConnection", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasSummary", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasEntriesAnswer", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},
 	{"AtlasMapLane", ReadInterface, "internal/api/queries.TestTheAtlasAnswersAreTheirDeclaredShapes"},

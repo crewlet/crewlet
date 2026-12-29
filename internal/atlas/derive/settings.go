@@ -33,6 +33,7 @@ type connected struct {
 	name    string
 	to      module.Ref
 	title   string
+	pinned  config.Module
 	account connection.AtlasAccount
 }
 
@@ -45,7 +46,8 @@ func connections(c *config.Company) []connected {
 	var out []connected
 	for _, name := range connection.Names(c) {
 		if conn, err := connection.Of(c, name); err == nil && conn.Made {
-			out = append(out, connected{name: name, to: conn.Ref, title: conn.Module.Title, account: conn.AtlasAccount()})
+			out = append(out, connected{name: name, to: conn.Ref, title: conn.Module.Title,
+				pinned: conn.Package, account: conn.AtlasAccount()})
 		}
 	}
 	return out
@@ -185,24 +187,38 @@ func (b *builder) connection(of connected) {
 	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, a.Does...)
 }
 
-// VendorTitles is how people call each vendor the engine does not know, by its
-// word: the title of the installed module that goes by it.
-func (s Settings) VendorTitles() map[atlas.Vendor]string {
-	out := map[atlas.Vendor]string{}
+// App is an installed module, or a product of one, as people know it.
+type App struct {
+	Title string
+
+	// Package is how the settings pin the module, whose package holds its logo.
+	Package config.Module
+}
+
+// VendorApps is the app that goes by each vendor's word. A VENDOR THE ENGINE KNOWS
+// IS NO EXCEPTION: the module says what its app is called and looks like.
+func (s Settings) VendorApps() map[atlas.Vendor]App {
+	out := map[atlas.Vendor]App{}
 	for _, of := range s.connected {
-		if v := of.account.Vendor; !v.Known() && string(v) == of.to.Own() {
-			out[v] = of.title
+		if v := of.account.Vendor; string(v) == of.to.Own() {
+			out[v] = App{Title: of.title, Package: of.pinned}
 		}
 	}
 	return out
 }
 
-// SourceTitles is how people call each connection to an installed module, by the
-// name a claim its program made is in.
-func (s Settings) SourceTitles() map[string]string {
-	out := map[string]string{}
+// Connection is a connection to an installed module, as a source is shown.
+type Connection struct {
+	Title  string       `json:"title"`
+	Vendor atlas.Vendor `json:"vendor"`
+}
+
+// Connections is each connection to an installed module, by the name a claim its
+// program made is in.
+func (s Settings) Connections() map[string]Connection {
+	out := map[string]Connection{}
 	for _, of := range s.connected {
-		out[of.name] = module.ConnectionName(of.title, of.to, of.name)
+		out[of.name] = Connection{Title: module.ConnectionName(of.title, of.to, of.name), Vendor: of.account.Vendor}
 	}
 	return out
 }

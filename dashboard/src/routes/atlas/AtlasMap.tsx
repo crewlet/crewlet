@@ -46,13 +46,14 @@ import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { arrangeMap, mapMetrics, mapRoom, type LaneLoad, type MapPlan } from "./arrange.ts";
 import type { TraceChoice } from "./filters.ts";
 import { HEALTH_TONES, MAP_LABELS, MAP_TONES, cardOf, carrying, lineOf } from "./graph.tsx";
-import { EntryDisc, HealthWord, VendorLead } from "./parts.tsx";
+import { EntryDisc, HealthWord, vendorIcon } from "./parts.tsx";
 import {
   HEALTH,
   KINDS,
   LANES,
   MAP_ROWS,
   vendorFace,
+  type VendorApps,
   entries,
   openTasks,
   reliedOn,
@@ -172,7 +173,7 @@ function loadsOf(
     for (const node of inLane) groups.set(groupOf(node), (groups.get(groupOf(node)) ?? 0) + 1);
     const label = (key: string) => {
       const vendor = inLane.find((node) => groupOf(node) === key)?.vendor;
-      return vendor ? vendorFace(vendor, answer.vendor_titles).name : NO_VENDOR;
+      return vendor ? vendorFace(vendor, answer.vendor_apps).name : NO_VENDOR;
     };
     return {
       id,
@@ -356,7 +357,7 @@ export function AtlasMap({
     return answer.nodes.map((summary) => {
       const depth = depths?.get(summary.id);
       return {
-        ...cardOf(summary, now, work?.get(summary.id)),
+        ...cardOf(summary, now, answer.vendor_apps, work?.get(summary.id)),
         lane: summary.lane,
         group: grouped ? groupOf(summary) : undefined,
         column: depth === undefined ? undefined : Math.min(depth, last),
@@ -367,18 +368,19 @@ export function AtlasMap({
   const groups = useMemo<GraphGroup[]>(
     () =>
       grouped
-        ? answer.groups.map((group) => ({
-            id: group.key,
-            lane: group.lane,
-            label: group.vendor ? vendorFace(group.vendor, answer.vendor_titles).name : NO_VENDOR,
-            // A LEAD ONLY WHERE THERE IS A MARK: an element drawing nothing
-            // took the card's cell and left it a blank box (No vendor, and
-            // vendors the kit has no mark for); with none, the card draws its
-            // own open-me glyph there.
-            ...(group.vendor && vendorFace(group.vendor).mark
-              ? { lead: <VendorLead vendor={group.vendor} /> }
-              : {}),
-          }))
+        ? answer.groups.map((group) => {
+            const lead = vendorIcon(group.vendor, answer.vendor_apps);
+            return {
+              id: group.key,
+              lane: group.lane,
+              label: group.vendor ? vendorFace(group.vendor, answer.vendor_apps).name : NO_VENDOR,
+              // A LEAD ONLY WHERE THERE IS ONE: an element drawing nothing took
+              // the card's cell and left it a blank box (No vendor, and vendors
+              // with neither a logo nor a mark); with none, the card draws its
+              // own open-me glyph there.
+              ...(lead ? { lead } : {}),
+            };
+          })
         : [],
     [answer, grouped],
   );
@@ -450,11 +452,7 @@ export function AtlasMap({
                 ? (id) => {
                     const one = byId.get(id);
                     return one ? (
-                      <HoverCard
-                        entry={one}
-                        open={work?.get(id) ?? 0}
-                        titles={answer.vendor_titles}
-                      />
+                      <HoverCard entry={one} open={work?.get(id) ?? 0} apps={answer.vendor_apps} />
                     ) : null;
                   }
                 : undefined
@@ -462,7 +460,7 @@ export function AtlasMap({
             dock={
               selected ? (
                 <div className="atlas-dock">
-                  <EntryDisc entry={selected} size="sm" />
+                  <EntryDisc entry={selected} apps={answer.vendor_apps} size="sm" />
                   <div className="atlas-dock__words">
                     <Text variant="body" truncate>
                       {selected.name}
@@ -510,24 +508,16 @@ export function AtlasMap({
  * it is, how it is, and how many open tasks name it, which an entry that is
  * not quiet has no notch left to say.
  */
-function HoverCard({
-  entry,
-  open,
-  titles,
-}: {
-  entry: AtlasSummary;
-  open: number;
-  titles: AtlasMapAnswer["vendor_titles"];
-}) {
+function HoverCard({ entry, open, apps }: { entry: AtlasSummary; open: number; apps: VendorApps }) {
   return (
     <div className="atlas-hover">
-      <EntryDisc entry={entry} size="md" />
+      <EntryDisc entry={entry} apps={apps} size="md" />
       <div className="atlas-hover__words">
         <Text variant="body" truncate>
           {entry.name}
         </Text>
         <Text variant="caption" tone="secondary">
-          {[KINDS[entry.kind].word, entry.vendor ? vendorFace(entry.vendor, titles).name : null]
+          {[KINDS[entry.kind].word, entry.vendor ? vendorFace(entry.vendor, apps).name : null]
             .filter(Boolean)
             .join(" · ")}
         </Text>
@@ -581,7 +571,7 @@ function Collapsed({ answer }: { answer: AtlasMapAnswer }) {
       <NoticeList
         notices={closed.map((group) => ({
           key: group.key,
-          title: `${group.vendor ? vendorFace(group.vendor, answer.vendor_titles).name : NO_VENDOR} in ${LANES[group.lane].label} (${group.count.toLocaleString()})`,
+          title: `${group.vendor ? vendorFace(group.vendor, answer.vendor_apps).name : NO_VENDOR} in ${LANES[group.lane].label} (${group.count.toLocaleString()})`,
           action: (
             <Link
               href={href(["company", "atlas"], {

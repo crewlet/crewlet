@@ -39,7 +39,7 @@ import { useClient } from "~/lib/store-hooks.ts";
 import { useQuery, withFloor, type QueryResult } from "~/lib/useQuery.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { ATLAS_POLL_MS } from "./filters.ts";
-import { EntryDisc, HealthWord, OwnerChip, RelationChips, VendorLead, WordTag } from "./parts.tsx";
+import { EntryDisc, HealthWord, OwnerChip, RelationChips, vendorIcon, WordTag } from "./parts.tsx";
 import { HEALTH, HEALTH_ORDER, KINDS, entries, openTasks, vendorFace } from "./words.ts";
 import { workHref } from "./Work.tsx";
 
@@ -111,7 +111,7 @@ export function Catalogue({
   );
   const rows = paged.items;
   const total = paged.answers[0]?.total ?? 0;
-  const titles = paged.answers[0]?.vendor_titles;
+  const apps = paged.answers[0]?.vendor_apps;
   const logged = useMemo(
     () => new Map((activity.data?.entries ?? []).map((one): [string, Activity] => [one.id, one])),
     [activity.data],
@@ -177,7 +177,7 @@ export function Catalogue({
               phoneLead: true,
               cell: (row) => (
                 <TableTwoLineCell
-                  icon={<EntryDisc entry={row} size="md" />}
+                  icon={<EntryDisc entry={row} apps={apps} size="md" />}
                   value={row.name}
                   detail={KINDS[row.kind].word}
                   titleWhenCut
@@ -191,8 +191,8 @@ export function Catalogue({
               drop: 4,
               cell: (row) =>
                 row.vendor ? (
-                  <TableTextCell mark={<VendorLead vendor={row.vendor} />}>
-                    {vendorFace(row.vendor, titles).name}
+                  <TableTextCell mark={vendorIcon(row.vendor, apps)}>
+                    {vendorFace(row.vendor, apps).name}
                   </TableTextCell>
                 ) : (
                   <EmptyValue />
