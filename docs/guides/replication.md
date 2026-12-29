@@ -1188,8 +1188,8 @@ The snapshotter, the donor and the adopter write under the same component. The l
 
 Two are about the heartbeat itself, which every ten seconds asks each log how it stands and whether it still holds what this node applied and needs next:
 
-- `statelog_logs_unjudged` (`WARN`): these logs (`domains`) didn't answer all of that within the 20 seconds a heartbeat has, because a log has no leader or its reads hang, or because the broker is slow. It is no finding: what was found before stands, the others were judged, and every heartbeat asks again. Written as the list changes.
-- `statelog_logs_judged` (`INFO`): every log answered again.
+- `statelog_heartbeat_unanswered` (`WARN`): these logs (`domains`) didn't answer all of that within the 20 seconds a heartbeat has, because a log has no leader or its reads hang, or because the broker is slow. It is no finding: what was found before stands, the others were asked in full, and every heartbeat asks again. Written as the list changes.
+- `statelog_heartbeat_answered` (`INFO`): every log answered again.
 
 Eight are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
 

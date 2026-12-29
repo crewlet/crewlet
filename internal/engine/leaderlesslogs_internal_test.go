@@ -161,10 +161,10 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 		t.Errorf("a beat with %d logs that have no leader took two beats' time", len(logs))
 	}
 	s.publishing.Lock()
-	unjudged := s.unjudged
+	unanswered := s.unanswered
 	s.publishing.Unlock()
-	if got := strings.Split(unjudged, ", "); len(got) != len(logs) {
-		t.Errorf("a beat with no log that says how it stands names %q as not judged, want all %d", unjudged, len(logs))
+	if got := strings.Split(unanswered, ", "); len(got) != len(logs) {
+		t.Errorf("a beat with no log that says how it stands names %q as unanswered, want all %d", unanswered, len(logs))
 	}
 	// SEVEN SECONDS, a look and one read of the queued checks, and the rest for a loaded box.
 	judged, cancel := context.WithTimeout(t.Context(), 2*statelog.PositionHeartbeat)
@@ -212,7 +212,7 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	logs[0].runner.ObserveFleetGeneration(logs[0].runner.Committed().Generation + 1)
 	for range 2 { // One that failed says nothing of the next.
 		join, cancel := context.WithTimeout(t.Context(), statelog.PositionHeartbeat)
-		if err := e.rejoin(join, s); !errors.Is(err, errFleetUnasked) || join.Err() != nil {
+		if err := e.rejoin(join, s); !errors.As(err, new(*fleetUnasked)) || join.Err() != nil {
 			t.Errorf("a join with %d logs that have no leader says %v (%v), want a refusal while the appliers run", len(logs), err, join.Err())
 		}
 		cancel()

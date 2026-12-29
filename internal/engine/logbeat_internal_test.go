@@ -77,8 +77,8 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 				names += ", "
 			}
 		}
-		if s.unjudged != names {
-			t.Errorf("%s: the beat says it got no full answer of %q, want %q", when, s.unjudged, names)
+		if s.unanswered != names {
+			t.Errorf("%s: the beat says it got no full answer of %q, want %q", when, s.unanswered, names)
 		}
 		gauges := 0
 		for _, g := range s.metrics.Read() {

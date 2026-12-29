@@ -43,9 +43,9 @@ type logBeat struct {
 	// hold what it lost.
 	generations, holder, lost, truncation error
 
-	// unjudged is that the log said nothing, or the beat ended before it had answered all: NOT that anything
+	// unanswered is that the log said nothing, or the beat ended before it had answered all: NOT that anything
 	// about it is fine. What was found before stands.
-	unjudged bool
+	unanswered bool
 }
 
 // beatsOn is what this beat makes of each of held, in held's order, of which looks is what they said.
@@ -62,7 +62,7 @@ func (s *stateLog) beatsOn(ctx context.Context, held []*runningLog, looks []logL
 // beatOn asks running's log all that a beat does, and hands its runner what comes out.
 func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook, by beatReading) (of logBeat) {
 	name, at := running.domain.Name(), look.stance.At
-	of.unjudged, of.generations = look.err != nil, by.rowsErr
+	of.unanswered, of.generations = look.err != nil, by.rowsErr
 	if by.rowsErr == nil {
 		// The fleet's generation, for the one way a node falls out of step that
 		// its own log cannot show: a peer re-anchored past it. An evicted peer's
@@ -132,7 +132,7 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// and a reanchor refuses such rows, so a rejoin is asked for,
 	// which finds every domain current and re-keys each runner.
 	of.below = of.below || running.runner.RecreationStale(stats.CreatedAt)
-	of.unjudged = ctx.Err() != nil
+	of.unanswered = ctx.Err() != nil
 	return of
 }
 
@@ -196,7 +196,7 @@ func positionOf(running *runningLog, stance statelog.Stance) coord.DomainPositio
 // sayUnread says what a beat couldn't tell about running's log, and why. The runner hears it where that is
 // about the generations, so that a node which can't find out says so once it lasts.
 //
-// THE LAST TWO NOT WHERE THE BEAT ENDED before the log had answered: [stateLog.sayUnjudged] has them.
+// THE LAST TWO NOT WHERE THE BEAT ENDED before the log had answered: [stateLog.sayUnanswered] has them.
 func (s *stateLog) sayUnread(ctx context.Context, running *runningLog, of logBeat) {
 	say := func(event string, err error, detail string) {
 		log.WarnContext(ctx, event, "node", s.nodeID, "domain", running.domain.Name(), "error", err.Error(), "detail", detail)
@@ -217,31 +217,31 @@ func (s *stateLog) sayUnread(ctx context.Context, running *runningLog, of logBea
 		running.runner.PassedUnread()
 	}
 	// NOT WHILE AN ADOPTION HAS THE FILE CLOSED, which may be this one's.
-	if of.lost != nil && !of.unjudged && !errors.Is(of.lost, store.ErrNoEstate) {
+	if of.lost != nil && !of.unanswered && !errors.Is(of.lost, store.ErrNoEstate) {
 		say("statelog_records_lost_unread", of.lost, "this node's checkpoint stands still, and whether the "+
 			"log still holds the record after it, or a peer applied it, "+
 			"could not be read this beat; the next asks again")
 	}
-	if of.truncation != nil && !of.unjudged {
+	if of.truncation != nil && !of.unanswered {
 		say("statelog_truncation_unread", of.truncation, "whether a peer's rows hold records this log lost "+
 			"could not be established this beat; the verdict stays "+
 			"where it was until one can")
 	}
 }
 
-// sayUnjudged says which logs a beat didn't get a full answer of, in one line and as that changes: as long as a
+// sayUnanswered says which logs a beat didn't get a full answer of, in one line and as that changes: as long as a
 // log has no leader, or the broker is slow, it is the same list beat after beat.
-func (s *stateLog) sayUnjudged(ctx context.Context, domains string) {
-	if domains == s.unjudged {
+func (s *stateLog) sayUnanswered(ctx context.Context, domains string) {
+	if domains == s.unanswered {
 		return
 	}
-	s.unjudged = domains
+	s.unanswered = domains
 	if domains == "" {
-		log.InfoContext(ctx, "statelog_logs_judged", "node", s.nodeID,
+		log.InfoContext(ctx, "statelog_heartbeat_answered", "node", s.nodeID,
 			"detail", "every log answered all that a heartbeat asks")
 		return
 	}
-	log.WarnContext(ctx, "statelog_logs_unjudged", "node", s.nodeID, "domains", domains,
+	log.WarnContext(ctx, "statelog_heartbeat_unanswered", "node", s.nodeID, "domains", domains,
 		"detail", "these logs didn't answer all that a heartbeat asks before it ended, so whether each still holds "+
 			"the records this node applied, and those it needs next, isn't known. That is no finding: what was found "+
 			"before stands, and every heartbeat asks all of them again. Written as the list changes")
