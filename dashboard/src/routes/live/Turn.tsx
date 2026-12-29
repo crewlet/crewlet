@@ -308,6 +308,68 @@ export function problemCount(wentWrong: readonly EventRecord[], failed: boolean)
   return wentWrong.length + (failed && !stopped ? 1 : 0);
 }
 
+/**
+ * Whether an executor launch of this turn has not yet had its tool calls
+ * collected onto its phase record — still running in its box, or parked
+ * waiting for an answer.
+ *
+ * An executor's calls are written onto its `execute` phase's record when the
+ * round is collected, never onto its launch's own `executor_collected` record
+ * (which lands earlier when a launch stops to ask a person). Until that phase
+ * record lands — or the turn ends, stops or fails — the page cannot list those
+ * calls and must not claim the turn called none.
+ */
+export function hasLaunchOut({
+  events,
+  phases,
+  own,
+  rec,
+  parked,
+}: Pick<TurnView, "events" | "phases" | "own" | "rec" | "parked">): boolean {
+  if (parked) return true;
+  // A non-suspended closing record ends the turn, so no launch is still out.
+  const ended =
+    (rec.completed != null && field(rec.completed, "suspended") !== true) ||
+    (rec.summary != null && field(rec.summary, "suspended") !== true);
+  if (ended) return false;
+  const ordered = [...events].sort(oldestFirst);
+  const lastStopAt = ordered.reduce((max, e) => {
+    if (e.type !== "executor_failed" && e.type !== "executor_stopped") return max;
+    return Math.max(max, tsKey(e.timestamp));
+  }, -1);
+  // An announced launch with no collection and no stop or failure after it.
+  const launches = ordered.filter((e) => e.type === "executor_launched");
+  const lastLaunch = launches[launches.length - 1];
+  if (lastLaunch) {
+    const id = str(lastLaunch, "launch_id");
+    const started = tsKey(str(lastLaunch, "started_at")) || tsKey(lastLaunch.timestamp);
+    const collected = phases.some(
+      (p) => p.launch && (id ? p.launchId === id : tsKey(p.at) >= started),
+    );
+    if (!collected && lastStopAt < started) return true;
+  }
+  // A collected launch standing in `own` for want of its round's `execute`
+  // record (e.g. a launch that stopped to ask a person and parked the turn).
+  if (own.some((p) => p.launch && !p.failed && lastStopAt < tsKey(p.at))) return true;
+  // A turn whose newest closing record parked it (`suspended: true`), with no
+  // resume, stop or failure since (e.g. a cut read whose launch announcement
+  // fell out of the middle).
+  const suspended =
+    (field(rec.completed, "suspended") === true ? rec.completed : undefined) ??
+    (field(rec.summary, "suspended") === true ? rec.summary : undefined);
+  if (suspended) {
+    const after = ordered.slice(ordered.lastIndexOf(suspended) + 1);
+    const movedSince = after.some(
+      (e) =>
+        (e.type === "agent_turn_started" && field(e, "resumed") === true) ||
+        e.type === "executor_failed" ||
+        e.type === "executor_stopped",
+    );
+    if (!movedSince) return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // One turn, as both frames read it
 // ---------------------------------------------------------------------------
@@ -417,6 +479,8 @@ export interface TurnView {
    */
   stage: TurnStage | "";
   parked: boolean;
+  /** Whether an executor launch is still out, so its tool calls aren't on any record yet. */
+  launchOut: boolean;
   /**
    * Whether the live overlay is connected, so "no seat is on this turn" is an
    * ANSWER rather than a view that cannot see the seats. Only then may a turn
@@ -667,6 +731,11 @@ export function useTurnView(turnId: string): TurnView {
       : { ...turnSpan(events, phases), timed: false };
   }, [events, phases, running, stage]);
 
+  const launchOut = useMemo(
+    () => hasLaunchOut({ events, phases, own, rec, parked: stage === "parked" }),
+    [events, phases, own, rec, stage],
+  );
+
   return {
     turnId,
     loading,
@@ -681,6 +750,7 @@ export function useTurnView(turnId: string): TurnView {
       workItem && typeof workItem === "object" && workItem.key !== undefined ? workItem : null,
     stage,
     parked: stage === "parked",
+    launchOut,
     overlay: connected,
     startedAt,
     handle: seat?.handle ?? str(opened, "agent_handle"),
@@ -917,9 +987,12 @@ export function turnFacts(
     },
     {
       label: "Tool calls",
-      value: counted ? calls : "",
+      // ABSENT WHILE A LAUNCH IS STILL OUT: its calls are written onto the
+      // `execute` phase's record when the round is collected, so stating 0 (or
+      // only earlier phases' calls) claims the executor did nothing.
+      value: counted && !view.launchOut ? calls : "",
       note:
-        counted && dropped > 0
+        counted && !view.launchOut && dropped > 0
           ? `${fmtCount(dropped)} not listed: the executor’s record didn’t keep them`
           : undefined,
     },
@@ -1982,7 +2055,7 @@ export function TurnScreen({ turnId }: { turnId: string }) {
             items={TURN_TABS.map((value) => ({
               value,
               label: TURN_TAB_LABELS[value],
-              ...(value === "tools" && calls > 0 ? { count: calls } : {}),
+              ...(value === "tools" && !view.launchOut && calls > 0 ? { count: calls } : {}),
             }))}
           />
         </header>
@@ -2219,6 +2292,8 @@ export function TurnScreen({ turnId }: { turnId: string }) {
                 <ToolsTab
                   phases={phases}
                   model={model}
+                  launchOut={view.launchOut}
+                  executorHref={href(pathOf({ kind: "run", id: turnId }))}
                   onOpen={(id) => nav.to(["live", "turns", turnId], id ? { span: id } : {})}
                 />
               )}

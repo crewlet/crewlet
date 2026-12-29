@@ -148,3 +148,75 @@ test("the calls are in the turn's order, and the phase head says it", () => {
   const head = screen.getByRole("columnheader", { name: /Phase · round/ });
   expect(head.getAttribute("aria-sort")).toBe("ascending");
 });
+
+test("while a launch is out with no recorded calls, it says calls appear once collected and links the executor", () => {
+  const model = buildWaterfall({
+    events: [],
+    phases: [],
+    now: Date.parse("2026-09-28T10:01:00Z"),
+    running: true,
+    parked: true,
+  });
+  render(
+    <Router>
+      <ToolsTab
+        phases={[]}
+        model={model}
+        launchOut
+        executorHref="#/live/executors/turn-1"
+        onOpen={vi.fn()}
+      />
+    </Router>,
+  );
+  expect(screen.queryByText("This turn called no tool")).toBeNull();
+  expect(screen.getByText("A launch is still out")).toBeTruthy();
+  expect(screen.getByText(/once it is collected/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the executor" }).getAttribute("href")).toBe(
+    "#/live/executors/turn-1",
+  );
+});
+
+test("while a launch is out after earlier phases called tools, those rows stay with a note and executor link", () => {
+  const model = buildWaterfall({
+    events: [],
+    phases: [PHASE],
+    now: Date.parse("2026-09-28T10:01:00Z"),
+    running: true,
+    parked: true,
+  });
+  render(
+    <Router>
+      <ToolsTab
+        phases={[PHASE]}
+        model={model}
+        launchOut
+        executorHref="#/live/executors/turn-1"
+        onOpen={vi.fn()}
+      />
+    </Router>,
+  );
+  expect(within(row("submit_work")).getByText("0ms")).toBeTruthy();
+  expect(
+    screen.getByText(/A launch is still out; its calls are listed once it is collected\./),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the executor" }).getAttribute("href")).toBe(
+    "#/live/executors/turn-1",
+  );
+});
+
+test("a turn with no launch out and no calls still says it called no tool", () => {
+  const model = buildWaterfall({
+    events: [],
+    phases: [],
+    now: Date.parse("2026-09-28T10:01:00Z"),
+    running: false,
+    parked: false,
+  });
+  render(
+    <Router>
+      <ToolsTab phases={[]} model={model} onOpen={vi.fn()} />
+    </Router>,
+  );
+  expect(screen.getByText("This turn called no tool")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Open the executor" })).toBeNull();
+});

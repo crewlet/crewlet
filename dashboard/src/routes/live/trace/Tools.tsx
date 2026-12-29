@@ -109,12 +109,18 @@ export function ToolsTab({
   phases,
   model,
   onOpen,
+  launchOut = false,
+  executorHref = "",
 }: {
   phases: readonly PhaseRecord[];
   /** The Timeline's model, which says which calls have a span to open. */
   model: Waterfall;
   /** Open a span on the Timeline — or the Timeline alone, for "". */
   onOpen: (spanId: string) => void;
+  /** A launch of the turn is still out, so its calls are not on any record yet. */
+  launchOut?: boolean;
+  /** The executor's own page, where an open launch's calls are shown live. */
+  executorHref?: string;
 }) {
   const drawn = new Set(model.spans.map((s) => s.id));
   // A call without a bar opens the Timeline alone, whose list of what it
@@ -136,8 +142,19 @@ export function ToolsTab({
   // dropped by tool, and a tab that listed two hundred rows of a phase that
   // made more would read as the whole phase.
   const dropped = phases.reduce((n, p) => n + p.callsElided, 0);
+  const executorLink = executorHref ? (
+    <a className="t-link" href={executorHref}>
+      Open the executor
+    </a>
+  ) : undefined;
   return (
     <div className="col gap-2">
+      {launchOut && rows.length > 0 && (
+        <span className="t-caption">
+          A launch is still out; its calls are listed once it is collected.
+          {executorLink && <> {executorLink}</>}
+        </span>
+      )}
       {dropped > 0 && (
         <span className="t-caption">
           {plural(dropped, "more call")} {dropped === 1 ? "isn’t" : "aren’t"} listed: the phases’
@@ -153,7 +170,16 @@ export function ToolsTab({
         defaultSort="phase"
         isFailed={(r) => r.call.failed}
         onRowActivate={(r) => onOpen(target(r))}
-        empty={{ title: "This turn called no tool", icon: "wrench" }}
+        empty={
+          launchOut
+            ? {
+                title: "A launch is still out",
+                hint: "Its calls are listed here once it is collected.",
+                icon: "wrench",
+                action: executorLink,
+              }
+            : { title: "This turn called no tool", icon: "wrench" }
+        }
       />
     </div>
   );

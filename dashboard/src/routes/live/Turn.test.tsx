@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, test } from "vitest";
-import { outcomeOf, problemCount, turnFacts, type TurnView } from "./Turn.tsx";
+import { hasLaunchOut, outcomeOf, problemCount, turnFacts, type TurnView } from "./Turn.tsx";
 // THE SPAN RULE LIVES BESIDE THE PHASES IT MEASURES NOW. The turn CARD had a
 // second one — two LANDING instants subtracted, which drops the first phase's
 // own length — so the two are one function and one set of cases.
@@ -258,6 +258,7 @@ describe("turnFacts", () => {
       workItem: null,
       stage: "",
       parked: false,
+      launchOut: false,
       overlay: true,
       startedAt: 0,
       handle: "",
@@ -443,5 +444,129 @@ describe("turnFacts", () => {
     expect(fact(empty, "Tokens")?.note).toBe(undefined);
     expect(fact(empty, "Tool calls")?.value).toBe("");
     expect(fact(empty, "Cache")?.value).toBe("");
+  });
+
+  test("while a launch is still out, tool calls are absent rather than zero or partial", () => {
+    const own = [
+      phaseRecord({
+        key: "a",
+        tools: [toolCall({ name: "read_file" })],
+        callsElided: 2,
+      }),
+    ];
+    const out = fact(view({ own, launchOut: true }), "Tool calls");
+    expect(out?.value).toBe("");
+    expect(out?.note).toBe(undefined);
+  });
+});
+
+describe("hasLaunchOut", () => {
+  const ev = (
+    type: string,
+    timestamp: string,
+    payload: Record<string, unknown> = {},
+  ): EventRecord => ({ id: `${type}-${timestamp}`, type, timestamp, payload }) as EventRecord;
+
+  const base = {
+    events: [] as EventRecord[],
+    phases: [] as ReturnType<typeof phaseRecord>[],
+    own: [] as ReturnType<typeof phaseRecord>[],
+    rec: { summary: undefined, completed: undefined } as TurnView["rec"],
+    parked: false,
+  };
+
+  test("true while the live overlay says the turn is parked on its executor", () => {
+    expect(hasLaunchOut({ ...base, parked: true })).toBe(true);
+  });
+
+  test("true when a launch is announced and not yet collected, stopped or failed", () => {
+    const launched = ev("executor_launched", "2026-09-13T10:00:05Z", {
+      launch_id: "L1",
+      started_at: "2026-09-13T10:00:05Z",
+    });
+    expect(hasLaunchOut({ ...base, events: [launched] })).toBe(true);
+    expect(
+      hasLaunchOut({
+        ...base,
+        events: [launched, ev("executor_stopped", "2026-09-13T10:01:00Z")],
+      }),
+    ).toBe(false);
+    expect(
+      hasLaunchOut({
+        ...base,
+        events: [launched, ev("executor_failed", "2026-09-13T10:01:00Z")],
+      }),
+    ).toBe(false);
+    // A relaunch after a lost launch is still out.
+    expect(
+      hasLaunchOut({
+        ...base,
+        events: [
+          launched,
+          ev("executor_failed", "2026-09-13T10:01:00Z"),
+          ev("executor_launched", "2026-09-13T10:01:10Z", {
+            launch_id: "L2",
+            started_at: "2026-09-13T10:01:10Z",
+          }),
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  test("true when a launch stopped to ask and waits on a person with no execute phase record yet", () => {
+    const suspended = ev("turn_completed", "2026-09-13T10:00:06Z", { suspended: true });
+    const launchRec = phaseRecord({
+      key: "turn-1|execute|1|L1",
+      launch: true,
+      launchId: "L1",
+      at: "2026-09-13T10:02:00Z",
+    });
+    expect(
+      hasLaunchOut({
+        ...base,
+        events: [ev("executor_launched", "2026-09-13T10:00:05Z", { launch_id: "L1" }), suspended],
+        phases: [launchRec],
+        own: [launchRec],
+        rec: { summary: undefined, completed: suspended },
+      }),
+    ).toBe(true);
+  });
+
+  test("false once the round is collected into execute and review runs, or the turn ends", () => {
+    const suspended = ev("turn_completed", "2026-09-13T10:00:06Z", { suspended: true });
+    const resumed = ev("agent_turn_started", "2026-09-13T10:05:00Z", { resumed: true });
+    const launchRec = phaseRecord({
+      key: "turn-1|execute|1|L1",
+      launch: true,
+      launchId: "L1",
+      at: "2026-09-13T10:02:00Z",
+    });
+    const execRec = phaseRecord({ key: "turn-1|execute|1", launch: false });
+    // Review is running after execute collected L1: L1 is no longer in `own`,
+    // and the turn resumed after `suspended`.
+    expect(
+      hasLaunchOut({
+        ...base,
+        events: [
+          ev("executor_launched", "2026-09-13T10:00:05Z", { launch_id: "L1" }),
+          suspended,
+          resumed,
+        ],
+        phases: [launchRec, execRec],
+        own: [execRec],
+        rec: { summary: undefined, completed: suspended },
+      }),
+    ).toBe(false);
+    // And once a non-suspended closing record lands, the turn is settled.
+    const ended = ev("turn_completed", "2026-09-13T10:06:00Z", { review_outcome: "done" });
+    expect(
+      hasLaunchOut({
+        ...base,
+        events: [ev("executor_launched", "2026-09-13T10:00:05Z", { launch_id: "L1" }), ended],
+        phases: [launchRec],
+        own: [launchRec],
+        rec: { summary: undefined, completed: ended },
+      }),
+    ).toBe(false);
   });
 });

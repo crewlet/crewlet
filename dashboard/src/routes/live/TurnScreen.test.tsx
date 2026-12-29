@@ -1803,3 +1803,131 @@ test("a parked turn's outcome and account are its last segment's", async () => {
   expect(screen.queryByText(/Nothing landed this turn/)).toBeNull();
   expect(screen.getAllByText("done").length).toBeGreaterThan(0);
 });
+
+// WHILE AN EXECUTOR LAUNCH IS STILL OUT — parked waiting for a person's
+// approval after stopping to ask, or still running in its box — its tool calls
+// are not on any phase record yet. The header must not claim 0 tool calls and
+// the Tools tab must not say "This turn called no tool": it says the launch's
+// calls are listed once it is collected and links to the executor's page.
+test("a parked turn waiting on approval does not claim zero tool calls, and links the executor", async () => {
+  mount(
+    {
+      events: [
+        event({
+          type: "agent_turn_started",
+          timestamp: "2026-09-13T10:00:00Z",
+          payload: { turn_id: TURN, role: "CEO", started_at: "2026-09-13T10:00:00Z" },
+        }),
+        launched("2026-09-13T10:00:05Z", "L1"),
+        event({
+          type: "agent_turn_completed",
+          timestamp: "2026-09-13T10:00:06Z",
+          payload: { turn_id: TURN, suspended: true },
+        }),
+        event({
+          type: "turn_completed",
+          timestamp: "2026-09-13T10:00:06.5Z",
+          payload: { turn_id: TURN, suspended: true, duration_ms: 6_500 },
+        }),
+        event({
+          type: "executor_collected",
+          timestamp: "2026-09-13T10:02:00Z",
+          payload: {
+            turn_id: TURN,
+            launch_id: "L1",
+            iteration: 1,
+            role: "CEO",
+            harness: "claude-code",
+            input_tokens: 4_000,
+            output_tokens: 600,
+            total_tokens: 4_600,
+            notes: "stopped to ask: approve resolve_incident?",
+            duration_ms: 115_000,
+          },
+        }),
+      ],
+    },
+    "tools",
+  );
+  // Wait for the turn's answer to land (Tokens is drawn from the launch record).
+  expect(await screen.findByText("4,000 in · 600 out")).toBeTruthy();
+  expect(screen.queryByText("Tool calls")).toBeNull();
+  expect(screen.queryByText("This turn called no tool")).toBeNull();
+  expect(screen.getByText(/once it is collected/i)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the executor" }).getAttribute("href")).toBe(
+    `#/live/executors/${TURN}`,
+  );
+});
+
+// THE SAME WHILE THE EXECUTOR IS STILL RUNNING IN ITS BOX, AND ONCE COLLECTED
+// "This turn called no tool" STAYS FOR A TURN WITH NO LAUNCH OUT.
+test("a running executor's Tools tab links the executor, and a settled turn with none says so", async () => {
+  mountWatching(
+    parkedSeat(),
+    [phase("2026-09-13T10:01:30Z", 90_000), launched("2026-09-13T10:01:20Z")],
+    TAIL,
+  );
+  fireEvent.click(await screen.findByRole("tab", { name: "Tools" }));
+  expect(await screen.findByText(/once it is collected/i)).toBeTruthy();
+  expect(screen.queryByText("This turn called no tool")).toBeNull();
+  expect(screen.queryByText("Tool calls")).toBeNull();
+  expect(screen.getByRole("link", { name: "Open the executor" }).getAttribute("href")).toBe(
+    `#/live/executors/${TURN}`,
+  );
+
+  cleanup();
+  mount(
+    {
+      events: [
+        phase("2026-09-13T10:01:30Z", 90_000),
+        event({
+          type: "turn_completed",
+          timestamp: "2026-09-13T10:01:31Z",
+          payload: { turn_id: TURN, review_outcome: "done", outcome: "delivered" },
+        }),
+      ],
+    },
+    "tools",
+  );
+  expect(await screen.findByText("This turn called no tool")).toBeTruthy();
+  const callsFact = screen
+    .getAllByText("Tool calls")
+    .find((el) => el.classList.contains("crewlet-fact-line__label"));
+  expect(callsFact?.parentElement?.textContent).toContain("0");
+});
+
+// AN EARLIER ITERATION'S CALLS STAY LISTED WHILE A LATER LAUNCH IS OUT,
+// alongside a note and executor link, while the header withholds a partial count.
+test("a later launch still out keeps earlier calls on Tools and omits the header count", async () => {
+  mountWatching(
+    parkedSeat(),
+    [
+      phase("2026-09-13T10:01:00Z", 60_000, {
+        tool_executions: [
+          {
+            name: "read_incident",
+            round: 1,
+            arguments: {},
+            result: "",
+            success: true,
+            origin: "mcp:pager",
+            started_at: "2026-09-13T10:00:20Z",
+            duration_ms: 120,
+          },
+        ],
+      }),
+      phase("2026-09-13T10:01:30Z", 30_000, { phase: "review", decision: "self_iterate" }),
+      launched("2026-09-13T10:02:00Z", "L2"),
+    ],
+    TAIL,
+  );
+  const toolsTab = await screen.findByRole("tab", { name: "Tools" });
+  expect(toolsTab.textContent).toBe("Tools");
+  fireEvent.click(toolsTab);
+  expect(await screen.findByText("read_incident")).toBeTruthy();
+  expect(screen.getByText(/once it is collected/i)).toBeTruthy();
+  expect(screen.queryByText("Tool calls")).toBeNull();
+  expect(screen.getByRole("link", { name: "Open the executor" }).getAttribute("href")).toBe(
+    `#/live/executors/${TURN}`,
+  );
+});
