@@ -26,9 +26,8 @@ import (
 //   - EMAIL CAN BE OFF, and the turn would have nothing to answer with. The wake waits aside on
 //     the inbox, whose other mail goes on. To work it now would use it up: a copy starts none.
 //
-// WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what it writes is held to the book once
-// more. Where nobody can tell whether whom it works for is still there, it waits, since nothing
-// later asks that again.
+// WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what it writes is held to the book once more. Where
+// nobody can tell whether whom it works for is still there it waits, since nothing later asks that again.
 
 // emailAskedFor is how long a delivery waits for each of the two answers about its emails. A
 // node without the rows asks one that has them, and a second one where the first is silent, so
