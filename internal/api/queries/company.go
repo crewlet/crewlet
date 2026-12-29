@@ -161,12 +161,14 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		}
 		// WHERE A DELIVERY ARRIVES, and null where none ever does, as at a
 		// surface of the engine's own: a path no route is registered for is
-		// one an operator would check a settings page against.
-		row["inbound_path"] = nil
-		c := modules[kind]
+		// one an operator would check a settings page against. LEFT OUT where
+		// this node has not read the connection's module, so cannot say.
+		c, connection := modules[kind]
 		takes := c != nil && c.Module.Webhook != nil
 		if takes {
 			row["inbound_path"] = cmp.Or(c.Inbound(""), c.Inbound("{handle}"))
+		} else if c != nil || !connection {
+			row["inbound_path"] = nil
 		}
 		// Rendered as a relative time, so an absent one has to be absent
 		// rather than the zero instant — which would print as 1970.
