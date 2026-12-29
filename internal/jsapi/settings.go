@@ -28,7 +28,7 @@ type Settings struct {
 // SettingsOf is what the stream named name is set to, at t's cadences, and
 // [jetstream.ErrStreamNotFound] for one that isn't there. What a start asks of a stream that
 // exists, so a stream WITHOUT A LEADER answers it too: with two of five members down a stream
-// of three copies can have none until one is back, and every node would fail to start.
+// of three copies can have none until one is back, and a start would end at the first it opens.
 //
 // THE LEADER'S WORD FIRST, then that of a member that names none ([wordFor]). Both have it from
 // the metadata group and not from their copy of the stream, so a copy that stopped spoils

@@ -440,12 +440,16 @@ needed. So:
   of every stream and bucket it opens. The leader's word goes first. But where
   two of the three members that keep a stream are down, it has no leader, and
   the one left answers. Each has the settings from the cluster's metadata, not
-  from its copy of the stream. So the node starts, though nothing can be
-  written to that stream until one of the two is back. Only a start that has to
-  change a setting (raise how long the `duties` bucket keeps its records, or
-  bound a file bucket that has no ceiling) asks the leader alone, since a
-  change writes all the settings back. It ends without one, and its error names
-  the bucket.
+  from its copy of the stream. So a node opens a stream that has no leader,
+  though nothing can be written there until one of the two is back. **To come up
+  it still needs a leader** for what it reads and writes as it starts: the
+  `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, and its
+  mailbox's consumer. Where one of them has none, the node ends, or for the
+  secrets [waits](secret-store.md).
+  A start that has to change a setting (raise how long the `duties` bucket keeps
+  its records, or bound a file bucket that has no ceiling) asks the leader alone,
+  since a change writes all the settings back. It ends without one, and its error
+  names the bucket.
 
 No other answer a caller gets is a replica's alone, even where a stale one
 looked harmless.
