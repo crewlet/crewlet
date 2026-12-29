@@ -2932,8 +2932,12 @@ export interface RetentionNode {
    *  The engine refuses to readmit it by itself: it is had back whole. */
   removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
-   *  "counted, no position yet" rather than as a node at position zero. */
+   *  "counted, no position yet" rather than as a node at position zero, and
+   *  for one whose row can't be read. */
   at?: string;
+  /** Its row in the positions register can't be read, damaged or a newer
+   *  build's: nobody can tell where it stands. ABSENT otherwise. */
+  row_unreadable?: boolean;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
 }
