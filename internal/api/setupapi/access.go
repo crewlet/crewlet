@@ -89,11 +89,7 @@ type Access interface {
 	RecordGrants(ctx context.Context, kind integration.Kind, by iam.Actor, changes []seataccess.GrantChange)
 }
 
-// ErrAgentOff refuses an identity for an agent that is not on at the
-// integration.
-var ErrAgentOff = errors.New("setupapi: this agent is not on there")
-
-// ErrNoSuchAccessSeat refuses an identity for a handle that is no agent seat
+// ErrNoSuchAccessSeat refuses a trip for a handle that is no agent seat
 // of the company.
 var ErrNoSuchAccessSeat = errors.New("setupapi: no such agent seat")
 

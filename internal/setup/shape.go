@@ -25,7 +25,7 @@ const (
 
 	// ShapeES256Key is an ECDSA P-256 private key the engine signs ES256
 	// tokens with, PKCS#8 in PEM, which spans several lines. A vendor is
-	// shown only its public half ([ES256JWKS]). See es256.go.
+	// shown only its public half. See es256.go.
 	ShapeES256Key Shape = "es256_key"
 	// ShapeCertificateAuthority is a certificate authority the engine signs
 	// short-lived client certificates with: a P-256 key, then its
