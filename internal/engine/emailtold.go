@@ -170,17 +170,24 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		return
 	}
 	own, full := e.mailTested(), e.emailFull()
-	if own.State == coord.MailOpen {
+	var since time.Duration
+	var others mailPeers
+	takes := TakesEmail(own) && full == nil
+	if takes {
+		told.notTaken(true)
+	} else {
+		since, others = e.emailNotTaken(ctx)
+	}
+	// WHO CAN'T BE TOLD APART AT A SERVER THAT NOBODY MEANS keeps no email out: that comes to the one that is meant.
+	if own.State == coord.MailOpen && !others.sayFor(own) {
 		if hidden := told.hides(); hidden.clients > 0 {
 			out.EmailHidden, out.EmailHiddenFor, out.EmailHiddenWhy = hidden.clients, time.Since(hidden.first), hidden.why
 		}
 	}
-	if TakesEmail(own) && full == nil {
-		told.notTaken(true)
+	if takes {
 		return
 	}
 	out.EmailLockOpen = told.pastLock()
-	since, others := e.emailNotTaken(ctx)
 	switch {
 	case !e.mailServer():
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
