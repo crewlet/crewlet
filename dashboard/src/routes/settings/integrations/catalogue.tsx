@@ -444,8 +444,7 @@ export function findingsNotShown(present: readonly Present[], listed: number): s
  *
  * A TEARDOWN IS A CONVERGE RUN BACKWARDS. A card's `surfaces` are declared in
  * DEPENDENCY order, so the order is that one reversed, and there is exactly ONE
- * list to keep right. The engine states the same dependency for the same reason
- * and in the same direction — see `integration.ConvergeOrder`.
+ * list to keep right.
  *
  * Only surfaces this company actually has: a card lists what a tool can be
  * made of, and a delete against a surface nobody configured is a request with

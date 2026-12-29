@@ -13,7 +13,8 @@ import (
 
 // sshQuery is the access query of ssh over a company with one server and the CTO on
 // none, with the integration on or off. Its authority is named and unset, so its vendor
-// can't be read.
+// can't be read. Each has a revision of its own: the engine keeps what a connection
+// offers by it, so two on one revision are answered from each other's.
 func sshQuery(t *testing.T, on bool) setupapi.AccessQuery {
 	t.Helper()
 	cfg, err := config.ParseCompany([]byte(strings.NewReplacer("ON", strconv.FormatBool(on), "HOSTKEY", sshHostKey(t)).Replace(`
@@ -36,7 +37,7 @@ roles:
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
-	return setupapi.AccessQuery{Kind: integration.KindSSH, Company: cfg, Roster: roster, Revision: "rev-1"}
+	return setupapi.AccessQuery{Kind: integration.KindSSH, Company: cfg, Roster: roster, Revision: "ssh on: " + strconv.FormatBool(on)}
 }
 
 // A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS: the CTO's turn-on is planned where

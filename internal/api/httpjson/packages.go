@@ -75,7 +75,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
 		"ticket": true, "trashreap": true, "treegate": true, "trips": true,
-		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "walled": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
+		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "walled": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whereabouts": true, "whsec": true, "wiregate": true,
 		"words": true, "wordsgate": true, "workapi": true, "workkey": true, "worklet": true,
 		"yamledit": true,
 	}

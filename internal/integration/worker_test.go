@@ -977,10 +977,10 @@ func TestAKindThisBuildDoesNotKnowIsLeftAlone(t *testing.T) {
 
 // THE DUTY IS RE-CLAIMED BEFORE EACH SURFACE, not sampled once per tick.
 //
-// The claim's TTL is a small multiple of the tick interval, and the sweep
-// makes network calls to every configured surface in turn — so a tick across
-// many vendors outlives it easily, and a duty that lapsed mid-tick means a
-// second node is already reconciling the surfaces this one has not reached.
+// The claim's TTL covers one pass, and a sweep of more surfaces than are
+// visited at once waits for a place, so it outlives that easily: a duty that
+// lapsed mid-sweep means a second node is already reconciling the surfaces
+// this one has not reached.
 //
 // The re-claim sits past the not-due check, so a tick with nothing to do
 // makes none of them.
@@ -993,9 +993,7 @@ func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 		claims++
 		return claims <= 2, nil
 	}
-	first := &fakeReconciler{kind: KindSSH}
-	second := &fakeReconciler{kind: "desk"}
-
+	first, second := &fakeReconciler{kind: KindSSH}, &fakeReconciler{kind: "desk"}
 	w := at(t, now, newStore(), claim, Registration{Reconciler: first})
 	w.connections = func([]State) []Registration { return []Registration{{Reconciler: second, Module: "desk"}} }
 	w.Tick(context.Background())
@@ -1004,8 +1002,7 @@ func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 		t.Errorf("the first surface ran %d times, want 1", first.count())
 	}
 	if second.count() != 0 {
-		t.Errorf("the second surface ran after the duty was lost: %d passes",
-			second.count())
+		t.Errorf("the second ran after the duty was lost: %d passes", second.count())
 	}
 }
 

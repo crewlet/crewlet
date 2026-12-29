@@ -17,15 +17,19 @@ type signer struct {
 	available bool
 	why       string
 	asked     []string
+	fails     error
 }
 
 func (s *signer) DirectUpload() (bool, string) { return s.available, s.why }
 
 func (s *signer) PresignPut(_ context.Context, name string, r objstore.PresignRequest) (objstore.Presigned, error) {
 	s.asked = append(s.asked, name)
-	return objstore.Presigned{Method: "PUT", URL: "https://bucket.example.com/" + name,
-		Headers: map[string]string{"Content-Type": r.ContentType}}, nil
+	return objstore.Presigned{Method: "PUT", URL: "https://bucket.example.com/" + name, Expires: noon.Add(r.Expires),
+		Headers: map[string]string{"Content-Type": r.ContentType}}, s.fails
 }
+
+// noon is when a signer signs.
+var noon = time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
 
 func validRequest() objstore.PresignRequest {
 	return objstore.PresignRequest{Size: 12, ContentType: "text/plain",
