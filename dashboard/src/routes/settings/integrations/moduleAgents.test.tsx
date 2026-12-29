@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
-import type { AccessOptions } from "~/contract/access.ts";
+import type { AccessOptions, AccessPlanAnswer } from "~/contract/access.ts";
 import { Access } from "~/routes/agents/seat/Access.tsx";
 import {
   engineAnswer,
@@ -49,6 +49,8 @@ async function open(
   operator = false,
   levels?: typeof LEVELS,
   says?: Partial<AccessOptions>,
+  /** The module's program makes the accounts, and these are the steps the engine plans. */
+  plans?: AccessPlanAnswer["plans"],
 ): Promise<EngineCall[]> {
   const standings: Record<string, Standings[string]> = { ...STANDINGS };
   const calls = stubEngine((call) => {
@@ -57,14 +59,16 @@ async function open(
       return engineAnswer({ modules: [{ ...DESK, connections: ["desk"] }] }, 200);
     }
     if (path === "/setup/integrations") {
-      return engineAnswer({ tools: [staffedSetup("desk", standings)], external_url: null }, 200);
+      const desk = staffedSetup("desk", standings);
+      if (plans) desk.seats = desk.seats?.map((s) => ({ ...s, requirements: [] }));
+      return engineAnswer({ tools: [desk], external_url: null }, 200);
     }
     if (path === "/setup/integrations/desk/access") {
       const answer = deskAccess("desk", standings, levels, says);
       return engineAnswer(operator ? { ...answer, managed_by: "operator" } : answer, 200);
     }
     if (path?.endsWith("/access/plan")) {
-      return engineAnswer({ revision: "r1", plans: [], reviews: [] }, 200);
+      return engineAnswer({ revision: "r1", plans: plans ?? [], reviews: [] }, 200);
     }
     if (path?.endsWith("/verify")) {
       return engineAnswer({ outcome: "works", summary: "Signs in as cto@acme-desk." }, 200);
@@ -235,8 +239,44 @@ test("disconnecting says that what each agent signs in with goes", async () => {
   await open(TAB);
   fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
   const asked = await screen.findByRole("alertdialog");
-  expect(asked.textContent).toContain("What each agent signs in with is deleted.");
+  expect(asked.textContent).toContain(
+    "What each agent signs in with is deleted. Its account there stays.",
+  );
   expect(within(asked).queryByRole("checkbox")).toBeNull();
+});
+
+// WHAT BECOMES OF AN ACCOUNT IS THE MODULE'S TO SAY: the engine plans the draft in which
+// every agent that is on is off, and one step of several agents stands once. Mutation:
+// ask for no plan, or write a line for each agent.
+test("disconnecting says what the module does to the accounts it made", async () => {
+  const deletes = {
+    lane: "desk",
+    steps: [
+      {
+        op: "disable" as const,
+        verb: "disable" as const,
+        text: "Delete its account",
+        note: "Acme keeps nothing of it",
+        by: "crewlet" as const,
+      },
+    ],
+  };
+  const calls = await open(TAB, false, undefined, {}, [
+    { handle: "dev", ...deletes },
+    { handle: "qa", ...deletes },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  const asked = await screen.findByRole("alertdialog");
+  await waitFor(() =>
+    expect(asked.textContent).toContain(
+      "For each of Dev and QA: Delete its account. Acme keeps nothing of it.",
+    ),
+  );
+  expect(within(asked).getByRole("checkbox", { name: /Also remove the accounts/ })).toBeTruthy();
+  expect(calls.find((c) => c.path.endsWith("/access/plan"))?.body).toEqual({
+    seats: { dev: { desk: { enabled: false } }, qa: { desk: { enabled: false } } },
+  });
+  expect(calls.some((c) => c.method === "PUT")).toBe(false);
 });
 
 test("an agent's own page has the module among its integrations, and opens the same form", async () => {

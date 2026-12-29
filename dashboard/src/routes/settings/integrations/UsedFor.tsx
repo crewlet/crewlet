@@ -14,21 +14,27 @@ import { TextSetting } from "~/components/TextSetting.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 
-/** Each job as its row: the setting's key, what it is called, and what a change leaves alone. */
+/**
+ * Each job as its row: the setting's key, what it is called there and in a
+ * sentence, and what a change leaves alone.
+ */
 const JOBS = {
   tracker: {
     key: "tracker.backend",
     label: "Work tracker",
+    as: "work tracker",
     hint: "Tasks already filed stay where they are. A move to an app counts at once. Worklet starts once each node restarts, so keep the app connected until then.",
   },
   knowledge: {
     key: "knowledge.backend",
     label: "Knowledge base",
+    as: "knowledge base",
     hint: "Pages already written stay where they are. A move to an app counts at once. Doclet starts once each node restarts, so keep the app connected until then.",
   },
   chat: {
     key: "chat.backend",
     label: "Company chat",
+    as: "chat",
     hint: "Conversations stay where they are. A move to an app counts at once. Chatlet starts once each node restarts, so keep the app connected until then.",
   },
 } as const;
@@ -68,6 +74,20 @@ export function JobSetting({ job, area }: { job: Job; area: string }) {
       hint={hint}
     />
   );
+}
+
+/** One job a connection does for the company: "chat", and what moving it leaves alone. */
+export interface JobHeld {
+  as: string;
+  hint: string;
+}
+
+/** The jobs the company has given to any of these connections. */
+export function useJobsHeldBy(connections: readonly string[]): JobHeld[] {
+  const { rowOf } = useJobRows();
+  return (Object.keys(JOBS) as Job[])
+    .filter((job) => connections.some((c) => rowOf(job)?.value === c))
+    .map((job) => ({ as: JOBS[job].as, hint: JOBS[job].hint }));
 }
 
 export function UsedFor({ connection, name }: { connection: string; name: string }) {

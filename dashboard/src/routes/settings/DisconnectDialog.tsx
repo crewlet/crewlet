@@ -32,8 +32,9 @@ import { useState } from "react";
 import {
   Button,
   Callout,
+  ButtonLink,
   ConsequenceList,
-  InlineCode,
+  Link,
   ResourceName,
   type ConsequenceItem,
 } from "@crewlethq/ui";
@@ -45,6 +46,9 @@ import { storedUnconfirmedSentence } from "~/lib/configRefusal.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError, retryAfterMs } from "~/protocol/index.ts";
 import type { SetupConsentRevocation } from "~/contract/setup.ts";
+import { andList } from "~/lib/words.ts";
+import type { JobHeld } from "./integrations/UsedFor.tsx";
+import type { AccountsThere } from "./integrations/accounts.ts";
 
 /**
  * How long one surface is waited out in all, while the engine says a wait
@@ -127,12 +131,21 @@ function unconfirmedWords(err: unknown): string | null {
   return stored ? storedUnconfirmedSentence(stored, node, "Open Configuration") : unsure;
 }
 
+/** The agents the same steps are for: all of up to three, else two and how many more. */
+function agentsNamed(who: readonly string[]): string {
+  if (who.length === 1) return who[0]!;
+  return `each of ${andList(who.length > 3 ? [...who.slice(0, 2), `${who.length - 2} more`] : who)}`;
+}
+
 export function DisconnectDialog({
   name,
   kinds,
   stuck,
   stuckOn,
+  keys = false,
+  jobs = [],
   module,
+  accounts,
   onClose,
   onDone,
 }: {
@@ -158,13 +171,23 @@ export function DisconnectDialog({
   stuck?: string;
   /** What holds [stuck]: the third-party app, or the company's settings. */
   stuckOn?: "vendor" | "settings";
+  /** A person entered a key or a token here, which the disconnect leaves under Secrets. */
+  keys?: boolean;
   /**
-   * A connection to an installed module: Crewlet made no account and no webhook
-   * there, so none is offered or said to go. `address` is whether a person gave
-   * the app the address its events arrive at, and `agents` whether each agent has
-   * something of its own there.
+   * What the company uses the app for. The engine refuses to disconnect its
+   * chat, tracker or knowledge base, so the dialog says what to move first
+   * rather than ask a question whose yes is refused.
    */
-  module?: { address: boolean; agents: boolean } | undefined;
+  jobs?: readonly JobHeld[];
+  /**
+   * A connection to an installed module. `address` is whether a person gave the
+   * app the address its events arrive at, and `agents` whose the accounts are
+   * that its agents have there: a person `gave` each what it signs in with, and
+   * the account outlives the connection, or the module's program `made` them,
+   * and `accounts` is what becomes of those, once the engine has said it.
+   */
+  module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
+  accounts?: AccountsThere | undefined;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -277,6 +300,7 @@ export function DisconnectDialog({
   // does not delete a company's credentials and never has; this is the half
   // of that promise nobody could see.
   if (orphans) {
+    const it = orphans.length === 1 ? "it" : "each one";
     return (
       <Modal
         open
@@ -298,14 +322,19 @@ export function DisconnectDialog({
         }
       >
         <p className="t-body secondary" style={{ margin: 0 }}>
-          These credentials stay in your secret store.
+          {orphans.length === 1 ? "This key stays" : "These keys stay"} under{" "}
+          <Link href={href(["settings", "secrets"])}>Secrets</Link>.
         </p>
         <ConsequenceList
           items={orphans.map((name) => ({
             kind: "fact",
             key: name,
             tone: "kept",
-            text: <ResourceName>{name}</ResourceName>,
+            text: (
+              <Link href={href(["settings", "secrets", name])}>
+                <ResourceName>{name}</ResourceName>
+              </Link>
+            ),
           }))}
         />
         {/* THE ORDER MATTERS WHILE A TEARDOWN IS STILL OWED, and getting it
@@ -317,37 +346,119 @@ export function DisconnectDialog({
             order that works. */}
         {owed ? (
           <p className="t-body secondary" style={{ margin: 0 }}>
-            <strong>Wait until the card stops showing Disconnecting</strong>, then revoke each one
-            and remove it with <InlineCode close=".">crewlet secrets unset &lt;name&gt;</InlineCode>
+            <strong>Wait until {name} no longer shows Disconnecting</strong>: until then Crewlet
+            signs in with {it} to clean up there. Then revoke {it} at {name}, and remove {it} under
+            Secrets.
           </p>
         ) : (
           <p className="t-body secondary" style={{ margin: 0 }}>
-            Revoke each one at the app, then remove it with{" "}
-            <InlineCode close=".">crewlet secrets unset &lt;name&gt;</InlineCode>
+            Revoke {it} at {name}, then remove {it} under Secrets.
           </p>
         )}
       </Modal>
     );
   }
 
+  if (jobs.length > 0) {
+    return (
+      <Modal
+        open
+        title={`Disconnect ${name}`}
+        icon={<PlugGlyph size="md" />}
+        onClose={onClose}
+        size="md"
+        stackBody
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <ButtonLink
+              variant="primary"
+              href={href(["company", "integrations", kinds[0]!], { tab: "settings" })}
+              onClick={onClose}
+            >
+              Choose another
+            </ButtonLink>
+          </>
+        }
+      >
+        <p className="t-body" style={{ margin: 0 }}>
+          {name} is your company’s {andList(jobs.map((j) => j.as))}, so it can’t be disconnected
+          yet. Choose another first, on {name}’s Settings tab.
+        </p>
+        {jobs.map((j) => (
+          <p key={j.as} className="t-body secondary" style={{ margin: 0 }}>
+            {j.hint}
+          </p>
+        ))}
+      </Modal>
+    );
+  }
+
+  const keysKept: ConsequenceItem[] = keys
+    ? [
+        {
+          kind: "fact",
+          key: "keys",
+          tone: "kept",
+          text: "The key you entered stays under Secrets until you remove it there.",
+        },
+      ]
+    : [];
+  /** Removal is a choice of its own wherever Crewlet made an account that is there. */
+  const removal = (description: string): ConsequenceItem => ({
+    kind: "choice",
+    key: "accounts",
+    label: "Also remove the accounts Crewlet created",
+    description,
+    tone: "danger",
+    checked: removeSeats,
+    disabled: busy,
+    onCheckedChange: setRemoveSeats,
+  });
+  const agentsAtModule: ConsequenceItem[] =
+    module?.agents === "gave"
+      ? [
+          {
+            kind: "fact",
+            key: "agents",
+            tone: "warning",
+            text: "What each agent signs in with is deleted. Its account there stays.",
+          },
+        ]
+      : module?.agents !== "made" || removeSeats
+        ? [] // removed, an account takes none of the steps that turn it off
+        : (accounts?.off?.map(({ who, steps }) => ({
+            kind: "fact" as const,
+            key: `off:${steps}`,
+            tone: "warning" as const,
+            text: `For ${agentsNamed(who)}: ${steps}`,
+          })) ?? [
+            {
+              kind: "fact",
+              key: "agents",
+              tone: "warning",
+              text: "What each agent signs in with ends, and the account Crewlet made for it there is turned off or deleted.",
+            },
+          ]);
   const moduleConsequences: ConsequenceItem[] = [
+    ...(accounts?.made
+      ? [
+          removal(
+            "Removes what Crewlet made there for each agent, one that is off included. Once disconnected, Crewlet can’t.",
+          ),
+        ]
+      : []),
     { kind: "fact", key: "wrote", tone: "kept", text: "What agents wrote there stays." },
+    ...keysKept,
     {
       kind: "fact",
       key: "kept",
       tone: "warning",
-      text: "What Crewlet made and kept for this connection is deleted.",
+      text: "The secrets Crewlet made for this connection itself are deleted.",
     },
-    ...(module?.agents
-      ? [
-          {
-            kind: "fact" as const,
-            key: "agents",
-            tone: "warning" as const,
-            text: "What each agent signs in with is deleted. Its account there stays.",
-          },
-        ]
-      : []),
+    ...agentsAtModule,
     ...(module?.address
       ? [
           {
@@ -360,17 +471,9 @@ export function DisconnectDialog({
       : []),
   ];
   const consequences: ConsequenceItem[] = [
-    {
-      kind: "choice",
-      key: "accounts",
-      label: "Also remove the accounts Crewlet created",
-      description: "Deletes each agent’s account.",
-      tone: "danger",
-      checked: removeSeats,
-      disabled: busy,
-      onCheckedChange: setRemoveSeats,
-    },
+    removal("Deletes each agent’s account."),
     { kind: "fact", key: "wrote", tone: "kept", text: "What they wrote stays." },
+    ...keysKept,
     {
       kind: "fact",
       key: "given",

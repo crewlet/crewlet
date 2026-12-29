@@ -246,9 +246,11 @@ test("the credentials left in the store are named on screen", async () => {
   await waitFor(() => expect(screen.getByText("ORG_KEY")).toBeTruthy());
   expect(screen.getAllByText("SRE_KEY")).toHaveLength(1);
   expect(screen.getByText("SRE_EMAIL")).toBeTruthy();
-  // AND THE GESTURE THAT REMOVES THEM, because a list nobody can act on is
+  // AND EACH LEADS TO WHERE IT IS REMOVED, because a list nobody can act on is
   // not better than no list.
-  expect(screen.getByText(/crewlet secrets unset/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "ORG_KEY" }).getAttribute("href")).toBe(
+    "#/settings/secrets/ORG_KEY",
+  );
   // HELD OPEN. Closing is what lost this in the first place.
   expect(closed).not.toHaveBeenCalled();
 });
@@ -278,9 +280,9 @@ test("a queued disconnect says to wait before revoking anything", async () => {
   // AND THE ORDER IS STATED, which is the part that keeps the teardown able
   // to authenticate.
   expect(
-    screen.getByText(/Wait until the card stops showing Disconnecting/).closest("p")?.textContent,
+    screen.getByText(/Wait until Acme no longer shows Disconnecting/).closest("p")?.textContent,
   ).toBe(
-    "Wait until the card stops showing Disconnecting, then revoke each one and remove it with crewlet secrets unset <name>.",
+    "Wait until Acme no longer shows Disconnecting: until then Crewlet signs in with it to clean up there. Then revoke it at Acme, and remove it under Secrets.",
   );
 });
 
@@ -309,8 +311,8 @@ test("a forced disconnect says to revoke now", async () => {
 
   await waitFor(() => expect(screen.getByText("ORG_KEY")).toBeTruthy());
   expect(screen.getByText("Acme disconnected")).toBeTruthy();
-  expect(screen.queryByText(/Wait until the card stops showing/)).toBeNull();
-  expect(screen.getByText(/crewlet secrets unset/)).toBeTruthy();
+  expect(screen.queryByText(/Wait until/)).toBeNull();
+  expect(screen.getByText("Revoke it at Acme, then remove it under Secrets.")).toBeTruthy();
 });
 
 // AND A DISCONNECT THAT LEAVES NOTHING JUST CLOSES, rather than showing an
@@ -810,4 +812,113 @@ test("a refusal that is not a race stops and offers the force", async () => {
   await waitFor(() => expect(screen.getByText(/status row could not be written/)).toBeTruthy());
   expect(screen.queryByText(/to finish provisioning/)).toBeNull();
   expect(sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
+});
+
+// THE KEY THAT STAYS IS SAID BEFORE THE YES, where one was entered: the list
+// after it came as a surprise beside "what Crewlet made is deleted". Mutation:
+// say it whatever the form holds, or never.
+test("the question says that a key that was entered stays", () => {
+  const { rerender } = render(
+    <DisconnectDialog name="Acme" kinds={["acme"]} keys onClose={() => {}} onDone={() => {}} />,
+  );
+  const kept = "The key you entered stays under Secrets until you remove it there.";
+  expect(screen.getByText(kept)).toBeTruthy();
+  rerender(
+    <DisconnectDialog
+      name="Acme"
+      kinds={["acme"]}
+      keys
+      module={{ address: false }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  expect(screen.getByText(kept)).toBeTruthy();
+  rerender(<DisconnectDialog name="Acme" kinds={["acme"]} onClose={() => {}} onDone={() => {}} />);
+  expect(screen.queryByText(kept)).toBeNull();
+});
+
+// THE ENGINE REFUSES TO DISCONNECT WHAT THE COMPANY RUNS ON, so there is no yes
+// to press: the dialog says which job to move first, and where. Mutation: ask
+// the question all the same, and it is answered with a refusal.
+test("an app that is the company's chat says what to move first, and asks nothing", () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  render(
+    <DisconnectDialog
+      name="Slack"
+      kinds={["slack"]}
+      keys
+      jobs={[{ as: "chat", hint: "Conversations stay where they are." }]}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const dialog = screen.getByRole("dialog", { name: "Disconnect Slack" });
+  expect(dialog.textContent).toContain(
+    "Slack is your company’s chat, so it can’t be disconnected yet.",
+  );
+  expect(dialog.textContent).toContain("Conversations stay where they are.");
+  expect(within(dialog).queryByRole("button", { name: "Disconnect" })).toBeNull();
+  expect(within(dialog).getByRole("link", { name: "Choose another" }).getAttribute("href")).toBe(
+    "#/company/integrations/slack?tab=settings",
+  );
+  expect(sent).toEqual([]);
+});
+
+// THE ACCOUNTS CREWLET MADE DO NOT STAY: a module's program turns each off, and
+// at an app that keeps none that is off deletes it, so the question may not
+// promise that they stay. Mutation: say the one sentence of both.
+test("the question says what becomes of the agents' accounts, whoever made them", () => {
+  const ask = (agents: "gave" | "made") => (
+    <DisconnectDialog
+      name="Acme"
+      kinds={["acme"]}
+      module={{ address: false, agents }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />
+  );
+  const { rerender } = render(ask("made"));
+  expect(screen.getByRole("alertdialog").textContent).toContain(
+    "the account Crewlet made for it there is turned off or deleted.",
+  );
+  expect(screen.queryByText(/Its account there stays/)).toBeNull();
+  // NOTHING IS OFFERED BEFORE THE ENGINE HAS SAID that an account is there.
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  rerender(ask("gave"));
+  expect(screen.getByText(/Its account there stays/)).toBeTruthy();
+});
+
+// WHAT IS SENT IS WHAT WAS TICKED, at a module as at an app of the engine's own.
+// Mutation: offer the choice and send remove_seats false whatever it says.
+test("the accounts a module's program made can be removed with the connection", async () => {
+  const bodies: unknown[] = [];
+  vi.stubGlobal("fetch", (_: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Promise.resolve(engineJson({ disconnecting: true }, 202));
+  });
+  render(
+    <DisconnectDialog
+      name="Acme"
+      kinds={["acme"]}
+      module={{ address: false, agents: "made" }}
+      accounts={{
+        made: true,
+        off: [
+          { who: ["CEO"], steps: "Suspend its app." },
+          { who: ["A", "B", "C", "D"], steps: "Block its account." },
+        ],
+      }}
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const asked = screen.getByRole("alertdialog");
+  expect(asked.textContent).toContain("For CEO: Suspend its app.");
+  expect(asked.textContent).toContain("For each of A, B and 2 more: Block its account.");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Also remove the accounts/ }));
+  expect(asked.textContent).not.toContain("Suspend its app.");
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(bodies).toEqual([{ remove_seats: true, force: false }]));
 });

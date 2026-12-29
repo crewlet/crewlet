@@ -37,6 +37,8 @@ import "~/styles/integrations.css";
 import { FindingSubjects } from "./catalogue.tsx";
 import { integrationDocHref } from "./docs.ts";
 import { EntryMark } from "./EntryMark.tsx";
+import { useJobsHeldBy } from "./UsedFor.tsx";
+import { useAccountsThere } from "./accounts.ts";
 import { storeHref } from "./store/modules.ts";
 import {
   BUCKET_WORDS,
@@ -447,17 +449,36 @@ export function useDisconnect(model: Model | null) {
     [model],
   );
   const node = model && dropping && (
-    <DisconnectDialog
-      name={dropping.name}
-      kinds={dropping.kinds}
-      stuck={dropping.stuck || undefined}
-      stuckOn={dropping.stuckOn || undefined}
-      module={dropping.module}
-      onClose={() => setDropping(null)}
-      onDone={() => model.watch()}
-    />
+    <Disconnecting plan={dropping} onClose={() => setDropping(null)} onDone={() => model.watch()} />
   );
   return { disconnect, node };
+}
+
+/** The dialog over one plan, with the jobs the company has given the app read as it opens. */
+function Disconnecting({
+  plan,
+  onClose,
+  onDone,
+}: {
+  plan: DropPlan;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <DisconnectDialog
+      name={plan.name}
+      kinds={plan.kinds}
+      stuck={plan.stuck || undefined}
+      stuckOn={plan.stuckOn || undefined}
+      keys={plan.keys}
+      jobs={useJobsHeldBy(plan.kinds)}
+      module={plan.module}
+      // ONE CONNECTION IS ONE SURFACE at a module, so its own plan is all of it.
+      accounts={useAccountsThere(plan.module?.agents === "made" ? plan.kinds[0] : undefined)}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
 }
 
 /**
