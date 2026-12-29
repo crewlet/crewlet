@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -437,13 +438,17 @@ func TestWhatWasTakenUpAtAPathOutlastsTheLinksFile(t *testing.T) {
 // WHAT IS SAVED OVER A LINK BETWEEN A RUN'S HOLD AND ITS LAUNCH STAYS, whichever link on the way it was, and the path is the link again as the
 // last run ends: also where another run has taken hold of it as a file by then, which that launch then leaves one.
 //
-// Mutations, red: have a launch look at the home's own path alone; have it go by the hold of the file the link led to, whoever holds the path.
+// And where that link's file was cut short meanwhile, what it had is there too, and the short text beside it.
+//
+// Mutations, red: have a launch look at the home's own path alone; have it go by the hold of the file the link led to, whoever holds the path;
+// go by the file a link leads to as it stands, however short.
 func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
 	t.Parallel()
 	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
 	if err != nil {
 		t.Fatal(err)
 	}
+	const short = "a = 1\nc ="
 	const own, ours = "a = 1\nc = 1\n", "model = \"of %s\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s123456789abcdef.c2VhdA\"\n"
 	for name, c := range map[string]struct {
 		further bool // each home's own path is a link to the one that is saved over
@@ -456,6 +461,8 @@ func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
 		"the home's own path":                        {false, "hold one, save, launch one, end one"},
 		"the home's own path another run holds":      {false, "hold one, save, hold two, save, launch one, save the file, launch two, end one, end two"},
 		"the same, the other one ending first":       {false, "hold one, save, hold two, save, launch one, save the file, launch two, end two, end one"},
+		"the link's file cut short by then":          {false, "hold one, launch one, save, hold two, launch two, end one, cut, end two"},
+		"the same, of a link on the way":             {true, "hold one, launch one, save, hold two, launch two, end one, cut, end two"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -495,6 +502,8 @@ func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
 						}
 						added = append(added, fmt.Sprintf("k%d = 1\n", len(added)))
 						h.savedOver(at, added[len(added)-1]+readAt(at))
+					case "cut":
+						putAt(t, h.target, short)
 					case "end":
 						_, says := h.runs(s.putBack())
 						said = append(said, says)
@@ -509,8 +518,12 @@ func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
 				if to, err := os.Readlink(path); err != nil || to != "../elsewhere/tool.toml" {
 					t.Errorf("the path is %q (%v), want the link again; said %q", to, err, said)
 				}
-				if strings.Contains(now, "model") || strings.Contains(now, "crewlet") || len(h.kept()) != 0 {
-					t.Errorf("the file reads %q, kept %q, want nothing of a run's and nothing kept; said %q", now, h.kept(), said)
+				kept := map[string]string{}
+				if strings.Contains(c.steps, "cut") {
+					kept[short] = h.kept()[short]
+				}
+				if strings.Contains(now, "model") || strings.Contains(now, "crewlet") || !maps.Equal(h.kept(), kept) || !strings.Contains(strings.Join(said, ""), kept[short]) {
+					t.Errorf("the file reads %q, kept %q, want nothing of a run's and %d texts kept and named; said %q", now, h.kept(), len(kept), said)
 				}
 			})
 		})

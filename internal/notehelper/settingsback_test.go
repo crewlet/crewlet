@@ -471,6 +471,75 @@ func TestWhatAnyTextChangedIsThereOrKept(t *testing.T) {
 	}
 }
 
+// A FILE CUT SHORT AFTER A SAVE OVER A LINK TO IT TAKES NOTHING OF THAT SAVE ALONG. Where no run held it by then, it is as it was before, with the
+// save's change, the short text beside it; where a run launched on it so, it stays short and the save is whole beside it. One that lacks whole
+// entries alone may be somebody's removal: it stands, and the save is kept too, but where that lacks them as well.
+//
+// Mutations, each red: go by a short file as it stands; take one that lacks whole entries for one cut short; keep nothing beside one that stands so;
+// keep a save that lacks the same.
+func TestAFileCutShortTakesNoSaveOverItsLinkAlong(t *testing.T) {
+	t.Parallel()
+	const (
+		server = "[mcp_servers.srv]\ncommand = \"x\"\nargs = [\"y\"]\n"
+		own    = "a = 100\nb = 1\n" + server
+		saved  = "a = 100\nb = 1\nk = 5\n" + server
+		ran    = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
+	)
+	inside := strings.TrimSuffix(own, "args = [\"y\"]\n")
+	for name, tc := range map[string]struct {
+		file, out     string // what the file is to have, no run having held it since, "-" as it stands
+		held, heldOut string // what is kept where one launched on it, and what it is to have then
+		over          string // what was saved over the link
+	}{
+		"does not read":        {"a = 100\nb =", saved, saved, "-", saved},
+		"empty":                {"", saved, saved, "k = 5", saved},
+		"inside a value":       {"a = 1", saved, saved, "k = 5", saved},
+		"inside a server":      {inside, saved, saved, "k = 5", saved},
+		"its last server gone": {"a = 100\nb = 1\n", "a = 100\nb = 1\nk = 5\n", saved, "k = 5", saved},
+		"more of it gone":      {"a = 100\n", "a = 100\nk = 5\n", saved, "k = 5", saved},
+		"gone from both":       {"a = 100\nb = 1\n", "a = 100\nb = 1\nk = 5\n", "", "k = 5", "a = 100\nb = 1\nk = 5\n"},
+	} {
+		for _, held := range []bool{false, true} {
+			dir := t.TempDir()
+			base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
+			at := base + settingsRan + "/"
+			over := at + settingsOver + "1/"
+			records := map[string]string{base: tc.file, at + "launched": tc.file, at + "from": tc.file, at + "whole": "", base + settingsTimes: "200 200\n",
+				over + "path": dir + "/path\n", over + "text": tc.over + ran, over + "launched": own + ran, over + "from": own, over + settingsWhen: "0\n100 100\n"}
+			now, kept := "", tc.file
+			if strings.Contains(name, "gone") {
+				kept = tc.held
+			}
+			if held {
+				now, kept = base+".now", tc.held
+				records[at+"launched"], records[now] = tc.file+"\n"+ran, tc.file+"\n"+ran
+			} else {
+				records[at+settingsWord] = own
+			}
+			for path, text := range records {
+				writeSettings(t, path, text)
+			}
+			var stderr bytes.Buffer
+			code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+				"-base", base, "-kept", base, "-none", base + ".none", "-now", now, "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+			out, said, beside := readSettings(base+".out"), stderr.String(), keptBy(t, file)
+			if right := out == tc.out; !once || code == exitError || code == exitSettingsHeld || !held && !right ||
+				held && (!strings.Contains(out, tc.heldOut) || strings.Contains(out, "crewlet_rt1")) {
+				t.Errorf("%s, held %v: it answered %d, giving\n%s\nit said %q", name, held, code, out, said)
+			}
+			if (kept == "" && name != "empty") != (said == "") || strings.Contains(said, "something else now") || strings.Contains(said, "fewer entries") != (kept != "" && strings.Contains(name, "gone")) || len(beside) != min(len(kept), 1) {
+				t.Errorf("%s, held %v: kept %q; it said %q", name, held, beside, said)
+				continue
+			}
+			for _, at := range beside {
+				if text := readSettings(at); !strings.HasPrefix(text, kept) || !strings.Contains(said, at) || strings.Contains(text, "crewlet_rt1") {
+					t.Errorf("%s, held %v: kept\n%s\nwant\n%s\nnamed, and nothing of the run's; it said %q", name, held, text, kept, said)
+				}
+			}
+		}
+	}
+}
+
 // keptBy is every text kept beside file.
 func keptBy(t *testing.T, file string) []string {
 	t.Helper()

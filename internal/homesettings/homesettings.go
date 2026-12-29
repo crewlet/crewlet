@@ -129,6 +129,9 @@ var (
 	// ErrCut is a file that is a beginning of what the launch wrote: it may still read, `300`
 	// as `30`, or without its last tables. Somebody who took those out finds it kept, and named.
 	ErrCut = errors.New("was cut short")
+	// ErrFewer is a beginning of what a file had that lacks whole entries alone: SOMEBODY TOOK THEM OUT, or a save was cut
+	// short between two of them. Nobody can tell, so it counts as it is ([Run.Unfinished]).
+	ErrFewer = errors.New("has fewer entries")
 )
 
 // Back is the settings file without what is the run's: the home's own, with what
@@ -232,6 +235,43 @@ func (r Run) Changed(t Texts) (Change, error) {
 		}
 	}
 	return change, nil
+}
+
+// Unfinished is how t reads as a save cut short of a file that read whole before: [ErrUnread], [ErrEmpty], or, of a beginning of it
+// that breaks off inside an entry, a server being one, [ErrCut], and that lacks whole ones alone, [ErrFewer]. Nil where it does not.
+func (r Run) Unfinished(t, whole Text) error {
+	w, err := r.Form.values(whole.Bytes)
+	switch {
+	case err != nil, !t.Exists, !whole.Exists, t.equal(whole):
+		return nil
+	case t.blank() && !whole.blank():
+		return ErrEmpty
+	}
+	n, err := r.Form.values(t.Bytes)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrUnread, err)
+	case !bytes.HasPrefix(whole.Bytes, t.Bytes), same(n, w):
+		return nil
+	case r.partOf(nil, entry{n, true}, entry{w, true}):
+		return ErrFewer
+	}
+	return ErrCut
+}
+
+// partOf reports that each entry below path that n has is as whole has it.
+func (r Run) partOf(path []string, n, whole entry) bool {
+	nt, nok := n.table()
+	wt, wok := whole.table()
+	if n.equal(whole) || !nok || !wok || r.server(path) {
+		return n.equal(whole)
+	}
+	for key := range nt {
+		if !r.partOf(append(slices.Clone(path), key), at(nt, key), at(wt, key)) {
+			return false
+		}
+	}
+	return true
 }
 
 // Upon is changes with c, which [Run.Changed] told of a text whose Home was made, what [Run.Apply] made of home by them: SAVED
