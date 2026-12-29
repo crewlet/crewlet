@@ -263,6 +263,9 @@ type Fleet struct {
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
 
+	// collectorMarks is which marks the company's collectors left in each object store, by the record's entry.
+	collectorMarks map[string]coord.CollectorMarks
+
 	// removalWatchers is who hears of each change of removals.
 	removalWatchers map[*watcher[coord.NodeRemovalUpdate]]struct{}
 
