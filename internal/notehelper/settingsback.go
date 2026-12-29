@@ -444,13 +444,14 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	}
 	if told >= 0 {
 		// A SAVE MADE FROM A FILE CUT SHORT LACKS WHAT THAT DID, and so does the file by it: as it was before, it stands beside it.
+		// ONE THAT CHANGED THE ENTRY ITSELF looks the same from here, so the words claim no more than that it's held otherwise.
 		if lacks := run.Short(whole, now, back.Text); len(lacks) > 0 {
 			at, _, wholeErr := setAside(f.file, whole.Bytes)
 			if wholeErr != nil {
 				return exitSettingsHeld, unkept(f.file, at, f.file), wholeErr
 			}
 			said[told] = strings.Replace(said[told], settingsGivenBack, fmt.Sprintf(
-				"%s, but for what a text saved over a link to it lacks there as well: %s. That file as it was before is %s", settingsGivenBack, entriesNamed(lacks), at), 1)
+				"%s, but for what a text saved over a link to it holds otherwise or not at all: %s. That file as it was before is %s", settingsGivenBack, entriesNamed(lacks), at), 1)
 		}
 	}
 	if len(back.Dropped) > 0 && !ran.there {

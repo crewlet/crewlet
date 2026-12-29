@@ -577,6 +577,7 @@ func TestASaveMadeFromAFileCutShortKeepsWhatThatHad(t *testing.T) {
 		"a server's part":                         {"a = 1\n" + last, "a = 1\n" + part(last), "k = 1\na = 1\n" + part(last), "k = 1", "mcp_servers.srv", ""},
 		"a value's part":                          {"k = 1\n" + first, "k = 1\n" + strings.TrimSuffix(first, "00\n"), "k = 2\n" + strings.TrimSuffix(first, "00\n") + "\n", "k = 2", "z.b", ""},
 		"a server's part, another change before":  {"a = 1\n" + last, "a = 1\n" + part(last), "k = 1\na = 1\n" + part(last), "a = 5", "mcp_servers.srv", "a = 5\n" + last},
+		"a server's part, the save's own changed": {"a = 1\n" + last, "a = 1\n" + part(last), "a = 1\n" + strings.Replace(last, value, "new", 1), "\"new\"", "mcp_servers.srv", ""},
 		"the save made from the whole":            {"a = 1\n" + last, "a = 1\n" + part(last), "k = 1\na = 1\n" + last, "k = 1", "", ""},
 		"taken out where the cut touched nothing": {first, strings.TrimSuffix(first, "00\n"), part(first), "b = 100", "", ""},
 		"taken out, nothing cut":                  {"a = 1\n" + last, "a = 1\n" + last + ran, "a = 1\n" + part(last), "a = 1", "", ""},
@@ -608,7 +609,7 @@ func TestASaveMadeFromAFileCutShortKeepsWhatThatHad(t *testing.T) {
 				}
 			}
 			if named := settingsGivenBack + ", but for"; (kept != "") != (tc.lacks != "") || strings.Contains(said, named) != (tc.lacks != "") ||
-				!strings.Contains(said, "as well: "+tc.lacks+". That file as it was before is "+kept) && tc.lacks != "" {
+				!strings.Contains(said, "holds otherwise or not at all: "+tc.lacks+". That file as it was before is "+kept) && tc.lacks != "" {
 				t.Errorf("the file as it was before is kept as %q, and it said %q, the file being\n%s\nwant it for %q", kept, said, out, tc.lacks)
 			}
 		})
