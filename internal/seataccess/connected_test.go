@@ -333,7 +333,7 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		return map[seataccess.Lane]seataccess.Options{desk: {Lane: desk, Levels: levels}}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(nil, kind, false)
+		return seataccess.UnreadOffers(nil, kind)
 	}
 	for _, c := range []struct {
 		was, is string

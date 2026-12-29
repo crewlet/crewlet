@@ -52,16 +52,16 @@ func TestAConnectionHoldsThePagesOnlyWhereTheCompanySaysSo(t *testing.T) {
 // Mutation: take any connection.
 func TestAKnowledgeBaseWithoutPagesIsRefused(t *testing.T) {
 	t.Parallel()
-	const own = `write "doclet" or "none"`
+	const own = `Write "doclet" or "none"`
 	for name, c := range map[string]struct {
 		file, rest string
 		want       string
 	}{
 		"a connection that does": {moduletest.Shelf, "integrations: {lounge: {}}\nknowledge: {backend: lounge, scope: [ENG]}\n", ""},
 		"one that does not": {moduletest.Backlog(), "integrations: {lounge: {}}\nknowledge: {backend: lounge}\n",
-			"conflicting settings: lounge is a connection to Acme Desk, which is no app that keeps pages; " + own + ", since the company is connected to no app that keeps pages"},
+			"conflicting settings: lounge is a connection to Acme Desk, which is no app that keeps pages. " + own + ", since the company is connected to no app that keeps pages"},
 		"none of that name": {moduletest.Shelf, "integrations: {lounge: {}}\nknowledge: {backend: notion}\n",
-			`value not in the allowed set: "notion" is no connection of the company's; ` + own + `, or name a connection to an app that keeps pages: "lounge"`},
+			`value not in the allowed set: "notion" is no connection of the company's. ` + own + `, or name a connection to an app that keeps pages: "lounge"`},
 	} {
 		got := map[string]string{}
 		for _, p := range config.Problems(lounging(t, c.file, c.rest).Validate()) {

@@ -65,6 +65,40 @@ func TestALaneIsSizedInItsVendorsWords(t *testing.T) {
 	}
 }
 
+// A LANE GOING OFF IS NEVER HELD: an agent turned off while the document names more
+// projects than its record keeps loses its access at the vendor all the same, since
+// taking access away is what a person asked for.
+//
+// Mutation: hold a lane that is going off to the bound too, and the account stays on.
+func TestALaneGoingOffIsNotHeldToItsRecordsBound(t *testing.T) {
+	t.Parallel()
+	projects := manyProjects(5000, 60)
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	v.Levels[robots] = []seataccess.Level{{ID: "30", Name: "Developer"}}
+	v.Scope[robots] = projects
+	ledger := seataccesstest.NewLedger()
+	sync := func(enabled *bool, scope []string) {
+		t.Helper()
+		c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
+			Integrations: atRobots(&config.RoleConnection{Enabled: enabled, Level: "30", Scope: scope})}}}
+		if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+			Fleet:  fleettime.New(func() time.Time { return at }, nil),
+			Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
+			Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
+		}); err != nil {
+			t.Fatalf("Sync: %v", err)
+		}
+	}
+	sync(yes(), projects[:1])
+	if acct := v.Account("sre"); acct == nil || !acct.Enabled[robots] {
+		t.Fatalf("premise: the first sync left the account off: %+v", acct)
+	}
+	sync(no(), projects)
+	if v.Account("sre").Enabled[robots] {
+		t.Errorf("the account is still on after the agent was turned off (took %v)", v.Applied)
+	}
+}
+
 // A VENDOR'S LONG REFUSAL IS KEPT AT ITS HEAD: a refusal of 100,000 bytes,
 // each one JSON writes as six, is recorded cut and marked within
 // MaxSeatAccessTextBytes as encoded, so the seat's record stays within its

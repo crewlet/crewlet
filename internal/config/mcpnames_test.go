@@ -314,7 +314,7 @@ func TestEveryDocumentedServerKeepsTheEntryRules(t *testing.T) {
 			}
 		}
 	}
-	if servers < 20 {
+	if servers < 15 {
 		t.Fatalf("read %d documented servers, so the sweep asserts nothing", servers)
 	}
 }

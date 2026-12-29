@@ -17,17 +17,16 @@
   - `Thread.test.tsx`
   - `inert.test.tsx`
   - `components/InlineToken.test.tsx` (`checked links`), `lib/markdown.test.tsx` (`prose`), `routes/chatlet/Room.test.tsx` (`a message's links`) and `routes/live/Executors.test.tsx` (`a parked run's question opens only what the dashboard built`)
-  - for the amendment below, `internal/outside.TestEveryRootAndShortcutIsAClosedAddress`
+  - for the amendment below, `internal/outside.TestAModulesPageIsFilledFromTheCompanysValues`
   - `internal/outside.TestAPagesValuesAreOnlyTheCompanys`
   - `internal/outside.TestAnAddressOffTheVendorsHostsIsRefused`
-  - `internal/api/setupapi.TestAnIntegrationsVendorPagesAreTheCompanysOwn`
+  - `internal/outside.TestAStepsLinkOpensTheCompanysOwnPage`
   - `internal/assistant.TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead`
   - `internal/assistant.TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress`
   - `internal/assistant.TestAPlaceOutsideTheClosedSetIsRefused`
   - the dashboard's `outsideCard.test.tsx`
   - for the second amendment, `internal/outside.TestAPathCannotLeaveTheCompanysRoot`
   - `internal/outside.TestEveryVendorRefusesItsSignInAndDownloadPaths`
-  - `internal/outside.TestADocsPageEveryIntegrationLinksIsAShortcut`
   - `internal/outside.TestAModelNeverSuppliesAQuery`
   - `internal/outside.TestAComposedPageIsLabelledFromItsRootAndPath`
   - `internal/outside.TestASelfHostedCodeHostOpensAtItsOwnHost`

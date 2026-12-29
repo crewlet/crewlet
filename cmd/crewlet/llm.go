@@ -89,11 +89,12 @@ func runLLM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 	fs.SetOutput(stderr)
 	companyPath := fs.String("company", defaultCompanyPath,
 		"Tier B config: the company document naming the providers")
-	// -api IS THE SAME FLAG `crewlet secrets` takes, and needed here for the node they rarely run on: a seats node
-	// holds no data, its store is scratch, and the logins of the seats it
-	// runs are made on it — so the company's stored values, and the store a
-	// captured token goes to, are reached through a running node that holds
-	// data, which nothing in a seats node's Tier A addresses.
+	// -api IS THE SAME FLAG `crewlet secrets` takes, and needed here for the
+	// node they rarely run on: a seats node holds no data, its store is
+	// scratch, and the logins of the seats it runs are made on it — so the
+	// company's stored values, and the store a captured token goes to, are
+	// reached through a running node that holds data, which nothing in a seats
+	// node's Tier A addresses.
 	storeAt := addStoreFlags(fs)
 	fromHost := fs.Bool("from-host", false,
 		"adopt the login this machine already has (login only)")

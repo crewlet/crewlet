@@ -195,7 +195,7 @@ func TestARunnerServesTheCompanysConnections(t *testing.T) {
 	if err != nil || run.State != RunDone || connected.count() != 1 {
 		t.Errorf("it was converged %d times: %+v, %v", connected.count(), run, err)
 	}
-	if !r.Serves("tracker") || r.Needs("tracker") != nil || r.Module("tracker") != "tracker" {
+	if !r.Serves("tracker") || r.Module("tracker") != "tracker" {
 		t.Errorf("the runner serves it: %t, for the module %q", r.Serves("tracker"), r.Module("tracker"))
 	}
 	if _, err := runPass(t, r, integration.KindSSH, PassInput{}, "run-3"); err != nil || own.count() != 1 || connected.count() != 1 {

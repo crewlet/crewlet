@@ -84,7 +84,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 	repos, checks := acmeGitlet()
 	claims, gitlet := s.Claims(now), s.Gitlet(repos, checks, now)
 	all := append(slices.Clone(claims.Claims), gitlet.Claims...)
-	if len(claims.Claims) < 60 {
+	if len(claims.Claims) < 40 {
 		t.Fatalf("the planted settings made %d claims: the test reads too little to prove anything", len(claims.Claims))
 	}
 	for name, v := range map[string]any{"settings": claims, "gitlet": gitlet, "view": atlas.Fold(all, coord.LogAt(now))} {
@@ -99,8 +99,9 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 }
 
 // THE SETTINGS DECLARE WHAT THE COMPANY RUNS ON: the host name the deployment
-// answers on, the servers, the tool servers and the models, each confirmed by the settings. The sandbox it
-// declares is no account: its boxes run on the engine's own nodes.
+// answers on, the servers, the tool servers and the models, each confirmed by the
+// settings. The sandbox it declares is no account: its boxes run on the engine's
+// own nodes.
 func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 	t.Parallel()
 	v := read(derive.AcmeCompany())

@@ -651,13 +651,12 @@ func TestAnAdmittedCompanyHasNoAdmissionWarnings(t *testing.T) {
 	// in a reference is refused by its own admission rule, so a fixture
 	// written that way would break this one's premise rather than test it.
 	//
-	// AND A REACHABLE PERSON'S SEAT, so the one warning counted is the
+	// AND A PERSON'S SEAT, so the one warning counted is the
 	// reference: a company with no human seat is advised that nobody can
 	// join it. The agent holds health_tools for the same reason: a company
 	// whose agents hear no alarm is advised so.
 	cfg := parsed(t, "name: Acme\nroles:\n  - name: CEO\n    manages: [ghost]\n    health_tools: true\n"+
-		"  - name: Founder\n    kind: human\n"+
-		"    contact:\n      accounts: {desk: acc-founder}\n")
+		"  - name: Founder\n    kind: human\n")
 	if err := cfg.ValidateAdmission(); err != nil {
 		t.Fatalf("the fixture breaks an admission rule: %v", err)
 	}

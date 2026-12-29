@@ -943,7 +943,7 @@ func TestStampEndpointFollowsTheSurfacesIngress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			state := State{Kind: tc.kind, Endpoint: tc.start}
-			StampEndpoint(&state, tc.reg.ingress(tc.kind), "https://now.example.com")
+			StampEndpoint(&state, tc.reg.ingress(), "https://now.example.com")
 			if state.Endpoint != tc.want {
 				t.Errorf("Endpoint = %q, want %q", state.Endpoint, tc.want)
 			}

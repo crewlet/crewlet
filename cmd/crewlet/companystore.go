@@ -60,12 +60,13 @@ func addStoreFlags(fs *flag.FlagSet) storeFlags {
 //
 // Through a node, the run lists names (`GET /secrets`, revealing nothing), then
 // asks `POST /secrets/reveal` for the listed variables the command reads, at
-// most [secretsapi.MaxRevealNames] a request. Only listed names are sent: the route refuses a whole request over
-// one name outside the reference grammar, an unheld name costs no request, and
-// the node logs every name asked. A listed name answered missing falls to this
-// shell's environment. A read the node refuses, or a node that does not
-// answer, FAILS THE RUN before it acts: filling in from the environment would
-// be the stale export the store exists to outrank.
+// most [secretsapi.MaxRevealNames] a request. Only listed names are sent: the
+// route refuses a whole request over one name outside the reference grammar, an
+// unheld name costs no request, and the node logs every name asked. A listed
+// name answered missing falls to this shell's environment. A read the node
+// refuses, or a node that does not answer, FAILS THE RUN before it acts:
+// filling in from the environment would be the stale export the store exists to
+// outrank.
 type companyStore struct {
 	environ       config.Source
 	bootstrapPath string

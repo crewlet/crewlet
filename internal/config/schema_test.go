@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -1580,8 +1582,26 @@ func validateTier(tier Tier, doc string, env map[string]string) error {
 		_, err := ParseBootstrap([]byte(doc), NewResolver(MapSource(env)))
 		return err
 	}
-	_, err := ParseCompany([]byte(doc))
-	return err
+	company, err := ParseCompanyDocument([]byte(doc))
+	if err != nil {
+		return err
+	}
+	if err := company.AttachModules(context.Background(), ableApp{}); err != nil {
+		return err
+	}
+	return company.Validate()
+}
+
+// ableApp is the made-up chat as an app that keeps work and pages too, so a document may
+// name its connection for each.
+type ableApp struct{ loungePackage }
+
+func (a ableApp) Definition(ctx context.Context, name string, m Module) (*module.Definition, error) {
+	d, err := a.loungePackage.Definition(ctx, name, m)
+	if err == nil {
+		d.Jobs.Tracker, d.Jobs.Knowledge = &module.Tracker{}, &module.Knowledge{}
+	}
+	return d, err
 }
 
 func schemaDoc(t *testing.T, tier Tier) map[string]any {

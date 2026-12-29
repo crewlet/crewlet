@@ -310,8 +310,8 @@ func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 	h := newHarness()
 	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "c"}), nil)
 	words := h.record(t).Lanes[robots].Words
-	if words == nil || len(words.Levels) != 1 || words.Levels[0].ID != "c" || words.Levels[0].Name != "C" ||
-		words.Levels[0].Administers {
+	if words == nil || words.Level == nil || words.Level.ID != "c" || words.Level.Name != "C" ||
+		words.Level.Administers {
 		t.Fatalf("words = %+v, want the vendor's name for level c alone", words)
 	}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{Vendor: h.v,
@@ -320,11 +320,11 @@ func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 		Ledger: h.ledger, Now: func() time.Time { return at.Add(time.Minute) }}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if kept := h.record(t).Lanes[robots].Words; kept == nil || kept.Levels[0].Name != "C" {
+	if kept := h.record(t).Lanes[robots].Words; kept == nil || kept.Level == nil || kept.Level.Name != "C" {
 		t.Fatalf("a dry run left words %+v, want the writing sync's kept", kept)
 	}
 	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "b"}), nil)
-	if moved := h.record(t).Lanes[robots].Words; moved == nil || moved.Levels[0].Name != "B" {
+	if moved := h.record(t).Lanes[robots].Words; moved == nil || moved.Level == nil || moved.Level.Name != "B" {
 		t.Fatalf("after the level moved, words = %+v, want level b's name", moved)
 	}
 }

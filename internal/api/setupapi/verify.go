@@ -33,7 +33,6 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	company := fc.company
 	state, ok := s.asked(w, r, fc)
 	if !ok {
 		return

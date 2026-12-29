@@ -59,7 +59,7 @@ func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
 		[]string{"acme-api", "acme-web"}) || on.Title != "Turn SRE on at Operate" {
 		t.Errorf("the turn-on step = %+v, want SRE at Operate on every listed project", on)
 	}
-	if card.Goal == nil || card.Goal.Met || card.Goal.Blocks != "SRE is not turned on at Acme Desk yet." ||
+	if card.Goal == nil || card.Goal.Met || card.Goal.Blocks != "SRE is not turned on at desk yet." ||
 		card.Title != "Set up desk for SRE" {
 		t.Errorf("the goal = %+v title %q, want SRE's not met yet", card.Goal, card.Title)
 	}
@@ -348,7 +348,7 @@ func TestASeatGoalsStepsInheritNothingFromAnotherGoal(t *testing.T) {
 			on.State, on.Change)
 	}
 	if ready, _ := plan.Step(card, plan.SeatStepsOf(*card.Seat).Ready); ready.State == wire.PlanDone ||
-		card.Goal.Met || card.Goal.Blocks != "SRE works on Acme Desk at another level than Read yet." {
+		card.Goal.Met || card.Goal.Blocks != "SRE works on desk at another level than Read yet." {
 		t.Errorf("a row in sync at Administer = ready %s goal %+v, want SRE at Read's goal unmet", ready.State,
 			card.Goal)
 	}

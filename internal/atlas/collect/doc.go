@@ -8,7 +8,10 @@
 //
 // A connection to an installed module is a source too, where the module's program
 // reads its vendor (internal/module/atlasread). The company's document brings those,
-// so the worker asks for them on every tick (Options.More).
+// so the worker asks for them on every tick (Options.More). ADR-0137, ADR-0138,
+// ADR-0139, ADR-0144, ADR-0146, ADR-0148 and ADR-0149 are how Google Cloud,
+// Atlassian, Slack, Scaleway, DigitalOcean and AWS were read before each became a
+// module.
 //
 // # A source may be the company's choice
 //

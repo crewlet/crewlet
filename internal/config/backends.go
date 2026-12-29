@@ -92,15 +92,15 @@ func (c *Company) judgeNamed(p *problems, at Path, name string, own []string, jo
 	if read && does(d) || !read && c.connects(name) {
 		return
 	}
-	instead := "write " + words.Or(own) + ", since the company is connected to no app that " + job
+	instead := "Write " + words.Or(own) + ", since the company is connected to no app that " + job
 	if able := c.ableTo(does); len(able) > 0 {
-		instead = "write " + words.Or(own) + ", or name a connection to an app that " + job + ": " + words.Or(able)
+		instead = "Write " + words.Or(own) + ", or name a connection to an app that " + job + ": " + words.Or(able)
 	}
 	if read {
 		p.addSaying(at, ErrConflict, d.Title+" is no app that "+job+".",
-			"%s is a connection to %s, which is no app that %s; %s", name, d.Title, job, instead)
+			"%s is a connection to %s, which is no app that %s. %s", name, d.Title, job, instead)
 		return
 	}
 	p.addSaying(at, ErrUnknownValue, "This company is not connected to anything called "+name+".",
-		"%q is no connection of the company's; %s", name, instead)
+		"%q is no connection of the company's. %s", name, instead)
 }
