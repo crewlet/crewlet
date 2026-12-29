@@ -5,7 +5,7 @@ A company's work lives in one of two shapes, chosen with one field:
 ```yaml
 tracker:
   backend: worklet   # the default: the engine is the tracker
-# backend: linear    # an app that an installed module connects, by the connection's name
+# backend: acme_tracker  # an app that an installed module connects, by the connection's name
 # backend: none      # no tracker
 ```
 

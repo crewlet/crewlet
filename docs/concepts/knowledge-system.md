@@ -17,7 +17,7 @@ knowledge:
 |---|---|---|
 | Where pages live | the fleet's own ordered log, applied into every data node's database | the app's own site |
 | How search works | keyword (BM25 over the node's own index) | the app's own search, live at query time |
-| Who it searches as | the engine: every seat reads every page, so no per-seat credential can be missing | **the agent's own account**, so the app enforces its page permissions itself |
+| Who it searches as | the engine: every seat reads every page, so no per-seat credential can be missing | **the agent's own account** where it has one, so the app enforces its page permissions itself; otherwise the company's, held to the [read scope](#accessible-containers) |
 | Staleness | the index is built behind the node's own applied rows; a node still indexing SAYS SO rather than answering empty | none: no local copy |
 | What it costs to set up | nothing | what the module asks for |
 
@@ -50,7 +50,7 @@ The count is fixed for the life of a deployment and not configurable: changing i
 
 ### Another app: no local copy at all
 
-Shared knowledge is read straight from the backend on demand: no sync worker, no index to keep fresh, no staleness window. It authenticates as the agent's own account, so the backend's own permissions apply.
+Shared knowledge is read straight from the backend on demand: no sync worker, no index to keep fresh, no staleness window. It authenticates as the agent's own account where the agent has one, so the backend's own permissions apply, and otherwise as the company, within the [read scope](#accessible-containers).
 
 There is no scope ladder for shared docs on this backend.
 
@@ -62,7 +62,7 @@ There is no scope ladder for shared docs on this backend.
 flowchart TD
     KS["KnowledgeSearcher<br/>search_knowledge: the seat's own query"]
     DOCLET["doclet: this node's own rows,<br/>through its BM25 index"]
-    APP["a module's connection: the app's own search,<br/>as the agent's own account"]
+    APP["a module's connection: the app's own search,<br/>as the agent or as the company"]
     RESULT["tool result"]
     KS --> DOCLET --> RESULT
     KS --> APP --> RESULT
