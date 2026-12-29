@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -101,6 +102,10 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 		return lost != nil && len(lost.ServedBy) > 0
 	})
 	unreadRow(t, back, "node-0", false)
+	served, err := b.core.Load().log.servedElsewhere(t.Context(), running.domain, running.runner, running.log, statsOf(t, running))
+	if err != nil || !slices.Equal(served, []string{a.id}) {
+		t.Errorf("beside node-0's row the question names %v as serving the log (%v), want %s", served, err, a.id)
+	}
 
 	view, err := b.ReanchorStatus(t.Context(), stream)
 	if err != nil || view.Case != statelog.ReanchorServed {
@@ -160,18 +165,20 @@ func goesPastX(t *testing.T, when string, e *Engine) {
 // alone, and an evicted node that was never ahead leaves nothing to do.
 //
 // Mutations: go by the rows that read alone; go by that row whether or not its node is evicted; go by what was read before though the
-// row reads.
+// row reads; fail over that row where the log holds the record that opened the generation.
 func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 	t.Parallel()
 	const only = "only nodes the fleet has evicted hold"
 	for name, tc := range map[string]struct {
 		restarts bool // before the eviction, so that this node goes by what it kept
+		opens    bool // so that the log holds the record that opened the generation
 		then     func(t *testing.T, p *besidePeer)
 		keeps    []string // once decided: a row that still can't be read stays kept, and refuses nothing
 	}{
-		"as it was last read": {false, func(t *testing.T, p *besidePeer) { goesPastX(t, "as last read", p.e) }, []string{"node-x"}},
-		"as it was kept":      {true, func(t *testing.T, p *besidePeer) { goesPastX(t, "as kept", p.e) }, []string{"node-x"}},
-		"its row reads again": {false, func(t *testing.T, p *besidePeer) {
+		"as it was last read":      {false, false, func(t *testing.T, p *besidePeer) { goesPastX(t, "as last read", p.e) }, []string{"node-x"}},
+		"as it was kept":           {true, false, func(t *testing.T, p *besidePeer) { goesPastX(t, "as kept", p.e) }, []string{"node-x"}},
+		"its record is on the log": {false, true, func(t *testing.T, p *besidePeer) { goesPastX(t, "beside its record", p.e) }, []string{"node-x"}},
+		"its row reads again": {false, false, func(t *testing.T, p *besidePeer) {
 			p.says("node-x", false)
 			nothingToDo(t, "once node-x's row reads again and is level", p.e)
 		}, nil},
@@ -179,6 +186,9 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := startsOnARecord(t)
+			if tc.opens {
+				opensNext(t, p.e.core.Load().log.Domain(worklet.Domain{}.Name()))
+			}
 			p.says("node-x", true)
 			p.beats()
 			p.refuses("beside the row", true)
@@ -187,8 +197,9 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 				p.starts()
 			}
 			p.beats()
-			if view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name); err != nil || view.Case != "" {
-				t.Errorf("before node-x is evicted the status says %+v (%v), want no case: its generation is the fleet's", view, err)
+			if view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name); err != nil || view.Case != "" ||
+				!strings.Contains(view.Refusal, "re-anchored it past this node") || !strings.Contains(view.Refusal, "That goes by an earlier reading of the register: node-x's row") {
+				t.Errorf("before node-x is evicted the status says %+v (%v), want no case, since its generation is the fleet's, and by what", view, err)
 			}
 			evictsX(t, p.e)
 			p.beats()
@@ -262,4 +273,37 @@ func TestTheOtherNodesFollowAReanchorPastAnEvictedNodeWhoseRowCantBeRead(t *test
 	b, _ = bootPresent(t, &n.node, n.cfg)
 	asksNothing(t, b)
 	servesEveryLog(t, "the node that re-anchored, started again,", b)
+}
+
+// WHETHER EVERY NODE CAN READ A REANCHOR'S RECORD IS ASKED OF ONE WHOSE ROW CAN'T BE READ TOO, by what it says it reads, which is a record of
+// its own. Evicted, it is asked nothing.
+//
+// Mutations: read the register whole or not at all; leave such a node out.
+func TestWhoReadsAReanchorsRecordIsAskedBesideAnUnreadRow(t *testing.T) {
+	t.Parallel()
+	p := startsOnARecord(t)
+	tracker := p.e.core.Load().log.Domain(worklet.Domain{}.Name())
+	p.says("node-x", false)
+	unreadRow(t, p.back, "node-x", false)
+	asked := func(when string, want bool) {
+		t.Helper()
+		readers, err := p.e.readersOf(t.Context(), tracker)
+		if _, is := readers["node-x"]; err != nil || is != want {
+			t.Errorf("%s %v are asked (%v), want node-x among them: %v", when, readers, err, want)
+		}
+	}
+	asked("beside its row", true)
+	evictsX(t, p.e)
+	waitApplied(t, tracker)
+	asked("once it is evicted", false)
+}
+
+// statsOf is running's log as it is now.
+func statsOf(t *testing.T, running *runningLog) jetstream.LogStats {
+	t.Helper()
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stats
 }

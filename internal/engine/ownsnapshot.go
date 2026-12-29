@@ -146,9 +146,9 @@ func (s *stateLog) ownSnapshotFits(ctx context.Context, running *runningLog, tak
 	on := fmt.Sprintf("Go on from the log: `crewlet retention reanchor -stream %s` names what is lost by that and gives it up "+
 		"with -discard", stream)
 	read := readBySnapshot(running.domain, taken.Domains[name]).Stood
-	rows, readErr := s.fleet.Positions(ctx)
+	register, readErr := s.registerNow(ctx)
 	var further []string
-	for _, row := range rows {
+	for _, row := range register.judged() {
 		if at := row.Domains[name]; row.NodeID != s.nodeID && at.Seq >= read.Seq &&
 			statelog.SameRecord(at.StreamCreatedAt, read.StreamCreatedAt) {
 			further = append(further, row.NodeID)
@@ -162,6 +162,9 @@ func (s *stateLog) ownSnapshotFits(ctx context.Context, running *runningLog, tak
 		slices.Sort(further)
 		on = fmt.Sprintf("Another data node has read %s as far: %s. Re-anchor the log there (`crewlet retention reanchor "+
 			"-stream %s`), and this node takes that node's next snapshot. If that isn't possible: %s", stream, words.And(further), stream, on)
+	case len(register.hidden(s.nodeID)) > 0:
+		on = fmt.Sprintf("Whether another data node read as far can't be told: %s. If none did: %s",
+			statelog.RowsUnread(register.hidden(s.nodeID)), on)
 	}
 	return nil, &statelog.Telling{Say: why + ". " + on, Err: err}
 }

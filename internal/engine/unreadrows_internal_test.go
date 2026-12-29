@@ -931,7 +931,7 @@ func TestEmailGoesOnOverALossThatNoRowNamesUntilOneDoes(t *testing.T) {
 // Had back, it is one whose row can't be read again.
 //
 // Mutations: judge no removal beside such a row; take its node for one that no log counts, or for one that surely has all of the data; say
-// nothing of what it last said; keep that once the removal is over.
+// nothing of what it last said; keep that once the removal is over, for the node or for its reanchor.
 func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 	t.Parallel()
 	for name, newer := range map[string]bool{"a damaged row": false, "a newer build's": true} {
@@ -997,6 +997,9 @@ func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 				t.Errorf("the removal is over, and the logs of %v haven't let go of node-x", missing)
 			}
 			knows("once it is over", false)
+			if in, _, err := e.reanchorInputsWithin(t.Context(), s.Domain(worklet.Domain{}.Name()), 0); err != nil || !in.RegisterReadable || len(in.UnreadRows) > 0 {
+				t.Errorf("the removal is over, and a reanchor still asks about the rows of %v (%v)", in.UnreadRows, err)
+			}
 
 			if _, err := e.NodeRemovals().Readmit(t.Context(), "node-x", ada); err != nil {
 				t.Fatal(err)
