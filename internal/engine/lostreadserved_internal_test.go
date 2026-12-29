@@ -1734,6 +1734,8 @@ func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 		Seq: at + 9, StoredAt: time.Now().Add(-time.Hour)}}
 	asks := func() *statelog.LostRead {
 		t.Helper()
+		s.publishing.Lock() // as a beat does, which judges too
+		defer s.publishing.Unlock()
 		if err := s.judgeRead(t.Context(), tracker.domain, tracker.runner, tracker.log, []statelog.KnownRead{had}); err != nil {
 			t.Fatal(err)
 		}
