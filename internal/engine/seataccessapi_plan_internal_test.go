@@ -98,9 +98,9 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 	q := sshQuery(t, true)
 	q.Company.Integrations.SSH.Provisioning.CertificateAuthority = ""
 	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed")
-	if len(offers) != 1 || offers[0].Live || !seataccess.AsksStepUp(offers[0],
-		seataccess.Desired{}, seataccess.Desired{Enabled: true, Scope: []string{"web-1"}}) {
-		t.Errorf("an unreadable vendor offers %+v, want a turn-on to ask a step-up", offers)
+	if len(offers) != 1 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0], seataccess.Desired{},
+		seataccess.Desired{Enabled: true, Level: config.SSHLevelRead, Scope: []string{"web-1"}}) {
+		t.Errorf("an unreadable vendor offers %+v, want no levels, so that a turn-on asks a step-up", offers)
 	}
 	if cached("rev-failed") {
 		t.Error("an offer that could not be read was cached")
