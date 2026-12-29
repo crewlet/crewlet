@@ -79,27 +79,21 @@ func TestOnlyWhatIsSentHereNowIsSentHereNow(t *testing.T) {
 }
 
 // TestTheirOwnServerBringsItForThem: a server that the writer's domain lists, whatever the return
-// address is, since many an honest one is made for that email alone. Only where the address is a
-// colleague's who isn't seen to have sent it that server can be sending it on, and another return
-// address says so.
-//
-// Mutations, each red: ask SPF alone; ask the return address of everybody; ask it alone.
+// address is, since many an honest one is made for that email alone. Only what is a colleague's can
+// be sent on under another one, which is the doubt then.
 func TestTheirOwnServerBringsItForThem(t *testing.T) {
 	t.Parallel()
-	const dana, another = "dana@example.com", "bounces+17@example.com"
+	listed := holds("example.com")
 	unlisted := mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.Yes}
 	for _, c := range []struct {
-		spf     mailproof.Proof
-		returns string
-		doubt   email.Doubt
-		want    bool
+		spf   mailproof.Proof
+		doubt email.Doubt
+		want  bool
 	}{
-		{holds("example.com"), dana, "", true}, {holds("example.com"), another, "", true}, {unlisted, dana, "", false},
-		{holds("example.com"), dana, email.DoubtReceiver, true}, {holds("example.com"), another, email.DoubtReturn, false},
-		{unlisted, dana, email.DoubtProof, false},
+		{listed, "", true}, {listed, email.DoubtReceiver, true}, {listed, email.DoubtReturn, false}, {unlisted, "", false}, {unlisted, email.DoubtProof, false},
 	} {
-		if got := isFromOwn(mailproof.Result{Writer: address(dana), SPF: c.spf}, address(c.returns), email.Party{Doubt: c.doubt}); got != c.want {
-			t.Errorf("with %+v, the return address %s and the doubt %q her own server brought it for her: %v", c.spf, c.returns, c.doubt, got)
+		if got := isFromOwn(mailproof.Result{Writer: address("dana@example.com"), SPF: c.spf}, email.Party{Doubt: c.doubt}); got != c.want {
+			t.Errorf("with %+v and the doubt %q her own server brought it for her: %v", c.spf, c.doubt, got)
 		}
 	}
 }

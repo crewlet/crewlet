@@ -60,11 +60,10 @@ func isNamedByHim(p mailproof.Result, to mailtext.Address, h mailread.Header) bo
 
 // isFromOwn is whether the writer's own server brought the email for him, as far as anybody can
 // tell: one that his domain lists did. ANOTHER RETURN ADDRESS SAYS NOTHING AGAINST THAT, since a
-// help desk, a shop or a listed system has one for each email. It has to be the writer's own only
-// where the address is a colleague's who isn't seen to have sent it (w has a [email.Party.Doubt]
-// then): such a server can be sending it on.
-func isFromOwn(p mailproof.Result, from mailtext.Address, w email.Party) bool {
-	return p.SPF.Proves() == mailproof.Yes && (w.Doubt == "" || isHis(from, p.Writer))
+// help desk, a shop or a listed system has one for each email. Only where a colleague writes it
+// does, since such a server can be sending theirs on.
+func isFromOwn(p mailproof.Result, w email.Party) bool {
+	return p.SPF.Proves() == mailproof.Yes && w.Doubt != email.DoubtReturn
 }
 
 // isHis is whether a return address is the writer's own. Some companies put a tag in front of it on

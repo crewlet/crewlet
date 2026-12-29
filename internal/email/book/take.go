@@ -604,8 +604,8 @@ func (t *arriving) accept(r Row, to email.State) (email.Standing, error) {
 	if room.May != email.MayYes || t.a.Gone {
 		return t.leave(r, room)
 	}
-	// WHETHER A COLLEAGUE WROTE TO THEM IS ASKED OF THE FIRST AGENT ALONE (internal/email/door), so
-	// what is theirs wakes no other, not even where it was refused for the first one.
+	// A COLLEAGUE IS SEEN TO WRITE TO THE FIRST AGENT, and to no other one (internal/email/door). So
+	// their email wakes nobody else, not even where it was refused for the first one.
 	copied := t.answered() || t.a.Writer.Who == email.WhoPerson && r.Agent != t.agents[0]
 	if !copied || t.asked() {
 		if err := t.count(&r); err != nil {

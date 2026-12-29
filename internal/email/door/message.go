@@ -225,18 +225,17 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 		return d.refuse(ctx, a, v)
 	}
-	a.Writer.Address, a.Writer.Name, a.SPF = proof.Writer, proof.Name, proof.SPF.Proves() == mailproof.Yes
+	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
+	a.SPF = proof.SPF.Proves() == mailproof.Yes
 	own, err := d.asks.Company.Own(ctx)
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
 	// A private address is one writer's alone, whom the company knows by the proof.
 	if o := writer(proof, t.domain, own); o != "" && !to.Private() {
-		if o == FromHere {
-			// The agents' own domain lists this very server, so SPF shows nobody there who came
-			// from outside ([email.Message.SPF]).
-			a.SPF = false
-		}
+		// The agents' own domain lists this very server, so SPF shows nobody there who came from
+		// outside ([email.Message.SPF]).
+		a.SPF = a.SPF && o != FromHere
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
 	sent := doubt(proof, t.from, t.to[0].address, m.Header)
@@ -244,7 +243,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof, sent); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
-	fromOwn := isFromOwn(proof, t.from, a.Writer)
+	fromOwn := isFromOwn(proof, a.Writer)
 	isProgram := a.Writer.Who.Program() // which nobody lists but for its notices
 	if to.Private() && !isProgram {
 		return verdict{Outcome: Dropped}

@@ -313,9 +313,9 @@ type Arrival struct {
 	// signature alone proves the writer, and anybody can have sent the email on.
 	SPF bool
 	// Own is whether the writer himself sent it here now, as far as SPF and the email can say it: a
-	// server that his domain lists brought it, under his own return address, it names whom it came
-	// to, and it is from the last week. Any other can be one that such a server sends on. WHAT CAN BE
-	// SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM (internal/email/book).
+	// server that his domain lists brought it, under his own return address, it names the agent who
+	// answers it, and it is from the last week. Any other can be one that such a server sends on. WHAT
+	// CAN BE SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM (internal/email/book).
 	Own bool
 	// To is whom it was written to. The first of them answers.
 	To   []Target
