@@ -51,7 +51,8 @@ func (e *Engine) relayAccount(c *Company) (mailout.Account, bool) {
 	}
 	a := mailout.Account{Port: r.Dialled(), Account: smtptalk.Account{Host: r.Host}}
 	if len(e.relayLacks(c)) == 0 {
-		a.User, a.Password = e.Resolve(r.Username), e.Resolve(r.Password)
+		look := e.resolver()
+		a.User, a.Password = look.Value(r.Username), look.Value(r.Password)
 	}
 	return a, true
 }
