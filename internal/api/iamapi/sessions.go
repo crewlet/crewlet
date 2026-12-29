@@ -1,12 +1,14 @@
 package iamapi
 
 import (
+	"context"
 	"net/http"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // sessionView is one session as the directory renders it.
@@ -100,18 +102,34 @@ func (s *Service) DeleteSessions(w http.ResponseWriter, r *http.Request) {
 	s.answerWrite(w, r, opID, revoked, err, map[string]any{"id": id})
 }
 
-// PostInvalidateAll is `POST /iam/invalidate-all`.
+// MeasureWait is the longest [Service.PostInvalidateAll] waits for this node to
+// measure its clock against the fleet's: three beats, since a node measures first
+// at its second (statelog.PositionHeartbeat apart) and one may be missed.
+const MeasureWait = 3 * statelog.PositionHeartbeat
+
+// unmeasuredEnd is what an administrator is told about an end by a server that had
+// not measured its clock ([iamdomain.Ended.Unmeasured]).
+const unmeasuredEnd = "This server couldn't measure its clock yet. If it was just " +
+	"restored from a backup, sessions and tokens from after that backup may still " +
+	"work. Do this once more in a minute."
+
+// unknownEnd is what an administrator is told about an end that had landed before: its
+// record doesn't say whether whoever made it had measured its clock.
+const unknownEnd = "This had been done before under the same operation id, and " +
+	"whether the server had measured its clock then isn't known. If it was just " +
+	"restored from a backup, do this once more under a new operation id."
+
+// PostInvalidateAll is `POST /iam/invalidate-all`, the restore runbook's last step: admin's, with a
+// person present and a recent proof, stated on the authority table's row and again on the record
+// ([iamdomain.ErrTokenRefused] for a machine token).
 //
-// The restore runbook's last step, and admin's: admin, a person present and a
-// recent proof, stated on the authority table's row and again on the record
-// (internal/iamdomain), which also refuses a machine token
-// ([iamdomain.ErrTokenRefused]). A machine token never reaches it because of
-// those two stated checks (the row's `presence`, the record's lock).
+// A backup taken before a revocation brings the rows it ended back, so an old cookie or token would
+// work again. The company's one number is the only one that can go forward without reading anybody's
+// row, and both carry it.
 //
-// A backup taken before a revocation restores the session rows it ended, so a
-// pre-restore cookie or later-revoked machine token would work again. The
-// fleet-wide generation is the only number that can be pushed forward without
-// reading anybody's row, and both carry it.
+// IT WAITS FOR THIS NODE'S CLOCK first, which that number comes from: right after a restore the node
+// has just started, and its rows and its log hold nothing newer than the backup. Without a measure it
+// ends everything too, and says so, as it says of a repeat that it can't tell.
 func (s *Service) PostInvalidateAll(w http.ResponseWriter, r *http.Request) {
 	writer, ok := s.writerFor(r.Context())
 	if !ok {
@@ -126,12 +144,24 @@ func (s *Service) PostInvalidateAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opID := op.key
-	bumped, err := writer.InvalidateAll(r.Context(), op.id, reason)
+	waiting, stop := context.WithTimeout(r.Context(), MeasureWait)
+	s.fleet.AwaitNumbers(waiting)
+	stop()
+	ended, err := writer.InvalidateAll(r.Context(), op.id, reason)
+	bumped := ended.Result
 	if err == nil && ownLanding(bumped) {
 		log.WarnContext(r.Context(), "iam_generation_bumped",
 			"by", iam.ActorFor(principal).Name,
-			"position", bumped.Position.String(),
+			"position", bumped.Position.String(), "clock_unmeasured", ended.Unmeasured,
 			"detail", "Everyone in this company is now signed out.")
 	}
-	s.answerWrite(w, r, opID, bumped, err, nil)
+	var extra map[string]any
+	switch {
+	case err != nil || !landed(bumped):
+	case bumped.Collapsed:
+		extra = map[string]any{"clock_unknown": true, "detail": unknownEnd}
+	case ended.Unmeasured:
+		extra = map[string]any{"clock_unmeasured": true, "detail": unmeasuredEnd}
+	}
+	s.answerWrite(w, r, opID, bumped, err, extra)
 }

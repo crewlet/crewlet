@@ -779,7 +779,8 @@ forward:
 crewlet iam invalidate-all -api http://127.0.0.1:8000
 ```
 
-Every bearer minted before it (cookie, session, machine token) is invalid:
+Every bearer minted before it (cookie, session, machine token) is invalid,
+whether it was minted before the artefact was taken or after:
 everybody signs in again once, and every pipeline holding a token minted with
 `crewlet iam token` needs a new one (a token revoked after the artefact was
 taken is live again, and nothing says which). The Tier A tokens in the
@@ -792,6 +793,11 @@ finished. It takes `admin`, a person present and a proof of identity inside
 satisfies this by construction; a machine token never can, whatever it
 carries: the authority table refuses it on this row, and the identity domain
 refuses the record.
+
+**If it says that the server's clock wasn't measured, or that this isn't
+known, run it again in a minute.** And if the servers' clocks were ever ahead and were put
+right, a bearer from that time can outlast it: run it once more when the time
+that those clocks showed has passed.
 
 **Before you run it, put back what took access away.** The generation ends
 *bearers* only. Every other identity-directory change made after the artefact

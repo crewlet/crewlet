@@ -1248,19 +1248,22 @@ func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (End
 	if err != nil {
 		return Ended{}, err
 	}
-	var current uint64
+	var current, epoch uint64
 	decide := func(tx *sql.Tx) (err error) {
 		if current, err = epochOf(ctx, tx, personID); err != nil {
 			return err
 		}
+		if epoch, err = w.numberPast(ctx, tx, current); err != nil {
+			return err
+		}
 		rec.Mutation, err = EncodeRevocation(Revocation{
-			V: DocumentVersion, Epoch: current + 1,
+			V: DocumentVersion, Epoch: epoch,
 		})
 		return err
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	ended := Ended{Result: result, Epoch: current + 1}
+	ended := Ended{Result: result, Epoch: epoch}
 	if result.Collapsed {
 		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
 	}
@@ -1295,16 +1298,8 @@ func (w *Writer) standsAt(ctx context.Context, decided uint64, read func(*sql.Tx
 // ([Writer.mayAdminister]; internal/authz's row also asks a person present and
 // a recent proof). A Tier A token is no machine token, so the restore
 // runbook's CLI step runs when nobody can sign in. The generation is stated on
-// the record for [Writer.Revoke]'s reason.
-func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (
-	statelog.Result, error) {
-
-	ended, err := w.invalidateAll(ctx, opID, reason)
-	return ended.Result, err
-}
-
-// invalidateAll is [Writer.InvalidateAll] with the generation it moved to.
-func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended, error) {
+// the record for [Writer.Revoke]'s reason, and answered.
+func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (Ended, error) {
 	if err := w.mayAdminister(OpInvalidate); err != nil {
 		return Ended{}, err
 	}
@@ -1320,12 +1315,16 @@ func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended,
 		return Ended{}, err
 	}
 	var current, generation uint64
+	var unmeasured bool
 	decide := func(tx *sql.Tx) (err error) {
-		// NEVER BUMPED IS ZERO, so the first bump lands at 1.
+		unmeasured = !w.Fleet.MeasuresNumbers()
+		// NEVER BUMPED IS ZERO, which every bump lands above.
 		if current, err = generationOf(ctx, tx); err != nil {
 			return err
 		}
-		generation = current + 1
+		if generation, err = w.numberPast(ctx, tx, current); err != nil {
+			return err
+		}
 		rec.Mutation, err = EncodeInvalidation(Invalidation{
 			Generation: generation, By: w.Actor,
 		})
@@ -1337,7 +1336,7 @@ func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended,
 		Generation: generation, By: w.Actor, OperatorID: w.OperatorID,
 		Reason: reason,
 	})
-	ended := Ended{Result: result, Generation: generation}
+	ended := Ended{Result: result, Generation: generation, Unmeasured: unmeasured && !result.Collapsed}
 	if result.Collapsed {
 		ended.Generation = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return generationOf(ctx, tx) })
 	}
@@ -1379,7 +1378,9 @@ func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
 			if current, err = epochOf(ctx, tx, personID); err != nil {
 				return err
 			}
-			change.Epoch = current + 1
+			if change.Epoch, err = w.numberPast(ctx, tx, current); err != nil {
+				return err
+			}
 		}
 		epoch = change.Epoch
 		rec.Mutation, err = EncodeStatus(change)
@@ -1596,6 +1597,17 @@ func generationOf(ctx context.Context, tx *sql.Tx) (uint64, error) {
 		return 0, fmt.Errorf("iamdomain: read the session generation: %w", err)
 	}
 	return uint64(generation), nil
+}
+
+// numberPast is the next number of an epoch or the generation, read inside a
+// decide. A node that has not measured its clock is held to the newest record
+// these rows applied ([fleettime.Clock.NumberPast]).
+func (w *Writer) numberPast(ctx context.Context, tx *sql.Tx, last uint64) (uint64, error) {
+	applied, err := statelog.NewestIn(ctx, tx, Domain{}.Stream().Name)
+	if err != nil {
+		return 0, err
+	}
+	return w.Fleet.NumberPast(last, applied), nil
 }
 
 // countersOf is a person's [Counters], read inside a decide.
@@ -2876,7 +2888,7 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 	if err != nil {
 		return Ended{}, err
 	}
-	var current uint64
+	var current, epoch uint64
 	decide := func(tx *sql.Tx) error {
 		person, err := heldPerson(ctx, tx, in.PersonID)
 		if err != nil {
@@ -2896,6 +2908,9 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 			}
 		}
 		current = counters.Epoch
+		if epoch, err = w.numberPast(ctx, tx, current); err != nil {
+			return err
+		}
 		now := w.Now()
 		kept := make([]Credential, 0, len(person.Credentials)+1)
 		for _, c := range RevokeResetLinks(person.Credentials, now) {
@@ -2917,13 +2932,13 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 			return err
 		}
 		rec.Mutation, err = EncodePasswordChange(PasswordChange{
-			V: DocumentVersion, Person: person, Epoch: current + 1,
+			V: DocumentVersion, Person: person, Epoch: epoch,
 		})
 		return err
 	}
 	result, unwritten := w.publish(ctx,
 		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
-	ended := Ended{Result: result, Epoch: current + 1}
+	ended := Ended{Result: result, Epoch: epoch}
 	if result.Collapsed {
 		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, in.PersonID) })
 	}

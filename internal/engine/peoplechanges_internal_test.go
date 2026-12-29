@@ -356,7 +356,8 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
 			return w.Revoke(ctx, callerPerson, "op-1", "a case")
 		}},
 		"everybody": {want: seen{binding: true}, change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
-			return w.InvalidateAll(ctx, "op-1", "a case")
+			ended, err := w.InvalidateAll(ctx, "op-1", "a case")
+			return ended.Result, err
 		}},
 		"one token": {want: seen{session: true, named: true, binding: true},
 			change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
@@ -681,7 +682,8 @@ func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
 			return w.Revoke(t.Context(), d.colleague, op, "a case")
 		}},
 		"everybody's": {d.changes().EndEveryone, func(w PeopleWriter, op string) (statelog.Result, error) {
-			return w.InvalidateAll(t.Context(), op, "a case")
+			ended, err := w.InvalidateAll(t.Context(), op, "a case")
+			return ended.Result, err
 		}},
 	} {
 		in := about(d.colleague, "")

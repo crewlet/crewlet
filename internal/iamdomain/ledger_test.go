@@ -47,7 +47,7 @@ func TestARetriedInvalidationIsNotAnnouncedAgain(t *testing.T) {
 	}
 	again, err := rig.writer.InvalidateAll(rig.t.Context(), op,
 		"restored from a backup")
-	if err != nil || !again.Collapsed || again.Outcome != statelog.OutcomeApplied {
+	if err != nil || !again.Result.Collapsed || again.Result.Outcome != statelog.OutcomeApplied {
 		t.Fatalf("the retry answered %+v (%v), want applied, collapsed into "+
 			"the first copy", again, err)
 	}
@@ -78,7 +78,7 @@ func TestAnEndAskedForAgainStatesWhereThingsStand(t *testing.T) {
 			return rig.writer.Suspend(t.Context(), person, op, "a case")
 		}},
 		{"everybody's sessions", func(op string) (iamdomain.Ended, error) {
-			return rig.writer.EndEveryone(t.Context(), op, "a case")
+			return rig.writer.InvalidateAll(t.Context(), op, "a case")
 		}},
 	} {
 		asked := func(op string, again bool) uint64 {

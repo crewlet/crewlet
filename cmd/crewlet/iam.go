@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -454,6 +455,8 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 		return out.written(client.post(ctx,
 			"/iam/people/"+subject+"/mfa/reset", nil))
 	case "invalidate-all":
+		// THE NODE MAY WAIT for its clock first ([iamapi.MeasureWait]).
+		client.http = httpx.Client(iamapi.MeasureWait + apiTimeout)
 		return out.written(client.post(ctx, "/iam/invalidate-all", nil))
 	case "check":
 		return out.check(client.get(ctx, "/iam/check", nil))
@@ -1204,7 +1207,6 @@ func (p *iamPrinter) one(answer map[string]any, err error) error {
 		{"email", dash(str(answer["email"]))},
 		{"seat", dash(str(answer["seat"]))},
 		{"grants", dash(joinAny(answer["grants"]))},
-		{"sign-out count", str(answer["revocation_epoch"])},
 		{"version", str(answer["version"])},
 	} {
 		fmt.Fprintf(tw, "%s\t%s\n", field.label, field.value)

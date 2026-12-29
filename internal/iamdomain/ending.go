@@ -45,6 +45,13 @@ type Ended struct {
 	// company to, zero for any other.
 	Generation uint64
 
+	// Unmeasured is an end of everybody's by a node that had not measured its clock:
+	// on rows and a log that came back from an older copy its number may be one that
+	// was given out before, so it is made once more ([fleettime.Clock.NumberPast]).
+	// Never set where the ledger answered ([statelog.Result.Collapsed]): the record
+	// doesn't say it of whoever made it.
+	Unmeasured bool
+
 	// Stood is where the rows stood that held a change of login or seat already, read
 	// after them: it has no record, so no position. Zero where one was written.
 	Stood Through

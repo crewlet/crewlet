@@ -657,6 +657,16 @@ func (r *writeRig) reader(t *testing.T) *iamdomain.Reader {
 	return reader
 }
 
+// counters is where person's counters stand in these rows.
+func (r *writeRig) counters(person string) iamdomain.Counters {
+	r.t.Helper()
+	seen, err := r.reader(r.t).Resolve(r.t.Context(), "", person)
+	if err != nil {
+		r.t.Fatalf("read %s's counters: %v", person, err)
+	}
+	return iamdomain.Counters{Epoch: seen.Person.Epoch, Generation: seen.Generation}
+}
+
 // column reads one column out of the estate.
 func (r *writeRig) column(query string, args ...any) []string {
 	r.t.Helper()
@@ -1087,9 +1097,8 @@ func TestInvalidatingEverySessionMovesOneRowAndNobodysEpoch(t *testing.T) {
 	rig.drain()
 
 	if got := rig.column(
-		`SELECT generation FROM iam_session_generation`); len(got) != 1 ||
-		got[0] != "1" {
-		t.Errorf("the session generation reads %v, want exactly one row at 1", got)
+		`SELECT generation FROM iam_session_generation`); len(got) != 1 || got[0] == "0" {
+		t.Errorf("the session generation reads %v, want exactly one row, moved", got)
 	}
 	after := rig.column(
 		`SELECT epoch FROM iam_revocation_epochs WHERE person_id = ?`, id)
@@ -1172,21 +1181,22 @@ func invalidationRecord(t *testing.T, generation, seq uint64) statelog.Record {
 // The singleton subject buys it: on two subjects both would read the same
 // generation and write the same next one, and every cookie minted between them
 // would survive.
-func TestTwoInvalidationsContendAndLandAsTwoIncrements(t *testing.T) {
+func TestTwoInvalidationsContendAndMoveTheGenerationTwice(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
+	var before uint64
 	for _, op := range []string{"op-a", "op-b"} {
 		if _, err := rig.writer.InvalidateAll(rig.t.Context(), op, "rotation"); err != nil {
 			t.Fatalf("invalidate %s: %v", op, err)
 		}
 		rig.drain()
-	}
-	if got := rig.column(
-		`SELECT generation FROM iam_session_generation`); len(got) != 1 ||
-		got[0] != "2" {
-		t.Errorf("two invalidations left the generation at %v, want 2 — a "+
-			"second bump that read a stale value would leave every cookie "+
-			"minted between them valid", got)
+		got := rig.counters("nobody").Generation
+		if got <= before {
+			t.Errorf("%s left the generation at %d after %d — a second bump that "+
+				"read a stale value would leave every cookie minted between "+
+				"them valid", op, got, before)
+		}
+		before = got
 	}
 }
 
