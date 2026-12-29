@@ -684,6 +684,73 @@ func TestTheGenerationOfOneEvictedInAnotherHistoryIsNamedOnce(t *testing.T) {
 	}
 }
 
+// A REPEATED REANCHOR ASKS ABOUT AN EVICTED NODE'S RECORDS WHATEVER THE ONE BEFORE IT WAS, and whatever these rows lack on
+// record: a's database was never replaced, so it holds all that the trim had taken. It evicted b on a shorter log, and only
+// the copy that is back whole holds b's two. The node that took a's snapshot in between is asked the same.
+//
+// Mutations: ask only where these rows lack something on record; or only in a reanchor that a log had passed itself.
+func TestARepeatedReanchorAsksThoughItsRowsLackNothing(t *testing.T) {
+	t.Parallel()
+	for name, adopted := range map[string]bool{"the same node": false, "one that took its snapshot": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+			for z := range 5 {
+				a.opensRoom(z)
+			}
+			b.sync()
+			c.sync()
+			a.opensRoom(5) // at 6
+			a.sync()
+			w.restored(5)
+			a.build()
+			a.sync()
+			a.goesOn(false) // at 6, generation 1
+			b.beat(true, map[string]bool{"a": true})
+			c.beat(true, map[string]bool{"a": true})
+			a.opensRoom(6)
+			a.opensRoom(7)
+			a.sync()                                        // to 8, and no further
+			for z, n := range []*fleetNode{c, a, c, b, b} { // at 9 to 13
+				n.opensRoom(8 + z)
+				b.sync()
+				c.sync()
+			}
+			whole := w.logCopy()
+			w.nodes = []*fleetNode{a}
+			delete(w.register, "b")
+			delete(w.register, "c")
+			w.again(1)
+			a.goesOn(false) // at 2, generation 2
+			a.gone(b, false)
+			w.nodes = nil // nobody reads on once the copy is back
+			w.comesBack(whole, 11, 5)
+			w.nodes = []*fleetNode{a}
+			a.build()
+			a.sync()
+			if _, err := a.reanchorsAs(true, false, true); err != nil {
+				w.fails("a can't go on with both flags: %v", err)
+			}
+			n := a
+			if adopted {
+				n = w.join("d")
+				n.adopts(a)
+				delete(w.register, "a")
+			}
+			w.nodes = nil
+			w.comesBack(whole, 13, 1)
+			w.nodes = []*fleetNode{n}
+			n.build()
+			_, err := n.reanchorsAs(true, false, false)
+			if err == nil {
+				w.fails("%s goes on without b's rooms, and nobody is asked: it holds %v", n.id, n.rooms())
+			}
+			n.says(err.Error(), `2 records`, `by "b"`, "at sequence 13,", "may have been accepted", "discard flag")
+		})
+	}
+}
+
 // gone is n's eviction of m, or its readmission, which has to land, and n's applier after it.
 func (n *fleetNode) gone(m *fleetNode, back bool) {
 	n.w.t.Helper()
