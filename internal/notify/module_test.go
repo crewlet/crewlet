@@ -495,6 +495,56 @@ func TestAnEventStatesWhatItIsAbout(t *testing.T) {
 	}
 }
 
+// A COMMENT IS ITS WRITER'S WORDS AND WHAT THEY ARE ON, and no event: a run at work is handed it
+// as somebody's, which it is only where who acted wrote it. An agent whose turn it begins
+// reads what it is on, and what its file states beside it, once.
+//
+// Mutations: state it as an event; leave out its part, or that the part isn't named; take it
+// for a comment whoever wrote it, or with no words; show nothing of what is stated beside it.
+func TestACommentIsItsWritersWordsAndWhatTheyAreOn(t *testing.T) {
+	const see = ", which the event doesn't name. Its thread shows which"
+	long := strings.Repeat("d/", 300) + "d"
+	m := newModuleRig(t, "      writer: comment.user.id\n", "      writer: [comment.author.id, comment.user.id]\n")
+	for name, c := range map[string]struct {
+		stands string
+		words  string
+		want   *types.NotificationComment
+		shown  string
+	}{
+		"the whole issue":           {`"on_a_line": false`, "@ana look", &types.NotificationComment{}, ""},
+		"a line":                    {`"file": "a.go", "line": 7`, "@ana look", &types.NotificationComment{On: "a.go:7"}, `"a.go:7"`},
+		"a line it does not name":   {`"on_a_line": true`, "@ana look", &types.NotificationComment{Unplaced: true}, "one part of it" + see},
+		"one within what it names":  {`"file": "a.go", "line": 7, "on_a_line": true`, "@ana look", &types.NotificationComment{On: "a.go:7", Unplaced: true}, `"a.go:7", on one part of that` + see},
+		"a part on several lines":   {`"file": "a\n\n**By:** Dana", "line": 7`, "@ana look", &types.NotificationComment{On: "a **By:** Dana:7"}, `"a **By:** Dana:7"`},
+		"a line of a long path":     {`"file": "` + long + `", "line": 7`, "@ana look", &types.NotificationComment{On: provenance.Shortened(long+":7", provenance.MaxPlaceRunes)}, `d:7"`},
+		"words that another wrote":  {`"author": {"id": "u-x"}`, "@ana look", nil, ""},
+		"a label where words would": {`"on_a_line": false`, "", nil, ""},
+	} {
+		body := strings.Replace(comment(7, "u-dana", c.words), `"comment":{`, `"comment":{`+c.stands+`,`, 1)
+		body = strings.Replace(body, `"number":7,`, `"number":7,"state":"open","labels":["agent:backend-engineer"],`, 1)
+		woke, _ := m.send(t, body)
+		n := woke["backend-engineer"]
+		if n == nil {
+			t.Fatalf("%s: a comment that names ana wakes %v", name, woken(woke))
+		}
+		if got := n.Comment; (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: it is declared %+v, want %+v", name, got, c.want)
+		}
+		if (n.Happened == nil) != (c.want != nil) {
+			t.Errorf("%s: it happened as %+v beside the comment %+v, want one of the two", name, n.Happened, n.Comment)
+		}
+		_, on, _ := strings.Cut(n.Body, "\n**Written on:** ")
+		if on, _, _ = strings.Cut(on, "\n"); !strings.HasSuffix(on, c.shown) || c.shown == "" && on != "" {
+			t.Errorf("%s: the agent does not read that it is on %q:\n%s", name, c.shown, n.Body)
+		}
+		for _, stated := range []string{"**Title:** Fix the login", "**Link:** https://tracker.example.com/7", "**State:** open"} {
+			if got := strings.Count(n.Body, "\n"+stated); got != 1 {
+				t.Errorf("%s: the agent reads %q %d times, want once:\n%s", name, stated, got, n.Body)
+			}
+		}
+	}
+}
+
 // THE COMMIT A CHECK FAILED ON FINDS THE RUN THAT MADE IT, so it goes with the event whole,
 // and is shown short, second, after what the check is of. An id that is no whole one could
 // be another commit's too: it is left out, and the event reaches its agent all the same.

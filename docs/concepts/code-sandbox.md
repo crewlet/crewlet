@@ -4294,9 +4294,9 @@ record the run wrote), never by how alike the words are, and no model is asked.
 What identity ties to none of its runs, [a seat that decides for
 itself](#a-seat-can-decide-what-it-takes-on) may give to one of them.
 The run is told what the comment is on, its item and the line of a diff or the
-slide, quoted apart from the comment's words. GitLab
-names the line of a comment on a diff in most events and Confluence in none; where
-the source does not, the run is told so.
+slide, quoted apart from the comment's words. A connected app's module says
+[which event is a comment, and what it is on](../reference/module-format.md#events).
+Where the app's event doesn't name that part, the run is told so.
 
 **Of several runs, first one that can take it now, then the closest, and a run
 that waits on a person last.** An answer goes to the run that asked. Any other

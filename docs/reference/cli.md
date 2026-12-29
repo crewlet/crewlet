@@ -2698,7 +2698,8 @@ a live presence lease, or is
 [away](../guides/fleet.md#restarting-or-draining-a-node) and wasn't stopped.
 [Stop it](#crewlet-fleet-stop) and wait for its `LIVE` column in `crewlet retention
 status` to read `stopped`, or `no` for one its machine stopped (it says what a
-node that is away does, and `?` where nobody could tell), or pass
+node that is away does, `removed` of one taken out of the fleet, and `?` where nobody
+could tell), or pass
 `-force` for one that won't stop or isn't coming back; the refusal
 prints both. A node
 that can't read which nodes are live or away answers `503 eviction_unjudged`;

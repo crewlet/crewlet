@@ -515,7 +515,6 @@ const (
 	moduleTellsField   = "module_tells_author"
 	moduleDoField      = "module_do"
 	moduleTitleField   = "module_title"
-	moduleLinkField    = "module_link"
 	moduleAboutField   = "module_about"
 	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
@@ -570,7 +569,6 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleTellsField:   strconv.FormatBool(r.Event.TellAuthor),
 		moduleDoField:      r.Event.Do,
 		moduleTitleField:   title,
-		moduleLinkField:    oneLine(r.Link, types.MaxFactRunes),
 		moduleAboutField:   r.About,
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
@@ -599,7 +597,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	// event by what it states alone, and one that says "An issue was closed" and not which
 	// is no use to it.
 	facts := make([]types.NotificationFact, 0, len(r.Facts)+2)
-	for _, f := range []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: meta[moduleLinkField]}} {
+	for _, f := range []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: oneLine(r.Link, types.MaxFactRunes)}} {
 		if f.Value != "" {
 			facts = append(facts, f)
 		}
@@ -621,11 +619,20 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		Body:      r.Text,
 		Metadata:  meta,
 	}
-	if r.Chat != nil && !r.Event.Whole {
+	switch at := r.Comment; {
+	case at != nil:
+		// ITS MIDDLE LEFT OUT where it is long, since a file's line stands at its end.
+		on := provenance.Shortened(strings.Join(strings.Fields(at.Part), " "), provenance.MaxPlaceRunes)
+		if in.Comment = Commented(meta, r.Text, on); in.Comment != nil {
+			in.Comment.Unplaced = at.Unnamed
+		}
+	case r.Chat != nil && !r.Event.Whole:
 		in.Comment = Commented(meta, r.Text, "")
 	}
-	if in.Comment == nil {
-		in.Happened = HappeningAt(r.Commit, r.Event.Did, facts...)
+	if stated := HappeningAt(r.Commit, r.Event.Did, facts...); in.Comment == nil {
+		in.Happened = stated
+	} else {
+		in.Beside = stated
 	}
 	return in
 }
@@ -724,17 +731,19 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	}
 	// What the app's tools name a chat's message by, for one that reacts to it.
 	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
-	if n.Happened == nil {
-		line("Title", meta[moduleTitleField])
-		line("Link", meta[moduleLinkField])
-	} else {
-		for _, f := range n.Happened.Facts {
+	stated := n.Happened
+	if stated == nil {
+		stated = n.Beside
+	}
+	if stated != nil {
+		for _, f := range stated.Facts {
 			line(f.Label, f.Value)
 		}
-		if left := n.Happened.Left; left > 0 {
-			line("Not shown", strconv.Itoa(left)+" more, too long to state here")
+		if stated.Left > 0 {
+			line("Not shown", strconv.Itoa(stated.Left)+" more, too long to state here")
 		}
 	}
+	line("Written on", writtenOn(n))
 	if strings.TrimSpace(n.Body) != "" {
 		b.WriteString("\n\n" + n.Body)
 	}
@@ -748,6 +757,22 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 		b.WriteString("\nNobody waits for an answer from you here. If there is nothing for you to do, leave it.")
 	}
 	return b.String()
+}
+
+// writtenOn is the part of its thing that a comment is on, and what its source leaves
+// unsaid of it. Empty for one on the whole.
+func writtenOn(n Inbound) string {
+	if n.Comment == nil {
+		return ""
+	}
+	on := provenance.Place(n.Fence, n.Comment.On)
+	switch {
+	case !n.Comment.Unplaced:
+		return on
+	case on == "":
+		return "one part of it, which the event doesn't name. Its thread shows which"
+	}
+	return on + ", on one part of that, which the event doesn't name. Its thread shows which"
 }
 
 // sentence is a definition's words with their full stop, which the format
