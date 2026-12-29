@@ -50,6 +50,9 @@ type CompanyAnswer struct {
 
 	// Found is what somebody has to see to although it works.
 	Found []Found `json:"found,omitempty"`
+
+	// Heard is what the run heard of the vendor.
+	Heard Heard `json:"-"`
 }
 
 // Fact is one thing the program read, as a label and its value.
@@ -102,6 +105,7 @@ func (a *Asker) Company(ctx context.Context, keep Keeper) (*CompanyAnswer, error
 		return nil, err
 	}
 	answer := &CompanyAnswer{}
+	may.heard = &answer.Heard
 	if err := a.ask(ctx, DoCompany, may, CompanyQuestion{Question: asked, Test: keep == nil}, answer); err != nil {
 		return nil, err
 	}

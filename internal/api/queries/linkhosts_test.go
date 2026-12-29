@@ -126,6 +126,22 @@ func TestAModulesRowSaysHowItsAppsLinksAreDrawn(t *testing.T) {
 	}
 }
 
+// EVERY CONNECTED APP IS SENT AS PEOPLE KNOW IT, one that has no links too: the
+// atlas draws the vendors of its entries by it.
+func TestEveryConnectedAppIsSentAsPeopleKnowIt(t *testing.T) {
+	t.Parallel()
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, company(t)),
+		ModuleApps: func(context.Context) map[string]queries.ModuleApp {
+			return map[string]queries.ModuleApp{"desk": {Title: "Acme Desk", Logo: "<svg/>"}}
+		}}, "link_hosts", nil))
+	apps := asMap(t, body["apps"])
+	desk := asMap(t, apps["desk"])
+	holdShape(t, "ModuleApp", []map[string]any{desk}, false)
+	if len(apps) != 1 || desk["title"] != "Acme Desk" || desk["logo"] != "<svg/>" {
+		t.Errorf("the apps are %v", apps)
+	}
+}
+
 // A COMPANY WITH NO APPS ANSWERS AN EMPTY LIST, never nothing.
 func TestACompanyWithNoAppsHasNoLinkHosts(t *testing.T) {
 	t.Parallel()
@@ -134,6 +150,9 @@ func TestACompanyWithNoAppsHasNoLinkHosts(t *testing.T) {
 	}, "link_hosts", nil))
 	if hosts, sent := body["hosts"].([]any); !sent || len(hosts) != 0 {
 		t.Errorf("hosts = %v, want an empty list", body["hosts"])
+	}
+	if apps, sent := body["apps"].(map[string]any); !sent || len(apps) != 0 {
+		t.Errorf("apps = %v, want an empty object", body["apps"])
 	}
 }
 

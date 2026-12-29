@@ -2120,6 +2120,8 @@ Which **work tracker** this company runs, on the same terms as `knowledge.backen
 
 A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
 
+**Turn agents on at the app first.** A tracker or a knowledge base at which no agent is on is one that no agent works in, and the change is warned of that before it is saved.
+
 The two axes are **separate**: Worklet beside a connected wiki, or a connected tracker beside Doclet, is an ordinary arrangement, with separate routing and lead maps.
 
 **Moving either one to or from the engine's own backend (`worklet`, `doclet`) takes effect when each node restarts**, as moving [`chat.backend`](#chat) to or from `chatlet` does. A node builds Worklet and Doclet once, from the company it started with, so a revision switching one activates normally while the node keeps serving what it was built with (to people: agents leave a service that was turned off at once), warning `native_backend_needs_restart` at every activation until it restarts (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Moving between two vendors needs no restart, nor does a node's first company; but once a node has run a company that kept every half on a vendor, turning one native waits for its restart too.
@@ -2257,7 +2259,7 @@ An installed [module](#modules) can connect an app that people talk on. The ques
 **It becomes the company's chat** when you write the name of the connection (`chat: {backend: slack}`), or choose it under **Company chat** on the app's page in **Company › Integrations**. Then, too:
 
 - A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
-- A person with no account there is told of as somebody that messages don't reach.
+- A person with no account there is told of as somebody that messages don't reach, and a chat at which no agent is on as one where nobody answers. Turn agents on there first.
 - Chatlet is off, at once for agents and on the dashboard. A node that started with it answers other readers until it [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
 - The connection can't be disconnected until another chat is chosen.
 

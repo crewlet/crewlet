@@ -137,12 +137,12 @@ func grokHooked(notes, loads, hold bool) []string {
 // one of skills, read whole as written (its -skill-digest), where loads says
 // so, and PostToolUse alone, taking nothing, where the run reports loads and
 // takes no notes. Where hold says so, Stop also asks at the hold route, under
-// [hookHoldSeconds] ([hookHoldArgs]); its `end` marked for the script, since
-// Grok waits on a sub-agent at work, its ask marked while in flight
-// ([grokOver]); reading which end Grok has yet to tell its agent of, off Grok's
-// own log ([Paths.GrokLog]) past its size at the launch, and off the run's stream;
-// and, under turnCap, the agent steps left counted off the daemon logs, as the
-// run's count reads them ([Grok.storeRequests]).
+// [hookHoldSeconds] ([hookHoldArgs]), its ask marked while in flight ([grokOver]); its
+// `end` marked for the script, since Grok waits on a sub-agent at work, by the size of
+// Grok's own log then ([Paths.GrokLog]), and the words it ended on kept ([Paths.GrokSaid]);
+// reading which end Grok has yet to tell its agent of, off that log past its size at the
+// launch, and off the run's stream; and, under turnCap, the agent steps left counted off
+// the daemon logs, as the run's count reads them ([Grok.storeRequests]).
 func grokHooks(paths Paths, notes, loads, hold bool, turnCap int, skills []sandbox.Skill) string {
 	var b strings.Builder
 	for _, event := range grokHooked(notes, loads, hold) {
@@ -162,8 +162,8 @@ func grokHooks(paths Paths, notes, loads, hold bool, turnCap int, skills []sandb
 		}
 		timeout := grokHookTimeout
 		if asks {
-			command = append(append(command, hookHoldArgs(paths)...), "-log", paths.GrokLog(),
-				"-daemon-start", paths.GrokDaemonStart(), "-stream", Grok{}.Output(paths).Stdout)
+			command = append(append(command, hookHoldArgs(paths)...), "-log", paths.GrokLog(), "-report", paths.GrokLog(),
+				"-out", paths.GrokSaid(), "-daemon-start", paths.GrokDaemonStart(), "-stream", Grok{}.Output(paths).Stdout)
 			command = append(command, hookCapArgs(turnCap, "-daemon-logs", paths.GrokDaemonLogs(), "-home", paths.Home)...)
 			timeout = hookHoldSeconds
 		}

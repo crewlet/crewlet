@@ -347,8 +347,17 @@ const (
 	// the executing node, for the last few passes only.
 	CodeRunNotFound Code = "run_not_found"
 
-	// CodeVendorRefused is a pass the third-party app refused; re-running is safe.
+	// CodeVendorRefused is a sign-in at a third-party app that did not go ahead, there
+	// or before it got there; `detail` says why and what to change.
 	CodeVendorRefused Code = "vendor_refused"
+
+	// CodeVendorUnreached is a pass the third-party app gave no answer to, so it
+	// refused nothing.
+	CodeVendorUnreached Code = "vendor_unreached"
+
+	// CodePassFailed is a pass that ended on a fault which is no word of the
+	// third-party app's: a module's program that failed, or this engine's own.
+	CodePassFailed Code = "pass_failed"
 
 	// CodeNotConnected is an integration route asked of one not connected or switched off.
 	CodeNotConnected Code = "not_connected"
@@ -1467,8 +1476,11 @@ var codes = map[Code]string{
 		"needs. Fill them in before running a pass.",
 	CodeRunNotFound: "That setup run is not held here. A run is remembered by " +
 		"the node that executed it, and only for the last few passes.",
-	CodeVendorRefused: "The third-party app refused this pass. Nothing it had " +
-		"already done is undone, so running it again is safe.",
+	CodeVendorRefused: "The sign-in did not go ahead. Put right what stopped " +
+		"it, then start it again.",
+	CodeVendorUnreached: "The third-party app gave no answer. Try again in a moment.",
+	CodePassFailed: "This pass could not be finished. Try again, or wait for " +
+		"the next one: Crewlet makes it by itself.",
 
 	// The copy is as uniform as the code: "no such user" for one arm would be the
 	// oracle the single code closes.

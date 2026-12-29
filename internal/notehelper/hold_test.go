@@ -31,6 +31,7 @@ type bubbleEngine struct {
 	mu      sync.Mutex
 	answers []engineAnswer
 	tries   []engineTry
+	as      func() // what comes as it answers, nil for nothing
 }
 
 // engineAnswer is one answer: none at all (unreached), else its status, whether
@@ -66,6 +67,9 @@ func (e *bubbleEngine) RoundTrip(r *http.Request) (*http.Response, error) {
 	e.tries = append(e.tries, engineTry{at: time.Now(), report: report, sent: posted.Work})
 	a := e.answers[min(n, len(e.answers)-1)]
 	e.mu.Unlock()
+	if e.as != nil {
+		e.as()
+	}
 	if a.unreached {
 		return nil, errors.New("connection refused")
 	}

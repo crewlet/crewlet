@@ -21,3 +21,6 @@
 # mgap's stand-in kept no request log: its rows are its record's own traces, the main's 5 and the child's 4.
 1.4.25/subagent/mgap.session.jsonl.gz 5
 1.4.25/subagent/mgap.child1.jsonl.gz 4
+# left's records are cut to the lines its cases read, every trace among them: the main's 3 and the child's 2.
+1.5.5/left.session.jsonl.gz 3
+1.5.5/left.child1.jsonl.gz 2
