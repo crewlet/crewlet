@@ -16,6 +16,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -136,6 +137,7 @@ type lossBench struct {
 	running *runningLog
 	fleet   coord.Fleet
 	letGo   func()
+	refused error // the last email's, if it was
 }
 
 // benchOf holds e's own heartbeat off, so that only [lossBench.beat] looks.
@@ -194,6 +196,12 @@ func (b *lossBench) replaced() {
 // goesOn beats until the n-th email is written, which it is under whatever stop stands.
 func (b *lossBench) goesOn(n int) {
 	b.Helper()
+	b.refused = nil
+	defer func() {
+		if b.Failed() {
+			b.Logf("emails were refused last over: %v", b.refused)
+		}
+	}()
 	waitUntil(b, 20*time.Second, "emails to be written again", func() bool { b.beat(true); return b.takes(n) })
 }
 
@@ -233,6 +241,7 @@ func (b *lossBench) takes(n int) bool {
 	var refused *statelog.Unavailable
 	if errors.As(err, &refused) && (refused.Reason == statelog.ReasonLogTruncated && errors.Is(err, statelog.ErrLogTruncated) ||
 		refused.Reason == statelog.ReasonWrongStream) {
+		b.refused = err
 		return false
 	}
 	if err != nil || s.State != email.StateAccepted {
@@ -518,7 +527,7 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 	logs := captureLogs(t)
 	store := &failingStops{}
 	store.fails.Store("nothing")
-	e, _ := aRunningNodeOver(t, emailSettingsDoc(50), Options{}, func(back *Backends) { store.sharedFleet, back.Fleet = back.Fleet, store })
+	e, js := aRunningNodeOver(t, emailSettingsDoc(50), Options{}, func(back *Backends) { store.sharedFleet, back.Fleet = back.Fleet, store })
 	b := benchOf(t, e)
 	b.goesOn(1)
 	said := func(line string) (n int) {
@@ -593,6 +602,35 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 		t.Fatal("a node that has just started writes an email on a log that lost records")
 	}
 	b.replaced()
+	b.goesOn(n)
+	b.lift()
+
+	// A RECORD THAT IS GONE BY THE NEXT LOOK, whichever it was, doesn't say that the log held what node-b had read.
+	kept := b.here()
+	lost := kept
+	lost.Seq, lost.CheckpointStoredAt = lost.Seq+1, time.Now()
+	b.reads("node-b", lost)
+	b.beat(false)
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator})
+	if err != nil || !res.Complete() || b.here().Seq != lost.Seq {
+		t.Fatalf("write another record at %d: %+v, %v", lost.Seq, res, err)
+	}
+	stream, err := js.Stream(t.Context(), b.running.spec.Name)
+	if err == nil {
+		err = stream.Purge(t.Context(), natsjs.WithPurgeSubject(emaildomain.EvictionSubject("node-x").Wire()))
+	}
+	if err != nil {
+		t.Fatalf("take the record at %d off the log: %v", lost.Seq, err)
+	}
+	b.reads("node-b", kept)
+	b.beat(false)
+	if n++; b.takes(n) {
+		t.Fatal("an email was written though nothing says that the log held what it had seemed to lose")
+	}
+	b.beat(true)
+	if stop := b.stop(); stop.By != engineActor {
+		t.Fatalf("what the log says nothing of any more stops nothing: %+v", stop)
+	}
 	b.goesOn(n)
 	b.lift()
 
@@ -690,12 +728,8 @@ func TestWhatALossOfEmailsSaysAndToWhom(t *testing.T) {
 	b.lift()
 
 	// A LOG MADE ANEW, on which nobody goes on before a reanchor.
-	node := func(name string, pos coord.DomainPosition) coord.DomainPosition {
-		t.Helper()
-		b.reads(name, pos)
-		return pos
-	}
-	was := node("node-b", b.here())
+	was := b.here()
+	b.reads("node-b", was)
 	rebuildLog(t, js, b.running.spec)
 	b.leftAlone("the log was made anew, and every node stands where this one does")
 	made, err := b.running.log.Stats(t.Context())
@@ -703,17 +737,10 @@ func TestWhatALossOfEmailsSaysAndToWhom(t *testing.T) {
 		t.Fatal(err)
 	}
 	was.Seq, was.CheckpointStoredAt = was.Seq+1, time.Now()
-	node("node-b", was)
-	node("node-c", coord.DomainPosition{Seq: 1, Generation: was.Generation + 1, StreamCreatedAt: made.CreatedAt, CheckpointStoredAt: time.Now()})
-	b.beat(false)
-	b.s.lostEmail.looking.Lock()
-	for r := range b.s.lostEmail.found {
-		if r.log != made.CreatedAt.UnixMicro() {
-			t.Errorf("another node's rows went on in the place of this one's, which still says what they lack: %+v", r)
-		}
-	}
-	b.s.lostEmail.looking.Unlock()
-	node("node-c", was)
+	b.reads("node-b", was)
+	b.reads("node-c", coord.DomainPosition{Generation: was.Generation + 1, StreamCreatedAt: made.CreatedAt})
+	b.leftAlone("the rows of another node, which had read as far, went on in the place of this one's")
+	b.reads("node-c", was)
 	b.beat(false)
 	if stop := b.stop(); stop.By != engineActor || !strings.Contains(stop.Reason, "without the agents' email log") {
 		t.Errorf("the log was made anew, and one node had read further than this one: %+v", stop)

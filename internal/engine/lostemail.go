@@ -73,8 +73,8 @@ type foundLost struct {
 type lossVerdict int
 
 const (
-	// lossUnsaid is no sign: the log holds nothing there because a trim or a damaged file took it, or the record is of
-	// an earlier log that this node's rows bring everything of.
+	// lossUnsaid is no sign. A trim took the record, or a damaged file, and then whoever lacks it goes no further
+	// (loggap.go). Or it is of an earlier log, and this node's rows bring all that was read of that.
 	lossUnsaid lossVerdict = iota
 	// lossNone is that the log holds it, which alone ends a finding.
 	lossNone
@@ -484,7 +484,7 @@ func lostEmailToo(domain string) string {
 	if domain != (emaildomain.Domain{}).Name() {
 		return ""
 	}
-	return ". Whichever it is, the agents' email is stopped for it first, and until it is this node writes none"
+	return ". Whichever it is, the company's email is stopped first (`email_stopped`) if it has any, and until then this node writes none"
 }
 
 // emailRowsUntold is what the rows at cp hold of the log of emails that it lost and nobody was told of, nil for any other
