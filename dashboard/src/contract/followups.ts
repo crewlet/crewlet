@@ -41,6 +41,11 @@ export interface FollowUpWorkingFor {
    */
   login?: string;
   apps?: string[];
+  /**
+   * The conversation of the email whose words came with the work, whomever it is for, or
+   * `untold`: its fires write an email to nobody first.
+   */
+  words_of?: string;
 }
 
 /** One pending follow-up. */
