@@ -163,7 +163,7 @@ func TestANoteTakenAtARestOpensATurn(t *testing.T) {
 				}
 				e := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn)}}
 				claudeHook(t.Context(), b.f, strings.NewReader(claudeStopInputOf("sub")), out, io.Discard,
-					notes.on((&stopRig{}).ask(e)), claudeOthersWait, claudeEndWait)
+					notes.on((&stopRig{}).ask(e)), claudeOthersWait)
 				if !strings.Contains(out.out.String(), "Use the release branch.") || (len(e.all()) != 0) != asked {
 					t.Fatalf("the hook answered %q and reported %d times, want the note, the engine asked: %v",
 						out.out.String(), len(e.all()), asked)
@@ -263,6 +263,22 @@ func TestAReportSaysAnAgeAndNeverTheBoxsClock(t *testing.T) {
 		if got, err := json.Marshal(sentWork(work, opened.Add(after))); err != nil || string(got) != want {
 			t.Errorf("%v on, the work goes out as %s (%v), want %s", after, got, err, want)
 		}
+	}
+}
+
+// A SHELL WHOSE END WAKES A SUB-AGENT IS SENT AS ONE, as a harness's script says it, and
+// any other without a word of it.
+//
+// Mutations: drop it as the script's report is read, or as it is posted.
+func TestAReportSaysWhichShellWakesASubAgent(t *testing.T) {
+	t.Parallel()
+	const work = `[{"id":"a","kind":"shell","name":"make","wakes":true},{"id":"b","kind":"shell","name":"top"}]`
+	var said holdReport
+	if err := json.Unmarshal([]byte(`{"work":`+work+`}`), &said); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := json.Marshal(sentWork(said.Work, time.UnixMilli(1))); err != nil || string(got) != work {
+		t.Errorf("the work goes out as %s (%v), want %s", got, err, work)
 	}
 }
 

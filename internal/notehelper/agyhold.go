@@ -54,11 +54,46 @@ var (
 	agyEnded   = regexp.MustCompile(`Task id "([^"]+)" (?:finished|was canceled)`)
 )
 
-// agyStep is the part of a transcript step the watch reads.
+// agyStep is the part of a transcript step that is read.
 type agyStep struct {
-	Source  string `json:"source"`
-	Status  string `json:"status"`
-	Content string `json:"content"`
+	Source  string            `json:"source"`
+	Type    string            `json:"type"`
+	Status  string            `json:"status"`
+	Content string            `json:"content"`
+	Error   string            `json:"error"`
+	Calls   []json.RawMessage `json:"tool_calls"`
+}
+
+// agySaid opens what Antigravity CLI hands its agent beside a tool's result, in a step of
+// its own, and agyStopFrame heads there a Stop hook's reason to go on, a note's or the
+// engine's (measured on 1.5.30 and 1.6.4).
+const (
+	agySaid      = "\n<SYSTEM_MESSAGE>\n"
+	agyStopFrame = "Stop hook blocked termination: "
+)
+
+// agyAnswered reports whether the last a transcript has of its agent is an answer, words
+// that called no tool, with nothing since but what Antigravity CLI does of itself: its word
+// on a command, a summary of its own, or the end of a turn refused on [overWords]. A
+// Stop hook's reason to go on is somebody's word to it.
+func agyAnswered(transcript string) bool {
+	answered := false
+	err := (&recordTail{path: transcript}).read(func(raw []byte) {
+		var s agyStep
+		if json.Unmarshal(raw, &s) != nil {
+			answered = false
+			return
+		}
+		switch _, said, _ := strings.Cut(s.Content, agySaid); {
+		case s.Type == "PLANNER_RESPONSE":
+			answered = s.Status == "DONE" && s.Content != "" && len(s.Calls) == 0
+		case s.Type == "SYSTEM_MESSAGE" && !strings.HasPrefix(said, agyStopFrame),
+			s.Type == "ERROR_MESSAGE" && s.Error == overWords, s.Type == "CHECKPOINT":
+		default:
+			answered = false
+		}
+	})
+	return err == nil && answered
 }
 
 // newAgyWatch reads transcript past the lines pointer says it held at the

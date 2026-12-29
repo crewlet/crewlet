@@ -70,6 +70,96 @@ func TestTheAgyCapStopsTheTurnAtItsCap(t *testing.T) {
 	}
 }
 
+// AN AGENT THAT HAS ANSWERED IS REFUSED A REQUEST IT HAS NO STEPS TO ACT ON.
+// Antigravity CLI hands it the end of a command it left in the turn still under way, or
+// in one it opens itself: with fewer than two steps left the run would end at its cap,
+// the answer lost. The refusal is no request of the run's, and its words say nothing of
+// how the run went. An agent that has not answered goes on to its cap, and so does one
+// handed a person's word: a note that waits, while a step is left to read it in, or the
+// reason its Stop hook went on with, in words Antigravity CLI frames (1.5.30, 1.6.4).
+//
+// Mutations, each red: refuse with two steps left, or only at the cap; take a call, its
+// result or a reply that broke off for an answer, or a note or a failed turn for agy's own
+// word; record the refusal as a request, or the note's not; hand over no note; refuse a run
+// its first request.
+func TestAnAgyAgentThatAnsweredIsRefusedARequestItsCapLeavesNoStepsFor(t *testing.T) {
+	t.Parallel()
+	const (
+		answered, told, calls = 7, 8, 5 // the recorded transcript's lines
+		note                  = `{"injectSteps":[{"systemMessage":{"systemMessage":"NOTE"}}]}`
+	)
+	said := func(words string) string {
+		return `{"step_index":8,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"The following is a ` +
+			`<SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n` + words + `\n</SYSTEM_MESSAGE>"}` + "\n"
+	}
+	reply := func(status, more string) string {
+		return `{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","status":"` + status + `","content":"words"` + more + `}` + "\n"
+	}
+	for name, tc := range map[string]struct {
+		steps     int    // the recorded transcript's lines
+		more      string // and what follows them
+		cap, made int
+		waits     bool // a person's note
+		want      string
+		counted   bool
+	}{
+		"answered, none left":             {steps: answered, cap: 3, made: 3, want: agyOverAnswer},
+		"told of an end, none left":       {steps: told, cap: 3, made: 3, want: agyOverAnswer},
+		"told of an end, one left":        {steps: told, cap: 4, made: 3, want: agyOverAnswer},
+		"told of an end, two left":        {steps: told, cap: 5, made: 3, counted: true},
+		"told of an end, no cap":          {steps: told, made: 3, counted: true},
+		"not answered, none left":         {steps: calls, cap: 3, made: 3, want: agyCapAnswer},
+		"not answered, one left":          {steps: calls, cap: 4, made: 3, counted: true},
+		"refused before":                  {steps: told, more: `{"step_index":8,"source":"SYSTEM_SDK","type":"ERROR_MESSAGE","status":"DONE","error":"` + overWords + `"}` + "\n", cap: 4, made: 3, want: agyOverAnswer},
+		"summarised since":                {steps: answered, more: `{"step_index":7,"source":"MODEL","type":"CHECKPOINT","status":"DONE"}` + "\n", cap: 4, made: 3, want: agyOverAnswer},
+		"a note waits, one left":          {steps: told, cap: 4, made: 3, waits: true, want: note, counted: true},
+		"a note waits, none left":         {steps: told, cap: 3, made: 3, waits: true, want: agyOverAnswer},
+		"a note at its finish":            {steps: answered, more: said(agyStopFrame + "NOTE"), cap: 4, made: 3, counted: true},
+		"a note, then an end":             {steps: answered, more: said(agyStopFrame+"NOTE") + said("[Message] an end"), cap: 4, made: 3, counted: true},
+		"an end whose words quote a note": {steps: answered, more: said("[Message] " + agyStopFrame + "NOTE"), cap: 4, made: 3, want: agyOverAnswer},
+		"words beside a call":             {steps: answered, more: reply("DONE", `,"tool_calls":[{"name":"run_command"}]`), cap: 4, made: 3, counted: true},
+		"a reply that broke off":          {steps: answered, more: reply("ERROR", ""), cap: 4, made: 3, counted: true},
+		"a turn that failed since":        {steps: answered, more: `{"step_index":7,"source":"SYSTEM_SDK","type":"ERROR_MESSAGE","status":"DONE","error":"no answer"}` + "\n", cap: 4, made: 3, counted: true},
+		"a resumed run's first request":   {steps: answered, cap: 1, counted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newAgyBox(t)
+			b.steps(t, tc.steps)
+			recorded, err := os.ReadFile(b.transcript)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, b.transcript, string(recorded)+tc.more)
+			b.capped(t, tc.cap, tc.made)
+			if tc.waits {
+				write(t, b.f.config, `{"endpoint":"http://127.0.0.1:1"}`)
+			}
+			ask := stopAsk{take: func(_ context.Context, _ takeConfig, boundary string) (string, string, error) {
+				if boundary != boundaryBatch {
+					t.Errorf("a note was taken at %q", boundary)
+				}
+				return note, "t1", nil
+			}}
+			input, err := json.Marshal(map[string]any{"hookEventName": "PreInvocation", "invocationNum": 0, "transcriptPath": b.transcript})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out, errs bytes.Buffer
+			if code := agyHook(t.Context(), b.f, bytes.NewReader(input), &out, &errs, hookEnv, ask); code != exitDone || out.String() != tc.want {
+				t.Errorf("exit %d, answered %q, want %q (%s)", code, out.String(), tc.want, errs.String())
+			}
+			want := tc.made
+			if tc.counted {
+				want++
+			}
+			if made, err := agyFirings(b.f.fired); err != nil || made != want {
+				t.Errorf("%d requests are recorded (%v), want %d", made, err, want)
+			}
+		})
+	}
+}
+
 // AN AGY FIRING HANDS ONLY A CHECKOUT CLONED SINCE THE RUN STARTED, its
 // AGENTS.md, GEMINI.md and always-on rules in that order, each framed as
 // 1.5.30 frames a root's rule (measured): every checkout the run started

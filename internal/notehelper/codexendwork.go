@@ -63,19 +63,18 @@ func runCodexEndWork(ctx context.Context, f flags, _ io.Reader, stdout, stderr i
 // finds none: Codex answers before it has ended them.
 func endWork(ctx context.Context, a *appServer, thread string, p pacing) (string, error) {
 	for wait := time.Duration(0); ; {
-		threads, err := loadedThreads(ctx, a)
+		threads, err := runThreads(ctx, a, thread)
 		if err != nil {
 			return "", err
 		}
 		run := []string{thread}
-		for id := range threads {
-			if id == thread || !descends(id, thread, threads) {
-				continue
-			}
-			if threads[id].Status.Type == "active" {
+		for id, t := range threads {
+			if t.active() {
 				return workActive, nil
 			}
-			run = append(run, id)
+			if !t.unloaded() {
+				run = append(run, id)
+			}
 		}
 		left := 0
 		for _, id := range run {

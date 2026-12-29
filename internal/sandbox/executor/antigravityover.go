@@ -7,13 +7,11 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// agyOverWords is the error a run the script ended over its shells alone is
-// stopped with, which 1.5.30 writes as its result's error.
-const agyOverWords = "crewlet: the run is over, with only background shells left"
-
-// agyOverAnswer ends a turn before its request is sent, on [agyOverWords]: the
-// answer the run's cap gives (internal/notehelper's agy-hook).
-const agyOverAnswer = `{"injectSteps":[{"errorMessage":{"userMessage":"` + agyOverWords + `"}}],"terminationBehavior":"terminate"}`
+// agyOverAnswer ends a turn before its request is sent, on [overWords], once the run is
+// over ([agyAsks]), or its agent has answered and its cap leaves no steps for another
+// (internal/notehelper's agy-hook): the answer the run's cap gives. 1.5.30 writes the
+// words as its result's error.
+const agyOverAnswer = `{"injectSteps":[{"errorMessage":{"userMessage":"` + overWords + `"}}],"terminationBehavior":"terminate"}`
 
 // agyOverEvent is the line the script ends a run's stream with where it ended
 // the run ([agyOver]), naming the background commands it stopped and the failure
@@ -78,15 +76,18 @@ agyleft() { tp=$(agysteps "$1"); [ -r "$tp" ] || return 0; mp=${tp%/*/*}/message
 `
 
 // agyShells defines agyshells: it prints the process group of each command the
-// harness runs, every one of which 1.5.30 starts as a group of its own. /proc
-// where there is one, since a slim image has no ps; macOS, a direct box's, has
-// no /proc. agyto SIGNAL signals each of $groups and answers whether it reached
-// any, and agygone waits up to five seconds for none. THE GROUPS ARE READ ONCE,
-// before the first signal: a command whose shell dies of it can leave a process
-// deaf to it, in a group no child of the harness leads any more. No `--` before
-// the group: dash takes none there.
-const agyShells = `agyshells() { { if [ -r /proc/self/stat ]; then cat /proc/[0-9]*/stat 2> /dev/null | sed 's/^\([0-9]*\) (.*) [A-Za-z] /\1 /'; else ps -A -o pid=,ppid=,pgid=; fi; } |
-  awk -v h="$harness" '$2 == h && $3 == $1 { print $1 }'; }
+// harness runs, every one of which it starts as a group of its own. SO IT STARTS EACH
+// HOOK, and sends the request whose hook a signal ended (measured on 1.5.30 and 1.6.5):
+// the run's own, whose shells name the rest's record ([agyAsks], [agyRests]), are left
+// out. /proc where there is one, since a slim image has no ps; macOS, a direct box's,
+// has none. agyto SIGNAL signals each of $groups and answers whether it reached any,
+// and agygone waits up to five seconds for none. THE GROUPS ARE READ ONCE, before the
+// first signal: a command whose shell dies of it can leave a process deaf to it, in a
+// group no child of the harness leads any more. No `--` before the group: dash takes
+// none there.
+const agyShells = `agyshells() { for g in $({ if [ -r /proc/self/stat ]; then cat /proc/[0-9]*/stat 2> /dev/null | sed 's/^\([0-9]*\) (.*) [A-Za-z] /\1 /'; else ps -A -o pid=,ppid=,pgid=; fi; } |
+  awk -v h="$harness" '$2 == h && $3 == $1 { print $1 }'); do
+  case $({ tr '\000' ' ' < "/proc/$g/cmdline" || ps -ww -o args= -p "$g"; } 2> /dev/null) in */` + agyRestName + `*) ;; *) echo "$g";; esac; done; }
 agyto() { gr=1; for g in $groups; do kill "-$1" "-$g" 2> /dev/null && gr=0; done; return "$gr"; }
 agygone() { for oi in 1 2 3 4 5; do agyto 0 || return 0; sleep 1; done; }
 `
