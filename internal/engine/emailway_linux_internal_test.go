@@ -431,6 +431,41 @@ func TestAPlaceAtTheDoorComesBack(t *testing.T) {
 	}
 }
 
+// WHOEVER SAYS NOTHING WHILE OTHERS FIND NO ROOM IS TOLD GOODBYE over the connection that he has, once the door
+// wants that: here as he takes the last one that strangers can have.
+//
+// Mutations, each red: tell the door nothing of how a talk ends; let the talk go on under what the port has.
+func TestASilentTalkEndsWhileOthersFindNoRoom(t *testing.T) {
+	t.Parallel()
+	r := newPortRig(t, "builds")
+	r.mu.Lock()
+	r.from = mailTwo
+	r.mu.Unlock()
+	entrance := &r.e.email.entrance
+	entrance.mu.Lock()
+	at := entrance.at.door
+	entrance.mu.Unlock()
+	for i := range 179 {
+		talk := at.Talk()
+		t.Cleanup(talk.End)
+		if said := talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, byte(i / 10), byte(i % 10)})); said.Code != 250 {
+			t.Fatalf("premise: stranger %d hears %d %s", i, said.Code, said.Text)
+		}
+	}
+	port, _ := r.last()
+	conn, err := new(net.Dialer).DialContext(t.Context(), "tcp", port.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(time.Minute)) // so that silence fails the case and doesn't hang it
+	said, err := io.ReadAll(conn)
+	if lines := strings.SplitAfter(string(said), "\n"); err != nil || len(lines) != 3 ||
+		!strings.HasPrefix(lines[0], "220 ") || !strings.HasPrefix(lines[1], "421 4.3.2 ") {
+		t.Errorf("one who says nothing at a full port hears %q, and then %v", said, err)
+	}
+}
+
 // NO ROOM FOR AN EMAIL IS SAID AND SHUTS NOTHING, since each that doesn't fit hears "later" by itself: on this
 // server's disk, and among the company's files, of which the emails have a share. What can't be read is
 // no answer.

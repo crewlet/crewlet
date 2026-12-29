@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -234,44 +233,6 @@ func TestWhoFillsAServerIsNamedAtOnce(t *testing.T) {
 		time.Sleep(20 * time.Second)
 		if got := doorReading(t, s.e); got.EmailShutFor != 20*time.Second || !strings.Contains(got.EmailShutWhy, "18 networks that it doesn't know have 180") {
 			t.Errorf("twenty seconds after strangers filled it an operator is told %q for %v", got.EmailShutWhy, got.EmailShutFor)
-		}
-	})
-}
-
-// WHOEVER SAYS NOTHING WHILE OTHERS FIND NO ROOM IS TOLD GOODBYE, as every talk is once what it runs under is
-// over (internal/email/mailserver). One who comes later has his ten seconds too.
-//
-// Mutations, each red: tell the door nothing of how a talk ends; let the talk go on under what the port has.
-func TestATalkIsOverOnceItsDoorWantsThat(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		s := newCrowdedServer(t)
-		over := map[byte]time.Duration{}
-		begin := time.Now()
-		says := func(network byte) {
-			s.l.talk(t.Context(), func(ctx context.Context, talk *door.Talk) {
-				talk.Connect(ctx, netip.AddrFrom4([4]byte{94, 2, network, 1}))
-				select {
-				case <-ctx.Done():
-				case <-time.After(time.Hour):
-				}
-				over[network] = time.Since(begin)
-			})
-		}
-		done := make(chan struct{})
-		go func() { defer close(done); says(1) }()
-		synctest.Wait()
-		for network := range byte(18) {
-			for host := range byte(10) {
-				if network > 0 || host > 0 {
-					s.comes(network, host)
-				}
-			}
-		}
-		<-done
-		says(2) // his place is free now, and the next one takes it
-		if over[1] != 10*time.Second || over[2] != 20*time.Second {
-			t.Errorf("two who say nothing at a full port are told goodbye after %v", over)
 		}
 	})
 }

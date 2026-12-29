@@ -194,26 +194,20 @@ func (l *emailListener) isLeaving() bool {
 func (e *Engine) talkOfEmail(ctx context.Context, l *emailListener, conn *net.TCPConn) {
 	defer func() { _ = conn.Close() }()
 	_ = e.emailStep(ctx, "door", func(ctx context.Context) error {
-		l.talk(ctx, func(ctx context.Context, talk *door.Talk) {
-			// What whoever runs this machine has to know of an error stands in the log already, and more
-			// would be a line for each stranger that hangs up.
-			if client, stays := e.clientOfEmail(ctx, l, conn, talk); stays {
-				_ = e.emailProcesses().Serve(ctx, conn, client, talk)
-			}
-		})
+		ctx, hangUp := context.WithCancel(ctx)
+		defer hangUp()
+		talk := l.door.Talk()
+		defer talk.End()
+		talk.HangUp = hangUp // and Serve says goodbye
+		client, stays := e.clientOfEmail(ctx, l, conn, talk)
+		if !stays {
+			return nil
+		}
+		// What whoever runs this machine has to know of an error stands in the log already, and more
+		// would be a line for each stranger that hangs up.
+		_ = e.emailProcesses().Serve(ctx, conn, client, talk)
 		return nil
 	})
-}
-
-// talk has serve answer somebody who has come. What it runs under is over with ctx, and once the door
-// wants the talk to end.
-func (l *emailListener) talk(ctx context.Context, serve func(context.Context, *door.Talk)) {
-	ctx, hangUp := context.WithCancel(ctx)
-	defer hangUp()
-	talk := l.door.Talk()
-	defer talk.End()
-	talk.HangUp = hangUp
-	serve(ctx, talk)
 }
 
 // emailFull is since when strangers have found no room at this server, nil while they find some or the
