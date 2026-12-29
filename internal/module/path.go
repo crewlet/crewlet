@@ -210,6 +210,9 @@ const maxSteps = 16
 // "it is no path: it".
 func ParsePath(s string) (Path, error) {
 	p := Path{text: s}
+	if rest, ok := strings.CutPrefix(s, "$."); ok {
+		return Path{}, fmt.Errorf("begins with $, and a path begins with its first key: write %s", rest)
+	}
 	for _, r := range []root{inHeader, inQuery} {
 		if name, ok := strings.CutPrefix(s, string(r)+"."); ok {
 			if name == "" || strings.ContainsAny(name, " []\"") {
