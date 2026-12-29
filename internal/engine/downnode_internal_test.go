@@ -443,6 +443,27 @@ func TestWhatStandsInCountsOnFromTheRecord(t *testing.T) {
 	}
 }
 
+// WHAT AN ENGINE SAID OF THE FILES ENDS WITH IT. One that was killed while it took no work left it on the
+// record, and what stands in for it has no engine that files could go through.
+//
+// Mutation: keep it.
+func TestWhatStandsInSaysNothingOfTheFiles(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := into(newToldFleet())
+		before := goneFor(awayTTL)
+		before.State, before.Files = coord.AwayDrained, &coord.FilesStatus{Version: 7}
+		w.leaves(t, before)
+		n := w.failing(t, "stand-in")
+		n.follows = before.Boot
+		n.Start(t.Context())
+		if entry, _ := standsAs(t, w, "node-a"); entry.State != coord.AwayFailed || entry.Files != nil {
+			t.Errorf("the record says %+v, want that its engine failed and nothing of the files", entry)
+		}
+		n.Leave(t.Context(), true)
+	})
+}
+
 // THE LAST WORD IS SAID WHEREVER THE FLEET CAN BE REACHED, though it comes while the one before it
 // is still being said: it goes over the same way.
 //

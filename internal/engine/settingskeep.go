@@ -104,7 +104,7 @@ func (e *Engine) keepSettings(ctx context.Context, keep SettingsKeep, from strin
 func personsAmong(settings []string) []config.SettingMove {
 	var out []config.SettingMove
 	for _, path := range settings {
-		if rule := config.RuleOf(path); rule.Class == config.SettingPerson {
+		if rule := config.RuleOf(path); rule.Person {
 			out = append(out, config.SettingMove{Path: path, SettingRule: rule})
 		}
 	}

@@ -25,6 +25,14 @@ func fleetMove(path string, before, after any) SettingMove {
 	return SettingMove{Path: path, SettingRule: RuleOf(path), Before: before, After: after}
 }
 
+// inBucket is a fleet that keeps the company's files in a bucket, and aBucket all that can be said of one but for what a node's
+// file may leave out, as a change has it.
+const (
+	inBucket = `{"store":{"objects":{"backend":"s3","s3":{"bucket":"files","region":"auto"}}}}`
+	aBucket  = `{"backend": "s3", "s3": {"bucket": "files", "region": "eu-west-1", "path_style": true, "access_key_id": "${KEY_ID}", ` +
+		`"secret_access_key": "${KEY}"}}`
+)
+
 // WHAT THE FLEET HAS IS WHAT SOMEBODY SET FOR IT, and what nobody set, or has any more, isn't in it: a stream is then left as
 // it is. What a change moves is said by path, with what it was.
 //
@@ -53,6 +61,27 @@ func TestTheFleetHasWhatSomebodySetForIt(t *testing.T) {
 		{"nor the last one", `{"stream":{"replicas":3}}`, `{"stream": {"replicas": null}}`, `{}`, map[string]any{},
 			[]SettingMove{fleetMove("stream.replicas", int64(3), nil)}},
 		{"nothing", "", `{}`, `{}`, map[string]any{}, nil},
+		{"the store of the files", `{"store":{"objects":{"nats_max_bytes":1073741824}}}`, `{"store": {"objects": ` + aBucket + `}}`,
+			`{"store":{"objects":{"backend":"s3","nats_max_bytes":1073741824,"s3":{"access_key_id":"${KEY_ID}","bucket":"files",` +
+				`"path_style":true,"region":"eu-west-1","secret_access_key":"${KEY}"}}}}`,
+			map[string]any{"store.objects.backend": "s3", "store.objects.nats_max_bytes": int64(1 << 30),
+				"store.objects.s3.access_key_id": "${KEY_ID}", "store.objects.s3.bucket": "files", "store.objects.s3.path_style": true,
+				"store.objects.s3.region": "eu-west-1", "store.objects.s3.secret_access_key": "${KEY}"},
+			[]SettingMove{fleetMove("store.objects.backend", nil, "s3"), fleetMove("store.objects.s3.access_key_id", nil, "${KEY_ID}"),
+				fleetMove("store.objects.s3.bucket", nil, "files"), fleetMove("store.objects.s3.path_style", nil, true),
+				fleetMove("store.objects.s3.region", nil, "eu-west-1"),
+				fleetMove("store.objects.s3.secret_access_key", nil, "${KEY}")}},
+		{"another bucket there", inBucket, `{"store": {"objects": {"s3": {"bucket": "more"}}}}`,
+			`{"store":{"objects":{"backend":"s3","s3":{"bucket":"more","region":"auto"}}}}`,
+			map[string]any{"store.objects.backend": "s3", "store.objects.s3.bucket": "more", "store.objects.s3.region": "auto"},
+			[]SettingMove{fleetMove("store.objects.s3.bucket", "files", "more")}},
+		{"the broker's own, which has no bucket to name", inBucket, `{"store": {"objects": {"backend": "nats"}}}`,
+			`{"store":{"objects":{"backend":"nats"}}}`, map[string]any{"store.objects.backend": "nats"},
+			[]SettingMove{fleetMove("store.objects.backend", "s3", "nats"), fleetMove("store.objects.s3.bucket", "files", nil),
+				fleetMove("store.objects.s3.region", "auto", nil)}},
+		{"nobody says where the files are any more", inBucket, `{"store": {"objects": {"backend": null, "s3": {"region": null}}}}`,
+			`{}`, map[string]any{}, []SettingMove{fleetMove("store.objects.backend", "s3", nil),
+				fleetMove("store.objects.s3.bucket", "files", nil), fleetMove("store.objects.s3.region", "auto", nil)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -74,12 +103,17 @@ func TestTheFleetHasWhatSomebodySetForIt(t *testing.T) {
 	}
 }
 
+// inFiles is a change of the settings that say where the files are.
+func inFiles(says string) string { return `{"store": {"objects": {` + says + `}}}` }
+
 // A VALUE THAT NO STREAM COULD HAVE IS REFUSED, by its setting and with what it may be, and with every other one in the
 // change. None is one: a zero, by which a node's file leaves a setting to somebody else, is null here. A size is a number of
 // bytes, and said as somebody reads one.
 //
+// SO IS HALF A PLACE FOR THE FILES, and a credential itself, which whoever reads the settings would read.
+//
 // Mutations: let a zero in; take the fraction for a number of copies; drop a bound; stop at the first; say a size in bytes, or
-// not that it is one.
+// not that it is one; judge each setting of a bucket by itself; take a credential, or a name that each node has its own of.
 func TestWhatNoFleetCanHaveIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -105,6 +139,22 @@ func TestWhatNoFleetCanHaveIsRefused(t *testing.T) {
 		{`{"replicas": 3}`, []string{"replicas|unknown_field|crewlet fleet settings"}},
 		{`{"stream": {"replicas": 9, "event_retention_hours": 0.1}}`, []string{
 			"stream.event_retention_hours|out_of_range|at least 0.25", "stream.replicas|out_of_range|at most 5"}},
+		{inFiles(`"backend": 3`), []string{"store.objects.backend|shape|give null"}},
+		{inFiles(`"backend": " "`), []string{"store.objects.backend|shape|give null"}},
+		{inFiles(`"backend": "gcs"`), []string{`store.objects.backend|unknown_value|got "gcs"`}},
+		{inFiles(`"backend": "s3"`), []string{"store.objects.s3.bucket|missing|name it", "store.objects.s3.region|missing|name the bucket's"}},
+		{inFiles(`"s3": {"bucket": "files", "region": "auto"}`), []string{"store.objects.s3|conflict|set backend: s3"}},
+		{inFiles(`"backend": "nats", "s3": {"bucket": "files"}`), []string{"store.objects.s3|conflict|set backend: s3"}},
+		{inFiles(`"backend": "s3", "s3": {"bucket": "${FILES}", "region": "auto"}`), []string{"store.objects.s3.bucket|shape|the value itself"}},
+		{inFiles(`"backend": "s3", "s3": {"bucket": "files", "region": "auto", "path_style": "yes"}`),
+			[]string{"store.objects.s3.path_style|shape|true or false"}},
+		{inFiles(`"backend": "s3", "s3": {"bucket": "files", "region": "auto", "access_key_id": "${KEY_ID}"}`),
+			[]string{"store.objects.s3|conflict|given together"}},
+		{inFiles(`"backend": "s3", "s3": {"bucket": "files", "region": "auto", "access_key_id": "AKIAEXAMPLE", "secret_access_key": "x-${KEY}"}`),
+			[]string{"store.objects.s3.access_key_id|shape|crewlet secrets set NAME", "store.objects.s3.secret_access_key|shape|crewlet secrets set NAME"}},
+		{inFiles(`"backend": "s3", "s3": {"bucket": "files", "region": "auto", "prefix": "` + strings.Repeat("é", 1024) +
+			`", "endpoint": "https://` + strings.Repeat("e", 2000) + `", "access_key_id": "${` + strings.Repeat("K", 1200) + `}", "secret_access_key": "${KEY}"}`),
+			[]string{"store.objects.s3|out_of_range|the names of the credentials"}},
 	} {
 		t.Run(tc.patch, func(t *testing.T) {
 			t.Parallel()
@@ -120,6 +170,9 @@ func TestWhatNoFleetCanHaveIsRefused(t *testing.T) {
 				parts := strings.Split(want, "|")
 				if said[i].Path != parts[0] || said[i].Kind != parts[1] || !strings.Contains(said[i].Message, parts[2]) {
 					t.Errorf("%s is refused by %+v, want %s", tc.patch, said[i], want)
+				}
+				if strings.Contains(said[i].Message, "AKIAEXAMPLE") || strings.Contains(said[i].Message, "x-${KEY}") {
+					t.Errorf("the refusal repeats a credential: %s", said[i].Message)
 				}
 			}
 		})
@@ -162,6 +215,14 @@ func TestWhatALaterBuildSetForTheFleetStays(t *testing.T) {
 	if err != nil || string(text) != want {
 		t.Errorf("a change of one makes %s (%v), want %s", text, err, want)
 	}
+	// WHERE THE FILES ARE is known whole or not at all: what this build can't read of it may be what says which store it is.
+	inLater := fleetSettingsOf(t, `{"store":{"objects":{"backend":"s3","nats_max_bytes":2147483648,"s3":{"bucket":"files","region":"auto","vault":"b"}}}}`)
+	if got, want := inLater.Values(), map[string]any{"store.objects.nats_max_bytes": int64(2 << 30)}; !reflect.DeepEqual(got, want) {
+		t.Errorf("of a store that a later build says more of, this one goes by %v, want %v", got, want)
+	}
+	if files, told, unread := inLater.Files(); !told || unread == nil {
+		t.Errorf("a store that a later build says more of reads as %+v, %v, %v", files, told, unread)
+	}
 	if _, err := ReadFleetSettings(json.RawMessage(`[1]`)); err == nil {
 		t.Error("a list is read as the fleet's settings")
 	}
@@ -170,15 +231,28 @@ func TestWhatALaterBuildSetForTheFleetStays(t *testing.T) {
 // WHAT THE FLEET HAS GOES BEFORE WHAT A NODE'S OWN FILE GIVES, and what nobody set for it leaves the file's. The file's
 // configuration stays as it was read, which is what the node's own settings are shown from.
 //
-// Mutations: lay the file over the fleet; write into the file's own; lose a setting beside it.
+// Mutations: lay the file over the fleet; write into the file's own; lose a setting beside it; have a node go by a store that
+// the files aren't in yet; take the size of the broker's bucket for a store.
 func TestTheFleetsSettingsGoBeforeANodesOwn(t *testing.T) {
 	t.Parallel()
 	own := DefaultBootstrap()
 	own.Stream.Replicas, own.Stream.EventRetentionHours, own.Stream.StoreMaxBytes = 1, 48, 1<<30
 	before := own.Stream
-	is, err := fleetSettingsOf(t, `{"stream":{"replicas":3}}`).Over(&own)
+	set := fleetSettingsOf(t, `{"store":{"objects":{"backend":"s3","s3":{"bucket":"files","region":"auto"}}},"stream":{"replicas":3}}`)
+	is, err := set.Over(&own)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// THE FILES MAY STILL BE ON THEIR WAY there, so it is the fleet's record of them that a node goes by.
+	if is.Store.Objects != own.Store.Objects {
+		t.Errorf("this node goes by files in %s, want what it had, %s", is.Store.Objects.Identity(), own.Store.Objects.Identity())
+	}
+	want := StoreObjects{Backend: ObjectBackendS3, S3: S3Bucket{Bucket: "files", Region: "auto"}}
+	if files, told, unread := set.Files(); files != want || !told || unread != nil {
+		t.Errorf("the fleet's files are to be in %+v, %v, %v; want %+v", files, told, unread, want)
+	}
+	if files, told, unread := fleetSettingsOf(t, `{"store":{"objects":{"nats_max_bytes":2147483648}}}`).Files(); told || unread != nil {
+		t.Errorf("how large the bucket may get says that the files are to be in %+v, %v", files, unread)
 	}
 	if s := is.Stream; s.Replicas != 3 || s.EventRetentionHours != 48 || s.StoreMaxBytes != 1<<30 {
 		t.Errorf("this node goes by %d copies, %v hours and %d bytes, want the fleet's 3 and its own 48 and %d",
@@ -216,11 +290,12 @@ func TestANodesFileDoesNotChangeWhatTheFleetHas(t *testing.T) {
 	}
 }
 
-// EVERY SETTING OF THE FLEET IS A NUMBER, which is all that judgeFleetValue judges: a new one of another type needs its words
-// there first, or nobody could set it.
+// EVERY SETTING OF THE FLEET IS A NUMBER WITH A BOUND OR SAYS WHERE THE FILES ARE, which is all that a change of them is
+// judged for: a new one of another kind needs its words first, or any value would do. And only a person says where the files
+// are.
 //
-// Mutation: give the class to a setting that is a text.
-func TestEverySettingOfTheFleetIsANumber(t *testing.T) {
+// Mutations: give the class to another setting that is a text; let Ask Crewlet name a bucket.
+func TestEverySettingOfTheFleetIsJudged(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}
 	for _, s := range Settings() {
@@ -228,12 +303,34 @@ func TestEverySettingOfTheFleetIsANumber(t *testing.T) {
 			continue
 		}
 		seen[s.Path] = true
-		if s.Type != SettingInteger && s.Type != SettingNumber || s.Minimum == nil && s.Maximum == nil || s.Secret {
+		number := s.Type == SettingInteger || s.Type == SettingNumber
+		if number == OfFiles(s.Path) || number && (s.Minimum == nil && s.Maximum == nil || s.Secret) {
 			t.Errorf("%s is %s, from %v to %v", s.Path, s.Type, s.Minimum, s.Maximum)
+		}
+		if s.Person != OfFiles(s.Path) {
+			t.Errorf("%s: only a person changes it is %v", s.Path, s.Person)
 		}
 	}
 	if got, want := slices.Sorted(maps.Keys(seen)), slices.Sorted(slices.Values(fleetSettings)); !slices.Equal(got, want) {
 		t.Errorf("the fleet has one value of %q, by the rules of %q", got, want)
+	}
+}
+
+// WHOEVER IS ABOUT TO REMOVE A SECRET HEARS OF EACH SETTING OF THE FLEET THAT NAMES IT, of one that only a later build knows too.
+//
+// Mutation: name what this build goes by alone.
+func TestWhatTheFleetsSettingsReadIsSaid(t *testing.T) {
+	t.Parallel()
+	const later = `{"store":{"objects":{"backend":"s3","s3":{"bucket":"files","region":"auto","vault":{"key":"${LATER}"}}}}}`
+	for set, want := range map[string][]Reference{
+		`{"store": {"objects": ` + aBucket + `}}`: {{Path: "store.objects.s3.access_key_id", Name: "KEY_ID"},
+			{Path: "store.objects.s3.secret_access_key", Name: "KEY"}},
+		later:                       {{Path: "store.objects.s3.vault.key", Name: "LATER"}},
+		`{"stream":{"replicas":3}}`: nil,
+	} {
+		if got := fleetSettingsOf(t, set).References(); !slices.Equal(got, want) {
+			t.Errorf("%s reads %+v, want %+v", set, got, want)
+		}
 	}
 }
 
@@ -254,6 +351,14 @@ func TestWhatTheFleetHasSetIsInForceOnEveryNode(t *testing.T) {
 		{Path: "stream.replicas", Value: int64(3), From: FromFleet}, own[2]}
 	if got := set.InForce(own); !reflect.DeepEqual(got, want) {
 		t.Errorf("in force is %+v, want %+v", got, want)
+	}
+	// A STORE OF THE FLEET'S TAKES THE PLACE OF THE NODE'S WHOLE, of whose bucket nothing is in force any more.
+	own = []SettingInForce{{Path: "store.objects.backend", Value: "s3", From: FromFile},
+		{Path: "store.objects.nats_max_bytes", Value: int64(1 << 30), From: FromFile},
+		{Path: "store.objects.s3.bucket", Value: "files", From: FromFile}}
+	want = []SettingInForce{{Path: "store.objects.backend", Value: "nats", From: FromFleet}, own[1]}
+	if got := fleetSettingsOf(t, `{"store":{"objects":{"backend":"nats"}}}`).InForce(own); !reflect.DeepEqual(got, want) {
+		t.Errorf("with the files on the broker for the whole fleet, in force is %+v, want %+v", got, want)
 	}
 	if got := (FleetSettings{}).InForce(own); !reflect.DeepEqual(got, own) {
 		t.Errorf("with nothing set for the fleet, in force is %+v, want %+v", got, own)

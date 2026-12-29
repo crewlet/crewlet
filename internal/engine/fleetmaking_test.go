@@ -2,7 +2,6 @@ package engine_test
 
 import (
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,11 +90,11 @@ func TestANodeMakesItsStreamsWithWhatTheFleetHasSet(t *testing.T) {
 	}
 }
 
-// A NODE THAT IS TOLD THAT THE COMPANY'S FILES ARE ON THE BROKER FINDS THEM THERE, though its own file names a bucket. One that isn't told, and
-// only sees that the others have them there, is refused as before.
+// A NODE FINDS THE COMPANY'S FILES ON THE BROKER, though its own file names a bucket: it needs nothing for that which it hasn't, so nobody has to
+// have told the fleet where they are.
 //
-// Mutations: go by the file whatever a node is told; go by the record whether it is told or not.
-func TestANodeFindsTheFilesOnTheBrokerWhereItIsTold(t *testing.T) {
+// Mutations: go by the file; refuse the node unless it is told.
+func TestANodeFindsTheFilesOnTheBrokerWhateverItsFileNames(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(brokertest.TempDir(t), "stream")
 	start := func(objects config.StoreObjects) (*engine.Backends, error) {
@@ -125,31 +124,12 @@ func TestANodeFindsTheFilesOnTheBrokerWhereItIsTold(t *testing.T) {
 
 	elsewhere := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: "http://127.0.0.1:1", Region: "us-east-1", Bucket: "files", PathStyle: true}}
-	var mismatch *engine.ObjectStoreMismatchError
-	if back, err := start(elsewhere); !errors.As(err, &mismatch) {
-		if back != nil {
-			back.Close(t.Context())
-		}
-		t.Fatalf("a node that isn't told starts with %v, want it refused over its own file", err)
-	}
-
-	tells, err := start(config.StoreObjects{})
+	second, err := start(elsewhere)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("a node whose file names a bucket starts with %v", err)
 	}
-	record := tells.Objects.Record()
-	record.In.Told = true
-	if _, ok, err := tells.Fleet.SetObjectBackends(t.Context(), record); err != nil || !ok {
-		t.Fatalf("SetObjectBackends = (%v, %v)", ok, err)
-	}
-	tells.Close(t.Context())
-
-	told, err := start(elsewhere)
-	if err != nil {
-		t.Fatalf("a node that is told starts with %v", err)
-	}
-	defer told.Close(t.Context())
-	if is, err := files(told).Stat(t.Context(), file.Key); err != nil || is.Size != file.Size {
+	defer second.Close(t.Context())
+	if is, err := files(second).Stat(t.Context(), file.Key); err != nil || is.Size != file.Size {
 		t.Errorf("it finds the file as (%+v, %v), want its %d bytes", is, err, file.Size)
 	}
 }

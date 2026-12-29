@@ -245,9 +245,9 @@ func TestBytesThatSkipThePutAreHeldToTheStorageLimit(t *testing.T) {
 
 // THE COUNT NAMES EACH OBJECT ONCE, across the tables it reads: a version
 // carrying a file names the object its last version did.
-func TestTheStoredBytesStatementCountsEachObjectOnce(t *testing.T) {
+func TestTheCountOfWhatIsStoredHasEachObjectOnce(t *testing.T) {
 	t.Parallel()
-	query, err := objstore.StoredBytes([]objstore.ReferenceTable{
+	query, err := objstore.Stored([]objstore.ReferenceTable{
 		{Domain: "d", Table: "a", Key: "object", Hash: "sha256", Size: "size", Owner: []string{"path"},
 			Standing: objstore.Required},
 		{Domain: "d", Table: "b", Key: "object", Hash: "sha256", Size: "size", Owner: []string{"path"},
@@ -260,7 +260,7 @@ func TestTheStoredBytesStatementCountsEachObjectOnce(t *testing.T) {
 		!strings.Contains(query, "IS NOT NULL") {
 		t.Errorf("the statement %q does not count each named object once", query)
 	}
-	if _, err := objstore.StoredBytes(nil); err == nil {
+	if _, err := objstore.Stored(nil); err == nil {
 		t.Error("a count over no table was built")
 	}
 }
