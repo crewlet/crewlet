@@ -53,6 +53,8 @@ func TestAConditionIsNotAFault(t *testing.T) {
 	}{
 		"a coordination store that blinked": {blink, http.StatusServiceUnavailable, "reason",
 			"the fleet's activation could not be read from the coordination store", true, "level=WARN"},
+		"a coordination store that blinked as it was asked for the whole fleet's settings": {fmt.Errorf("%w: %w", errFleetUnread, blink),
+			http.StatusServiceUnavailable, "reason", "the whole fleet's settings could not be read from the coordination store", true, "level=WARN"},
 		"a store busy with other writes": {busy, http.StatusServiceUnavailable, "detail", busySaid, true,
 			"level=INFO"},
 		"a log at its ceiling": {full, http.StatusServiceUnavailable, "detail", fullSaid, false, "level=WARN"},
