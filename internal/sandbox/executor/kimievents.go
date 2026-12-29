@@ -516,8 +516,9 @@ func (d *kimiEvents) refuses(prompt, job string) {
 	}
 }
 
-// kimiShellStopped is the type of the driver's line for a shell it ended, which
-// alone kept a sub-agent's answer back (kimi_driver.js, releaseAnswers).
+// kimiShellStopped is the type of the driver's line for a shell it ended: one that
+// alone kept a sub-agent's answer back (kimi_driver.js, releaseAnswers), or one its
+// server died before it said the end of (endLeft).
 const kimiShellStopped = "crewlet.shell_stopped"
 
 // kimiNoteKept is the driver's line for a person's note a hook kept from the

@@ -2,7 +2,6 @@ package executor
 
 import (
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -130,6 +129,8 @@ func TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded(t *testing.T) {
 		ended  = `{"type":"turn.ended","agentId":"%[1]s","reason":"completed"}` + "\n"
 		agent  = `{"type":"task.%[3]s","agentId":"%[1]s","info":{"taskId":"task-%[2]s","agentId":"%[2]s","detached":true,"kind":"agent"}}` + "\n"
 		shell  = `{"type":"task.started","agentId":"%[1]s","info":{"taskId":"bash-1","command":"serve","pid":%[2]d,"detached":true,"kind":"process"}}` + "\n"
+		// down is the shell's own end, which lets each run here end as Kimi ends one.
+		down = `{"type":"task.terminated","agentId":"agent-0","info":{"taskId":"bash-1","detached":true,"kind":"process"}}` + "\n"
 	)
 	for name, tc := range map[string]struct {
 		sub    string
@@ -149,22 +150,21 @@ func TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			serve := exec.Command("sleep", "1000")
-			serve.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-			if err := serve.Start(); err != nil {
-				t.Fatal(err)
-			}
-			over := make(chan struct{})
-			go func() { _ = serve.Wait(); close(over) }()
-			t.Cleanup(func() { _ = serve.Process.Kill(); <-over })
+			serve, over := kimiShell(t)
 			began := map[string]string{"agent-0": fmt.Sprintf(prompt, "agent-0") + fmt.Sprintf(shell, "agent-0", serve.Process.Pid) + tc.other + tc.sub}
-			agents := fmt.Sprintf(agent, "main", "agent-0", "started")
+			agents, done := fmt.Sprintf(agent, "main", "agent-0", "started"), map[string]string{"main": fmt.Sprintf(agent, "main", "agent-0", "terminated")}
+			if tc.sub == "" {
+				done["agent-0"] = fmt.Sprintf(ended, "agent-0")
+			}
 			if tc.other != "" {
 				began["agent-1"] = fmt.Sprintf(prompt, "agent-1") + fmt.Sprintf(ended, "agent-1")
+				done["agent-0"] = fmt.Sprintf(agent, "agent-0", "agent-1", "terminated")
 			}
 			if tc.beside {
 				agents += fmt.Sprintf(agent, "main", "agent-2", "started")
 				began["agent-2"] = fmt.Sprintf(prompt, "agent-2")
+				done["agent-2"] = fmt.Sprintf(ended, "agent-2")
+				done["main"] += fmt.Sprintf(agent, "main", "agent-2", "terminated")
 			}
 			answers, unheard, turnCap := "", "", 0
 			if tc.over > 0 {
@@ -174,18 +174,98 @@ func TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded(t *testing.T) {
 				answers, turnCap = kimiWholeStep(kimiMain, 0, 1, "end_turn"), 1+tc.over
 			}
 			began["main"] = fmt.Sprintf(prompt, "main") + agents + answers + fmt.Sprintf(ended, "main") + unheard
-			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, grows: []map[string]string{
-				began,
-				nil,
-				{kimiGone: ""},
-			}}
+			done["main"] += fmt.Sprintf(prompt, "main") + kimiWholeStep(kimiMain, 1, 1, "end_turn") + fmt.Sprintf(ended, "main")
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, grows: []map[string]string{began, nil, {"agent-0": down}, done}}
 			probe.idle <- struct{}{}
 			cmd, stdout := kimiDriverRun(t, probe, "")
 			if code := kimiDriverEnds(t, cmd); code != 0 {
 				t.Fatalf("the driver exited %d, want 0:\n%s", code, stdout)
 			}
 			if said := strings.Contains(stdout.String(), `{"type":"`+kimiShellStopped+`","task":"bash-1","command":"serve"}`); said != tc.ends {
-				t.Errorf("the stream names the shell as ended: %v, want %v:\n%s", said, tc.ends, stdout)
+				t.Fatalf("the stream names the shell as ended: %v, want %v:\n%s", said, tc.ends, stdout)
+			}
+			if tc.ends {
+				<-over
+				return
+			}
+			select {
+			case <-over:
+				t.Error("the shell was ended")
+			default:
+			}
+		})
+	}
+}
+
+// A SHELL KIMI'S SERVER WENT WITHOUT A WORD OF IS ENDED, AND NAMED: Kimi records the end
+// of each it stops as it goes, but a server that dies of a fault there (measured on
+// 2.7.2) records no more, and leaves what it had not come to running. A run asked to end
+// is no other. One whose end the record does hold is the record's to name, and an earlier
+// run's is none of this one's.
+//
+// Mutations, each red: end none, or none of a run asked to end; end them before the record
+// is read once more; name none that no process is left of; take an earlier run's for this
+// one's.
+func TestAKimiShellItsServerLeftIsEndedAndNamed(t *testing.T) {
+	t.Parallel()
+	const (
+		prompt = `{"type":"turn.prompt","agentId":"main"}` + "\n"
+		began  = `{"type":"task.started","agentId":"main","info":{"taskId":"bash-1","command":"serve","pid":%d,"detached":true,"kind":"process"}}` + "\n"
+		ended  = `{"type":"turn.ended","agentId":"main","reason":"completed"}` + "\n"
+	)
+	for name, tc := range map[string]struct {
+		asked, earlier, recorded, unled bool
+		names, ends                     bool
+	}{
+		"no word of it":                   {names: true, ends: true},
+		"no word of it, asked to end":     {asked: true, names: true, ends: true},
+		"no process of it":                {unled: true, names: true},
+		"its end on record":               {recorded: true},
+		"its end on record, asked to end": {asked: true, recorded: true},
+		"one of an earlier run":           {earlier: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			serve, over := kimiShell(t)
+			shell := fmt.Sprintf(began, serve.Process.Pid)
+			if tc.unled {
+				shell = fmt.Sprintf(began, 0)
+			}
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{{"main": prompt + shell + ended}}}
+			if tc.earlier {
+				probe.records = map[string]string{"main": prompt + shell + ended}
+				probe.grows = []map[string]string{{"main": prompt + ended}}
+			}
+			if tc.recorded {
+				probe.onStop = func() { probe.grow(map[string]string{"main": kimiTaskEnds("bash-1", "", "killed")}) }
+			}
+			code, waits := 0, make(chan struct{}, 1)
+			if tc.asked {
+				code = 143
+				probe.grows = []map[string]string{{"main": prompt + shell}}
+				probe.busy = func(n int) {
+					if n == 1 {
+						waits <- struct{}{}
+					}
+				}
+			}
+			probe.idle <- struct{}{}
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			if tc.asked {
+				<-waits
+				if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := kimiDriverEnds(t, cmd); got != code {
+				t.Fatalf("the driver exited %d, want %d:\n%s", got, code, stdout)
+			}
+			want := 0
+			if tc.names {
+				want = 1
+			}
+			if n := strings.Count(stdout.String(), `{"type":"`+kimiShellStopped+`","task":"bash-1","command":"serve"}`); n != want {
+				t.Fatalf("the stream names the shell %d times, want %d:\n%s", n, want, stdout)
 			}
 			if tc.ends {
 				<-over

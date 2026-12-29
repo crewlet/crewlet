@@ -225,6 +225,7 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 		}
 	}
 	probe.onCancel = func(string) { probe.grow(kimiStoppedRecords()) }
+	probe.onStop = func() { probe.grow(map[string]string{"main": kimiTaskEnds("bash-pjx2t8hn", "", "killed")}) }
 	probe.idle <- struct{}{}
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {

@@ -591,7 +591,10 @@ overAt ||= Date.now()
 await stop()
 // WHAT KIMI WROTE AS IT WAS STOPPED is read once more: a turn it opened on work the
 // stop ended is named refused, its request and its words none of the run's.
-if (ours.size > 0 && !asked) readAgents()
+if (ours.size > 0) {
+  readAgents()
+  endLeft()
+}
 say({ type: "crewlet.end", asked, code: process.exitCode })
 process.exit(process.exitCode)
 
@@ -1240,20 +1243,31 @@ function releaseAnswers() {
 }
 
 // killShell ends a background shell by the process group its record names, and
-// says so on the stream, for the run's report.
-function killShell(id, shell) {
-  if (!Number.isInteger(shell.pid) || shell.pid <= 1) return
+// says so on the stream, for the run's report. left is one its server left
+// (endLeft), which is said whether or not a process of it is there.
+function killShell(id, shell, left = false) {
+  const led = Number.isInteger(shell.pid) && shell.pid > 1
+  if (!led && !left) return
   shells.delete(id)
+  const there = led && (killed(-shell.pid) || killed(shell.pid))
+  if (there || left) say({ type: "crewlet.shell_stopped", task: id, command: shell.command }) // else gone by itself
+}
+
+// killed ends the process, or for a negative pid the group, and is whether one was there.
+function killed(pid) {
   try {
-    process.kill(-shell.pid, "SIGKILL")
+    return process.kill(pid, "SIGKILL")
   } catch {
-    try {
-      process.kill(shell.pid, "SIGKILL")
-    } catch {
-      return // gone by itself
-    }
+    return false
   }
-  say({ type: "crewlet.shell_stopped", task: id, command: shell.command })
+}
+
+// endLeft ends each shell whose end no record holds, once the server is gone. KIMI
+// RECORDS THE END OF EACH IT STOPS AS IT GOES, unless it dies of a fault first:
+// 2.7.2's does where a sub-agent is at work on the end of its own shell (measured),
+// and what it had not come to runs on.
+function endLeft() {
+  for (const [id, shell] of shells) killShell(id, shell, true)
 }
 
 // readRecord reads what agent's record has gained into atWork and turning.

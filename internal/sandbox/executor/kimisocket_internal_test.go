@@ -57,6 +57,7 @@ var kimiDriverCases = []func(*testing.T){
 	TestAKimiRunWithdrawsANoteStillQueuedAtItsCap,
 	TestAKimiRunWorksOnWhereItsEventsCannotBeHeard,
 	TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns,
+	TestAKimiShellItsServerLeftIsEndedAndNamed,
 	TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded,
 	TestAKimiSteerThatLostTheRaceIsSaid,
 	TestAKimiStepsEndSaidLateCutsNoStepAfterIt,
