@@ -171,6 +171,7 @@ function RuleFields({
                 key={kind}
                 label={kindWords(kind)}
                 description={other ? `Rule ${other} already decides these.` : kindMeaning(kind)}
+                aria-invalid={errorOf("kinds") !== undefined || undefined}
                 checked={draft.kinds.includes(kind)}
                 disabled={other !== undefined && !draft.kinds.includes(kind)}
                 onCheckedChange={(on) =>
@@ -489,6 +490,7 @@ function ChecksField({
             repos={repos.data?.repos ?? []}
             loading={repos.loading}
             gitlet={gitlet}
+            invalid={error !== undefined}
             disabled={disabled}
             onChange={(patch) => put(i, patch)}
             onRemove={() => onChange(value.filter((_, at) => at !== i))}
@@ -526,6 +528,7 @@ function ChecksEntry({
   repos,
   loading,
   gitlet,
+  invalid,
   disabled,
   onChange,
   onRemove,
@@ -535,6 +538,7 @@ function ChecksEntry({
   repos: readonly DelegatedRepository[];
   loading: boolean;
   gitlet: readonly string[];
+  invalid: boolean;
   disabled: boolean;
   onChange: (patch: Partial<RuleDraft["checks"][number]>) => void;
   onRemove: () => void;
@@ -574,6 +578,7 @@ function ChecksEntry({
           placeholder="owner/name"
           autoComplete="off"
           spellCheck={false}
+          error={invalid}
           disabled={disabled}
           mono
           open={open === "repo"}
@@ -601,6 +606,7 @@ function ChecksEntry({
           placeholder="main"
           autoComplete="off"
           spellCheck={false}
+          error={invalid}
           disabled={disabled}
           mono
           open={open === "branch"}
@@ -632,6 +638,7 @@ function ChecksEntry({
       </div>
       <TagsInput
         aria-label={`Checks ${n}`}
+        aria-invalid={invalid || undefined}
         value={entry.checks}
         options={suggested.length > 0 ? suggested : undefined}
         onChange={(next) => onChange({ checks: next })}

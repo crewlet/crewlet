@@ -8,7 +8,8 @@
  *
  * THE ENGINE JUDGES EVERY VALUE, in the check that each save makes first
  * (`lib/useSettingWrite.ts`): a refusal stands under the field it names, and what belongs to no
- * field of the form on the foot.
+ * field of the form on the foot. THE FOOT SPEAKS UP EITHER WAY, for what the form itself finds
+ * wrong too, and the focus goes to the first field that is marked: both may be out of sight.
  *
  * ONE FRAME FOR EVERY SUCH FORM. A form gives its words, its fields, what fills them and what
  * they change. Reading the document, the press that answers a warning, the question before
@@ -19,6 +20,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Callout, Skeleton } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { FIX_MARKED, FormRefused, useMarkedFields } from "~/components/Refused.tsx";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import { configRefusalWords } from "~/lib/configRefusal.ts";
 import type { SettingPlan, SettingWrite } from "~/lib/useSettingWrite.ts";
@@ -38,7 +40,7 @@ export interface SettingWords {
   readonly unsaved: string;
 }
 
-/** What is wrong, in a sentence under each field it is about. */
+/** What is wrong, in a sentence under each field it is about, whose control says `aria-invalid`. */
 export type FieldErrors<Field extends string> = Partial<Record<Field, string>>;
 
 /** What a form's fields read, and how they change its draft. */
@@ -104,10 +106,11 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
 }: SettingSheetProps<Was, Draft, Field>) {
   const [filled, setFilled] = useState<Filled<Was, Draft>>({ kind: "reading" });
   /** What the form itself found wrong at the last press. */
-  const [errors, setErrors] = useState<FieldErrors<Field>>({});
+  const [errors, setErrors] = useState<FieldErrors<Field> | null>(null);
   /** What waits for the question whether what was typed may be lost. */
   const [losing, setLosing] = useState<(() => void) | null>(null);
   const opened = useRef({ fill, words });
+  const { id, goToMarked } = useMarkedFields();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -143,7 +146,7 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
     setFilled((now) =>
       now.kind === "ready" ? { ...now, draft: { ...now.draft, ...patch } } : now,
     );
-    setErrors({});
+    setErrors(null);
     if (write.state.kind !== "idle" && !write.busy) write.reset();
   };
 
@@ -183,9 +186,15 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
     write.state.kind === "refused" && write.state.problems && ready
       ? place(write.state.problems, ready.was)
       : null;
+  const marks = errors ?? placed?.fields;
+  const marked = marks !== undefined && Object.values(marks).some(Boolean);
+  useEffect(() => {
+    if (marked) goToMarked();
+  }, [errors, write.state]);
   return (
     <>
       <Modal
+        id={id}
         open
         variant="sheet"
         size="md"
@@ -212,12 +221,16 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
           </>
         }
         outcome={
-          <SettingWriteStatus
-            write={write}
-            unchanged={words.unchanged}
-            onReload={() => unlessTyped(reload)}
-            refused={placed ? (placed.rest ?? "Fix the fields marked above.") : undefined}
-          />
+          errors ? (
+            <FormRefused />
+          ) : (
+            <SettingWriteStatus
+              write={write}
+              unchanged={words.unchanged}
+              onReload={() => unlessTyped(reload)}
+              refused={placed ? (placed.rest ?? FIX_MARKED) : undefined}
+            />
+          )
         }
       >
         {filled.kind === "reading" && <Skeleton variant="text" rows={6} label="Loading" />}
@@ -241,7 +254,7 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
             was: ready.was,
             draft: ready.draft,
             busy: write.busy,
-            errorOf: (field) => errors[field] ?? placed?.fields[field],
+            errorOf: (field) => marks?.[field],
             set,
           })}
       </Modal>

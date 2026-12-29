@@ -53,7 +53,7 @@ import {
   type SourceMark,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
-import { ConfigRefused, Refused } from "~/components/Refused.tsx";
+import { ConfigRefused, FormRefused, Refused, useMarkedFields } from "~/components/Refused.tsx";
 import { RefreshCwGlyph, RotateCcwGlyph, UploadGlyph } from "@crewlethq/icons/glyphs";
 import {
   refuse,
@@ -174,6 +174,7 @@ export function RevertDialog({
   const [summary, setSummary] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
+  const { id: form, goToMarked } = useMarkedFields();
   const inflight = useRef<AbortController | null>(null);
   useEffect(() => () => inflight.current?.abort(), []);
   const busy = sent.kind === "sending";
@@ -183,6 +184,7 @@ export function RevertDialog({
     const problem = summaryError(summary);
     if (problem) {
       setError(problem);
+      goToMarked();
       return;
     }
     inflight.current = new AbortController();
@@ -207,6 +209,7 @@ export function RevertDialog({
   const shown = diff.data?.changes.length ?? 0;
   return (
     <Modal
+      id={form}
       open
       size="lg"
       title={`Revert to the revision from ${made}?`}
@@ -226,7 +229,9 @@ export function RevertDialog({
           </Button>
         </>
       }
-      outcome={sent.kind === "refused" && <ConfigRefused words={sent.words} />}
+      outcome={
+        error ? <FormRefused /> : sent.kind === "refused" && <ConfigRefused words={sent.words} />
+      }
     >
       <p className="t-body" style={{ margin: 0 }}>
         The company becomes this revision&rsquo;s document again, stored as a new revision that
@@ -296,6 +301,7 @@ export function ReloadDialog({
   const [summary, setSummary] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [sent, setSent] = useState<Sent>({ kind: "idle" });
+  const { id: form, goToMarked } = useMarkedFields();
   const inflight = useRef<AbortController | null>(null);
   useEffect(() => () => inflight.current?.abort(), []);
   const busy = sent.kind === "sending";
@@ -305,6 +311,7 @@ export function ReloadDialog({
     const problem = summaryError(summary);
     if (problem) {
       setError(problem);
+      goToMarked();
       return;
     }
     inflight.current = new AbortController();
@@ -323,6 +330,7 @@ export function ReloadDialog({
 
   return (
     <Modal
+      id={form}
       open
       size="md"
       title="Reload the configuration?"
@@ -341,7 +349,9 @@ export function ReloadDialog({
           </Button>
         </>
       }
-      outcome={sent.kind === "refused" && <ConfigRefused words={sent.words} />}
+      outcome={
+        error ? <FormRefused /> : sent.kind === "refused" && <ConfigRefused words={sent.words} />
+      }
     >
       <p className="t-body" style={{ margin: 0 }}>
         The active document is published again, unchanged, as a new revision. Every node applies it

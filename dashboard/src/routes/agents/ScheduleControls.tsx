@@ -33,7 +33,7 @@ import {
   type SelectOption,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
-import { ConfigRefused, Refused } from "~/components/Refused.tsx";
+import { ConfigRefused, FormRefused, Refused, useMarkedFields } from "~/components/Refused.tsx";
 import {
   PauseGlyph,
   PencilGlyph,
@@ -577,6 +577,7 @@ export function ScheduleDialog({
       .map((row) => row.name);
   }, [owner, editing, listed.data]);
   const local = draftProblems(draft, taken);
+  const sound = Object.keys(local).length === 0;
   const engine = write.state.kind === "problems" ? write.state.fields : {};
   const problem = (field: DraftField): string | undefined =>
     engine[field] ?? (touched ? local[field] : undefined);
@@ -592,9 +593,20 @@ export function ScheduleDialog({
           ? reading.refused
           : undefined;
 
+  // THE FIRST FIELD THAT IS MARKED takes the focus, by the form or by the engine: in a low window
+  // it is out of sight of the button that was pressed.
+  const { id, goToMarked } = useMarkedFields();
+  useEffect(() => {
+    if (Object.keys(engine).length > 0) goToMarked();
+  }, [write.state]);
+
   const save = () => {
     setTouched(true);
-    if (blocked || Object.keys(local).length > 0 || !owner) return;
+    if (blocked || !owner) return;
+    if (!sound) {
+      goToMarked();
+      return;
+    }
     if (write.state.kind === "warned") {
       write.confirm();
       return;
@@ -610,7 +622,10 @@ export function ScheduleDialog({
 
   return (
     <Modal
+      id={id}
       open
+      // A SAVE GIVEN UP is not taken back, and nobody would hear what came of it.
+      dismissable={!write.busy}
       onClose={onClose}
       size="md"
       stackBody
@@ -631,7 +646,7 @@ export function ScheduleDialog({
           </Button>
         </>
       }
-      outcome={<DialogOutcome write={write} />}
+      outcome={touched && !sound ? <FormRefused /> : <DialogOutcome write={write} />}
     >
       {editing ? (
         // THE NAME IS FIXED ONCE THE SCHEDULE EXISTS: its runs, its history
@@ -729,6 +744,7 @@ export function ScheduleDialog({
             id="schedule-zone"
             ariaLabel="Time zone"
             searchable
+            error={Boolean(problem("timezone"))}
             value={draft.timezone}
             options={zoneOptions(companyZone, draft.timezone)}
             onChange={(next) => set("timezone", String(next))}
@@ -810,7 +826,8 @@ function DialogOutcome({ write }: { write: ScheduleWrite }): ReactNode {
   if (state.kind === "checking") return <Text as="p">Checking the change with the engine…</Text>;
   if (state.kind === "unchanged")
     return <Text as="p">Nothing changed, so there is nothing to save.</Text>;
-  if (state.kind === "problems" && state.general.length > 0) {
+  if (state.kind === "problems") {
+    if (state.general.length === 0) return <FormRefused />;
     return <Refused title="The engine refused the change">{state.general.join(" ")}</Refused>;
   }
   if (state.kind === "warned") {

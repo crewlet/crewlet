@@ -428,7 +428,8 @@ describe("changing the password", () => {
     await waitFor(() => expect(sessionReads()).toBeGreaterThan(before));
   });
 
-  test("a confirmation that differs posts nothing", async () => {
+  // Mutation: only mark the field, which may stand out of sight of the button.
+  test("a confirmation that differs posts nothing, says so on the foot, and is gone to", async () => {
     const engineIs = engine();
     mount();
     await fill(
@@ -437,6 +438,9 @@ describe("changing the password", () => {
       "a brand new long passfrase",
     );
     expect(await screen.findByText("The passwords don’t match.")).toBeDefined();
+    expect(document.querySelector(".modal-outcome")!.textContent).toMatch(/^Nothing was saved/);
+    const confirm = screen.getByLabelText("Confirm new password");
+    await waitFor(() => expect(document.activeElement).toBe(confirm));
     expect(engineIs.writes()).toEqual([]);
   });
 

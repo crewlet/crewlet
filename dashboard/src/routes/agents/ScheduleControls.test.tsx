@@ -9,7 +9,7 @@
  * because the schedule is switched off, and Pause again.
  */
 
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ScheduleRow } from "~/protocol/index.ts";
 import { healthFrame } from "~/test/health.ts";
@@ -154,6 +154,68 @@ test("an edit reads its schedule again after the wait the engine named", async (
   expect(calls.filter((c) => c.path.startsWith("/config/roles/pm"))).toHaveLength(2);
   expect(save().getAttribute("aria-disabled")).not.toBe("true");
   expect(screen.getByDisplayValue("Run the standup.")).toBeTruthy();
+});
+
+/** The schedule's Edit, open over an engine whose seat reads as `r1` and which answers its writes so. */
+async function openEdit(respond: Parameters<typeof stubEngine>[0]) {
+  const calls = stubEngine((call) =>
+    call.method === "GET"
+      ? engineAnswer({ name: "PM", handle: "pm", schedules: [SCHEDULE] }, 200, { ETag: '"r1"' })
+      : respond(call),
+  );
+  await mountPage(() => [row()]);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /Edit/ }));
+  });
+  await act(afterMicrotasks);
+  return { sent: () => calls.filter((c) => c.method === "PUT") };
+}
+
+/** What the open dialog says on its foot. */
+const foot = () => document.querySelector(".modal-outcome")!.textContent;
+
+// THE FIELD MAY BE OUT OF SIGHT of the button that was pressed. Mutations: only mark it, and the
+// press seems to have done nothing; leave the focus, and the reader has to find it.
+test.each([
+  ["the form itself", " ", "Say what the run should do."],
+  ["the engine", "Run it.", "It names no seat."],
+])("a field %s refuses is named on the dialog's foot, and gone to", async (...of) => {
+  const [who, typed, why] = of;
+  const segments = ["roles", 0, "schedules", 0, "task"];
+  const { sent } = await openEdit(() =>
+    engineAnswer(
+      {
+        error: "invalid_config",
+        detail: why,
+        problems: [
+          { path: segments.join("."), segments, kind: "invalid", message: why, seat: "pm" },
+        ],
+      },
+      400,
+    ),
+  );
+  const task = screen.getByDisplayValue("Run the standup.");
+  fireEvent.change(task, { target: { value: typed } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText(why)).toBeTruthy();
+  expect(foot()).toBe("Nothing was savedFix the fields marked above.");
+  await waitFor(() => expect(document.activeElement).toBe(task));
+  expect(sent()).toHaveLength(who === "the engine" ? 1 : 0);
+  // GONE WITH THE MARK, once the field holds something else.
+  fireEvent.change(task, { target: { value: "Run it at noon." } });
+  expect(foot()).toBe("");
+});
+
+// WHAT CAME OF A SAVE IS HEARD: Escape closes the form, and not over a save that is out.
+// Mutation: leave the dialog dismissable, and the save is given up without a word.
+test("the form stays open while a save is out", async () => {
+  await openEdit(() => new Promise<Response>(() => {}));
+  fireEvent.change(screen.getByDisplayValue("Run the standup."), { target: { value: "Run it." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await act(afterMicrotasks);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await act(afterMicrotasks);
+  expect(screen.getByText("Checking the change with the engine…")).toBeTruthy();
 });
 
 // AN EMPTY TIME LIMIT IS THE ENGINE'S DEFAULT, read from the schedules answer:

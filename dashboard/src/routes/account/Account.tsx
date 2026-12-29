@@ -93,6 +93,7 @@ import {
   PageNote,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { FormRefused, Refused, useMarkedFields } from "~/components/Refused.tsx";
 import { KeyGlyph, MonitorGlyph, ShieldUserGlyph, UserGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
 import {
@@ -691,17 +692,16 @@ function ChangePasswordDialog({
   // said, because the engine is what decides whether one is held.
   const [asked, setAsked] = useState(false);
   const needsCode = holdsFactor === true || asked;
+  const ready =
+    current !== "" &&
+    (!needsCode || code.trim() !== "") &&
+    newPasswordReady(password, confirm, floor);
+  const { id, goToMarked } = useMarkedFields();
 
   async function submit() {
     setTried(true);
-    if (
-      busy ||
-      current === "" ||
-      (needsCode && code.trim() === "") ||
-      !newPasswordReady(password, confirm, floor)
-    ) {
-      return;
-    }
+    if (!ready) goToMarked();
+    if (busy || !ready) return;
     const sent = needsCode ? code.trim() : "";
     setBusy(true);
     setRefused(null);
@@ -755,6 +755,7 @@ function ChangePasswordDialog({
 
   return (
     <Modal
+      id={id}
       open
       size="md"
       title="Change password"
@@ -774,13 +775,7 @@ function ChangePasswordDialog({
           </Button>
         </>
       }
-      outcome={
-        refused !== null && (
-          <Callout variant="danger" role="alert">
-            {refused}
-          </Callout>
-        )
-      }
+      outcome={tried && !ready ? <FormRefused /> : <Refused>{refused}</Refused>}
     >
       {/* WHAT THE CHANGE DOES, said where it is made: the Security card's
           line says what is true of the password now. */}

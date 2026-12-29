@@ -291,6 +291,7 @@ function AddressFields({ fields, outgoing = false }: { fields: Fields; outgoing?
           <Select
             id={control.id}
             aria-describedby={control.describedBy}
+            error={control.invalid}
             value={fields.draft.postmaster || undefined}
             options={agents}
             placeholder="Choose an agent"
@@ -342,6 +343,7 @@ function ModelFields({ fields }: { fields: Fields }) {
             <Select
               id={control.id}
               aria-describedby={control.describedBy}
+              error={control.invalid}
               value={fields.draft[field] || undefined}
               options={options}
               autoFocus={field === fields.first}

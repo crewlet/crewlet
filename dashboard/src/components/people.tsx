@@ -48,7 +48,7 @@ import {
   type DataGridColumn,
 } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
-import { KeyedRefused } from "./Refused.tsx";
+import { FormRefused, KeyedRefused, useMarkedFields } from "./Refused.tsx";
 import { BanGlyph, KeyGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
 
 import { QueryState } from "~/components/common.tsx";
@@ -962,6 +962,7 @@ export function CreatePersonDialog({
   const [tried, setTried] = useState(false);
   const typed = login.trim();
   const loginWrong = loginProblem("person", typed);
+  const { id, goToMarked } = useMarkedFields();
 
   const done = write.answer?.kind === "done" ? write.answer.body : null;
   const text = (key: string) => (typeof done?.[key] === "string" ? (done[key] as string) : "");
@@ -971,6 +972,7 @@ export function CreatePersonDialog({
 
   async function submit() {
     setTried(true);
+    if (loginWrong) goToMarked();
     if (email.trim() === "" || loginWrong || done) return;
     const answer = await write.run({
       method: "POST",
@@ -989,6 +991,7 @@ export function CreatePersonDialog({
 
   return (
     <Modal
+      id={id}
       open
       size="md"
       title={`Add someone as ${named}`}
@@ -1014,7 +1017,7 @@ export function CreatePersonDialog({
           </>
         )
       }
-      outcome={<KeyedRefused answer={write.answer} />}
+      outcome={tried && loginWrong ? <FormRefused /> : <KeyedRefused answer={write.answer} />}
     >
       {done ? (
         <>

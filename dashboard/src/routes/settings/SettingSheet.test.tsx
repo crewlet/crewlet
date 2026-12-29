@@ -65,6 +65,7 @@ function NameSheet() {
         <>
           <input
             aria-label="Company"
+            aria-invalid={errorOf("name") !== undefined}
             value={draft.name}
             disabled={busy}
             onChange={(e) => set({ name: e.target.value })}
@@ -134,15 +135,25 @@ const refusal = (path: string) => () =>
     400,
   );
 
-test("what the form itself finds wrong is said at its field, and nothing is sent", async () => {
-  const calls = open(() => "Example");
-  fireEvent.change(await company(), { target: { value: "" } });
+// THE FIELD MAY BE OUT OF SIGHT of the button that was pressed. Mutations: only mark it, and a
+// press at the end of a long form is told nothing; leave the focus, and the reader has to find it.
+test.each([
+  ["the form itself", "", "Write a name."],
+  ["the engine", "Example Inc.", "It is taken."],
+])("what %s refuses of a field is said there and on the foot, and it is gone to", async (...of) => {
+  const [who, typed, why] = of;
+  const calls = open(() => "Example", refusal("name"));
+  const field = await company();
+  fireEvent.change(field, { target: { value: typed } });
   save();
-  expect(screen.getByText("Write a name.")).toBeTruthy();
-  expect(sent(calls)).toEqual([]);
+  expect(await screen.findByText(why)).toBeTruthy();
+  expect(foot()).toBe("Nothing was savedFix the fields marked above.");
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  expect(sent(calls)).toHaveLength(who === "the engine" ? 2 : 0);
   // GONE WITH THE NEXT KEY: it was said of what stood there at the press.
-  fireEvent.change(await company(), { target: { value: "E" } });
-  expect(screen.queryByText("Write a name.")).toBeNull();
+  fireEvent.change(field, { target: { value: "E" } });
+  expect(screen.queryByText(why)).toBeNull();
+  expect(foot()).toBe("");
 });
 
 // THE FORM SAYS WHAT BELONGS TO NONE OF ITS FIELDS, on the foot. Mutation: leave out what `place`
