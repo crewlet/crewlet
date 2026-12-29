@@ -293,6 +293,7 @@
 | `module` | The format an integration outside the engine is written in: `module.yaml`, read strictly and checked as a whole, with the small language of its templates, paths and conditions. |
 | `module/call` | Sends the requests a module's definition writes down, and those its program makes, for one connection: fills and signs each, waits and tries again as its vendor asks, and keeps what it signed with out of what comes back. |
 | `module/plan` | A module's call an administrator has to allow, before it is made: what they read of it, the digest of what they allow, and what the access log keeps. |
+| `module/try` | What the engine makes of one call of a module's tool, or of one recorded delivery, from the module's files alone, for `crewlet module try`. |
 | `module/ask` | Asks a module's program a question for one connection: what the program is told, what its run may do, and what its answer may say. |
 | `module/ask/asktest` | TEST-ONLY: a module's program written as Go functions, one for each question. |
 | `module/atlasread` | Reads what a connection has at its vendor for the atlas, a part at a time, by asking the module's program. |

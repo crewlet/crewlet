@@ -116,10 +116,9 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 			return unfit
 		}
 		p.Account.Name = c.AtlasAccount().Name
-		p.Sends = []plan.Send{{Drawn: *drawn, Reads: t.Answer, Whole: len(t.Answer) == 0,
-			Now: func(ctx context.Context, _ map[string]string) (*call.Answer, error) {
-				return by.caller.Send(ctx, &t.Request, to)
-			}}}
+		p.OfFile(*drawn, t, func(ctx context.Context, _ map[string]string) (*call.Answer, error) {
+			return by.caller.Send(ctx, &t.Request, to)
+		})
 		return nil
 	}
 	if by.asker == nil {

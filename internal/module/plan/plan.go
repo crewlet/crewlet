@@ -143,6 +143,11 @@ func Of(d *module.Definition, connection string, t *module.Tool, to call.For) *P
 	return p
 }
 
+// OfFile has p send the one request that t's file writes down, as it was drawn. now sends it.
+func (p *Plan) OfFile(drawn call.Drawn, t *module.Tool, now func(context.Context, map[string]string) (*call.Answer, error)) {
+	p.Sends = []Send{{Drawn: drawn, Reads: t.Answer, Whole: len(t.Answer) == 0, Now: now}}
+}
+
 // Take has p be what the program says of it.
 func (p *Plan) Take(said *ask.Plan) {
 	p.Plan, p.planned = *said, true
