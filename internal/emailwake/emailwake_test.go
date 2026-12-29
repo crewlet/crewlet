@@ -648,8 +648,9 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 			said[why] = reason
 			want := next[reason]
 			if state == email.StateUnsure && reason != book.ReasonGone { // whatever keeps the next copy, they may have this one
-				if want = "it is not sent "; !strings.Contains(before, "Do not write the same again, since they may have it") {
-					t.Errorf("unsure, %s: the agent is not told to leave it at that:\n%s", reason, before)
+				if want = "it is not sent "; !strings.Contains(before, "Do not write the same again, since they may have it") ||
+					strings.Count(before, want) != 1 {
+					t.Errorf("unsure, %s: the agent is not told once to leave it at that:\n%s", reason, before)
 				}
 			}
 			if do := lineOf(before, "- **What to do:** "); !strings.HasPrefix(do, want) {
