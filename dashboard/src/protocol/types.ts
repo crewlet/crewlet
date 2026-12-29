@@ -6474,6 +6474,11 @@ export interface SetupRun {
   findings?: ReconcileFinding[];
   error?: string;
   report?: ReconcileStatus;
+  /** Since when each pass of the loop's found the same, where several share this row. */
+  since?: string;
+  /** What started it, and the person who did, where one did. */
+  cause?: "provision" | "check" | "save" | "access" | "loop";
+  by?: string;
 }
 
 export interface SetupListing {
