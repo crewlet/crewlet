@@ -25,7 +25,7 @@ import (
 // presenting the nkey derived from a ring key under [jetstream.ClientKeyDomain]
 // (ADR-0094). It grants nothing its Tier A holder lacks, and reaches the global
 // account, never the system one: membership changes still go through
-// `crewlet fleet broker remove`.
+// `crewlet fleet remove` and `crewlet fleet broker remove`.
 
 // fleetBrokerCredential is `crewlet fleet broker credential`.
 //
@@ -104,8 +104,8 @@ func fleetBrokerCredential(environ config.Source, args []string, stdout, stderr 
 		"It reaches this member's broker on its loopback client listener, from this host only:\n\n"+
 		"  nats --server nats://%s --nkey %s <command>\n\n"+
 		"for example `stream ls`, or `stream update <name> --replicas 3`. It reaches every stream "+
-		"and bucket, never the system account (change the broker's membership with `crewlet "+
-		"fleet broker remove`), and it is admitted until key %q leaves secrets.keys: write it "+
+		"and bucket, never the system account (`crewlet fleet remove` takes a node out of the broker's "+
+		"membership), and it is admitted until key %q leaves secrets.keys: write it "+
 		"again once a rotation drops it.\n", keyID, *out, listener, *out, keyID)
 	if !asked {
 		fmt.Fprintln(stdout, "\nThis node serves no API (api.port is 0), so nothing was asked "+

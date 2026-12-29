@@ -1,0 +1,460 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// REMOVING A NODE FOR GOOD IS ONE REQUEST. What it comes to takes minutes and may have to wait for somebody, so the request is
+// kept ([coord.NodeRemoval]), and one node sees to it (noderemovalduty.go): others are given the copies that the node keeps, it
+// finishes its work and goes down, the broker and the state logs stop counting it, and it stays out until somebody has it back.
+//
+// IT IS JUDGED AS IT IS ASKED, by whichever node takes the request: what the others could never do without is refused then, not after
+// half of it was done. What has only to be waited for is waited for, and said beforehand.
+
+// NodeRemovals is how an operator removes a node and has one back.
+type NodeRemovals struct{ e *Engine }
+
+// NodeRemovals is it as this node reaches it.
+func (e *Engine) NodeRemovals() *NodeRemovals { return &NodeRemovals{e: e} }
+
+// NodeRemovalAsk is a node that somebody wants removed.
+type NodeRemovalAsk struct {
+	Node string
+	// Now, WithoutRoles and WithoutCopies are [coord.NodeRemoval]'s. Of a node whose removal is under way each is added to it. ONLY A LOSS
+	// THAT THERE IS GOES ON THE RECORD, since whoever asks is told of just that: one that comes about later is put to somebody again.
+	Now, WithoutRoles, WithoutCopies bool
+	// Check is to say what it comes to, and to remove nothing.
+	Check bool
+	By    iam.Actor
+}
+
+// NodeRemovalSaid is a removal as it stands, and what it comes to as it is asked for.
+type NodeRemovalSaid struct {
+	// Removal is it, or for one that is only checked what it would be.
+	Removal NodeRemovalView `json:"removal"`
+	// Again is that the node was being removed already, of which only the warnings say anything: what it goes without.
+	Again bool `json:"again"`
+	// Runs is that the node's engine does, which finishes its work before it goes. Any other is down already.
+	Runs bool `json:"runs"`
+	// Bytes is what the copies hold that others are to be given.
+	Bytes uint64 `json:"bytes"`
+	// Warnings are sentences on what whoever asks should know beforehand.
+	Warnings []string `json:"warnings"`
+}
+
+// NodeRemovalView is a node's removal as the operator surfaces say it.
+type NodeRemovalView struct {
+	Node string            `json:"node"`
+	Step coord.RemovalStep `json:"step"`
+
+	// At is when it was asked for, and By, ByKind and OperatorID are who did, or who has since hurried it or had it go without something.
+	By         string        `json:"by"`
+	ByKind     iam.ActorKind `json:"by_kind"`
+	OperatorID string        `json:"operator_id,omitempty"`
+	At         time.Time     `json:"at"`
+
+	// Now, WithoutCopies and StaysOut are [coord.NodeRemoval]'s, and WithoutRoles is that the company does without a role.
+	Now           bool `json:"now"`
+	WithoutRoles  bool `json:"without_roles"`
+	WithoutCopies bool `json:"without_copies"`
+	StaysOut      bool `json:"stays_out"`
+
+	// Copies is how many streams have a copy there that others are still to be given.
+	Copies int `json:"copies"`
+	// Since is when it last came any further, Waits what it waits for since, in a sentence's words, and Unless which of the two
+	// above has it go past that, where one does.
+	Since  time.Time         `json:"since"`
+	Waits  string            `json:"waits,omitempty"`
+	Unless coord.RemovalLoss `json:"unless,omitempty"`
+	// Behind is another node whose removal comes first.
+	Behind string `json:"behind,omitempty"`
+}
+
+func viewOfRemoval(r coord.NodeRemoval) NodeRemovalView {
+	return NodeRemovalView{Node: r.Node, Step: r.Step, By: r.By, ByKind: r.ByKind, OperatorID: r.OperatorID, At: r.At,
+		Now: r.Now, WithoutRoles: r.WithoutRoles != "", WithoutCopies: r.WithoutCopies, StaysOut: r.StaysOut, Copies: r.Copies, Since: r.Since.Shown(),
+		Waits: r.Waits, Unless: r.Unless, Behind: r.Behind}
+}
+
+var (
+	// ErrNodeUnknown is an id that no node of the fleet was ever heard under.
+	ErrNodeUnknown = errors.New("engine: no node of the fleet has that id")
+
+	// ErrNodeNotRemoved is a node to have back that nobody removed.
+	ErrNodeNotRemoved = errors.New("engine: nobody removed the node")
+
+	// ErrRemovalMoved is a removal that something else changed each time it was asked for: ask again.
+	ErrRemovalMoved = errors.New("engine: the node's removal changed meanwhile")
+
+	// ErrRemovalUnanswered is a write that nobody answered, so that it may stand all the same.
+	ErrRemovalUnanswered = errors.New("engine: whether the node's removal was kept isn't known")
+
+	// ErrRemovalUnjudged is a removal of which nobody could tell whether the others can do with it.
+	ErrRemovalUnjudged = errors.New("engine: whether the node can be removed couldn't be told")
+)
+
+// RemovalRefused is a removal that the others could not do with.
+type RemovalRefused struct {
+	Node string `json:"node"`
+	// Whys are sentences on what speaks against it, and Unless which loss goes past them, "" where none does.
+	Whys   []string          `json:"whys"`
+	Unless coord.RemovalLoss `json:"unless,omitempty"`
+}
+
+func (r *RemovalRefused) Error() string {
+	return "engine: " + r.Node + " can't be removed: " + strings.Join(r.Whys, " ")
+}
+
+// All is every removal there is, in the order they were asked for.
+func (r *NodeRemovals) All(ctx context.Context) ([]NodeRemovalView, error) {
+	all, err := removalsInOrder(ctx, r.e.backends.Fleet)
+	out := make([]NodeRemovalView, len(all))
+	for i, removal := range all {
+		out[i] = viewOfRemoval(removal)
+	}
+	return out, err
+}
+
+func removalsInOrder(ctx context.Context, records coord.NodeRemovals) ([]coord.NodeRemoval, error) {
+	all, err := records.NodeRemovals(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read which nodes were removed: %w", err)
+	}
+	slices.SortStableFunc(all, func(a, b coord.NodeRemoval) int { return a.At.Compare(b.At) })
+	return all, nil
+}
+
+// nodeRemovalWait is how long a request about a node's removal takes at most. The broker's servers are asked twice, each time within
+// [brokerReadWait], and the rest is the coordination store's: a few reads and a write, which take milliseconds unless its leader has just
+// gone and another one is elected.
+const nodeRemovalWait = 4 * brokerReadWait
+
+// NodeRemovalWait is it, for whoever waits for the answer.
+func NodeRemovalWait() time.Duration { return nodeRemovalWait }
+
+// removalTries is how often a removal is asked for anew where the record has moved: the duty writes how far one has come, up to once a
+// second, and a request that reads and judges meanwhile takes about as long.
+const removalTries = 5
+
+// unlessMoved is what ask gives, asked again where the record moved meanwhile.
+func unlessMoved[T any](ask func() (T, error)) (out T, err error) {
+	for range removalTries {
+		if out, err = ask(); !errors.Is(err, ErrRemovalMoved) {
+			break
+		}
+	}
+	return out, err
+}
+
+// Remove judges ask and has the fleet see to it. Refused it is a [*RemovalRefused] or one of the errors above.
+func (r *NodeRemovals) Remove(ctx context.Context, ask NodeRemovalAsk) (NodeRemovalSaid, error) {
+	ctx, cancel := context.WithTimeout(ctx, nodeRemovalWait)
+	defer cancel()
+	return unlessMoved(func() (NodeRemovalSaid, error) { return r.remove(ctx, ask) })
+}
+
+func (r *NodeRemovals) remove(ctx context.Context, ask NodeRemovalAsk) (NodeRemovalSaid, error) {
+	all, err := removalsInOrder(ctx, r.e.backends.Fleet)
+	if err != nil {
+		return NodeRemovalSaid{}, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
+	}
+	var is coord.NodeRemoval
+	if i := slices.IndexFunc(all, func(other coord.NodeRemoval) bool { return other.Node == ask.Node }); i >= 0 {
+		is = all[i]
+	}
+	if is.Version != 0 && is.Step != coord.RemovalReturns {
+		return r.again(ctx, all, is, ask)
+	}
+	n, err := r.sees(ctx, ask.Node)
+	if err != nil {
+		return NodeRemovalSaid{}, err
+	}
+	clock := r.e.FleetTime().Pinned()
+	at := coord.CutAt(clock)
+	is = coord.NodeRemoval{Node: ask.Node, By: ask.By.Name, ByKind: ask.By.Kind, OperatorID: ask.By.OperatorID, At: at, Now: ask.Now,
+		OpID: newRemovalOp(at), Step: coord.RemovalMoves, Since: clock.Started(), Extra: is.Extra, Version: is.Version}
+	out, is, err := n.judged(all, is, ask, r.e.Company().Seats(), at)
+	if err != nil {
+		return NodeRemovalSaid{}, err
+	}
+	out.Removal, err = r.keeps(ctx, is, ask.Check)
+	return out, err
+}
+
+// sees is the node called id among the others as they stand now, or [ErrRemovalUnjudged].
+func (r *NodeRemovals) sees(ctx context.Context, id string) (*nodeSight, error) {
+	fleet, err := r.e.fleetSight(ctx)
+	if err == nil {
+		err = r.e.copiesOn(ctx, fleet, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
+	}
+	return fleet.of(id, nil), nil
+}
+
+// again is a removal that is under way, which ask may hurry, or have go without something. Who does either is who it is done for from there
+// on: the node's own log and the evictions name them for what they had it go past.
+func (r *NodeRemovals) again(ctx context.Context, all []coord.NodeRemoval, was coord.NodeRemoval, ask NodeRemovalAsk) (NodeRemovalSaid, error) {
+	out := NodeRemovalSaid{Removal: viewOfRemoval(was), Again: true, Warnings: []string{}}
+	is := was
+	is.Now = is.Now || ask.Now
+	if ask.WithoutRoles || ask.WithoutCopies {
+		n, err := r.sees(ctx, ask.Node)
+		if err != nil {
+			return NodeRemovalSaid{}, err
+		}
+		var said []string
+		is, said, _ = n.givesUp(is, ask, goesWith(all, ask.Node))
+		out.Warnings = append(out.Warnings, said...)
+	}
+	roles, copies := is.WithoutRoles != was.WithoutRoles, is.WithoutCopies != was.WithoutCopies
+	if is.Now == was.Now && !roles && !copies {
+		return out, nil
+	}
+	is.By, is.ByKind, is.OperatorID = ask.By.Name, ask.By.Kind, ask.By.OperatorID
+	if roles && is.Unless == coord.LosesRoles || copies && is.Unless == coord.LosesCopies {
+		// It goes on from here, and has nothing to wait for that anybody knows of.
+		is.Waits, is.Unless, is.Since = "", "", r.e.FleetTime().Started()
+	}
+	var err error
+	out.Removal, err = r.keeps(ctx, is, ask.Check)
+	return out, err
+}
+
+// Readmit has a removed node back. It may run at once, and is counted again once it has caught up with the others.
+func (r *NodeRemovals) Readmit(ctx context.Context, node string, by iam.Actor) (NodeRemovalView, error) {
+	ctx, cancel := context.WithTimeout(ctx, nodeRemovalWait)
+	defer cancel()
+	return unlessMoved(func() (NodeRemovalView, error) { return r.readmit(ctx, node, by) })
+}
+
+func (r *NodeRemovals) readmit(ctx context.Context, node string, by iam.Actor) (NodeRemovalView, error) {
+	is, found, err := r.e.backends.Fleet.NodeRemoval(ctx, node)
+	switch {
+	case err != nil:
+		return NodeRemovalView{}, fmt.Errorf("%w: %w", ErrRemovalUnjudged, err)
+	case !found:
+		return NodeRemovalView{}, ErrNodeNotRemoved
+	case is.Step == coord.RemovalReturns:
+		return viewOfRemoval(is), nil
+	}
+	clock := r.e.FleetTime().Pinned()
+	is.By, is.ByKind, is.OperatorID, is.At = by.Name, by.Kind, by.OperatorID, coord.CutAt(clock)
+	is.OpID, is.Now, is.WithoutRoles, is.WithoutCopies, is.StaysOut = newRemovalOp(is.At), false, "", false, false
+	is.Step, is.Since, is.Copies = coord.RemovalReturns, clock.Started(), 0
+	is.Waits, is.Unless, is.Behind = "", "", ""
+	return r.keeps(ctx, is, false)
+}
+
+// keeps has the record say next, for whoever has the duty to see to, or where it is only a check says what it would be.
+func (r *NodeRemovals) keeps(ctx context.Context, next coord.NodeRemoval, check bool) (NodeRemovalView, error) {
+	if check {
+		return viewOfRemoval(next), nil
+	}
+	kept, ok, err := r.e.backends.Fleet.SetNodeRemoval(ctx, next)
+	switch {
+	case errors.Is(err, coord.ErrInvalidNodeRemoval):
+		return NodeRemovalView{}, fmt.Errorf("engine: keep the removal of %s: %w", next.Node, err)
+	case err != nil:
+		return NodeRemovalView{}, fmt.Errorf("%w: %w", ErrRemovalUnanswered, err)
+	case !ok:
+		return NodeRemovalView{}, ErrRemovalMoved
+	}
+	log.WarnContext(ctx, "node_removal_asked", "node", kept.Node, "step", string(kept.Step), "now", kept.Now, "without_roles", kept.WithoutRoles,
+		"without_copies", kept.WithoutCopies, "by", kept.By, "by_kind", string(kept.ByKind), "operator_id", kept.OperatorID)
+	return viewOfRemoval(kept), nil
+}
+
+// judged is what the removal that is would be, asked for as ask is, comes to at now, with it as it would go on the record, or a
+// [*RemovalRefused]. all are the removals there are, and seats the company's agents'.
+func (n *nodeSight) judged(all []coord.NodeRemoval, is coord.NodeRemoval, ask NodeRemovalAsk, seats []placement.Seat, now time.Time) (NodeRemovalSaid,
+	coord.NodeRemoval, error) {
+
+	if !n.heardOf() {
+		return NodeRemovalSaid{}, is, ErrNodeUnknown
+	}
+	goes := goesWith(all, n.id)
+	if never := n.never(goes); len(never) > 0 {
+		whys := make([]string, len(never))
+		for i, why := range never {
+			whys[i] = sentence(why)
+		}
+		return NodeRemovalSaid{}, is, &RemovalRefused{Node: n.id, Whys: whys}
+	}
+	is, said, refused := n.givesUp(is, ask, goes)
+	if refused != nil {
+		return NodeRemovalSaid{}, is, refused
+	}
+	out := n.foreseen(goes, seats, now)
+	is.Copies = out.Removal.Copies
+	out.Removal = viewOfRemoval(is)
+	out.Warnings = append(said, out.Warnings...)
+	return out, is, nil
+}
+
+// goesWith is the nodes that count as gone where somebody asks for the removal of the one called id: itself, and all others that go.
+func goesWith(all []coord.NodeRemoval, id string) map[string]bool {
+	goes := map[string]bool{}
+	for _, is := range all {
+		goes[is.Node] = is.Step != coord.RemovalReturns
+	}
+	goes[id] = true
+	return goes
+}
+
+// givesUp is is with what ask has the company do without from then on, which is the one loss that there is and nothing else, and refused what
+// speaks against it where ask doesn't give that up. said names what is lost, thing by thing, and answers whoever would give up what isn't.
+func (n *nodeSight) givesUp(is coord.NodeRemoval, ask NodeRemovalAsk, goes map[string]bool) (then coord.NodeRemoval, said []string, refused *RemovalRefused) {
+	loss, what, roles := n.loses(is, goes)
+	if ask.WithoutRoles && loss != coord.LosesRoles && is.WithoutRoles == "" {
+		said = append(said, "No role is given up: the removal of "+n.id+" doesn't wait for one.")
+	}
+	if ask.WithoutCopies && loss != coord.LosesCopies && !is.WithoutCopies {
+		held := "the others have all that " + n.id + " has"
+		switch {
+		case n.answers():
+			held = n.id + " runs, and what only it has is given to the others first"
+		case n.there():
+			held = "the broker's servers take some minutes to see that " + n.id + " is down, and only then can anybody say what is lost with it"
+		}
+		said = append(said, "No copy is given up: "+held+".")
+	}
+	gives := ask.WithoutRoles && loss == coord.LosesRoles || ask.WithoutCopies && loss == coord.LosesCopies
+	var lost []string
+	for _, clause := range what {
+		switch one := string(clause); {
+		case loss == coord.LosesCopies:
+			lost = append(lost, n.id+" is down, and "+one+".")
+		case gives:
+			lost = append(lost, sentence(one+", and the company does without from then on"))
+		default:
+			lost = append(lost, sentence(one))
+		}
+	}
+	switch {
+	case loss != "" && !gives:
+		return is, said, &RemovalRefused{Node: n.id, Whys: lost, Unless: loss}
+	case loss == coord.LosesRoles:
+		for _, role := range roles { // Beside those that it does without already.
+			is.WithoutRoles = strings.TrimPrefix(is.WithoutRoles+","+string(role), ",")
+		}
+	case loss == coord.LosesCopies:
+		is.WithoutCopies = true
+		lost = append(lost, "Whatever only "+n.id+" has is lost for good then.")
+	}
+	return is, append(lost, said...), nil
+}
+
+// sentence is clause, which begins with a word of our own, by itself.
+func sentence(clause string) string { return strings.ToUpper(clause[:1]) + clause[1:] + "." }
+
+// stay is the broker's servers without those of goes, and which of them run.
+func (n *nodeSight) stay(goes map[string]bool) (stay, up, down []words.Said) {
+	peers := map[string]bool{}
+	for node, is := range goes {
+		peers[raftpeer.IDOf(node)] = is
+	}
+	for _, p := range n.servers.peers {
+		if peers[p.Peer] {
+			continue
+		}
+		name := words.Said(n.servers.name(p))
+		if stay = append(stay, name); p.Offline {
+			down = append(down, name)
+		} else {
+			up = append(up, name)
+		}
+	}
+	return stay, up, down
+}
+
+// never is what speaks against the node's removal however it is asked for, a clause on each: without the node nothing would go on that
+// could finish it, or undo it.
+func (n *nodeSight) never(goes map[string]bool) (whys []string) {
+	stays := n.besides(goes)
+	if _, member := n.voter(); member {
+		// MORE THAN HALF OF THE BROKER'S SERVERS HAVE TO RUN for it to decide anything, and it goes on counting this one until they have
+		// decided not to. One server that is to be one of several, and is left alone, decides nothing at all.
+		stay, up, down := n.stay(goes)
+		switch need := (len(stay)+1)/2 + 1; {
+		case len(stay) < 2:
+			whys = append(whys, fmt.Sprintf("%s would be left to keep the company's data, and it takes two at least: add another one first",
+				oneOf(len(stay), "one node", "no node")))
+		case len(up) < need:
+			whys = append(whys, fmt.Sprintf("too few of the broker's servers would run to decide anything without %s while %s %s down: start %s, "+
+				"or remove %s first", n.id, words.And(down), oneOf(len(down), "is", "are"), oneOf(len(down), "it", "them"), oneOf(len(down), "it", "them")))
+		}
+	} else if data := func(p placement.NodeProfile) bool { return p.HoldsData() }; n.keepsData() && !slices.ContainsFunc(stays, data) {
+		whys = append(whys, "no other node keeps the company's data")
+	}
+	if !slices.ContainsFunc(stays, func(p placement.NodeProfile) bool { return p.RunsWorkers() }) {
+		whys = append(whys, `no other node that takes work has the role "workers", and one is needed to see to it`)
+	}
+	return whys
+}
+
+// bound are the agents of seats that nothing runs any more once the nodes of goes are gone, and that this one may run: by its id, or by
+// labels that no other has. Of one that holds no presence now nothing says the labels.
+func (n *nodeSight) bound(goes map[string]bool, seats []placement.Seat) (agents []words.Said) {
+	others := n.besides(goes)
+	profile, there := n.profile()
+	for _, seat := range seats {
+		may := func(p placement.NodeProfile) bool { return p.PlacesSeats() && seat.Placement.Matches(p.ID, p.Labels) }
+		if (seat.Placement.Node == n.id || there && may(profile)) && !slices.ContainsFunc(others, may) {
+			agents = append(agents, words.Said(seat.Handle))
+		}
+	}
+	return agents
+}
+
+// boundNamed is how many agents a check names that would stop with the node. Each may be given another placement, so it is a list to go
+// through, and a company may have hundreds.
+const boundNamed = 20
+
+// foreseen is what it comes to, for whoever is to know beforehand.
+func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now time.Time) NodeRemovalSaid {
+	_, runs := n.where.nodes[n.id].engine()
+	out := NodeRemovalSaid{Runs: runs || n.id == n.self.ID, Warnings: []string{}} // The one that looks does.
+	if n.there() {
+		at := n.copies(now)
+		out.Removal.Copies, out.Bytes = at.left, at.bytes
+		alone, _ := n.dataAlone(goes)
+		for _, waits := range []string{at.waits, alone} {
+			if waits != "" {
+				out.Warnings = append(out.Warnings, "It has to wait for something first: "+waits+".")
+			}
+		}
+		if at.stay > 0 {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s with one copy less, since every other server has one already.",
+				words.Count(at.stay, "stream goes on", "streams go on")))
+		}
+	}
+	if _, member := n.voter(); member {
+		if stay, _, _ := n.stay(goes); len(stay) == 2 {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("Only %s are left to keep the company's data then, and nothing can be changed while "+
+				"either is down.", words.And(stay)))
+		}
+	}
+	if bound := n.bound(goes, seats); len(bound) > 0 {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
+			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
+	}
+	if n.keepsData() {
+		out.Warnings = append(out.Warnings, "Its own records are kept there alone, and can't be shown any more once it is gone: what its "+
+			"agents' turns did step by step, what people did through it, when its schedules ran, and earlier versions of the company's settings "+
+			"that were saved there. What the turns cost and what they changed stays. A backup made on it before keeps them.")
+	}
+	return out
+}

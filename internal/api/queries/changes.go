@@ -32,7 +32,7 @@ const (
 	// ChangeStart is a node that started, which is when its file and its release move.
 	ChangeStart ChangeKind = "start"
 	// ChangeOrder is a node a person told to restart, to drain, to stop, to start or to change its
-	// settings ([types.NodeOrdered]).
+	// settings, or removed or had back ([types.NodeOrdered]).
 	ChangeOrder ChangeKind = "order"
 	// ChangeFleet is what the whole fleet has one value of, changed by a person ([types.FleetSettingsChanged]).
 	ChangeFleet ChangeKind = "fleet"
