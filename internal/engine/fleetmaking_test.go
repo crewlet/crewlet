@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
@@ -86,6 +88,69 @@ func TestANodeMakesItsStreamsWithWhatTheFleetHasSet(t *testing.T) {
 	}
 	if again := files(js); again != size || size <= 0 {
 		t.Errorf("the bucket it makes is given %d bytes, want the %d that its own file comes to", again, size)
+	}
+}
+
+// A NODE THAT IS TOLD THAT THE COMPANY'S FILES ARE ON THE BROKER FINDS THEM THERE, though its own file names a bucket. One that isn't told, and
+// only sees that the others have them there, is refused as before.
+//
+// Mutations: go by the file whatever a node is told; go by the record whether it is told or not.
+func TestANodeFindsTheFilesOnTheBrokerWhereItIsTold(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(brokertest.TempDir(t), "stream")
+	start := func(objects config.StoreObjects) (*engine.Backends, error) {
+		t.Helper()
+		return openBackends(t, bootstrap(t, func(b *config.Bootstrap) {
+			brokertest.StoreIn(&b.Stream, dir)
+			b.Store.Objects = objects
+		}))
+	}
+	files := func(back *engine.Backends) *objstore.Store {
+		t.Helper()
+		store, err := objstore.NewStoreKept(back.Objects, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	first, err := start(config.StoreObjects{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := files(first).Put(t.Context(), strings.NewReader("a file"), 1<<10, objstore.PutMeta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close(t.Context())
+
+	elsewhere := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
+		Endpoint: "http://127.0.0.1:1", Region: "us-east-1", Bucket: "files", PathStyle: true}}
+	var mismatch *engine.ObjectStoreMismatchError
+	if back, err := start(elsewhere); !errors.As(err, &mismatch) {
+		if back != nil {
+			back.Close(t.Context())
+		}
+		t.Fatalf("a node that isn't told starts with %v, want it refused over its own file", err)
+	}
+
+	tells, err := start(config.StoreObjects{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := tells.Objects.Record()
+	record.In.Told = true
+	if _, ok, err := tells.Fleet.SetObjectBackends(t.Context(), record); err != nil || !ok {
+		t.Fatalf("SetObjectBackends = (%v, %v)", ok, err)
+	}
+	tells.Close(t.Context())
+
+	told, err := start(elsewhere)
+	if err != nil {
+		t.Fatalf("a node that is told starts with %v", err)
+	}
+	defer told.Close(t.Context())
+	if is, err := files(told).Stat(t.Context(), file.Key); err != nil || is.Size != file.Size {
+		t.Errorf("it finds the file as (%+v, %v), want its %d bytes", is, err, file.Size)
 	}
 }
 
