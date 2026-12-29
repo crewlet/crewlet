@@ -13,9 +13,13 @@ import (
 // to get right is which side a path exists on — an operator reading "removed"
 // where a field was added is being told the opposite of what happened.
 
+// companyFrom is the company of doc, judged with the desk's package read.
 func companyFrom(t *testing.T, doc string) *config.Company {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(doc))
+	cfg, err := config.ParseCompanyDocument([]byte(doc))
+	if err == nil {
+		err = cfg.JudgeModules(t.Context(), deskPackage, (*config.Company).Validate)
+	}
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -94,14 +98,16 @@ func TestAFieldTurnedOffReadsAsRemoved(t *testing.T) {
 	// needs; pinning it here so the wording is a decision rather than an
 	// accident somebody later "fixes" by diffing structs and losing the
 	// property that every path is a field the operator wrote.
-	base := companyFrom(t, companyDoc)
-	off := companyFrom(t, strings.Replace(companyDoc, "    enabled: true", "    enabled: false", 1))
+	on := strings.Replace(companyDoc, "integrations:\n", "integrations:\n  ssh:\n    enabled: true\n"+
+		"    provisioning: {certificate_authority: \"${SSH_CERTIFICATE_AUTHORITY}\"}\n", 1)
+	base := companyFrom(t, on)
+	off := companyFrom(t, strings.Replace(on, "    enabled: true", "    enabled: false", 1))
 
 	changes, err := configapi.Changes(base, off)
 	if err != nil {
 		t.Fatal(err)
 	}
-	change, present := pathsOf(changes)["integrations.google_cloud.enabled"]
+	change, present := pathsOf(changes)["integrations.ssh.enabled"]
 	if !present {
 		t.Fatal("turning the integration off produced no change at all")
 	}

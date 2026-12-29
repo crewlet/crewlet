@@ -14,7 +14,7 @@ The engine ships **no 1:1 code**. An operator provides a schedule and a [playboo
 
 ## Why no dedicated tool
 
-A 1:1 is a live conversation between two agents, which a [meet](meets.md) already is: `call_meet` starts a run on the other seat, both talk in their own sessions without ending a turn, and the meet ends with one outcome. A 1:1 tool wrapping it would be a thin alias, like the engine-side `slack_message` or `jira_comment` wrappers the project avoids over third-party MCP tools.
+A 1:1 is a live conversation between two agents, which a [meet](meets.md) already is: `call_meet` starts a run on the other seat, both talk in their own sessions without ending a turn, and the meet ends with one outcome. A 1:1 tool wrapping it would be a thin alias, like the engine-side `jira_comment` wrapper the project avoids over third-party MCP tools.
 
 **The conversation stays in the meet; its outcome goes on the work.** Whoever put the outcome posts it where the work lives ([Ending a meet](meets.md#ending-a-meet)).
 
@@ -66,7 +66,7 @@ A manager who wants a 1:1 *now* calls the report into a meet with `call_meet` (u
 ## Who initiates, and the human-manager case
 
 - **Agent manager ↔ agent report**: a meet. The report calls it on the scheduled path, the manager on-demand; either way the *manager drives the review*, since authority is in the playbook, not in who started it.
-- **Human manager ↔ agent report**: people are not called into a meet (`call_meet` refuses a [human seat](humans-in-the-org.md)). The human holds the 1:1 in a **Slack thread / DM**: each reply is a turn, and the thread's session carries the conversation from one to the next. It needs only the human seat in the org chart.
+- **Human manager ↔ agent report**: people are not called into a meet (`call_meet` refuses a [human seat](humans-in-the-org.md)). The human holds the 1:1 in a **chat thread or DM**: each reply is a turn, and the thread's session carries the conversation from one to the next. It needs only the human seat in the org chart.
 
 ---
 

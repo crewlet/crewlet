@@ -1,9 +1,9 @@
 // Package googleauth owns every way the engine gets a Google token: the
 // company's Google identity reached by federation, the accounts it
 // impersonates, the token caches, and the one path a request to Google is
-// built and its refusal read. Google Cloud and every Google product call it;
-// there is no second copy of federation, impersonation, token caching, refusal
-// holds or Google's error parsing.
+// built and its refusal read (ADR-0172). Google Cloud calls it; there is no
+// second copy of federation, impersonation, token caching, refusal holds or
+// Google's error parsing.
 //
 // # No key anywhere
 //
@@ -22,24 +22,6 @@
 // scopes a token carries, so one account's tokens for two scope sets are two
 // cache entries ([SeatIssuer]), and a token is never handed to a caller that
 // asked for scopes it was not minted with.
-//
-// # Two identities per seat, never one
-//
-// A seat signs in to Google's growth products as its own growth identity,
-// never its Google Cloud account, whose token is in the agent's box; the
-// company reads its figures as its own reader. Both are named here
-// ([GrowthAccountID], [ReaderAccountID]) and their tokens never leave the
-// engine (ADR-0172).
-//
-// # What a person has to consent to
-//
-// A product that needs a person's own sign-in (an admin's, to add each seat's
-// identity there) registers a [Consent]: its scopes and the company's own
-// OAuth client. This package
-// holds Google's consent facts (the fixed endpoints, [ConsentParams], the
-// exact-scope check, a client's Cloud project and the Testing-mode reading);
-// the grant itself is the engine's, one implementation with the MCP servers'
-// (ADR-0178).
 //
 // # The configuration stays where it is
 //

@@ -35,9 +35,7 @@ const jwksEnd = "CREWLET_JWKS"
 // is saved. It first stops, changing nothing, where it cannot be Crewlet's
 // project ([preflightLines]), and creates the project where it does not exist.
 // SAFE TO RUN AGAIN: each make is a describe first, and a subshell stops a
-// failed block, not Cloud Shell. It NEVER CHANGES as Google products are
-// turned on: the provisioner may turn on their APIs itself ([EnablerRoleID]).
-// WITH ATLAS it makes the atlas's account ([atlasLines]).
+// failed block, not Cloud Shell. WITH ATLAS it makes the atlas's account ([atlasLines]).
 func CloudShellBlock(company, project, key string, atlas bool) (string, error) {
 	project = strings.TrimSpace(project)
 	if !config.GoogleCloudIdentityProject(project) {
@@ -91,17 +89,7 @@ func CloudShellBlock(company, project, key string, atlas bool) (string, error) {
 		`    --description="Creates and manages the service accounts of Crewlet's agents" --format=none ||`,
 		`    fail "create the provisioner"`,
 		`fi`,
-		"# The provisioner may turn on an API in this project and nothing more, so Crewlet turns on",
-		"# each Google product's APIs itself when the product is turned on.",
-		`if gcloud iam roles describe ` + EnablerRoleID + ` --project="$IDENTITY" >/dev/null 2>&1; then`,
-		`  gcloud iam roles update ` + EnablerRoleID + ` --project="$IDENTITY" --permissions=` + EnablerPermission + ` --format=none`,
-		`else`,
-		`  gcloud iam roles create ` + EnablerRoleID + ` --project="$IDENTITY" --title="Crewlet API enabler" \`,
-		`    --description="Turn on the APIs of the Google products Crewlet is given. Do not add permissions." \`,
-		`    --stage=GA --permissions=` + EnablerPermission + ` --format=none`,
-		`fi || fail "make the role that lets Crewlet turn on APIs"`,
-		`for ROLE in roles/iam.serviceAccountAdmin roles/serviceusage.serviceUsageViewer \`,
-		`  "projects/$IDENTITY/roles/` + EnablerRoleID + `"; do`,
+		`for ROLE in roles/iam.serviceAccountAdmin roles/serviceusage.serviceUsageViewer; do`,
 		`  grant gcloud projects add-iam-policy-binding "$IDENTITY" --member="serviceAccount:$PROV" \`,
 		`    --role="$ROLE" --condition=None --format=none || fail "grant the provisioner $ROLE"`,
 		`done`,
@@ -128,7 +116,7 @@ func CloudShellBlock(company, project, key string, atlas bool) (string, error) {
 		`NUMBER="$(gcloud projects describe "$IDENTITY" --format='value(projectNumber)')" &&`,
 		`  [ -n "$NUMBER" ] || fail "read the identity project's number"`,
 		`grant gcloud iam service-accounts add-iam-policy-binding "$PROV" --project="$IDENTITY" \`,
-		`  --role=roles/iam.workloadIdentityUser --format=none \`,
+		`  --role=` + workloadIdentityUser + ` --format=none \`,
 		`  --member="` + principal + `" ||`,
 		`  fail "let Crewlet act as the provisioner"`,
 		"",
@@ -209,6 +197,9 @@ func preflightLines() []string {
 		"",
 	)
 }
+
+// workloadIdentityUser lets a federated principal act as an account.
+const workloadIdentityUser = "roles/iam.workloadIdentityUser"
 
 // atlasLines make the atlas's service account and grant it on the
 // provisioner's projects, for the Crewlet subject principal.

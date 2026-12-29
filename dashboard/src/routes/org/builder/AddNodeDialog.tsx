@@ -51,6 +51,7 @@ import { COMPANY_KEY, mintKey, type NodeKey } from "./model/keys.ts";
 import type { Intent } from "./model/operations.ts";
 import { recordIntent } from "./model/reducer.ts";
 import { scopeLimit } from "./model/scope.ts";
+import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import { PlusGlyph } from "@crewlethq/icons/glyphs";
 import {
   Button,
@@ -186,7 +187,7 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
   const [named, setNamed] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
   const [type, setType] = useState("");
-  const [identity, setIdentity] = useState("slack_user_id");
+  const [identity, setIdentity] = useState<string>(CONTACT_IDENTITIES[0]!.key);
   const accounts = appAccounts(state.draft.company, useConnectedModules(state.draft.company), {});
   const [contact, setContact] = useState("");
   // SUGGESTED ONCE, when the form opens: the first character no agent wears

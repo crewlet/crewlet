@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -167,7 +166,6 @@ func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edg
 	secrets := &webhooks.Secrets{
 		Jira:       "jira-secret",
 		Confluence: "conf-secret", ConfluenceToken: "EXAMPLECONFLUENCETOKEN0000", ForgeAppID: "app-123",
-		Slack:      map[string]string{"ceo": "slack-secret"},
 		ForgeSites: map[string]string{"jira": ownSite, "confluence": ownSite},
 	}
 	configured := true
@@ -268,15 +266,6 @@ func atlassianDelivery(body []byte, secret string) map[string]string {
 	return map[string]string{"X-Hub-Signature": "sha256=" + hexMAC(secret, body)}
 }
 
-func slackDelivery(body []byte, secret string, at time.Time) map[string]string {
-	ts := strconv.FormatInt(at.Unix(), 10)
-	signed := append([]byte("v0:"+ts+":"), body...)
-	return map[string]string{
-		"X-Slack-Request-Timestamp": ts,
-		"X-Slack-Signature":         "v0=" + hexMAC(secret, signed),
-	}
-}
-
 var issueBody = []byte(`{"webhookEvent":"jira:issue_created","user":{"displayName":"Sam"},` +
 	`"issue":{"key":"OPS-7","fields":{"summary":"Broken"}}}`)
 
@@ -330,7 +319,6 @@ func TestAnUnsignedDeliveryReachesNothing(t *testing.T) {
 	for _, route := range []struct{ path, header string }{
 		{"/webhooks/jira", "X-Hub-Signature"},
 		{"/webhooks/confluence", "X-Hub-Signature"},
-		{"/webhooks/slack/ceo", "X-Slack-Signature"},
 	} {
 		t.Run(route.path, func(t *testing.T) {
 			t.Parallel()
@@ -344,9 +332,6 @@ func TestAnUnsignedDeliveryReachesNothing(t *testing.T) {
 			// Signed with the wrong key, which is the case a shape
 			// check alone would let through.
 			forged := map[string]string{route.header: "sha256=" + hexMAC("wrong", body)}
-			if route.path == "/webhooks/slack/ceo" {
-				forged = slackDelivery(body, "wrong", pinned)
-			}
 			if got := e.post(t, route.path, body, forged).Code; got != http.StatusUnauthorized {
 				t.Errorf("a forged delivery got %d, want 401", got)
 			}
@@ -371,8 +356,7 @@ func TestARouteWithNoSecretHoldsTheDelivery(t *testing.T) {
 	// missing is on this side. The delivery waits at the provider and flows
 	// the moment somebody sets the secret.
 	for _, route := range []string{
-		"/webhooks/jira", "/webhooks/confluence", "/webhooks/slack/ceo",
-		"/webhooks/forge",
+		"/webhooks/jira", "/webhooks/confluence", "/webhooks/forge",
 	} {
 		t.Run(route, func(t *testing.T) {
 			t.Parallel()
@@ -392,73 +376,6 @@ func TestARouteWithNoSecretHoldsTheDelivery(t *testing.T) {
 			}
 			if body["error"] != string(httpjson.CodeNoWebhookSecret) {
 				t.Errorf("error = %q, which does not say what is missing", body["error"])
-			}
-		})
-	}
-}
-
-func TestAnEmptySlackMapIsCannotVerifyNotNothingToVerify(t *testing.T) {
-	t.Parallel()
-	// The exact hole this closes: with no Slack secret configured, a route
-	// that skips verification entirely answers 200 to an unsigned POST. Anyone who could reach the port could publish a
-	// raw_webhook addressed at any seat, and the engine treats that as a
-	// message from Slack — it wakes the agent and drives a turn.
-	e := newEdge(t)
-	e.secrets.Slack = nil
-
-	res := e.post(t, "/webhooks/slack/ceo", []byte(`{"type":"event_callback"}`), nil)
-	if res.Code != http.StatusServiceUnavailable {
-		t.Fatalf("got %d, want 503 — an unverifiable Slack delivery must not be accepted", res.Code)
-	}
-	if e.published.count() != 0 {
-		t.Error("an unsigned Slack delivery reached the queue")
-	}
-}
-
-// A SEAT WITH NO SLACK APP IS ANSWERED EXACTLY AS A BAD SIGNATURE.
-//
-// 401, not 503: the map is populated, so this is a delivery addressed to a
-// seat with no Slack app rather than a node with nothing to check against,
-// and a 503 would tell the sender to keep retrying something that can never
-// succeed. And the SAME 401 a wrong signature on a real seat gets, byte for
-// byte: the route answered `unknown_handle` here and `invalid_signature`
-// there, so an unsigned POST to every name a company might use read back
-// which of its seats have a Slack app. A delivery signed with a REAL seat's
-// key but addressed to a handle with none is refused too, and reaches
-// nothing — the key selects the seat, never the other way round.
-func TestASlackSeatWithNoAppIsAnsweredAsABadSignature(t *testing.T) {
-	t.Parallel()
-	body := []byte(`{"type":"event_callback","event_id":"Ev1"}`)
-	for _, tc := range []struct {
-		name    string
-		headers map[string]string
-	}{
-		{"unsigned", nil},
-		{"signed with a key nobody holds", slackDelivery(body, "not-the-secret", pinned)},
-		{"signed with another seat's key", slackDelivery(body, "slack-secret", pinned)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			e := newEdge(t)
-			unknown := e.post(t, "/webhooks/slack/nobody", body, tc.headers)
-			if unknown.Code != http.StatusUnauthorized {
-				t.Fatalf("got %d, want 401: %s", unknown.Code, unknown.Body)
-			}
-			// The control: the same request to the seat that HAS an app,
-			// signed with a key that is not its own.
-			known := e.post(t, "/webhooks/slack/ceo", body,
-				slackDelivery(body, "not-the-secret", pinned))
-			if known.Code != http.StatusUnauthorized {
-				t.Fatalf("control: a wrong signature on a real seat got %d: %s",
-					known.Code, known.Body)
-			}
-			if unknown.Body.String() != known.Body.String() {
-				t.Errorf("a seat with no app answers %s, a bad signature on a real "+
-					"seat %s — the difference says which handles have an app",
-					unknown.Body, known.Body)
-			}
-			if e.published.count() != 0 {
-				t.Error("a delivery to a seat with no Slack app reached the queue")
 			}
 		})
 	}
@@ -729,97 +646,6 @@ func TestADeliveryThatCouldNotBeQueuedIsNotClaimed(t *testing.T) {
 	}
 	if e.published.count() != 1 {
 		t.Error("the retry was refused as a duplicate, so the delivery is lost for the whole TTL")
-	}
-}
-
-func TestASlackChallengeIsAnsweredWithoutASecret(t *testing.T) {
-	t.Parallel()
-	// Slack sends this the moment an app's request URL is set, which during
-	// provisioning is before the operator has the signing secret to put in
-	// config — so a verified handshake could never be completed and the app
-	// could never be installed. Safe because the answer is a pure echo.
-	e := newEdge(t)
-	e.secrets.Slack = nil
-
-	body := []byte(`{"type":"url_verification","challenge":"abc123"}`)
-	res := e.post(t, "/webhooks/slack/ceo", body, nil)
-	if res.Code != http.StatusOK {
-		t.Fatalf("got %d, want 200 — an unanswerable handshake blocks provisioning", res.Code)
-	}
-	var answer map[string]string
-	if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if answer["challenge"] != "abc123" {
-		t.Errorf("challenge = %q, want the one that was sent", answer["challenge"])
-	}
-	// It is an ECHO and nothing more.
-	if e.published.count() != 0 || e.stream.count() != 0 || len(e.rows(t)) != 0 {
-		t.Error("the handshake persisted or published something")
-	}
-}
-
-func TestAnUnconfiguredNodeDoesNotCompleteTheSlackHandshake(t *testing.T) {
-	t.Parallel()
-	// Answering it would verify a URL that then discards every event.
-	e := newEdge(t)
-	*e.configured = false
-	res := e.post(t, "/webhooks/slack/ceo",
-		[]byte(`{"type":"url_verification","challenge":"abc"}`), nil)
-	if res.Code != http.StatusServiceUnavailable {
-		t.Fatalf("got %d, want 503", res.Code)
-	}
-}
-
-func TestSlackCarriesTheSeatItWasAddressedTo(t *testing.T) {
-	t.Parallel()
-	// One app per agent, and the seat is in the URL: nothing in the body
-	// says which agent a message was for.
-	e := newEdge(t)
-	body := []byte(`{"type":"event_callback","event_id":"Ev1",` +
-		`"event":{"type":"message","user":"U1","text":"hello","channel":"C1"}}`)
-	res := e.post(t, "/webhooks/slack/ceo", body, slackDelivery(body, "slack-secret", pinned))
-	if res.Code != http.StatusOK {
-		t.Fatalf("got %d: %s", res.Code, res.Body)
-	}
-	raw, _ := json.Marshal(e.published.last())
-	var envelope struct {
-		Handle string `json:"handle"`
-	}
-	_ = json.Unmarshal(raw, &envelope)
-	if envelope.Handle != "ceo" {
-		t.Errorf("handle = %q, want ceo — without it the delivery names no seat", envelope.Handle)
-	}
-	if body := e.published.last(); body == nil {
-		t.Fatal("nothing published")
-	}
-	// Slack reads the body of a 200.
-	if !strings.Contains(res.Body.String(), `"ok":true`) {
-		t.Errorf("answer = %s, want Slack's own success shape", res.Body)
-	}
-}
-
-func TestSlackRetriesAreDedupedOnTheEventID(t *testing.T) {
-	t.Parallel()
-	// Slack repeats event_id on a retry and sets X-Slack-Retry-Num. The
-	// obvious edge dedupes nothing here and leaves the question to a
-	// per-process ring in the transport, which answers correctly for one
-	// node and wrongly for two.
-	e := newEdge(t)
-	body := []byte(`{"type":"event_callback","event_id":"Ev9",` +
-		`"event":{"type":"app_mention","user":"U1"}}`)
-	headers := slackDelivery(body, "slack-secret", pinned)
-
-	if got := e.post(t, "/webhooks/slack/ceo", body, headers).Code; got != http.StatusOK {
-		t.Fatalf("first: %d", got)
-	}
-	headers["X-Slack-Retry-Num"] = "1"
-	headers = slackDelivery(body, "slack-secret", pinned)
-	if got := e.post(t, "/webhooks/slack/ceo", body, headers).Code; got != http.StatusOK {
-		t.Fatalf("retry: %d", got)
-	}
-	if n := e.published.count(); n != 1 {
-		t.Errorf("%d events for one Slack message and its retry, want 1", n)
 	}
 }
 

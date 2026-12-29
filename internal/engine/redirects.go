@@ -9,22 +9,20 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/notice"
 )
 
 // THE CLIENTS A PERSON REGISTERED, whose redirect URIs only a person changes:
-// a Google consent product's client, the app a module's sign-in is made as, and
-// an MCP server's `oauth.client: own`.
+// the app a module's sign-in is made as, and an MCP server's `oauth.client: own`.
 // A `dcr` client registers the callback anew at each sign-in, a `cimd` one is
 // published at the address now, and a service identity has no redirect, so
 // none of those is left behind when [Engine.CallbackURL] moves (internal/notice).
 
 // RegisteredClients is every OAuth client a person registered that the running
 // configuration signs in as and a grant was made through, with the redirect
-// its last grant came back through: one per client of a Google product's or a
-// module's, naming everything that shares it, and one per MCP server.
+// its last grant came back through: one per client of modules', naming every
+// connection that shares it, and one per MCP server.
 func (e *Engine) RegisteredClients(ctx context.Context) ([]notice.RegisteredClient, error) {
 	c := e.Company()
 	if c == nil || c.Config == nil {
@@ -41,9 +39,8 @@ func (e *Engine) RegisteredClients(ctx context.Context) ([]notice.RegisteredClie
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the MCP servers' grants: %w", err)
 	}
-	held := byName(integrations)
-	return slices.Concat(sharedClients(notice.VendorGoogle, googleSignIns(c.Config), held),
-		sharedClients(notice.VendorModule, e.moduleSignIns(c.Config), held), mcpClients(c.Config, byName(servers))), nil
+	return append(sharedClients(e.moduleSignIns(c.Config), byName(integrations)),
+		mcpClients(c.Config, byName(servers))...), nil
 }
 
 // byName is grants by their name.
@@ -61,18 +58,6 @@ type clientSignIn struct {
 	// id is the client's, issuer the server that knows it, and label what a
 	// person finds it by.
 	id, issuer, label string
-}
-
-// googleSignIns is each of cfg's consent products that is on and names a client.
-func googleSignIns(cfg *config.Company) []clientSignIn {
-	var out []clientSignIn
-	for _, p := range googleauth.Consents() {
-		if client, on := p.Client(cfg); on && client.ID != "" {
-			out = append(out, clientSignIn{use: notice.ClientUse{Name: string(p.Kind), Title: p.Name},
-				id: client.ID, label: googleauth.ShortClientID(client.ID)})
-		}
-	}
-	return out
 }
 
 // moduleSignIns is each of cfg's connections to a module that somebody can sign
@@ -93,10 +78,10 @@ func (e *Engine) moduleSignIns(cfg *config.Company) []clientSignIn {
 	return out
 }
 
-// sharedClients is each client that ins sign in as at a vendor, once however
+// sharedClients is each client that ins sign in as, once however
 // many share it, decided by the newest grant made as it, whose integration it
 // names first: where a person signs in again.
-func sharedClients(vendor string, ins []clientSignIn, grants map[string]coord.OAuthGrant) []notice.RegisteredClient {
+func sharedClients(ins []clientSignIn, grants map[string]coord.OAuthGrant) []notice.RegisteredClient {
 	var out []notice.RegisteredClient
 	at := map[[2]string]int{}
 	for _, in := range ins {
@@ -105,7 +90,7 @@ func sharedClients(vendor string, ins []clientSignIn, grants map[string]coord.OA
 		if !seen {
 			i = len(out)
 			at[key] = i
-			out = append(out, notice.RegisteredClient{Vendor: vendor, ID: in.id, Label: in.label})
+			out = append(out, notice.RegisteredClient{Vendor: notice.VendorModule, ID: in.id, Label: in.label})
 		}
 		rc := &out[i]
 		// A GRANT MADE AS ANOTHER CLIENT says nothing of this one's list. The

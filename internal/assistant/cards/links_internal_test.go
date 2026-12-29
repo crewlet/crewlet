@@ -38,11 +38,11 @@ func TestARecordLinkIsNamedByWhatItOpens(t *testing.T) {
 			}
 			switch v, keyed := keys[segment]; {
 			case segment == "{kind}":
-				params[p.param], key, named = "google_cloud", "Google Cloud", true
+				params[p.param], key, named = "ssh", "SSH", true
 			case segment == "{connection}":
 				params[p.param], key, named = "stripe", "stripe", true
 			case segment == "{action}":
-				params[p.param] = "identity"
+				params[p.param] = "scope"
 			case segment == "{direction}":
 				params[p.param] = "up"
 			case segment == "{id}" && s.id != nil:

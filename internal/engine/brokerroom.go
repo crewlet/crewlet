@@ -64,10 +64,17 @@ func (s serverStore) under(promised int64) string {
 		statelog.BytesSaid(promised), moreRoom)
 }
 
-// members is that now, by the word of whichever member answers first, which has heard the others itself, with what is still to come
-// to each of streams counted as if it were there. Where that leaves one of them unable to give up what it has beyond copies, 0 for
-// nothing, THE OTHERS ARE HEARD AS WELL: only a member with a copy of its own can tell which ones are whole.
+// members is that now, with what is still to come to each of streams counted as if it were there. They are heard until each of
+// those can give up what it has beyond copies, 0 for nothing.
 func (f *FleetBroker) members(ctx context.Context, streams []jetstream.FleetStream, copies int) (*brokerMembers, error) {
+	return f.membersUntil(ctx, streams, func(b *brokerMembers) bool {
+		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool { return givesUp(s, copies) && b.hinders(s, copies) != "" })
+	})
+}
+
+// membersUntil is it by the word of whichever member answers first, which has heard the others itself. Where that isn't enough THE
+// OTHERS ARE HEARD AS WELL, until it is: only a member with a copy of its own can tell which ones are whole.
+func (f *FleetBroker) membersUntil(ctx context.Context, streams []jetstream.FleetStream, enough func(*brokerMembers) bool) (*brokerMembers, error) {
 	if f.e.profile.Broker == placement.BrokerClient {
 		return nil, nil
 	}
@@ -84,7 +91,7 @@ func (f *FleetBroker) members(ctx context.Context, streams []jetstream.FleetStre
 		}
 		stores = append(stores, reply.Stores...)
 		out = membersOf(peers, stores, streams)
-		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool { return givesUp(s, copies) && out.hinders(s, copies) != "" })
+		return enough(out)
 	})
 	switch {
 	case solo:
@@ -140,26 +147,30 @@ func givesUp(s jetstream.FleetStream, copies int) bool {
 
 // hinders is why s can't be kept in so many copies yet, "" where it can.
 func (b *brokerMembers) hinders(s jetstream.FleetStream, copies int) string {
-	if refuses := b.refuses(s, copies < s.Copies && !givesUp(s, copies)); b == nil || refuses != "" {
+	if refuses := b.refuses(s, copies < s.Copies && !givesUp(s, copies), ""); b == nil || refuses != "" {
 		return refuses
 	}
 	if givesUp(s, copies) {
-		return b.unsure(s)
+		return b.unsure(s, "")
 	}
 	return b.roomless(s, copies)
 }
 
 // refuses is which server would refuse a change of s, whatever it is, and why, "" for none. Where the change only takes back copies
-// that were asked for, one whose copy is still being made is passed over: it is the first to go.
+// that were asked for, one whose copy is still being made is passed over: it is the first to go. So is the server with the id goes,
+// "" for none, whose copy the change takes away.
 //
 // EACH SERVER HOLDS A CHANGE AGAINST ITS OWN STORE, and one that may store less than its streams may take takes none, not even a smaller
 // ceiling. The others take it all the same. It runs its own copy on as it was, and doesn't open that again once it has restarted.
 // The one that leads the broker's metadata refuses it for all of them. So one that runs and hasn't said is waited for.
-func (b *brokerMembers) refuses(s jetstream.FleetStream, takenBack bool) string {
+func (b *brokerMembers) refuses(s jetstream.FleetStream, takenBack bool, goes string) string {
 	if b == nil {
 		return ""
 	}
 	for _, peer := range b.peers {
+		if peer.Peer == goes {
+			continue
+		}
 		says, said := b.says[peer.Peer]
 		has, open := says.Copies[s.Name]
 		stays := open && (!takenBack || has.Last >= s.Last)
@@ -242,6 +253,11 @@ func (b *brokerMembers) roomless(s jetstream.FleetStream, copies int) string {
 	if copies <= s.Copies {
 		return ""
 	}
+	return b.roomFor(s, copies-len(s.On))
+}
+
+// roomFor is what the servers without a copy of s lack for so many more of it, "" for nothing.
+func (b *brokerMembers) roomFor(s jetstream.FleetStream, more int) string {
 	free, small := 0, []words.Said{}
 	for _, peer := range b.peers {
 		if slices.Contains(s.On, peer.Peer) {
@@ -263,7 +279,7 @@ func (b *brokerMembers) roomless(s jetstream.FleetStream, copies int) string {
 			free++
 		}
 	}
-	if len(small) == 0 || free >= copies-len(s.On) {
+	if len(small) == 0 || free >= more {
 		return ""
 	}
 	has := "has"
@@ -384,6 +400,22 @@ func (b *brokerMembers) help(id, node, lacks string) string {
 	return ""
 }
 
+// takers is how many servers run and could be given the copy of s that another one keeps.
+func (b *brokerMembers) takers(s jetstream.FleetStream) int {
+	n := 0
+	for _, peer := range b.peers {
+		if !peer.Offline && !b.says[peer.Peer].Off && !slices.Contains(s.On, peer.Peer) {
+			n++
+		}
+	}
+	return n
+}
+
+// holdsBack is why the copy of s that the server with the id keeps can't move to another yet, "" where it can.
+func (b *brokerMembers) holdsBack(s jetstream.FleetStream, id string) string {
+	return cmp.Or(b.refuses(s, false, id), b.unsure(s, id), b.roomFor(s, 1))
+}
+
 // ownCopy is a server's own copy of a stream, by its own word. Open is whether it has opened the one that it is to have.
 type ownCopy struct {
 	shortcopy.Copy
@@ -412,15 +444,19 @@ func (b *brokerMembers) own(s jetstream.FleetStream, was map[string]ownCopy) map
 }
 
 // unsure is why s can't give a copy up yet, "" where it can, once each of its servers that runs has said what it has ([brokerMembers.refuses]).
+// It is the one of the server with the id goes that it gives up, and one of the broker's choice where that is "".
 //
-// THE BROKER KEEPS ITS LEADER'S AND DELETES OTHERS FOR GOOD, whatever each holds. So every copy that may lead has to be known to hold
+// THE BROKER KEEPS ITS LEADER'S AND DELETES OTHERS FOR GOOD, whatever each holds. So every copy that may lead then has to be known to hold
 // all that any other does. One that is away, no longer written or behind can't lead, and holds nothing more once any is known to be
-// whole, which it was held against.
-func (b *brokerMembers) unsure(s jetstream.FleetStream) string {
+// whole, which it was held against. Another server's first copy is made from the leader's, whoever that is by then.
+func (b *brokerMembers) unsure(s jetstream.FleetStream, goes string) string {
 	whole := slices.ContainsFunc(s.On, func(id string) bool { return b.says[id].Copies[s.Name].Whole })
 	type server struct{ node, help string }
 	of := map[string][]server{} // By what each one's copy lacks.
 	for i, id := range s.On {
+		if id == goes {
+			continue
+		}
 		node, has, lacks := b.copyOn(s, id)
 		if leads := i == 0 || lacks == ""; !has.Whole && (leads || !whole) {
 			of[lacks] = append(of[lacks], server{node: node, help: b.help(id, node, lacks)})
@@ -433,8 +469,7 @@ func (b *brokerMembers) unsure(s jetstream.FleetStream) string {
 		first := slices.MinFunc(of[lacks], func(x, y server) int { return cmp.Compare(x.node, y.node) })
 		switch lacks {
 		case copyAway:
-			return first.node + " is away, and may hold what the others lack: start it, or take it out of the broker for good " +
-				"with `crewlet fleet broker remove`"
+			return first.node + " is away, and may hold what the others lack: start it, or remove it for good with `crewlet fleet remove`"
 		case copyStopped, copyClosed:
 			return first.node + " " + strings.TrimSuffix(lacks, " of") + ", which may hold what the others lack: " + first.help
 		}

@@ -1,30 +1,32 @@
 # A plan step's run that finds a later step no longer needed adjusts the plan
-# itself: revoking an agent's old key at Meta, the run sees every other old
-# key already revoked, drops the later step that would revoke them, and ends
-# its own step. Removing work needs no press, so nothing waits for the person
-# and the plan finishes with the run.
+# itself: revoking an agent's old key at Google Cloud, the run sees every
+# other old key already revoked, drops the later step that would revoke them,
+# and ends its own step. Removing work needs no press, so nothing waits for
+# the person and the plan finishes with the run.
 person:
   apps: [admin]
 earlier:
-  - question: Revoke Site Reliability Engineer's old Meta Ads Manager keys.
+  - question: Revoke Site Reliability Engineer's old Google Cloud keys.
     script:
       - call: start_plan
         args:
-          title: Revoke Site Reliability Engineer's old Meta Ads Manager keys
+          title: Revoke Site Reliability Engineer's old Google Cloud keys
           steps:
             - id: revoke-newest-old
-              title: Revoke the newest old key at Meta
+              title: Revoke the newest old key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The newest old key shows Revoked under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: The newest old key shows Revoked under Credentials at Google Cloud.
             - id: revoke-the-rest
-              title: Revoke every other old key at Meta
+              title: Revoke every other old key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: Only the current key is active under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: Only the current key is active under Credentials at Google Cloud.
       - say: >-
-          Revoke the newest old key at Meta is next: the plan's first step opens its page.
+          Revoke the newest old key at Google Cloud is next: the plan's first step opens its page.
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
@@ -46,11 +48,11 @@ script:
     args: {outcome: done, said: The newest old key is revoked.}
   - say: The old key is revoked, and the others already were, so the plan is finished.
 browser:
-  - {url: "https://business.facebook.com/settings/system-users", title: System users,
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
      snapshot_id: 7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918,
-     outline: "- main\n  - table \"System users\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Active\"\n      - button \"Revoke\" [ref=4]\n    - row \"Current key Active\""}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
-  - {url: "https://business.facebook.com/settings/system-users", title: System users}
+     outline: "- main\n  - table \"API Keys\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Active\"\n      - button \"Revoke\" [ref=4]\n    - row \"Current key Active\""}
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
+  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
 expect:
   calls: [browser_read, browser_act, adjust_plan, browser_end]
   tab: [browser.read, browser.act click, browser.end]

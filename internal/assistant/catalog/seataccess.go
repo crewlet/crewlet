@@ -76,7 +76,7 @@ func seatAccessWrite() Tool {
 			"integration": integrationArg("a connected module's name"),
 			"enabled":     flag("false disables its account at the vendor and keeps it."),
 			"access": text("Its role or level, by the vendor's id or exact name. Not where an agent "+
-				"is given permissions (some modules), nor for Slack or a module without levels (none).", nameBytes),
+				"is given permissions (some modules), nor for a module without levels (none).", nameBytes),
 			"permissions": {kind: "object", members: oneOf("", "none", "read", "write"),
 				description: "Only the permissions to change, each by its key there, such as contents at a code host."},
 			"scope": names("The whole list of repositories, projects, spaces or channels it is "+
@@ -340,9 +340,6 @@ func accessLevel(offer seataccess.Options, named, title string) (string, error) 
 			ErrInvalidArguments, title)
 	case !offer.Lane.Valid() && !offer.Levelled:
 		return "", fmt.Errorf("%w: %s has no roles to choose from: an agent is on or off there",
-			ErrInvalidArguments, title)
-	case offer.Lane == seataccess.LaneSlack:
-		return "", fmt.Errorf("%w: %s has no roles to choose from: its scopes are set in each app",
 			ErrInvalidArguments, title)
 	case len(offer.Levels) == 0:
 		return "", fmt.Errorf("%w: %s did not answer when its roles were read, so none "+

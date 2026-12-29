@@ -703,6 +703,10 @@ func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision
 			ceiling = held.MaxBytes // a peer's start bounded it since, or a request of this one's did
 			return nil
 		}
+		// ALSO WHILE A COPY IS TAKEN ANEW (internal/shortcopy), whose mark a request on
+		// its way as it is lifted may bring back, for the leader to lift: nobody repeats
+		// this write, and nodes that start together lift a mark only later in their
+		// start, so none would end a wait for that.
 		held.MaxBytes, asked = maxBytes, true
 		//metaterm:bound a metadata write's (jsapi.ChangeSettings)
 		stream, err := js.UpdateStream(ctx, held)
@@ -843,6 +847,10 @@ func (b *Backend) Seal(ctx context.Context) error {
 	if info.Config.Sealed {
 		return nil
 	}
+	// NO WAIT FOR A COPY THAT IS TAKEN ANEW (internal/shortcopy), whose mark this
+	// writes back: only nodes that publish lift it, and by a move's end each has
+	// stopped that or is stopping, so nothing says that the wait would end. The
+	// stream's leader lifts it once the nodes run normally again, sealed or not.
 	cfg := info.Config
 	cfg.Sealed = true
 	if err := b.timing.Write(ctx, func(ctx context.Context) error {

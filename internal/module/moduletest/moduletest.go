@@ -78,6 +78,16 @@ var Forge string
 //go:embed lounge.yaml
 var Lounge string
 
+// LoungeOfAcme is a module called acme whose one product is the [Lounge], and which says
+// for it how the vendor knows people.
+func LoungeOfAcme() string {
+	about, rest, _ := strings.Cut(Lounge, "program:\n")
+	_, about, _ = strings.Cut(about, "version: 1.0.0\n")
+	people, rest, _ := strings.Cut(rest, "company:\n")
+	return Bundle("format: 1\nname: acme\nversion: 1.0.0\ntitle: Acme\nsummary: The company's account at Acme.\n"+
+		"category: chat\nproducts: [lounge]\n\nprogram:\n"+people, map[string]string{"lounge": about + "company:\n" + rest})
+}
+
 // Shelf is a module of a wiki nobody runs, whose program searches the company's pages and
 // hands over those of a space, and whose webhook tells of one that is another than it was.
 //
@@ -305,6 +315,16 @@ const Digest = "sha256:111111111111111111111111111111111111111111111111111111111
 const Installed = `modules:
   desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: "` + Digest + `"}
 `
+
+// ConnectDesk installs the desk in c and connects c to it, for a company that a test makes
+// without a document.
+func ConnectDesk(c *config.Company) {
+	c.Modules = map[string]config.Module{"desk": {Source: "ghcr.io/acme/crewlet-desk", Version: "1.0.0", Digest: Digest}}
+	c.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	if err := c.AttachModules(context.Background(), Packages{Digest: Desk}); err != nil {
+		panic(err)
+	}
+}
 
 // InstalledSuite is [Installed] for the suite in the desk's place.
 const InstalledSuite = `modules:

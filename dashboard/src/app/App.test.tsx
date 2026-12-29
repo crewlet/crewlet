@@ -377,8 +377,8 @@ describe("routing", () => {
       ["chatlet", "88888888-8888-4888-8888-888888888888"],
       ["settings", "nodes", "node-a"],
       ["settings", "nodes", "node-a", "settings"],
-      ["company", "integrations", "slack"],
-      ["settings", "secrets", "SLACK_SIGNING_SECRET"],
+      ["company", "integrations", "atlassian"],
+      ["settings", "secrets", "JIRA_WEBHOOK_SECRET"],
       ["settings", "config", "revisions", "77777777-7777-4777-8777-777777777777"],
     ];
     for (const path of routes) {
@@ -1563,7 +1563,7 @@ test("a chat address on a company not running Chatlet says where it talks", asyn
     handle: "ana",
     grants: ["chatlet"],
     acts: [],
-    chat_vendor: { name: "slack", title: "Slack" },
+    chat_vendor: { name: "lounge", title: "Acme Lounge" },
   };
   const store = new Store();
   store.applyOrg(
@@ -1585,7 +1585,7 @@ test("a chat address on a company not running Chatlet says where it talks", asyn
       </Router>
     </ClientContext.Provider>,
   );
-  expect(await screen.findByText("This company talks on Slack")).toBeTruthy();
+  expect(await screen.findByText("This company talks on Acme Lounge")).toBeTruthy();
   expect(asked.filter((w) => w.startsWith("chat_"))).toEqual([]);
   expect(screen.queryByRole("navigation", { name: "Your rooms" })).toBeNull();
 });

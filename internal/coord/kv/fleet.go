@@ -362,7 +362,7 @@ type FleetConfig struct {
 	// the catchup ceiling like LedgerRetention, but not the same number.
 	FireRetention time.Duration
 
-	// FollowRetention is how long a chat thread-follow survives with no
+	// FollowRetention is how long a follow of a conversation survives with no
 	// activity; every re-assert rewrites the record, so the age is that stamp.
 	FollowRetention time.Duration
 

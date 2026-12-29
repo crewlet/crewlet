@@ -167,7 +167,7 @@ type Fleet struct {
 
 	pauses      map[uuid.UUID]coord.SeatPause
 	positions   map[string]coord.NodePositions
-	retirements map[string]coord.NodeRetirement
+	removals    map[string]coord.NodeRemoval
 	stamps      map[string]coord.CaptureStampRecord
 	recordReads map[string]coord.RecordReads
 	clocks      map[string]coord.NodeClock
@@ -240,9 +240,6 @@ type Fleet struct {
 	// the grant's name.
 	oauth map[coord.GrantFamily]*grantFamilyRecords
 
-	// googleIdentities are each seat's Google growth identity, by handle.
-	googleIdentities entryRecords[coord.GoogleIdentity, coord.GoogleIdentity]
-
 	// operatorLimits is the company's operator limits, nil until written.
 	operatorLimits *coord.OperatorLimits
 	// limitWatchers are the open watches of the limits record.
@@ -261,6 +258,9 @@ type Fleet struct {
 	fleetSettings         *coord.FleetSettings
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
+
+	// removalWatchers is who hears of each change of removals.
+	removalWatchers map[*watcher[coord.NodeRemovalUpdate]]struct{}
 
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.
@@ -408,7 +408,6 @@ func NewFleet() *Fleet {
 		pushTold:          newPushTold(),
 		companyExports:    newCompanyExports(),
 		oauth:             newGrantFamilies(),
-		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),
 		repoConfigTrusts:  newRepoConfigTrustRecords(),
 		bodies:            map[string]storedBody{},
@@ -1448,7 +1447,7 @@ func (f *Fleet) DeleteIntegrationStatus(_ context.Context, kind string) error {
 	return nil
 }
 
-// ---- the chat thread-follows ------------------------------------------- //
+// ---- who is in which conversation -------------------------------------- //
 
 // followEntry is one follow in the twin.
 //
@@ -1495,22 +1494,6 @@ func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread strin
 	}
 	f.follows[key] = followEntry{reason: reason, at: at.UTC(), until: until.UTC()}
 	return reason, nil
-}
-
-// Following reports why a seat follows a thread, and whether it does.
-func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread string,
-	at time.Time) (string, bool, error) {
-
-	if backend == "" || handle == "" || thread == "" {
-		return "", false, nil
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	entry, ok := f.follows[followKey(backend, handle, channel, thread)]
-	if !ok || coord.FollowEnded(entry.until, at) {
-		return "", false, nil
-	}
-	return entry.reason, true, nil
 }
 
 // Followers is every seat that follows a thread, by its reason.

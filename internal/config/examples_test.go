@@ -136,13 +136,12 @@ func TestQuickstartCompanyLoads(t *testing.T) {
 	if len(humans) != 1 {
 		t.Fatalf("the quickstart should model exactly one human seat, found %d", len(humans))
 	}
-	// VALIDATION NO LONGER ASKS FOR A CONTACT, so this is what keeps the page
-	// teaching a founder the company's agents can actually @-mention: the
-	// quickstart connects a vendor chat further down, and a founder seat with no
-	// identity there is one every escalation reaches and nobody reads.
-	if humans[0].Contact.IsEmpty() {
-		t.Fatal("the quickstart's founder seat carries no contact identity, " +
-			"so no agent can @-mention them on the chat the page connects")
+	// The founder seat names no account anywhere, so the company has to talk
+	// where a person is mentioned by their handle alone: on a vendor's chat an
+	// escalation would reach a founder nobody can mention, and nobody reads it.
+	if got := cfg.ChatBackendFor(); humans[0].Contact.IsEmpty() && got != ChatChatlet {
+		t.Fatalf("the quickstart's founder seat carries no contact identity and "+
+			"its company talks on %q, so no agent can @-mention them there", got)
 	}
 	if len(humans[0].Manages) == 0 {
 		t.Fatal("the founder seat should manage the top agent")

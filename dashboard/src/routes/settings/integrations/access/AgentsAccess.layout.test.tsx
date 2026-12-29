@@ -12,7 +12,7 @@ import type { AccessAnswer } from "~/contract/access.ts";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import { AgentsAccess } from "./AgentsAccess.tsx";
-import { metaAdsIdentityAnswer, robotsGrantsAnswer, harborAnswer } from "./fixtures.ts";
+import { robotsGrantsAnswer, harborAnswer } from "./fixtures.ts";
 
 // LONGER THAN THE COLUMN at either width, so the chip has to give way: the
 // longest name Harbor allows, a 39 character owner and a 100 character
@@ -60,7 +60,6 @@ async function mount(width: number, data: AccessAnswer = harborWithLongScope()) 
               {
                 harbor: "Harbor",
                 robots: "Acme Robots",
-                meta_ads: "Meta Ads Manager",
               }[data.kind] ?? data.kind
             }
             data={data}
@@ -141,30 +140,3 @@ test.each([1440, 390])(
     expect(panel.querySelector('[aria-selected="true"]')?.textContent).toContain("Secure");
   },
 );
-
-// THE ONE IDENTITY ACTION SITS AT THE TOP RIGHT OF THE AGENT'S BOX: on the
-// identity's own first line, at the box's right edge, above everything else
-// the box holds. Mutation: draw the action under the facts, or at the left,
-// and a bound fails.
-test("Set up identity sits at the top right of the agent's box at 1440px", async () => {
-  await mount(1440, metaAdsIdentityAnswer("company"));
-  document
-    .querySelector<HTMLElement>(`[aria-label="Show Growth's Meta Ads Manager details"]`)!
-    .click();
-  await laidOut();
-  const action = document.querySelector<HTMLElement>(`[aria-label="Set up identity: Growth"]`)!;
-  const box = action.closest<HTMLElement>(".agent-access-details")!.getBoundingClientRect();
-  const title = [...document.querySelectorAll<HTMLElement>("*")].find(
-    (el) => el.textContent === "Identity at Meta" && el.children.length === 0,
-  )!;
-  const a = action.getBoundingClientRect();
-  const t = title.getBoundingClientRect();
-  expect(box.right - a.right).toBeLessThan(24);
-  expect(a.left).toBeGreaterThan(box.left + box.width / 2);
-  expect(Math.abs(a.top + a.height / 2 - (t.top + t.height / 2))).toBeLessThan(8);
-  for (const el of action
-    .closest(".agent-access-details")!
-    .querySelectorAll<HTMLElement>("dl, .agent-access-off")) {
-    expect(el.getBoundingClientRect().top).toBeGreaterThanOrEqual(a.bottom);
-  }
-});

@@ -27,9 +27,8 @@ import (
 )
 
 // THE COMPANY'S OAUTH GRANTS, ONE IMPLEMENTATION FOR EVERY FAMILY (ADR-0075,
-// ADR-0178): an MCP server's (mcpoauth.go) and an integration's, which is a
-// consent product's (consentgrant.go) or a module's (modulegrant.go), are each
-// a named grant of a [coord.GrantFamily]. Its
+// ADR-0178): an MCP server's (mcpoauth.go) and an integration's
+// (integrationgrant.go) are each a named grant of a [coord.GrantFamily]. Its
 // refresh token is sealed at `<owner>/<name>/refresh` ([fleetsecrets.Estate]);
 // its public half is a [coord.OAuthGrant]; its access token lives only in each
 // node's memory ([oauthSource]). A renewal holds the family's lease and writes a
@@ -45,8 +44,7 @@ const oauthDomain = "mcp-oauth"
 // The bounds of a sign-in and a renewal.
 const (
 	// SignInTTL is how long a sign-in's state is accepted: a consent page,
-	// an account chosen and a second factor. Fifteen minutes, as a Slack
-	// install link's.
+	// an account chosen and a second factor.
 	SignInTTL = 15 * time.Minute
 
 	// oauthRenewAhead is how long before an access token runs out the engine
@@ -97,9 +95,6 @@ type grantKind interface {
 	// client is the client a grant was made as, the company's own client's
 	// secret resolved from the running configuration.
 	client(e *Engine, name string, c grantClient) (oauth.Client, error)
-	// accept checks an exchange's tokens against the scopes asked for and
-	// answers the scopes to record.
-	accept(tokens oauth.Tokens, asked []string) ([]string, error)
 	// keepsFixed is whether a grant that nothing renews is kept until it ends
 	// ([coord.OAuthGrant.Fixed]), rather than refused.
 	keepsFixed() bool
@@ -108,14 +103,12 @@ type grantKind interface {
 	// made and the engine refused is left unrevoked ("" to revoke it).
 	revokesReplaced() bool
 	keepFresh(ctx context.Context, e *Engine, name string, g sealedGrant) string
-	// refused is the words recorded for a renewal refused for good.
-	refused(g coord.OAuthGrant, said string, now time.Time) string
 }
 
 // kindOfKey is the kind and name a key ([grantKind.key]) names.
 func kindOfKey(key string) (grantKind, string) {
 	if name, ok := strings.CutPrefix(key, integrationKeyPrefix); ok {
-		return integrationKindOf(name), name
+		return moduleGrants{}, name
 	}
 	return mcpGrants{}, key
 }
@@ -152,8 +145,8 @@ type SignInLanding struct {
 
 // SignInLanded is a finished sign-in: what it signed in to.
 type SignInLanded struct {
-	// Name is the grant's name: an MCP server's, an integration kind or a
-	// module's connection; Title is what a person calls it.
+	// Name is the grant's name: an MCP server's or a module's connection's.
+	// Title is what a person calls it.
 	Name, Title string
 	// Integration is whether it is an integration's grant.
 	Integration bool
@@ -240,10 +233,6 @@ type oauthState struct {
 	// seen are each module's as requests are signed with them for a while
 	// ([Engine.seenGrant]).
 	seen map[string]seenGrant
-
-	// consentAt replaces Google's consent endpoints with a test's fake
-	// vendor; nil everywhere else.
-	consentAt *mcp.OAuthEndpoints
 }
 
 // fleetReady is the stores a sign-in reads and writes, or why there are none.
@@ -558,12 +547,6 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	if fixed {
 		grant.Access, grant.AccessEnds, ends = tokens.Access, tokens.Expiry, tokens.Expiry
 	}
-	scopes, err := kind.accept(tokens, sealed.Scopes)
-	if err != nil {
-		// NOT KEPT: a grant other than the one asked for is one nothing
-		// should hold.
-		return fail(err.Error()+e.dropFresh(ctx, kind, name, client, grant), again)
-	}
 	by := iam.Actor{Name: session.By, Kind: session.ByKind, OperatorID: session.OperatorID}
 	if err := e.sealGrant(ctx, estate, kind, name, grant, by); err != nil {
 		// NOT KEPT: nobody could end it otherwise.
@@ -571,7 +554,7 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	}
 	record := coord.OAuthGrant{
 		Name: name, Grant: grant.Grant, Client: string(sealed.Client.Kind), ClientID: sealed.Client.ID,
-		Issuer: ep.Issuer, Redirect: sealed.Redirect, Scopes: keptScopes(ctx, name, sealed.Scopes, scopes),
+		Issuer: ep.Issuer, Redirect: sealed.Redirect, Scopes: keptScopes(ctx, name, sealed.Scopes, grantedScopes(tokens.Scopes, sealed.Scopes)),
 		By: session.By, ByKind: session.ByKind, OperatorID: session.OperatorID, At: e.now(),
 		Expiry: instantOrNil(ends), Fixed: fixed,
 	}
@@ -1185,7 +1168,7 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 	tokens, err := oauth.Refresh(ctx, &grant.Endpoints, client, grant.Refresh, now)
 	var refused *oauth.Error
 	if errors.As(err, &refused) && refused.Definitive() {
-		said := kind.refused(record, oauthWords(err), now)
+		said := oauthWords(err)
 		e.recordRenewalRefused(ctx, fam, record, said)
 		n := needed()
 		n.failure = said

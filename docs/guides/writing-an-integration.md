@@ -117,10 +117,12 @@ Say in `agent.leaves` what stays at the app of an agent that is turned off. If a
 - **`id` is the app's own id of the event**, the same in every try and at every address. An id of the delivery makes each try a new event.
 - **`at` is when the event happened**, never when the ticket was opened: an old ticket's new comment is news.
 - **`by` is who acted.** An agent isn't woken by what it did itself. A build that it started and that failed is news to it all the same: `tell_author: true`.
+- **A comment says that it is one**: `comment: true`, or what it is on, `comment: {part: "{file}:{line}"}`. A run at work reads it as its writer's own words, and those of whom it works for before others. An edit, an approval and a request for changes are no comments, whatever words come with them.
+- **A failed check names its `commit`**, by the whole id. An agent can be at work in several runs, and the one that made the commit is the one to correct it.
 - **`about` is an id that stays**, not a title. Events about one thing are handled together.
 - **An edit wakes only whom it newly names**: `except` takes the path to who was named before, and `when: {changes.body: {present: true}}` leaves out an edit of something else.
 - **A mention is written as the app writes it.** `"@{account}"` holds the account's name, `"<@{id}>"` its id.
-- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it.
+- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it. A person of the company counts as named.
 - **What a message leaves out**, the program can look up: `fetch: {by: program}`.
 
 Replay a few recorded deliveries of the app before you publish. Most mistakes are a path that one kind of event doesn't have.

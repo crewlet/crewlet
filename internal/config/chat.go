@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"time"
@@ -22,11 +23,10 @@ import (
 type Chat struct {
 	// Backend is which chat surface this company runs.
 	//
-	// Empty DERIVES: a company that declares a vendor's chat gets `vendor`,
-	// and one that declares none gets `chatlet` — so a company that
-	// configures nothing has somewhere for its seats to talk, and a company
-	// already on Slack keeps the surface it had without reading this note.
-	Backend ChatBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=chatlet|vendor|none" desc:"Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat."`
+	// Empty DERIVES: a company connected to a module that is a chat gets
+	// `vendor`, and every other gets `chatlet`, so a company that configures
+	// nothing has somewhere for its seats to talk.
+	Backend ChatBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=chatlet|vendor|none" desc:"Which chat surface: chatlet, vendor, or none. Empty is vendor for a company with a connection to a module that is a chat, and chatlet for every other."`
 
 	// TypingStatus is when an agent shows that it is working on a message, and
 	// StatusPhrases what it says meanwhile.
@@ -58,13 +58,13 @@ const (
 	ChatChatlet ChatBackend = "chatlet"
 
 	// ChatVendor is somebody else's chat, read and written through the
-	// vendor transports.
+	// module that is connected to it.
 	//
-	// A POSTURE RATHER THAN A PRODUCT, which is where this axis differs
-	// from `tracker.backend: jira` and `knowledge.backend: confluence`: it
-	// is Slack, or a connection to a module that does the job. What the
-	// engine decides on is "people are reached on a vendor's chat", which
-	// [Company.vendorChats] answers and [Company.VendorChat] names.
+	// A POSTURE RATHER THAN A PRODUCT, which is where this axis differs from
+	// `tracker.backend: jira` and `knowledge.backend: confluence`: it is any
+	// connection to a module that does the job. What the engine decides on is
+	// "people are reached on a vendor's chat", which [Company.vendorChats]
+	// answers and [Company.VendorChat] names.
 	ChatVendor ChatBackend = "vendor"
 
 	// ChatNone is a company whose seats do not talk to people in chat at
@@ -151,58 +151,6 @@ func (s StatusPhrases) IsZero() bool {
 	return len(s.Execute) == 0 && len(s.Review) == 0 && len(s.Default) == 0
 }
 
-// chatVendor is one chat among the engine's own integrations that a [ChatVendor]
-// company can talk to people on.
-type chatVendor struct {
-	// name is the surface's own name, as [Company.DeclaresIntegration] takes
-	// it and as a client is told it ([Company.VendorChat]).
-	name string
-	// title is how a sentence names it to a person.
-	title string
-	// declaredAt is the path a company declares this surface at, or nil for a
-	// company that does not.
-	declaredAt func(c *Company) Path
-	// howToDeclare is each way in which an author does, for the refusal of a
-	// vendor backend with no vendor to talk to.
-	howToDeclare []words.Said
-	// contactKey is where a seat's `contact` has the person's account there
-	// ([org.Identity.Key]).
-	contactKey string
-}
-
-// chatVendors is every such chat, in the order a screen names them.
-//
-// STATED ONCE: whether a company declares the surface at all
-// ([Company.DeclaresIntegration]) and everything that is asked of the chat it
-// is on ([Company.vendorChats]) read it here. A list of names beside a
-// function testing the blocks by hand would tie nothing: a vendor added to
-// one would have the viewer answer `vendor` naming none, or name one the
-// backend decision never counted.
-var chatVendors = []chatVendor{
-	{
-		name:  "slack",
-		title: "Slack",
-		// THE BLOCK, OR THE FIRST SEAT CARRYING AN APP. A company with seven
-		// Slack apps on its seats may never have written the org-level block,
-		// and a refusal naming it would send its author to a line that is not
-		// there. Only the first seat: the refusal asks an author to choose a
-		// chat surface, not to read a list of every seat that has an app.
-		declaredAt: func(c *Company) Path {
-			if c.Integrations.Slack != nil {
-				return field("integrations.slack")
-			}
-			for role, path := range c.EachRole() {
-				if role.Integrations.Slack != nil {
-					return at(path, "integrations.slack")
-				}
-			}
-			return nil
-		},
-		howToDeclare: []words.Said{"integrations.slack", "a seat carrying its own Slack app"},
-		contactKey:   "slack_user_id",
-	},
-}
-
 // vendorChat is a vendor's chat that a company declares.
 type vendorChat struct {
 	VendorApp
@@ -214,18 +162,13 @@ type vendorChat struct {
 	contactKey string
 }
 
-// vendorChats are the chats of [chatVendors] the company declares, then its
-// connections to a module that does the job, whether or not it talks on a
-// vendor's. A company on one has one ([Company.validateChat]).
+// vendorChats are the company's connections to a module that does the job,
+// whether or not it talks on a vendor's. A company on one has one
+// ([Company.validateChat]).
 //
 // A module that nobody read is none of them, since what it does is not known.
 func (c *Company) vendorChats() []vendorChat {
 	var out []vendorChat
-	for _, vendor := range chatVendors {
-		if path := vendor.declaredAt(c); path != nil {
-			out = append(out, vendorChat{VendorApp{Name: vendor.name, Title: vendor.title}, path, vendor.contactKey})
-		}
-	}
 	apps := c.peopleApps()
 	for _, name := range c.Connections() {
 		d, read := c.Connected(name)
@@ -235,21 +178,11 @@ func (c *Company) vendorChats() []vendorChat {
 		chat := vendorChat{declaredAt: entry(field("integrations"), name), VendorApp: VendorApp{Name: name,
 			Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name)}}
 		if apps[name].Mention != nil {
-			chat.contactKey = org.AccountKey(name)
+			chat.contactKey = org.AccountKey(cmp.Or(apps[name].AccountAt, name))
 		}
 		out = append(out, chat)
 	}
 	return out
-}
-
-// chatVendorNamed is the vendor chat surface called name, if it is one.
-func chatVendorNamed(name string) (chatVendor, bool) {
-	for _, vendor := range chatVendors {
-		if vendor.name == name {
-			return vendor, true
-		}
-	}
-	return chatVendor{}, false
 }
 
 // VendorApp is somebody else's app that does a job of the company's: its chat, or its
@@ -485,7 +418,7 @@ func (c *Company) validateChat() error {
 	p.wrap(c.Chat.TypingStatus.validate(field("chat.typing_status")))
 
 	// THE PATHS RATHER THAN THE NAMES, because the refusals tell an author what
-	// to delete, and a Slack company may have declared Slack only on a seat.
+	// to delete.
 	vendors := c.vendorChats()
 	paths := make([]words.Said, len(vendors))
 	for i, vendor := range vendors {
@@ -521,12 +454,9 @@ func (c *Company) validateChat() error {
 	}
 	// ONCE EVERY MODULE IS READ, since the chat may be the one that was not.
 	if c.Chat.Backend == ChatVendor && len(vendors) == 0 && len(c.UnreadModules()) == 0 {
-		var ways []words.Said
-		for _, vendor := range chatVendors {
-			ways = append(ways, vendor.howToDeclare...)
-		}
-		p.add(field("chat.backend"), ErrConflict, "chat.backend: vendor needs %s",
-			words.Or(append(ways, "a connection to a module that is a chat")))
+		p.add(field("chat.backend"), ErrConflict, "chat.backend: vendor needs a connection to a module "+
+			"that is a chat, and this company has none. Install the module and connect it, or write "+
+			"%s, or %s for a company whose agents talk with nobody in chat", ChatChatlet, ChatNone)
 	}
 
 	// A CHATLET BLOCK ON A COMPANY THAT DOES NOT RUN CHATLET describes nothing, and

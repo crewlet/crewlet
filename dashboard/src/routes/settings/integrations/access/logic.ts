@@ -465,7 +465,7 @@ export function permissionCount(lane: Lane, p: Permissions | undefined): string 
 export function accessWords(lane: Lane, o: AccessObserved): string {
   if (managedOutside(lane)) return MANAGED_OUTSIDE;
   if (lane.permissions) return permissionWords(lane, o.permissions);
-  return laneWords(lane).fixed ?? levelName(lane, o.level);
+  return levelName(lane, o.level);
 }
 
 /** How a person reads one scope entry: the vendor's name for it, else the identifier stored. */
@@ -579,11 +579,7 @@ const STATUS_WORDS: Record<AccessLaneStatus, (lane: Lane) => Status> = {
   refused: () => ({ label: "Refused", tone: "danger" }),
   changed_at_vendor: (lane) => ({ label: `Changed at ${lane.name}`, tone: "warning" }),
   needs_you: () => ({ label: "Needs you", tone: "warning" }),
-  // WAITING ON THE VENDOR ALONE: nothing a person can do yet.
-  preparing: () => ({ label: "Getting ready", tone: "info", busy: true }),
   next_sync: () => ({ label: "Next sync", tone: "info" }),
-  // WORKS, ROLE UNVERIFIED: said plainly, never the checked In sync.
-  role_unchecked: () => ({ label: "Role not checked", tone: "info" }),
   in_sync: () => ({ label: "In sync", tone: "success" }),
   off_account_kept: () => ({ label: "Off, account kept", tone: "neutral" }),
   off: () => ({ label: "Off", tone: "neutral", outline: true }),

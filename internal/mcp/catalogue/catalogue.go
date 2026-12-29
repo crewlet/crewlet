@@ -125,8 +125,7 @@ type Input struct {
 	// Secret is whether the value is a credential, entered write-only.
 	Secret bool `json:"secret"`
 	// Value is a fixed value the entry sets, never a secret ("" for one the
-	// operator gives): a switch the server needs to be useful, such as the
-	// one that lets slack-mcp-server post.
+	// operator gives): a switch the server needs to be useful.
 	Value string `json:"value"`
 	// Format is how a value is spelled, for a person typing one ("Bearer
 	// <API key>"), or "".

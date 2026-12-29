@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -20,13 +19,13 @@ import (
 // Agents tab's own save, for one agent's lane.
 const SeatTool = "set_seat_access"
 
-// SeatSteps are a seat goal's own steps' ids: its agent turned on, its own
-// account invited, and its row read until it works.
-type SeatSteps struct{ On, Invite, Ready string }
+// SeatSteps are a seat goal's own steps' ids: its agent turned on, and its row
+// read until it works.
+type SeatSteps struct{ On, Ready string }
 
 // seatStepPrefixes begin every seat goal's step id, and nothing else's: a
 // colon is no handle's ([agentSteps]' "seat-<handle>").
-var seatStepPrefixes = []string{"seat-on:", "seat-invite:", "seat-ready:", "seat-own:"}
+var seatStepPrefixes = []string{"seat-on:", "seat-ready:", "seat-own:"}
 
 // SeatStepsOf are seat's step ids, KEYED BY THE AGENT, ITS LANE AND ITS
 // LEVEL: a goal for another agent or level is new steps, which inherit no
@@ -36,15 +35,14 @@ var seatStepPrefixes = []string{"seat-on:", "seat-invite:", "seat-ready:", "seat
 func SeatStepsOf(seat wire.PlanSeat) SeatSteps {
 	sum := sha256.Sum256([]byte(seat.Handle + "\x00" + seat.Lane + "\x00" + seat.Level))
 	key := hex.EncodeToString(sum[:5])
-	return SeatSteps{On: seatStepPrefixes[0] + key, Invite: seatStepPrefixes[1] + key,
-		Ready: seatStepPrefixes[2] + key}
+	return SeatSteps{On: seatStepPrefixes[0] + key, Ready: seatStepPrefixes[1] + key}
 }
 
 // ownStepID is the id of a step seat takes for itself at a module ([ownSteps]):
 // one of its file's, or a box of the agent's form, keyed as [SeatStepsOf] keys.
 func ownStepID(seat wire.PlanSeat, of string) string {
 	sum := sha256.Sum256([]byte(seat.Handle + "\x00" + seat.Lane + "\x00" + seat.Level + "\x00" + of))
-	return seatStepPrefixes[3] + hex.EncodeToString(sum[:5])
+	return seatStepPrefixes[2] + hex.EncodeToString(sum[:5])
 }
 
 // IsSeatStep reports whether id is a seat goal's step, of any agent or level.
@@ -82,14 +80,10 @@ func PreparedFor(state assistantdomain.PlanState, step string, change wire.PlanC
 // the place of.
 const AgentsOnStep = "turn-agents-on"
 
-// InviteAgentsStep is Google Play's guide step inviting each agent's own
-// account, which a seat goal's invite step takes the place of.
-const InviteAgentsStep = "invite-each-agents-account"
-
 // SeatRead is what a seat goal's plan reads of its agent at the integration,
 // as the person, every value the engine's own: the lane as the company
-// document holds it, the row's words, the agent's own identity at the
-// vendor, and what the company's connection lists.
+// document holds it, the row's words, and what the company's connection
+// lists.
 type SeatRead struct {
 	// Enabled, Level and Scope are the lane as the document holds it.
 	Enabled bool
@@ -103,10 +97,7 @@ type SeatRead struct {
 	StatusLabel, Reason, Refusal string
 	// Integration is the vendor's name for the lane.
 	Integration string
-	// Identity is the agent's own identity at the vendor where a person
-	// invites it there (a standing identity, ADR-0172), nil for any other.
-	Identity *SeatIdentity
-	// Listed is what the company's connection lists (the apps its reader
+	// Listed is what the company's connection lists (the accounts it
 	// reaches), Names each one's name where it has one apart from its id.
 	Listed []string
 	Names  map[string]string
@@ -116,39 +107,17 @@ type SeatRead struct {
 	Levelled, Scoped, ScopeRequired bool
 }
 
-// SeatIdentity is the agent's own identity at the vendor, as its identity
-// sheet says it: who to invite, with what, where, and where it stands.
-type SeatIdentity struct {
-	// Email is the identity to invite and Needs the permissions its level
-	// needs, in the vendor's words; Pages the sheet's vendor pages.
-	Email string
-	Needs string
-	Pages []string
-	// Status is the identity's status and Said the sheet's line for it;
-	// CheckedAt is when Crewlet last read it at the vendor, zero for never.
-	Status    seataccess.IdentityStatus
-	Said      string
-	CheckedAt time.Time
-}
-
-// reached reports a row whose agent reaches what it is granted: in sync, or
-// with a role the vendor shows only to an admin (Google Play without an
-// admin sign-in), which the row says.
-func reached(status seataccess.LaneStatus) bool {
-	return status == seataccess.StatusInSync || status == seataccess.StatusRoleUnchecked
-}
-
 // holds reports whether seat's goal holds as read: its row works, on, at the
 // level the goal names. A row in sync at another level (an earlier goal's
 // change applied) is not this goal's.
 func holds(seat wire.PlanSeat, read SeatRead) bool {
-	return reached(read.Status) && read.Enabled && (seat.Level == "" || read.Level == seat.Level)
+	return read.Status == seataccess.StatusInSync && read.Enabled && (seat.Level == "" || read.Level == seat.Level)
 }
 
 // otherLevel reports a row that works at a level other than the one seat's
 // goal names.
 func otherLevel(seat wire.PlanSeat, read SeatRead) bool {
-	return reached(read.Status) && read.Enabled && !holds(seat, read)
+	return read.Status == seataccess.StatusInSync && read.Enabled && !holds(seat, read)
 }
 
 // seatApps are the entries the turn-on step gives the agent: its scope where
@@ -179,11 +148,9 @@ func entryWords(entries []string, names map[string]string) string {
 }
 
 // seatSteps are the seat goal's own steps on a setup plan, every value the
-// engine's (ADR-0183): the agent turned on at its level on its entries, its
-// own identity invited at the vendor where a person invites it there, and
-// its row read until it works. where is the vendor's place the invite is
-// taken at.
-func seatSteps(in Input, name, where string) (on, invite, ready *step) {
+// engine's (ADR-0183): the agent turned on at its level on its entries, and
+// its row read until it works.
+func seatSteps(in Input, name string) (on, ready *step) {
 	seat, read := in.Seat, in.SeatRead
 	who := seat.Name
 	apps := seatApps(read)
@@ -225,39 +192,6 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 		on.done = read.Enabled && read.Level == seat.Level &&
 			!slices.ContainsFunc(apps, func(a string) bool { return !slices.Contains(read.Scope, a) })
 	}
-	if id := read.Identity; id != nil {
-		invite = &step{PlanStep: wire.PlanStep{ID: ids.Invite, Title: "Invite " + who + "'s own account",
-			Where: where, Kind: wire.PlanOutside,
-			Text: who + "'s own account is not the company reader (Crewlet's read-only account): invite " +
-				"it too, with the permissions below, on " + entryWords(apps, read.Names) + "."},
-			required: true, live: true, done: id.Status.Works()}
-		// READ, NEVER SAID: the row's own check reads the identity at the vendor.
-		invite.Watch = wire.PlanWatchRead
-		invite.Copy = []wire.PlanCopy{{Label: "Email to invite", Value: id.Email}}
-		if id.Needs != "" {
-			invite.Copy = append(invite.Copy, wire.PlanCopy{Label: "Permissions to give", Value: id.Needs})
-		}
-		if len(apps) > 0 {
-			invite.Copy = append(invite.Copy, wire.PlanCopy{Label: "Apps", Value: strings.Join(apps, ", ")})
-		}
-		invite.Outside = pageOf(in, in.Setup.Kind, id.Pages)
-		// NOT ADDABLE YET: the vendor cannot find an identity made a moment
-		// ago, so no browser run starts until it can; the plan reads it again.
-		if id.Status == seataccess.IdentityPreparing {
-			invite.Text = id.Said
-		} else {
-			invite.Browser = BrowserOf(in.Vendors, invite.Outside, "")
-		}
-		if !invite.done && id.Status != seataccess.IdentityNone && id.Status != seataccess.IdentityPreparing &&
-			id.Said != "" {
-			invite.Text = id.Said
-		}
-		// READ AFTER ITS RUN: Crewlet's read of the identity since says what
-		// the run's word cannot, and refutes it only where none is there.
-		if run, ran := in.State.Runs[ids.Invite]; ran && run.Outcome.Finished() && !invite.done {
-			invite.Check = inviteChecked(who, where, *id, run)
-		}
-	}
 	ready = &step{PlanStep: wire.PlanStep{ID: ids.Ready, Kind: wire.PlanCheckStep, Where: setup.Here,
 		Title: "Check " + who + "'s " + name + " row is In sync"}, required: true, live: true,
 		done: holds(*seat, read)}
@@ -268,10 +202,6 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 	switch {
 	case otherLevel(*seat, read):
 		ready.Text = who + " works on " + name + " at another level than " + seat.LevelName + " yet."
-	case read.Status == seataccess.StatusRoleUnchecked:
-		// MET, SAID PLAINLY: the vendor shows roles only to an admin.
-		ready.Text = "Invited. " + name + " shows roles only to an admin, so Crewlet cannot confirm " +
-			who + "'s permissions."
 	case !ready.done && read.StatusLabel != "":
 		ready.Text = who + "'s row reads " + read.StatusLabel
 		if read.Reason != "" {
@@ -280,31 +210,7 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 			ready.Text += "."
 		}
 	}
-	return on, invite, ready
-}
-
-// inviteChecked is what Crewlet's read of the agent's own identity after the
-// invite step's browser run says of it, in the engine's words: missing where
-// none is added at the vendor, pending while the vendor prepares it, and nil
-// where no read came after the run or the identity is there in another state
-// (another role, a refused token), which inviting again would not mend.
-func inviteChecked(who, where string, id SeatIdentity, run wire.PlanRun) *wire.PlanCheck {
-	if id.CheckedAt.IsZero() {
-		return nil
-	}
-	at := id.CheckedAt.UTC().Format(time.RFC3339)
-	if !checkedSince(at, run.At) {
-		return nil
-	}
-	switch id.Status {
-	case seataccess.IdentityNone:
-		return &wire.PlanCheck{Outcome: wire.PlanCheckMissing, At: at, Said: "Crewlet read " + who +
-			"'s own account at " + where + " after the browser run, and it is not added there yet."}
-	case seataccess.IdentityPreparing:
-		return &wire.PlanCheck{Outcome: wire.PlanCheckPending, At: at, Said: who +
-			"'s own account is still being prepared, so " + where + " cannot find it yet."}
-	}
-	return nil
+	return on, ready
 }
 
 // seatGoal is a seat goal's own check: its agent's row works, and where not,

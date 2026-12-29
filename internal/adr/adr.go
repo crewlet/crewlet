@@ -131,6 +131,12 @@ var Unenforced = []Exemption{
 			"is nothing left for a gate to look at.",
 	},
 	{
+		ID: "ADR-0139",
+		Why: "The chat whose workspace this record is about is read by an " +
+			"installed module's program now, and that is in a repository no " +
+			"gate here reads.",
+	},
+	{
 		ID: "ADR-0144",
 		Why: "The integration this record governed is an installed module's now, " +
 			"so its code left the engine, and a module's program is in a " +

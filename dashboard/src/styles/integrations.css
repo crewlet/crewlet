@@ -514,23 +514,6 @@ a.int-feed-what:hover {
   color: var(--color-text-primary);
 }
 
-/* AN AGENT'S ROW IN A CARD'S ROSTER.
- *
- * The console's shape: the agent's own mark, then a name and one line under
- * it, then what it holds on the right. The mark is what makes the roster read
- * as a list of the company's agents rather than a list of settings, which is
- * the whole reason the roster is there.
- */
-.int-seat-row {
-  align-items: center;
-  gap: var(--spacing-3);
-}
-.int-seat-row .int-row-identity {
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
 /* What configures the connection, folded away from what makes it.
  *
  * The console asks three things to connect an app. This engine also receives
@@ -612,151 +595,6 @@ a.int-feed-what:hover {
   padding-top: var(--spacing-5);
 }
 
-/* ONE AGENT'S OWN BLOCK in the setup dialog, for an app whose credentials
-   live on the seat. Folded, because the same two questions are asked once per
-   agent: a ten-agent company opened twenty inputs in one scroll with no way
-   to see how many were left, and the dialog now opens as the roster it is. */
-.int-seat-form {
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  /* THE RUNG ABOVE ITS GROUND. This block lives inside a modal, and a modal
-   paints the panel rung. */
-  background: var(--color-surface-elevated);
-}
-.int-seat-form + .int-seat-form {
-  margin-top: calc(var(--spacing-3) - var(--spacing-5));
-}
-.int-seat-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-3) var(--spacing-4);
-  cursor: pointer;
-  list-style: none;
-  border-radius: var(--radius-md);
-}
-.int-seat-summary::-webkit-details-marker {
-  display: none;
-}
-/* The marker says which way it opens, and is the same one the More settings
-   fold draws, so two disclosures in one dialog are one idea. */
-.int-seat-summary::before {
-  content: "";
-  flex: 0 0 auto;
-  width: 0;
-  height: 0;
-  border-left: 4px solid currentColor;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  color: var(--color-text-tertiary);
-  transition: transform var(--motion-duration-fast) var(--motion-easing-default);
-}
-.int-seat-form[open] > .int-seat-summary::before {
-  transform: rotate(90deg);
-}
-/* A HOVER IS AN INTERACTION STATE, so it takes the interaction token rather
-   than a structural rung. It used to reach for the rung above the page, which
-   worked only while `.int-seat-form` stood on the page itself; the form is on
-   the raised rung now (it opens inside a modal, and a modal paints the panel
-   one), so naming that same rung here drew the summary in its own parent's
-   colour and the block lost its hover affordance entirely. `--color-surface-hover`
-   is a translucent overlay, so it lifts whatever it lands on, which is what
-   every other hover in the product already uses. */
-.int-seat-summary:hover {
-  background: var(--color-surface-hover);
-}
-/* The badge sits at the far end, so a column of blocks reads down its right
-   edge as a list of what is left to do. */
-.int-seat-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.int-seat-fields {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-5);
-  padding: 0 var(--spacing-4) var(--spacing-4);
-}
-
-/* THE APP DEFINITION AN OPERATOR PASTES, inside the agent's own block.
-   FOLDED, because it is forty lines of JSON and the two boxes under it are
-   what the form is for: it is opened once per agent, at the start. */
-/* A ROW OF THE AGENT'S BLOCK, ruled off from the fields above it, never a
-   second bordered box inside the block's own frame. */
-.int-manifest {
-  border-top: 1px solid var(--color-border-default);
-  padding-top: var(--spacing-3);
-}
-/* The label, the aside, and the Copy button on one line: copying is what an
-   operator does with this, and a button below the fold is one they have to
-   open it to reach. */
-.int-manifest-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  width: auto;
-}
-/* THE SAME MARKER THE OTHER DISCLOSURES DRAW, because a fold that gives no
-   sign of being one is a line of text somebody has to discover by clicking. */
-.int-manifest-summary::before {
-  content: "";
-  flex: 0 0 auto;
-  width: 0;
-  height: 0;
-  border-left: 4px solid currentColor;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  color: var(--color-text-tertiary);
-  transition: transform var(--motion-duration-fast) var(--motion-easing-default);
-}
-.int-manifest[open] > .int-manifest-summary::before {
-  transform: rotate(90deg);
-}
-.int-manifest-summary > span:first-of-type {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.int-manifest > .int-manifest-text {
-  margin-top: var(--spacing-3);
-}
-/* IT SCROLLS RATHER THAN WRAPS. A wrapped manifest is not one a person can
-   read against the app they already have, and a dialog that grew to forty
-   lines of JSON would push its own buttons off the screen. */
-.int-manifest-text {
-  width: 100%;
-  max-height: 260px;
-  margin: 0;
-  overflow: auto;
-  padding: var(--spacing-3);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-elevated);
-  color: var(--color-text-secondary);
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-compact);
-  line-height: 1.5;
-  white-space: pre;
-  -webkit-user-select: all;
-  user-select: all;
-}
-
-/* The link that finishes an agent off, at the far end of its row, so a
-   column of them reads down one edge. */
-.int-row-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
 .int-row-badges {
   display: flex;
   align-items: center;
@@ -832,19 +670,6 @@ details > summary.int-summary::-webkit-details-marker {
   display: none;
 }
 
-/* A section heading inside the setup dialog, for a tool the engine reaches
-   over more than one surface. */
-/* A SURFACE'S HEADING in a sheet that sets up several (Atlassian's Jira and
-   Confluence): a real subheading in the words as written, never the
-   uppercase eyebrow, which under "Connect Slack" repeated the vendor. */
-.int-section {
-  margin: 0;
-  font-family: var(--font-family-sans);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: var(--font-letter-spacing-normal);
-  color: var(--color-text-primary);
-}
 .int-findings {
   margin: var(--spacing-1) 0 0;
   padding-left: var(--spacing-4);
@@ -895,7 +720,7 @@ details > summary.int-summary::-webkit-details-marker {
   border-color: var(--color-text-muted);
 }
 
-/* A connection's products, Google's or a module's: a row each, its control at the row's end. */
+/* An installed app's products: a row each, its control at the row's end. */
 .int-products {
   list-style: none;
   margin: 0;
@@ -913,15 +738,6 @@ details > summary.int-summary::-webkit-details-marker {
 }
 .int-product + .int-product {
   border-top: 1px solid var(--color-edge-hairline);
-}
-.int-product--preview {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-.int-product[data-focused] {
-  background: var(--color-surface-hover);
-}
-.int-product-mark {
-  margin-top: 2px;
 }
 .int-product-main {
   display: flex;
@@ -947,44 +763,6 @@ a.int-product-name:hover {
   align-items: center;
   min-height: 24px;
 }
-/* A product's next step, under its state, on the inset a step is drawn on. */
-.int-google-next {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin-top: var(--spacing-2);
-  padding: var(--spacing-3);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-inset);
-}
-.int-google-next > p {
-  margin: 0;
-}
-.int-google-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-3);
-}
-.int-google-lead {
-  margin: 0 0 var(--spacing-3);
-}
-.int-google-reader {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-.int-google-disconnect {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-3);
-  margin-top: var(--spacing-4);
-}
-.int-google-disconnect > p {
-  margin: 0;
-}
-
 /* On a phone the switch keeps the name's end, and the words take the width under it. */
 @media (width < 640px) {
   .int-product {

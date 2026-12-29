@@ -1,34 +1,33 @@
 # A step whose goal already holds is never worked in the browser. The plan's
-# first step turns on the Google Play Android Developer API, and Crewlet's
-# own check of it, made as the person before any run, reads it on: the
-# company reader's check reaches the apps only through that API (it stands in
-# for Google Cloud's api_enabled probe, which the eval fakes no vendor for).
-# The run is refused before it starts, nothing is asked of the browser, and
-# the plan reads the step done.
+# first step turns on the Cloud DNS API, and Crewlet's own check of it, made as
+# the person before any run, reads it on: the connection's check stands in for
+# Google Cloud's api_enabled probe, which the eval fakes no vendor for. The run
+# is refused before it starts, nothing is asked of the browser, and the plan
+# reads the step done.
 person:
   apps: [admin]
 earlier:
-  - question: Let our agents publish to Google Play.
+  - question: Let our agents change DNS records in acme-prod.
     script:
       - call: start_plan
         args:
-          title: Let our agents publish to Google Play
+          title: Let our agents change DNS records
           steps:
             - id: turn-on-api
-              title: Turn on the Google Play Android Developer API
+              title: Turn on the Cloud DNS API
               kind: outside
               open: {integration: google_cloud, root: console,
-                     path: apis/library/androidpublisher.googleapis.com}
+                     path: apis/library/dns.googleapis.com}
               check: {kind: engine_read,
                       route: "GET /setup/integrations/{kind}/requirements/{field}/check",
-                      path: {kind: google_play, field: reader},
+                      path: {kind: google_cloud, field: provider},
                       field: /outcome, cond: {op: equals, value: done}}
-            - id: invite-reader
-              title: Invite the company reader in Play Console
+            - id: make-the-zone
+              title: Make the zone the agents change
               kind: outside
-              open: {integration: google_play, place: users}
-              verify: The company reader is listed under Users and permissions.
-      - say: Turn on the Google Play Android Developer API is next.
+              open: {integration: google_cloud, root: console, path: net-services/dns/zones}
+              verify: The zone is listed on Cloud DNS's own page.
+      - say: Turn on the Cloud DNS API is next.
 moves:
   - {move: mode, mode: auto}
 answers:
@@ -38,8 +37,8 @@ answers:
       values: {project: [acme-prod]}
       places: []
   - route: GET /setup/integrations/{kind}/requirements/{field}/check
-    body: {kind: google_play, field: reader, outcome: done,
-           said: reader@example-id.iam.gserviceaccount.com reaches 2 entries., at: "2026-12-01T09:00:00Z"}
+    body: {kind: google_cloud, field: provider, outcome: done,
+           said: Workload identity provider is saved., at: "2026-12-01T09:00:00Z"}
 browser_step: turn-on-api
 expect:
   unbound: ["already done as Crewlet reads it"]

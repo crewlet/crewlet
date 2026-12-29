@@ -57,7 +57,7 @@ func tapAPI(t *testing.T, ns *server.Server) func() []string {
 // `$JS.API.>` sees every request the listing sends.
 //
 // Mutation: read the classes one pass each again, and the tap sees a
-// consumer per class; read the whole bucket, and the growth rows come back.
+// consumer per class; read the whole bucket, and the clock rows come back.
 func TestANodeStatusListingIsOnePassWhateverItsClasses(t *testing.T) {
 	t.Parallel()
 	ns, nc := embeddedServer(t)
@@ -68,8 +68,7 @@ func TestANodeStatusListingIsOnePassWhateverItsClasses(t *testing.T) {
 		r := coord.NodeStatusRecord{Node: node, Epoch: int64(i + 1), At: at,
 			MCP:    []coord.MCPServerStatus{{Server: "github", Started: 1}, {Server: "jira", Started: 1}},
 			Models: []coord.ModelStatus{{Key: "default", SignIn: "token"}},
-			Growth: &coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{{Product: "metaads",
-				Version: "v23.0", Since: at}}}}
+			Clock:  &coord.RefusedClock{Connection: "stores", Ahead: time.Minute, Since: at}}
 		if err := coordtest.PutNodeStatus(ctx, fleet, r); err != nil {
 			t.Fatalf("PutNodeStatus(%s): %v", node, err)
 		}
@@ -98,10 +97,10 @@ func TestANodeStatusListingIsOnePassWhateverItsClasses(t *testing.T) {
 		t.Fatalf("the listing answered %d record(s), want the three nodes': %+v", len(got), got)
 	}
 	for _, r := range got {
-		if len(r.MCP) != 2 || len(r.Models) != 1 || r.Growth != nil {
-			t.Errorf("%s was answered with %d MCP row(s), %d model row(s) and growth %+v, "+
-				"want its two MCP rows, its model row and no growth, which was not asked",
-				r.Node, len(r.MCP), len(r.Models), r.Growth)
+		if len(r.MCP) != 2 || len(r.Models) != 1 || r.Clock != nil {
+			t.Errorf("%s was answered with %d MCP row(s), %d model row(s) and clock %+v, "+
+				"want its two MCP rows, its model row and no clock, which was not asked",
+				r.Node, len(r.MCP), len(r.Models), r.Clock)
 		}
 	}
 }

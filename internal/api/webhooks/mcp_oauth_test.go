@@ -27,7 +27,7 @@ func (s *scriptedSignIns) CompleteSignIn(_ context.Context, l webhooks.Landing) 
 	defer s.mu.Unlock()
 	s.landed = append(s.landed, l)
 	if l.State == "integration" {
-		return webhooks.Landed{Name: "google_play", Title: "Google Play", Integration: true}, nil
+		return webhooks.Landed{Name: "shop", Title: "Acme Shop", Integration: true}, nil
 	}
 	if l.State != "good" {
 		return webhooks.Landed{}, &webhooks.SignInRefusal{Status: http.StatusBadRequest,
@@ -80,7 +80,7 @@ func TestTheSignInCallbackShowsNothingItWasSent(t *testing.T) {
 	// AN INTEGRATION'S SIGN-IN LANDS ON THE SAME ADDRESS, and its page names
 	// the integration and where to go back to.
 	if res := mcpLanding(t, e, "code=abc&state=integration"); res.Code != http.StatusOK ||
-		!strings.Contains(res.Body.String(), "Signed in to Google Play") ||
+		!strings.Contains(res.Body.String(), "Signed in to Acme Shop") ||
 		!strings.Contains(res.Body.String(), "Settings, Integrations") {
 		t.Fatalf("an integration's finished sign-in = %d:\n%s", res.Code, res.Body.String())
 	}

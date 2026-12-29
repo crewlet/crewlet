@@ -317,7 +317,7 @@ yet, and finds it by listing or by its id. `search_messages` is half of each:
 which rooms it may rank over is a chat read and carries the chat log's floor,
 while its ranking index is the node's own and carries none, so a seat woken by a
 message may not find it by search yet and finds it by reading the room. A
-vendor's wake (a Slack message, a Jira issue) carries no position, because what
+vendor's wake (a chat message, a Jira issue) carries no position, because what
 changed is in another company's system.
 
 So a seat's `linearizable` reads do not make it see its own trigger. They buy

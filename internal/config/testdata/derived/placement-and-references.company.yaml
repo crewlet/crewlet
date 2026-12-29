@@ -7,7 +7,7 @@ name: Acme
 roles:
   - name: Founder
     kind: human
-    contact: {slack_user_id: U0FOUNDER}
+    contact: {atlassian_account_id: acc-founder}
     manages: [product-lead, hiring, ghost]
   - name: Designer
     unit: product
@@ -21,6 +21,6 @@ units:
       - name: Product Lead
       - name: Sarah Chen
         kind: human
-        contact: {slack_user_id: U0SARAH}
+        contact: {atlassian_account_id: acc-sarah}
   - name: Hiring
     id: hiring

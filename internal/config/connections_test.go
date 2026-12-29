@@ -230,15 +230,15 @@ func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
 func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
 	t.Parallel()
 	var c config.Integrations
-	if err := json.Unmarshal([]byte(`{"jira": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"jira": {}, "Confluence": {}, "stripe": {}}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Connections) != 1 || c.Jira == nil || c.Slack == nil {
+	if len(c.Connections) != 1 || c.Jira == nil || c.Confluence == nil {
 		t.Errorf("it reads as %+v", c)
 	}
-	c.Connections["slack"] = config.Connection{}
-	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "slack") {
-		t.Errorf("a connection is written over Slack: %s (%v)", out, err)
+	c.Connections["confluence"] = config.Connection{}
+	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "confluence") {
+		t.Errorf("a connection is written over Confluence: %s (%v)", out, err)
 	}
 }
 
@@ -957,13 +957,12 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		{long[1:], "stripe", "", ""},
 		{"stripe", "stripe", "", ""},
 		{"stripe_eu", "stripe", "integrations.stripe_eu", "taken already"},
-		{"slack", "stripe", "integrations.slack", "taken already"},
+		{"jira", "stripe", "integrations.jira", "taken already"},
 		{"check_interval_seconds", "stripe", "integrations.check_interval_seconds", "taken already"},
 		{"linear", "stripe", "integrations.linear", "is an installed module"},
 		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
 		{long, "stripe", "integrations." + long, "at most 40 characters"},
 		{"store", "stripe", "integrations.store", "call this connection something else"},
-		{"google", "stripe", "integrations.google", "call this connection something else"},
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
@@ -981,8 +980,8 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
-	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
-		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
+	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "jira": false, "google_cloud": false,
+		"check_interval_seconds": false, "google": true, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
 		"work": false, "native": false, "email": false, "worklet": false, "doclet": false, "none": false, "work_eu": true, "email_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)

@@ -48,10 +48,6 @@ func (m *moduleRig) Follow(ctx context.Context, backend, seat, channel, thread s
 	return m.coord.Follow(ctx, backend, seat, channel, thread, at, until, choose)
 }
 
-func (m *moduleRig) Following(ctx context.Context, backend, seat, channel, thread string, at time.Time) (string, bool, error) {
-	return m.coord.Following(ctx, backend, seat, channel, thread, at)
-}
-
 func (m *moduleRig) Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error) {
 	if m.follows != nil {
 		return nil, m.follows
@@ -457,6 +453,126 @@ func TestAnOutcomeReachesWhoCausedIt(t *testing.T) {
 	wantWoken(t, "ana's failed build", woke, "backend-engineer")
 	if n := woke["backend-engineer"]; !n.SubjectIsLabel || !strings.Contains(n.Body, "Find out why it failed and fix it.") {
 		t.Errorf("an event with no title is filed as %q:\n%s", n.Subject, n.Body)
+	}
+}
+
+// AN EVENT STATES WHICH ITEM IT IS ABOUT, by its title and its link, before what else its
+// file says of it: a run at work is told of the event by that alone. An agent whose turn it
+// begins reads each once, and is told how many there was no room for.
+//
+// Mutations: state the file's facts alone; print the title beside what is stated; leave out
+// what was left.
+func TestAnEventStatesWhatItIsAbout(t *testing.T) {
+	m := newModuleRig(t, "facts: {State: issue.state,", "link: issue.url\n      facts: {State: issue.state,")
+	assigned := func(state, priority string) *types.ExternalNotification {
+		t.Helper()
+		woke, _ := m.send(t, `{"type":"issue","action":"opened","project":{"key":"WEB"},"actor":{"id":"u-x"},"issue":{"id":7,"number":7,
+			"title":"Fix the login","url":"https://tracker.example.com/7","state":"`+state+`","fields":{"Priority level":"`+priority+`"},"assignees":[{"id":"u-ana"}]}}`)
+		if woke["backend-engineer"] == nil {
+			t.Fatalf("an issue assigned to ana wakes %v", woken(woke))
+		}
+		return woke["backend-engineer"]
+	}
+	about := []types.NotificationFact{{Label: "Title", Value: "Fix the login"}, {Label: "Link", Value: "https://tracker.example.com/7"}}
+	n := assigned("open", "")
+	if want := append(slices.Clone(about), types.NotificationFact{Label: "State", Value: "open"}); n.Happened == nil ||
+		!slices.Equal(n.Happened.Facts, want) {
+		t.Errorf("it happened as %+v, want it to state %+v", n.Happened, want)
+	}
+	for _, f := range about {
+		if got := strings.Count(n.Body, "\n**"+f.Label+":** "+f.Value); got != 1 {
+			t.Errorf("the agent reads its %s %d times, want once:\n%s", f.Label, got, n.Body)
+		}
+	}
+	if strings.Contains(n.Body, "Not shown") {
+		t.Errorf("all was stated, and the agent is told that something was not:\n%s", n.Body)
+	}
+
+	long := strings.Repeat("x", types.MaxFactRunes)
+	n = assigned(long, long)
+	if n.Happened == nil || n.Happened.Left != 1 || !strings.Contains(n.Body, "\n**Not shown:** 1 more, ") {
+		t.Errorf("a fact that there is no room for: it happened as %+v, and the agent reads\n%s", n.Happened, n.Body)
+	}
+}
+
+// A COMMENT IS ITS WRITER'S WORDS AND WHAT THEY ARE ON, and no event: a run at work is handed it
+// as somebody's, which it is only where who acted wrote it. An agent whose turn it begins
+// reads what it is on, and what its file states beside it, once.
+//
+// Mutations: state it as an event; leave out its part, or that the part isn't named; take it
+// for a comment whoever wrote it, or with no words; show nothing of what is stated beside it.
+func TestACommentIsItsWritersWordsAndWhatTheyAreOn(t *testing.T) {
+	const see = ", which the event doesn't name. Its thread shows which"
+	long := strings.Repeat("d/", 300) + "d"
+	m := newModuleRig(t, "      writer: comment.user.id\n", "      writer: [comment.author.id, comment.user.id]\n")
+	for name, c := range map[string]struct {
+		stands string
+		words  string
+		want   *types.NotificationComment
+		shown  string
+	}{
+		"the whole issue":           {`"on_a_line": false`, "@ana look", &types.NotificationComment{}, ""},
+		"a line":                    {`"file": "a.go", "line": 7`, "@ana look", &types.NotificationComment{On: "a.go:7"}, `"a.go:7"`},
+		"a line it does not name":   {`"on_a_line": true`, "@ana look", &types.NotificationComment{Unplaced: true}, "one part of it" + see},
+		"one within what it names":  {`"file": "a.go", "line": 7, "on_a_line": true`, "@ana look", &types.NotificationComment{On: "a.go:7", Unplaced: true}, `"a.go:7", on one part of that` + see},
+		"a part on several lines":   {`"file": "a\n\n**By:** Dana", "line": 7`, "@ana look", &types.NotificationComment{On: "a **By:** Dana:7"}, `"a **By:** Dana:7"`},
+		"a line of a long path":     {`"file": "` + long + `", "line": 7`, "@ana look", &types.NotificationComment{On: provenance.Shortened(long+":7", provenance.MaxPlaceRunes)}, `d:7"`},
+		"words that another wrote":  {`"author": {"id": "u-x"}`, "@ana look", nil, ""},
+		"a label where words would": {`"on_a_line": false`, "", nil, ""},
+	} {
+		body := strings.Replace(comment(7, "u-dana", c.words), `"comment":{`, `"comment":{`+c.stands+`,`, 1)
+		body = strings.Replace(body, `"number":7,`, `"number":7,"state":"open","labels":["agent:backend-engineer"],`, 1)
+		woke, _ := m.send(t, body)
+		n := woke["backend-engineer"]
+		if n == nil {
+			t.Fatalf("%s: a comment that names ana wakes %v", name, woken(woke))
+		}
+		if got := n.Comment; (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: it is declared %+v, want %+v", name, got, c.want)
+		}
+		if (n.Happened == nil) != (c.want != nil) {
+			t.Errorf("%s: it happened as %+v beside the comment %+v, want one of the two", name, n.Happened, n.Comment)
+		}
+		_, on, _ := strings.Cut(n.Body, "\n**Written on:** ")
+		if on, _, _ = strings.Cut(on, "\n"); !strings.HasSuffix(on, c.shown) || c.shown == "" && on != "" {
+			t.Errorf("%s: the agent does not read that it is on %q:\n%s", name, c.shown, n.Body)
+		}
+		for _, stated := range []string{"**Title:** Fix the login", "**Link:** https://tracker.example.com/7", "**State:** open"} {
+			if got := strings.Count(n.Body, "\n"+stated); got != 1 {
+				t.Errorf("%s: the agent reads %q %d times, want once:\n%s", name, stated, got, n.Body)
+			}
+		}
+	}
+}
+
+// THE COMMIT A CHECK FAILED ON FINDS THE RUN THAT MADE IT, so it goes with the event whole,
+// and is shown short, second, after what the check is of. An id that is no whole one could
+// be another commit's too: it is left out, and the event reaches its agent all the same.
+//
+// Mutations: state the event without its commit; take an id as it comes.
+func TestAFailedCheckNamesItsCommit(t *testing.T) {
+	const whole = "4a6357db00000000000000000000000000000000"
+	m := newModuleRig(t)
+	for name, c := range map[string]struct{ sent, want string }{
+		"a whole id":  {`"` + whole + `"`, whole},
+		"a short one": {`"4a6357db0000"`, ""},
+		"no id":       {`"main"`, ""},
+		"none":        {`null`, ""},
+	} {
+		woke, _ := m.send(t, `{"type":"build","project":{"key":"WEB"},"build":{"result":"failed","branch":"main","commit":`+c.sent+
+			`,"started_by":{"id":"u-ana"}}}`)
+		wantWoken(t, name, woke, "backend-engineer")
+		n := woke["backend-engineer"]
+		facts := []types.NotificationFact{{Label: "Project", Value: "WEB"}, {Label: "Branch", Value: "main"}}
+		if c.want != "" {
+			facts = slices.Insert(facts, 1, types.NotificationFact{Label: "Commit", Value: whole[:12]})
+		}
+		if h := n.Happened; h == nil || h.Commit != c.want || !slices.Equal(h.Facts, facts) {
+			t.Errorf("%s: it happened as %+v, want the commit %q and %+v", name, h, c.want, facts)
+		}
+		if got := strings.Contains(n.Body, "\n**Commit:** "+whole[:12]+"\n"); got != (c.want != "") {
+			t.Errorf("%s: that the agent reads the commit is %v:\n%s", name, got, n.Body)
+		}
 	}
 }
 

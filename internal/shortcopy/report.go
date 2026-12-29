@@ -101,10 +101,11 @@ func (r *record) untolds(now time.Time) {
 	}
 }
 
-// uncomparedSince is what [Watch.Uncompared] says at now, but of no copy that is no longer written, which stream_writes_stopped tells of.
+// uncomparedSince is what [Watch.Uncompared] says at now, but of no copy that a closer look has proven whole since the last look, and of
+// none that is no longer written, which stream_writes_stopped tells of.
 func (r *record) uncomparedSince(now time.Time) (out []Uncompared) {
 	for of, since := range r.untold {
-		if now.Sub(since) >= unclearFor && r.own[of.stream].writes != writingStopped {
+		if now.Sub(since) >= unclearFor && !r.proofs[of].stands() && r.own[of.stream].writes != writingStopped {
 			out = append(out, Uncompared{Stream: of.stream, Beside: r.names.of(of.against), Since: since, Why: r.whyUnclear(of.stream, of.against, now)})
 		}
 	}

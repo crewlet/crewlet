@@ -160,7 +160,7 @@ export function reviewParts(changes: ChangeSet): {
     on(c.holder, pair(REFERENCE_WORD[c.kind] ?? c.kind, c.from, null));
   }
   for (const { subject, before, after } of changes.seatSettings) {
-    company(pair(subject, before ? `@${before}` : null, after ? `@${after}` : null));
+    company(pair(subject, before, after));
   }
 
   const follows: ConsequenceFact[] = [];

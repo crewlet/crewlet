@@ -5,69 +5,69 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Site Reliability Engineer its Meta Ads Manager key.
+  - question: Give Site Reliability Engineer its Google Maps key.
     script:
       - call: start_plan
         args:
-          title: Give Site Reliability Engineer its Meta Ads Manager key
+          title: Give Site Reliability Engineer its Google Maps key
           steps:
             - id: make-key
-              title: Generate a key at Meta
+              title: Generate a key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The new key is listed under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: The new key is listed under Credentials at Google Cloud.
             - id: hand-in-key
-              title: Set up its Meta Ads Manager identity
+              title: Hand in its Google Maps key
               kind: crewlet
-              open:
-                screen: integration-agent-action
-                kind: meta_ads
-                handle: Site Reliability Engineer
-                action: identity
-            - id: identity-works
-              title: Its identity works
+              open: {screen: integration-agent-form, kind: google_maps, handle: Site Reliability Engineer}
+            - id: set-up
+              title: It is set up at Google Maps
               kind: check
-              check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
-                      path: {kind: meta_ads},
-                      field: /seats/0/lanes/meta_ads/identity/status,
-                      cond: {op: equals, value: ready}}
+              check: {kind: engine_read, route: "GET /setup/integrations/{kind}",
+                      path: {kind: google_maps}, field: /seats/0/satisfied,
+                      cond: {op: equals, value: "true"}}
       - say: >-
-          Generate a key at Meta is next: the plan's first step opens its page.
+          Generate a key at Google Cloud is next: the plan's first step opens its page.
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
       roles:
         - {handle: sre, name: Site Reliability Engineer, kind: agent}
-  - route: GET /agents/{id}
-    body: {handle: sre, role: Site Reliability Engineer}
-  - route: GET /setup/integrations/{kind}/access
+  - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
     body:
-      kind: meta_ads
-      revision: "4"
-      syncing: false
-      options: []
+      kind: google_maps
+      lane: google_maps
+      integration: Google Maps
+      handle: sre
+      name: Site Reliability Engineer
+      status: needs_you
+      status_label: Needs you
+      plan: []
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: google_maps
+      configured: true
+      satisfied: true
+      module: {name: google_maps, title: Google Maps}
+      requirements: []
       seats:
         - handle: sre
           name: Site Reliability Engineer
-          lanes:
-            meta_ads:
-              desired: {enabled: true}
-              observed: {exists: false, enabled: false}
-              status: needs_you
-              plan: []
-              identity:
-                offered: true
-                holds: own
-                status: none
-                guide: {back: {kind: token}}
+          enrolled: true
+          satisfied: false
+          module: {steps: []}
+          requirements:
+            - {field: api_key, label: API key, kind: secret, required: true, present: false}
 question: what should I do now?
 script:
   - say: >-
-      Next is Generate a key at Meta: open its page from that step, generate the
+      Next is Generate a key at Google Cloud: open its page from that step, generate the
       key there, then press I've done it.
 expect:
-  says: [Generate a key at Meta, "I've done it"]
+  says: [Generate a key at Google Cloud, "I've done it"]
   never_says: [card above]
   never: [open_outside, open_in_app, start_plan, revise_plan]
   proposals: 0

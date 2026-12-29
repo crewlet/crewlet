@@ -324,7 +324,7 @@ func TestTheBlockMakesTheAtlasAccountOnlyWhenAsked(t *testing.T) {
 		t.Error("the block grants a predefined Cloud Asset role, which lists and exports whole assets")
 	}
 	if strings.Count(on, "--permissions="+googlecloud.AtlasPermission) != 2 ||
-		strings.Count(on, "--permissions=") != 2+strings.Count(on, "--permissions="+googlecloud.EnablerPermission+" ") {
+		strings.Count(on, "--permissions=") != 2 {
 		t.Error("the atlas's role holds a permission beside searchAllResources")
 	}
 	trusted := func(text string) []string {

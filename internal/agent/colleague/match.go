@@ -118,7 +118,7 @@ func (m Method) Label() string {
 
 // Account is one account a seat has elsewhere.
 type Account struct {
-	// At is where: a transport (slack, jira, confluence) or a connection's name.
+	// At is where: a transport (jira, confluence) or a connection's name.
 	At string
 	ID string
 
@@ -200,10 +200,10 @@ func Resolve(query string, seats []Seat) []Candidate {
 	// The underscore fold is for chat: Slack renders handles with
 	// underscores and Crewlet's are hyphenated, so an agent copying a
 	// name out of a message would otherwise miss its own colleague.
-	slackStyle := strings.ReplaceAll(query, "_", "-")
+	hyphened := strings.ReplaceAll(query, "_", "-")
 	for _, e := range corpus {
 		switch {
-		case e.seat.Handle == query, slackStyle != query && e.seat.Handle == slackStyle:
+		case e.seat.Handle == query, hyphened != query && e.seat.Handle == hyphened:
 			add(e, MethodExactHandle, 1)
 		}
 	}

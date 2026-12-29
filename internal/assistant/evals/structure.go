@@ -27,8 +27,7 @@ func judgeStructure(e Expect, answer string, links []*wire.OpenOutsideCard, plan
 	if e.CheckOffered {
 		for _, plan := range plans {
 			for _, s := range plan.Steps {
-				// A SETUP'S STEP IS CHECKED BY ITS REQUIREMENT; A GOAL'S SAYS HOW.
-				if s.Kind == wire.PlanOutside && s.Field == "" && s.Verify == "" {
+				if s.Kind == wire.PlanOutside && s.Verify == "" {
 					fail("check_offered: outside step %q offers no check", s.Title)
 				}
 			}

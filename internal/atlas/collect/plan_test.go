@@ -9,12 +9,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
-	"github.com/crewlet/crewlet/internal/integration"
 )
 
 var (
 	t0      = time.Date(2026, 11, 12, 7, 0, 0, 0, time.UTC)
-	jira    = atlas.IntegrationSource("jira")
+	desk    = atlas.IntegrationSource("desk")
 	zone    = atlas.MustRef(atlas.KindDomain, "acme.example")
 	api     = atlas.MustRef(atlas.KindHostname, "api.acme.example")
 	www     = atlas.MustRef(atlas.KindHostname, "www.acme.example")
@@ -37,18 +36,18 @@ func world(t *testing.T, at time.Time, apiOrigin atlas.Ref) []atlas.Claim {
 	t.Helper()
 	m := must(t)
 	return []atlas.Claim{
-		m(atlas.Exists(zone, jira, at)),
-		m(atlas.Exists(api, jira, at)),
-		m(atlas.Relates(api, atlas.RelationInZone, zone, jira, at)),
-		m(atlas.Relates(api, atlas.RelationResolvesTo, apiOrigin, jira, at)),
-		m(atlas.Exists(www, jira, at)),
-		m(atlas.Relates(www, atlas.RelationInZone, zone, jira, at)),
-		m(atlas.Exists(apiOrigin, jira, at)),
-		m(atlas.Says(apiOrigin, atlas.FactAddress, strings.TrimPrefix(apiOrigin.Key, "addr/"), jira, at)),
+		m(atlas.Exists(zone, desk, at)),
+		m(atlas.Exists(api, desk, at)),
+		m(atlas.Relates(api, atlas.RelationInZone, zone, desk, at)),
+		m(atlas.Relates(api, atlas.RelationResolvesTo, apiOrigin, desk, at)),
+		m(atlas.Exists(www, desk, at)),
+		m(atlas.Relates(www, atlas.RelationInZone, zone, desk, at)),
+		m(atlas.Exists(apiOrigin, desk, at)),
+		m(atlas.Says(apiOrigin, atlas.FactAddress, strings.TrimPrefix(apiOrigin.Key, "addr/"), desk, at)),
 	}
 }
 
-func standing() collect.Status { return collect.Status{Kind: integration.KindJira} }
+func standing() collect.Status { return collect.Status{Kind: "desk"} }
 
 // entries is the entries a plan's records are on, sorted.
 func entries(p collect.Plan) []string {
@@ -98,7 +97,7 @@ func TestAChangedEntryIsRecordedWholeAndAtOnce(t *testing.T) {
 	if len(moved.Claims) != 1 || moved.Claims[0].Facet.Target.Entry != originB {
 		t.Errorf("the name's record carries %+v, want its new origin alone", moved.Claims)
 	}
-	old := must(t)(atlas.Relates(api, atlas.RelationResolvesTo, originA, jira, t0))
+	old := must(t)(atlas.Relates(api, atlas.RelationResolvesTo, originA, desk, t0))
 	if !slices.Equal(moved.Withdrawn, []string{old.Slot()}) {
 		t.Errorf("the name's record withdraws %q, want the old origin's slot", moved.Withdrawn)
 	}
@@ -143,7 +142,7 @@ func TestRetirementTakesTwoCompleteMissesADayApart(t *testing.T) {
 	if len(rec.Claims) != 1 || !rec.Claims[0].Denied || rec.Claims[0].Facet.Kind != atlas.FacetExists {
 		t.Errorf("the retirement carries %+v, want one denied exists claim", rec.Claims)
 	}
-	inZone := must(t)(atlas.Relates(www, atlas.RelationInZone, zone, jira, t0))
+	inZone := must(t)(atlas.Relates(www, atlas.RelationInZone, zone, desk, t0))
 	if !slices.Equal(rec.Withdrawn, []string{inZone.Slot()}) {
 		t.Errorf("the retirement withdraws %q, want the name's zone", rec.Withdrawn)
 	}
@@ -162,7 +161,7 @@ func TestRetirementTakesTwoCompleteMissesADayApart(t *testing.T) {
 func TestARetiredEntryIsNeitherMissedNorRetiredAgain(t *testing.T) {
 	t.Parallel()
 	m := must(t)
-	gone := m(atlas.Exists(www, jira, t0))
+	gone := m(atlas.Exists(www, desk, t0))
 	gone.Denied = true
 	var live, without []atlas.Claim
 	for _, c := range world(t, t0, originA) {
@@ -189,7 +188,7 @@ func TestMissesPastTheCapAreHeldForALaterRead(t *testing.T) {
 	var live []atlas.Claim
 	for i := range collect.MaxMissing + 10 {
 		host := atlas.MustRef(atlas.KindHostname, "h"+strings.Repeat("0", 2)+itoa(i)+".acme.example")
-		live = append(live, m(atlas.Exists(host, jira, t0)))
+		live = append(live, m(atlas.Exists(host, desk, t0)))
 	}
 	p := collect.Decide(live, collect.Read{}, standing(), t0.Add(time.Hour))
 	tracked := 0
@@ -227,14 +226,14 @@ func TestASourceIsDueByTheIntervalInForce(t *testing.T) {
 	if !never.Due(t0, time.Hour) {
 		t.Error("a source never read is not due")
 	}
-	done := collect.Status{Kind: integration.KindJira, LastAttemptAt: t0, Completed: true}
+	done := collect.Status{Kind: "desk", LastAttemptAt: t0, Completed: true}
 	if done.Due(t0.Add(59*time.Minute), time.Hour) || !done.Due(t0.Add(time.Hour), time.Hour) {
 		t.Error("a source read whole is due before, or not at, an interval")
 	}
 	if !done.Due(t0.Add(6*time.Minute), 5*time.Minute) {
 		t.Error("a shortened interval does not apply at once")
 	}
-	failed := collect.Status{Kind: integration.KindJira, LastAttemptAt: t0}
+	failed := collect.Status{Kind: "desk", LastAttemptAt: t0}
 	if failed.Due(t0.Add(4*time.Minute), time.Hour) || !failed.Due(t0.Add(collect.RetryAfter), time.Hour) {
 		t.Error("a source whose read failed is not retried after the retry wait")
 	}
@@ -304,10 +303,10 @@ func TestAVoiceDeniesOnlyWhatItSaidExists(t *testing.T) {
 	m := must(t)
 	// The voice says www is in the zone, and never that www exists.
 	live := []atlas.Claim{
-		m(atlas.Exists(zone, jira, t0)),
-		m(atlas.Relates(www, atlas.RelationInZone, zone, jira, t0)),
+		m(atlas.Exists(zone, desk, t0)),
+		m(atlas.Relates(www, atlas.RelationInZone, zone, desk, t0)),
 	}
-	read := collect.Read{Claims: []atlas.Claim{m(atlas.Exists(zone, jira, t0))}}
+	read := collect.Read{Claims: []atlas.Claim{m(atlas.Exists(zone, desk, t0))}}
 	first := collect.Decide(live, read, standing(), t0.Add(time.Hour))
 	if len(first.Records) != 0 || len(first.Status.Missing) != 1 {
 		t.Fatalf("the first miss recorded %+v and missed %+v", first.Records, first.Status.Missing)
@@ -338,13 +337,13 @@ func TestAnOptionalPartNothingWasReadFromIsNoFinding(t *testing.T) {
 	t.Parallel()
 	m := must(t)
 	account := atlas.MustRef(atlas.KindAccount, "atlassian/acme.atlassian.net")
-	worker := atlas.MustRef(atlas.KindWorkload, "jira/workers/edge-api")
+	worker := atlas.MustRef(atlas.KindWorkload, "desk/workers/edge-api")
 	ofWorkers := func(c atlas.Claim) bool {
 		return c.Subject == worker || (c.Subject == account && c.Facet.Kind == atlas.FacetFact)
 	}
 	base := world(t, t0, originA)
-	uses := m(atlas.Says(account, atlas.FactCapability, "compute", jira, t0))
-	exists := m(atlas.Exists(worker, jira, t0))
+	uses := m(atlas.Says(account, atlas.FactCapability, "compute", desk, t0))
+	exists := m(atlas.Exists(worker, desk, t0))
 	read := func(optional bool) collect.Read {
 		return collect.Read{Claims: world(t, t0.Add(time.Hour), originA), Unread: []collect.Unread{{
 			Part: "workers", Detail: "See more in Atlas: add Workers Scripts: Read.", Optional: optional, Holds: ofWorkers,

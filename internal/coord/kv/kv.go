@@ -723,7 +723,11 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 				return nil // a peer's start raised it since, or a request of this one's did
 			}
 			// ITS COPIES AS THEY STAND, with what the stream says of them, never this
-			// node's: they are the whole fleet's to change (coord.FleetSettings).
+			// node's: they are the whole fleet's to change (coord.FleetSettings). ALSO
+			// WHILE ONE IS TAKEN ANEW (internal/shortcopy), whose lowered count and
+			// mark a request on its way as they are lifted may bring back, for the
+			// leader to lift: nobody repeats this write, and nodes that start together
+			// lift a mark only later in their start.
 			want.Replicas, want.Metadata = facts.count, facts.metadata
 			from = facts.age
 			//metaterm:bound a metadata write's (jsapi.ChangeSettings)

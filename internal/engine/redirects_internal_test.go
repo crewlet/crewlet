@@ -33,38 +33,24 @@ func TestAGrantKeepsTheRedirectItsSignInCameBackThrough(t *testing.T) {
 		t.Errorf("the MCP grant's redirect = %q, want %q", got, movedTo)
 	}
 
-	g := newFakeGoogle(t)
-	ca, cb, _ := consentNodes(t, g)
-	const client = "123456789012-redirectkept.apps.googleusercontent.com"
-	kind := consentProduct(t, "redirect_kept", client, nil)
-	consentSignIn(t, g, ca, cb, kind, client)
-	grant, found, err := ca.IntegrationGrant(t.Context(), kind)
+	club := newClubVendor(t)
+	ca, cb, _ := clubNodes(t, club)
+	clubSignIn(t, club, ca, cb, "club")
+	grant, found, err := ca.backends.Fleet.OAuthGrant(t.Context(), coord.IntegrationGrantFamily, "club")
 	if err != nil || !found || grant.Redirect != movedTo {
-		t.Errorf("the consent grant's redirect = %q (found %t, %v), want %q", grant.Redirect, found, err, movedTo)
+		t.Errorf("the module's grant's redirect = %q (found %t, %v), want %q", grant.Redirect, found, err, movedTo)
 	}
 }
 
 // THE REDIRECT NOTICE NAMES EXACTLY THE CLIENTS A PERSON REGISTERED WHOSE LAST
-// SIGN-IN CAME BACK ELSEWHERE: a Google client once however many products share
-// it, the product last signed in first, an MCP server's own client; never a dcr, cimd or service identity's, a
-// grant recorded without a redirect, a server turned off, or a grant made as
-// another client than the one configured now. A client clears once it signs in
-// through the new address, a shared one through any product, and the notice
-// once none is left.
+// SIGN-IN CAME BACK ELSEWHERE: an MCP server's own client; never a dcr, cimd or
+// service identity's, a grant recorded without a redirect, a server turned off,
+// or a grant made as another client than the one configured now. A client clears
+// once it signs in through the new address, and the notice once none is left.
 //
-// Mutation: compare a shared client's first grant instead of its newest, or
-// drop the client ID check on an MCP grant, and the list is wrong.
+// Mutation: drop the client ID check on an MCP grant, and the list is wrong.
 func TestTheRedirectNoticeNamesEveryRegisteredClientSignedInElsewhere(t *testing.T) {
 	t.Parallel()
-	const (
-		shared = "123456789012-redirectshared.apps.googleusercontent.com"
-		alone  = "210987654321-redirectalone.apps.googleusercontent.com"
-		before = "345678901234-redirectbefore.apps.googleusercontent.com"
-	)
-	sharedA := consentProduct(t, "redirect_shared_a", shared, nil)
-	sharedB := consentProduct(t, "redirect_shared_b", shared, nil)
-	aloneKind := consentProduct(t, "redirect_alone", alone, nil)
-	unrecorded := consentProduct(t, "redirect_unrecorded", before, nil)
 	company := companyFor(t, `
 name: Acme
 mcp_servers:
@@ -106,39 +92,34 @@ mcp_servers:
 	e := &Engine{backends: &Backends{Fleet: fleet}, webhookBase: "https://crewlet.example.com"}
 	e.epoch.current.Store(company)
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	put := func(fam coord.GrantFamily, name, client, id, redirect string, when time.Time) {
+	mcp := coord.MCPGrantFamily
+	put := func(name, client, id, redirect string, when time.Time) {
 		t.Helper()
 		g := coord.OAuthGrant{Name: name, Grant: uuid.New(), Client: client, ClientID: id,
-			Issuer: "https://issuer.example.com", Redirect: redirect, By: "jane.doe", ByKind: iam.ActorHuman, At: when}
-		if fam.Resourced {
-			g.Resource = "https://" + name + ".example.com/mcp"
-		}
-		if held, found, err := fleet.OAuthGrant(t.Context(), fam, name); err != nil {
+			Issuer: "https://issuer.example.com", Resource: "https://" + name + ".example.com/mcp",
+			Redirect: redirect, By: "jane.doe", ByKind: iam.ActorHuman, At: when}
+		if held, found, err := fleet.OAuthGrant(t.Context(), mcp, name); err != nil {
 			t.Fatal(err)
 		} else if found {
 			g.Version = held.Version
-			if _, wrote, err := fleet.UpdateOAuthGrant(t.Context(), fam, g); err != nil || !wrote {
+			if _, wrote, err := fleet.UpdateOAuthGrant(t.Context(), mcp, g); err != nil || !wrote {
 				t.Fatalf("update %s: %t, %v", name, wrote, err)
 			}
 			return
 		}
-		if _, created, err := fleet.CreateOAuthGrant(t.Context(), fam, g); err != nil || !created {
+		if _, created, err := fleet.CreateOAuthGrant(t.Context(), mcp, g); err != nil || !created {
 			t.Fatalf("create %s: %t, %v", name, created, err)
 		}
 	}
-	google, mcp := coord.IntegrationGrantFamily, coord.MCPGrantFamily
-	put(google, string(sharedB), "own", shared, movedFrom, at)
-	put(google, string(aloneKind), "own", alone, movedTo, at)
-	put(google, string(unrecorded), "own", before, "", at)
-	put(mcp, "own-stale", "own", "own-stale-client", movedFrom, at)
-	put(mcp, "own-current", "own", "own-current-client", movedTo, at)
-	put(mcp, "own-unrecorded", "own", "own-unrecorded-client", "", at)
-	put(mcp, "own-off", "own", "own-off-client", movedFrom, at)
-	put(mcp, "own-replaced", "own", "an-earlier-client", movedFrom, at)
-	put(mcp, "by-dcr", "dcr", "registered-client", movedFrom, at)
-	put(mcp, "by-cimd", "cimd", "https://old-tunnel.example.com/webhooks/mcp-oauth/client-metadata.json",
+	put("own-stale", "own", "own-stale-client", movedFrom, at)
+	put("own-current", "own", "own-current-client", movedTo, at)
+	put("own-unrecorded", "own", "own-unrecorded-client", "", at)
+	put("own-off", "own", "own-off-client", movedFrom, at)
+	put("own-replaced", "own", "an-earlier-client", movedFrom, at)
+	put("by-dcr", "dcr", "registered-client", movedFrom, at)
+	put("by-cimd", "cimd", "https://old-tunnel.example.com/webhooks/mcp-oauth/client-metadata.json",
 		movedFrom, at)
-	put(mcp, "service", "own", "service-client", movedFrom, at)
+	put("service", "own", "service-client", movedFrom, at)
 
 	read := func() []notice.Notice {
 		t.Helper()
@@ -153,28 +134,17 @@ mcp_servers:
 		t.Fatalf("the notices are %+v, want one naming %s", got, movedTo)
 	}
 	want := []notice.RegisteredClient{
-		{Vendor: notice.VendorGoogle, ID: shared, Label: "123456789012-redirect…",
-			Uses: []notice.ClientUse{{Name: string(sharedB), Title: "Consent " + string(sharedB)},
-				{Name: string(sharedA), Title: "Consent " + string(sharedA)}},
-			Redirect: movedFrom, At: at},
 		{Vendor: notice.VendorMCP, ID: "own-stale-client", Label: "own-stale",
 			Uses: []notice.ClientUse{{Name: "own-stale", Title: "own-stale"}}, Redirect: movedFrom, At: at},
 	}
 	if !slices.EqualFunc(got[0].Redirect.Clients, want, equalClient) {
 		t.Errorf("the stale clients are\n%+v\nwant\n%+v", got[0].Redirect.Clients, want)
 	}
-	if got[0].Title != "Add the new redirect URI to 2 OAuth clients" {
+	if got[0].Title != "Add the new redirect URI to 1 OAuth client" {
 		t.Errorf("the title is %q", got[0].Title)
 	}
 
-	// THE SHARED CLIENT SIGNED IN THROUGH THE NEW ADDRESS by its other product
-	// lists it now, whatever the first product's older grant says.
-	put(google, string(sharedA), "own", shared, movedTo, at.Add(time.Hour))
-	if got := read(); len(got) != 1 || len(got[0].Redirect.Clients) != 1 ||
-		got[0].Redirect.Clients[0].Label != "own-stale" || got[0].Title != "Add the new redirect URI to 1 OAuth client" {
-		t.Fatalf("after the shared client signed in again the notices are %+v, want own-stale alone", got)
-	}
-	put(mcp, "own-stale", "own", "own-stale-client", movedTo, at.Add(time.Hour))
+	put("own-stale", "own", "own-stale-client", movedTo, at.Add(time.Hour))
 	if got := read(); len(got) != 0 {
 		t.Errorf("with every client signed in through %s the notices are %+v, want none", movedTo, got)
 	}
@@ -186,7 +156,10 @@ func equalClient(a, b notice.RegisteredClient) bool {
 }
 
 // THE APP A MODULE'S SIGN-IN IS MADE AS is a client that a person registered: once the
-// engine's address moved, its page is named, once for all that sign in as it.
+// engine's address moved, its page is named, once for all that sign in as it, the one
+// last signed in first, until any of them signs in through the new address.
+//
+// Mutation: read a shared app's first grant instead of its newest, and it is named still.
 func TestTheRedirectNoticeNamesAModulesApp(t *testing.T) {
 	t.Parallel()
 	v := newClubVendor(t)
@@ -202,5 +175,47 @@ func TestTheRedirectNoticeNamesAModulesApp(t *testing.T) {
 	if err != nil || len(clients) != 1 || clients[0].Vendor != notice.VendorModule || clients[0].ID != "crewlet" ||
 		clients[0].Label != "Acme Club" || clients[0].Redirect != a.CallbackURL() || !slices.Equal(clients[0].Uses, want) {
 		t.Errorf("the clients are %+v, %v", clients, err)
+	}
+	stale := func() int {
+		t.Helper()
+		clients, err := a.RegisteredClients(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, no := range notice.FromRedirects(a.CallbackURL(), clients) {
+			n += len(no.Redirect.Clients)
+		}
+		return n
+	}
+	for _, e := range []*Engine{a, b} {
+		e.webhookBase, e.externalBase = "https://moved.example.com", "https://moved.example.com"
+	}
+	if n := stale(); n != 1 {
+		t.Errorf("after the address moved %d apps are named, want the one", n)
+	}
+	clock.advance(time.Minute)
+	clubSignIn(t, v, a, b, "club")
+	if n := stale(); n != 0 {
+		t.Errorf("after a sign-in through the new address %d apps are named", n)
+	}
+}
+
+// ONE CLIENT ID AT TWO ISSUERS IS TWO CLIENTS: each issuer keeps its own list of
+// redirects, so a sign-in through the new address at one says nothing of the other.
+//
+// Mutation: tell clients apart by their ID alone, and the second is never named.
+func TestOneClientIDAtTwoIssuersIsTwoClients(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	got := sharedClients([]clientSignIn{
+		{use: notice.ClientUse{Name: "club"}, id: "crewlet", issuer: "https://club.example.com"},
+		{use: notice.ClientUse{Name: "club_eu"}, id: "crewlet", issuer: "https://eu.club.example.com"},
+	}, map[string]coord.OAuthGrant{
+		"club":    {ClientID: "crewlet", Redirect: movedTo, At: at.Add(time.Hour)},
+		"club_eu": {ClientID: "crewlet", Redirect: movedFrom, At: at},
+	})
+	if len(got) != 2 || got[0].Redirect != movedTo || got[1].Redirect != movedFrom {
+		t.Errorf("the clients are %+v, want each issuer's own", got)
 	}
 }

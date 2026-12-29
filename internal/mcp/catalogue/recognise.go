@@ -117,8 +117,7 @@ func recognise(l Launch) (*Entry, *recognition, bool) {
 }
 
 // launches recognises a local server whose command or one of its arguments
-// names one of the packages (`npx -y @korotovsky/slack-mcp-server`, a
-// container image).
+// names one of the packages (`uvx mcp-atlassian==0.23.1`, a container image).
 func launches(packages ...string) func(Launch) bool {
 	return func(l Launch) bool {
 		if l.Transport != TransportStdio {

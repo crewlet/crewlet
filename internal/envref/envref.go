@@ -2,7 +2,7 @@
 // every reader.
 //
 // A config value may POINT AT a secret instead of carrying it:
-// "${SLACK_BOT_TOKEN_CEO}" is a reference, resolved at construction time.
+// "${ATLASSIAN_TOKEN_CEO}" is a reference, resolved at construction time.
 // Several independent parts of the engine have to agree on what a reference
 // looks like — the config resolver substitutes them, secret redaction SKIPS
 // them (a reference is an inert pointer, not a secret at rest), provisioners
@@ -197,7 +197,7 @@ func Expand(value string, lookup func(name string) (string, bool)) (expanded str
 //
 // A literal comes back trimmed. A whole reference comes back as the variable's
 // value, or EMPTY when unset, never its own literal text: a raw
-// "${SLACK_BOT_TOKEN_CEO}" matches nothing any vendor accepts, so passing it
+// "${ATLASSIAN_TOKEN_CEO}" matches nothing any vendor accepts, so passing it
 // through makes a seat authenticate as nobody, far from the config that named
 // it. A nil lookup reads the process environment.
 //
@@ -222,7 +222,7 @@ func Resolve(value string, lookup func(name string) (string, bool)) string {
 
 // SealedName is the one name a sealed value is derived under: VENDOR_FIELD,
 // plus _SEAT for a value that belongs to one seat, upper-snaked
-// (`SLACK_BOT_TOKEN_SRE`, `GITHUB_APP_KEY_SENIOR_ENGINEER`).
+// (`ATLASSIAN_TOKEN_SRE`, `ATLASSIAN_EMAIL_SENIOR_ENGINEER`).
 //
 // The one naming function for setup.SecretNameFor, seataccess.SinkName and the
 // org model's tool binding (config): it lives in this leaf because config is

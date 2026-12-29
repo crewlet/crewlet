@@ -111,7 +111,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 `hosts` is a list of at most 32. A request goes nowhere else, and whoever installs the module is shown the list. An entry is one of:
 
 - a host: `api.example.com`, with a port where it needs one;
-- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network;
+- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network, and only one that the company gave: its `default` is shown with the hosts, and reached on the public internet;
 - a host with a part that is a choice, or a text with a shape: `"{company.region}.example.com"`;
 - a mapping, for a host of which the program chooses a part:
 
@@ -170,7 +170,7 @@ A module may hold several products that share one connection to the vendor. Each
 | `hint` | | *Words* under the field, at most 160 |
 | `more` | | *Words* behind "Learn more", at most 600 |
 | `example` | | A made-up answer. Not for a secret |
-| `default` | | The answer where nobody gives one. Not for a secret |
+| `default` | | The answer where nobody gives one. Not for a secret. A `url`'s begins with `https://` |
 | `optional` | | `true` where nobody has to answer. Such a setting is folded away. Not beside a `default`, except for a toggle |
 | `none` | | For the kind `agent` alone: the answer "nobody" in words, which the form offers first |
 | `only` | | Another setting of the same half and the answer (one or a list) under which this one is asked: `{plan: team}` |
@@ -375,7 +375,7 @@ By name, at most 12. Their tools reach an agent as `<connection>_<tool>`.
 
 ## People
 
-Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote.
+Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote. A [product](#products) that leaves `people` out goes by its module's, so a person's one account is for the module and for each such product.
 
 | Key | | What it holds |
 |---|---|---|
@@ -501,7 +501,9 @@ A **handshake** is answered and never read as an event:
 | `title`, `link` | | *Values* |
 | `text`, `writer` | | *Values*: what somebody wrote, and who |
 | `whole` | | `true` where `text` is all of the thing's text again |
+| `comment` | | `true` where somebody has just written `text` and nothing else happened, or what they wrote it on: `part`, a *value* such as `"{file}:{line}"`, and `unnamed`, a condition for one that is on a part the delivery doesn't name. A run at work gets a comment as its writer's own words, and any other event as something that happened. Whoever acted is the writer, so `writer` can be left out. Needs `for`, `text` and an account in `by`. Not beside `whole`, `commit` or `chat`, whose messages are comments already |
 | `facts` | | Short pairs shown with it, at most 12. Not beside `chat` |
+| `commit` | | A *value*: the whole id of the commit it is about, such as the one that a failed check ran on. Of an agent's runs at work, the one that made that commit is told of the event. It is shown as the fact `Commit`. Only with `for`, and not beside `chat` |
 | `work` | | The item it is about: `id` (*needed*), `key` and `project`, all *values* |
 | `chat` | | Where a message stands in the company's chat: `channel` and `message` (*needed*), `thread`, all *values*, and `direct`, `true` for one only its readers see. Needs the job [`chat`](#jobs) |
 | `answer` | | The module's tool that answers here: `with`, its name (*needed*), and `args`, *values* by name |
@@ -528,7 +530,7 @@ Beside one of them may stand:
 | `except` | A path to who was named before, with `account` or `mention` |
 | `because` | Why it reaches them, said to them |
 | `waits` | `true` where somebody waits for this agent's answer |
-| `otherwise` | `true` for an entry that counts only where none before it named anybody |
+| `otherwise` | `true` for an entry that counts only where none before it named anybody of the company: an agent, or a [person](#people) by their account. A person is not woken, and counts all the same |
 
 ## Tools
 
@@ -562,6 +564,8 @@ An **argument**:
 | `final` | | `true` where nobody can undo it |
 
 With `by: program` the program says of each call what it does and what would be sent. The engine adds an argument `reason` to a tool that asks.
+
+Once a module has a tool that asks, the credentials of a connection to it stay under `integrations` in the company document: a change that names the variable of one anywhere else is refused ([Connecting an installed module](../getting-started/configuration.md#connecting-an-installed-module)).
 
 ### Spend
 

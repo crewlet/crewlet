@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -12,38 +11,28 @@ import (
 // those that take grants, and a module that gives permissions one by one. Mutation: list the first lane alone and the other goes missing.
 func TestRequestAccessNamesEveryGrantLane(t *testing.T) {
 	t.Parallel()
-	desk := newGrantDesk()
-	desk.company = hubCompany(t, "")
+	desk := newGrantDesk(t)
 	got := requestOf(t, newFakeTracker(), desk, map[string]any{"integration": "no-such-app", "permission": "any"})
 	if !got.Failed {
 		t.Fatal("a grant was asked on an integration that is none")
 	}
-	for _, lane := range []seataccess.Lane{seataccess.LaneGoogleCloud, "hub"} {
+	for _, lane := range []seataccess.Lane{"robots", "hub"} {
 		if !strings.Contains(got.Output, "`"+string(lane)+"`") {
 			t.Errorf("it is told %q, which leaves out %s", got.Output, lane)
 		}
 	}
 }
 
-// A GRANT NAMING NO ENTRY IS ASKED WHERE ITS LANE APPLIES IT: a role on Google
-// Cloud with no projects is the agent's own projects, never every project the
-// company's agents reach.
+// A GRANT NAMING NO ENTRY IS ASKED WHERE ITS LANE APPLIES IT, in the words the
+// lane has for that and never another's.
 func TestAnUnscopedRequestIsAskedInItsLanesReach(t *testing.T) {
 	t.Parallel()
-	desk := newGrantDesk()
-	desk.want = seataccess.Desired{Enabled: true, Level: "viewer", Scope: []string{"web"}}
-	desk.opts = seataccess.Options{Lane: seataccess.LaneGoogleCloud,
-		Levels: []seataccess.Level{{ID: "viewer"}, {ID: "operator"}, {ID: "administer"}},
-		Grants: []seataccess.GrantEntry{{ID: "roles/container.admin", Name: "Kubernetes Engine Admin",
-			ScopeKind: "project", Write: true}},
-		GrantScope: []string{"web", "data"}}
 	trk := newFakeTracker()
-	got := requestOf(t, trk, desk, map[string]any{"integration": "google_cloud", "permission": "roles/container.admin"})
+	got := requestOf(t, trk, newGrantDesk(t), map[string]any{"permission": "Origin Write"})
 	if got.Failed {
 		t.Fatalf("the request failed: %s", got.Output)
 	}
-	q := trk.patched[0].Comment.Decision.Question
-	if !strings.Contains(q, "the agent's own projects") || strings.Contains(q, "agents reach") {
-		t.Errorf("question %q, want the agent's own projects", q)
+	if q := trk.patched[0].Comment.Decision.Question; !strings.Contains(q, "every project it reaches") {
+		t.Errorf("question %q, want the reach the robots' definition names", q)
 	}
 }

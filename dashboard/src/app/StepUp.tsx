@@ -101,8 +101,7 @@ function useSignedInSession(): SessionAnswer | null {
 }
 
 export function StepUpHost() {
-  // ASKING, and who asked where it was not the person's own press ("" for them).
-  const [asking, setAsking] = useState<{ requestedBy: string } | null>(null);
+  const [asking, setAsking] = useState(false);
   // THE ANSWER THE TRANSPORT IS WAITING ON. A ref rather than state, because
   // settling it is a side effect of closing the dialog, not something to
   // render — and it must be settled whichever way the dialog goes, the host
@@ -111,10 +110,10 @@ export function StepUpHost() {
 
   useEffect(() => {
     const uninstall = setStepUpConfirmer(
-      (requestedBy) =>
+      () =>
         new Promise<boolean>((resolve) => {
           settle.current = resolve;
-          setAsking({ requestedBy: requestedBy ?? "" });
+          setAsking(true);
         }),
     );
     return () => {
@@ -129,10 +128,10 @@ export function StepUpHost() {
   const done = (confirmed: boolean) => {
     settle.current?.(confirmed);
     settle.current = null;
-    setAsking(null);
+    setAsking(false);
   };
 
-  return <StepUpDialog requestedBy={asking.requestedBy} onDone={done} />;
+  return <StepUpDialog onDone={done} />;
 }
 
 /** The step-up ceremony's state: the person's answers, its wait, and the engine's refusal. */
@@ -361,14 +360,7 @@ function CeremonyButtons({ c, onCancel }: { c: Ceremony; onCancel: () => void })
   );
 }
 
-function StepUpDialog({
-  requestedBy,
-  onDone,
-}: {
-  /** Who asked, said in one line; "" for the person's own press. */
-  requestedBy: string;
-  onDone: (confirmed: boolean) => void;
-}) {
+function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
   const c = useCeremony(onDone);
   return (
     <Modal
@@ -383,11 +375,6 @@ function StepUpDialog({
       onSubmit={() => void c.confirm()}
       footer={<CeremonyButtons c={c} onCancel={() => onDone(false)} />}
     >
-      {requestedBy ? (
-        <Text as="p" variant="caption" tone="secondary">
-          {requestedBy}
-        </Text>
-      ) : null}
       <CeremonyFields c={c} />
     </Modal>
   );

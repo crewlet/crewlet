@@ -14,7 +14,7 @@ import (
 // stays a party.
 //
 // The control is the registry every node built before the directory existed:
-// the org view alone, which went on attributing a suspended founder's Slack
+// the org view alone, which went on attributing a suspended founder's chat
 // messages to the founder's seat. The same org with the directory's reading
 // applied resolves that account to nobody, while the seat itself still answers
 // by handle, because a mention of the founder and a colleague line in a prompt
@@ -27,7 +27,7 @@ func TestAWithheldSeatRegistersNoContactIdentity(t *testing.T) {
 	// THE CONTROL: the org view alone routes to the suspended founder.
 	chartOnly := notify.NewRegistry(o, nil)
 	chartOnly.ReconcileHumanContacts(o, env(nil), notify.Standing{})
-	if _, ok := chartOnly.ByExternalID("slack", "U0FOUNDER"); !ok {
+	if _, ok := chartOnly.ByExternalID("lounge", "U-Dana"); !ok {
 		t.Fatal("the org-view-only registry does not route the founder at all, " +
 			"so nothing below can show a withdrawal")
 	}
@@ -38,7 +38,7 @@ func TestAWithheldSeatRegistersNoContactIdentity(t *testing.T) {
 	r := notify.NewRegistry(o, nil)
 	rec := r.ReconcileHumanContacts(o, env(nil), suspended)
 
-	for ns, id := range map[string]string{"slack": "U0FOUNDER", "github": "danaf"} {
+	for ns, id := range map[string]string{"lounge": "U-Dana", "github": "danaf"} {
 		if p, ok := r.ByExternalID(ns, id); ok {
 			t.Errorf("a suspended holder's %s account still resolves to %q", ns, p.Handle)
 		}
@@ -60,6 +60,33 @@ func TestAWithheldSeatRegistersNoContactIdentity(t *testing.T) {
 	}
 }
 
+// A SEAT THAT DECLARES NO ACCOUNT IS WITHHELD AS ANY OTHER IS: agents are told by it that
+// its holder can't be reached, where they would hear that the person reads their work.
+//
+// Mutation: pass over a seat with no contact before its holder's standing is looked at.
+func TestASuspendedHolderWithNoAccountIsWithheldToo(t *testing.T) {
+	t.Parallel()
+	for name, contact := range map[string]*org.HumanContact{"no contact": nil, "an empty one": {}} {
+		o := company()
+		o.Roles[2].Contact = contact
+		o.Normalize()
+		r := notify.NewRegistry(o, nil)
+		rec := r.ReconcileHumanContacts(o, env(nil), notify.StandingOf([]notify.Holder{
+			{Seat: "dana-founder", Stage: iam.StageSuspended},
+		}))
+		if why, ok := r.Withholding("dana-founder"); !ok || why != notify.WithheldSuspended {
+			t.Errorf("%s: the founder's seat is reported as %q/%v, want suspended", name, why, ok)
+		}
+		if rec.Withheld != 0 || rec.Unresolved != 0 {
+			t.Errorf("%s: reconciled %+v, want no identity counted", name, rec)
+		}
+		r.ReconcileHumanContacts(o, env(nil), notify.StandingOf(nil))
+		if _, ok := r.Withholding("dana-founder"); ok {
+			t.Errorf("%s: a reinstated founder still reports as withheld", name)
+		}
+	}
+}
+
 // REINSTATING SOMEBODY RESTORES THEIR IDENTITIES, and reconciling the SAME
 // registry against a moved reading withdraws and restores exactly as a contact
 // edit does — so the rule does not depend on the engine always building fresh.
@@ -72,7 +99,7 @@ func TestAMovedStandingWithdrawsAndRestoresOnOneRegistry(t *testing.T) {
 	r.ReconcileHumanContacts(o, env(nil), notify.StandingOf([]notify.Holder{
 		{Seat: "dana-founder", Stage: iam.StageActive},
 	}))
-	if _, ok := r.ByExternalID("slack", "U0FOUNDER"); !ok {
+	if _, ok := r.ByExternalID("lounge", "U-Dana"); !ok {
 		t.Fatal("an active holder's identity did not register")
 	}
 
@@ -82,7 +109,7 @@ func TestAMovedStandingWithdrawsAndRestoresOnOneRegistry(t *testing.T) {
 	if rec.Withdrawn != 2 {
 		t.Errorf("a suspension withdrew %d identities, want 2", rec.Withdrawn)
 	}
-	if _, ok := r.ByExternalID("slack", "U0FOUNDER"); ok {
+	if _, ok := r.ByExternalID("lounge", "U-Dana"); ok {
 		t.Error("the suspended holder still resolves")
 	}
 
@@ -92,7 +119,7 @@ func TestAMovedStandingWithdrawsAndRestoresOnOneRegistry(t *testing.T) {
 	if rec.Registered != 2 {
 		t.Errorf("reinstating registered %d identities, want 2", rec.Registered)
 	}
-	if p, ok := r.ByExternalID("slack", "U0FOUNDER"); !ok || p.Handle != "dana-founder" {
+	if p, ok := r.ByExternalID("lounge", "U-Dana"); !ok || p.Handle != "dana-founder" {
 		t.Errorf("reinstating did not restore the founder's account: %+v", p)
 	}
 	if _, ok := r.Withholding("dana-founder"); ok {
@@ -217,7 +244,7 @@ func TestABindingWithholdsTheSeatItNames(t *testing.T) {
 	o := company()
 	o.Roles = append(o.Roles, &org.Role{
 		Name: "Sam Second", Kind: org.KindHuman, DeclaredHandle: "sam",
-		Contact: &org.HumanContact{SlackUserID: "U0SECOND"},
+		Contact: &org.HumanContact{Accounts: map[string]string{"lounge": "U-Sam"}},
 	})
 	o.Normalize()
 

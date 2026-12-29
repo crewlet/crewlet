@@ -8,17 +8,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
 // declared is every probe an integration declares.
 func declared() check.Probes {
-	var all check.Probes
-	for _, ps := range []check.Probes{googleplay.Probes(), googlecloud.Probes()} {
-		all = append(all, ps...)
-	}
-	return all
+	return googlecloud.Probes()
 }
 
 // EVERY DECLARED PROBE IS BOUND AND DOCUMENTED: it says what it reads with,
@@ -47,7 +42,7 @@ func TestEveryDeclaredProbeIsBoundAndDocumented(t *testing.T) {
 			t.Errorf("docs/concepts/checks.md has no row for %s", key)
 		}
 	}
-	if len(seen) < 3 {
-		t.Errorf("%d probes declared, want the three the checks page lists", len(seen))
+	if len(seen) == 0 {
+		t.Error("no probe is declared, and the checks page lists one")
 	}
 }

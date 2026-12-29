@@ -171,7 +171,7 @@ export function RecentChanges({
   accounts = NO_ACCOUNTS,
   said = false,
 }: {
-  /** The product whose changes are listed (`meta_ads`), or the connection to an installed app. */
+  /** The product whose changes are listed (`google_play`), or the connection to an installed app. */
   product: string;
   /** Each account the product reaches, by ID: its name and currency. */
   accounts?: ReadonlyMap<string, CapAccount>;

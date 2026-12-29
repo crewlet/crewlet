@@ -11,7 +11,8 @@ import (
 // the company's people can be asked once a connection for their account there, and
 // the engine keeps it with their seat. From then on it knows who acted and who
 // wrote in an event, where [Event.By] and [Event.Writer] hold that same account,
-// and agents know how to name them.
+// and agents know how to name them. A product that says nothing of it goes by its
+// module's: one account of a person's is for both ([Definition.KnowsPeople]).
 type People struct {
 	// Label is what the vendor calls such an account, as a form asks for it, and
 	// Hint how a person finds their own.
@@ -32,6 +33,15 @@ type People struct {
 
 // personPlace is the one place of a [People.Mention].
 const personPlace = "id"
+
+// KnowsPeople is how d's vendor knows a person: as d says or, for a product that says
+// nothing of it, as its module does. Nil where neither says.
+func (d *Definition) KnowsPeople() *People {
+	if d.People == nil && d.Base != nil {
+		return d.Base.People
+	}
+	return d.People
+}
 
 // MentionAround is the text around each place of the mention, so that joined by a
 // person's account it names them. Nil where there is no mention.
@@ -83,12 +93,16 @@ func (a at) personMention() Template {
 }
 
 // settlePeople refuses accounts that nothing would use, since every person of the
-// company is asked for theirs.
+// company is asked for theirs. A module's are used by each product that goes by them.
 func (r *reader) settlePeople(d *Definition) {
-	if d.People == nil || !d.People.Mention.IsZero() || len(r.accounts) > 0 {
+	if d.People == nil || !d.People.Mention.IsZero() || r.peopleToo || r.namesPeople(d) {
 		return
 	}
-	if d.Webhook == nil || !slices.ContainsFunc(d.Webhook.Events, func(e Event) bool { return !e.Writer.IsZero() }) {
-		r.people.fail("asks each person for an account, and nothing uses it: no event names one, and there is no mention")
-	}
+	r.people.fail("asks each person for an account, and nothing uses it: no event names one, and there is no mention")
+}
+
+// namesPeople reports whether an event of d's says who acted or who wrote.
+func (r *reader) namesPeople(d *Definition) bool {
+	return len(r.accounts) > 0 ||
+		d.Webhook != nil && slices.ContainsFunc(d.Webhook.Events, func(e Event) bool { return !e.Writer.IsZero() })
 }

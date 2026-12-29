@@ -135,17 +135,14 @@ type Spec struct {
 	Cond Condition `json:"cond,omitzero"`
 }
 
-// URL is a public_url address: a company host with a path, or a Google Play
-// app's store listing. Never a host or a query a model wrote.
+// URL is a public_url address: a company host with a path. Never a host or a
+// query a model wrote.
 type URL struct {
 	// Host is one of the company's public hosts ([PublicHosts]).
 	Host string `json:"host,omitempty"`
 	// Path is held to the tail grammar an outside link's path is
 	// ([outside.CheckPath]).
 	Path string `json:"path,omitempty"`
-	// Listing is a Google Play package the company holds, read at
-	// play.google.com/store/apps/details?id=<package>.
-	Listing string `json:"listing,omitempty"`
 }
 
 // Outcome is what a check came to.

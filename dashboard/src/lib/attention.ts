@@ -397,17 +397,16 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
 }
 
 /**
- * A notice no finding or alarm stands behind, in the words the engine gave it: an API version
- * a connected product's vendor is retiring, a server's clock that an app refuses. NO CLASS IS NAMED HERE, so one a later engine words
- * is said rather than dropped.
+ * A notice no finding or alarm stands behind, in the words the engine gave it: an API a
+ * connected module calls that its vendor is retiring, a server's clock that an app refuses.
+ * NO CLASS IS NAMED HERE, so one a later engine words is said rather than dropped.
  */
 function wordedRow(title: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
   const name = n.subject.name ?? "";
-  // AN INTEGRATION'S SUBJECT IS ITS KIND, a version of it after a slash.
-  const product = n.subject.kind === "integration" ? name.split("/")[0] : "";
-  const opens: Destination = product
-    ? { path: ["company", "integrations", product], action: "Open the integration" }
-    : {};
+  const opens: Destination =
+    n.subject.kind === "integration" && name
+      ? { path: ["company", "integrations", name], action: "Open the integration" }
+      : {};
   return {
     id: `notice-${n.class}${name ? `-${name}` : ""}`,
     severity: "caution",

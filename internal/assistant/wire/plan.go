@@ -23,10 +23,10 @@ type PlanCard struct {
 	PlanID uuid.UUID  `json:"plan_id"`
 	Source PlanSource `json:"source"`
 	// Setup names what a setup plan sets up: "integration" and its kind
-	// ("google_play"); both empty for a goal plan.
+	// ("slack"); both empty for a goal plan.
 	Setup string `json:"setup,omitempty"`
 	Kind  string `json:"kind,omitempty"`
-	// Title is the plan in a few words ("Set up Google Play"), a goal plan's
+	// Title is the plan in a few words ("Set up Slack"), a goal plan's
 	// the model's, shown as a title only; From is what its steps came from.
 	Title string `json:"title"`
 	From  string `json:"from"`
@@ -332,8 +332,8 @@ func (r *PlanStepRequest) Validate() error {
 type PlanWatch string
 
 const (
-	// PlanWatchCheck is a step whose check move runs a real check: a goal
-	// step's check_spec, or a setup step's requirement.
+	// PlanWatchCheck is a step whose check move runs a real check, its
+	// check_spec.
 	PlanWatchCheck PlanWatch = "check"
 	// PlanWatchRead is a step the plan reads from what is set up now.
 	PlanWatchRead PlanWatch = "read"

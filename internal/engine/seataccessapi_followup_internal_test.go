@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -19,28 +20,11 @@ func syncingNow(a *SeatAccessAPI, kind integration.Kind) bool {
 	return a.running[kind].n > 0
 }
 
-// connectedCompany connects Google Cloud, with one agent on it.
+// connectedCompany connects SSH, with one agent on it.
 func connectedCompany(t *testing.T) *Company {
 	t.Helper()
-	return specCompany(t, `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  google_cloud:
-    enabled: true
-    provisioning: {identity_project: acme-crewlet-id, provider: "`+gcpProvider+`",
-      federation_key: "${GOOGLE_CLOUD_FEDERATION_KEY}"}
-roles:
-  - name: SRE
-    handle: sre
-    llm: zulu
-    integrations:
-      google_cloud: {enabled: true, level: operator, projects: [acme-web]}
-`)
+	key := sshHostKey(t)
+	return specCompany(t, fmt.Sprintf(sshToolsDoc, "true", key, key, "true", "api-1"))
 }
 
 // EVERY ACCESS SYNC ENDS IN ITS FOLLOW-UP, AND READS AS SYNCING UNTIL IT DOES.
@@ -65,7 +49,7 @@ func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 				return company.Config, "rev-1", nil
 			}
 			api := e.SeatAccessAPI(fleet)
-			kind := integration.KindGoogleCloud
+			kind := integration.KindSSH
 			started := make(chan bool, 1)
 			release, done := make(chan struct{}), make(chan struct{})
 			err := api.Sync(t.Context(), setupapi.AccessSync{
@@ -118,7 +102,7 @@ func TestASavesSyncRunsAsSoonAsTheIntegrationIsFree(t *testing.T) {
 		runner := setup.NewRunner(nil, nil, nil)
 		e := &Engine{setupRunner: func() *setup.Runner { return runner }}
 		e.epoch.current.Store(company)
-		kind := integration.KindGoogleCloud
+		kind := integration.KindSSH
 		_, release, held, err := runner.Hold(t.Context(), kind)
 		if err != nil || !held {
 			t.Fatalf("the loop's hold = %v, %v", held, err)

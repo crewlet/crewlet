@@ -60,12 +60,8 @@ func (c *Company) validateSeatBlocks() error {
 			}
 			here := at(base, b.lane)
 			if role.Kind == org.KindHuman {
-				// SLACK'S IS REFUSED for a human seat already, with its own
-				// remedy, by the org model's agent-only rule.
-				if b.lane != "slack" {
-					p.add(here, ErrConflict, "%s: a person signs in as themselves. "+
-						"Remove this block, or make the seat an agent seat", seatAccessOnHuman)
-				}
+				p.add(here, ErrConflict, "%s: a person signs in as themselves. "+
+					"Remove this block, or make the seat an agent seat", seatAccessOnHuman)
 				continue
 			}
 			if _, ofModule := in.Connections[b.lane]; ofModule && !c.connects(b.lane) && (b.enabled == nil || *b.enabled) {
@@ -97,12 +93,6 @@ func (c *Company) validateSeatBlocks() error {
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
-		for _, kind := range growthSeatKeys() {
-			if s := role.growthSeatOf(kind); s != nil {
-				s.check(c, &p, at(base, kind))
-				checkSeatIdentity(&p, at(base, kind), s)
-			}
-		}
 	}
 	return p.err()
 }
@@ -112,11 +102,10 @@ func (c *Company) validateSeatBlocks() error {
 // engine's own tools read (a Data Center site included, whose seats'
 // credentials are external, D4b), and the company's SSH block.
 //
-// THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack
-// the company block is there by definition
-// ([Company.SeatCredentialMode]); where it does not, an agent's app
-// was made outside Crewlet and is bound to its tool from the seat alone, so
-// `enabled` there needs no company block.
+// GOOGLE CLOUD NEEDS NONE OF ITS OWN: where the engine provisions it the company
+// block is there by definition ([Company.SeatCredentialMode]), and where it does
+// not, an agent's account was made outside Crewlet and is bound to its tool from
+// the seat alone.
 func (c *Company) connected(lane string) bool {
 	in := c.Integrations
 	switch lane {
@@ -127,11 +116,7 @@ func (c *Company) connected(lane string) bool {
 	case "ssh":
 		return in.SSH != nil
 	default:
-		if !slices.Contains(SeatAccessLanes(), lane) {
-			return c.connects(lane)
-		}
-		// A growth product's seat acts through the company's connection.
-		return !isGrowthSeat(lane) || in.GrowthEnabled(lane)
+		return slices.Contains(SeatAccessLanes(), lane) || c.connects(lane)
 	}
 }
 

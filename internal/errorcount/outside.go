@@ -13,9 +13,6 @@ var outside = map[string]bool{
 	"forge_no_cloud_site":          true,
 	"jira_reconcile_failed":        true,
 	"jira_unavailable":             true,
-	"slack_reconcile_failed":       true,
-	"slack_seat_unavailable":       true,
-	"slack_unavailable":            true,
 	"webhook_no_secret_configured": true,
 	"webhook_secret_too_weak":      true,
 	// A tool server: its alarms (`mcp_server_failing` and the rest) say which and why.

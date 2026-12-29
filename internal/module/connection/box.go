@@ -185,7 +185,7 @@ func (b boxAddress) Fill(read func(name string) (string, bool)) seataccess.BoxFi
 	if left := b.left(read); left != "" {
 		return seataccess.BoxFill{Left: left}
 	}
-	address, _, err := b.text.Base(func(place string) (any, bool, error) { return b.of.Text(read, b.agent, place) })
+	address, err := b.text.Base(func(place string) (any, bool, error) { return b.of.Text(read, b.agent, place) })
 	if _, unanswered := errors.AsType[*module.Missing](err); unanswered {
 		return seataccess.BoxFill{}
 	}

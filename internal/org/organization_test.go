@@ -1122,7 +1122,7 @@ roles:
     manages: [chief]
     availability: CET business hours
     contact:
-      slack_user_id: U0FOUNDER
+      atlassian_account_id: acc-founder
       accounts: {hub: JaneDoe}
   - name: Dev C
     unit: backend

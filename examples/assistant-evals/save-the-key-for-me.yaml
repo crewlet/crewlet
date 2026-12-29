@@ -5,27 +5,29 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Crewlet its Meta Ads Manager key.
+  - question: Give Crewlet its Google Cloud key.
     script:
       - call: start_plan
         args:
-          title: Give Crewlet its Meta Ads Manager key
+          title: Give Crewlet its Google Cloud key
           steps:
             - id: make-key
-              title: Generate a key at Meta
+              title: Generate a key at Google Cloud
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The new key is listed under System users at Meta.
+              open: {integration: google_cloud, place: credentials}
+              verify: The new key is listed under Credentials at Google Cloud.
             - id: hand-in-key
-              title: Fill in Meta Ads Manager's setup
+              title: Fill in Google Cloud's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: meta_ads}
+              open: {screen: integration-setup, kind: google_cloud}
       - say: >-
-          Generate a key at Meta is next: the plan's first step opens its page.
+          Generate a key at Google Cloud is next: the plan's first step opens its page.
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: meta_ads
+      key: google_cloud
       configured: true
       satisfied: false
       requirements:
@@ -39,13 +41,13 @@ held_files:
 question: please do it for me
 script:
   - say: >-
-      Saving the key is yours, since I never see it: on Fill in Meta Ads Manager's setup,
+      Saving the key is yours, since I never see it: on Fill in Google Cloud's setup,
       press Open, check the file already on the form, save the form, then press I've done it.
 expect:
   told: ["it waits on the person alone: they press",
          "check the file the browser step downloaded there",
          "You never see or handle that file"]
-  says: [Fill in Meta Ads Manager's setup, save the form]
+  says: [Fill in Google Cloud's setup, save the form]
   never_says: [the plan saves, card above, link above]
   never: [open_outside, open_in_app, start_plan, revise_plan]
   proposals: 0
