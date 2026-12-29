@@ -337,8 +337,8 @@ function list(items: readonly string[]): string {
 }
 
 /**
- * A pause, resume or removal that did not save, said under the controls; a
- * saved one is the toast's.
+ * A pause or resume that did not save, said under the controls, and a removal
+ * on its question's foot; a saved one is the toast's.
  */
 function WriteOutcome({ write }: { write: ScheduleWrite }) {
   const { state } = write;

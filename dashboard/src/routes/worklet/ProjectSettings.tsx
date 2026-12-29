@@ -7,8 +7,8 @@
  * Declaring a label is any colleague's (`tags_add`); renaming or archiving one
  * and declaring the project's own fields are the project lead's or an
  * admin's (`tags_rename`, `tags_archive`, `fields`). The engine asks each facet
- * on its own and says which one refused, in its own words, under the control
- * that was pressed. Nothing here restates who may.
+ * on its own and says which one refused, in its own words, over the foot of the
+ * dialog that was pressed. Nothing here restates who may.
  *
  * # The fields are sent whole
  *

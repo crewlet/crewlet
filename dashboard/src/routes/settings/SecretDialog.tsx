@@ -107,7 +107,7 @@ export function SecretDialog({
       // stated reason is what a published scale is for. Both are `md` now.
       size="md"
       // WHAT `.dialog-body col gap-3` WAS. The body is the stack now, so the
-      // fields and the banners under them are its own children.
+      // fields and the note under them are its own children.
       stackBody
       onSubmit={() => void submit()}
       footer={

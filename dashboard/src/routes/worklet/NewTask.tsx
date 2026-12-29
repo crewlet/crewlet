@@ -56,7 +56,7 @@
  * An `applied` answer carries the new key, and the sheet opens the task — the
  * reader filed it to work on it. `pending` closes the sheet with the frame's
  * "not applied yet" toast rather than opening a page this node cannot draw
- * yet. A refusal stays in the sheet beside the fields, in the engine's own
+ * yet. A refusal stays in the sheet, over its foot, in the engine's own
  * sentence, which names the argument it refused ("`labels` …", a required
  * field by its slug) — the one place a person can fix it.
  */
