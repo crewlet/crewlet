@@ -1224,8 +1224,8 @@ const (
 //
 // PENDING only where the record is THIS operation's AND every node will apply
 // it ([OutcomePending]): this call's own append (fence 0 just cleared it), this
-// node's earlier copy, or another node's copy whose writer still stands there
-// ([Publisher.copyStands]); an evicted writer's copy applies nowhere. Anything
+// node's earlier copy, or another's whose writer still stands there
+// ([Publisher.copyStands]). One from before a loss may be left out. Anything
 // else is UNKNOWN WITH NO POSITION ([Result.Position]), and the same op id
 // retried meets the copy's writer's gate once this node has applied that far.
 // A caller that stopped waiting is not read for: its own append is pending,
@@ -1245,7 +1245,7 @@ func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
 	if err != nil || !found || env.OpID != req.OpID {
 		return unknown
 	}
-	if env.Writer == p.nodeID {
+	if env.Writer == p.nodeID && !p.voids.MayLeaveOut(env.Gen) {
 		return pending
 	}
 	stands, why, err := p.copyStands(ctx, req, at, env, body)
