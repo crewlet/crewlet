@@ -904,51 +904,49 @@ func (w *Watch) leaveLowered(ctx context.Context, stream string) error {
 // lower takes one off the stream's replica count, and marks the stream with the
 // count it goes back to.
 func (w *Watch) lower(ctx context.Context, stream string) error {
-	cfg, err := w.config(ctx, stream)
-	if err != nil {
-		return err
-	}
-	if _, already := cfg.Metadata[jsprovision.RefillCopies]; already || cfg.Replicas < 2 {
-		return errors.New("another member of the group is taking its copy anew")
-	}
-	cfg.Metadata = maps.Clone(cfg.Metadata)
-	if cfg.Metadata == nil {
-		cfg.Metadata = map[string]string{}
-	}
-	cfg.Metadata[jsprovision.RefillCopies] = fmt.Sprint(cfg.Replicas)
-	cfg.Replicas--
-	return w.update(ctx, cfg)
+	mine := "" // what the last request marked it with, which is done where the stream says so
+	return w.change(ctx, stream, func(cfg *jetstream.StreamConfig) (bool, error) {
+		mark, already := cfg.Metadata[jsprovision.RefillCopies]
+		if already && mark == mine {
+			return false, nil
+		}
+		if already || cfg.Replicas < 2 {
+			return false, errors.New("another member of the group is taking its copy anew")
+		}
+		mine = fmt.Sprint(cfg.Replicas)
+		cfg.Metadata[jsprovision.RefillCopies] = mine
+		cfg.Replicas--
+		return true, nil
+	})
 }
 
 // raise puts a lowered stream's replica count back, from its configuration as it is
 // now: what somebody else changed meanwhile stays.
 func (w *Watch) raise(ctx context.Context, stream string) error {
-	cfg, err := w.config(ctx, stream)
-	if err != nil {
-		return err
-	}
-	if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; !lowered {
-		return nil
-	}
-	cfg.Replicas = jsprovision.Copies(cfg.Replicas, cfg.Metadata)
-	cfg.Metadata = maps.Clone(cfg.Metadata)
-	delete(cfg.Metadata, jsprovision.RefillCopies)
-	return w.update(ctx, cfg)
+	return w.change(ctx, stream, func(cfg *jetstream.StreamConfig) (bool, error) {
+		_, lowered := cfg.Metadata[jsprovision.RefillCopies]
+		cfg.Replicas = jsprovision.Copies(cfg.Replicas, cfg.Metadata)
+		delete(cfg.Metadata, jsprovision.RefillCopies)
+		return lowered, nil
+	})
 }
 
-func (w *Watch) config(ctx context.Context, stream string) (jetstream.StreamConfig, error) {
-	info, err := jsapi.LookupStream(ctx, w.streams, stream)
-	if err != nil {
-		return jetstream.StreamConfig{}, err
-	}
-	return info.Config, nil
-}
-
-func (w *Watch) update(ctx context.Context, cfg jetstream.StreamConfig) error {
-	return jsprovision.Clustered(true).Timing().Write(ctx, func(ctx context.Context) error {
-		_, err := w.streams.UpdateStream(ctx, cfg)
-		return err
-	}, nil)
+// change sets the stream to what set makes of its configuration, read anew for each request
+// ([jsapi.TryChangeSettings]), unless set answers false.
+func (w *Watch) change(ctx context.Context, stream string, set func(cfg *jetstream.StreamConfig) (bool, error)) error {
+	return jsapi.TryChangeSettings(ctx, jsprovision.Clustered(true).Timing(), w.streams, stream,
+		func(ctx context.Context, is *jetstream.StreamInfo) error {
+			cfg := is.Config
+			if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
+				cfg.Metadata = map[string]string{}
+			}
+			if needed, err := set(&cfg); err != nil || !needed {
+				return err
+			}
+			//metaterm:bound a metadata write's (jsapi.TryChangeSettings)
+			_, err := w.streams.UpdateStream(ctx, cfg)
+			return err
+		})
 }
 
 var (
@@ -1142,6 +1140,6 @@ func (w *Watch) deleted(ctx context.Context, stream string, own map[string]strea
 	}
 	ctx, cancel := context.WithTimeout(ctx, answerWait)
 	defer cancel()
-	_, err := w.config(ctx, stream)
+	_, err := jsapi.LookupStream(ctx, w.streams, stream)
 	return errors.Is(err, jetstream.ErrStreamNotFound)
 }

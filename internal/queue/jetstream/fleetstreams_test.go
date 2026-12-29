@@ -9,11 +9,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
@@ -109,6 +112,32 @@ func TestAStreamsAgeChangesAlone(t *testing.T) {
 	}
 	if s := fleetStream(t, q, name); s.Age != 3*time.Hour || !s.Events {
 		t.Errorf("the stream is told as %+v", s)
+	}
+}
+
+// WHAT OTHERS SET MEANWHILE STAYS where a change has to be asked for again: the next request is made of what the stream has
+// by then.
+//
+// Mutation: read what the stream has once, before all requests.
+func TestAChangeAskedForAgainTakesNothingBack(t *testing.T) {
+	t.Parallel()
+	ns, q := accountQueue(t, probeDomain())
+	name, err := q.streamFor(t.Context(), topics.DeadLetter("asked.again", "grp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mark = "crewlet.said"
+	jsapitest.SetMeanwhile(t, ns, name, func() error {
+		cfg := configOf(t, q, name)
+		cfg.Metadata = map[string]string{mark: "by somebody"}
+		_, err := q.js.UpdateStream(t.Context(), cfg)
+		return err
+	}, nats.Token(leaderReadsToken))
+	if err := q.SetStreamAge(t.Context(), name, 3*time.Hour, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := configOf(t, q, name); got.MaxAge != 3*time.Hour || got.Metadata[mark] != "by somebody" {
+		t.Errorf("the stream keeps what it holds for %v, with %v; want this change and the others'", got.MaxAge, got.Metadata)
 	}
 }
 

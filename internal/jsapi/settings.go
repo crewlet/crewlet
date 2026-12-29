@@ -119,8 +119,8 @@ func (l *Leader) AnyInfo(ctx context.Context, t jsprovision.Timing) (*jetstream.
 }
 
 // ChangeSettings has write change what the stream named name is set to, within t.Budget and asked
-// again as a create is ([jsprovision.Timing.Place]). write gets the settings as they are, and
-// answers nil without a request where they need no change.
+// again as a create is ([jsprovision.Timing.Place]). write gets the stream as it is, and answers
+// nil without a request where its settings need no change.
 //
 // AN UPDATE REPLACES THE WHOLE CONFIGURATION, and the broker takes none on a condition. So every
 // request is made of settings read right before it, by the word of a leader that had just heard from
@@ -131,7 +131,25 @@ func (l *Leader) AnyInfo(ctx context.Context, t jsprovision.Timing) (*jetstream.
 // A stream without a leader ends it with [jsprovision.Leaderless], after no more than a lookup's
 // time where it had none from the first.
 func ChangeSettings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
-	write func(context.Context, jetstream.StreamConfig) error) error {
+	write func(context.Context, *jetstream.StreamInfo) error) error {
+
+	return change(ctx, t, js, name, t.Place, write)
+}
+
+// TryChangeSettings is [ChangeSettings] where a refusal to place a copy is the answer and not
+// waited out ([jsprovision.Timing.Ask]): for a caller that says so, or tries again by itself.
+func TryChangeSettings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
+	write func(context.Context, *jetstream.StreamInfo) error) error {
+
+	return change(ctx, t, js, name, func(ctx context.Context, one func(context.Context) error, _ func()) error {
+		return t.Ask(ctx, one, nil)
+	}, write)
+}
+
+// change is [ChangeSettings], write asked for again as asked does.
+func change(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
+	asked func(ctx context.Context, one func(context.Context) error, awaiting func()) error,
+	write func(context.Context, *jetstream.StreamInfo) error) error {
 
 	is, err := LookupStreamWith(ctx, t, js, name)
 	if err != nil {
@@ -140,14 +158,14 @@ func ChangeSettings(ctx context.Context, t jsprovision.Timing, js jetstream.JetS
 	ctx, cancel := context.WithTimeout(ctx, t.Budget)
 	defer cancel()
 	fresh := true
-	return t.Place(ctx, func(ctx context.Context) error {
+	return asked(ctx, func(ctx context.Context) error {
 		if !fresh {
 			if is, err = LookupStreamWith(ctx, t, js, name); err != nil {
 				return err
 			}
 		}
 		fresh = false
-		return write(ctx, is.Config)
+		return write(ctx, is)
 	}, nil)
 }
 

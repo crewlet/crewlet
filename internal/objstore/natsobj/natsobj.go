@@ -702,7 +702,8 @@ func (s ofStream) CreateConsumer(ctx context.Context, cfg jetstream.ConsumerConf
 // stops the boot with the broker's reason, as a create the broker cannot grant does.
 func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, maxBytes int64) (int64, error) {
 	ceiling, asked := int64(0), false
-	err := jsapi.ChangeSettings(ctx, timing, js, Stream, func(ctx context.Context, held jetstream.StreamConfig) error {
+	err := jsapi.ChangeSettings(ctx, timing, js, Stream, func(ctx context.Context, is *jetstream.StreamInfo) error {
+		held := is.Config
 		if held.MaxBytes > 0 {
 			ceiling = held.MaxBytes // a peer's start bounded it since, or a request of this one's did
 			return nil
@@ -844,23 +845,20 @@ func (b *Backend) Usage(ctx context.Context) (objstore.Usage, error) {
 // for an operator to read and delete, never to write again. Sealing a sealed
 // bucket is not an error.
 func (b *Backend) Seal(ctx context.Context) error {
-	info, err := b.info(ctx)
-	if err != nil {
-		return fmt.Errorf("natsobj: read the %s stream before sealing it: %w", Stream, err)
-	}
-	if info.Config.Sealed {
-		return nil
-	}
 	// NO WAIT FOR A COPY THAT IS TAKEN ANEW (internal/shortcopy), whose mark this
 	// writes back: only nodes that publish lift it, and by a move's end each has
 	// stopped that or is stopping, so nothing says that the wait would end. The
 	// stream's leader lifts it once the nodes run normally again, sealed or not.
-	cfg := info.Config
-	cfg.Sealed = true
-	if err := b.timing.Write(ctx, func(ctx context.Context) error {
-		_, updateErr := b.js.UpdateStream(ctx, cfg)
-		return updateErr
-	}, nil); err != nil {
+	if err := jsapi.TryChangeSettings(ctx, b.timing, b.js, Stream, func(ctx context.Context, is *jetstream.StreamInfo) error {
+		cfg := is.Config
+		if cfg.Sealed {
+			return nil
+		}
+		cfg.Sealed = true
+		//metaterm:bound a metadata write's (jsapi.TryChangeSettings)
+		_, err := b.js.UpdateStream(ctx, cfg)
+		return err
+	}); err != nil {
 		return fmt.Errorf("natsobj: seal the %s stream: %w", Stream, err)
 	}
 	return nil

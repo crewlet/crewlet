@@ -76,6 +76,10 @@ func MsgGet(stream string) string { return fmt.Sprintf(server.JSApiMsgGetT, stre
 // StreamInfo is the account API subject stream's info is asked on.
 func StreamInfo(stream string) string { return fmt.Sprintf(server.JSApiStreamInfoT, stream) }
 
+// StreamUpdate is the account API subject what stream is set to is changed on: a
+// proposal only the metadata leader takes.
+func StreamUpdate(stream string) string { return fmt.Sprintf(server.JSApiStreamUpdateT, stream) }
+
 // ConsumerInfo is the account API subject the info of stream's consumer is
 // asked on — which only the consumer's own leader answers, as only a stream's
 // leader answers its info.
@@ -592,8 +596,25 @@ func DropFirst(t testing.TB, srv *server.Server, subject string, n int, signIn .
 // consumer.
 func UnservedFirst(t testing.TB, srv *server.Server, subject string, n int, signIn ...nats.Option) *Held {
 	t.Helper()
-	return first(t, srv, subject, n, func(r *Read) error {
-		return r.h.nc.PublishMsg(&nats.Msg{Subject: r.msg.Reply, Header: nats.Header{"Status": {"503"}}})
+	return first(t, srv, subject, n, (*Read).unserved, signIn...)
+}
+
+// unserved answers a request with the status its sender's own server gives where it knows
+// of nobody to serve it.
+func (r *Read) unserved() error {
+	return r.h.nc.PublishMsg(&nats.Msg{Subject: r.msg.Reply, Header: nats.Header{"Status": {"503"}}})
+}
+
+// SetMeanwhile leaves the next change of stream unserved, and has others change it before
+// the one who asked hears that: its request after that is made of what they set, or takes
+// it back. signIn is [Hold]'s.
+func SetMeanwhile(t testing.TB, srv *server.Server, stream string, others func() error, signIn ...nats.Option) *Held {
+	t.Helper()
+	return first(t, srv, StreamUpdate(stream), 1, func(r *Read) error {
+		if err := others(); err != nil {
+			return fmt.Errorf("change %s for the others: %w", stream, err)
+		}
+		return r.unserved()
 	}, signIn...)
 }
 

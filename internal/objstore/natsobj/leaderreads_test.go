@@ -356,6 +356,40 @@ func TestAPieceReadIsGivenAPiecesCrossingAcrossALink(t *testing.T) {
 	}
 }
 
+// A SEAL ASKED FOR AGAIN TAKES NOTHING BACK that others have set meanwhile.
+//
+// Mutation: read what the bucket's stream is set to once, before all requests.
+func TestASealAskedForAgainTakesNothingBack(t *testing.T) {
+	t.Parallel()
+	const mark = "crewlet.said"
+	srv, b, _ := accountBucket(t)
+	nc, err := nats.Connect("", nats.InProcessServer(srv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsapitest.SetMeanwhile(t, srv, natsobj.Stream, func() error {
+		is, err := jsapi.LookupStream(t.Context(), js, natsobj.Stream)
+		if err != nil {
+			return err
+		}
+		cfg := is.Config
+		cfg.Metadata = map[string]string{mark: "by somebody"}
+		_, err = js.UpdateStream(t.Context(), cfg)
+		return err
+	})
+	if err := b.Seal(deadline(t)); err != nil {
+		t.Fatal(err)
+	}
+	if is, err := jsapi.LookupStream(t.Context(), js, natsobj.Stream); err != nil || !is.Config.Sealed || is.Config.Metadata[mark] != "by somebody" {
+		t.Errorf("the bucket's stream is set to %+v (%v); want it sealed, with what others said of it", is, err)
+	}
+}
+
 // THE STREAM INFO A USAGE READING AND A SEAL BEGIN WITH, DROPPED BY A MEMBER,
 // IS ASKED AGAIN.
 //

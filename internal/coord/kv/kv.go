@@ -718,8 +718,8 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 		want.Bucket, facts.age, want.TTL, holds)
 	raised, from := bucket, time.Duration(0)
 	err := jsapi.ChangeSettings(ctx, jsprovision.Clustered(clustered).Timing(), js, facts.stream,
-		func(ctx context.Context, held jetstream.StreamConfig) error {
-			if facts = factsOf(held); facts.age == 0 || facts.age >= want.TTL {
+		func(ctx context.Context, held *jetstream.StreamInfo) error {
+			if facts = factsOf(held.Config); facts.age == 0 || facts.age >= want.TTL {
 				return nil // a peer's start raised it since, or a request of this one's did
 			}
 			// ITS COPIES AS THEY STAND, with what the stream says of them, never this

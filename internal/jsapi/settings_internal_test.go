@@ -189,8 +189,8 @@ func TestAChangeIsMadeOfWhatIsSetRightBeforeIt(t *testing.T) {
 			defer cancel()
 			var made []string
 			err = ChangeSettings(ctx, jsprovision.Clustered(true).Timing(), js, "LOG",
-				func(_ context.Context, is jetstream.StreamConfig) error {
-					made = append(made, is.Metadata["by"])
+				func(_ context.Context, is *jetstream.StreamInfo) error {
+					made = append(made, is.Config.Metadata["by"])
 					if requested.Swap(true); len(made) < len(tc.made) {
 						return nats.ErrTimeout
 					}
