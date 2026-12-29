@@ -27,12 +27,13 @@ const many = 40_000
 // applier holds the node's one writer: a read that walks all emails is a second for each
 // of them, and fails nowhere. So over 40,000 emails each statement seeks the index it
 // names, none reads the table from its heap, and only a list by size that is about one
-// thread, address or agent sorts what it found. Each finds what it is asked for, too: an
-// index with a condition that its statement does not repeat finds nothing.
+// thread, address or agent sorts what it found. The places held are counted from their index
+// alone. Each finds what it is asked for, too: an index with a condition that its statement
+// does not repeat finds nothing.
 //
 // Mutation: leave the condition out of at, order picked rows by `at DESC, id`, drop an
-// index, read one state after another however many a list names, or read the table in a
-// statement that is not registered here.
+// index or `who` from that of the places held, read one state after another however many a
+// list names, or read the table in a statement that is not registered here.
 func TestEveryStatementOverTheEmailsSeeksItsIndex(t *testing.T) {
 	t.Parallel()
 	node, db := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
@@ -70,6 +71,9 @@ func TestEveryStatementOverTheEmailsSeeksItsIndex(t *testing.T) {
 			}
 			if s.seeks && !storetest.Seeks(steps, s.index) {
 				t.Errorf("it walks %s from its beginning:\n%s", s.index, shown)
+			}
+			if s.alone && !strings.Contains(shown, "COVERING INDEX "+s.index) {
+				t.Errorf("it reads an email for each entry of %s:\n%s", s.index, shown)
 			}
 			if storetest.Sorts(steps) != s.sorts {
 				t.Errorf("it sorts what it read: %v, want %v:\n%s", !s.sorts, s.sorts, shown)
@@ -161,6 +165,8 @@ type planStatement struct {
 	// index is the one it uses, and seeks says that it begins in the middle of it.
 	index string
 	seeks bool
+	// alone is one that the index has all of, so that it reads none of the emails themselves.
+	alone bool
 	// sorts is one that orders what it found by something else than its index does.
 	sorts bool
 	// whole is one that reads a table of a few rows whole.
@@ -174,7 +180,8 @@ func emailStatements(t *testing.T) []planStatement {
 	rest := make([]any, 18)
 	out := []planStatement{
 		{name: "what is due", sql: selectRows + dueRows, args: make([]any, 5), index: "email_messages_due_idx", seeks: true},
-		{name: "the places held", sql: heldRows, index: "email_messages_held_idx"},
+		// ASKED FOR MOST EMAILS THAT COME, and it goes over every place that is held.
+		{name: "the places held", sql: heldRows, index: "email_messages_held_idx", alone: true},
 		{name: "a count", sql: countRows, args: make([]any, 2), index: key + "email_counts_1", seeks: true},
 		{name: "nobody writes to it", sql: blockedRow, args: make([]any, 1), index: key + "email_blocked_1", seeks: true},
 		{name: "one email", sql: selectRows + at(book.ColumnID), args: make([]any, 1), index: key + "email_messages_1", seeks: true},
