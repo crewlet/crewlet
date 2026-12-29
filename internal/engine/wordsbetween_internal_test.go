@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,8 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -25,11 +27,11 @@ import (
 )
 
 // WHAT AN AGENT WRITES IN SOMEBODY ELSE'S APP STARTS WORK THAT SAYS WHOSE WORDS IT CAME WITH, by the runs the
-// agent had as it wrote: the app names the agent and nobody it worked for. A comment in Jira and a message in a
-// module's chat come the whole way here, from the delivery through the engine's own service to the turn. ONLY A RUN
+// agent had as it wrote: the app names the agent and nobody it worked for. A comment at a code host and a message
+// in a chat come the whole way here, from the delivery through the engine's own service to the turn. ONLY A RUN
 // THAT MAY HAVE WRITTEN IT SAYS ANYTHING, none that began since, by a second, or had stopped before, and one that
-// is gone since says it too. Jira gives the name that whoever wrote has there beside their account, and a stranger
-// who takes the agent's account for a name is a stranger.
+// is gone since says it too. The code host gives the name that whoever wrote has there beside their account, and a
+// stranger who takes the agent's account for a name is a stranger.
 //
 // Mutations: take the runs of anybody but the writer, or none for clean work; take a run that began later, or one
 // that had stopped, for the one that wrote; take the first run for the one; leave out one that is gone, or that
@@ -62,18 +64,18 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 		return over
 	}
 	hers := []sandbox.PendingRun{ran("t-1", before, forSeat("ada"))}
+	const by, named = "by: writer\n", "by: {account: writer, name: called}\n"
+	forge, err := module.Parse([]byte(strings.Replace(moduletest.Forge, by, named, 1)))
+	if err != nil || !strings.Contains(moduletest.Forge, by) {
+		t.Fatalf("a code host that says what its writers go by: %v", err)
+	}
 	for app, wrote := range map[string]func(from, calls string) (notify.Parser, notify.Prompt, []byte){
-		jira.Backend: func(from, calls string) (notify.Parser, notify.Prompt, []byte) {
-			by := map[string]any{"accountId": "u-" + from, "displayName": calls}
-			return jira.NewParser(jira.ParserOptions{}), jira.Prompt{}, payloadOf(t, map[string]any{
-				"webhookEvent": "comment_created", "timestamp": now.UnixMilli(),
-				"user": by,
-				"issue": map[string]any{"id": "10001", "key": "ENG-42", "fields": map[string]any{
-					"summary": "Forty rungs", "project": map[string]any{"key": "ENG"}}},
-				"comment": map[string]any{"id": "7", "author": by,
-					"body": map[string]any{"type": "doc", "version": 1, "content": []any{map[string]any{"type": "paragraph", "content": []any{
-						map[string]any{"type": "mention", "attrs": map[string]any{"id": "u-swe", "text": "@SWE"}},
-						map[string]any{"type": "text", "text": " Please order them from Tom."}}}}}}})
+		"forge": func(from, calls string) (notify.Parser, notify.Prompt, []byte) {
+			parser, prompt := moduleInbound(writtenChart(t), "forge", forge)
+			return parser, prompt, payloadOf(t, map[string]any{"id": "7", "type": "comment",
+				"sent_at": now.Format(time.RFC3339Nano), "writer": "u-" + from, "called": calls,
+				"change": map[string]any{"id": 42, "title": "Forty rungs"}, "file": "rungs.md", "line": 40,
+				"text": "@swe Please order them from Tom."})
 		},
 		lounge: func(from, _ string) (notify.Parser, notify.Prompt, []byte) {
 			parser, prompt := loungeInbound(writtenChart(t))
@@ -131,7 +133,7 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 				}
 				o := writtenChart(t)
 				reg := partyRegistry(o, nil)
-				reg.SetAccounts(notify.Accounts{app: {"cto": {IDs: []string{"u-cto"}}, "swe": {IDs: []string{"u-swe"}}}})
+				reg.SetAccounts(notify.Accounts{app: {"cto": {IDs: []string{"u-cto"}}, "swe": {IDs: []string{"u-swe"}, Name: "swe"}}})
 				if err := reg.Register(app, "u-ada", "ada"); err != nil {
 					t.Fatal(err)
 				}
