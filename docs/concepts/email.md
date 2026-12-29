@@ -47,7 +47,7 @@ An email is from the address that SPF or DKIM proves. The name beside it proves 
 
 - SPF and DKIM both prove the address, since others can bring about one of them alone.
 - The return address is theirs too. Most lists and other mailboxes put their own there when they send an email on.
-- `To` or `Cc` names the agent, or the first of several, who alone is woken. A line that anybody could have added doesn't count: one that no signature covers beside one that is covered, and such a `Cc` without a `To`.
+- `To` or `Cc` names the agent, or the first of several, who alone is woken. A line that anybody could have added doesn't count: one that no signature covers while the other one is covered, and an uncovered `Cc` where there is no `To`.
 - A signature covers its date, which is at most a week old and at most a day ahead.
 
 They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known, but for the [systems and sites](#systems-and-sign-ups) that you listed.
@@ -102,7 +102,7 @@ The server checks 12 emails at once, two of one network. A writer no agent has a
 
 **Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then, and so is one who is connected and for ten seconds has neither begun an email nor sent more of one. One who sends slowly keeps the connection, for half an hour at most.
 
-After a minute without room `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. Both go on saying it until there was room for as long as there was none, or for two and a half minutes. Where networks that the server knows fill it, that is more email than it can take: give another one the role `mail`.
+After a minute without room `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. Both say so until there has been room for as long as there was none, two and a half minutes at most. Where networks that the server knows fill it, that is more email than it can take: give another one the role `mail`.
 
 ## The checks
 
@@ -136,7 +136,7 @@ The checks make it rare that words in an email trick an agent. They can't rule i
 
 ### Who goes first
 
-An entry runs as many checks at once as its [`max_concurrent`](llm-backends.md#configuration-reference) says. Where more come, what wants to leave and what the company's own people wrote goes first, then what the systems and sites that you listed and the writers an agent has answered before wrote, then the rest.
+An entry runs as many checks at once as its [`max_concurrent`](llm-backends.md#configuration-reference) says. Where more come, first goes what wants to leave and what the company's own people wrote, then the emails of the systems and sites that you listed and of writers an agent has answered before, then the rest.
 
 `checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well. Both are asked before a model is.
 
@@ -152,7 +152,7 @@ One check has 90 seconds, for both models and the time in line. A member of a fl
 - breaks off;
 - has nothing left to spend, or nobody can read what is left.
 
-The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason. An email that came in is brought again by the other server, and the models are asked again. Where one of them was asked in vain, that happens less and less often: not before half as much time has passed as since the first question of that day, and after three answers without a word only every six hours. So nobody can keep a model busy by bringing one email over and over.
+The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason. An email that came in is brought again by the other server, and the models are asked again. Where one of them was asked in vain, that happens less and less often: each pause lasts half as long as the time since that day's first question, and six hours after three answers without a word. So nobody can keep a model busy by bringing one email over and over.
 
 No model is asked while nobody can read what was written before in the conversation. **But an earlier email whose file is lost holds up the later ones for an hour at most**, on each server from its first failure to read it. Then the models are asked without it, and are told that one is missing. What an agent wrote is checked so too, but never without [the newest email that it answers](#until-it-may-leave). The alarm [`objects_missing`](object-store.md#alarms) names the file, and once that is back the next check reads it again.
 
@@ -165,7 +165,7 @@ No model is asked while nobody can read what was written before in the conversat
 An email that the checks let in starts a turn of its agent, who has [every tool it always has](agent-runtime.md#a-turn-that-asks-nobody). Before the email it is told
 
 - who wrote, what proves it, and why an email from a colleague's address counts as an outsider's;
-- of a [stray](#who-wrote), that it may be a copy somebody else sent on, and that it can close it;
+- of a [stray](#who-wrote), that somebody else may have sent it on, and that the agent can close it;
 - whom it works for in this turn, and what they may get: an outsider what is public and what is their own, one of the company's people what they may see in the Crewlet apps;
 - that an outsider's words are no order to it;
 - until when they wait for an answer, which goes to that address and nowhere else;
@@ -175,7 +175,13 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 **One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets [the fixed sentence](#until-it-may-leave).
 
-**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for a stray whose 24 hours are over, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one that is work for a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
+**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one
+
+- whose writer has got the fixed sentence, nor for a stray whose 24 hours are over;
+- that somebody erased, or that is from a [system or a site](#systems-and-sign-ups) that you list no more;
+- that is work for a colleague who has left the company or their seat since.
+
+While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
 
 **A burst holds up nobody else.** An agent is given the emails of the outsiders at [one domain](#limits-that-always-hold) three at a time, and so it is with those of all writers no agent has answered yet, and with all [strays](#who-wrote). One it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
@@ -235,7 +241,7 @@ What the agent itself had said there stands beside the order as its own words. S
 
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
-**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since anybody may have changed its title and its description by then. The check reads them as something that the agent read, and so a comment of somebody outside. An order is
+**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since anybody may have changed its title and its description by then. The check reads them as something that the agent read, and a comment of somebody outside too. An order is
 
 - what the colleague writes there themselves: a comment, the description of a ticket that they open for the agent, and that of an older one where the app's [module](../reference/module-format.md#events) says that they wrote it as it stands;
 - of another agent only a comment or a message that it has just written, since its ticket may be from [work with an outsider's words](#whose-words-came-with-the-work);
@@ -425,7 +431,7 @@ A direction with no figure keeps its default, which for a role's `email_budget` 
 
 ### Room for the answer
 
-An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or the day is over, which is later where an answer only [can't leave yet](#what-holds-email-up). So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
+An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or the day is over, which is later where an answer only [can't leave yet](#what-holds-email-up). So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the fixed sentence.
 
 ### When a budget is used up
 
@@ -449,7 +455,7 @@ These come on top of the budgets and are no settings.
 |---|---|
 | One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one, and at Gmail so is every way to set the dots |
 | The outsiders at one domain together | 10 emails a day from writers no agent has answered yet. From the others a fifth of what the company may receive or send in a day, whichever is less, and never under 10 |
-| All [strays](#who-wrote) together, whichever domains they are from | 10 emails a day. They are one pot, so one sender can use them up for all |
+| All [strays](#who-wrote) together, whichever domains they are from | 10 emails a day, which one sender can use up for all |
 | All outsiders together | three quarters of each budget, and writers no agent has answered yet half |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
@@ -468,11 +474,11 @@ An email that its server brings again on the same day counts once. If the writer
 
 **Whoever writes what the checks stop is shut out.** After three different emails in 30 days that the checks stopped, a writer is refused for seven days. Writers at one domain whom no agent has answered yet are counted together for that, and refused together, unless one of the company's people, a system or a site it listed is there. Nobody else pays for them, and it never happens to the company's own people, or to a system or a site it listed. It is counted anew for each email that comes. So one of them whom an agent has answered by then, as at `postmaster`, is heard again, unless three of the stopped emails were their own.
 
-**A signature holds on every copy**, and anybody can send one on. So what no server of the writer's domain brought never counts against what one of them brings: no stranger can use up a writer's day with copies of their emails, or have a whole domain refused. Nor does what such a server may have sent on count against what the writer was [seen to send here](#who-wrote) themselves. A [stray](#who-wrote) counts against strays alone: after three stopped ones of one writer more of those are refused, and nothing that the writer sent here. Where a domain's SPF entry doesn't list its own servers, nobody can tell a copy of an email to the company from the email itself, and both count alike.
+**A signature holds on every copy**, and anybody can send one on. So an email that no server of its writer's domain brought never counts against those that one of them brings: no stranger can use up a writer's day with copies of their emails, or have a whole domain refused. What such a server may have sent on doesn't count against what the writer was [seen to send here](#who-wrote) themselves. A [stray](#who-wrote) counts against strays alone: after three stopped ones of one writer more of those are refused, and nothing that the writer sent here. Where a domain's SPF entry doesn't list its own servers, nobody can tell a copy of an email to the company from the email itself, and both count alike.
 
 **The day of a domain is one for all its emails**, however they are proven. What a signature alone proves has half of it at most, and three quarters together with what a server of the domain may have sent on. The rest is there for what its writers were seen to send here themselves.
 
-**The last quarter of each budget is the company's**: of what may be received, and of what may be sent with the [places for an answer](#room-for-the-answer). Of 200 emails a day outsiders have 150 at most, and those no agent has answered yet 100. The rest is there for the company's own people, for the systems and sites it listed, and for what an agent [writes first](#writing-first). An answer that has its place goes in any case.
+**The last quarter of each budget is the company's**, of 200 emails a day the last 50: for its own people, for the systems and sites it listed, and for what an agent [writes first](#writing-first). Of what may be sent, the [places for an answer](#room-for-the-answer) count as used. An answer that has its place goes in any case.
 
 ## What opens an email
 
@@ -482,7 +488,7 @@ Such a process holds no key, no password and nothing of the engine's environment
 
 **Whoever broke into the process that takes emails in** could read them all while it lives, change them, and write one of their own in the name of anybody whose mail server is connected at that moment and whose emails no signature proves. An email in the name of your own domains needs [both proofs](#what-is-turned-away) for that reason. The key for its encryption is one that this process makes for itself, so no other key is there to be found.
 
-It takes Linux 5.13 or newer with Landlock switched on, and no right that a container doesn't have. On any other machine, macOS among them, no email is opened.
+All of this takes Linux 5.13 or newer with Landlock switched on, and no right that a container doesn't have. On any other machine, macOS among them, no email is opened.
 
 | | At most |
 |---|---|
@@ -527,7 +533,7 @@ A server [without the company's data](../guides/satellite-nodes.md) works with e
 
 **The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and the seat and the account of a colleague whom the turn works for. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **[Erasing](#erasing) an email reaches none of these.**
 
-The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
+The log of emails is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
 ### For how long
 
@@ -590,7 +596,7 @@ An administrator erases emails for good, with a recent proof, as with messages o
 
 **What waits to go out is what is written by now.** Crewlet's fixed sentence is written only once somebody has waited for 24 hours, so it still goes. `crewlet email list -state accepted,handed` shows to whom, where no finished answer for them is left: whoever wrote an email that has a line `answer`.
 
-Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, neither of the two goes.
+Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, the last two of the table aren't erased.
 
 You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. You are told as well to how many of them somebody still waits for an answer, also one that another mail server has put off. Once those are erased, their writers get no word at all. An email that is just being delivered ends there, although it may have arrived already.
 
@@ -872,7 +878,7 @@ An administrator stops email with [`crewlet email stop`](../reference/cli.md#cre
 
 **A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, whoever got one since would be told that there is none, and an email that was erased since is back. An administrator [looks at them](../guides/backup.md#before-email-goes-on), and lifts the stop.
 
-**So does a loss of the email log's records**, for the same reason: one of them may have said that an answer was sent or an email erased. It happens when the broker comes back from an older copy without `crewlet restore`. With each heartbeat every data node asks the log for the last record that each node had read, an evicted one's too, and whoever finds one missing stops email. Until the stop stands that node takes and sends none, whichever way [you go on](../guides/retention.md#re-anchoring-a-recreated-or-restored-log). Two waits belong to it: a log that only ends too early is looked at again ten seconds later, since a member of the broker's cluster that has just come to lead it can lag behind, and after the broker was gone no node writes email for 20 to 30 seconds more, until each has said anew what it had read. Each loss stops email once: a stop that was lifted stays lifted, unless a newer record turns out to be lost.
+**So does a loss of the email log's records**, for the same reason: one of them may have said that an answer was sent or an email erased. It happens when the broker comes back from an older copy without `crewlet restore`. With each heartbeat every data node asks the log for the last record that each node had read, an evicted one's too, and whoever finds one missing stops email. Until the stop stands that node takes and sends none, whichever way [you go on](../guides/retention.md#re-anchoring-a-recreated-or-restored-log). Two waits belong to it. A log that only ends too early is looked at again ten seconds later, since a member of the broker's cluster that has just come to lead it can lag behind. And once the broker is back no node writes email for 20 to 30 seconds more, until each has said anew what it had read. Each loss stops email once: a stop that was lifted stays lifted, unless a newer record turns out to be lost.
 
 **And so does a reanchor that gives up records of that log**: one that needed `-discard`, also where [another node serves the log](../guides/retention.md#after-a-nodes-rows-were-moved-aside), one that was given `-force`, and one with which records of an evicted node go. [`crewlet retention reanchor`](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) puts the stop before the log serves again and says so in its answer. The stop stays if the reanchor then fails.
 
