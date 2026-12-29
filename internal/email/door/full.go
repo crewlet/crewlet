@@ -21,9 +21,9 @@ const (
 	// none is lost AS LONG AS IT IS FOR A TIME ONLY (STRESS_README), as it is here: while there is no room,
 	// of which an operator is told after five minutes.
 	quietTime = 10 * time.Second
-	// makesUp is the most room that it takes to end a shortage, however long that was: half of the five
-	// minutes after which an operator is told. So whoever means to keep it from him has to leave
-	// strangers room for a third of the time. The price is that he hears of its end as much later.
+	// makesUp is the most time with room that it takes to end a shortage, however long that was: half of the
+	// five minutes after which an operator is told. So whoever means to keep it from him has to leave
+	// strangers room for a third of the time. The price is that he hears of its end up to that much later.
 	makesUp = 150 * time.Second
 )
 
@@ -175,9 +175,9 @@ type Full struct {
 	For   time.Duration
 	// AtCheck is whether it was at the check that they found none last, and not at the port.
 	AtCheck bool
-	// Most is how many may be in there, Kept how many of those are kept for networks that are known, and Held
-	// how many strangers had. WHERE THAT IS LESS THAN ALL THE OTHERS, networks that are known had the rest:
-	// it is more at once than this server takes, and nobody is to be shut out.
+	// Most is how many can be in there, Kept how many of them are for networks that are known, and Held how
+	// many strangers had. WHERE HELD AND KEPT ARE LESS THAN MOST, networks that are known had the rest: that
+	// is more at once than this server takes, and nobody is to be shut out.
 	Most, Kept, Held int
 	// From are the strangers' networks, that which had the most first. A /48 of IPv6 is one, since one customer
 	// can have it whole.
