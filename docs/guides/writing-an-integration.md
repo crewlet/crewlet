@@ -15,7 +15,7 @@ The engine keeps the secrets, sends and signs every request, proves and queues e
 
 ## Get the command
 
-`crewlet module pack` reads a module as an engine does, and names everything that one would refuse, each with its line. It needs no engine and no account, so ask it early and often. No release has the command yet. The image that is built from every change to `main` has it:
+`crewlet module pack` reads a module as an engine does, and names everything that one would refuse, each with its line. It needs no engine and no account, so ask it early and often. The image that is built from every change to `main` has it:
 
 ```sh
 docker run --rm --pull=always -u "$(id -u):$(id -g)" -v "$PWD:/module" -w /module ghcr.io/crewlet/crewlet:main module pack .
