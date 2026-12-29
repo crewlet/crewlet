@@ -119,9 +119,9 @@ func TestWhyALaunchFailedBeginsWithNoWordOfTheRun(t *testing.T) {
 			"the run ended in an error, and this was its last text"},
 		"its server went away": {cutOff(Result{Text: said, Error: said}, LossBoxGone),
 			"the run was cut off before it finished, when " + LossBoxGone.Why() + "."},
-		"the engine ended it": {endedAtDeadline(Result{Text: said, Error: said}, time.Unix(0, 0), ""), atCap},
+		"the engine ended it":                   {endedAtDeadline(Result{Text: said, Error: said}, time.Unix(0, 0), ""), atCap},
 		"the engine ended it, and it had asked": {endedAtDeadline(Result{Error: said}, time.Unix(0, 0), said), atCap},
-		"its harness had an error": {Result{Text: said, Error: "Not logged in\n" + said}, "Not logged in"},
+		"its harness had an error":              {Result{Text: said, Error: "Not logged in\n" + said}, "Not logged in"},
 	} {
 		why, _ := launchFailure(PendingRun{}, c.result)
 		if line := types.ReasonLine(why); line != c.line {
