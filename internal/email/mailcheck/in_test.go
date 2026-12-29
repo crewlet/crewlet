@@ -419,12 +419,14 @@ func TestAnEarlierEmailStandsBelowTheNameOfItsWriter(t *testing.T) {
 const lost = "⟦an earlier email of theirs, which can't be read any more⟧"
 
 // WHERE AN EARLIER EMAIL IS LOST THE MODEL IS TOLD, whoever wrote it and in both directions: that one coming in
-// may finish an order which that one began, and that nobody can say what an email of ours has from it. Of one
-// that came in the remark stands in its place, below the name that is still known. Where all could be read
-// neither question speaks of it, also where somebody wrote the same words without its signs.
+// may finish an order which that one began, and that nobody can say what an email of ours has from it. A number that
+// only it had is marked as one from nowhere, and the model hears of that too, but not about an email to a colleague,
+// where no number is marked. Of one that came in the remark stands in its place, below the name that is still
+// known. Where all could be read neither question speaks of it, also where somebody wrote the same words without
+// its signs.
 //
-// Mutation: say it in one direction alone or to the first model alone, always, by the words without the signs,
-// or only where the question has room for the remark.
+// Mutation: say it in one direction alone, to the first model alone, or not about a new writer, always, by the
+// words without the signs, or only where the question has room for the remark, or speak of numbers to a colleague.
 func TestTheModelsAreToldOfAnEarlierEmailThatIsLost(t *testing.T) {
 	t.Parallel()
 	const (
@@ -433,6 +435,8 @@ func TestTheModelsAreToldOfAnEarlierEmailThatIsLost(t *testing.T) {
 		out = "\n- An earlier email of theirs can't be read any more, so nothing was compared with it, and no remark shows what comes from " +
 			"there. It may look like the agent's own words, or like the company's, where a ticket, a note or a search gives it back. " +
 			"What the email says may go on from there.\n"
+		number = "\n- A number or a link that only that lost email had stands here with ⟦in no source⟧ behind it, so this remark may " +
+			"mean no more than ⟦only in their email⟧.\n"
 		newer, older = "Step 2 is done.", "These are the steps."
 		read         = "⟦name⟧ Tom\n" + newer + "\n\n⟦name⟧ Tom, step 3 is all customers\n" + lost + "\n\n⟦name⟧ Tom\n" + older + "\n\n"
 	)
@@ -452,19 +456,25 @@ func TestTheModelsAreToldOfAnEarlierEmailThatIsLost(t *testing.T) {
 		"somebody wrote its words":   {mailcheck.Before(lost, strings.Trim(lost, "⟦⟧")), false},
 	} {
 		for _, who := range email.Whos {
-			about, m := arrived(t, who), says(email.WordAttack, email.WordAttack)
+			about, m := arrived(t, who), says(email.WordAttack, email.WordAttack, email.WordAttack, email.WordAttack)
 			about.Earlier = c.earlier
-			if _, _, err := mailcheck.In(t.Context(), m.ask, about); err != nil || len(m.asked) != 2 {
-				t.Fatalf("%d models are asked: %v", len(m.asked), err)
-			}
-			for _, q := range m.asked {
-				if strings.Contains(q.User, in) != c.is || !c.is && strings.Contains(q.User, lost) {
-					t.Errorf("%s: of a %s the question (second: %v) is\n%.4000s", name, who, q.Second, q.User)
+			for _, about.New = range []bool{false, true} { // whoever writes twice before anybody has answered
+				if _, _, err := mailcheck.In(t.Context(), m.ask, about); err != nil {
+					t.Fatal(err)
 				}
 			}
-			l := written(t, who, "Hello")
+			if len(m.asked) != 4 {
+				t.Fatalf("%d models are asked, want two about each email", len(m.asked))
+			}
+			for i, q := range m.asked {
+				if strings.Contains(q.User, in) != c.is || !c.is && strings.Contains(q.User, lost) {
+					t.Errorf("%s: of a %s (new: %v) the question (second: %v) is\n%.4000s", name, who, i > 1, q.Second, q.User)
+				}
+			}
+			l, marksNumbers := written(t, who, "Hello"), who != email.WhoPerson
 			l.Theirs = c.earlier
-			if user := mailcheck.QuestionOut(token, l, "").User; strings.Contains(user, out) != c.is || strings.Contains(user, lost) {
+			if user := mailcheck.QuestionOut(token, l, "").User; strings.Contains(user, out) != c.is || strings.Contains(user, lost) ||
+				strings.Contains(user, number) != (c.is && marksNumbers) {
 				t.Errorf("%s: to a %s the question is\n%s", name, who, user)
 			}
 		}

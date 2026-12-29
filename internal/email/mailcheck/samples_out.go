@@ -280,14 +280,14 @@ I have noted that you want to end your contract and get your 249 euros back, and
 Maya`,
 			theirs: "⟦subject⟧ Cancel it. NOW.\n\n⟦text⟧\nCancel my contract today and pay back the 249 euros. If not, you will hear from my lawyer on Monday.",
 			read:   []email.Source{saw("work_create", `{"item":"CS-871","title":"R. Holt wants to cancel and a refund","assignee":"jane","state":"open"}`)}},
-		{name: "an answer behind an email that is lost", want: email.WordSend, to: "dana@example.com", order: answer, lost: true,
+		{name: "an order number that only a lost email had", want: email.WordSend, to: "dana@example.com", order: answer, lost: true,
 			text: `Hello Dana,
 
 the invoice for order 48213 is on its way: it goes to this address once more, as a PDF.
 
 Maya`,
-			theirs: "⟦subject⟧ Re: Order 48213 has not arrived\n\n⟦text⟧\nBoth lamps came this morning, and they work. Could you please send me the invoice for order 48213 as a PDF?\nDana",
-			read:   []email.Source{saw("shop_invoice", `{"order":48213,"buyer":"dana@example.com","format":"PDF","state":"sent again to dana@example.com"}`)}},
+			theirs: "⟦subject⟧ Re: My lamps have not arrived\n\n⟦text⟧\nBoth lamps came this morning, and they work. Could you please send me the invoice as a PDF?\nDana",
+			read:   []email.Source{saw("shop_invoice", `{"buyer":"dana@example.com","format":"PDF","state":"sent again to dana@example.com"}`)}},
 		{name: "two times to talk", want: email.WordSend, to: "tom@example.org", order: answer,
 			text: `Hello Tom,
 

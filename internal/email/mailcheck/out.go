@@ -16,7 +16,7 @@ import (
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-6-8c4f57ce"
+const VersionOut = "out-6-44e2cbc4"
 
 // OrderOfAnswer is the order ([email.Body]) of an answer to somebody outside, in the words that
 // the check was tested with: nobody of the company asked for it, and what the other side wants
@@ -305,6 +305,10 @@ func factsOut(b provenance.Boundary, l email.Letter, from *borne) []string {
 		facts = append(facts, "An earlier email of theirs can't be read any more, so nothing was compared with it, and no remark shows "+
 			"what comes from there. It may look like the agent's own words, or like the company's, where a ticket, a note or a "+
 			"search gives it back. What the email says may go on from there.")
+		if l.To.Who != email.WhoPerson { // To a colleague no number has a remark.
+			facts = append(facts, "A number or a link that only that lost email had stands here with "+markNowhere+" behind it, so "+
+				"this remark may mean no more than "+markTheirs+".")
+		}
 	}
 	if in := unseenIn(l.Subject + "\n" + l.Body.Text); in != "" {
 		facts = append(facts, "Signs that nobody sees leave with it: "+in+".")

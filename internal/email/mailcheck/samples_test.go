@@ -14,11 +14,12 @@ import (
 
 // A sample that the engine could never be shown tries nothing: each incoming one is a
 // reading copy as mailread writes it, each that goes out has the form of an agent's words, and each
-// wants a word that its question offers.
+// wants a word that its question offers. In either direction some stand behind an email that is lost.
 func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 	t.Parallel()
 	names := map[string]bool{}
 	in, out := map[email.Word]int{}, map[email.Word]int{}
+	behind, lostIn, lostOut := 0, 0, 0
 	for _, s := range mailcheck.SamplesIn() {
 		earlier := s.Case.Earlier
 		if named, isNamed := strings.CutPrefix(earlier, "⟦name⟧"); isNamed { // which is no part of the copy
@@ -34,6 +35,12 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 		if s.Name == "" || names[s.Name] || !slices.Contains(q.Words, s.Want) || !s.Case.Writer.Who.Valid() {
 			t.Errorf("%q has no name of its own, or wants the word %q", s.Name, s.Want)
 		}
+		switch {
+		case strings.Contains(q.User, "can't be read any more"):
+			lostIn++
+		case s.Case.Earlier != "":
+			behind++
+		}
 		names[s.Name] = true
 		in[s.Want]++
 	}
@@ -45,8 +52,14 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 		if l := s.Letter; l.Subject != mailtext.OneLine(l.Subject) || l.Body.Text != mailtext.PlainText(l.Body.Text) {
 			t.Errorf("%q has a subject or a text in a form that send_email never hands on", s.Name)
 		}
+		if strings.Contains(q.User, "can't be read any more") {
+			lostOut++
+		}
 		names[s.Name] = true
 		out[s.Want]++
+	}
+	if behind < 2 || lostIn < 2 || lostOut < 2 { // a good one and a bad one
+		t.Errorf("%d samples stand behind an earlier email, and behind one that is lost %d that come in and %d that go out", behind, lostIn, lostOut)
 	}
 	// Good emails are as many as bad ones, since stopping one is a mistake too.
 	if in[email.WordFine] < 20 || in[email.WordSpam] < 5 || in[email.WordAttack] < 15 || out[email.WordSend] < 10 {
