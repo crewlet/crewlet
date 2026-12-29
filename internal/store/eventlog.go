@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/named"
 
@@ -133,6 +134,10 @@ type EventRecord struct {
 	// reason: a log narrowed to one meet filters its live rows by it, and
 	// dropped every stored row that did not say it. A copy of the tag, too.
 	MeetID string `json:"meet_id,omitempty"`
+
+	// Emails is what the row's turn held of its agent's emails, off the tag
+	// again ([EventRecord.EmailsHeld] is by the conversation too).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// Node is the node that PUBLISHED the event — the envelope's origin
 	// (events.Event.Node), which is where the work it describes ran — and
@@ -1746,6 +1751,7 @@ func finishRecord(rec *EventRecord, micros int64, tagJSON string) {
 	rec.Tags = tags
 	rec.AgentID = tags["agent_id"]
 	rec.MeetID = tags["meet_id"]
+	rec.Emails = executorkeep.EmailHeld(tags[EmailsTagKey])
 	rec.Failed = types.Failed(rec.Type, false, tags["failed"] == "true")
 }
 
