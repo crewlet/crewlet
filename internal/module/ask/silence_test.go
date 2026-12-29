@@ -150,13 +150,14 @@ func TestAVendorIsWaitedForAsLongAsWhoeverAsksHas(t *testing.T) {
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), has)
 				defer cancel()
+				asked := make(chan struct{})
 				b.program["company"] = func(run context.Context, q asktest.Question) (any, error) {
 					waits, stop := context.WithCancel(run)
 					defer stop()
 					if c.gives > 0 {
 						time.AfterFunc(c.gives, stop)
 					}
-					from, asked := waits, make(chan struct{})
+					from := waits
 					if c.leaves {
 						from = run
 					}
@@ -171,6 +172,7 @@ func TestAVendorIsWaitedForAsLongAsWhoeverAsksHas(t *testing.T) {
 					return nil, errors.New(own)
 				}
 				_, err := b.Company(ctx, nil)
+				<-asked // a request the program left is over before the bench is cleaned up
 				away, silent := errors.AsType[*Unreached](err)
 				if run := failed(t, err); run.Why != c.why || silent != c.away {
 					t.Errorf("it says %#v", err)

@@ -49,6 +49,18 @@ func (d *Definition) PageHosts() []Host {
 	return out
 }
 
+// MessageHost is where links to a chat's messages go, and nothing for a file without them.
+func (d *Definition) MessageHost() []Host {
+	if d.Jobs.Chat == nil || d.Jobs.Chat.Messages.IsZero() {
+		return nil
+	}
+	h, err := parseTemplate(hostOf(d.Jobs.Chat.Messages))
+	if err != nil {
+		return nil
+	}
+	return []Host{{Template: h}}
+}
+
 // Server is the url setting the address begins with, whose answer is a host with the
 // path it is under, and empty for a page whose host the file wrote or a choice fills.
 func (p *Page) Server(d *Definition) string {
@@ -163,9 +175,13 @@ func (a at) pageAddress(s spot) Template {
 		return t
 	}
 	_, only := own.Only()
+	hostHalf := companyHalf
+	if s.brought {
+		hostHalf = s.half
+	}
 	in := at{r: a.r, node: &yaml.Node{Kind: yaml.ScalarNode, Value: host, Line: a.node.Line}, path: a.path}
 	for _, place := range own.Places() {
-		a.r.uses = append(a.r.uses, use{at: in, place: place, only: only, spot: spot{half: companyHalf, host: true, optional: true}})
+		a.r.uses = append(a.r.uses, use{at: in, place: place, only: only, spot: spot{half: hostHalf, host: true, brought: s.brought, optional: true}})
 	}
 	return t
 }

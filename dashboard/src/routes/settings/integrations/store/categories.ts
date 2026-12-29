@@ -18,7 +18,7 @@ export const MODULE_CATEGORIES: readonly Category[] = [
   { key: "work", chip: "Work", heading: "Work tracking" },
   { key: "docs", chip: "Docs", heading: "Docs and knowledge" },
   { key: "code", chip: "Code", heading: "Code" },
-  { key: "alerts", chip: "Alerts", heading: "Observability" },
+  { key: "alerts", chip: "Monitoring", heading: "Monitoring and alerts" },
   { key: "cloud", chip: "Cloud", heading: "Cloud and Infrastructure" },
   { key: "mobile", chip: "Mobile", heading: "Mobile apps" },
   { key: "design", chip: "Design", heading: "Design" },

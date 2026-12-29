@@ -279,6 +279,57 @@ test("a search reads every word against the titles, the summaries, the maker and
   expect(names("console", "analytics")).toEqual(["c"]);
 });
 
+// SOMEBODY LOOKS FOR A THING BY ITS NAME: "ads" is not in "threads", what is called
+// that comes before what only says it, and a tile found by one of its products says
+// which. Mutation: match inside words, or leave out `by`.
+test("a search finds the start of a word, names first, and says which product it found", () => {
+  const offers = [
+    { key: "lounge", category: "chat", title: "Lounge", summary: "Threads and channels" },
+    { key: "crm", category: "work", title: "Desk", summary: "Keeps the ads you ran" },
+    {
+      key: "acme",
+      category: "cloud",
+      title: "Acme Cloud",
+      summary: "Projects",
+      products: [
+        { title: "Acme Ads", summary: "Campaigns", category: "advertising" },
+        { title: "Acme Play", summary: "Releases", category: "mobile" },
+      ],
+    },
+    { key: "orchard", category: "advertising", title: "Orchard Ads", summary: "Campaigns" },
+  ].map((o) => ({ ...o, href: "", mark: null }));
+  const said = (words: string) =>
+    found(offers, words, "").map((o) => (o.by ? `${o.key}: ${o.by}` : o.key));
+  expect(said("ads")).toEqual(["acme: Acme Ads", "orchard", "crm"]);
+  expect(said("acme play")).toEqual(["acme: Acme Play"]);
+  expect(said("acme")).toEqual(["acme"]);
+  expect(said("releases")).toEqual(["acme: Acme Play"]);
+  expect(said("monitoring")).toEqual([]);
+});
+
+// NOTHING FOUND IS NO EMPTY PAGE: what there is stands under a line that says so.
+test("a search that finds nothing shows everything there is", async () => {
+  await open(STORE);
+  await screen.findByRole("link", { name: "Stripe" });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search the store" }), {
+    target: { value: "testflight" },
+  });
+  const said = screen.getByText("Nothing matches “testflight”. Here is everything there is.");
+  expect(said.getAttribute("role")).toBe("status");
+  expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "SSH" })).toBeTruthy();
+});
+
+// WHAT IT IS FOR is said before what it may do. Mutation: leave the summary out.
+test("an install says what the module is for above what it asks", async () => {
+  await open(PAGE);
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  const asked = await dialog();
+  const words = asked.textContent;
+  expect(words).toContain(FRESH.module.summary);
+  expect(words.indexOf(FRESH.module.summary)).toBeLessThan(words.indexOf("Sends requests to"));
+});
+
 // SOMEBODY ELSE'S FILE never becomes part of the page, where its script would
 // be the page's own.
 test("a module's logo is drawn as an image and never put into the page", async () => {
@@ -298,7 +349,9 @@ test("an installed module's page says what that version may do", async () => {
     installed: [{ ...OLD, asks: { ...ASKS, hosts: ["old.stripe.example"] } }],
   });
   fireEvent.click(await screen.findByRole("button", { name: "What it may do" }));
-  expect(await screen.findByRole("button", { name: "Talks to old.stripe.example" })).toBeTruthy();
+  expect(
+    await screen.findByRole("button", { name: "Sends requests to old.stripe.example" }),
+  ).toBeTruthy();
   for (const host of ASKS.hosts) expect(screen.queryByText(host)).toBeNull();
 });
 
@@ -321,33 +374,33 @@ test("an install says in a line each what it asks for", async () => {
     .getAllByRole("button", { expanded: false })
     .map((b) => b.textContent);
   expect(lines).toEqual([
-    "Talks to api.stripe.com, the address you give as API address, eu-0.stripe.com, eu-1.stripe.com, and 88 more",
-    "Keeps 1 secret of your company",
-    "Runs a program that sees no files and none of your secrets",
+    "Sends requests to api.stripe.com, the address you give as API address, eu-0.stripe.com, eu-1.stripe.com, and 88 more",
+    "Signs in with 1 secret of your company, which Crewlet keeps",
+    "Runs a program beside Crewlet, which can't read your files or secrets",
     "Gives agents 2 tools, 1 of which makes changes",
-    "Connects agents to the tool server stripe-docs",
-    "Lets agents ask to spend money",
-    "Wakes agents for 1 kind of event",
+    "Gives agents the tool set stripe-docs",
+    "Lets agents ask to spend money at Stripe",
+    "Wakes agents when 1 kind of event happens at Stripe",
     "Can be your company's chat",
     "Reads threads for your agents",
     "Can be where your company's code lives",
-    "Can keep your company's work",
-    "Can hold your company's pages",
-    "Makes accounts for your agents",
-    "Ends what an agent signs in with",
-    "Puts in each agent's box STRIPE_KEY",
+    "Can be where your company's tasks are kept",
+    "Can be where your company's pages are kept",
+    "Makes an account at Stripe for each agent you turn on",
+    "Cancels an agent's token at Stripe once you turn the agent off or paste another",
+    "Signs each agent's own commands in to Stripe",
     "Signs each agent's git in to git.stripe.example.com",
-    "Adds 1 kind of entry to your atlas",
-    "Lets plans and watches check 1 thing",
-    "Links you to pages at dashboard.stripe.com",
-    "Has one of you sign in for the company",
+    "Adds what you have at Stripe to the Atlas page",
+    "Lets Crewlet look up 1 thing at Stripe without an agent",
+    "Shows links to dashboard.stripe.com",
+    "Asks one person to sign in at Stripe for the whole company",
     "Sends you to Stripe to approve each agent",
-    "Gives you something to run at Stripe",
+    "Writes a script for you to run at Stripe, which sets it up",
     "Asks each of your people for their Stripe user ID",
-    "Once you connect Stripe Tax: 1 tool and 1 more host",
+    "If you also connect Stripe Tax: 1 tool and 1 more address",
   ]);
   expect(shown(asked)).not.toContain("eu-2.stripe.com");
-  fireEvent.click(within(asked).getByRole("button", { name: /^Talks to/ }));
+  fireEvent.click(within(asked).getByRole("button", { name: /^Sends requests to/ }));
   expect(shown(asked)).toContain("eu-89.stripe.com");
 
   // A TOOL IS ITS NAME, and what an agent reads of it is opened by itself.
@@ -373,11 +426,11 @@ test("a line names the app it is about, and a product's its own", () => {
   const lines = (app: string) => [
     `Can give agents 1 permission at ${app}`,
     `Sends you to ${app} to approve each agent`,
-    `Gives you something to run at ${app}`,
+    `Writes a script for you to run at ${app}, which sets it up`,
   ];
   const buttons = () => screen.getAllByRole("button").map((b) => b.textContent);
   expect(buttons().slice(0, 3)).toEqual(lines("Stripe"));
-  fireEvent.click(screen.getByRole("button", { name: /^Once you connect Stripe Tax/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^If you also connect Stripe Tax/ }));
   expect(buttons()).toEqual(expect.arrayContaining(lines("Stripe Tax")));
 });
 
@@ -412,7 +465,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "What your repositories' deploy and dependency files say",
     "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
-    "reaches nothing but the hosts this integration talks to",
+    "reaches nothing but the addresses this integration sends requests to",
     "It changes what an account may do as you choose here",
     "it stops working everywhere",
     "Setup script",
@@ -485,21 +538,23 @@ test("an update asks only for what the installed version didn't", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Update to 2.1.0" }));
   const asked = await dialog();
   expect(asked.textContent).toContain("Update Stripe from 2.0.0 to 2.1.0?");
-  expect(asked.textContent).toContain("Also talks to");
-  expect(asked.textContent).toContain("Also runs a program that sees no files");
-  expect(asked.textContent).toContain("Also makes accounts for your agents");
+  expect(asked.textContent).toContain("Also sends requests to");
+  expect(asked.textContent).toContain(
+    "Also runs a program beside Crewlet, which can't read your files or secrets",
+  );
+  expect(asked.textContent).toContain("Also makes an account at Stripe for each agent you turn on");
   expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
   expect(asked.textContent).toContain("Also can be your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
   expect(asked.textContent).toContain("Also can be where your company's code lives");
-  expect(asked.textContent).toContain("Also can keep your company's work");
+  expect(asked.textContent).toContain("Also can be where your company's tasks are kept");
   expect(asked.textContent).toContain(
-    "Also adds to your atlasWhat your repositories' deploy and dependency files say",
+    "Also adds what you have at Stripe to the Atlas pageWhat your repositories' deploy and dependency files say",
   );
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
   expect(asked.textContent).toContain(
-    "Once you connect Stripe Tax: 1 tool and 1 more hostAlso talks to",
+    "If you also connect Stripe Tax: 1 tool and 1 more addressAlso sends requests to",
   );
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));
   expect(asked.textContent).toContain("“Find a customer.”");

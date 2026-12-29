@@ -8,14 +8,6 @@
 // else, or a form with a field that only one app fills in. So the engine holds
 // what every module can use, and what is one app's alone stands in its module.
 //
-// # The names that are there still
-//
-// The integrations were built into the engine first and move out one by one
-// (#3722). named records, per file, the apps it named when this gate arrived. A
-// file that names one it did not is refused, and so is an entry for a name that
-// is gone: the inventory only shrinks, and is empty once the last app has moved.
-// A file that is split or renamed takes its entry along.
-//
 // # What counts as a name
 //
 // The words of the code: identifiers and texts, in Go and in the dashboard's
@@ -33,7 +25,9 @@
 // A file may have another reason to name an app: the cloud that serves a harness its
 // model, the shape of a credential, the English word slack. Those stand in stays, by
 // that reason. It is one to weigh in review, since what such a file says of the app
-// from then on is not looked at.
+// from then on is not looked at. A file that names an app without an entry is refused,
+// and so is an entry for a name that is gone. A file that is split or renamed takes its
+// entry along.
 //
 // The package is test-only: this file is its documentation and the gate is its
 // tests.
