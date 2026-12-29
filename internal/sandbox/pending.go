@@ -1714,7 +1714,7 @@ type PendingRun struct {
 	// Emails is what the turn holds of its agent's emails beyond those of its own
 	// conversation ([executorkeep.EmailHeld]), which its kept session then has word for
 	// word, and by which that session is shown. Said BEFORE they reach the run: by its
-	// launch for what it begins with ([LaunchRequest.Emails]), with a wake that brings
+	// launch for what it begins with ([TurnRef.Emails]), with a wake that brings
 	// them ([WakeFiling.Emails]), and by the tool that hands them over
 	// ([PendingStore.HoldEmails]). It only grows, across the turn's launches too.
 	Emails executorkeep.EmailHeld `json:"emails,omitempty"`

@@ -67,7 +67,7 @@ type conversationRead struct {
 	base *sandbox.ConversationBase
 
 	// emails is what the turn holds of its agent's emails from its first launch on
-	// ([sandbox.LaunchRequest.Emails]).
+	// ([sandbox.TurnRef.Emails]).
 	emails executorkeep.EmailHeld
 }
 

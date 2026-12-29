@@ -176,10 +176,10 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 // the sessions it searches: none where it writes notes for later turns out of
 // them ([SessionSearch.ForLater]), nor where the launch does not say.
 func (r LaunchRequest) searchedSight(search SessionSearch) executorkeep.EmailSight {
-	if search.ForLater || r.EmailSight.IsZero() {
+	if search.ForLater || r.Turn.EmailSight.IsZero() {
 		return executorkeep.EmailSight{Scope: executorkeep.EmailsNone}
 	}
-	return r.EmailSight
+	return r.Turn.EmailSight
 }
 
 // holdSearched says on turn's row what set's sessions hold of the agent's emails,

@@ -1149,7 +1149,7 @@ func identityOfRef(ref sandbox.TurnRef) runIdentity {
 		turn: steer.Turn{Agent: ref.AgentID, AgentHandle: ref.AgentHandle, Role: ref.Role,
 			TurnID: ref.TurnID, WorkKey: ref.WorkKey},
 		trace:        events.TraceContext{TraceID: ref.TraceID, ParentSpanID: ref.SpanID},
-		conversation: ref.ConversationKey, emails: executorkeep.EmailOf(ref.ConversationKey),
+		conversation: ref.ConversationKey, emails: executorkeep.EmailOf(ref.ConversationKey).With(ref.Emails),
 	}
 }
 

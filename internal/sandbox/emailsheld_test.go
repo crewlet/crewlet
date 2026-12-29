@@ -83,7 +83,7 @@ func TestATurnBeginsWithTheEmailsItsLaunchNames(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		rig, logbook, _ := conversingRig(t)
 		req := continuingBase("t2", frozenReadOf(logbook, logbook.endedTurn(t, "b1", "s-base", "the base's transcript")))
-		req.Emails = executorkeep.EmailOfMany
+		req.Turn.Emails = executorkeep.EmailOfMany
 		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
 			t.Fatalf("the turn's first launch: %v", err)
 		}

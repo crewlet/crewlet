@@ -86,7 +86,8 @@ func TestWhatTheEngineTellsATurnOfItsPastIsBoundByTheSameDecision(t *testing.T) 
 // What the next turn takes up, or is told, its own run holds from its launch on, and its harness that
 // searches is handed the others by the same decision.
 //
-// Mutations, each red: read the head whole, hand the launch no mark, or no sight.
+// Mutations, each red: read the head whole, hand the launch no mark, or no sight, or leave the mark off the
+// records of its notes.
 func TestAConversationGoesOnWithWhatItsNextTurnMaySee(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -144,6 +145,9 @@ func TestAConversationGoesOnWithWhatItsNextTurnMaySee(t *testing.T) {
 		}
 		if got := searched.last(); got.Scope != tc.sees || got.Turn != id {
 			t.Errorf("%s: its harness is handed the sessions that %+v shows, want %q", name, got, tc.sees)
+		}
+		if got := identityOfRef(l.runTurnRef(k.ctx)).emails; got != tc.holds {
+			t.Errorf("%s: what becomes of a note to the run says that its turn holds %q, want %q", name, got, tc.holds)
 		}
 	}
 }

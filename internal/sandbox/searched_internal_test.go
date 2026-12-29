@@ -623,7 +623,7 @@ func TestASearchingHarnessIsHandedNoEmailItsTurnMayNotSee(t *testing.T) {
 			log, rows := world(t), &heldRows{held: map[string]executorkeep.EmailHeld{}}
 			c := &Coordinator{now: time.Now, searches: log, restore: log.keptRestore, pending: rows}
 			req := searchedRequest
-			req.EmailSight = tc.sees
+			req.Turn.EmailSight = tc.sees
 			runner := searchingRunner{searches: true, search: tc.search}
 			if got := handedOf(t, c.searchedSessions(t.Context(), req, runner, nil, "")); !slices.Equal(got, tc.want) {
 				t.Errorf("the run is handed %v, want %v", got, tc.want)
@@ -651,15 +651,15 @@ func TestAnOlderReadOfSearchedSessionsSeesNoMoreEmails(t *testing.T) {
 	log := searchedWorld(t)
 	used := searchingRunner{searches: true, learned: map[string]time.Time{"s-newest": log.rows["newest"].CapturedAt}}
 	req := searchedRequest
-	req.EmailSight = executorkeep.EmailSight{Scope: executorkeep.EmailsAll, Turn: "t-now"}
+	req.Turn.EmailSight = executorkeep.EmailSight{Scope: executorkeep.EmailsAll, Turn: "t-now"}
 	c := &Coordinator{now: time.Now, searches: log, restore: log.keptRestore}
 	c.searchedSessions(t.Context(), req, used, nil, "")
 	if len(log.sights) < 2 {
 		t.Fatalf("the log was read %d times, want an older read too", len(log.sights))
 	}
 	for i, sight := range log.sights {
-		if sight != req.EmailSight {
-			t.Errorf("read %d sees %+v, want %+v", i, sight, req.EmailSight)
+		if sight != req.Turn.EmailSight {
+			t.Errorf("read %d sees %+v, want %+v", i, sight, req.Turn.EmailSight)
 		}
 	}
 }
