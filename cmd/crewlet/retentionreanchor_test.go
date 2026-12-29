@@ -144,6 +144,7 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		}
 		if n.reanchorEvicted > 0 {
 			answer["void_of_evicted"], answer["newest_void"] = n.reanchorEvicted, discardedRecord()
+			answer["void_writers"] = []string{"node-c", "node-d"}
 		}
 		maps.Copy(answer, n.reanchorMore)
 		if n.reanchorOver > 0 {
@@ -508,7 +509,7 @@ func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 // A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
 // words of a restore, and how much the evicted nodes had written there.
 //
-// Mutations: call it written after the restore; leave the evicted ones' count out, or their newest.
+// Mutations: call it written after the restore; leave the evicted ones' count out, their names, or their newest.
 func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 	t.Parallel()
 	for _, which := range []string{"abandoned", "recreated"} {
@@ -522,7 +523,9 @@ func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 		stdout, _, err = cli(t, "retention", "reanchor", base,
 			"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
 		if err != nil || !strings.Contains(stdout, "in the generations it skips are applied on no node, as you accepted") ||
-			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes, which evicting them gave up; the newest was ") ||
+			!strings.Contains(stdout, "op-b-1") ||
+			!strings.Contains(stdout, `It also skips 3 records by evicted nodes ("node-c" and "node-d"). Evicting them gave up all `+
+				"that only they had, what they wrote before the eviction too; the newest was ") ||
 			strings.Contains(stdout, "after the restore") {
 			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
 		}
