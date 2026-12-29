@@ -171,8 +171,8 @@ func (e *Engine) roleNeeded(role placement.NodeRole) bool {
 // the company hosts code and this node has the gitlet role. A gitlet role on a
 // company that hosts none serves nothing, and code.backend: gitlet on a node without
 // the role is served by the fleet's Gitlet nodes.
-func (e *Engine) hostsGit(built builtWith) bool {
-	return built.runsCode() && e.profile.Roles.Has(placement.RoleGitlet)
+func (e *Engine) hostsGit(built config.CodeBackend) bool {
+	return built == config.CodeGitlet && e.profile.Roles.Has(placement.RoleGitlet)
 }
 
 // gitOptions is the git pool a Gitlet node of boot runs beside budget's lines

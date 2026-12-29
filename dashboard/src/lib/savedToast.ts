@@ -24,7 +24,7 @@ export const PASSED_SENTENCE = "Saved. A later change has been activated since."
 
 /** A screen's own words for its save. */
 export interface SavedWords {
-  /** The toast's title, past tense, naming what was saved; the revision's summary otherwise. */
+  /** The toast's title, past tense, naming what was saved; the change's own words otherwise. */
   readonly done?: string;
   /** What the change does once this node runs it: "Ask Crewlet follows them from the next question." */
   readonly applied?: string;
@@ -36,6 +36,8 @@ export interface SavedRevision {
   readonly standing: Standing["kind"];
   /** The revision's summary, as its history shows it. */
   readonly summary: string;
+  /** What was saved in a person's words, where the summary also names the setting's key. */
+  readonly done?: string | undefined;
 }
 
 /** Confirms `saved` with the toast, followed until this node settles it; null raises nothing. */
@@ -45,7 +47,7 @@ export function useSavedToast(saved: SavedRevision | null, words?: SavedWords): 
   said.current = words;
   const revision = saved?.revisionId ?? null;
   const standing = saved?.standing ?? null;
-  const summary = saved?.summary ?? "";
+  const summary = saved?.done ?? saved?.summary ?? "";
   useEffect(() => {
     if (revision === null) return;
     const id = `saved-${revision}`;

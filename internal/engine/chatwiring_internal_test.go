@@ -59,10 +59,10 @@ func TestARunningChatletNodeArmsThePruneAndItsStopEndsIt(t *testing.T) {
 
 // A NODE HOLDING NO DATA RUNS THE CHAT HALF ITS COMPANY DECLARES.
 //
-// A stateless node reaches chat through the router, but only for the halves
-// [Engine.startRemote] recorded the company runs natively; a half it forgot
-// leaves the seat with no chat tools on that node, which reads as merely
-// quiet. A company on a vendor's chat has no native half to reach.
+// A stateless node reaches chat through the router, but only for the services
+// its company uses; one it forgot leaves the seat with no chat tools on that
+// node, which reads as merely quiet. A company with no chat of its own has none
+// to reach.
 func TestANodeHoldingNoDataRunsTheChatHalfItsCompanyDeclares(t *testing.T) {
 	t.Parallel()
 	const doc = `
@@ -82,15 +82,11 @@ roles:
 		t.Run(backend, func(t *testing.T) {
 			t.Parallel()
 			e, _ := statelessOver(t)
-			if err := e.startRemote(companyFor(t, strings.Replace(doc, "CHAT", backend, 1))); err != nil {
+			company := companyFor(t, strings.Replace(doc, "CHAT", backend, 1))
+			if err := e.startRemote(company); err != nil {
 				t.Fatalf("start the stateless runtime: %v", err)
 			}
-			runs := e.remote.Load()
-			if runs == nil || runs.built.runsChat() != want {
-				t.Fatalf("a stateless node on chat.backend %s runs %+v, want chat=%v",
-					backend, runs, want)
-			}
-			if _, _, ok := e.writers(e.halvesAtStart()); ok != want {
+			if _, _, ok := e.agentHalves(company); ok != want {
 				t.Errorf("a stateless node on chat.backend %s writes to Chatlet = %v, want %v", backend, ok, want)
 			}
 		})
