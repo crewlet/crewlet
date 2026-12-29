@@ -1139,4 +1139,16 @@ func TestAChatMessageOfAModuleIsOneOfAnyChats(t *testing.T) {
 	if n := woke["backend-engineer"]; n.Comment != nil || n.Happened == nil || n.Metadata[notify.BodySaidField] != "" {
 		t.Errorf("an edit is declared %+v, and happened as %+v, with %v", n.Comment, n.Happened, n.Metadata)
 	}
+
+	// WHAT SOMEBODY ONLY FORWARDS IS NO MESSAGE OF THEIRS, but of whom the file names, or of nobody where the app
+	// doesn't say. Mutation: take whoever acted for the writer of every message in the chat.
+	forwards := strings.ReplaceAll(moduletest.Lounge, "      by: from\n", "      by: from\n      writer: first.from\n")
+	m = moduleRigOf(t, company(), "team_talk", []byte(forwards))
+	for _, writer := range []string{"u-lee", ""} {
+		woke, _ = m.send(t, said("e-1"+writer, fmt.Sprintf(`"type":"message","channel":"C-1","first":{"from":%q}`, writer)))
+		wantWoken(t, "a message that somebody forwards", woke, "backend-engineer")
+		if n := woke["backend-engineer"]; n.Comment != nil || n.Metadata[notify.BodySaidField] != "" || n.Metadata[notify.BodyAuthorField] != writer {
+			t.Errorf("a message of %q that somebody forwards is declared %+v, with %v", writer, n.Comment, n.Metadata)
+		}
+	}
 }
