@@ -55,7 +55,7 @@ const BUDGETS: BudgetsAnswer = {
   org: { windows: [day({ limit: 5_000_000, used: 5_000_000 })] },
   seats: [{ agent_id: "a", role: "DevRel", handle: "devrel", windows: [day()] }],
   assistant: { counted: false, windows: [day({ used: 0, limit: 100_000, state: "ok" })] },
-  email_checks: { windows: [], new_writers: [] },
+  email_checks: { windows: [], shares: [] },
 };
 
 /** An administrator, who holds every grant. */

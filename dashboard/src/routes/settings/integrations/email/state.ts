@@ -380,5 +380,5 @@ export function cameAndWent(budgets: readonly EmailBudget[]): string {
 
 /** The agents' windows that are used up, or nearly. */
 export function agentsShort(budgets: readonly EmailBudget[]): EmailBudget[] {
-  return budgets.filter((b) => b.agent && (b.state !== "ok" || b.new.state !== "ok"));
+  return budgets.filter((b) => b.agent && [b, ...b.shares].some((room) => room.state !== "ok"));
 }

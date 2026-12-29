@@ -134,14 +134,22 @@ export interface EmailRoom {
   until?: string;
 }
 
+/** Whose part of a limit it is: that of all outsiders, or of those no agent has answered yet. */
+export type EmailShareOf = "outsiders" | "new";
+
+/** What some of those who write may use of a limit together. */
+export interface EmailShare extends EmailRoom {
+  of: EmailShareOf;
+}
+
 /** One window of a budget: the company's, or an agent's. */
 export interface EmailBudget extends EmailRoom {
   agent?: string;
   counts: "received" | "sent";
   period: "day" | "week" | "month";
   resets_at: string;
-  /** The half that writers no agent has answered yet have together. */
-  new: EmailRoom;
+  /** The largest first. */
+  shares: EmailShare[];
   /** Absent for the limit of a young mail domain, which no setting raises. */
   setting?: string;
 }

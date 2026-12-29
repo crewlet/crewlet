@@ -6,7 +6,7 @@
 
 import { useMemo } from "react";
 import { Meter, Section } from "@crewlethq/ui";
-import type { EmailBudget, EmailRoom } from "~/contract/email.ts";
+import type { EmailBudget, EmailRoom, EmailShareOf } from "~/contract/email.ts";
 import { PERIOD_WORDS } from "~/lib/budget.ts";
 import { useNow } from "~/lib/clock.ts";
 import { fmtAt } from "~/lib/format.ts";
@@ -67,19 +67,27 @@ function roomWords(b: EmailRoom): string {
   return b.held > 0 ? `${used}, and ${b.held.toLocaleString()} kept for answers` : used;
 }
 
+const PART_USED_UP: Record<EmailShareOf, string> = {
+  outsiders: "The three quarters for people outside the company are used up.",
+  new: "The half for writers no agent has answered yet is used up.",
+};
+
 /**
  * What a window without room does to one more email, as the engine says it (`may`, `until`): to
- * everybody's, or to those of new writers alone. An agent's own window holds up that agent's.
+ * everybody's, or to those alone whose part is used up. The largest such part says it, since nobody in
+ * a smaller one gets in then either. An agent's own window holds up that agent's.
  */
 function spentWords(b: EmailBudget, agent: string | undefined, now: number): string {
   const to = agent ? ` to ${agent}` : "";
   const until = (room: EmailRoom) => (room.until ? fmtAt(room.until, now) : "");
-  if (b.may === "yes")
-    return b.new.may === "yes"
-      ? ""
-      : `The half for writers no agent has answered yet is used up. Their emails${to} ` +
-          `${b.new.may === "no" ? "are refused" : "wait"} until ` +
-          `${until(b.new) || "there is room again"}.`;
+  if (b.may === "yes") {
+    const part = b.shares.find((share) => share.may !== "yes");
+    return part
+      ? `${PART_USED_UP[part.of]} Their emails${to} ` +
+          `${part.may === "no" ? "are refused" : "wait"} until ` +
+          `${until(part) || "there is room again"}.`
+      : "";
+  }
   const at = until(b);
   const refused = b.may === "no";
   if (b.counts === "received")

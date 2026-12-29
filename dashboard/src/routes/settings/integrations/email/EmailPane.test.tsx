@@ -952,6 +952,21 @@ describe("what came and went", () => {
       `The half for writers no agent has answered yet is used up. Their emails are refused until ${NEXT}.`,
     ],
     [
+      "received, the part of outsiders for a day",
+      budget("received", 160, 200, { byOutsiders: 150 }),
+      `The three quarters for people outside the company are used up. Their emails wait until ${TODAY}.`,
+    ],
+    [
+      "received, both parts for a day, of which the larger says it",
+      budget("received", 160, 200, { byOutsiders: 150, byNew: 100 }),
+      `The three quarters for people outside the company are used up. Their emails wait until ${TODAY}.`,
+    ],
+    [
+      "sent by one agent, the part of outsiders for a month",
+      budget("sent", 230, 300, { ...MONTH, ...MAYA, byOutsiders: 225 }),
+      `The three quarters for people outside the company are used up. Their emails to Maya are refused until ${NEXT}.`,
+    ],
+    [
       "sent, by the limit of a new domain",
       budget("sent", 10, 50, { setting: "" }),
       "This limit is low because the mail domain is new. It rises by itself after every three days " +

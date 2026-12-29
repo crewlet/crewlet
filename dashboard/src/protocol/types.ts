@@ -1680,10 +1680,13 @@ export interface BudgetsAnswer {
   assistant: { counted: boolean; windows: BudgetWindow[] };
   /**
    * The ceiling on what checking the company's emails spends
-   * (`email.checks.token_budget`), and the half of it that writers no agent has
-   * answered yet have.
+   * (`email.checks.token_budget`), and the parts of it that all outsiders have
+   * together and those of them no agent has answered yet, the larger first.
    */
-  email_checks: { windows: BudgetWindow[]; new_writers: BudgetWindow[] };
+  email_checks: {
+    windows: BudgetWindow[];
+    shares: { of: "outsiders" | "new"; windows: BudgetWindow[] }[];
+  };
 }
 
 // ---------------------------------------------------------------------------

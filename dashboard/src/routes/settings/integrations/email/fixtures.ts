@@ -193,14 +193,17 @@ const room = (
   };
 };
 
-/** One window of the company's budget for `counts`, with `used` of `limit`, `byNew` by new writers. */
+/**
+ * One window of the company's budget for `counts`, with `used` of `limit`, `byOutsiders` by people
+ * outside the company and `byNew` of those by new writers.
+ */
 export const budget = (
   counts: "received" | "sent",
   used: number,
   limit: number,
-  with_: Partial<EmailBudget> & { held?: number; byNew?: number } = {},
+  with_: Partial<EmailBudget> & { held?: number; byNew?: number; byOutsiders?: number } = {},
 ): EmailBudget => {
-  const { held = 0, byNew = 0, ...rest } = with_;
+  const { held = 0, byNew = 0, byOutsiders = byNew, ...rest } = with_;
   const period = rest.period ?? "day";
   const resets_at = rest.resets_at ?? "2026-12-29T00:00:00Z";
   return {
@@ -208,7 +211,10 @@ export const budget = (
     period,
     resets_at,
     ...room(used, held, limit, period, resets_at),
-    new: room(byNew, 0, Math.ceil(limit / 2), period, resets_at),
+    shares: [
+      { of: "outsiders", ...room(byOutsiders, 0, Math.ceil((limit * 3) / 4), period, resets_at) },
+      { of: "new", ...room(byNew, 0, Math.ceil(limit / 2), period, resets_at) },
+    ],
     setting: `email.budget.${counts}.${period}`,
     ...rest,
   };

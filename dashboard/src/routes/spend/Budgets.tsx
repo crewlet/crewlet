@@ -308,13 +308,25 @@ function emailChecked(answer: BudgetsAnswer): boolean {
   return answer.email_checks.windows.some((w) => w.limit !== undefined || w.used > 0);
 }
 
-/** What the email checks' row says first: what is counted there, and whose emails wait. */
+/**
+ * What the email checks' row says first: what is counted there, and whose emails wait. The larger
+ * part that is used up says it, since nobody in the smaller one gets in then either.
+ */
 function emailChecksLine(answer: BudgetsAnswer): string {
-  const spent = answer.email_checks.new_writers.find((w) => w.state === "refusing");
-  const half = spent
-    ? `have used up their half ${PERIOD_WORDS[spent.period]}, so their emails wait.`
-    : "have half of each ceiling.";
-  return `What the models spend that check emails. Writers no agent has answered yet ${half}`;
+  const line = "What the models spend that check emails.";
+  for (const share of answer.email_checks.shares) {
+    const spent = share.windows.find((w) => w.state === "refusing");
+    if (!spent) continue;
+    const whose =
+      share.of === "new"
+        ? "Writers no agent has answered yet have used up their half"
+        : "People outside the company have used up their three quarters";
+    return `${line} ${whose} ${PERIOD_WORDS[spent.period]}, so their emails wait.`;
+  }
+  return (
+    `${line} People outside the company have three quarters of each ceiling, and those no agent ` +
+    "has answered yet half."
+  );
 }
 
 /** "the company's" as a sentence starts it. */
