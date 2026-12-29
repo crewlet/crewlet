@@ -337,8 +337,8 @@ func (m Make) shows(place string) bool {
 // what the engine keeps, which stored gives by its own name (`company.region`).
 // It gives a setting its default and its kind's own type, a choice's further value
 // (`company.region.files`) what the answer stands for, [addressHost] an address's, a named
-// group of a text's pattern that part of it, a public half of a made key that half, and an
-// agent's short name its handle's.
+// group of a text's or a kept value's pattern that part of it, a public half of a made key
+// that half, and an agent's short name its handle's.
 //
 // A SETTING THAT IS NOT ASKED HAS NO VALUE, whatever is still stored for it: an
 // earlier answer's key would else go on signing requests.
@@ -353,6 +353,15 @@ func (d *Definition) Value(place string, stored Values) (any, bool, error) {
 			}
 		}
 		return v, ok && err == nil, err
+	}
+	if whole := valuePlace(place); k != nil && k.Shape != nil && place != whole {
+		v, ok, err := stored(whole)
+		text, _ := v.(string)
+		if !ok || err != nil {
+			return nil, false, err
+		}
+		part, is := k.Shape.part(text, place[len(whole)+1:])
+		return part, is, nil
 	}
 	if place == agentHalf.String()+".short" {
 		handle, ok, err := stored(agentHalf.String() + ".handle")

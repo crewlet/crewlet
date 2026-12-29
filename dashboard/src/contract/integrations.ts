@@ -304,7 +304,8 @@ export interface IntegrationsAnswer {
  * two or more, or both of those where the address has them; `{number}` is an
  * issue's or a change's, and `{commit}` a commit's whole id. An item of an app
  * that keeps work is `{key}` in both, one part of the path, and a page of one
- * that keeps pages is `{id}`, with `{space}` where its address has the space.
+ * that keeps pages is `{id}`, with `{space}` where its address has the space. A
+ * message in a chat is `{message}`, with `{channel}`, in `address` alone.
  */
 export interface LinkForm {
   address: string;
