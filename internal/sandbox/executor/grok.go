@@ -237,6 +237,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 	b.WriteString(grokAgentsEnded())
 	line(`! grokturn | grep -qF '"outcome":"Completed"' || printf '\n%%s\n' %s`, q(`{"type":"`+grokTurnDone+`"}`))
 	line(`[ -z "$over" ] || printf '\n%%s\n' %s`, q(`{"type":"`+grokOverEvent+`"}`))
+	b.WriteString(grokSaidLine(paths))
 	b.WriteString(grokDaemonUsage(paths))
 	b.WriteString(grokNode(paths))
 	b.WriteString(grokMainRecord(paths))
@@ -1196,7 +1197,7 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 // of them while a run runs, nor its sessions and login.
 func (Grok) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
-		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
+		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokSaid(), p.GrokCheckoutLaunch(),
 		p.GrokDaemonStart(), p.GrokDaemonStart()+".next", p.GrokHelper(), p.GrokMemoryTemp(),
 		p.GrokConfigOurs(), p.GrokRecord()+".read")
 }

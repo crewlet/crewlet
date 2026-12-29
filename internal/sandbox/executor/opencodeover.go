@@ -19,17 +19,17 @@ var openCodeOverPlugin []byte
 // asksHold implements [holdAsker]: the plugin asks, where the run has a hold route.
 func (OpenCode) asksHold() {}
 
-// openCodeOverOptions is the plugin's options: where it leaves its word and, for
-// a run that asks at hold (a reference, "" for none), the note helper it asks
-// through (hold-stdio), the box's record of its tries, the id its notes are
-// admitted under but for each one's number, the count of requests with its
-// cap, zero for none, and how long a note may go unheard ([holdUnheard]).
+// openCodeOverOptions is the plugin's options: where it leaves its word, the count
+// of requests with its cap, zero for none, and, for a run that asks at hold (a
+// reference, "" for none), the note helper it asks through (hold-stdio), the
+// box's record of its tries, the id its notes are admitted under but for each
+// one's number, and how long a note may go unheard ([holdUnheard]).
 //
 // AN ID OF THE JOB'S OWN, random and in [openCodeSteerIDs]'s form: a session
 // outlives its job, so another job's note of the same number is another note,
 // and one never delivered is cancelled as a person's is.
 func openCodeOverOptions(paths Paths, hold string, maxTurns int) map[string]any {
-	options := map[string]any{"file": paths.OpenCodeOver()}
+	options := map[string]any{"file": paths.OpenCodeOver(), "count": paths.OpenCodeCount(), "cap": maxTurns}
 	if hold == "" {
 		return options
 	}
@@ -38,7 +38,6 @@ func openCodeOverOptions(paths Paths, hold string, maxTurns int) map[string]any 
 	options["hold"], options["helper"], options["tries"] = hold, paths.OpenCodeNoteHelper(), paths.HoldTries()
 	options["unheardMs"] = holdUnheard.Milliseconds()
 	options["notes"] = "msg_" + hex.EncodeToString(job)
-	options["count"], options["cap"] = paths.OpenCodeCount(), maxTurns
 	return options
 }
 
@@ -53,13 +52,18 @@ const openCodeJobsEvent = "crewlet.jobs"
 // no exit for one a signal ended (measured on 2.3.2).
 const openCodeShellEvent = "crewlet.shell"
 
+// openCodeUnheardEvent is the type of a line the plugin keeps beside those, one for
+// each subagent whose end no turn told the main agent, by its session:
+// `{"type":…,"session":"ses_…"}` (opencode_over.js, NO TURN ON WORK THAT ENDED).
+const openCodeUnheardEvent = "crewlet.unheard"
+
 // openCodeOver is [overWatch]'s condition and stop for an OpenCode run, and what
 // the script adds after, how each shell ended first ([openCodeShellEvent]): the
 // plugin says the run is over ([Paths.OpenCodeOver]) and still does as it is
 // taken, the stream holds the main agent's last step, so its answer is printed,
-// and the server lists no job but shells, since another kind tells the plugin
-// nothing — unless the engine told the run to end, whatever still runs. That call
-// is held to bound, in seconds, and ended with the watcher.
+// and the server lists no job but shells, as another kind tells the plugin nothing
+// — unless the engine ended the run, or the plugin holds a turn that keeps the
+// client waiting. That call is held to bound, in seconds, and ended with the watcher.
 //
 // THE CLIENT IS KILLED, NEVER ASKED TO END: asked, it stops each shell, and
 // OpenCode tells the main agent of each, one more request whose answer is lost

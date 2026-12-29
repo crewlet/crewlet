@@ -41,6 +41,10 @@ const capWatchReads = MaxConcurrentPolls
 type RequestCount struct {
 	Requests, InFlight, Undecided int
 
+	// Straggling is how many more a run's sub-agents may make once its own agent
+	// asks nothing more, which are no overrun ([RunHold.Straggling]).
+	Straggling int
+
 	// Unread is the requests this read alone may hide in what it left to the
 	// next read (a live count's records past one read's reads): judged as
 	// Undecided is, and never held past the read, as the next read counts what
@@ -58,11 +62,17 @@ type RequestCount struct {
 	Main int
 }
 
+// Within reports whether the count is within turnCap, a run whose agent asks nothing
+// more judged as it left it ([RequestCount.Straggling]). Zero turnCap is no cap.
+func (c RequestCount) Within(turnCap int) bool {
+	return turnCap <= 0 || c.Requests <= turnCap+c.Straggling
+}
+
 // Exceeds reports whether the count is past turnCap by more than the requests
 // in flight as an enforcer stops: a collection judges such a run past its cap
 // whatever its stream says of a stop. Zero turnCap is no cap.
 func (c RequestCount) Exceeds(turnCap int) bool {
-	return turnCap > 0 && c.Requests > turnCap+max(c.InFlight, 0)
+	return turnCap > 0 && !c.Within(turnCap+max(c.InFlight, 0))
 }
 
 // Unjudged reports whether lines the count could not read, or what the read
@@ -71,7 +81,7 @@ func (c RequestCount) Exceeds(turnCap int) bool {
 // unjudgeable read any number.
 func (c RequestCount) Unjudged(turnCap int) bool {
 	hidden := c.Undecided + c.Unread
-	return turnCap > 0 && (c.Unjudgeable || hidden > 0 && c.Requests+hidden > turnCap)
+	return turnCap > 0 && (c.Unjudgeable || hidden > 0 && c.Requests+hidden > turnCap+c.Straggling)
 }
 
 // PastCap reports whether the count already makes the job's collection fail it
@@ -379,6 +389,10 @@ func (w *Waiter) countOne(ctx, taskCtx context.Context, manager *Manager, c *cap
 		return false
 	case current.JobPasses() != nil:
 		return w.cutAtTurnCap(ctx, taskCtx, current, count)
+	}
+	// ONE WHOSE AGENT ASKS NOTHING MORE is past it only by more than its row lets through.
+	if count.Straggling = current.JobHold().Straggling(); !count.PastCap(run.Launch.TurnCap) {
+		return false
 	}
 	return w.endAtTurnCap(ctx, taskCtx, run, listed, count)
 }
