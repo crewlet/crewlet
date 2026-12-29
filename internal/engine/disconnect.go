@@ -128,10 +128,10 @@ func (e *Engine) forgetRemoved(
 	}
 	sink, err := e.SetupSink(by)
 	if err != nil {
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		return err
 	}
 	if err := sink.Forget(ctx, names...); err != nil {
-		return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		return err
 	}
 	log.InfoContext(ctx, "removed_credentials_deleted",
 		"integration", kind.String(), "accounts", removed.Handles(), "secrets", names)
@@ -185,6 +185,7 @@ func (e *Engine) dropBlock(
 	// ErrDisconnectUnavailable on every tick for ever. As in
 	// `passConverger.Reconcile`.
 	if err := vendor(ctx); err != nil {
+		// NAMED HERE ALONE, for every step of it.
 		return fmt.Errorf("engine: %s teardown: %w", kind, err)
 	}
 	// THE BLOCK AND THE AGENTS ON THROUGH IT, in one revision: the document

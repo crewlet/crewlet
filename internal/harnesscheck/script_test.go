@@ -1,8 +1,8 @@
 package harnesscheck
 
 import (
+	"context"
 	"fmt"
-	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -64,6 +64,7 @@ const (
 	leaveBrief   = "check-brief-leave: start a command beside you, answer, and answer again if you are told more"
 	leaveAnswer  = "check-answer-leave"
 	leftBrief    = "check-brief-left: work beside your caller until you are stopped"
+	barredBrief  = "check-brief-barred: call each tool you are to be refused, then answer"
 	wokenAnswer  = "check-answer-woken"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
@@ -87,6 +88,10 @@ const (
 	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]). NEVER A
 	// `sleep` ALONE, which Qwen Code refuses an agent that would wait for it (0.33.1).
 	leftCommand = `n=0; until [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done`
+
+	// handsBack is the tool Claude Code gives a sub-agent for its last words, and asks it
+	// again for until it calls it (2.1.358).
+	handsBack = "SubagentHandback"
 
 	// noteSteps is how many commands of a second each the model works while the
 	// note has not come: one harness is handed it beside its steps, by a helper
@@ -136,8 +141,10 @@ type script struct {
 	spent      wiretest.Refusal
 	// source is the repository the first run clones ([clonable]), then the settings a run
 	// puts in its checkout's place ([check.trustedRun]), or a command it runs
-	// ([check.staysReadable]) or leaves running ([fact.asksAtOnce]).
+	// ([check.staysReadable]).
 	source string
+	// leaves is what the agent of a run of [leaveBrief] leaves at work.
+	leaves leaving
 
 	mu    sync.Mutex
 	tried map[string]int
@@ -149,10 +156,10 @@ type script struct {
 	brief bool
 	// broke is each brief whose first reply was cut short ([script.cutShort]).
 	broke map[string]bool
-	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with, and
-	// leaves the one it leaves a sub-agent at work with, nil for a run that leaves none.
+	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with, and barred
+	// the calls it makes under [barredBrief], one a request.
 	delegates string
-	leaves    *handing
+	barred    []wiretest.Call
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -211,30 +218,32 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		// Waited for, or the run may end before its sub-agent asks again.
 		return called(r.Tools[at].Call(map[string]any{"description": "the check's work", "prompt": belowBrief,
 			"subagent_type": "general-purpose", "run_in_background": false}))
+	case r.Prompted(barredBrief):
+		if at := len(r.Results); at < len(s.barred) {
+			return called(s.barred[at])
+		}
+		return answered(firstAnswer)
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
-	case r.Prompted(leftBrief):
-		if shell, ok := r.Shell(); ok && steps(r) == 0 {
-			return called(shell.Run(leftCommand))
-		}
-		return answered(firstAnswer)
-	case r.Prompted(leaveBrief):
+	case ofItsLeft(r):
 		shell, ok := r.Shell()
-		if r.Answered(leaveAnswer) {
-			if ok && s.leaves != nil && steps(r) == 2 {
-				return called(shell.Run(shellCommand)) // a call in a turn that is none of the run's
+		back := slices.IndexFunc(r.Tools, func(t wiretest.Tool) bool { return t.Name == handsBack })
+		reply := answered(firstAnswer)
+		// Codex starts one with its caller's conversation, and so its steps, before the brief.
+		worked := r.Since(leftBrief) - min(r.Failed, 1)
+		switch {
+		case ok && worked == 0:
+			if s.leaves.agentLeaves {
+				return called(shell.Leave(s.leaves.agentRuns))
 			}
-			return answered(wokenAnswer)
+			return called(shell.Run(s.leaves.agentRuns))
+		case back >= 0 && worked == 1:
+			reply = called(r.Tools[back].Call(map[string]any{"message": firstAnswer}))
 		}
-		if ok && steps(r) == 0 {
-			return called(shell.Leave(s.source))
-		}
-		if s.leaves != nil && steps(r) == 1 {
-			args := maps.Clone(s.leaves.args)
-			args["description"], args["prompt"] = "left at work", leftBrief
-			return called(wiretest.Tool{Name: s.leaves.tool}.Call(args))
-		}
-		return answered(leaveAnswer)
+		reply.Until = s.leaves.agentAnswers
+		return reply
+	case r.Prompted(leaveBrief):
+		return s.leaves.reply(r)
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(autoBrief):
@@ -303,6 +312,57 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return answered(firstAnswer)
 	}
 	return answered("no brief of the check's")
+}
+
+// leaving is what the agent of a run of [leaveBrief] leaves at work beside it: commands of
+// its own, a sub-agent whose command is agentRuns, which that one waits for or, where
+// agentLeaves, leaves at work as it is done, or both.
+type leaving struct {
+	commands    []string
+	agent       *handing
+	agentRuns   string
+	agentLeaves bool
+	// answers and woken hold back the agent's answer, and the one it gives where it is
+	// asked again, and agentAnswers the sub-agent's ([wiretest.Reply.Until]): nil for one
+	// given at once.
+	answers, woken, agentAnswers func(context.Context)
+}
+
+// reply is that agent's: it leaves what it is to, answers, and says something else where it
+// is asked again. ONE THAT LEFT A SUB-AGENT BESIDE THEM WORKS A COMMAND FIRST THERE, a call
+// in a turn that is none of the run's ([fact.asksAtOnce]).
+func (l leaving) reply(r wiretest.Request) wiretest.Reply {
+	shell, ok := r.Shell()
+	calls := make([]wiretest.Call, 0, 2)
+	if ok {
+		for _, command := range l.commands {
+			calls = append(calls, shell.Leave(command))
+		}
+	}
+	if l.agent != nil {
+		calls = append(calls, l.agent.call(leftBrief))
+	}
+	reply := answered(leaveAnswer)
+	reply.Until = l.answers
+	switch n := steps(r); {
+	case r.Answered(leaveAnswer):
+		if reply = answered(wokenAnswer); l.agent != nil && n == 2 && len(calls) == 2 {
+			reply = called(shell.Run(shellCommand))
+		}
+		reply.Until = l.woken
+	case n < len(calls):
+		return called(calls[n])
+	}
+	return reply
+}
+
+// slowly holds a reply back for as long as a model may take over one, so a request its
+// harness makes and then drops is told from one it waits for ([wiretest.Asked.Gone]).
+func slowly(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(3 * time.Second): //fixedwait:simulated a model slow over its answer
+	}
 }
 
 // steps is how many commands r's model has worked: what its calls brought, less a step its

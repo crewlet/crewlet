@@ -482,15 +482,17 @@ function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
   }
   // A PASS THAT FAILED WITH NOTHING TO SHOW FOR IT is still a failed pass: the
   // loop tries again on its own, so the next move is Crewlet's. Where the engine
-  // knows what the fault comes to, that is the problem and the fault its detail.
+  // knows what the fault comes to, that is the problem and the fault its detail,
+  // as it is of a disconnect in any case: no check failed there.
   const { last_error: fault, last_problem: plain } = row.reconcile ?? {};
   if (fault && kinds.size === 0 && !heldBySettings) {
+    const told =
+      plain ||
+      (row.reconcile?.disconnecting ? `Disconnecting ${surface.name} hasn’t finished yet` : "");
     add("pass", {
       tone: "warning",
-      problem: plain
-        ? asSentence(plain)
-        : asSentence(`The last check of ${surface.name} failed: ${fault}`),
-      ...(plain ? { remedy: "Crewlet tries again by itself.", said: fault } : {}),
+      problem: asSentence(told || `The last check of ${surface.name} failed: ${fault}`),
+      ...(told ? { remedy: "Crewlet tries again by itself.", said: fault } : {}),
       owner: "crewlet",
     });
   }
@@ -787,13 +789,16 @@ export function useIntegrations(): Model {
       try {
         for (const kind of kinds)
           await rest.post(`/setup/integrations/${pathSegment(kind)}/check`, {});
-        watch();
         return "";
       } catch (err) {
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
         return err instanceof RestError && !err.unanswered
           ? err.detail || err.sentence || "Refused."
           : refusalText(err);
+      } finally {
+        // A CHECK THAT FAILED IS RECORDED TOO, and took away what the one before it
+        // found: left unread, that stands under this one's answer as if it were its own.
+        watch();
       }
     },
     [setup.byKey, watch],

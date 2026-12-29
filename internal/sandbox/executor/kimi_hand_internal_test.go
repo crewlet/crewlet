@@ -1,10 +1,12 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -238,6 +240,124 @@ func TestAKimiRunTheEngineEndedIsHandedNoCheckout(t *testing.T) {
 	defer probe.mu.Unlock()
 	if len(probe.steers) != 0 || len(probe.posted) != 1 {
 		t.Errorf("steers %q, posted %q; want the brief alone", probe.steers, probe.posted)
+	}
+}
+
+// A KIMI RUN SHORT OF REQUESTS IS HANDED NO CHECKOUT CLONED AS IT ANSWERED: the hand
+// would open a turn past its answer. With two left the hand is its agent's to read.
+//
+// Mutations, each red: hand it whatever is left; judge that by the records as last
+// polled.
+func TestAKimiRunShortOfRequestsIsHandedNoCheckout(t *testing.T) {
+	t.Parallel()
+	for turnCap, handed := range map[int]int{2: 0, 3: 0, 4: 1, 0: 1} {
+		t.Run(fmt.Sprintf("a cap of %d", turnCap), func(t *testing.T) {
+			t.Parallel()
+			probe, dir := kimiHands(t, []string{kimiToolEnded("main", "call_1")}, "for `late` with root /w/late")
+			probe.turnCap = turnCap
+			hold := filepath.Join(dir, "hold")
+			if err := syscall.Mkfifo(hold, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			answered := kimiTurnOpens(0, "crewlet-brief-x", kimiFromClient, time.UnixMilli(1)) + kimiWholeStep(kimiMain, 0, 1, "tool_use") +
+				kimiWholeStep(kimiMain, 0, 2, "end_turn") + kimiTurnEnds(kimiMain, 0, "completed")
+			go func() {
+				raw, err := os.ReadFile(hold) // returns once the firing has begun and said so
+				if err == nil && len(raw) > 0 {
+					probe.grow(map[string]string{kimiMain: answered})
+					probe.idle <- struct{}{}
+				}
+			}()
+			t.Cleanup(func() { // a reader still waiting is let go
+				if f, err := os.OpenFile(hold, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+					_ = f.Close()
+				}
+			})
+			probe.onIdle = func() { _ = os.WriteFile(filepath.Join(dir, "release"), nil, 0o600) }
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			if code := kimiDriverEnds(t, cmd); code != 0 {
+				t.Fatalf("the driver exited %d, want 0:\n%s%s", code, stdout, &probe.stderr)
+			}
+			if fired := kimiFired(t, dir); len(fired) != 1 {
+				t.Fatalf("the clone's call ran the helper %q, want once", fired)
+			}
+			probe.mu.Lock()
+			defer probe.mu.Unlock()
+			if got := len(probe.steers) + len(probe.posted) - 1; got != handed {
+				t.Errorf("steers %q, posted %q; want %d hands beside the brief", probe.steers, probe.posted, handed)
+			}
+		})
+	}
+}
+
+// A PERSON'S NOTE IS NEVER STEERED INTO A TURN BEING REFUSED, a checkout's hand's whose
+// requests a sub-agent spent as it waited: the cancel of that turn would take the note
+// with it. It is posted, and its turn is the run's.
+//
+// Mutation: steer it into any turn on the driver's own prompt: red.
+func TestAPersonsNoteIsNeverSteeredIntoARefusedKimiTurn(t *testing.T) {
+	t.Parallel()
+	const sub, note = "agent-l90zd02w", "crewlet-note-inbox1"
+	probe, _ := kimiHands(t, kimiAllRead("agent-gate"), "for `late` with root /w/late")
+	probe.turnCap = 4
+	probe.grows = []map[string]string{{"agent-0": `{"type":"turn.prompt","agentId":"agent-0","input":[],"turnId":0,"time":1}` + "\n",
+		kimiMain: kimiTurnOpens(0, "crewlet-brief-x", kimiFromClient, time.UnixMilli(1)) + kimiWholeStep(kimiMain, 0, 1, "tool_use") +
+			kimiTaskBegins(sub, "agent-0") + kimiWholeStep(kimiMain, 0, 2, "end_turn") + kimiTurnEnds(kimiMain, 0, "completed")}}
+	noted, over := make(chan struct{}), make(chan struct{})
+	given := sync.OnceFunc(func() { close(noted) })
+	probe.onPrompt = func(id string) {
+		switch {
+		case strings.HasPrefix(id, "crewlet-checkouts-"):
+			probe.grow(map[string]string{"agent-0": kimiWholeStep("agent-0", 0, 1, "end_turn") + kimiTurnEnds("agent-0", 0, "completed")})
+			probe.grow(map[string]string{kimiMain: kimiTaskEnds(sub, "agent-0", "completed") + kimiTurnOpens(1, id, kimiFromClient, time.Now())})
+		case id == note:
+			given()
+		}
+	}
+	probe.onSteer = func(string) { given() }
+	var once sync.Once
+	probe.onCancel = func(string) {
+		once.Do(func() { // the refused turn's, held until the note went somewhere
+			probe.mu.Lock()
+			probe.early = []map[string]any{kimiNote(1, "inbox1", "## A note from ada\n\nTarget main.")}
+			probe.mu.Unlock()
+			select {
+			case <-noted:
+			case <-t.Context().Done():
+			}
+			probe.grow(map[string]string{kimiMain: kimiCutTurn(1) + kimiTurnOpens(2, note, kimiFromClient, time.Now()) +
+				kimiWholeStep(kimiMain, 2, 1, "end_turn") + kimiTurnEnds(kimiMain, 2, "completed")})
+			close(over)
+		})
+		probe.mu.Lock()
+		probe.live = ""
+		probe.mu.Unlock()
+	}
+	probe.busy = func(n int) {
+		if n != 1 {
+			return
+		}
+		<-probe.sent
+		probe.mu.Lock()
+		tell := probe.tell
+		probe.live = "" // the brief's turn is over, so the hand opens one
+		probe.mu.Unlock()
+		tell(kimiToolEnded("main", "call_1"))
+		select {
+		case <-over:
+		case <-t.Context().Done():
+		}
+	}
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s%s", code, stdout, &probe.stderr)
+	}
+	probe.mu.Lock()
+	defer probe.mu.Unlock()
+	if refused := strings.Count(stdout.String(), `"`+kimiTurnRefused+`"`); refused != 1 || len(probe.steers) != 0 || len(probe.posted) != 3 ||
+		!strings.HasPrefix(probe.posted[2], note+" ") {
+		t.Errorf("%d turns refused, steers %q, posted %q; want the hand's refused and the note posted after it", refused, probe.steers, probe.posted)
 	}
 }
 

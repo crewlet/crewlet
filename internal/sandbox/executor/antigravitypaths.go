@@ -7,9 +7,8 @@ package executor
 func (p Paths) AgyHome() string { return p.AgyGemini() + "/antigravity-cli" }
 
 // AgyGemini holds Antigravity CLI's customization root and its own
-// directory. Its agents/ and each of its plugins' agents/ define agents a run
-// may start as, though neither its hooks.json nor its mcp_config.json loads
-// (measured on 1.5.30), so its agents are held to the run's ([agyHome]).
+// directory. Neither a hooks.json nor an mcp_config.json there loads (measured
+// on 1.5.30), so it is no root of [agyHome]'s.
 func (p Paths) AgyGemini() string { return p.Home + "/.gemini" }
 
 // AgyBuiltin is where Antigravity CLI 1.5.30 writes what it ships at a home's
@@ -91,10 +90,6 @@ func (p Paths) AgyTakeConfig() string { return p.WorkDir() + "/agy-take.json" }
 // script starts of its own.
 func (p Paths) AgyTakeConfigFresh() string { return p.WorkDir() + "/agy-take-fresh.json" }
 
-// AgyAgent is the name of the run's agent, one line, drawn for each start
-// ([agyAgentName]), which its script reads to name it in `--agent`.
-func (p Paths) AgyAgent() string { return p.WorkDir() + "/agy-agent" }
-
 // AgyNoteHelper is the note helper's build for the box (internal/notehelper),
 // which every hook of the run runs by its path.
 func (p Paths) AgyNoteHelper() string { return p.WorkDir() + "/agy-notehelper" }
@@ -123,19 +118,23 @@ func (p Paths) AgyCheckoutCopied() string { return p.WorkDir() + "/agy-checkout-
 // script appending it to the stream once the harness is over ([agyWatch]).
 func (p Paths) AgyDenied() string { return p.WorkDir() + "/agy-denied" }
 
-// AgyAtRest is the record that the run's agent ended its turn with work still
-// running, kept until its next request; AgyEnding the same one taken by the
-// script that is ending the run, until the shells are gone ([agyOver]).
-func (p Paths) AgyAtRest() string { return p.WorkDir() + "/agy-at-rest" }
+// AgyState is what the run's hooks keep of its turns for its script, for each other and for
+// the live count, made anew by each start ([agyLaunched]); its files are the note helper's
+// (internal/notehelper's agystate.go).
+func (p Paths) AgyState() string { return p.WorkDir() + "/agy-state" }
 
-// AgyTranscriptStart names a continued conversation's transcript and its lines
-// at the launch, an earlier job's, which a Stop that asks passes over.
-func (p Paths) AgyTranscriptStart() string { return p.WorkDir() + "/agy-transcript-start" }
+// AgyRest is the main agent's rest, there from its Stop until its next request, and AgyStop
+// why the run is to be ended, once a hook of it said so: with neither, nothing asks whether
+// the run is over ([agyOver]).
+func (p Paths) AgyRest() string { return p.AgyState() + "/rest" }
 
-// AgyEnding is [Paths.AgyAtRest] once the run is being ended.
-func (p Paths) AgyEnding() string { return p.WorkDir() + "/agy-ending" }
+// AgyStop is why the run is to be ended ([Paths.AgyRest]).
+func (p Paths) AgyStop() string { return p.AgyState() + "/stop" }
 
-// AgyFired is a capped run's record of its main-loop requests as each is sent,
-// a newline for each PreInvocation its cap lets through, written by the note
-// helper's agy-hook ([agyFiredCount]).
-func (p Paths) AgyFired() string { return p.WorkDir() + "/agy-fired" }
+// AgyFired is the run's record of its requests as each is sent, a newline for every one its
+// hooks let through, whichever of its agents made it ([agyFiredCount]).
+func (p Paths) AgyFired() string { return p.AgyState() + "/fired" }
+
+// AgyUntold is why the last look at whether the run is over could not tell, empty where it
+// could ([agyOver]).
+func (p Paths) AgyUntold() string { return p.AgyState() + "/untold" }

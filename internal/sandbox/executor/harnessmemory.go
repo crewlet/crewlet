@@ -603,19 +603,20 @@ var harnessMemory = map[string]memoryStore{
 			".gemini/antigravity-cli/plugins"}, atAnyDepth(agyRootDirs), []string{".gemini/antigravity-cli",
 			".gemini/config/config.json", ".gemini/config/.migrated", ".gemini/config/projects", ".config/gcloud",
 			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"}),
-		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
-			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
+		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, and no " +
+			"setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
 		WebMarks:   []string{`"tool_name":"` + agyWebSearch + `"`},
 		Background: backgroundNone,
 		Loader: "always-on rules inlined up to agy's rules budget, 20,000 tokens (14 of 40 rules of 4 KB, " +
-			"the rest named by path; one rule past it loads none of its body); skills listed by name and " +
-			"description up to a context budget (55 of 150 with 1 KB descriptions), bodies read on demand",
+			"the last in name order, the rest named by path; one rule past it loads none of its body); skills " +
+			"listed by name and description up to a context budget (54 of 150 with 1 KB descriptions, beside " +
+			"agy's own six), bodies read on demand",
 		Told: "Antigravity CLI keeps only two things across turns: a rule, " +
 			"`~/.gemini/config/rules/<name>.md` opening with the frontmatter `trigger: always_on`, loaded into " +
 			"every turn up to about 20,000 tokens of rules; and a skill, " +
 			"`~/.gemini/config/skills/<name>/SKILL.md` with `name` and `description` frontmatter, listed by its " +
 			"description.",
-		Why: "measured on 1.5.30 under the run's --agent (testdata/agy/1.5.30/memory): it offers no memory " +
+		Why: "measured on 1.5.30 and 1.6.4 as a run starts them (testdata/agy/1.5.30/memory): it offers no memory " +
 			"tool and makes no model call of its own for rules or skills; a rule is one file and a skill one " +
 			"directory, neither indexed, and a home holding only the two directories loads both. Of two skills " +
 			"of one name it lists one, the directory first in name order, and names the other nowhere; a skill " +

@@ -376,7 +376,7 @@ func TestTheScriptsEndAndTheNextJobsClearEndAStopHookLeftAsking(t *testing.T) {
 			if raw, err := os.ReadFile(p.HoldAsking()); err != nil || string(raw) != next {
 				t.Errorf("the next job's ask's mark reads %q (%v), want %q", raw, err, next)
 			}
-			if over := strings.TrimSpace(string(runSh(t, "s=s\ngrokagents() { :; }; grokturn() { :; }\nif "+grokOver(p)+
+			if over := strings.TrimSpace(string(runSh(t, "s=s\ngrokagents() { :; }; grokturn() { :; }; grokreopened() { :; }\nif "+grokOver(p)+
 				"; then echo over; else echo held; fi"))); over != "held" {
 				t.Errorf("the next job's watch says its harness is %s, want held", over)
 			}
