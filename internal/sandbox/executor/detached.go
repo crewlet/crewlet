@@ -1882,12 +1882,12 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			}
 		}
 	}
-	// AND ONE WHOSE CAPPED RUN RECORDS EACH REQUEST AS IT IS SENT
-	// ([firingsBeside]), counted as its live count and its hook count it; such
-	// a request with no step states no spend, so the spend is judged off the
-	// count before it ([silentZero]).
+	// AND ONE WHOSE BOX RECORDS EACH REQUEST AS IT IS SENT ([firingsBeside]),
+	// counted as its live count and its hook count it; such a request with no
+	// step states no spend, so the spend is judged off the count before it
+	// ([silentZero]).
 	charged := requests
-	if fb, ok := r.harness.(firingsBeside); ok && handle.TurnCap > 0 {
+	if fb, ok := r.harness.(firingsBeside); ok {
 		got, reason, err := collectedFirings(ctx, box, fb, sandbox.RequestCount{Requests: requests, Main: main,
 			InFlight: inFlight, Undecided: undecided})
 		if err != nil {
@@ -1896,7 +1896,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if reason != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: reason})
-			if unheld == "" {
+			if handle.TurnCap > 0 && unheld == "" {
 				unheld = uncountedCap(handle.TurnCap, reason)
 			}
 		}
