@@ -2,58 +2,75 @@ package statelog
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
 
-// WHETHER A RECORD WAS EVER ACCEPTED GOES BY ITS WRITER'S GATE NEXT BELOW IT, and by these rows' word only where the log has
-// none there. The gate of another node, one above the record, and one of a generation that its writer has left behind
-// decide nothing.
+// evictionSubjects is a domain's eviction subjects, all that a replay asks of it.
+type evictionSubjects struct{ EvictionProbe }
+
+func (evictionSubjects) EvictionSubject(node string) Subject { return Subject{Kind: "evict", ID: node} }
+
+// WHETHER A RECORD WAS REFUSED GOES BY ITS WRITER'S GATE NEXT BELOW IT THAT APPLIED, and where nothing shows that one did it
+// may have been accepted. The gate of another node, one above the record, one whose writer stood evicted, one that a reanchor
+// went past and one of another generation than the record decide nothing.
 //
-// Mutations: go by the newest gate, or the first; by anybody's; by the rows' word alone, or never; by the gate whatever the
-// generation; take an instant that is the eviction's own for one before it.
+// Mutations: go by the newest gate, or the first; by anybody's; by one that was dropped, or gone past, or whose writer nobody
+// can place; by these rows' word; by the gate whatever the generation; name nobody's that these rows hold
+// evicted; take a readmission for one that these rows apply though they hold its writer evicted.
 func TestWhatAnEvictedNodeWroteGoesByTheGateBelowIt(t *testing.T) {
 	t.Parallel()
-	at := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
-	out := func(node string, seq uint64) standingRecord {
-		return standingRecord{node: node, seq: seq, evicts: true}
+	gate := func(seq uint64, writer, node string, gen uint32, evicts bool) gateEvent {
+		return gateEvent{standingRecord: standingRecord{node: node, seq: seq, writer: writer, gen: gen, evicts: evicts}}
 	}
-	back := func(node string, seq uint64) standingRecord { return standingRecord{node: node, seq: seq} }
+	out := func(seq uint64, node string) gateEvent { return gate(seq, "a", node, 0, true) }
+	back := func(seq uint64, node string) gateEvent { return gate(seq, "a", node, 0, false) }
+	opens := func(seq uint64, writer string, gen uint32, from ...uint32) gateEvent {
+		return gateEvent{standingRecord: standingRecord{seq: seq, writer: writer, gen: gen}, opens: true, decided: Decided{From: append([]uint32{}, from...)}}
+	}
 	for name, tc := range map[string]struct {
-		gates   []standingRecord
-		since   time.Time // zero where the rows don't hold it evicted
+		gates   []gateEvent
+		trimmed bool   // whether the log lost its beginning
+		held    string // whom the rows hold evicted
 		gen     uint32
-		stored  time.Time
 		refused bool
-		before  bool
+		drops   bool
 	}{
-		"nobody evicted it":                       {},
-		"evicted below it":                        {gates: []standingRecord{out("b", 3)}, refused: true},
-		"evicted above it":                        {gates: []standingRecord{out("b", 7)}},
-		"another evicted below it":                {gates: []standingRecord{out("c", 3)}},
-		"taken back below it":                     {gates: []standingRecord{out("b", 2), back("b", 3)}},
-		"taken back, and evicted again below it":  {gates: []standingRecord{back("b", 2), out("b", 3)}, refused: true},
-		"evicted below it, taken back above":      {gates: []standingRecord{out("b", 3), back("b", 7)}, refused: true},
-		"in a generation past the eviction's":     {gates: []standingRecord{out("b", 3)}, gen: 1},
-		"before the rows' eviction":               {since: at, stored: at.Add(-time.Millisecond), before: true},
-		"at the rows' eviction":                   {since: at, stored: at, refused: true},
-		"after the rows' eviction":                {since: at, stored: at.Add(time.Millisecond), refused: true},
-		"after it, but taken back below":          {gates: []standingRecord{back("b", 3)}, since: at, stored: at.Add(time.Millisecond)},
-		"before it, and evicted on the log below": {gates: []standingRecord{out("b", 3)}, since: at, stored: at.Add(-time.Millisecond), refused: true},
+		"nobody evicted it":                                {},
+		"evicted below it":                                 {gates: []gateEvent{out(3, "b")}, refused: true},
+		"evicted above it":                                 {gates: []gateEvent{out(7, "b")}},
+		"another evicted below it":                         {gates: []gateEvent{out(3, "c")}},
+		"taken back below it":                              {gates: []gateEvent{out(2, "b"), back(3, "b")}},
+		"taken back, and evicted again below it":           {gates: []gateEvent{back(2, "b"), out(3, "b")}, refused: true},
+		"evicted below it, taken back above":               {gates: []gateEvent{out(3, "b"), back(7, "b")}, refused: true},
+		"evicted by one that was evicted":                  {gates: []gateEvent{out(2, "c"), gate(3, "c", "b", 0, true)}},
+		"evicted, and taken back by one that was not in":   {gates: []gateEvent{out(1, "c"), out(2, "b"), gate(3, "c", "b", 0, false)}, refused: true},
+		"evicted in a generation that was gone past":       {gates: []gateEvent{opens(1, "c", 1, 0), gate(2, "c", "b", 1, true), out(3, "c"), opens(4, "a", 2, 0)}},
+		"evicted by nobody can say whom":                   {gates: []gateEvent{gate(3, "c", "b", 0, true)}, trimmed: true},
+		"in a generation past the eviction's":              {gates: []gateEvent{out(3, "b")}, gen: 1},
+		"in one before the eviction's":                     {gates: []gateEvent{opens(1, "a", 1, 0), gate(3, "a", "b", 1, true)}},
+		"held evicted, and the log says nothing":           {held: "b", drops: true},
+		"held evicted, and taken back below":               {gates: []gateEvent{back(3, "b")}, held: "b"},
+		"held evicted, and taken back by one held evicted": {gates: []gateEvent{gate(3, "c", "b", 0, false)}, held: "b c", drops: true},
+		"held evicted, and evicted below":                  {gates: []gateEvent{out(3, "b")}, held: "b", refused: true},
+		"held evicted, and evicted by one that was":        {gates: []gateEvent{out(2, "c"), gate(3, "c", "b", 0, true)}, held: "b", drops: true},
+		"held evicted, and evicted in another generation":  {gates: []gateEvent{out(3, "b")}, held: "b", gen: 1, drops: true},
 	} {
-		w := evictedWriters{gates: map[string][]standingRecord{}, since: map[string]time.Time{}}
-		for _, gate := range tc.gates {
-			w.gates[gate.node] = append(w.gates[gate.node], gate)
+		f := foldedGates{events: tc.gates, whole: !tc.trimmed, reader: gateReader{probe: evictionSubjects{}, prefix: "log"}}
+		f.gateView = f.replay(f.events, false)
+		w := evictedWriters{gates: f.appliedByNode(), since: map[string]time.Time{}}
+		for _, node := range strings.Fields(tc.held) {
+			w.since[node] = time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 		}
-		if !tc.since.IsZero() {
-			w.since["b"] = tc.since
-		}
+		w.read = f.readBy(w.since, func(e gateEvent) bool { return e.gen > tc.gen })
 		env := Envelope{Writer: "b", Gen: tc.gen}
-		if got := w.refused(env, 5, tc.stored); got != tc.refused {
-			t.Errorf("%s: refused = %v, want %v", name, got, tc.refused)
+		refused := w.refused(env, 5)
+		if refused != tc.refused {
+			t.Errorf("%s: refused = %v, want %v", name, refused, tc.refused)
 		}
-		if got := w.before(env, 5, tc.stored); got != tc.before {
-			t.Errorf("%s: accepted before an eviction that the log doesn't show = %v, want %v", name, got, tc.before)
+		if got := !refused && w.drops(env, 5); got != tc.drops {
+			t.Errorf("%s: dropped though it may have been accepted = %v, want %v", name, got, tc.drops)
 		}
 	}
 }
@@ -98,6 +115,48 @@ func TestNothingThatWasGivenUpLiesOutsideOfTheWalk(t *testing.T) {
 	r := reanchorRow{from: 1, opened: 3, openerSeq: 6, missed: missedRecords{{Held: 1, From: 1, To: 3}}}
 	if !r.overtakes(1, 2) || r.gaveUp(1, 2) {
 		t.Errorf("the record a trim had taken counts as void %v and as given up %v, want it void alone", r.overtakes(1, 2), r.gaveUp(1, 2))
+	}
+}
+
+// THE WALK GOES WHEREVER ONE OF THEM GAVE SOMETHING UP, whichever is the newer, and over the whole log where it looks for more
+// than that.
+//
+// Mutations: go by the oldest alone, or by the newest; keep to them where what evicted nodes wrote is looked for too.
+func TestTheWalkGoesWhereverSomethingWasGivenUp(t *testing.T) {
+	t.Parallel()
+	older := reanchorRow{from: 1, opened: 2, openerSeq: 6, lacked: 4}
+	newer := reanchorRow{from: 2, opened: 3, openerSeq: 12, lacked: 10}
+	for name, tc := range map[string]struct {
+		rows        reanchorRows
+		whole       bool
+		first       uint64
+		last, after uint64
+	}{
+		"one":                           {rows: reanchorRows{older}, first: 1, last: 5, after: 3},
+		"two":                           {rows: reanchorRows{newer, older}, first: 1, last: 11, after: 3},
+		"the other way round":           {rows: reanchorRows{older, newer}, first: 1, last: 11, after: 3},
+		"a trim has passed the first":   {rows: reanchorRows{newer, older}, first: 5, last: 11, after: 4},
+		"more is looked for":            {rows: reanchorRows{newer, older}, whole: true, first: 1, last: 20, after: 0},
+		"nothing but that":              {whole: true, first: 5, last: 20, after: 4},
+		"none gave up any, nor is more": {first: 1, last: 0, after: 20},
+	} {
+		last, after := tc.rows.behindWithin(tc.whole, LogEnds{First: tc.first, Last: 20})
+		if last != tc.last || after != tc.after {
+			t.Errorf("%s: the walk goes from %d to right above %d, want from %d to right above %d", name, last, after, tc.last, tc.after)
+		}
+	}
+}
+
+// A NODE THAT WAS TAKEN BACK IS NOT EVICTED, though the rows keep that it once was.
+//
+// Mutation: count it.
+func TestANodeThatWasTakenBackIsNotHeldEvicted(t *testing.T) {
+	t.Parallel()
+	var in ReanchorInputs
+	at := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
+	in.Reanchors.evicted = []EvictionRow{{NodeID: "b", At: at}, {NodeID: "c", At: at, Back: true}}
+	if since := in.evictedSince(); len(since) != 1 || since["b"].IsZero() {
+		t.Errorf("the rows hold %v evicted, want b alone", since)
 	}
 }
 

@@ -5,43 +5,81 @@ import (
 	"time"
 )
 
-// evictedWriters says of a record whether its writer had been evicted when it wrote it, and so whether anybody ever accepted
-// it: by that writer's eviction or readmission next below it on the log, else by these rows' word on that writer.
+// evictedWriters says of a record whether everybody refused it, since its writer stood evicted.
 //
-// THE ROWS KEEP A NODE'S LAST EVICTION ALONE. So of one that was evicted, readmitted and evicted again nobody can tell what
-// it wrote while it was out the first time, nor of any after a clock that went back. Those count as accepted.
+// SILENCE NEEDS PROOF, AND DOUBT ASKS. Only an eviction that the log shows, and shows to have applied, proves it. These rows'
+// own word doesn't: they keep a node's last eviction alone, which may be of another history than the log, and a trim may have
+// taken the readmission after it. Nor does an instant: what a node wrote long after its eviction is most likely accepted,
+// since an evicted node soon stops writing.
 type evictedWriters struct {
-	// gates are each node's on the log, in its order, and since when these rows hold it evicted.
+	// gates are each node's on the log that are known to have applied, in its order.
 	gates map[string][]standingRecord
+
+	// since is since when these rows hold each evicted, and read what the gates on the log make of that for them.
 	since map[string]time.Time
+	read  map[string][]standingRecord
 }
 
-func evictedWritersOf(ctx context.Context, d Domain, spec StreamSpec, log StandingLog, in ReanchorInputs) (
-	evictedWriters, error) {
+// evictedWritersOf reads it. void is whether these rows leave a record out by an earlier reanchor of theirs.
+func evictedWritersOf(ctx context.Context, d Domain, spec StreamSpec, log StandingLog, in ReanchorInputs,
+	void func(gen uint32, seq uint64) bool) (evictedWriters, error) {
 
-	w := evictedWriters{gates: map[string][]standingRecord{}, since: map[string]time.Time{}}
+	w := evictedWriters{gates: map[string][]standingRecord{}, since: in.evictedSince()}
 	g, gated := gateReaderOf(d, spec, log)
 	if !gated {
 		return w, nil
 	}
-	for _, row := range in.Reanchors.evicted {
-		if !row.Back {
-			w.since[row.NodeID] = row.At
-		}
+	f, err := g.fold(ctx, nil)
+	if err != nil {
+		return w, err
 	}
-	err := g.each(ctx, g.probe.EvictionSubject("").Kind, func(seq uint64) error {
-		gate, _, held, err := g.at(ctx, seq)
-		if held {
-			w.gates[gate.node] = append(w.gates[gate.node], gate)
-		}
-		return err
+	w.gates, w.read = f.appliedByNode(), f.readBy(w.since, func(e gateEvent) bool {
+		return e.gen > in.Generation || void(e.gen, e.seq)
 	})
-	return w, err
+	return w, nil
 }
 
-// below is the last word on node that the log holds below seq.
-func (w evictedWriters) below(node string, seq uint64) (last standingRecord, found bool) {
-	for _, gate := range w.gates[node] {
+// readBy is each node's gates on the log that rows apply which hold those of since evicted, but for the ones they leave out.
+// THEY MAY JUDGE A GATE OTHERWISE THAN THE LOG DOES: one written by a node that they hold evicted does nothing to them.
+func (f foldedGates) readBy(since map[string]time.Time, leaveOut func(gateEvent) bool) map[string][]standingRecord {
+	out, read := map[string]bool{}, map[string][]standingRecord{}
+	for node := range since {
+		out[node] = true
+	}
+	for _, e := range f.events {
+		if e.opens || out[e.writer] || leaveOut(e) {
+			continue
+		}
+		out[e.node], read[e.node] = e.evicts, append(read[e.node], e.standingRecord)
+	}
+	return read
+}
+
+// appliedByNode is each node's gates on the log that are known to have applied, in its order.
+func (f foldedGates) appliedByNode() map[string][]standingRecord {
+	gates := map[string][]standingRecord{}
+	for _, e := range f.events {
+		if !e.opens && f.applied[e.seq] && !f.void[e.gen] {
+			gates[e.node] = append(gates[e.node], e.standingRecord)
+		}
+	}
+	return gates
+}
+
+// evictedSince is since when these rows hold each node evicted, without this one where a reanchor took it back.
+func (in ReanchorInputs) evictedSince() map[string]time.Time {
+	since := map[string]time.Time{}
+	for _, row := range in.Reanchors.evicted {
+		if !row.Back {
+			since[row.NodeID] = row.At
+		}
+	}
+	return since
+}
+
+// below is the last of gates below seq.
+func below(gates []standingRecord, seq uint64) (last standingRecord, found bool) {
+	for _, gate := range gates {
 		if gate.seq < seq {
 			last, found = gate, true
 		}
@@ -49,20 +87,18 @@ func (w evictedWriters) below(node string, seq uint64) (last standingRecord, fou
 	return last, found
 }
 
-// refused is whether everybody refused the record env at seq. A node that writes in a generation past its eviction's stands
-// in one that left that eviction out, so there it counts.
-func (w evictedWriters) refused(env Envelope, seq uint64, storedAt time.Time) bool {
-	if gate, found := w.below(env.Writer, seq); found {
-		return gate.evicts && env.Gen <= gate.gen
-	}
-	at, evicted := w.since[env.Writer]
-	return evicted && !storedAt.Before(at)
+// refused is whether everybody refused the record env at seq. IN ITS EVICTION'S OWN GENERATION ALONE: a node that writes in a
+// later one stands where that eviction was left out, and what it wrote in an earlier one counts for whoever goes past the
+// eviction's.
+func (w evictedWriters) refused(env Envelope, seq uint64) bool {
+	gate, found := below(w.gates[env.Writer], seq)
+	return found && gate.evicts && env.Gen == gate.gen
 }
 
-// before is whether these rows hold its writer evicted since, and the log says nothing of that writer up to seq: whoever
-// goes on from these rows drops it, though it was accepted. Only a restore brings that about.
-func (w evictedWriters) before(env Envelope, seq uint64, storedAt time.Time) bool {
-	at, evicted := w.since[env.Writer]
-	_, decided := w.below(env.Writer, seq)
-	return evicted && !decided && storedAt.Before(at)
+// drops is whether these rows hold the record's writer evicted, and read no readmission of it below the record: whoever goes
+// on from them drops it, though it may have been accepted ([evictedWriters.refused] is asked first).
+func (w evictedWriters) drops(env Envelope, seq uint64) bool {
+	_, evicted := w.since[env.Writer]
+	gate, decided := below(w.read[env.Writer], seq)
+	return evicted && (!decided || gate.evicts)
 }

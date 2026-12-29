@@ -63,6 +63,10 @@ type gateView struct {
 	// ignored is the gates dropped for their writer's standing, by sequence.
 	ignored map[uint64]bool
 
+	// applied is the gates that are known to have applied, by sequence: neither dropped, nor one of whose writer the log
+	// can't say where it stood.
+	applied map[uint64]bool
+
 	// unplaced is the nodes evicted on a log that lost its beginning, each by which record.
 	unplaced map[string]standingRecord
 }
@@ -265,6 +269,11 @@ func (f foldedGates) replay(events []gateEvent, seeded bool) gateView {
 					again.ignored[seq] = true // judged there, not read again
 				}
 			}
+			for seq := range view.applied {
+				if seq < e.decided.Gates.Since {
+					again.applied[seq] = true
+				}
+			}
 			view, void, placed = again, passed, stood
 			g.apply(&view, e, placed)
 		}
@@ -357,7 +366,7 @@ func (f foldedGates) brought(ctx context.Context, node string, from uint64,
 
 func newGateView() gateView {
 	return gateView{standing: map[string]standingRecord{}, dropped: map[uint32]standingRecord{},
-		unplaced: map[string]standingRecord{}, ignored: map[uint64]bool{}}
+		unplaced: map[string]standingRecord{}, ignored: map[uint64]bool{}, applied: map[uint64]bool{}}
 }
 
 // newView is what stood before the log's first record, but for the generations void.
@@ -417,7 +426,7 @@ func (g gateReader) apply(v *gateView, e gateEvent, placed bool) {
 		return
 	}
 	delete(v.unplaced, e.node)
-	v.standing[g.subject(e.node)] = e.standingRecord
+	v.standing[g.subject(e.node)], v.applied[e.seq] = e.standingRecord, true
 }
 
 // saidOf is who evicted a node by word, and where, for a refusal.
