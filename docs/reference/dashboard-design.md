@@ -5143,7 +5143,8 @@ directory (occupied, or one its host cannot create or write) is said on the fiel
 - A disk with no room for it (`507 backup_no_room`) is said with the engine's
   hint, which names how much the backup needs and how much is free.
 - A refusal the fleet's own state causes shows the engine's own hint: an object
-  store that did not answer (`503 objects_unreachable`), a newer build's record
+  store that did not answer (`503 objects_unreachable`), files that began to move
+  to another one meanwhile (`503 objects_moved`), a newer build's record
   on a log the backup replays (`409 record_unreadable`), a record signed under a
   key the node does not hold (`409 record_unverified`), a copy keyed to a
   recreated log (`409

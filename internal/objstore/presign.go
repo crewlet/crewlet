@@ -101,11 +101,21 @@ type Presigner interface {
 const noPresign = "this backend streams every upload through the engine " +
 	"(the broker's own bucket is reachable by the fleet alone)"
 
+// shutSaid is what [Store.DirectUpload] says while this node doesn't reach the
+// backend that new objects go into. NOT WHY: anybody reads health, and why may
+// name the bucket and quote its provider.
+const shutSaid = "this node does not reach the object store that new files go into; " +
+	"its log says why"
+
 // DirectUpload reports whether this store can hand a client a presigned put,
 // and why not where it cannot: the reason health reports beside
 // `objects.direct_upload`.
 func (s *Store) DirectUpload() (bool, string) {
-	p, ok := s.Backend().(Presigner)
+	in := s.keeping.Kept().In
+	if in.Shut != nil {
+		return false, shutSaid
+	}
+	p, ok := in.Backend.(Presigner)
 	if !ok {
 		return false, noPresign
 	}
@@ -130,6 +140,10 @@ func (s *Store) PresignPut(ctx context.Context, k Key, r PresignRequest) (Presig
 	}
 	into, done := s.keeping.Putting()
 	defer done()
+	if into.Shut != nil {
+		// IT MAY WELL OFFER ONE, once this node reaches it.
+		return Presigned{}, untaken(ctx, into.Shut)
+	}
 	p, ok := into.Backend.(Presigner)
 	if !ok {
 		return Presigned{}, fmt.Errorf("%w: %s", ErrDirectUnavailable, noPresign)

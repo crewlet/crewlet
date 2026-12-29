@@ -229,7 +229,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	} else if offer.Installed != nil {
 		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
 	}
-	printAllAsks(w, now)
+	printAllAsks(w, m.Title, now)
 	var reworded []string
 	for _, r := range offer.Reworded {
 		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
@@ -241,11 +241,11 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 }
 
 // printAllAsks prints what a module asks for, and then what each of its products does.
-func printAllAsks(w io.Writer, now moduleasks.Asks) {
-	printAsks(w, now)
+func printAllAsks(w io.Writer, title string, now moduleasks.Asks) {
+	printAsks(w, title, now)
 	for _, p := range now.Products {
 		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
-		printAsks(w, p.Asks)
+		printAsks(w, p.Title, p.Asks)
 	}
 }
 
@@ -263,7 +263,8 @@ func section(w io.Writer, title string, lines []string) {
 }
 
 // printAsks prints what a module asks for, or one of its products, whose own are not in it.
-func printAsks(w io.Writer, now moduleasks.Asks) {
+// title is what people call it.
+func printAsks(w io.Writer, title string, now moduleasks.Asks) {
 	section(w, "Sends requests to", hostsSaid(now.Hosts))
 	links := hostsSaid(now.Links)
 	if len(links) > 0 {
@@ -333,13 +334,13 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 	for _, t := range now.Trips {
 		trips = append(trips, t.Label)
 	}
-	section(w, "Sends you there to approve", trips)
+	section(w, "Sends you to "+title+" to approve each agent", trips)
 	if len(now.Runs) > 0 {
 		var runs []string
 		for _, r := range now.Runs {
 			runs = append(runs, r.Label)
 		}
-		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
+		section(w, "Gives you something to run at "+title, append(runs, "It runs with your own rights there. You see all of it first."))
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChat) {
 		section(w, "Can be the company's chat", []string{"You choose it as the chat with chat.backend, in place of Chatlet. " +
@@ -354,7 +355,7 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 			"you set for each account: for one change, and for a day. An account without them spends nothing."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
-		section(w, "Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+		section(w, "Can be where the company's code lives", []string{"Once you connect it, the engine reads repositories, changes and checks through it, " +
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
 			"and the merge is made through it."})
 	}
@@ -618,7 +619,7 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n\nWhat it asks a company for:\n", to, d.Title, d.Version,
 		(len(archive)+1023)>>10, pack.Digest(archive))
-	printAllAsks(stdout, moduleasks.Of(d))
+	printAllAsks(stdout, d.Title, moduleasks.Of(d))
 	return nil
 }
 

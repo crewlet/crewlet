@@ -109,7 +109,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
 			"the company's own", "domain", "  Somebody commented. Answer the comment. You were named.\n",
 			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
-			"Sends you there to approve", "Install at Acme", "Gives you something to run there\n  Setup script\n  It runs with your own rights there.", "Answers for the company's code", trackerDigest, "Lets agents ask to spend money\n  An administrator allows each call that does, within the two caps you set",
+			"Sends you to Acme Tracker to approve each agent", "Install at Acme", "Gives you something to run at Acme Tracker\n  Setup script\n  It runs with your own rights there.", "Can be where the company's code lives", trackerDigest, "Lets agents ask to spend money\n  An administrator allows each call that does, within the two caps you set",
 			"Can be the company's chat", "Reads threads for your agents", "Can keep the company's work",
 			"\nOnce you connect Acme Forms (tracker_forms)\n\nSends requests to\n  forms.example.com\n\nLets agents read with\n  find: Search the forms.\n",
 			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
