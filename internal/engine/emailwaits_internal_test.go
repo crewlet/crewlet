@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -284,11 +285,13 @@ func TestANodeWithoutACompanyHoldsNoEmailUp(t *testing.T) {
 
 // SINCE WHEN AN EMAIL WAITS IS REMEMBERED ONCE, whichever of a server's loop and its idle worker is at work. One that
 // still waits keeps its time as a test stops the loop and has it go on, and over a step that came to nothing,
-// however long that took and though it was broken off or nobody could write down how it ended. One that was
-// handled meanwhile begins anew when it waits again.
+// however long that took and though it was broken off or nobody could write down how it ended. So does what it
+// failed with, since a step that was told to end has not failed. One that was handled meanwhile begins anew when it
+// waits again.
 //
 // Mutations, each red: forget as the loop stops; count from the last step; take a step that was broken off for
-// one that went well, or one whose claim still stands for one that is over; remember one that was handled.
+// one that went well, or for one that failed, or for one before which none had; take one whose claim still stands for
+// one that is over; remember one that was handled.
 func TestAnEmailKeepsItsTimeAsTheLoopComesAndGoes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -334,9 +337,14 @@ func TestAnEmailKeepsItsTimeAsTheLoopComesAndGoes(t *testing.T) {
 		hears("after less than half an hour, in which the loop came and went,", "")
 		w.sleeps(4 * time.Minute)
 		hears("after half an hour", "1 email(s) of the company wait for the check that lets them leave, the first of them for 3")
-		w.judge.looksAs(nil)
+		// OF THE THREE CHECKS THE FIRST HAS FAILED, so that is what the loop says once it is back, while the fourth is under way.
 		boxes.says(coord.MailYes)
-		w.sleeps(3 * emailEvery)
+		w.sleeps(emailEvery + 3*emailEvery/4)
+		if got := s.failing(); !strings.Contains(got, "big: late") {
+			t.Errorf("a minute after the loop is back it says that it failed with %q", got)
+		}
+		w.judge.looksAs(nil)
+		w.sleeps(7 * emailEvery)
 		if hears("once the check goes well", ""); w.outside.has(words) != 1 {
 			t.Errorf("the email arrived %d times", w.outside.has(words))
 		}
@@ -352,6 +360,79 @@ func TestAnEmailKeepsItsTimeAsTheLoopComesAndGoes(t *testing.T) {
 		hears("less than half an hour after a second wake was due", "")
 		w.sleeps(8 * time.Minute)
 		hears("half an hour after a second wake was due", "1 email(s) of the company wait to be handed to their agents, the first of them for 3")
+	})
+}
+
+// unreadable is the book as a server reaches it that can read no email while its disk is away.
+type unreadable struct {
+	allEmails
+	away atomic.Bool
+}
+
+func (b *unreadable) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
+	if b.away.Load() {
+		return email.Body{}, errors.New("the disk is away")
+	}
+	return b.allEmails.Body(ctx, id)
+}
+
+// WHAT ANOTHER SERVER HAS HANDLED WAITS FOR NOTHING HERE, though the last step on it here came to nothing: its agent
+// was woken by that one, or the receiver has told that one to come again. One that both come to nothing with is heard
+// from each of them, though the claim of either puts the next step off, and one that a step here is under way on waits
+// on, whatever the receiver said before.
+//
+// Mutations, each red: have it wait for as long as its row is still for the lane; have it wait no more as soon as
+// anybody has claimed it, or has said that a step came to nothing; go by the receiver's last answer alone.
+func TestWhatAnotherServerHandledWaitsForNothingHere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w, disk := wayOutOf(t), &unreadable{}
+		a := w.starts("node-a", func(e *Engine) { disk.allEmails, e.email.book = e.email.book, disk })
+		a.handed.refuse(true)
+		w.judge.looksAs(func(context.Context, string, *life) error { disk.away.Store(true); return nil }) // It has read this one.
+		a.takes(email.WhoPerson, "maya")
+		w.toDana("client-1.example")
+		w.sleeps(emailEvery)
+		if got := a.waiting(); got["agents"] != 1 || got["deliveries"] != 1 {
+			t.Fatalf("premise: of a server whose steps come to nothing the gauge says %v", got)
+		}
+		w.outside.answers(always(saidLater))
+		b := w.starts("node-b")
+		for minute := range 45 {
+			w.sleeps(emailEvery)
+			for _, s := range w.servers {
+				if r, detail := s.reads(); r.EmailLateFor > 2*emailEvery || detail != "" {
+					t.Fatalf("%d minutes after another server began %d emails wait for %q on %s for %s, which says %q",
+						minute+1, r.EmailLateCount, r.EmailLateStep, s.e.selfNode(), r.EmailLateFor, detail)
+				}
+			}
+		}
+		if woken, _ := b.since(); len(woken) != 1 {
+			t.Fatalf("premise: the second server woke %d agents", len(woken))
+		}
+
+		w.judge.looksAs(func(ctx context.Context, _ string, _ *life) error {
+			takesAMoment(ctx)
+			return errors.New("its program broke off")
+		})
+		w.toDana("client-2.example")
+		w.sleeps(statelog.EmailLateAlarm + emailEvery)
+		for _, s := range w.servers {
+			if _, detail := s.reads(); !strings.HasPrefix(detail, "1 email(s) of the company wait for the check that lets them leave, the first of them for 31m") {
+				t.Errorf("half an hour after both servers began to come to nothing %s says %q", s.e.selfNode(), detail)
+			}
+		}
+
+		b.e.stopEmail()
+		w.sleeps(3 * time.Hour) // by when the email that the receiver put off has been due here again
+		was := a.waiting()["deliveries"]
+		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
+		disk.away.Store(false)
+		w.sleeps(2*emailEvery + emailEvery/2)
+		if is, busy := a.waiting()["deliveries"], w.outside.atWork(); was != 1 || is != 1 || len(busy) != 1 {
+			t.Errorf("while a try is under way to %q %v emails wait to leave, and %v did before", busy, is, was)
+		}
+		goesOn()
 	})
 }
 
