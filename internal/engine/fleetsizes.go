@@ -110,7 +110,7 @@ func (s *FleetSettings) judgeSize(ctx context.Context, now streamsNow, of fleetS
 	out foreseen, _ error) {
 
 	onBroker := func(o config.StoreObjects) bool { return o.BackendOrDefault() == config.ObjectBackendNATS }
-	if name == natsobj.Stream && !slices.ContainsFunc(s.e.backends.filesIn(s.e.boot.Store.Objects), onBroker) {
+	if name == natsobj.Stream && !slices.ContainsFunc(append(s.e.backends.filesIn(s.e.boot.Store.Objects), now.files...), onBroker) {
 		return out, &SettingsInvalid{Problems: config.Problems(&config.Fault{Path: config.Path{"store", "objects", "nats_max_bytes"},
 			Kind: config.ErrConflict, Detail: fmt.Sprintf("is the size of the files' bucket on the broker, and store.objects.backend "+
 				"is %q, whose files aren't there", s.e.backends.Over(s.e.boot).Store.Objects.BackendOrDefault())})}

@@ -296,7 +296,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/remove/{node}` | Take a node out of the fleet for good: others are given its copies, it goes down, and nothing counts it any more. `?confirm=` repeats the node id; `?dry_run=true` says what that comes to and does nothing. **Takes `admin`** and a recent proof (see [Removing a node](#removing-a-node)) |
 | `POST` | `/fleet/readmit/{node}` | Have a removed node back, so that it may start again. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
-| `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
+| `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams and the company's files are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `PATCH` | `/fleet/settings` | Change what the whole fleet has one value of, with no restart. `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing the whole fleet's settings](#changing-the-whole-fleets-settings)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
@@ -9421,7 +9421,7 @@ node that reads no record.
 `state` is `unavailable` (the coordination store did not answer), `not_yet` (no
 collector has finished a pass on the store the files are in: a new fleet, no
 data node running the duty, or a fleet whose files
-[moved](../concepts/object-store.md#one-store-per-fleet) since the last report,
+[moved](../concepts/object-store.md#moving-the-files-to-a-bucket) since the last report,
 which describes the old store and is never shown as the new one's) or
 `reported`. Only a report carries the other fields.
 
@@ -9818,6 +9818,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
     {
       "path": "logging.level",
       "class": "open",
+      "person": false,
       "type": "string",
       "enum": ["debug", "info", "warn", "error"],
       "minimum": null,
@@ -9830,6 +9831,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
       "path": "stream.replicas",
       "class": "fleet",
       "how": "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+      "person": false,
       "type": "integer",
       "minimum": 0,
       "maximum": 5,
@@ -9849,7 +9851,25 @@ Every setting that a node's file can hold, one by one, for a client that offers 
       }
     }
   ],
-  "fleet": {"tag": "7", "by": "jane-founder", "at": "2026-04-16T08:58:11Z"}
+  "fleet": {"tag": "7", "by": "jane-founder", "at": "2026-04-16T08:58:11Z"},
+  "files": {
+    "in": "s3:https://s3.eu-west-1.amazonaws.com/acme-files/",
+    "also": ["nats"],
+    "next": "",
+    "count": {"files": 1204, "bytes": 3221225472, "at": "2026-04-16T09:00:12Z"},
+    "met": false,
+    "since": "2026-04-16T09:00:20Z",
+    "waits": "",
+    "goes_by": false,
+    "pass": {
+      "held": {"files": 310, "bytes": 829030400},
+      "copied": {"files": 96, "bytes": 257949696},
+      "damaged": {"count": 0, "first": []},
+      "failed": {"count": 0, "first": []},
+      "lost": {"count": 0, "first": []},
+      "ended": null
+    }
+  }
 }
 ```
 
@@ -9858,6 +9878,7 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 | `path` | The setting: a list or a map is one |
 | `class` | Who changes it through Crewlet. `open`: whoever may operate the node, and Ask Crewlet once somebody says yes. `person`: [a person who is there](../guides/node-settings.md#changing-a-setting), or a token of the node's own file. `fleet`: who changes an `open` one, but [for the whole fleet](#changing-the-whole-fleets-settings) and on no node. `procedure`: nobody, since [it takes more than a restart](../guides/node-settings.md#settings-that-take-more-than-a-restart) |
 | `how` | The page that says how one of the last two classes is changed. Left out for the others |
+| `person` | Whether one of class `fleet` too takes a person who is there, or a token of the node's own file |
 | `type` | `string`, `integer`, `number`, `boolean`, `array` or `object`, and `items` the same of each entry of the last two |
 | `enum` | All that it takes, or that each of its entries does. Left out where it takes any value of its type |
 | `minimum`, `maximum` | A number's bounds, `null` for none |
@@ -9865,6 +9886,8 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 | `fleet_wide` | Whether [every node should have it alike](../guides/node-settings.md#changing-a-setting) in its own file |
 | `settings[].fleet` | What the fleet has of one of class `fleet`; the others have none. `value` is what it is to be, `null` where nobody set it, and `is` what the stream furthest from that has, or without a value the least that one has: `null` until a node has looked. `done` of the `streams` it is about are known to have the value, or what `is` says. `met` is whether nothing is left to come, `since` when one more stream last came to have it, and `waits` a sentence on what has to come first. `holds_more` is whether that is only for a log or bucket to hold less than it does, which needs nobody. Until `looked` is `true` no node has looked at the streams, and the rest says nothing yet |
 | `fleet` | The last change of those: its `tag`, for the `If-Match` of the next one and the answer's `ETag` too, `by` whom, and `at` when, `""` and `null` where nobody ever made one. `null` where the store that keeps them can't be read, and then `fleet_error` says so |
+| `files` | [Where the company's files are](../concepts/object-store.md#one-store-per-fleet), `null` where that can't be read. `in` is the store that new ones go into, `also` each other that may still hold some, and `next` the one they are to go into once every node has it open, `""` for none, each named as `backend` in [`GET /fleet`](#get-fleet)'s `objects` is. `count` is how many there are and what they take, `null` before anybody counted. `met`, `since` and `waits` say how far they are as they do of a setting, and `goes_by` whether what they wait for is over by itself before long |
+| `files.pass` | What the node that moves them has found on its way through all that the stores hold, or found last (`ended`): what was there already (`held`), what it `copied`, what no store gives back whole (`damaged`), what it couldn't copy and tries again (`failed`), and what no store had any more (`lost`), with the `first` of each. `null` before the first time |
 
 **Takes `admin`.** The node that answers says it of its own release. No cache keeps an answer (`Cache-Control: no-store`).
 
@@ -9874,13 +9897,13 @@ Every setting that a node's file can hold, one by one, for a client that offers 
 PATCH /fleet/settings[?dry_run=true]
 ```
 
-Sets [what the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet). No file changes and nothing restarts: the fleet keeps the value, and the running streams are brought to it. `crewlet fleet set` without a node is a client.
+Sets [what the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet). No node's file changes and nothing restarts: the fleet keeps the value, and the running streams are brought to it. The settings under `store.objects` but for the bucket's size say together where the company's files are, and [those are moved](../concepts/object-store.md#moving-the-files-to-a-bucket). `crewlet fleet set` without a node is a client.
 
 ```json
 {"settings": {"stream": {"replicas": 3}}}
 ```
 
-`settings` is a JSON merge patch (RFC 7396) shaped like a node's settings file, and `null` takes back what was set, which leaves the streams as they are. `dry_run=true` judges the change and does nothing. `If-Match` is the `fleet.tag` that the change was made from.
+`settings` is a JSON merge patch (RFC 7396) shaped like a node's settings file, and `null` takes back what was set, which leaves the streams and the files as they are. `dry_run=true` judges the change and does nothing. `If-Match` is the `fleet.tag` that the change was made from.
 
 ```json
 {
@@ -9890,18 +9913,20 @@ Sets [what the whole fleet has one value of](../guides/node-settings.md#settings
       "path": "stream.replicas",
       "class": "fleet",
       "how": "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+      "person": false,
       "after": 3
     }
   ],
+  "files": "",
   "deletes": "",
   "warnings": [],
   "tag": "8"
 }
 ```
 
-It is `202` where something changed: [the settings' `fleet`](#the-settings-there-are) says how far the streams are. It is `200` for a check, and where the fleet has all of it set already, for which nothing is written. `moves` is each setting that comes to hold something else, with its `class` and `how`, what it was (`before`) and is to be (`after`), each left out where it is nothing. `deletes` is a sentence on what goes for good by it, `""` for nothing, and `warnings` is what else is worth knowing beforehand, as [for a node](#changing-a-nodes-settings).
+It is `202` where something changed: [the settings' `fleet`](#the-settings-there-are) says how far the streams are. It is `200` for a check, and where the fleet has all of it set already, for which nothing is written. `moves` is each setting that comes to hold something else, with its `class` and `how`, what it was (`before`) and is to be (`after`), each left out where it is nothing. `files` is what becomes of the company's files, `""` where the change is not about them. `deletes` is a sentence on what goes for good by it, `""` for nothing, and `warnings` is what else is worth knowing beforehand, as [for a node](#changing-a-nodes-settings).
 
-**Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are).
+**Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Where the company's files are also takes a person who is there, or a token of the node's own file, a check of it too: `403 unauthorized`, with the paths in `settings`.
 
 | Status | `error` | When |
 |---|---|---|
@@ -9912,7 +9937,7 @@ It is `202` where something changed: [the settings' `fleet`](#the-settings-there
 | `412` | `version_moved` | Somebody changed them since the `fleet.tag` that `If-Match` names |
 | `413` | `body_too_large` | The body is over 256 KiB |
 | `415` | `unsupported_patch_media_type` | The body is another kind of patch |
-| `503` | `unavailable` | The store that keeps them gave no answer: `detail` says whether the change may have been made |
+| `503` | `unavailable` | The store that keeps them, or where the files are, gave no answer: `detail` says whether the change may have been made |
 | `500` | `fleet_settings_failed` | Anything else |
 
 ### A node's settings

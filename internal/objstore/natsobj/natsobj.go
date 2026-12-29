@@ -798,7 +798,7 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 // ([objstore.Full.Remedy]): three gestures, each an operator's.
 const FullRemedy = "an operator makes room: gives the bucket more (crewlet fleet " +
 	"set store.objects.nats_max_bytes=…), moves the files to a bucket of its own " +
-	"(crewlet objects migrate -to s3), or lets the collector remove what nothing names"
+	"(crewlet fleet set store.objects.backend=s3 …), or lets the collector remove what nothing names"
 
 // Usage answers how much of the bucket's reservation its objects take, from
 // the stream's own state and configuration: the ceiling the BROKER enforces,
