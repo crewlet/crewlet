@@ -1270,7 +1270,7 @@ A node's replicated database can be lost while the broker comes back from an old
 
 Where neither the rows nor the log hold that record, the node logs `statelog_read_before` and answers nothing from that log: every read and write is refused as `wrong_stream`, `crewlet retention status` leads with `NOT READY <domain>: wrong_stream (read_before)`, and the `log_stopped` [alarm](../reference/alarms.md) names the ways on. It still reads what the log has. The question stays over a restart, and where a trim passes the record in the meantime. Three things end it, and each does in all three places, so that nothing older asks again: the log or the rows hold that record again; the node has taken the rows of one whose reanchor gave it up; or somebody [evicted the node](#eviction) after it had read that, also where it was readmitted since. A snapshot that it takes for any other reason leaves the question open.
 
-If all that's left is a manifest or the node's own row in the register, and that can't be read, and both databases are empty, the node asks too, about each log that holds a record: nobody can say whether it had read more.
+If all that's left is a manifest or the node's own row in the register, and that can't be read, and both databases are empty, the node asks too, about each log that holds a record: nobody can say whether it had read more. A manifest that you repair, or a newer snapshot that reads, answers that by itself. The row doesn't: the node writes it anew as it runs, so that question stands until you re-anchor the log.
 
 The ways on, the one that keeps most first:
 

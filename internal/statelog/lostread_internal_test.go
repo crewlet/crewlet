@@ -39,6 +39,7 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 	}
 	says := func(by ReadWitness, s coord.StoodIn) KnownRead { return KnownRead{By: by, Stood: s} }
 	asks := func(s coord.StoodIn) []KnownRead { return []KnownRead{{By: WitnessNode, Stood: s, Asked: true}} }
+	ofRow := KnownRead{By: WitnessNode, Unread: bad, UnreadOf: WitnessRegister}
 	other := stood(0, 9, 9)
 	other.StreamCreatedAt = gone
 	type rows struct {
@@ -80,6 +81,12 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		"asked, and the snapshot went away":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}}, by: WitnessSnapshot, unread: true},
 		"asked, and it is read, on the log":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 5, 5))}},
 		"asked, and it is read, past the log":    {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
+		"its row can't be read":                  {known: []KnownRead{{By: WitnessRegister, Unread: bad}}, by: WitnessRegister, unread: true},
+		"nor can a snapshot":                     {known: []KnownRead{{By: WitnessRegister, Unread: bad}, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
+		"asked over its row, and rows filled up": {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot is read":         {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessRegister, stood(0, 6, 6)), says(WitnessSnapshot, stood(0, 5, 5))}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot can't be read":   {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, {By: WitnessSnapshot, Unread: bad}}, by: WitnessRegister, unread: true},
+		"it did, and a snapshot reaches further": {rows: &rows{live, 0, 6, 6}, known: []KnownRead{ofRow, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
 		"one snapshot is read and another can't": {known: []KnownRead{says(WitnessSnapshot, stood(0, 5, 5)), {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
 		"asked, and a trim passed it":            {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), by: WitnessNode},
 		"it did, and no rows are left":           {known: asks(stood(0, 2, 2)), by: WitnessNode},
@@ -139,12 +146,17 @@ func TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor(t *testing.T) {
 	read := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4}
 	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE")}
 	for name, said := range map[string]string{"the refusal": read.err("PROBE").Error(), "the alarm": halt.said(),
-		"no witness can be read": LostRead{By: WitnessSnapshot, Unread: "cut short"}.err("PROBE").Error()} {
+		"no witness can be read": LostRead{By: WitnessSnapshot, Unread: "cut short"}.err("PROBE").Error(),
+		"nor its row":            LostRead{By: WitnessRegister, Unread: "cut short"}.err("PROBE").Error()} {
 		backup, node := strings.Index(said, "newest backup"), strings.Index(said, "another data node")
 		if way := strings.Index(said, "retention reanchor"); backup < 0 || node < 0 || way < max(backup, node) {
 			t.Errorf("%s says %q, want a backup and another data node before the reanchor", name, said)
 		}
-		if name == "no witness can be read" {
+		// A FILE CAN BE REPAIRED, and a row that the node has written over can't.
+		if strings.Contains(said, "repair that file") != (name == "no witness can be read") {
+			t.Errorf("%s says %q, want the repair of a file only where a file can't be read", name, said)
+		}
+		if name == "no witness can be read" || name == "nor its row" {
 			continue
 		}
 		for _, want := range []string{"emptied the broker on purpose", "where any node raises stream_copy_short or stream_writes_stopped", "copy this node's stream.store_dir before that start"} {
@@ -161,7 +173,7 @@ func TestANodesOwnWordIsReadBack(t *testing.T) {
 	t.Parallel()
 	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	ctx, stood := t.Context(), coord.StoodIn{StreamCreatedAt: atHour(0), Generation: 2, Seq: 7, StoredAt: atHour(7)}
-	unread := KnownRead{Unread: errors.New("cut short")}
+	unread := KnownRead{Unread: errors.New("cut short"), UnreadOf: WitnessRegister}
 	if err := errors.Join(WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": unread, "THIRD": unread}),
 		WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": {Stood: stood}, "SECOND": {Stood: stood, Asked: true}})); err != nil {
 		t.Fatal(err)
@@ -169,7 +181,8 @@ func TestANodesOwnWordIsReadBack(t *testing.T) {
 	known, err := ReadTo(ctx, node)
 	if err != nil || len(known) != 3 || known["FIRST"].Unread != nil || !SameStood(known["FIRST"].Stood, stood) ||
 		known["FIRST"].Asked || !known["SECOND"].Asked || !SameStood(known["SECOND"].Stood, stood) ||
-		known["THIRD"].Unread == nil || known["THIRD"].Unread.Error() != "cut short" {
+		known["THIRD"].Unread == nil || known["THIRD"].Unread.Error() != "cut short" ||
+		known["THIRD"].UnreadOf != WitnessRegister || known["FIRST"].UnreadOf != "" {
 		t.Fatalf("it reads back %+v (%v)", known, err)
 	}
 	if err = errors.Join(ForgetUnread(ctx, node, "SECOND"), ForgetUnread(ctx, node, "THIRD")); err != nil {

@@ -200,7 +200,7 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 			lost.ServedBy = served
 		}
 	}
-	if lost != nil && (had == nil || had.Unread != lost.Unread) {
+	if lost != nil && (had == nil || had.Unread != lost.Unread || lost.Unread != "" && had.By != lost.By) {
 		// THE NODE REMEMBERS THAT IT ASKED, whichever witness spoke: a snapshot can be removed.
 		if err = s.remembersAsking(ctx, name, stream, lost); err != nil {
 			return err
@@ -253,7 +253,7 @@ func (s *stateLog) servedElsewhere(ctx context.Context, domain statelog.Domain, 
 func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, lost *statelog.LostRead) error {
 	own := statelog.KnownRead{By: statelog.WitnessNode, GivenUp: s.ownRead(stream).GivenUp}
 	if lost.Unread != "" {
-		own.Unread = errors.New(lost.Unread)
+		own.Unread, own.UnreadOf = errors.New(lost.Unread), lost.By
 	} else {
 		own.Asked, own.Stood = true, coord.StoodIn{StreamCreatedAt: lost.Read.StreamCreatedAt, Generation: lost.Read.Generation,
 			Seq: lost.Read.Seq, StoredAt: lost.Read.StoredAt}
