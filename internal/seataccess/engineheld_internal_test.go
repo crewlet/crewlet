@@ -14,7 +14,7 @@ import (
 func TestAnEngineHeldLanesToolIsBuiltin(t *testing.T) {
 	t.Parallel()
 	none := &config.Company{}
-	held := LaneSpec{Lane: LaneMetaAds, EngineHeld: true}
+	held := LaneSpec{Lane: robots, EngineHeld: true}
 	on := Desired{Enabled: true, Level: "read"}
 	have := Observed{Exists: true, Enabled: true}
 	for _, c := range []struct {
@@ -26,7 +26,7 @@ func TestAnEngineHeldLanesToolIsBuiltin(t *testing.T) {
 		{"engine-held, on", held, on, ToolBuiltin},
 		{"engine-held, off", held, Desired{}, ToolOff},
 	} {
-		if got := toolState(none, LaneMetaAds, c.spec, c.want, have); got != c.tool {
+		if got := toolState(none, robots, c.spec, c.want, have); got != c.tool {
 			t.Errorf("%s: %q, want %q", c.name, got, c.tool)
 		}
 	}

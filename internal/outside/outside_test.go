@@ -253,7 +253,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	values["hub"] = atHub("hub.example.com")
 	values["jira"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["confluence"] = outside.Values{"site": {"acme.atlassian.net"}}
-	values["meta_ads"] = outside.Values{"app_id": {"1234"}}
 	values["atlassian"] = outside.Values{"org_id": {"abc-123"}}
 	for _, v := range madeUp() {
 		for _, d := range v.Deny {

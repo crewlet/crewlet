@@ -19,11 +19,9 @@
  * header say what the change left without anybody pressing Check now.
  */
 
-import { GrowthProductSection } from "~/components/growth/GrowthProduct.tsx";
 import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
 import { SpendCapsSection } from "~/components/growth/SpendCaps.tsx";
 import { billedAccounts } from "~/components/growth/caps.ts";
-import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq/ui";
 import { RotateCwGlyph } from "@crewlethq/icons/glyphs";
@@ -573,7 +571,7 @@ export function AppPane({
                   <SettingsSummary tool={tool} />
                   {/* EDIT SETTINGS EDITS THE SUMMARY ABOVE IT, so it sits under
                     it and never under a section it does not edit (SSH's
-                    servers, a growth product's caps). */}
+                    servers, a module's caps). */}
                   <Button
                     size="small"
                     variant="secondary"
@@ -585,10 +583,6 @@ export function AppPane({
                   {module && <UsedFor connection={tool.entry.key} name={tool.entry.name} />}
                   {/* THE SERVERS, and each one's Atlas inventory: SSH's own answer. */}
                   {tool.entry.key === "ssh" && <SshServers managed={model.managed} />}
-                  {/* A GROWTH PRODUCT'S caps, and what its agents changed. */}
-                  {GROWTH_PRODUCTS.has(tool.entry.key) && (
-                    <GrowthProductSection kind={tool.entry.key} product={tool.entry.name} />
-                  )}
                   {module?.spend && (
                     <SpendCapsSection
                       kind={tool.entry.key}

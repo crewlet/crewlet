@@ -48,14 +48,14 @@ test("a vendor is said with its level and the permissions it writes with", () =>
 test("an integration used with the company's account says so", () => {
   expect(
     integrationWords({
-      kind: "meta_ads",
-      lane: "meta_ads",
+      kind: "acme_ads",
+      lane: "acme_ads",
       on: true,
       shared: true,
       level_name: "Read",
       scope: ["c-1"],
     }),
-  ).toBe("meta_ads (Read) on c-1, with the company's account");
+  ).toBe("acme_ads (Read) on c-1, with the company's account");
 });
 
 // A SERVER GRANTED BY ITS DEFAULT GRANTS EVERY TOOL: what the lists do not name

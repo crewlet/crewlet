@@ -30,8 +30,6 @@ import { memo, useContext, useEffect, useId, useRef, useState, type ReactNode } 
 import {
   Button,
   ButtonLink,
-  type AgentIdentityBrought,
-  type AgentIdentityVerdict,
   Callout,
   DescriptionList,
   EmptyValue,
@@ -54,7 +52,6 @@ import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
 import type {
   AccessAnswer,
   AccessDesired,
-  AccessIdentity,
   AccessSeat,
   AccessSeatAction,
   AccessSeatLane,
@@ -87,14 +84,7 @@ import {
   RotateDialog,
   ScopeDialog,
 } from "./Dialogs.tsx";
-import { saveIdentity } from "~/lib/seatAccess/identitySave.ts";
-import {
-  IdentityBox,
-  IdentityChoice,
-  IdentitySheet,
-  identityActs,
-  verdictOf,
-} from "./Identity.tsx";
+import { IdentityChoice, IdentityLine } from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
@@ -202,7 +192,6 @@ interface AccessRow {
 
 /** A row's sheet a link asks for (`do=`), in the words a refusal says it with. */
 const SHEET_WORDS: Record<SeatLinkAction, string> = {
-  identity: "identity",
   grant: "new grant",
   permissions: "permissions",
   scope: "scope",
@@ -283,17 +272,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   const [scoping, setScoping] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [rotating, setRotating] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [granting, setGranting] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
-  // THE IDENTITY SHEET IS HELD AS IT WAS OPENED, so its steps stay put while
-  // the answer behind it moves on; `checking` is the rows whose check runs.
-  const [identifying, setIdentifying] = useState<{
-    seat: AccessSeat;
-    lane: Lane;
-    identity: AccessIdentity;
-  } | null>(null);
-  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity) =>
-    setIdentifying({ seat, lane, identity });
-  // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.
-  const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
   // A REFUSAL ABOUT ONE SEAT'S CONTROL, drawn beside that control until the
   // seat's draft changes.
@@ -442,48 +420,6 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // AN AGENT'S OWN IDENTITY, saved (`lib/seatAccess/identitySave.ts`): the
-  // verdict and the tab as it now stands.
-  const checkIdentity = async (
-    seat: AccessSeat,
-    lane: Lane,
-    brought: AgentIdentityBrought,
-  ): Promise<AgentIdentityVerdict> => {
-    const key = keyOf(seat, lane);
-    setChecking((s) => new Set(s).add(key));
-    try {
-      const { verdict, access } = await saveIdentity({ kind, seat, lane: lane.key }, brought);
-      adopt(access);
-      return verdictOf(verdict);
-    } catch (err) {
-      // NO VERDICT CAME BACK: the kit says the check did not finish, the tab
-      // says why, and is read again in case the engine wrote part of it.
-      setSaid(refusalWords(err));
-      reload();
-      throw err;
-    } finally {
-      setChecking((s) => {
-        const next = new Set(s);
-        next.delete(key);
-        return next;
-      });
-    }
-  };
-
-  const useCompany = async (seat: AccessSeat, lane: Lane) => {
-    begin(seat, lane, "retry");
-    try {
-      const { access } = await accessApi.useCompany(kind, seat.handle, lane.key);
-      setSaid("");
-      adopt(access);
-    } catch (err) {
-      setSaid(refusalWords(err));
-      reload();
-    } finally {
-      end(seat, lane);
-    }
-  };
-
   // ONE ROW PER AGENT AND PRODUCT: Atlassian's agents have two, every other
   // integration's one. The agent is named on its first.
   const rows: AccessRow[] = seats.flatMap((seat) =>
@@ -540,9 +476,6 @@ export const AgentsAccess = memo(function AgentsAccess({
     availableActions(row.lane, row.saved, held !== undefined, data.syncing);
   const offers = (row: AccessRow): ReadonlySet<SeatLinkAction> => {
     const out = new Set<SeatLinkAction>();
-    const identity = identityOf(row);
-    if (identity?.guide && identityActs(identity) && identityHeld(row) === undefined)
-      out.add("identity");
     if (!shut(row.seat)) {
       if (grantsShown(row)) out.add("grant");
       if (editsPermissions(row)) out.add("permissions");
@@ -560,9 +493,7 @@ export const AgentsAccess = memo(function AgentsAccess({
       readOnly ??
       (row.seat.departed
         ? `${row.seat.name} has left the company`
-        : action === "identity"
-          ? `There is nothing to set up for it now`
-          : `This agent's row does not offer it now`);
+        : `This agent's row does not offer it now`);
     return `${row.seat.name}'s ${SHEET_WORDS[action]} could not be opened. ${asSentence(reason)}`;
   };
   const onAction = (row: AccessRow, a: SeatAction) => {
@@ -573,9 +504,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const openSheet = (row: AccessRow, action: SeatLinkAction, linked = false) => {
     const { seat, lane } = row;
     if (linked) linkedSheet.current = true;
-    const identity = identityOf(row);
-    if (action === "identity" && identity) identify(seat, lane, identity);
-    else if (action === "grant") setGranting({ seat, lane });
+    if (action === "grant") setGranting({ seat, lane });
     else if (action === "permissions") setEditing({ seat, lane });
     else if (action === "scope") setScoping({ seat, lane });
     else if (action === "rotate") onAction(row, "rotate");
@@ -648,7 +577,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   });
   // A SHEET A LINK OPENED takes its `do=` off the address once it closes.
-  const sheetOpen = Boolean(identifying || granting || editing || scoping || rotating || removing);
+  const sheetOpen = Boolean(granting || editing || scoping || rotating || removing);
   useEffect(() => {
     if (sheetOpen || !linkedSheet.current) return;
     linkedSheet.current = false;
@@ -1000,15 +929,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                       />
                     )
                   ) : identity ? (
-                    <IdentityBox
-                      seat={row.seat}
-                      vendor={row.lane.name}
-                      identity={identity}
-                      checking={checking.has(row.key)}
-                      held={identityHeld(row)}
-                      onSetUp={() => openSheet(row, "identity")}
-                      onUseCompany={() => void useCompany(row.seat, row.lane)}
-                    />
+                    <IdentityLine said={identity.said} />
                   ) : undefined
                 }
                 setup={row.seat.departed ? null : (setupFor?.(row.seat.handle) ?? null)}
@@ -1170,15 +1091,6 @@ export const AgentsAccess = memo(function AgentsAccess({
             await act(removing.seat, removing.lane, "remove");
             setRemoving(null);
           }}
-        />
-      )}
-      {identifying && identifying.identity.guide && (
-        <IdentitySheet
-          seat={identifying.seat}
-          identity={identifying.identity}
-          guide={identifying.identity.guide}
-          onClose={() => setIdentifying(null)}
-          onCheck={(brought) => checkIdentity(identifying.seat, identifying.lane, brought)}
         />
       )}
       {rotating && (
@@ -1587,14 +1499,8 @@ function Details({
                       </span>
                     ) : providedExternally(lane, o) ? (
                       "Provided externally"
-                    ) : saved?.identity ? (
-                      // AN ENGINE-HELD LANE seals nothing per agent but its own identity's
-                      // credential.
-                      saved.identity.holds === "company" ? (
-                        "The company's, held by Crewlet"
-                      ) : (
-                        `${saved.identity.name ?? saved.identity.id}, held by Crewlet`
-                      )
+                    ) : saved?.identity?.holds === "company" ? (
+                      "The company's, held by Crewlet"
                     ) : (
                       "Not minted yet"
                     ),

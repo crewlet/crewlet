@@ -59,7 +59,7 @@ var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration strin
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
 // managed by ana, a person, who so leads it. It is on the made-up robots,
-// which take grants beside a level, and Meta Ads at read.
+// which take grants beside a level.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
 	chain, fallback := "zulu", ""
@@ -79,13 +79,6 @@ modules:
       run_in: container
 ` + fallback + `integrations:
 ` + on.integration + `  robots: {}
-  meta_ads:
-    enabled: true
-    app_id: "987654321012345"
-    app_secret: ${META_ADS_APP_SECRET}
-    business_id: "1234567890"
-    ad_accounts: ["act_1112223333"]
-    read_token: ${META_ADS_READ_TOKEN}
 roles:
   - name: Ana
     handle: ana
@@ -98,7 +91,6 @@ roles:
     llm: ` + chain + `
     integrations:
       robots: {enabled: true, scope: [acme-prod]}
-      meta_ads: {enabled: true, level: read, ad_accounts: ["act_1112223333"]}
 `
 }
 
@@ -264,8 +256,6 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	}
 	c.Models = launchable
 	e, runners := launchRigRunners(t, c, bridge)
-	// META ADS' KEYS ANSWER, so what refuses a call on it is the call itself.
-	e.environ = config.MapSource{"META_ADS_APP_SECRET": "app-secret", "META_ADS_READ_TOKEN": "read-token"}
 	(&standInHost{}).on(e)
 	jobs := runners["claude-code"]
 	jobs.HoldAsks, runners["opencode"].HoldAsks = box.asks, box.laterAsks
@@ -491,7 +481,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				said[tool.Name+"'s description"], said[tool.Name+"'s arguments"] = tool.Description, string(schema)
 			}
 			for _, tool := range []string{builtin.AskAndWaitTool, builtin.CommentOnPageTool, builtin.WithdrawAskTool,
-				builtin.CommentOnArtifactTool, "meta_ads_read", builtin.WaitForBrowserTool} {
+				builtin.CommentOnArtifactTool, builtin.WaitForBrowserTool} {
 				if !slices.Contains(names, tool) {
 					t.Fatalf("the premise: the run's bridge lists no %s: %v", tool, names)
 				}
@@ -511,7 +501,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 					"role": "release owner", "options": []any{
 						map[string]any{"id": "grant-admin", "label": "Admin", "detail": "Ship it as an admin."},
 						map[string]any{"id": "hold", "label": "Hold", "detail": "Ship it next week."}}},
-				"meta_ads_read": {"operation": "campaign.update"},
 			} {
 				res, err := run.box.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 				if err != nil {
@@ -526,7 +515,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnPageTool:     "`asks` is true and this names a person (",
 				builtin.CommentOnArtifactTool: "`asks` is true and this names a person (",
 				builtin.AskAndWaitTool:        "which only an access request the engine builds may use",
-				"meta_ads_read":               "is operate-class, which meta_ads_read does not make",
 			} {
 				if !strings.Contains(said[tool+"'s refusal"], refused) {
 					t.Fatalf("the premise: %s was not refused as the case asks: %q", tool, said[tool+"'s refusal"])
@@ -552,9 +540,8 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnWorkTool: {sweptEscalation, sweptAsk, sweptBrowser,
 					builtin.AskAndWaitTool + "'s description", builtin.CommentOnPageTool + "'s description",
 					builtin.WithdrawAskTool + "'s description", builtin.CommentOnPageTool + "'s refusal",
-					builtin.CommentOnArtifactTool + "'s refusal", "meta_ads_read's refusal"},
-				builtin.RequestAccessTool: {sweptAccess, sweptGrant, builtin.AskAndWaitTool + "'s refusal",
-					"meta_ads_read's refusal"},
+					builtin.CommentOnArtifactTool + "'s refusal"},
+				builtin.RequestAccessTool: {sweptAccess, sweptGrant, builtin.AskAndWaitTool + "'s refusal"},
 			}
 			instead := map[string]string{
 				sweptAccess:  "ask one for more in a message.",
@@ -563,7 +550,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				sweptBrowser: "To have one act in it, ask them with a message, then wait",
 				builtin.AskAndWaitTool + "'s refusal": "give the option another id, or ask an administrator " +
 					"for access in a message",
-				"meta_ads_read's refusal": ", in words: they set it under Settings",
 				builtin.CommentOnPageTool + "'s refusal": "A comment here asks agents only: ask a person in a " +
 					"message, or with `" + builtin.AskAndWaitTool + "`",
 				builtin.CommentOnArtifactTool + "'s refusal": "A comment here asks agents only: ask a person in a " +

@@ -10,7 +10,6 @@ import (
 // consoleNames are the names a vendor's console goes by in prose, beside its
 // home's own label: proper nouns, matched with their case.
 var consoleNames = map[string][]string{
-	"meta_ads":   {"Meta Ads Manager", "Meta Business Suite", "Meta for Developers", "Business Manager"},
 	"atlassian":  {"Atlassian Administration", "Atlassian admin"},
 	"jira":       {"Jira"},
 	"confluence": {"Confluence"},

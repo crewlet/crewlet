@@ -986,7 +986,7 @@ func New(opts Options) (*App, error) {
 	if l, ok := opts.Runtime.(linkRuntime); ok {
 		sources.ModuleLinks = l.ModuleLinks
 	}
-	// And what agents changed on the growth accounts (ADR-0171).
+	// And what agents asked for at a module's app (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {
 		sources.Growth = g.GrowthReads()
 	}

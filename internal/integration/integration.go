@@ -101,10 +101,6 @@ const (
 	// company's servers with and ingests nothing.
 	KindSSH Kind = "ssh"
 
-	// KindMetaAds reaches the company's Meta ad accounts for the agents
-	// through the engine's own tools and ingests nothing.
-	KindMetaAds Kind = "meta_ads"
-
 	// KindAtlassian is the ORGANIZATION, not a third product. Jira and
 	// Confluence are sites this engine reads and writes as an account; this
 	// is where the account itself is created, which no site API can do. It
@@ -119,7 +115,7 @@ const (
 // reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindJira, KindConfluence,
-	KindSSH, KindMetaAds, KindAtlassian,
+	KindSSH, KindAtlassian,
 }
 
 // ConvergeOrder is the order the reconcile loop VISITS surfaces in, which is
@@ -137,7 +133,7 @@ var Kinds = []Kind{
 var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
-	KindSSH, KindMetaAds,
+	KindSSH,
 }
 
 // Valid reports whether k is a surface this build knows.
@@ -206,9 +202,9 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); SSH and the growth products are likewise: credentials there are minted,
-// pasted or issued, and nothing they send is routed to a seat.
+// and parser); SSH is likewise: credentials there are issued, and nothing it
+// sends is routed to a seat.
 func (k Kind) Ingests() bool {
 	return k != KindAtlassian &&
-		k != KindSSH && k != KindMetaAds
+		k != KindSSH
 }

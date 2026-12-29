@@ -26,7 +26,7 @@ import type { SetupToolState } from "~/protocol/types.ts";
 import { installWindow } from "~/testing.tsx";
 import { withDerived } from "~/test/org.ts";
 import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
-import { metaAdsIdentityAnswer } from "./access/fixtures.ts";
+import { storefrontAnswer } from "./access/fixtures.ts";
 import { Integrations } from "./Directory.tsx";
 
 class InertWebSocket {
@@ -40,36 +40,50 @@ class InertWebSocket {
 
 const ADMIN = { login: "ana", owner: "ana", handle: "ana", grants: ["admin"], acts: [] };
 const SESSION = { person: "p-ana", login: "ana", kind: "person", grants: ["admin"] };
-const PATH = ["company", "integrations", "meta_ads"];
-const AGENTS = "#/company/integrations/meta_ads?tab=agents";
+const PATH = ["company", "integrations", "storefront"];
+const AGENTS = "#/company/integrations/storefront?tab=agents";
 
-/** Meta Ads Manager connected, as the setup listing sends it. */
+/** Acme Storefront connected, as the setup listing sends it. */
 const CONNECTED = {
-  key: "meta_ads",
+  key: "storefront",
+  module: {
+    name: "storefront",
+    version: "1.0.0",
+    title: "Acme Storefront",
+    category: "advertising",
+  },
   configured: true,
   enabled: true,
   satisfied: true,
   agents_waiting: [],
   requirements: [
     {
-      field: "business_id",
-      label: "Business portfolio ID",
+      field: "company_id",
+      label: "Company ID",
       kind: "id",
       connect: true,
       present: true,
       required: true,
-      value: "5550001",
-      config_path: "integrations.meta_ads.business_id",
+      value: "example-notes",
+      config_path: "integrations.storefront.settings.company_id",
     },
   ],
 } as unknown as SetupToolState;
 
 const INTEGRATIONS = {
-  integrations: [{ key: "meta_ads", configured: true, inbound: 0, reconcile: { phase: "ready" } }],
+  integrations: [
+    {
+      key: "storefront",
+      module: "storefront",
+      configured: true,
+      inbound: 0,
+      reconcile: { phase: "ready" },
+    },
+  ],
   tools: [
     {
-      key: "meta_ads",
-      surfaces: ["meta_ads"],
+      key: "storefront",
+      surfaces: ["storefront"],
       state: "connected",
       label: "Connected",
       reason: "",
@@ -84,21 +98,15 @@ function RoutedIntegrations() {
   return <Integrations kind={path[2]} />;
 }
 
-/** The access route's answer for Meta Ads Manager, read on every read. */
-let access: () => AccessAnswer = () => metaAdsIdentityAnswer("refused");
-
-/** The identity route of Growth's Meta Ads Manager lane. */
-const GROWTH_IDENTITY = "/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity";
-
-/** Every body the identity route was sent, in order. */
-let identities: unknown[] = [];
+/** The access route's answer for Acme Storefront, read on every read. */
+let access: () => AccessAnswer = () => storefrontAnswer();
 
 /** The integration's page in the frame, at `hash`. */
 function mount(hash: string) {
   location.hash = hash;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://engine.test").pathname;
       if (path === "/auth/session") {
         // THE TAB'S READER, the same across a reload, so the tab is never handed over.
@@ -107,14 +115,11 @@ function mount(hash: string) {
       if (path === "/setup/integrations") {
         return new Response(JSON.stringify({ tools: [CONNECTED] }), { status: 200 });
       }
-      if (path === "/setup/integrations/meta_ads/access") {
-        return new Response(JSON.stringify(access()), { status: 200 });
+      if (path === "/modules") {
+        return new Response(JSON.stringify({ modules: [] }), { status: 200 });
       }
-      if (path === GROWTH_IDENTITY && init?.method === "POST") {
-        identities.push(JSON.parse(String(init.body)));
-        const verdict = { outcome: "works", summary: "Key TESTKEY001 works." };
-        const ready = { ...metaAdsIdentityAnswer("ready"), revision: "rev-8" };
-        return new Response(JSON.stringify({ verdict, access: ready }), { status: 200 });
+      if (path === "/setup/integrations/storefront/access") {
+        return new Response(JSON.stringify(access()), { status: 200 });
       }
       return new Response(JSON.stringify({}), { status: 200 });
     }),
@@ -145,14 +150,13 @@ function mount(hash: string) {
 const openHere = (query: Record<string, string>) =>
   act(async () => emitAssistant("assistant.navigation.open", { path: PATH, query, mode: "here" }));
 
-const IDENTITY = { tab: "agents", seat: "growth", do: "identity" };
+const SCOPE = { tab: "agents", seat: "growth", do: "scope" };
 
-const details = () => screen.findByRole("button", { name: /Growth's Meta Ads Manager details/ });
+const details = () => screen.findByRole("button", { name: /Growth's Acme Storefront details/ });
 
 beforeEach(() => {
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
-  access = () => metaAdsIdentityAnswer("refused");
-  identities = [];
+  access = () => storefrontAnswer();
 });
 
 afterEach(() => {
@@ -173,14 +177,14 @@ test.each([1440, 390])(
     installWindow(width);
     mount(AGENTS);
     await details();
-    await openHere(IDENTITY);
+    await openHere(SCOPE);
     const sheet = await screen.findByRole("dialog");
-    expect(location.hash).toContain("do=identity");
+    expect(location.hash).toContain("do=scope");
     fireEvent.keyDown(sheet, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(location.hash).not.toContain("do="));
     expect(location.hash).toContain("seat=growth");
-    await openHere(IDENTITY);
+    await openHere(SCOPE);
     expect(await screen.findByRole("dialog")).toBeTruthy();
   },
 );
@@ -194,13 +198,13 @@ test.each([1440, 390])(
 test("a link that arrives while a sync runs opens its sheet once the sync ends", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   let syncing = true;
-  access = () => ({ ...metaAdsIdentityAnswer("refused"), syncing });
+  access = () => ({ ...storefrontAnswer(), syncing });
   mount(AGENTS);
   await details();
-  await openHere(IDENTITY);
+  await openHere(SCOPE);
   await act(async () => {});
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(location.hash).toContain("do=identity");
+  expect(location.hash).toContain("do=scope");
   syncing = false;
   await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));
   expect(await screen.findByRole("dialog")).toBeTruthy();
@@ -210,18 +214,11 @@ test("a link that arrives while a sync runs opens its sheet once the sync ends",
 // later link asking for it is heard. Mutation: wait for it for ever, or drop
 // it silently, and this fails.
 test("a link to a sheet the row does not offer says why and leaves the address", async () => {
-  // AN IDENTITY THE ROW OFFERS NOTHING FOR: no set up, no replace.
-  access = () => {
-    const answer = metaAdsIdentityAnswer("ready");
-    const identity = answer.seats[0]!.lanes.meta_ads!.identity!;
-    identity.set_up = false;
-    identity.replace = false;
-    return answer;
-  };
   mount(AGENTS);
   await details();
-  await openHere(IDENTITY);
-  expect(await screen.findByText(/Growth's identity could not be opened\./)).toBeTruthy();
+  // THE LANE TAKES NO GRANTS.
+  await openHere({ ...SCOPE, do: "grant" });
+  expect(await screen.findByText(/Growth's new grant could not be opened\./)).toBeTruthy();
   await waitFor(() => expect(location.hash).not.toContain("do="));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -231,7 +228,7 @@ test("a link to a sheet the row does not offer says why and leaves the address",
 test("a link naming an agent no row holds says so and leaves the address", async () => {
   mount(AGENTS);
   await details();
-  await openHere({ tab: "agents", seat: "site-reliability", do: "identity" });
+  await openHere({ tab: "agents", seat: "site-reliability", do: "scope" });
   const said = await screen.findByText(/no agent "site-reliability", so the link opened nothing/);
   expect(said).toBeTruthy();
   await waitFor(() => expect(location.hash).not.toContain("seat="));

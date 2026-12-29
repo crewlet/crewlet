@@ -425,7 +425,7 @@ func (c engineControls) RunSeat(run sandbox.PendingRun) (builtin.RunSeat, func()
 	return c.engine.RunSeat(run)
 }
 
-// GrowthCards is the engine's growth products, which word each held act's card.
+// GrowthCards words the card of each call held at a module's app.
 func (r engineRuntime) GrowthCards() mcpapi.GrowthCards { return r.engine.GrowthCards() }
 
 // MCPApprovals is the answer desk over the fleet's runs and this node's

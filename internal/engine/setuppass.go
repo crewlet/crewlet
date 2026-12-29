@@ -37,7 +37,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&sshPass{engine: e},
-		&metaAdsPass{engine: e},
 		&atlassianPass{engine: e},
 	}
 }

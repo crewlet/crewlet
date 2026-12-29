@@ -63,7 +63,7 @@ func SeatCredentialKind(lane string) string {
 
 // SeatServerName is the name a server named after lane's integration carries,
 // in a server name's alphabet: the lane's key with its underscores as hyphens,
-// so meta_ads' server is meta-ads.
+// so acme_cloud's server is acme-cloud.
 func SeatServerName(lane string) string { return strings.ReplaceAll(lane, "_", "-") }
 
 // SeatServerKind is the integration a server, or an `mcp_env` block, named

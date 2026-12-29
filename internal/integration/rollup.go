@@ -73,7 +73,6 @@ var Tools = []Tool{
 		{"forge", "Forge relay"},
 	}},
 	{Key: "ssh", Name: "SSH", Surfaces: []ToolSurface{{string(KindSSH), "SSH"}}},
-	{Key: "meta_ads", Name: "Meta Ads Manager", Surfaces: []ToolSurface{{string(KindMetaAds), "Meta Ads Manager"}}},
 }
 
 // ToolState is a tool's standing in the one question a person asks of it: does

@@ -236,7 +236,7 @@ func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 			t.Errorf("%s is configured and absent from the answer", kind)
 		}
 	}
-	if _, present := byKind["meta_ads"]; present {
+	if _, present := byKind["ssh"]; present {
 		t.Error("an integration the company does not configure was reported")
 	}
 	// LISTED rather than counted: "which seats reach Confluence" is the
@@ -1404,7 +1404,6 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
-	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Converges: func(kind integration.Kind) bool {
@@ -1412,11 +1411,11 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		},
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{
-				Kind:   integration.KindMetaAds,
+				Kind:   integration.KindSSH,
 				Report: integration.Report{Phase: integration.PhaseReady},
 				Findings: []integration.Finding{{
 					Kind:      integration.FindingCredentialExpiring,
-					Detail:    "the company's sign-in expires on 2026-10-01",
+					Detail:    "the certificate authority's key expires on 2026-10-01",
 					ExpiresAt: pinned.Add(5 * 24 * time.Hour),
 				}},
 				Outcome: integration.OutcomeSettled,
@@ -1440,19 +1439,28 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	for key, state := range map[string]string{
 		// Ready, and a credential about to lapse: a person's deadline.
-		"meta_ads": "attention",
+		"ssh": "attention",
 		// Configured, and no pass converges either surface: judged on their
 		// ingress, which nothing here says is broken.
 		"atlassian": "connected",
-		// Configured, a pass converges it, and it has not reported yet.
-		"ssh": "not_connected",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
 		}
 	}
-	if got := tools["meta_ads"]["label"]; got != "Credential expiring" {
-		t.Errorf("meta_ads' label = %v, want the expiry named", got)
+	if got := tools["ssh"]["label"]; got != "Credential expiring" {
+		t.Errorf("ssh's label = %v, want the expiry named", got)
+	}
+
+	// NOTHING CONFIGURED is a state of its own, for every tool.
+	bare := company(t)
+	bare.Integrations = config.Integrations{}
+	body = asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, bare)},
+		"integrations", nil))
+	for _, tool := range rowsOf(t, body["tools"]) {
+		if tool["state"] != "not_in_use" {
+			t.Errorf("with nothing configured %v rolled up as %v, want not_in_use", tool["key"], tool["state"])
+		}
 	}
 }
 
@@ -2524,7 +2532,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
-	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),

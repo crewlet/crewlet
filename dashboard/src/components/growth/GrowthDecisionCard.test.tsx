@@ -24,12 +24,12 @@ const later = () => new Date(Date.now() + 23 * 3_600_000).toISOString();
 function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
   return {
     act: "spend",
-    product: "meta_ads",
-    app: "Meta Ads",
-    tool: "meta_ads_raise_budget",
+    product: "acme_ads",
+    app: "Acme Ads",
+    tool: "acme_ads_raise_budget",
     does: "",
     account: {
-      product: "meta_ads",
+      product: "acme_ads",
       account: "123-456-7890",
       account_name: "Nimbus Ads",
       currency: "EUR",
@@ -107,14 +107,11 @@ test("a spend card says the budget before and after, and the account's capacity 
   expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
 });
 
-// WHAT A CAP DOESN'T PROMISE is the vendor's rule: the card's own, as an installed app's file
-// has it, else the one known of the product. Mutation: say what the caps limit alone, and
-// this is red.
+// WHAT A CAP DOESN'T PROMISE is the vendor's rule, as the app's module has it; a card without
+// one says what the caps limit alone. Mutation: leave the card's own words out, and this is red.
 test("a spend card says how the vendor may spend past a budget", () => {
   draw(spend());
-  expect(
-    screen.getByText(/one change may add\. Caps limit [^.]*\. Meta may spend more than a daily/),
-  ).toBeTruthy();
+  expect(screen.getByText(/one change may add\. Caps limit [^.]*\.$/)).toBeTruthy();
   cleanup();
   const money = { ...spend().money!, overdelivery: "Acme Desk may spend more on a Monday." };
   draw(spend({ product: "desk_eu", app: "Acme Desk", money }));
@@ -126,7 +123,7 @@ test("a spend card says how the vendor may spend past a budget", () => {
 test("money keeps every digit an int64 of micros can hold, and each currency its own digits", () => {
   const card = spend({
     account: {
-      product: "meta_ads",
+      product: "acme_ads",
       account: "act_1",
       account_name: "Big",
       currency: "JPY",
@@ -182,7 +179,7 @@ test("a batch of ten replies shows every reply whole, under the review it answer
     app: "Acme Shop",
     tool: "acme_shop_reply_to_reviews",
     account: {
-      product: "meta_ads",
+      product: "acme_ads",
       account: "com.example.notes",
       account_name: "Nimbus Notes",
       currency: "USD",
@@ -259,7 +256,7 @@ test("an account named as its own ID is said once, and the rows end with the rea
     accountLine(
       spend({
         account: {
-          product: "meta_ads",
+          product: "acme_ads",
           account: "act_9",
           account_name: "act_9",
           currency: "KWD",

@@ -264,7 +264,7 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			Tool: tool, ToolReason: reason,
 			Administers: seataccess.Administers(offers[lane], d),
 			Box:         seataccess.BoxOf(q.Company, q.Kind, ref.Handle),
-			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed, lr.Identity),
+			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed),
 		}
 	}
 	return sa, nil
@@ -323,8 +323,7 @@ func liveOffer(base, live seataccess.Options) seataccess.Options {
 	return live
 }
 
-// offerInput opens the session an offer is read from, with the engine's
-// issued tokens: a growth lane offers what the company's reader lists.
+// offerInput opens the session an offer is read from.
 func (e *Engine) offerInput(company *config.Company, roster *org.Organization) seataccess.OpenInput {
 	return seataccess.OpenInput{Config: company, Org: roster, Env: e.resolver()}
 }

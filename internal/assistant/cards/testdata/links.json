@@ -100,9 +100,9 @@
     "href": "#/company/integrations/ssh?seat=pm\u0026tab=agents"
   },
   {
-    "label": "the agent's SSH identity",
+    "label": "the agent's SSH scope",
     "screen": "integration-agent-action",
-    "href": "#/company/integrations/ssh?do=identity\u0026seat=pm\u0026tab=agents"
+    "href": "#/company/integrations/ssh?do=scope\u0026seat=pm\u0026tab=agents"
   },
   {
     "label": "the agent's stripe setup",

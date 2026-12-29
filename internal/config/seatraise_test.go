@@ -210,12 +210,6 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations { return sshAt(yes(), level, hosts...) }
-	metaAt := func(level string, accounts ...string) RoleIntegrations {
-		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), Level: level, AdAccounts: accounts}}
-	}
-	meta := func(whole bool, accounts ...string) RoleIntegrations {
-		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), BusinessResources: whole, AdAccounts: accounts}}
-	}
 
 	for _, tc := range []struct {
 		name          string
@@ -251,15 +245,6 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"ssh turned off and raised", ssh("read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},
-
-		{"meta raised", metaAt("read", "act_1"), metaAt("operate", "act_1"), "meta_ads.level level"},
-		{"meta lowered", metaAt("administer", "act_1"), metaAt("operate", "act_1"), ""},
-		{"meta its default written out", metaAt("", "act_1"), metaAt("read", "act_1"), ""},
-		{"meta an ad account added", metaAt("read", "act_1"), metaAt("read", "act_1", "act_2"), "meta_ads.ad_accounts scope"},
-
-		{"meta what no ad account owns", meta(false, "act_1"), meta(true, "act_1"), "meta_ads.business_resources scope"},
-		{"meta its ad accounts alone", meta(true, "act_1"), meta(false, "act_1"), ""},
-		{"meta an ad account respelled", meta(false, "1"), meta(false, "act_1"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

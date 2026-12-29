@@ -31,8 +31,6 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 			"https://console.cloud.example/iam/pools/x?project=acme-crewlet-id"},
 		{"atlassian", outside.AtlassianAPIKeysURL, outside.Values{"org_id": {"abc-123"}},
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
-		{"meta_ads", "https://business.facebook.com/settings/system-users", outside.Values{},
-			"https://business.facebook.com/settings/system-users"},
 		{"cloud", "https://console.cloud.example/projects/new", outside.Values{}, "https://console.cloud.example/projects/new"},
 		{"hub", "https://hub.example.com/acme/web/releases/download/v1/x", atHub("hub.example.com"),
 			"https://hub.example.com/acme/web"},

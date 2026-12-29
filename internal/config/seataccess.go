@@ -15,5 +15,5 @@ func (c *Company) SeatAccessConnected(kind string) bool {
 	case "ssh":
 		return in.SSH != nil
 	}
-	return c.connects(kind) || isGrowthSeat(kind) && in.growthBlock(kind) != nil
+	return c.connects(kind)
 }
