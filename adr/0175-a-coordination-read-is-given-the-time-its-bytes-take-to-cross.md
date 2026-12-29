@@ -525,7 +525,7 @@ refused naming its field, a report's lists and errors cut to fit.
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
-| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (128), or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
+| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (128), a seen-through mark of `coord.MaxSeenMarkBytes` (128), or a seat's runs that are over, at most `coord.MaxRunsOver` (32) of them, each two instants beside whose words it had, `coord.MaxRunOverWordsBytes` (64), 5,237 bytes |
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
 | claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |

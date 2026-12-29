@@ -159,6 +159,7 @@
   - `internal/artifactsdomain.TestARemarksNoticeSaysWhoseWordsTheArtifactsTitleIs`
   - `internal/notify.TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith`
   - `internal/engine.TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith`
+  - `internal/sandbox.TestWhoseWordsARunHadIsKeptBeforeItsRecordGoes`
   - `internal/engine.TestAnOutsidersWordsAreNoOrderWhoeversChangeWokeTheTurn`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
@@ -761,15 +762,23 @@ wrote and no work. As it is delivered, the engine asks which runs that agent had
 it, begun by then and not stopped before, and the turn takes the words of any of them
 (`notify.Options.WordsBetween`): which of several runs wrote, no app says. Who wrote is the one account
 that the notice names, never the name beside it, which anybody gives themselves there
-(`notify.CausedBy`). Where it cannot be told, because no run of then is kept, the read failed or two
+(`notify.CausedBy`). Where it cannot be told, because no run of then is known, the read failed or two
 runs had two outsiders' words, the turn starts and says so (`types.WordsUntold`), and writes to nobody
-first. An agent's own act there whose outcome comes later, such as a failed check of what it pushed,
-takes the words of a run that is still kept, however long ago that began or stopped.
+first.
+
+**A run with such words is still known once it is over**, since a notice may come after the run's record
+is gone. Its ending keeps, before that, whose words they were and between when the run may have written
+(`coord.OutsidersRuns`): the last 32 such runs of a seat, for the week that the completion ledger keeps,
+and of one there is no more room for only when it ended, by which it can't be told whose they were. A run
+without such words leaves nothing, and its ending asks nothing.
+
+An agent's own act there whose outcome comes later, such as a failed check of what it pushed, doesn't
+say when it was made. It takes the words of a run whose record is still there, however long ago that
+began or stopped, and of none that is over: each one of that week would answer for it.
 
 **What is not tracked** is what an agent reads: a page, a repository, a file, its own notes, and the
-outcome of its act in an app of somebody else's once the run that acted is gone. That is something it
-read, and the check of what leaves is told so. A notice that comes so late that the run that wrote is
-gone goes by the other runs of then that are kept, where there are any.
+outcome of its act in an app of somebody else's once the run that acted is over. That is something it
+read, and the check of what leaves is told so.
 
 **During a roll** an older node keeps back a record that carries the field, and hands its wake on, as
 with every field it does not read. What it writes itself says nothing of the words.
