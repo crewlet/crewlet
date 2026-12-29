@@ -1504,20 +1504,47 @@ func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 	}
 }
 
-// A REMOVAL THAT ISN'T OVER, OR THAT NOBODY CAN READ, CHANGES NOTHING of what this node goes by beside a row that can't be read, and its own
-// row is judged whatever somebody has done with it.
+// unreadRecords is a fleet's store in which no positions row decodes.
+type unreadRecords struct{ *removalStore }
+
+func (r unreadRecords) NodeRecords(ctx context.Context, ask coord.NodeRecordsRead) (coord.NodeRecords, error) {
+	if r.unread != nil {
+		return coord.NodeRecords{}, r.unread
+	}
+	out, err := r.removalStore.NodeRecords(ctx, ask)
+	for _, row := range out.Positions {
+		out.Unread = append(out.Unread, coord.NodePositions{NodeID: row.NodeID, StoredAt: row.StoredAt})
+	}
+	out.Positions = nil
+	return out, err
+}
+
+// A REMOVAL THAT ISN'T OVER, OR THAT NOBODY CAN READ, CHANGES NOTHING of what this node goes by beside a row that can't be read. Nor does
+// one that the row was written after, and the node's own row is judged whatever somebody has done with it.
 //
-// Mutations: go by any removal there is; take one that can't be read for one that is over; leave out the node's own row.
+// Mutations: go by any removal there is; take one that can't be read for one that is over; leave out the node's own row; go by the step
+// alone.
 func TestOnlyARemovalThatIsOverEndsWhatARowSaid(t *testing.T) {
 	t.Parallel()
 	e, records := askedFleet(t)
-	s := &stateLog{fleet: records, nodeID: e.id}
-	unread := func() []string { return []string{e.id, "node-b", "node-c", "node-d", "node-e"} }
+	s := &stateLog{fleet: unreadRecords{records}, nodeID: e.id}
+	unread := func() []string { return []string{e.id, "node-b", "node-c", "node-d", "node-e", "node-f"} }
+	writes := func(node string) {
+		t.Helper()
+		if err := records.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, node := range unread() {
+		writes(node)
+	}
 	for node, step := range map[string]coord.RemovalStep{e.id: coord.RemovalOut, "node-b": coord.RemovalLeaves, "node-c": coord.RemovalOut,
-		"node-d": coord.RemovalReturns} {
+		"node-d": coord.RemovalReturns, "node-f": coord.RemovalOut} {
 		asksFor(t, records, func(is *coord.NodeRemoval) { is.Step = step }, node)
 	}
-	if got, want := s.stillCounted(t.Context(), unread()), []string{e.id, "node-b", "node-d", "node-e"}; !slices.Equal(got, want) {
+	records.JumpStoreClock(time.Second)
+	writes("node-f")
+	if got, want := s.stillCounted(t.Context(), unread()), []string{e.id, "node-b", "node-d", "node-e", "node-f"}; !slices.Equal(got, want) {
 		t.Errorf("of %v it goes by %v, want %v", unread(), got, want)
 	}
 	records.unread = errors.New("no answer")
