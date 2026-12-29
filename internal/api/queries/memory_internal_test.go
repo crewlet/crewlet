@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -169,22 +171,37 @@ func TestTheAdvisorReadsEachBudgetStopOnce(t *testing.T) {
 	}
 }
 
-// A MERGE'S SUBJECT NAMES ITS CHANGE, and a change its repository: a GitHub
-// pull request's owner and name, or a Gitlet reference's repository.
+// forge is a code host of the company's that covers acme/web.
+type forge struct{ CodeChanges }
+
+func (forge) Change(address string) (codehost.Change, bool) {
+	const home = "https://git.example.com/acme/web"
+	number, ok := strings.CutPrefix(address, home+"/-/merge_requests/")
+	return codehost.Change{Repository: codehost.Repository{Host: codehost.Host{Connection: "forge"}, Path: "acme/web"},
+		Address: home + "/-/merge_requests/" + strings.TrimSuffix(number, "/diffs"), RepositoryPage: home}, ok
+}
+
+// A MERGE'S SUBJECT NAMES ITS CHANGE, and a change its repository: at whichever code host
+// the company has, or on Gitlet. An address that is at none of them names nothing.
 func TestAMergesChangeNamesItsRepository(t *testing.T) {
 	t.Parallel()
-	for subject, want := range map[string][2]string{
-		"merge https://github.com/acme/web/pull/42 at 0123abcd (merge)": {"acme/web", "github"},
-		"merge web!42 at 0123abcd (squash)":                             {"web", "gitlet"},
-		"deploy 0123 of web to prod, shipping web!1":                    {"", ""},
+	const home = "https://git.example.com/acme/web"
+	hosted := advisor.UncheckedMerge{Change: home + "/-/merge_requests/42", Repo: "acme/web", Page: home,
+		Host: codehost.Host{Connection: "forge"}}
+	for subject, want := range map[string]advisor.UncheckedMerge{
+		"merge " + home + "/-/merge_requests/42 at 0123abcd (merge)":       hosted,
+		"merge " + home + "/-/merge_requests/42/diffs at 0123abcd (merge)": hosted,
+		"merge web!42 at 0123abcd (squash)":                                {Change: "web!42", Repo: "web"},
+		"merge https://github.com/acme/web/pull/42 at 0123abcd (merge)":    {},
+		"merge https://git.example.net/acme/web!42 at 0123abcd (merge)":    {},
+		"deploy 0123 of web to prod, shipping web!1":                       {},
 	} {
-		repo, github, ok := advisor.ChangeRepo(mergeChange(subject))
-		host := map[bool]string{true: "github", false: "gitlet"}[github]
-		if !ok {
-			host = ""
+		got, ok := Sources{CodeChanges: forge{}}.mergeOf(subject)
+		if ok != (want != advisor.UncheckedMerge{}) || ok && got != want {
+			t.Errorf("%q names %+v (%v), want %+v", subject, got, ok, want)
 		}
-		if repo != want[0] || host != want[1] {
-			t.Errorf("%q names %q on %q, want %q on %q", subject, repo, host, want[0], want[1])
-		}
+	}
+	if got, ok := (Sources{}).mergeOf("merge " + hosted.Change + " at 0123abcd (merge)"); ok {
+		t.Errorf("without a code host it names %+v", got)
 	}
 }

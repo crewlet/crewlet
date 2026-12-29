@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -284,7 +283,7 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 
 // outOfReach is a vendor that gave no answer, whose silence somebody told as said.
 func (c *Connection) outOfReach(no *call.Error, said string) setup.Verdict {
-	v := setup.Judge(setup.Failure{App: c.Module.Title, Err: &url.Error{Op: no.Method, URL: no.Address, Err: no.Err}}, "")
+	v := setup.Unanswered(c.Module.Title, no.Err)
 	v.Said = said
 	return v
 }

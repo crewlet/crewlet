@@ -836,7 +836,7 @@ func TestAnEmailWakesOnlyAnAgent(t *testing.T) {
 		{Name: "Support", DeclaredHandle: "maya"}, {Name: "The founder", DeclaredHandle: "ceo", Kind: org.KindHuman},
 	}}
 	chart.Normalize()
-	reg := notify.NewRegistry(chart, nil)
+	reg := notify.NewRegistry(chart)
 	for agent, want := range map[string]int{"maya": 1, "ceo": 0, "gone": 0} {
 		m := mail(t)
 		m.Agent = agent

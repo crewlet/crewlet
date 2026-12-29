@@ -270,6 +270,10 @@ type Health struct {
 	// hold ([ErrReadBefore]), refused where a recreation is until somebody decides.
 	ReadBefore bool
 
+	// Unjudged is rows that may be another node's, which what this node had read of the log
+	// isn't held against yet: a snapshot put them in place, and a heartbeat judges them.
+	Unjudged bool
+
 	// OpenerLost is a log that ends below the generation record of the reanchor that
 	// placed this node's checkpoint, though not below the checkpoint
 	// ([IdentityReading.OpenerLost]): the half of [Health.AheadOfLog] the position does
