@@ -1719,6 +1719,14 @@ func (s *refusingStore) AddMemoryAuthors(ctx context.Context, turnID string,
 	return s.inner.AddMemoryAuthors(ctx, turnID, authors)
 }
 
+func (s *refusingStore) HoldEmails(ctx context.Context, turnID string,
+	held executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
+	if s.called("HoldEmails") {
+		return "", errRefusedCall
+	}
+	return s.inner.HoldEmails(ctx, turnID, held)
+}
+
 func (s *refusingStore) RecordMemoryTake(ctx context.Context, turnID, launch string,
 	came MemoryOutcome) (string, bool, error) {
 	if s.called("RecordMemoryTake") {

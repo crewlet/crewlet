@@ -160,6 +160,9 @@ var ErrSeatNotHeld = errors.New("sandbox: this node does not hold the seat")
 // later one is refused.
 var ErrRunEnding = errors.New("sandbox: the run's ending is decided, so it takes no other write")
 
+// ErrRunGone is a store's refusal of a write that has to land on a run whose record is gone.
+var ErrRunGone = errors.New("sandbox: the run's record is gone")
+
 // Resumer re-enters a turn parked on its executor's run: the one seam between
 // the sandbox and agent layers, handed the run's opaque state and the answer
 // text, so this package imports nothing of the agent. It returns an error

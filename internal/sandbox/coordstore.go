@@ -401,6 +401,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		return false
 	}
 	existing.CodeHolds = holds
+	existing.Emails = existing.Emails.With(run.Emails) // as the holds are
 	// THE ROUND AND THE ANSWER ITS LOG IS TO BE CUT FOR are decided in
 	// the reset's own write, so the opening, or the next relaunch's if
 	// it never lands, keeps what the round made ([PendingRun.Round]).
@@ -804,6 +805,25 @@ func (s *CoordStore) AddMemoryAuthors(ctx context.Context, turnID string, author
 		return false, fmt.Errorf("sandbox: record %d authors the turn of run %s read: %w", len(authors), turnID, err)
 	}
 	return wrote, nil
+}
+
+// HoldEmails says what the turn holds of its agent's emails. See the contract on
+// [PendingStore].
+func (s *CoordStore) HoldEmails(ctx context.Context, turnID string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
+	var all executorkeep.EmailHeld
+	_, _, found, err := s.writeFound(ctx, turnID, true, Fence{}, func(run *PendingRun) bool {
+		all = run.Emails.With(held)
+		grew := all != run.Emails
+		run.Emails = all
+		return grew
+	})
+	if err == nil && !found {
+		err = ErrRunGone
+	}
+	if err != nil {
+		return "", fmt.Errorf("sandbox: record what run %s holds of emails: %w", turnID, err)
+	}
+	return all, nil
 }
 
 // RecordMemoryTake puts what came of a take of launch's harness memory on the

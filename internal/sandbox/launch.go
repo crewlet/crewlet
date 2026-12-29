@@ -268,6 +268,10 @@ type LaunchRequest struct {
 	// MemoryAuthors are the senders that woke its turn, for that memory's
 	// provenance ([PendingRun.MemoryAuthors]).
 	MemoryAuthors []provenance.Author
+	// Emails is what the turn holds of its agent's emails from its start, beyond those of
+	// its own conversation: in what its brief tells of earlier turns, and in the session it
+	// goes on with ([PendingRun.Emails]).
+	Emails executorkeep.EmailHeld
 
 	// RepoConfig reads the seat's trust in repositories' own config for the
 	// harness the launch runs ([RunRequest.RepoConfig]); nil, or answering nil,
@@ -1251,6 +1255,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// any box exists: once the turn parks, the row is the only place
 		// the expiry can read it from.
 		CodeHolds: req.CodeHolds,
+		// WHAT IT BEGINS WITH OF ITS AGENT'S EMAILS, before the box holds any.
+		Emails: req.Emails,
 		// THE JOB'S GRANTS AND ITS FIRST FLOOR, on the row before any box
 		// exists for the same reason: a box's first request to Gitlet
 		// is admitted against the row, and it can come before this

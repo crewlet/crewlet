@@ -72,7 +72,13 @@ const (
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
 		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
-		stepsRowBytes - passesRowBytes - keeperRowBytes - promptRowBytes
+		stepsRowBytes - passesRowBytes - keeperRowBytes - promptRowBytes - emailsRowBytes
+
+	// emailsRowBytes is the figure of what the turn holds of its agent's emails
+	// ([PendingRun.Emails]), moved out of the room a later build adds keys in: at its widest
+	// an email conversation's key, 54 bytes with the field's name
+	// (TestTheWholeRowFitsItsBudget weighs it).
+	emailsRowBytes = 64
 
 	// promptRowBytes is the figure of the harness's prompt and the steps a
 	// person allowed ([PendingRun.HarnessPrompt], [PendingRun.AllowedSteps]),

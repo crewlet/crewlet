@@ -1303,6 +1303,7 @@ func worstRow(t *testing.T) PendingRun {
 			{Period: period.Day, Label: "2026-09-23"}, {Period: period.Week, Label: "2026-W39"},
 			{Period: period.Month, Label: "2026-09"}}},
 		MemoryAuthors: worstMemoryAuthors(), MemoryLeftOut: worstMemoryLeftOut(),
+		Emails:    executorkeep.EmailHeld(plain(executorkeep.EmailHeldMaxBytes)),
 		CodeHolds: holds, Repos: repos, CodeFloor: floor, CodeLaunch: floor, CodeCeiling: plain(64),
 		CodeWorkingFor: workingFor(), PauseTTLSeconds: math.MaxFloat64,
 		PausedAt: worstAt, Deadline: fleettime.StoredDeadline(worstAt), LaunchNode: plain(64),
@@ -1555,6 +1556,11 @@ func TestTheWholeRowFitsItsBudget(t *testing.T) {
 	withoutFrameStop.FrameStop = nil
 	if stop := whole - encoded(t, withoutFrameStop); stop == 0 || stop > frameStopRowBytes {
 		t.Errorf("who stopped the turn in its frame weighs %d, past its figure %d or none", stop, frameStopRowBytes)
+	}
+	withoutEmails := run
+	withoutEmails.Emails = ""
+	if emails := whole - encoded(t, withoutEmails); emails == 0 || emails > emailsRowBytes {
+		t.Errorf("what the turn holds of emails weighs %d, past its figure %d or none", emails, emailsRowBytes)
 	}
 	withoutKeeper := run
 	withoutKeeper.BoxKeeper, withoutKeeper.BoxKeptOn = nil, ""

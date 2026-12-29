@@ -1710,6 +1710,13 @@ type PendingRun struct {
 	// a later job's memory may hold what an earlier one read.
 	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
 
+	// Emails is what the turn holds of its agent's emails beyond those of its own
+	// conversation ([executorkeep.EmailHeld]), which its kept session then has word for
+	// word, and by which that session is shown. Said BEFORE they reach the run: by its
+	// launch for what it begins with ([LaunchRequest.Emails]), and by the tool that hands
+	// them over ([PendingStore.HoldEmails]). It only grows, across the turn's launches too.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
 	// each file named by why ([PendingStore.RecordMemoryTake]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
@@ -3041,6 +3048,13 @@ type PendingStore interface {
 	// ledger already held them or the row is gone. Unfenced, as a
 	// code hold: what the turn read is a fact whoever holds the seat.
 	AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error)
+
+	// HoldEmails says on a live run's row that the turn holds held too ([PendingRun.Emails]),
+	// and answers all that it holds then; with none it only reads. WHOEVER ASKS HANDS NOTHING
+	// OVER ON AN ERROR, which a row that is gone ([ErrRunGone]) or whose ending is decided
+	// ([ErrRunEnding]) answers too: what a run got and nobody noted, its kept session shows to
+	// everybody. Unfenced, as a code hold: a fact whoever holds the seat.
+	HoldEmails(ctx context.Context, turnID string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
 
 	// RecordMemoryTake puts what came of a take of launch's harness memory on
 	// the run: what it left out on [PendingRun.MemoryLeftOut], in place of what
