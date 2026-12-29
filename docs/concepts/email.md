@@ -88,7 +88,7 @@ Fixed rules judge an email that comes in before any model reads it. The other ma
 
 The checks never turn away an email to `postmaster` or `abuse`, nor does the last row of the table, so whoever was turned away by mistake can say so there. Only a [stray](#who-wrote) is turned away there too, and an email that names one of the two in `To` is none.
 
-An automatic reply wakes no agent. Neither does the notice of a mail server that an agent's email [came back](#an-email-that-comes-back). Such a notice needs no proof, since each email an agent sends has a return address of its own that nobody can guess.
+An automatic reply wakes no agent. Nor does an agent read the notice of a mail server that one of its emails [came back](#an-email-that-comes-back): it is told so in Crewlet's words. Such a notice needs no proof, since each email an agent sends has a return address of its own that nobody can guess.
 
 What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name, signs that somebody has sent on an old email or one to somebody else.
 
@@ -106,7 +106,7 @@ Once there was no room for a minute `crewlet email status` says which networks h
 
 ## The checks
 
-Fixed rules come first, those against spam among them. Then a model reads every email, in and out, before it goes any further. It has no tool and no memory, sees only what Crewlet shows it, and answers one question with one word of a short list. Anything else is no answer, and without one an email waits: it is neither let in nor sent.
+Fixed rules come first, those against spam among them. Then a model reads every email that an agent is to read or has written, before it goes any further. It has no tool and no memory, sees only what Crewlet shows it, and answers one question with one word of a short list. Anything else is no answer, and without one an email waits: it is neither let in nor sent.
 
 **An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well. The company's own people, and the systems and sites it listed, are stopped only where both say attack.
 
