@@ -160,12 +160,9 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 	body, _ := doc.Body.(map[string]any) // nil for a list, which travels as its bytes
 	public := d.Public(hook.Proof)
 	r.accept(w, req, v, delivery{
-		source:  connection,
-		label:   "webhook:" + connection,
 		summary: moduleSummary(hook, doc),
 		body:    body,
 		raw:     raw,
-		handle:  agent,
 		key:     key,
 		headers: safeHeaders(public.Header),
 		query:   firstOfEach(public.Query),
@@ -178,8 +175,6 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 // prove is the gate the whole package rests on, by a module's file, with three
 // answers: 503 with nothing to check against or something that cannot check, 401
 // for a delivery that is not proven.
-//
-//nolint:unparam // a verified has one value; that a caller holds one is what it says
 func (r *Receiver) prove(w http.ResponseWriter, req *http.Request, hook *module.Webhook, d deliver.Delivery) (verified, bool) {
 	ctx := req.Context()
 	connection, agent := req.PathValue("connection"), req.PathValue("agent")
@@ -206,7 +201,7 @@ func (r *Receiver) prove(w http.ResponseWriter, req *http.Request, hook *module.
 	}
 	switch err := deliver.Verify(hook.Proof, d, secret, r.now()); {
 	case err == nil:
-		return verified{}, true
+		return verified{source: connection, handle: agent}, true
 	case errors.Is(err, deliver.ErrUnusableSecret):
 		log.ErrorContext(ctx, "webhook_secret_unusable", "source", connection, "handle", agent, "error", err,
 			"detail", "answering 503 so the sender retries until a secret that can check a delivery is set")

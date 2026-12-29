@@ -82,7 +82,20 @@ const (
 // handler cannot reach the event store or the queue without having checked a
 // provider credential first. The compiler holds an ordering that would
 // otherwise be a convention.
-type verified struct{}
+//
+// IT CARRIES WHERE THE DELIVERY IS FILED: the connection and the agent whose
+// secret checked it. A [delivery] names neither, so one can't be filed under
+// another connection, or for another agent, than it was proven for.
+type verified struct {
+	// source is the connection whose secret checked it.
+	source string
+
+	// handle is the agent whose own secret did, empty for the company's.
+	handle string
+}
+
+// label is the event type the dashboard files a delivery under.
+func (v verified) label() string { return "webhook:" + v.source }
 
 // Options wire the receiver.
 //
@@ -266,21 +279,15 @@ func (r *Receiver) serving(w http.ResponseWriter, source, event string) bool {
 // from — the queue envelope, the stored row and the live push. Building three
 // shapes from three readings of the payload is how a feed row ends up
 // describing a different event from the one that woke the agent.
+//
+// Whose it is stands in what proved it ([verified]), and [filed] is the two.
 type delivery struct {
-	// source is the connection it arrived at.
-	source string
-
-	// label is the event type the dashboard files this under.
-	label   string
 	summary string
 
 	// body is what the provider SENT, parsed, nil where that is no object.
 	body map[string]any
 
 	raw []byte
-
-	// handle names the seat a per-seat delivery was addressed to.
-	handle string
 
 	// key is the provider's own delivery id, empty when it sends none.
 	key string
@@ -302,6 +309,13 @@ type delivery struct {
 	query map[string]string
 }
 
+// filed is a delivery under the connection and the agent it was proven for,
+// which only [Receiver.accept] puts together.
+type filed struct {
+	verified
+	delivery
+}
+
 // accept claims, republishes, records and answers one verified delivery.
 //
 // THE ORDER IS THE POINT. The claim comes first, so two concurrent retries
@@ -313,7 +327,8 @@ type delivery struct {
 // A failed republish RELEASES the claim and answers 503, so the retry finds the
 // delivery unclaimed. Recording first would leave a feed row for a webhook the
 // agent never heard about, and a retry refused by the claim.
-func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, _ verified, d delivery) {
+func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, taken delivery) {
+	d := filed{v, taken}
 	ctx := req.Context()
 	if r.remembered(ctx, d) {
 		duplicate(w, d)
@@ -398,13 +413,13 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, _ verified, 
 	r.remember(ctx, d)
 	r.noteAddress(ctx, d)
 	log.InfoContext(req.Context(), "webhook_received", "source", d.source,
-		"event", d.label, "handle", d.handle)
+		"event", d.label(), "handle", d.handle)
 	r.record(ctx, d)
 	accepted(w, map[string]string{"status": "ok"})
 }
 
 // duplicate answers a delivery the fleet already took.
-func duplicate(w http.ResponseWriter, d delivery) {
+func duplicate(w http.ResponseWriter, d filed) {
 	log.Debug("webhook_delivery_duplicate", "source", d.source, "key", d.key)
 	accepted(w, map[string]string{"status": "duplicate"})
 }
@@ -415,7 +430,7 @@ func duplicate(w http.ResponseWriter, d delivery) {
 // cannot be reached, yields true. A duplicate is recoverable noise (the
 // completion ledger collapses the turn), while a delivery dropped because the
 // store blinked is a message nobody ever answers.
-func (r *Receiver) claim(ctx context.Context, d delivery) bool {
+func (r *Receiver) claim(ctx context.Context, d filed) bool {
 	if d.key == "" {
 		return true
 	}
@@ -430,7 +445,7 @@ func (r *Receiver) claim(ctx context.Context, d delivery) bool {
 	return won
 }
 
-func (r *Receiver) release(ctx context.Context, d delivery) {
+func (r *Receiver) release(ctx context.Context, d filed) {
 	if d.key == "" {
 		return
 	}
@@ -450,7 +465,7 @@ func (r *Receiver) release(ctx context.Context, d delivery) {
 // id do not suppress each other — a UUID from one and a sequence number from
 // another collide far more easily than either third-party app's own ids do. And so
 // is the agent whose own address it came to ([redeliver.DeliveryKey]).
-func claimKey(d delivery) string {
+func claimKey(d filed) string {
 	return redeliver.DeliveryKey(d.source, d.handle, d.key)
 }
 
@@ -463,7 +478,7 @@ func claimKey(d delivery) string {
 // what a delivery row is. Publishing is also what puts the delivery on EVERY
 // node's live projection rather than only on the one that took it, which a
 // direct ingest into this node's stream could not.
-func (r *Receiver) record(ctx context.Context, d delivery) {
+func (r *Receiver) record(ctx context.Context, d filed) {
 	// WithoutCancel: the wake is already queued, so the record is owed
 	// whatever the client does next. A caller that hangs up the instant it
 	// is answered would otherwise cancel the publish and leave the delivery
@@ -473,7 +488,7 @@ func (r *Receiver) record(ctx context.Context, d delivery) {
 	ev.Source = d.source
 	if err := r.publisher.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "webhook_delivery_unrecorded", "source", d.source,
-			"event", d.label, "error", err,
+			"event", d.label(), "error", err,
 			"detail", "the delivery was queued and will wake its seat; only its "+
 				"row on the integrations screen and in the event log is missing")
 	}
@@ -488,20 +503,20 @@ func (r *Receiver) record(ctx context.Context, d delivery) {
 //
 // THE BODY is the provider's exact bytes; the parsed body re-encoded is the
 // fallback only for bytes that are not JSON, which no route admits today.
-func deliveryRecord(d delivery) types.InboundDelivery {
+func deliveryRecord(d filed) types.InboundDelivery {
 	body := json.RawMessage(d.raw)
 	if !json.Valid(body) {
 		body, _ = json.Marshal(d.body)
 	}
 	return types.InboundDelivery{
-		Label: d.label, Text: d.summary,
+		Label: d.label(), Text: d.summary,
 		Recipient: d.handle,
 		// The PROVIDER'S own delivery id, which is what an operator has
 		// in front of them in the provider's console when they come here
 		// asking what this engine did with it. Empty for the providers
 		// that send none — a body hash is this edge's dedupe key, not
 		// the provider's identity for anything.
-		DeliveryKey: providerKey(d),
+		DeliveryKey: providerKey(d.delivery),
 		Body:        body,
 	}
 }

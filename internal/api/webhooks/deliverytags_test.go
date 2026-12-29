@@ -12,9 +12,9 @@ import (
 // rowOf files one delivery's record exactly as the node's publish listener
 // does, so these cases assert the ROW a listing returns rather than the record
 // on its way to becoming one.
-func rowOf(t *testing.T, source, label, handle, key string, raw []byte) store.EventRecord {
+func rowOf(t *testing.T, source, handle, key string, raw []byte) store.EventRecord {
 	t.Helper()
-	ev := events.New(webhooks.DeliveryRecordForTest(label, handle, key, raw), events.TraceContext{})
+	ev := events.New(webhooks.DeliveryRecordForTest(source, handle, key, raw), events.TraceContext{})
 	ev.Source = source
 	row, ok := observe.Record(ev)
 	if !ok {
@@ -31,7 +31,7 @@ func rowOf(t *testing.T, source, label, handle, key string, raw []byte) store.Ev
 // one payload fetch per row.
 func TestADeliveryRowNamesTheSeatItWasFor(t *testing.T) {
 	t.Parallel()
-	got := rowOf(t, "slack", "webhook:slack", "agent-swe", "d-42", []byte(`{"a":1}`)).Tags
+	got := rowOf(t, "slack", "agent-swe", "d-42", []byte(`{"a":1}`)).Tags
 	// `recipient` is one of the four keys the event store indexes as a
 	// PARTY, so this is also what makes `events?agent=agent-swe` return
 	// what reached that seat from outside.
@@ -50,13 +50,13 @@ func TestADeliveryRowNamesTheSeatItWasFor(t *testing.T) {
 // the party index under the empty string.
 func TestADeliveryAddressedToNobodyCarriesNoEmptyTag(t *testing.T) {
 	t.Parallel()
-	got := rowOf(t, "gitlab", "webhook:gitlab", "", "", []byte(`{}`)).Tags
+	got := rowOf(t, "gitlab", "", "", []byte(`{}`)).Tags
 	for _, key := range []string{"recipient", "delivery_key"} {
 		if _, present := got[key]; present {
 			t.Errorf("tags = %v, want no %s key at all", got, key)
 		}
 	}
-	got = rowOf(t, "gitlab", "webhook:gitlab", "", "d-7", []byte(`{}`)).Tags
+	got = rowOf(t, "gitlab", "", "d-7", []byte(`{}`)).Tags
 	if _, present := got["recipient"]; present {
 		t.Errorf("tags = %v, want no recipient key at all", got)
 	}
@@ -71,7 +71,7 @@ func TestADeliveryAddressedToNobodyCarriesNoEmptyTag(t *testing.T) {
 // had minted it.
 func TestABodyHashIsNotTheProvidersID(t *testing.T) {
 	t.Parallel()
-	got := rowOf(t, "tracker", "webhook:tracker", "", "body:0123abcd", []byte(`{}`)).Tags
+	got := rowOf(t, "tracker", "", "body:0123abcd", []byte(`{}`)).Tags
 	if _, present := got["delivery_key"]; present {
 		t.Errorf("tags = %v, want no delivery_key: a body hash is the edge's dedupe key", got)
 	}
@@ -82,7 +82,7 @@ func TestABodyHashIsNotTheProvidersID(t *testing.T) {
 func TestADeliveryRowIsFiledUnderItsLabelWithTheProvidersBytes(t *testing.T) {
 	t.Parallel()
 	raw := []byte(`{ "issue" : {"key":"ENG-1"} }`)
-	row := rowOf(t, "tracker", "webhook:tracker", "", "", raw)
+	row := rowOf(t, "tracker", "", "", raw)
 	if row.Type != "webhook:tracker" {
 		t.Errorf("row type = %q, want the delivery's label", row.Type)
 	}
