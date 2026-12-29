@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/decision"
@@ -94,6 +95,22 @@ func StageOf(run PendingRun) RunStage {
 		return StageParkedQuestion
 	}
 	return ""
+}
+
+// Stopped is since when nothing in run acts, zero while something may: from the
+// instant its job asked, while a person or another run is waited for or the answer
+// waits for its resume, which can be days; and from its ending's, since what its
+// harness still does then is the harness's own. A run parked on a call of its own
+// acts as long as the call does, and one whose approved call was made has acted since.
+func Stopped(run PendingRun) time.Time {
+	switch {
+	case run.Ending != nil:
+		return run.Ending.At
+	case run.WaitsOnCall(), run.HeldCall != nil && run.HeldCall.Calling():
+	case slices.Contains(Awaiting, run.Status), run.Status == StatusAnswered:
+		return run.AskedAt
+	}
+	return time.Time{}
 }
 
 // SameRequester reports whether a and b work for one requester, each read as

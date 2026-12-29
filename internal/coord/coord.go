@@ -129,8 +129,8 @@
 // coord/kv reads every record from its bucket's stream LEADER for exactly this
 // reason, and certifies every listing against the leader's own key index (its
 // kv.go, "Every single-key read is the leader's", and walk.go carry the
-// measurements and the one residue: a leader cut off from its quorum answers
-// from its own copy until it notices, while every write through it fails).
+// measurements and the one residue: a leader replaced without its knowing
+// answers from its own copy until it does, while every write through it fails).
 // The memory twin has one copy and meets it trivially.
 //
 // # A lease a read hands out is the store's word
@@ -337,9 +337,9 @@ func ProtocolGateCounts(resource string) bool {
 //
 // Callers do not switch on it: an error is unknown unless its method's
 // contract names it a definite answer — a lost compare-and-set
-// ([ErrActivationRaced], [ErrObjectBackendMoved]), a
-// request the store will not honour ([ErrTTLTooLong]), an unreadable custody
-// record ([ErrCustodyUndecidable]). Reading "not ErrUnavailable" as definite
+// ([ErrActivationRaced]), a request the
+// store will not honour ([ErrTTLTooLong]), an unreadable custody record
+// ([ErrCustodyUndecidable]). Reading "not ErrUnavailable" as definite
 // would take every failure a backend did not wrap for a fact.
 var ErrUnavailable = errors.New("coordination store unavailable")
 

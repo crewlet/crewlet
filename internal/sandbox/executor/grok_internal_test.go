@@ -645,6 +645,38 @@ func grokDaemonGap(t *testing.T, stream string, added []byte) (types.SpendGap, t
 	return gapOf(&grokEvents{}, stream+string(added))
 }
 
+// A LAUNCH NOTES THE SIZE OF GROK'S OWN LOG, so a Stop hook reads the run's lines of it and
+// no earlier run's: 0 where none is there yet, and nothing where it is no plain file, which
+// the hook then goes without. The daemon logs are measured whichever it is.
+//
+// Mutations: the log left out; one not there yet left out; a link measured; one that
+// cannot be measured failing the daemon logs' own.
+func TestALaunchNotesTheSizeOfGroksOwnLog(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lay  func(log string) error
+		want string
+	}{
+		"an earlier run's": {func(log string) error { return os.WriteFile(log, []byte("{}\n"), 0o600) }, "3 unified.jsonl\n"},
+		"none yet":         {func(string) error { return nil }, "0 unified.jsonl\n"},
+		"a link":           {func(log string) error { return os.Symlink("/dev/null", log) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := museScriptHome(t, map[string]string{".grok/logs/other.log": ""})
+			if err := c.lay(p.GrokLog()); err != nil {
+				t.Fatal(err)
+			}
+			if gsz := string(runSh(t, grokRunStart(p)+`printf '%s' "$gsz"`)); gsz != "1" {
+				t.Errorf("the daemon logs were measured %q, want 1", gsz)
+			}
+			if got, err := os.ReadFile(p.GrokDaemonStart()); err != nil || string(got) != c.want {
+				t.Errorf("the launch noted %q (%v), want %q", got, err, c.want)
+			}
+		})
+	}
+}
+
 // grokStream is a run's stream as 2.0.15 prints it, its one turn's `usage`
 // short of what its requests spent: no title's, no compaction's.
 const grokStream = `{"type":"usage","usage":{"input_tokens":601,"output_tokens":8,"cache_read_input_tokens":400}}
@@ -924,7 +956,7 @@ func TestAContinuedGrokSessionIsHandedEachLaunchsInstructions(t *testing.T) {
 		if got := readBox(t, box, paths.GrokRules()+"/"+grokRuleName); strings.TrimSpace(got) != system {
 			t.Errorf("launch %d's rule file is %q, want %q", i+1, got, system)
 		}
-		config := readBox(t, box, paths.GrokConfig())
+		config := readBox(t, box, paths.LaunchedSettings())
 		if !strings.Contains(config, "extra_rule_dirs") || !strings.Contains(config, paths.GrokRules()) {
 			t.Errorf("launch %d's settings name no rules directory:\n%s", i+1, config)
 		}
@@ -1110,7 +1142,7 @@ func TestEveryGrokLaunchKeepsMemoryOnAndCaptured(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		settings := map[string]any{}
-		if _, err := toml.Decode(readBox(t, box, p.GrokConfig()), &settings); err != nil {
+		if _, err := toml.Decode(readBox(t, box, p.LaunchedSettings()), &settings); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		flat := flatSettings(t, settings)

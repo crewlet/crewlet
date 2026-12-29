@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -294,6 +295,11 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
 		{"re-anchoring a log", "POST", "/worklet/retention/reanchor", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"the snapshot a node would go back to", "GET",
+			"/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
+		{"going back to a node's own snapshot", "POST", "/worklet/retention/adopt-snapshot", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		// THE RECORDS NO NODE COULD READ are the deployment's to read,
 		// whatever app a caller holds: a read, so a stale proof is served.
 		{"the wake feeds' dead letters", "GET", "/feeds/dead-letters", "",
@@ -496,6 +502,10 @@ type postureReads struct{}
 
 func (postureReads) Reads(context.Context, []string) (map[string][]string, error) {
 	return map[string][]string{}, nil
+}
+
+func (postureReads) SetupKeys(context.Context, []string) (map[string]connection.Setup, error) {
+	return nil, nil
 }
 
 func (postureReads) Reload(context.Context, string, iam.Actor, string) (configapi.Applied, error) {

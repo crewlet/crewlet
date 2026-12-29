@@ -125,7 +125,7 @@ func TestACreateOnlyWriteKeepsThePathAsTheName(t *testing.T) {
 	s.seed(t, serversDoc)
 
 	res := s.do(t, http.MethodPut, "/config/mcp-servers/linear",
-		`{"name":"jira","command":"jira-mcp"}`, createOnly("add linear"))
+		`{"name":"desk","command":"desk-mcp"}`, createOnly("add linear"))
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "identity_mismatch") {
 		t.Fatalf("create under another name = %d, want 400 identity_mismatch: %s",
 			res.Code, res.Body.String())

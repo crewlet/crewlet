@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"sync"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -155,8 +153,8 @@ type watchReader interface {
 // watchWriter is what the duty writes to the tracker, as the engine itself.
 type watchWriter interface {
 	RecordWatch(ctx context.Context, opID string, rec worklet.WatchRecord) (worklet.WriteResult, error)
-	UpdateTask(ctx context.Context, opID, id, project string, ifMatch uint64, patch worklet.TaskPatch,
-		kind worklet.ChangeKind, notify *worklet.Notify) (worklet.WriteResult, error)
+	WakeFromWatch(ctx context.Context, opID string, item worklet.Task, by worklet.Watch, said string,
+		at time.Time) (worklet.WriteResult, error)
 }
 
 // watchTick is one tick's parts.
@@ -249,16 +247,14 @@ func (t *watchTracker) RecordWatch(ctx context.Context, opID string, rec worklet
 	return watchWriteLanded(res, err, "record watch "+rec.Watch+"'s "+string(rec.Event))
 }
 
-// Wake moves item's start to now with said as its wait's words.
-func (t *watchTracker) Wake(ctx context.Context, opID, item, said string) error {
-	d, err := t.reader.Task(ctx, item, worklet.DetailWants{}, watchStale)
+// Wake moves the start of w's item to now with said as its wait's words.
+func (t *watchTracker) Wake(ctx context.Context, opID string, w worklet.Watch, said string) error {
+	d, err := t.reader.Task(ctx, w.Task, worklet.DetailWants{}, watchStale)
 	if err != nil {
-		return fmt.Errorf("engine: read item %s to wake it: %w", item, err)
+		return fmt.Errorf("engine: read item %s to wake it: %w", w.Task, err)
 	}
-	now := t.now().UTC()
-	res, err := t.writer.UpdateTask(ctx, opID, d.Task.ID, d.Task.Project, worklet.NoIfMatch,
-		worklet.TaskPatch{StartAt: &now, WaitReason: &said}, worklet.ChangeFields, nil)
-	return watchWriteLanded(res, err, "wake item "+item)
+	res, err := t.writer.WakeFromWatch(ctx, opID, d.Task, w, said, t.now().UTC())
+	return watchWriteLanded(res, err, "wake item "+w.Task)
 }
 
 // watchWriteLanded is a write's error, or one for a write nobody can say
@@ -319,14 +315,11 @@ func (v *watchEvaluator) Evaluate(ctx context.Context, s check.Spec, baseline *c
 		Hosts: r.Bounds.Hosts, Now: v.now}, baseline)
 }
 
-// watchRateLimited reports a vendor holding the engine to its rate: a
-// module's vendor asking to wait, or a 429 from a vendor
-// whose client keeps the status.
+// watchRateLimited reports a vendor holding the engine to its rate: a module's
+// vendor asking to wait.
 func watchRateLimited(err error) bool {
-	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Busy {
-		return true
-	}
-	return googleauth.Status(err) == http.StatusTooManyRequests
+	no, ok := errors.AsType[*call.Error](err)
+	return ok && no.Outcome == module.Busy
 }
 
 // ---- watch_work_item's side --------------------------------------------- //

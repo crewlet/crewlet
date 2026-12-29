@@ -78,7 +78,7 @@ func TestAModuleThatWasNotReadRefusesTheCompany(t *testing.T) {
 
 func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 	t.Parallel()
-	c := withModules(t, stripe+`  jira: {version: 1.0.0, digest: `+otherDigest+`}
+	c := withModules(t, stripe+`  ssh: {version: 1.0.0, digest: `+otherDigest+`}
   Bad-Name: {version: one, digest: `+otherDigest+`}
   empty: {}
   tagged: {source: "ghcr.io/acme/tagged:1.0.0", version: 1.0.0, digest: `+otherDigest+`}
@@ -93,7 +93,7 @@ func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 		"modules.Bad-Name.version", // and the version the package itself says
 		"modules.addressed.digest", "modules.addressed.source",
 		"modules.empty.digest", "modules.empty.version",
-		"modules.jira",
+		"modules.ssh",
 		"modules.stripe.version",
 		"modules.tagged.source",
 	}
@@ -107,13 +107,13 @@ func TestEveryFaultOfAModuleIsNamedAtOnce(t *testing.T) {
 // A page of the dashboard's own takes its name too.
 func TestAModulesNameIsJudgedOnlyWhenItIsWritten(t *testing.T) {
 	t.Parallel()
-	c := withModules(t, `  jira: {version: 1.0.0, digest: `+otherDigest+`}
+	c := withModules(t, `  ssh: {version: 1.0.0, digest: `+otherDigest+`}
   store: {version: 1.0.0, digest: `+otherDigest+"}\n")
 	if err := c.JudgeModules(t.Context(), packages{otherDigest: {Version: "1.0.0"}},
 		(*config.Company).ValidateRunnable); err != nil {
 		t.Errorf("a stored company does not run: %v", err)
 	}
-	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.jira", "modules.store"}) {
+	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"modules.ssh", "modules.store"}) {
 		t.Errorf("a written one says %v", err)
 	}
 }

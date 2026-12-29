@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -59,6 +60,11 @@ type Source interface {
 	// it needs neither one order across the tables nor a key two rows name
 	// handed on once — a second copy finds the first already there.
 	Moved(at statelog.Position) []objstore.Walk
+
+	// Named answers what the domain's REQUIRED tables say of among: for each
+	// that one of them names, a row that does, read and judged complete as
+	// Referenced is.
+	Named(ctx context.Context, among []objstore.Key, at statelog.Position) (map[objstore.Key]objstore.Reference, bool, error)
 
 	// StoredBytes is how many bytes the objects the domain's REQUIRED
 	// tables name take, each once, as this node holds them, and whether
@@ -171,23 +177,59 @@ func (s *tableSource) Barrier(ctx context.Context) (statelog.Position, error) {
 	return s.estate.Barrier(ctx)
 }
 
-// Referenced reads every declared table of the domain — whatever its standing
-// — in ONE read, so the tables are judged at one position and one
-// completeness.
+// Referenced reads every declared table of the domain, whatever its standing.
 func (s *tableSource) Referenced(ctx context.Context, among []objstore.Key,
 	at statelog.Position) (map[objstore.Key]struct{}, bool, error) {
 
 	out := map[objstore.Key]struct{}{}
-	if len(among) == 0 {
-		return out, true, nil
+	complete, err := s.ask(ctx, s.tables, objstore.ReferenceTable.ObjectsAmong, among, at,
+		func(t objstore.ReferenceTable, rows *sql.Rows) error {
+			return t.ScanObjectsAmong(rows, func(k objstore.Key) error {
+				out[k] = struct{}{}
+				return nil
+			})
+		})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, complete, nil
+}
+
+// Named reads the required tables alone. Of several rows that name an object any will do: each names it by the bytes
+// that one upload stored.
+func (s *tableSource) Named(ctx context.Context, among []objstore.Key,
+	at statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+
+	out := map[objstore.Key]objstore.Reference{}
+	complete, err := s.ask(ctx, s.required, objstore.ReferenceTable.ReferencesAmong, among, at,
+		func(t objstore.ReferenceTable, rows *sql.Rows) error {
+			return t.ScanReferences(rows, func(o objstore.Object, namedBy string) error {
+				out[o.Key] = objstore.Reference{Object: o, NamedBy: namedBy, Table: t.Table, Standing: t.Standing}
+				return nil
+			})
+		})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, complete, nil
+}
+
+// ask puts one question about among to each of tables, all in ONE read, so they are judged at one position and one
+// completeness.
+func (s *tableSource) ask(ctx context.Context, tables []objstore.ReferenceTable,
+	question func(t objstore.ReferenceTable, n int) (string, error), among []objstore.Key, at statelog.Position,
+	scan func(t objstore.ReferenceTable, rows *sql.Rows) error) (bool, error) {
+
+	if len(among) == 0 || len(tables) == 0 {
+		return true, nil
 	}
 	args := make([]any, len(among))
 	for i, k := range among {
 		args[i] = k.String()
 	}
-	complete, err := s.estate.Read(ctx, at, func(tx *sql.Tx) error {
-		for _, t := range s.tables {
-			query, err := t.ObjectsAmong(len(among))
+	return s.estate.Read(ctx, at, func(tx *sql.Tx) error {
+		for _, t := range tables {
+			query, err := question(t, len(among))
 			if err != nil {
 				return err
 			}
@@ -195,10 +237,7 @@ func (s *tableSource) Referenced(ctx context.Context, among []objstore.Key,
 			if err != nil {
 				return fmt.Errorf("read the objects %s names: %w", t.Table, err)
 			}
-			err = t.ScanObjectsAmong(rows, func(k objstore.Key) error {
-				out[k] = struct{}{}
-				return nil
-			})
+			err = scan(t, rows)
 			_ = rows.Close()
 			if err != nil {
 				return err
@@ -206,10 +245,6 @@ func (s *tableSource) Referenced(ctx context.Context, among []objstore.Key,
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, false, err
-	}
-	return out, complete, nil
 }
 
 // Required is a keyset walk of each REQUIRED table of the domain
@@ -266,6 +301,29 @@ func (r References) StoredBytes(ctx context.Context) (int64, bool, error) {
 		whole = whole && complete
 	}
 	return total, whole, nil
+}
+
+// Named is what the REQUIRED tables say of among ([Source.Named]), and whether every source answered completely: as
+// this node holds them, or with current once it holds whatever the logs had committed as it was asked. A move of the
+// objects to another backend learns from it what each has to be (internal/objstore/move).
+func (r References) Named(ctx context.Context, among []objstore.Key, current bool) (map[objstore.Key]objstore.Reference, bool, error) {
+	at := make(view, len(r))
+	if current {
+		var err error
+		if at, err = r.pin(ctx); err != nil {
+			return nil, false, err
+		}
+	}
+	all, complete := map[objstore.Key]objstore.Reference{}, true
+	for i, s := range r {
+		named, whole, err := s.Named(ctx, among, at[i])
+		if err != nil {
+			return nil, false, fmt.Errorf("objstore/collect: read what %s's rows say of their objects: %w", s.Name(), err)
+		}
+		maps.Copy(all, named)
+		complete = complete && whole
+	}
+	return all, complete, nil
 }
 
 // walks is a keyset walk of each of tables for pass, each page read through
@@ -342,6 +400,11 @@ func (s recordSource) read(ctx context.Context) (readRecords, error) {
 func (recordSource) Required(statelog.Position) []objstore.Walk { return nil }
 
 func (recordSource) Moved(statelog.Position) []objstore.Walk { return nil }
+
+// Named names none: a record is no row, and the company is owed no object by one.
+func (recordSource) Named(context.Context, []objstore.Key, statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	return nil, true, nil
+}
 
 func (recordSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
 

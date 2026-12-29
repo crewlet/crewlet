@@ -66,7 +66,10 @@ func (t *Talk) read(ctx context.Context, file *os.File, a *email.Arrival) (mailr
 		}
 		a.Digest = [32]byte(sum.Sum(nil))
 	}
-	a.To = inOrder(t.to, m.Header)
+	t.to = inOrder(t.to, m.Header)
+	for _, r := range t.to {
+		a.To = append(a.To, r.target)
+	}
 	a.MessageID, a.Date, a.Refers, a.Subject, a.Copy = m.Header.MessageID, m.Header.Date, refers(m.Header), m.Header.Subject, m.Text
 	ofItsDay(a)
 	return m, v
@@ -111,13 +114,16 @@ func (d *Door) enter(ctx context.Context, a email.Arrival, most time.Duration) (
 // arriving is a text on its way in. It keeps how that ended, and when.
 type arriving struct {
 	io.Reader
+	talk *Talk  // which waits for its client at each piece, as between two commands
 	over func() // called when it has ended
 	end  error  // [io.EOF] where nothing is missing
 	at   time.Time
 }
 
 func (a *arriving) Read(into []byte) (int, error) {
+	a.talk.place.waits(a.talk.HangUp)
 	count, err := a.Reader.Read(into)
+	a.talk.place.speaks()
 	if err != nil && a.end == nil {
 		a.end, a.at = err, time.Now()
 		a.over()
@@ -133,7 +139,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	const asking = clockTime - saveTime
 	keeping, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	coming := &arriving{Reader: text, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
+	coming := &arriving{Reader: text, talk: t, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
 	file, err := d.asks.Mail.Keep(keeping, t.client, coming)
 	if err == nil {
 		defer func() { _ = file.Close() }()
@@ -223,7 +229,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.refuse(ctx, a, v)
 	}
 	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
-	a.SPF = isFromOwn(proof)
+	a.SPF = proof.SPF.Proves() == mailproof.Yes
 	own, err := d.asks.Company.Own(ctx)
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)
@@ -235,12 +241,25 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.SPF = a.SPF && o != FromHere
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof); err != nil {
+	sent := doubt(proof, t.from, t.to[0].address, m.Header)
+	a.Own = a.SPF && sent == ""
+	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof, sent); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
+	fromOwn := isFromOwn(proof, a.Writer)
 	isProgram := a.Writer.Who.Program() // which nobody lists but for its notices
 	if to.Private() && !isProgram {
 		return verdict{Outcome: Dropped}
+	}
+	// One of the company's people was seen to send theirs here, and nobody answers a program.
+	if a.Writer.Who == email.WhoOutsider {
+		switch sentHere(proof, t.from, own, m.Header) {
+		case mailproof.Yes:
+		case mailproof.No:
+			a.Stray, a.Postmaster = true, false // nothing shows that he wrote to them either
+		default:
+			return verdict{Outcome: LaterDNS}
+		}
 	}
 	// Before the rules are asked, since the book keeps what they stop of a program too.
 	if a.Original, a.Size, err = whole(file); err != nil {
@@ -259,17 +278,22 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.Kind, a.Subject, a.Writer.Name, a.Original, a.Size = email.KindAutomatic, "", "", nil, 0
 		return d.take(ctx, a, Automatic)
 	}
-	a.Facts = facts(proof, t.helo, m, own, isProgram)
+	a.Facts = facts(proof, fromOwn, t.helo, m, own, isProgram)
 	// Whoever sends a signed email on could give it another ID or date each time, where it is not
 	// signed, and it would be a new email each time. So it is not known by that. An answer still
 	// names the ID, as the last of those that it goes on from.
-	if a.MessageID != "" && slices.Contains(proof.Unproven, mailproof.LineMessageID) {
-		a.Refers, a.MessageID = append(a.Refers, a.MessageID), ""
-	}
-	if slices.Contains(proof.Unproven, mailproof.LineDate) {
-		a.Date = time.Time{}
+	if !fromOwn {
+		if a.MessageID != "" && slices.Contains(proof.Unproven, mailproof.LineMessageID) {
+			a.Refers, a.MessageID = append(a.Refers, a.MessageID), ""
+		}
+		if slices.Contains(proof.Unproven, mailproof.LineDate) {
+			a.Date = time.Time{}
+		}
 	}
 	ofItsDay(&a)
+	if !place.turn(ctx, topicOf(a)) {
+		return tooLate(ctx)
+	}
 
 	// What does the book say of it?
 	if a.With, err = d.asks.Checks.Ready(ctx); err != nil {
@@ -293,7 +317,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 
 	// What do the models say?
-	a.New, a.Word = standing.New, standing.Word
+	a.New, a.Joins, a.Word = standing.New, standing.Joins, standing.Word
 	if a.Word == "" {
 		if standing.Rest.After(time.Now()) {
 			return verdict{Outcome: LaterWord}
@@ -306,8 +330,10 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	v := d.take(ctx, a, Accepted)
-	if v.Outcome == Accepted && !a.New && a.SPF { // or a stranger sends on what somebody known wrote
-		d.places.know(t.network)
+	// NOT WHOMEVER AN AGENT HAS ANSWERED, since anybody can bring that about, from as many networks as he
+	// has. And only where the writer's own server came: anybody can send on what one of these wrote.
+	if v.Outcome == Accepted && a.Writer.Who != email.WhoOutsider && fromOwn {
+		d.know(t.network)
 	}
 	return v
 }
@@ -329,6 +355,10 @@ func roomFor(s email.Standing, isProgram bool) verdict {
 		return verdict{}
 	case s.Room.May == email.MayNo && !isProgram:
 		return verdict{Outcome: NoRoom, until: s.Room.Until}
+	case s.Room.Limit == book.LimitWord:
+		return verdict{Outcome: LaterWord}
+	case s.Room.Limit == book.LimitLeaving:
+		return verdict{Outcome: LaterBook}
 	}
 	return verdict{Outcome: LaterRoom}
 }

@@ -6,13 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"math"
+	"mime/quotedprintable"
+	"net/mail"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -37,6 +43,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -71,6 +78,9 @@ type mails struct {
 	plans *followUpLedger // and its follow-ups
 }
 
+// keptSecrets are in the secret store of that company: a password, and the login of a shop.
+var keptSecrets = []string{"acme-smtp-password-77", "orders@parts.example.org"}
+
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
 func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 	house := mailout.House{Company: "Nimbus", Domain: "agents.example.com", Contact: "https://nimbus.example/help"}
@@ -80,7 +90,11 @@ func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 			if m.Kind != email.KindAnswer { // as the engine does it (internal/engine/emailtools.go)
 				written = m.Subject + "\n" + text
 			}
-			if faults := mailout.Faults(written, given, nil); len(faults) > 0 {
+			var faults []string
+			if m.Kind == email.KindFirst {
+				faults = mailout.AddressFaults(m.Party.Address, given, keptSecrets)
+			}
+			if faults = append(faults, mailout.Faults(written, given, redact.NewKnown(keptSecrets, math.MaxInt))...); len(faults) > 0 {
 				return nil, faults, nil
 			}
 			finished, err := mailout.Compose(house, m, text)
@@ -102,12 +116,14 @@ func receiverAt(_ context.Context, to mailtext.Address) (email.Party, error) {
 }
 
 // mailRequesters are whom a turn can work for there, beside those of [codeRequesters]: lena, who
-// leads nobody.
+// leads nobody, and has an account.
 func mailRequesters() requesters {
 	all := codeRequesters()
-	all["lena"] = iam.Principal{Kind: iam.KindPerson, Login: "lena@example.com", Seat: "lena", Stage: iam.StageActive, Grants: iam.Apps}
+	all["lena"] = iam.Principal{Kind: iam.KindPerson, ID: lenasAccount, Login: "lena@example.com", Seat: "lena", Stage: iam.StageActive, Grants: iam.Apps}
 	return all
 }
+
+var lenasAccount = uuid.MustParse("0198f2a4-6c1e-7d3a-9b52-4f8e0c7a1d63")
 
 // signUpsAt gives an agent an address at each of sites.
 func signUpsAt(sites ...string) func(context.Context, string, string) (string, []string, error) {
@@ -324,7 +340,7 @@ func (m *mails) written(who email.Who, text string, agents ...string) email.Arri
 	m.came++
 	subject := fmt.Sprintf("Subject %d", m.came)
 	a := email.Arrival{Case: email.Case{Writer: partyOf(m.T, who), Copy: "\u27e6subject\u27e7 " + subject + "\n\n\u27e6text\u27e7\n" + text},
-		With: "prompt 1, model a, model b", SPF: true, Kind: email.KindMail, Subject: subject, MessageID: fmt.Sprintf("%d@client.example", m.came),
+		With: "prompt 1, model a, model b", SPF: true, Own: true, Kind: email.KindMail, Subject: subject, MessageID: fmt.Sprintf("%d@client.example", m.came),
 		Date: time.Now().UTC(), Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine,
 		Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 	for _, agent := range agents {
@@ -340,10 +356,13 @@ func (m *mails) written(who email.Who, text string, agents ...string) email.Arri
 	return a
 }
 
-// takes has the book take an email, and is what it holds then.
+// takes has the book take an email whose check read all that stands before it, and is what it holds then.
 func (m *mails) takes(a email.Arrival) email.Message {
 	m.Helper()
-	s, err := m.Take(m.Context(), a)
+	s, err := m.Look(m.Context(), a)
+	m.must(err)
+	a.Joins = s.Joins
+	s, err = m.Take(m.Context(), a)
 	m.must(err)
 	return m.message(s.ID)
 }
@@ -424,23 +443,22 @@ func (m *mails) leaves(id uuid.UUID, o email.Outcome) {
 	m.must(m.End(m.Context(), id, "the delivery", o))
 }
 
-// turnOf is a turn of agent-cto's that these emails of one conversation started, as the
-// engine makes one. One of its own is there because of what became of it.
+// turnOf is a turn of agent-cto's that these emails of one conversation started, for whom their wakes
+// say. One of its own is there because of what became of it.
 func (m *mails) turnOf(by ...email.Message) *turnctx.Turn {
 	m.Helper()
 	turn := turnFor(m.T, "agent-cto")
 	turn.Seen = turnctx.NewSeen()
 	turn.ConversationKey = types.EmailConversation(by[0].Thread)
-	switch {
-	case by[0].Party.Who == email.WhoOutsider:
-		turn.WorkingFor = types.OutsiderOf(by[0].Thread)
-	case by[0].Party.Who == email.WhoPerson && by[0].Out:
-		turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: by[0].Party.Seat}
-	case by[0].Party.Who == email.WhoPerson:
-		turn.Requester = by[0].Party.Seat
-	}
 	for _, e := range by {
-		turn.WakeIDs = append(turn.WakeIDs, emailwake.WakeID(emailwake.Of(e, "", "")).String())
+		r := emailwake.Of(e, "", "")
+		r.Account = "the one in " + e.Party.Seat
+		w, err := emailwake.Encode(r)
+		m.must(err)
+		wakes, err := emailwake.Parser{}.Parse(m.Context(), w, nil)
+		m.must(err)
+		turn.WakeIDs = append(turn.WakeIDs, wakes[0].WakeID.String())
+		turn.Requester, turn.WorkingFor = wakes[0].Writer.Seat, wakes[0].Writer.WorkingFor
 	}
 	return turn
 }
@@ -610,12 +628,12 @@ func TestAnAnswerGoesOnlyToWhoWrote(t *testing.T) {
 		}, tools.RefusalInvalid, "about no email, so there is nobody to answer"},
 		"another agent's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
-		}, "", "Nothing is sent"},
+		}, tools.RefusalForbidden, "is another agent's, who alone writes in it"},
 		"another agent's email, handed on": {func(m *mails) *turnctx.Turn {
 			turn := m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
 			turn.ConversationKey = "worklet:ENG-1"
 			return turn
-		}, tools.RefusalForbidden, "to another agent, who alone can answer them"},
+		}, tools.RefusalForbidden, "is another agent's, who alone writes in it"},
 		"a system's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.comes(email.WhoSystem, "x"))
 		}, tools.RefusalForbidden, "A system or a site that the company listed sent this email, and nobody reads an answer to it"},
@@ -906,7 +924,12 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 		"deleted":  {before: "somebody deleted it", want: "deleted", over: true},
 		"one that did not arrive": {before: "the same call has run, and it did not arrive", want: "not_delivered", over: true,
 			says: "passed its check and did not arrive"},
-		"one that may have": {before: "the same call has run, and nobody can tell", want: "unsure", over: true, says: "may have arrived"},
+		"one that may have": {before: "the same call has run, and nobody can tell", want: "unsure", over: true,
+			says: "may have arrived, and nobody can tell: the mail server it went to took all of it twice"},
+		"one whose next copy was refused": {before: "the same call has run, and its second copy was refused", want: "unsure", over: true,
+			says: "took all of it once, and gave no answer. At the next try the answer was no. It is not sent again."},
+		"one that stands there and may have": {before: "another call has run, and its second copy was refused", want: "unsure", over: true,
+			says: "That answer may have arrived, and nobody can tell: a mail server took all of it, and gave no answer. It is not sent again."},
 		// Who has an answer gets no sentence, and who gets it got it because one was stopped.
 		"one more that is stopped": {word: email.WordStop, before: "it is one more", want: "stopped", over: true,
 			says: "Whoever still waits for an answer gets a fixed sentence"},
@@ -927,15 +950,21 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 					args["another"] = true
 				case "other words were stopped":
 					m.checkedAs(email.WordStop, turnNow, map[string]any{"text": "Our plan for January."})
-				case "the same call has run, and it did not arrive", "the same call has run, and nobody can tell":
+				case "the same call has run, and it did not arrive", "the same call has run, and nobody can tell",
+					"the same call has run, and its second copy was refused", "another call has run, and its second copy was refused":
 					m.checkedAs(email.WordSend, turnNow, args)
 					o := email.Outcome{State: email.StateUndelivered, Reason: "550"}
 					if c.want == "unsure" {
-						o = email.Outcome{Unsure: true}
-						m.leaves(m.ours()[0].ID, o)
+						m.leaves(m.ours()[0].ID, email.Outcome{Unsure: true})
 						m.set(func(m *mails) { m.ahead += time.Hour }) // by when it is tried once more
 					}
+					if strings.HasSuffix(c.before, "nobody can tell") {
+						o = email.Outcome{Unsure: true}
+					}
 					m.leaves(m.ours()[0].ID, o)
+					if strings.HasPrefix(c.before, "another call") {
+						args = map[string]any{"text": "It left on Monday."}
+					}
 				case "a day has gone by":
 					time.Sleep(24*time.Hour + time.Minute)
 					m.must(m.End(t.Context(), in.ID, "", email.Outcome{State: email.StateClosed}))
@@ -962,6 +991,56 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// WHERE AN ANSWER TO A STRAY IS STOPPED THE AGENT HEARS THAT NOBODY GETS A WORD, since nobody does, and
+// it can still write one that may leave.
+//
+// Mutation: say of every stop that the fixed sentence goes out.
+func TestAStoppedAnswerToAStrayIsSaidToLeaveNoWord(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		a := m.written(email.WhoOutsider, "Where is my order?", "agent-cto")
+		a.Stray = true
+		in := m.takes(a)
+		turnNow := m.turnOf(in)
+		res := m.checkedAs(email.WordStop, turnNow, map[string]any{"text": "Our plan for January."})
+		if got := statusOf(t, res); got != "stopped" ||
+			!strings.Contains(res.Output, "For this email nobody gets one, since nothing shows that its writer sent it to the company.") {
+			t.Errorf("the call answers %+v", res)
+		}
+		all, _, err := m.List(t.Context(), email.Filter{Thread: in.Thread})
+		m.must(err)
+		if slices.ContainsFunc(all, func(e email.Message) bool { return e.Kind == email.KindSentence }) {
+			t.Error("premise: the fixed sentence goes out")
+		}
+		if res := m.checkedAs(email.WordSend, turnNow, map[string]any{"text": "It is on its way."}); statusOf(t, res) != "on_its_way" {
+			t.Errorf("after that another answer is told as %+v", res)
+		}
+	})
+}
+
+// THAT A STRAY WANTS NO MORE EMAIL IS NOTED OF NOBODY, since its writer may have said so to somebody else.
+// The agent hears that it was not.
+//
+// Mutation: say that it was, or note it.
+func TestAStraysWishForNoEmailIsNotNoted(t *testing.T) {
+	t.Parallel()
+	m := newMails(t)
+	a := m.written(email.WhoOutsider, "Write to me no more.", "agent-cto")
+	a.Stray = true
+	in := m.takes(a)
+	res := m.call(m.turnOf(in), builtin.CloseEmailTool, map[string]any{"reason": "wants_no_email"})
+	if statusOf(t, res) != "closed" || m.message(in.ID).State != email.StateClosed ||
+		!strings.Contains(res.Output, "was not noted, since nothing shows that they sent this to the company") {
+		t.Errorf("the call answers %+v", res)
+	}
+	s, err := m.Book.Write(t.Context(), email.Draft{ID: uuid.New(), To: in.Party, Subject: "An offer", Agent: "agent-ceo",
+		Body: email.Body{Text: "x", Bytes: []byte("x")}})
+	if m.must(err); s.State != email.StateChecking {
+		t.Errorf("an agent that writes there first hears %+v", s)
 	}
 }
 
@@ -1141,6 +1220,87 @@ func TestTheBytesThatAreCheckedAreTheBytesThatLeave(t *testing.T) {
 			t.Errorf("the words of %q are kept as those of %q", again.RunID, body.Turn)
 		}
 	})
+}
+
+// THE TEXT HAS ONE FORM BEFORE ANYTHING READS IT, so the book, the question of its check and the email that
+// arrives have the same words: a price is one number in all of them, and a line a line. What was taken
+// out goes to the check beside it, that of the subject too.
+//
+// Mutation: hand the text on as the call has it, to the book or to whoever finishes the email, or take
+// something out without a word.
+func TestTheTextThatIsCheckedIsTheTextThatLeaves(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ given, want, unseen, told string }{
+		"lines that end in two signs":      {"Hello Ben,\r\n\r\nPlan B costs €49.\r\n", "Hello Ben,\n\nPlan B costs €49.", "", ""},
+		"lines that end in another sign":   {"one\rtwo\u2028three", "one\ntwo\nthree", "", ""},
+		"blanks of other kinds":            {"Plan\u00a0B costs\u20091\u202f299 euros", "Plan B costs 1 299 euros", "", ""},
+		"blanks at the end of a line":      {"one \t \ntwo\u00a0\n\n", "one\ntwo", "", ""},
+		"signs that nobody sees":           {"It costs 5\u200b0 euros.\U000e0068\U000e0069 =\ufe0f=\u200d=", "It costs 50 euros. ===", "\u200b\U000e0068\U000e0069\ufe0f\u200d", ""},
+		"signs that an alphabet needs":     {"می\u200cخواهم 👩\u200d👧 ❤\ufe0f", "می\u200cخواهم 👩\u200d👧 ❤\ufe0f", "", "leave with it: 1 in Arabic letters (words: 1), 2 in emoji."},
+		"a tab, and blanks before a word":  {"a:\n\t1\n  2", "a:\n\t1\n  2", "", ""},
+		"what is no character of any text": {"a\xffb", "a\ufffdb", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				holds := func(sent email.Message, unseen string) {
+					t.Helper()
+					body, err := m.Body(t.Context(), sent.ID)
+					m.must(err)
+					read, err := mail.ReadMessage(bytes.NewReader(body.Bytes))
+					m.must(err)
+					leaves, err := io.ReadAll(quotedprintable.NewReader(read.Body))
+					m.must(err)
+					if !strings.HasSuffix(strings.ReplaceAll(string(leaves), "\r\n", "\n"), ".\n\n"+c.want+"\n") || body.Text != c.want || body.Unseen != unseen {
+						t.Errorf("%+q leaves as %+q, and the book has %+q without %+q, want %+q without %+q",
+							c.given, leaves, body.Text, body.Unseen, c.want, unseen)
+					}
+					asked, shown := m.asked(sent.ID), strings.NewReplacer("\u200c", "", "\u200d", "", "\ufe0f", "").Replace(c.want)
+					for at := range strings.SplitSeq(shown, "\n") {
+						if !strings.Contains(unmarked.ReplaceAllString(asked, ""), at) {
+							t.Errorf("the check is not asked about %+q:\n%s", at, asked)
+						}
+					}
+					if n := utf8.RuneCountInString(unseen); strings.Contains(asked, fmt.Sprintf("⟦signs that nobody sees: %d⟧", n)) != (n > 0) ||
+						strings.Contains(asked, "⟧ hi\n") != strings.Contains(unseen, "\U000e0068") || !strings.Contains(asked, c.told) {
+						t.Errorf("of what nobody sees the check hears\n%s", asked)
+					}
+				}
+				if got := statusOf(t, m.checkedAs(email.WordSend, m.turnOf(m.comes(email.WhoOutsider, "What does it cost?")), map[string]any{"text": c.given})); got != "on_its_way" {
+					t.Fatalf("the answer is %q", got)
+				}
+				holds(m.ours()[0], c.unseen)
+				first := firstTo(tom, c.given)
+				first["subject"] = "Par\u200bts" // which has words of the agent's in it too
+				holds(m.arrives(m.askedBy("founder", "Write to Tom, "+tom+": "+c.want), first), "\u200b"+c.unseen)
+			})
+		})
+	}
+}
+
+// unmarked is a remark of the engine's in the question of a check.
+var unmarked = regexp.MustCompile("⟦[^⟧]*⟧")
+
+// NO EMAIL NEEDS A CONTROL CHARACTER, so a text with one is told of it and doesn't leave. Taken out in
+// silence it would make one number of two.
+//
+// Mutation: take it out, or look for it in what is left.
+func TestATextWithAControlCharacterIsRefused(t *testing.T) {
+	t.Parallel()
+	m := newMails(t)
+	turn := m.turnOf(m.comes(email.WhoOutsider, "What does it cost?"))
+	for text, says := range map[string]string{
+		"A rung costs 5\x010 EUR.":               "Line 1 of `text` has the control character U+0001",
+		"Hello,\r\n\r\nyou get 1\x7f0 for free.": "Line 3 of `text` has the control character U+007F",
+		"one\x0btwo\x00":                         "U+000B",
+		"one\ntwo\u0085three":                    "Line 2 of `text` has the control character U+0085",
+		"\x1b[1mHello\x1b[0m":                    "U+001B",
+	} {
+		if res := m.send(turn, text); tools.RefusalOf(res) != tools.RefusalInvalid || !strings.Contains(res.Output, says) || len(m.ours()) > 0 {
+			t.Errorf("%+q answers %+v, want %q", text, res, says)
+		}
+	}
 }
 
 // ---- an email that needs no answer ---- //

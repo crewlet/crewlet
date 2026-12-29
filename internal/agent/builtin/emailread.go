@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -69,14 +70,17 @@ type emailRead struct {
 	From    string `json:"from"`
 	Address string `json:"address,omitempty" untrusted:"name"`
 	// To is whom one of the agent's own went to that answers nobody.
-	To        string    `json:"to,omitempty" untrusted:"name"`
-	Name      string    `json:"name,omitempty" untrusted:"name"`
-	Colleague string    `json:"colleague,omitempty"`
-	At        time.Time `json:"at"`
-	Subject   string    `json:"subject,omitempty" untrusted:"name"`
-	Stands    string    `json:"stands"`
-	AnswerBy  time.Time `json:"answer_by,omitzero"`
-	Text      string    `json:"text,omitempty" untrusted:"fence"`
+	To        string `json:"to,omitempty" untrusted:"name"`
+	Name      string `json:"name,omitempty" untrusted:"name"`
+	Colleague string `json:"colleague,omitempty"`
+	// Doubt is what nothing shows of an outsider's email: that it is from the colleague whose address
+	// it has ([email.Party.Doubt]), and that its writer sent it to the company ([email.Message.Stray]).
+	Doubt    string    `json:"doubt,omitempty"`
+	At       time.Time `json:"at"`
+	Subject  string    `json:"subject,omitempty" untrusted:"name"`
+	Stands   string    `json:"stands"`
+	AnswerBy time.Time `json:"answer_by,omitzero"`
+	Text     string    `json:"text,omitempty" untrusted:"fence"`
 	// Part says which part of its text this is, where it is not all.
 	Part string `json:"part,omitempty"`
 }
@@ -245,6 +249,21 @@ func emailsRead(turn *turnctx.Turn, talk mailTalk, shown []email.Message, texts 
 	return read, page
 }
 
+// notShown is what nothing shows of an email that came, and empty where there is no such thing.
+func notShown(m email.Message) string {
+	said := ""
+	if m.Party.Doubt != "" {
+		said = "the address is a colleague's, but nothing shows that they sent it to you then" + m.Party.Doubt.Because()
+	}
+	if !m.Stray {
+		return said
+	}
+	if said != "" {
+		said += ", and "
+	}
+	return said + "nothing shows that they sent it to the company: it may be a copy that somebody else sent on"
+}
+
 // asRead is what is said of an email beside its text.
 func asRead(m email.Message) emailRead {
 	e := emailRead{ID: m.ID, From: "they", At: m.At, Stands: "answered"}
@@ -258,15 +277,20 @@ func asRead(m email.Message) emailRead {
 	case email.StateUndelivered:
 		e.Stands = "it did not arrive"
 	case email.StateUnsure:
-		e.Stands = "it may have arrived, and nobody can tell"
+		e.Stands = "it may have arrived, and nobody can tell: " + emailwake.Taken(email.Standing{Reason: m.Reason})
 	case email.StateAccepted, email.StateHanded:
-		if e.Stands = "it needs no answer"; !m.Party.Who.Program() {
-			e.Stands, e.AnswerBy = "they wait for your answer", m.AnswerBy
+		if e.Stands = "it needs no answer"; m.Party.Who.Program() {
+			break
+		}
+		if e.Stands, e.AnswerBy = "they wait for your answer", m.AnswerBy; m.Stray {
+			e.Stands = "you can answer it, but nobody was promised an answer"
 		}
 	case email.StateClosed:
 		switch e.Stands = "it needs no answer"; m.Reason {
 		case book.ReasonSentence:
 			e.Stands = "they got a fixed sentence of the company's instead of an answer"
+		case book.ReasonStray:
+			e.Stands = "nobody answered it, and they were told nothing"
 		case book.ReasonCopy:
 			e.Stands = "another agent got it too and answers it"
 		}
@@ -274,7 +298,7 @@ func asRead(m email.Message) emailRead {
 	switch {
 	case !m.Out:
 		e.Address, e.Name, e.Subject = m.Party.Address.String(), m.Party.Name, m.Subject
-		if m.Party.Who == email.WhoPerson {
+		if e.Doubt = notShown(m); m.Party.Who == email.WhoPerson {
 			e.Colleague = m.Party.Seat
 		}
 	case m.Kind == email.KindSentence:

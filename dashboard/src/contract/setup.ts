@@ -25,15 +25,9 @@ export interface SetupStep {
   title?: string;
   where?: string;
   text: VendorTextPart[];
-  /** Permissions, roles or scopes to grant there, in the app's own words. */
-  grants?: string[];
-  /** What the person sees once the step worked. */
-  result?: VendorTextPart[];
-  /** What people hit at this step, each with its fix. */
-  trouble?: SetupTrouble[];
-  /** The field the step produces a value for. */
   /** The step's id in its guide, for good. */
   id: string;
+  /** The field the step produces a value for. */
   yields?: string;
   /** The form's fields the step is answered with, each a step of a setup plan. */
   asks?: string[];
@@ -48,18 +42,6 @@ export interface SetupStep {
   connected?: boolean;
   /** Whether the company is past this step; the first step not done is the one it is on. */
   done: boolean;
-}
-
-/** One way a step goes wrong: what the person sees, and the fix. */
-export interface SetupTrouble {
-  sign: VendorTextPart[];
-  fix: VendorTextPart[];
-}
-
-/** The one risk an app's credential carries, said once per form. */
-export interface SetupCaution {
-  title: string;
-  body: string;
 }
 
 /** A `redirect` step's address: the engine's sign-in callback, "" with no public address, and the setting it is built on. */
@@ -91,8 +73,6 @@ export interface SetupRequirement {
   asked_when?: { field: string; in: string[] };
   /** A field that establishes the connection: these lead the form. */
   connect?: boolean;
-  /** One value across every surface of the tool, asked once (Atlassian's account). */
-  shared?: boolean;
   /** A suggestion the form offers where the company has no value, never stored by itself. */
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
@@ -232,6 +212,8 @@ interface SetupModule {
   /** What a person does at the app once connected, the address its events arrive at among it. */
   announce?: SetupStep[];
   kept?: SetupKept[];
+  /** What the app could also be for the company, and the setting that makes it that. */
+  can_be?: { as: string; setting: string }[];
 }
 
 /** A value the engine keeps for a connection that nobody typed. */
@@ -261,11 +243,10 @@ export interface SetupToolState {
   requirements: SetupRequirement[];
   /** The SSH integration's servers, on its own answer alone. */
   ssh?: SetupSSHServers;
-  /** What connecting does; Atlassian's organization says it for Jira and Confluence. */
+  /** What connecting does. */
   summary?: string;
   /** What to do at the app, in order. */
   prepare?: SetupStep[];
-  caution?: SetupCaution;
   /** The connection itself needs nothing more; an agent's own step is `agents_waiting`'s. Not a health claim. */
   satisfied: boolean;
   /** The agents with a step of their own left before they can act here, by handle. */
@@ -273,13 +254,6 @@ export interface SetupToolState {
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** What the document declares in this surface's place, a Crewlet service or a connection, so its block cannot be written beside it. */
-  held_by?: "doclet" | "worklet" | (string & {});
-  /** What a person calls it. */
-  held_by_title?: string;
-  /** What this surface would be to the company, whose place that is. */
-  held_as?: "tracker" | "knowledge";
-  needs_operator?: SetupRequirement | null;
   /** The installed module this is a connection to; absent for what this build has itself. */
   module?: SetupModule;
   /** Per-agent setup, for an app whose credentials live on the seat. */
@@ -298,15 +272,13 @@ export interface SetupSeatState {
   satisfied: boolean;
   inbound_path?: string;
   public_url?: string;
-  /** The variables this seat's own credentials live in: names, never values. */
-  secrets?: string[];
   detail?: string;
   /** Its part of a connection to an installed module; absent for what this build has itself. */
   module?: SetupSeatModule;
 }
 
 /** What a Test of a typed credential found (`setup.VerifyOutcomes`). */
-export type VerifyOutcome = "works" | "refused" | "unreachable" | "unchecked";
+export type VerifyOutcome = "works" | "partly" | "refused" | "unreachable" | "unchecked";
 
 /** One thing a Test read: a term and its value. */
 export interface SetupVerdictFact {
@@ -322,12 +294,14 @@ export interface SetupVerdictWarning {
   action: string;
 }
 
-/** A Test's answer: one sentence beside the control, the facts it read and the warnings it raises. */
+/** A Test's answer: one sentence, the facts it read and the warnings it raises. */
 export interface SetupVerdict {
   outcome: VerifyOutcome;
   summary: string;
   facts?: SetupVerdictFact[];
   warnings?: SetupVerdictWarning[];
+  /** What a program or a network said of the failure, word for word. */
+  said?: string;
 }
 
 /** A consent sign-in (`POST /setup/integrations/{kind}/consent`, `GET /setup/consent-sign-ins/{id}`). */

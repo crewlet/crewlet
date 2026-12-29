@@ -37,7 +37,7 @@ func TestTheReferenceSaysTheLeastANodeWithNoBoxLineBootsAt(t *testing.T) {
 		boot := testBootstrap(t)
 		boot.Node.Roles, boot.Node.MaxConcurrent = roles, maxConcurrent
 		boot.Store.Objects.Backend = objects
-		n := nodebudget.Node{Work: nodeshape.Work(boot.Profile("node-a"), &boot), PageCacheSized: true,
+		n := nodebudget.Node{Work: nodeshape.Work(boot.Profile("node-a"), &boot, []config.StoreObjects{boot.Store.Objects}), PageCacheSized: true,
 			Conns: store.Options{MaxOpenConns: store.MinReaderConns}.NodeConnections(nodeshape.HeldLogs(&boot))}
 		lo, hi := int64(0), int64(64)<<30
 		for hi-lo > mib {

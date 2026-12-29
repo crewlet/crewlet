@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -76,7 +77,8 @@ type EmailRow struct {
 	Party   EmailParty `json:"party"`
 	Subject string     `json:"subject" untrusted:"name"`
 	// At is when it came or was written, Due when Crewlet looks at it again, and AnswerBy
-	// when whoever wrote it has to have heard something. Late is that this has passed.
+	// when whoever wrote it has to have heard something. Late is that this has passed. Of a stray
+	// ([email.Message.Stray]) neither is said, since its writer was promised nothing.
 	At       time.Time `json:"at"`
 	Due      time.Time `json:"due,omitzero"`
 	AnswerBy time.Time `json:"answer_by,omitzero"`
@@ -101,15 +103,23 @@ type EmailParty struct {
 	Seat string `json:"seat,omitempty"`
 	// Proof is what proves the address.
 	Proof string `json:"proof,omitempty"`
+	// Doubt says what nothing shows of an outsider's email: that it is from the person of the
+	// company whose address it has, and that its writer sent it to the company at all.
+	Doubt string `json:"doubt,omitempty"`
 }
 
 // EmailAnswer is `email_message`: one email and what it says.
 type EmailAnswer struct {
 	Email EmailRow `json:"email"`
 	// Text is the email as plain text: of one that came in the very copy that its agent
-	// reads, and of one that goes out the agent's words. Nothing is kept of what a refused
-	// email says, nor of an automatic reply.
+	// reads, and of one that goes out the agent's words as they leave. Nothing is kept of what a
+	// refused email says, nor of an automatic reply.
 	Text string `json:"text" untrusted:"fence"`
+	// Unseen is how many signs that nobody sees were taken out of an email that goes out, and
+	// UnseenText what they say where they are letters. The check judges both, so without them its
+	// word about a harmless text looks like a mistake.
+	Unseen     int    `json:"unseen"`
+	UnseenText string `json:"unseen_text,omitempty" untrusted:"fence"`
 	// Order is who asked for an email that goes out, and for what.
 	Order string `json:"order,omitempty" untrusted:"fence"`
 	// Turn is the turn of its agent in which an email that goes out was written, by the turn's id.
@@ -166,6 +176,7 @@ func (s Sources) emailMessage(ctx context.Context, p Params) (any, error) {
 		return nil, emailFileFailure(err)
 	}
 	out.Text, out.Order, out.Turn, out.Original = body.Text, body.Order, body.Turn, !m.Out || len(body.Bytes) > 0
+	out.Unseen, out.UnseenText = utf8.RuneCountInString(body.Unseen), mailtext.Letters(body.Unseen)
 	return out, nil
 }
 
@@ -379,6 +390,15 @@ func NewEmailRow(m email.Message) EmailRow {
 		Tries: m.Tries, Rewrites: m.Rewrites, Size: m.Size,
 		Party: EmailParty{Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat,
 			Proof: m.Party.Proof}}
+	if m.Party.Doubt != "" && !m.Out {
+		row.Party.Doubt = "This is the address of one of your people. The email counts as an outsider's, for nothing shows that " +
+			"they sent it to the agent then" + m.Party.Doubt.Because() + "."
+	}
+	if m.Stray {
+		row.AnswerBy, row.Late = time.Time{}, false
+		row.Party.Doubt = strings.TrimSpace(row.Party.Doubt + " Nothing shows that they sent it to the company: it may be a copy that " +
+			"somebody else sent on.")
+	}
 	if m.State == email.StateRefused && slices.Contains(email.WordsIn, email.Word(m.Reason)) {
 		row.Ref = email.Ref(m.ID) // which only a refusal of the checks ends in: a rule says itself what is wrong
 	}
@@ -438,6 +458,7 @@ var saidIn = map[string]string{
 	book.ReasonUnlisted: "It came from a system or a site that the company had taken off its list, or whose agent had left, before any agent was told of it.",
 	book.ReasonNoAnswer: "Its agent said that it needs no answer.",
 	book.ReasonSentence: "No answer came within a day, so its writer got Crewlet's own sentence that there is none.",
+	book.ReasonStray:    "No answer left, and its writer was told nothing, since nothing shows that they sent it to the company.",
 }
 
 // saidOut is why an email that an agent wrote is where it is.
@@ -447,10 +468,11 @@ var saidOut = map[string]string{
 	book.ReasonSilent:       "The check gave no word about it, however often it was asked.",
 	book.ReasonBroken:       "Each server that checked it broke off.",
 	book.ReasonTries:        "It was tried for five days.",
+	book.ReasonTwice:        "A mail server took two copies of it and gave no answer, and a third never goes.",
 	book.ReasonDomain:       "It was written from a mail domain that the agents have no longer.",
 	book.ReasonUnfit:        "Crewlet can't send it as it is written.",
 	book.ReasonLeft:         "It was for a colleague who has left the company since, or has another address.",
-	book.ReasonUnread:       "For a day no mail server of the company's could read what it says, or what it answers.",
+	book.ReasonUnread:       "For too long no mail server of the company's could read what it says, what it answers or its receiver's account.",
 	book.ReasonGone:         "There is no such address.",
 	book.ReasonFull:         "It came back: the inbox of its receiver is full.",
 	book.ReasonSpam:         "It came back: a mail server took it for spam, or has another rule against it.",

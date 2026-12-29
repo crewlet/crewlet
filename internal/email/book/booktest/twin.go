@@ -52,7 +52,7 @@ func (v view) Rows(p book.Pick) ([]book.Row, error) {
 	in := column(p)
 	for _, r := range v.rows {
 		//fixedwait:stated the clock of the book, which its caller sets
-		if in(r) && (p.Since.IsZero() || !r.At.Before(p.Since)) &&
+		if in(r) && (p.Since.IsZero() || !r.At.Before(p.Since)) && (len(p.Kinds) == 0 || slices.Contains(p.Kinds, r.Kind)) &&
 			(len(p.States) == 0 || slices.Contains(p.States, r.State)) && (len(p.Whos) == 0 || slices.Contains(p.Whos, r.Party.Who)) {
 			rows = append(rows, r)
 		}

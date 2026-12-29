@@ -111,8 +111,6 @@ providers:
         FAKE_AGENT_CANCEL_TAKE]
   - name: Founder
     kind: human
-    contact:
-      atlassian_account_id: acc-founder
 turn_engine:
   max_iterations: 1
 `

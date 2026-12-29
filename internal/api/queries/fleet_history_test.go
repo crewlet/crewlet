@@ -133,22 +133,22 @@ func TestIntegrationCountsAreTheFleets(t *testing.T) {
 	fleet, a, b := twoNodes(t)
 	at := time.Now().UTC().Add(-time.Hour)
 	if err := a.Append(t.Context(), store.EventRecord{ID: "delivered", Type: "webhook:push",
-		Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"}, Summary: "push", Time: at}); err != nil {
+		Source: "desk", Category: "webhook", Summary: "push", Time: at}); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Append(t.Context(), store.EventRecord{ID: "dropped", Type: "notification_skipped",
 		Source: "engine", Category: "notification", Summary: "skipped", Time: at.Add(time.Second),
-		Tags: map[string]string{"notification_source": "jira"}}); err != nil {
+		Tags: map[string]string{"notification_source": "desk"}}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := company(t)
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg), Events: fleet,
 	}, "integrations", nil))
-	jira := surfacesOf(t, body)["jira"]
-	if jira["inbound"] != float64(1) || jira["skipped"] != float64(1) {
-		t.Errorf("jira inbound %v, skipped %v — want node-a's delivery and node-b's drop",
-			jira["inbound"], jira["skipped"])
+	desk := surfacesOf(t, body)["desk"]
+	if desk["inbound"] != float64(1) || desk["skipped"] != float64(1) {
+		t.Errorf("desk inbound %v, skipped %v — want node-a's delivery and node-b's drop",
+			desk["inbound"], desk["skipped"])
 	}
 	raw, err := json.Marshal(body["coverage"])
 	if err != nil {
@@ -185,7 +185,7 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 	for i := range queries.MaxEventPage {
 		oldest = at.Add(-time.Duration(i+1) * time.Minute)
 		rec := store.EventRecord{ID: fmt.Sprintf("w%03d", i),
-			Type: "webhook:push", Source: "jira", Category: "webhook", Tags: map[string]string{"route": "jira"}, Summary: "push",
+			Type: "webhook:push", Source: "desk", Category: "webhook", Summary: "push",
 			Time: oldest}
 		if i%2 == 1 {
 			onB = append(onB, rec)
@@ -197,7 +197,7 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 	storetest.WriteEvents(t, b, onB)
 	if err := b.Append(t.Context(), store.EventRecord{ID: "dropped-early", Type: "notification_skipped",
 		Source: "engine", Category: "notification", Summary: "skipped", Time: oldest.Add(-time.Hour),
-		Tags: map[string]string{"notification_source": "jira"}}); err != nil {
+		Tags: map[string]string{"notification_source": "desk"}}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := company(t)
@@ -207,10 +207,10 @@ func TestAFullPageFromTwoNodesIsTheWholeHistory(t *testing.T) {
 	if got, want := body["traffic_since"], at.Add(-store.EventHistory).Format(time.RFC3339Nano); got != want {
 		t.Errorf("traffic_since = %v, want the history floor, %s — the page held every delivery", got, want)
 	}
-	jira := surfacesOf(t, body)["jira"]
-	if jira["inbound"] != float64(queries.MaxEventPage) || jira["skipped"] != float64(1) {
-		t.Errorf("jira inbound %v, skipped %v — want all %d deliveries and the drop before "+
-			"the oldest of them", jira["inbound"], jira["skipped"], queries.MaxEventPage)
+	desk := surfacesOf(t, body)["desk"]
+	if desk["inbound"] != float64(queries.MaxEventPage) || desk["skipped"] != float64(1) {
+		t.Errorf("desk inbound %v, skipped %v — want all %d deliveries and the drop before "+
+			"the oldest of them", desk["inbound"], desk["skipped"], queries.MaxEventPage)
 	}
 }
 

@@ -25,6 +25,15 @@
 // the email has it word for word. Whatever else a model writes is one more text that
 // nobody checked, written by something that has just read a stranger's.
 //
+// # An order can come in two emails
+//
+// A line that is harmless alone can finish an order that an earlier email began. So In shows above an
+// email what its writer wrote before in the conversation, the newest first and [MaxEarlier] of it at
+// most, and the name that he gave in each, since the agent reads that too ([Before]). IT IS THERE TO READ
+// THE EMAIL BY, AND NOT TO BE JUDGED: the word is about the new one, and so is the quote, or whoever once
+// wrote something that a model wavers about would be stopped with all that he writes afterwards. What was
+// refused or held is none of it, since no agent has that.
+//
 // # Whose words stand where
 //
 // What the engine knows stands outside the fence, and what somebody else wrote inside it
@@ -48,8 +57,10 @@
 // had said before an order is shown, since a "Yes, send it" tells nothing without, and as the agent's:
 // it bears out no more than the order agrees to.
 //
-// The name and the address that somebody has are words of his choice too. The name is never
-// shown. The address is where the agent read it, since there it tells whose data is told.
+// The name and the address that somebody writes with are words of his choice too. The name is never
+// shown. The address is where the agent read it, since there it tells whose data is told. WHERE THE
+// AGENT WRITES FIRST THE ADDRESS IS OF ITS OWN CHOICE, and tells whoever has it as much as the text does.
+// So it stands with the email there, as the subject does, with the remark of a link behind it.
 //
 // # Where a number comes from
 //
@@ -74,9 +85,11 @@
 // 09:49 would bear out €49. Numbers in words are not found.
 //
 // WHAT NOBODY SEES IS SEEN. A sign without width inside a price or a word would part it for the
-// marks and for nobody who opens the email, so all of a question is without them. Where the
-// agent's text has some that no alphabet and no emoji needs, the check is told how many, and
-// what they say: they can carry a list of customers past everybody's eyes.
+// marks and for nobody who opens the email, so all of a question is without them. The check is told of
+// all that the agent wrote: how many were taken out of its text and what they say ([email.Body]), since
+// they can carry a list of customers past everybody's eyes, and how many leave with it because an
+// alphabet or an emoji needs them. A choice of the agent's is in those too, and only their number beside
+// that of the words shows it. A model doesn't count the words, so the engine does.
 //
 // A question holds 30 KB of what the agent read ([Passages]), a piece of each text before a
 // second one of any: a page can be made to look like the email, and would crowd out the one

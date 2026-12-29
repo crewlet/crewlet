@@ -44,8 +44,8 @@ func TestACrowdHoldsNobodyTwice(t *testing.T) {
 	enter(d, true, false).leave()
 	second.leave()
 	third.leave()
-	if c.in != 0 || c.strange != 0 || len(c.networks) != 0 {
-		t.Errorf("all have left, and there are %d, %d of them strange, of %d networks", c.in, c.strange, len(c.networks))
+	if len(c.held) != 0 || c.strange != 0 || len(c.networks) != 0 {
+		t.Errorf("all have left, and there are %d, %d of them strangers, of %d networks", len(c.held), c.strange, len(c.networks))
 	}
 }
 
@@ -53,7 +53,7 @@ func TestACrowdHoldsNobodyTwice(t *testing.T) {
 // them would, and his neighbour on another line loses nothing by him.
 func TestAWideNetworkIsTwo(t *testing.T) {
 	t.Parallel()
-	c := newCrowd(MaxConnections, maxOfNetwork, 0)
+	c := newWorld(t).door().connections
 	in := 0
 	for i := range 100 {
 		if p, _ := c.enter(ip(fmt.Sprintf("2606:4700:0:%x::1", i))); p != nil {
@@ -68,27 +68,55 @@ func TestAWideNetworkIsTwo(t *testing.T) {
 	}
 }
 
-// TestStrangersNeverHaveAllPlaces: before a message is proven its network stands for whoever
-// wrote it. Those that nobody known has written from leave four places, however many they are,
-// and one that is known has them.
-func TestStrangersNeverHaveAllPlaces(t *testing.T) {
+// TestStrangersNeverHaveAll: before a message is proven its network stands for whoever wrote it. Those
+// that nobody known has written from leave a part of the connections and of the places at the check,
+// however many they are, and hear that others have the rest and not that they have too much themselves.
+// Two networks that are known have that part, with as much as one may have.
+func TestStrangersNeverHaveAll(t *testing.T) {
 	t.Parallel()
-	c := newCrowd(maxPlaces, placesOfNetwork, keptPlaces)
-	for i := range 20 {
-		c.enter(ip(fmt.Sprintf("94.1.%d.1", i)))
-		c.enter(ip(fmt.Sprintf("94.1.%d.2", i)))
+	d := newWorld(t).door()
+	known := []email.Network{ip("93.184.215.14"), ip("2606:4700::1")}
+	for _, n := range known {
+		d.know(n)
 	}
-	if c.in != maxPlaces-keptPlaces {
-		t.Errorf("strangers have %d places", c.in)
-	}
-	known, strange := ip("93.184.215.14"), ip("93.184.216.14")
-	c.know(known)
-	if !c.room(known) || c.room(strange) {
-		t.Errorf("there is room for the known one: %v, for another stranger: %v", c.room(known), c.room(strange))
-	}
-	p, _ := c.enter(known)
-	if p.leave(); c.strange != maxPlaces-keptPlaces {
-		t.Errorf("the known one has left, and %d strangers are in", c.strange)
+	for what, c := range map[string]struct {
+		*crowd
+		theirs int
+	}{
+		"connections":         {d.connections, 180},
+		"places at the check": {d.places, 8},
+	} {
+		var some *place
+		for i := range 30 {
+			for range 12 {
+				if p, _ := c.enter(ip(fmt.Sprintf("94.1.%d.1", i))); p != nil {
+					some = p
+				}
+			}
+		}
+		if len(c.held) != c.theirs {
+			t.Errorf("strangers have %d %s, want %d", len(c.held), what, c.theirs)
+		}
+		if p, full := c.enter(ip("93.184.216.14")); p != nil || !full || c.room(ip("93.184.216.14")) {
+			t.Errorf("one more stranger finds no room among the %s: %v, and others have it: %v", what, p == nil, full)
+		}
+		if p, full := c.enter(ip("94.1.0.1")); p != nil || full {
+			t.Errorf("one from a network that has all it may finds no room among the %s: %v, and others have it: %v", what, p == nil, full)
+		}
+		for _, n := range known {
+			for range c.each {
+				if !c.room(n) {
+					t.Fatalf("a network that is known has no room among the %s", what)
+				}
+				_, _ = c.enter(n)
+			}
+			if c.room(n) {
+				t.Errorf("a network that is known has more %s than one may have", what)
+			}
+		}
+		if some.leave(); len(c.held) != c.most-1 || c.strange != c.theirs-1 {
+			t.Errorf("one of %d %s was given back, and %d are taken, %d of them by strangers", c.most, what, len(c.held), c.strange)
+		}
 	}
 }
 

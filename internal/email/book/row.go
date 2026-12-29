@@ -31,6 +31,8 @@ type Row struct {
 
 	// New is an email whose writer no agent had answered when it came.
 	New bool
+	// Own is one that the writer himself was seen to send here then ([email.Arrival.Own]).
+	Own bool
 	// Shuts is what this email shut out for [ShutOutFor], as the last of too many that
 	// the check stopped.
 	Shuts Shut
@@ -52,8 +54,8 @@ type Row struct {
 	Leaving bool
 }
 
-// Holds is whether somebody still waits for an answer to it, for which a place among the
-// emails that may be sent is kept.
+// Holds is whether a place among the emails that may be sent is kept for an answer to it. Somebody
+// waits for that answer then, unless it is a stray.
 func (r Row) Holds() bool { return !r.AnswerBy.IsZero() }
 
 // Show is what others are shown of a row.
@@ -101,7 +103,7 @@ type Keys struct {
 	// Agent is the handle, not hashed. It is empty once the agent has gone, although the
 	// row still says who wrote it: whoever has the handle next has nothing to do with it.
 	Agent string
-	// Same is the email whoever it was written to, and Word what the check was asked.
+	// Same is the email whoever it was written to, and Word what the check was asked ([asking]).
 	Same, Word string
 	// Message is the Message-ID that an answer of the other side's may name, and Return the
 	// address that a notice of failure comes back to.
@@ -109,7 +111,8 @@ type Keys struct {
 	// Address is the other side's address as it is, for whoever lists or erases.
 	Address string
 	// Writer and Domain are whom the limits count: an address without its plus tag, and
-	// the domain of one owner. An email that a rule refused has neither.
+	// the domain of one owner, or one and the same for every stray. An email that a rule
+	// refused has neither.
 	Writer, Domain string
 	// Ref is what a refusal ended in, in clear.
 	Ref string

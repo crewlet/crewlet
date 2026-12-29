@@ -62,8 +62,8 @@ func TestAPersonsAccountIsHeldToItsApp(t *testing.T) {
 			[]string{at0, at1}, `"u-a" at stripe is given to Jane and Sam`},
 		"no connection": {peopled("u-[a-z]+"), []string{"{accounts: {desk: u-a}}", "{}"},
 			[]string{"roles[0].contact.accounts.desk"}, "desk is no connection to an installed module"},
-		"the engine's own integration": {peopled("u-[a-z]+"), []string{"{accounts: {jira: jane}}", "{}"},
-			[]string{"roles[0].contact.accounts.jira"}, "jira is no connection to an installed module"},
+		"the engine's own integration": {peopled("u-[a-z]+"), []string{"{accounts: {ssh: jane}}", "{}"},
+			[]string{"roles[0].contact.accounts.ssh"}, "ssh is no connection to an installed module"},
 		"an app that knows nobody": {stripeDefinition(), []string{"{accounts: {stripe: u-a}}", "{}"}, []string{at0},
 			"Stripe knows nobody by an account"},
 	} {
@@ -178,21 +178,23 @@ func TestAPersonsAccountsAreStoredAndCompared(t *testing.T) {
 // is, and one without it is told of, with what to fill in. An account at any other app is
 // nothing to go by.
 //
-// Mutation: judge a person by the first chat a company declares, though it is on none.
+// Mutation: judge a person by the first chat a company is connected to, though it talks on none.
 func TestAPersonIsReachedOnTheCompanysChat(t *testing.T) {
 	t.Parallel()
 	const connectedTo = "integrations: {lounge: {}}\n"
+	const talksOn = connectedTo + "chat: {backend: lounge}\n"
 	lounge := []string{"Acme Lounge", "`accounts.lounge`"}
 	for name, tc := range map[string]struct {
 		file, rest string
 		contact    string
 		says       []string
 	}{
-		"an account there":              {moduletest.Lounge, connectedTo, "{accounts: {lounge: u-jane}}", nil},
-		"one by reference":              {moduletest.Lounge, connectedTo, `{accounts: {lounge: "${JANE}"}}`, nil},
-		"none anywhere":                 {moduletest.Lounge, connectedTo, "{}", lounge},
-		"one at another app":            {moduletest.Lounge, connectedTo, "{atlassian_account_id: jane}", lounge},
-		"a chat that names nobody":      {strings.Replace(moduletest.Lounge, `  mention: "<@{id}>"`+"\n", "", 1), connectedTo, "{}", nil},
+		"an account there":              {moduletest.Lounge, talksOn, "{accounts: {lounge: u-jane}}", nil},
+		"one by reference":              {moduletest.Lounge, talksOn, `{accounts: {lounge: "${JANE}"}}`, nil},
+		"none anywhere":                 {moduletest.Lounge, talksOn, "{}", lounge},
+		"one at another app":            {moduletest.Lounge, talksOn, "{accounts: {desk: jane}}", lounge},
+		"a chat that names nobody":      {strings.Replace(moduletest.Lounge, `  mention: "<@{id}>"`+"\n", "", 1), talksOn, "{}", nil},
+		"a company on Chatlet":          {moduletest.Lounge, connectedTo, "{}", nil},
 		"a company that is on no chat":  {moduletest.Lounge, "chat: {backend: none}\n" + connectedTo, "{}", nil},
 		"a chat that nobody connected":  {moduletest.Lounge, "", "{}", nil},
 		"an app that people are not on": {moduletest.Desk, connectedTo, "{}", nil},

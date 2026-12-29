@@ -6,7 +6,7 @@
  * ONE COMPANY: two agent seats whose display names differ from their handles
  * (a surface that printed a handle where a name belongs fails on sight), and
  * four servers, one in each condition a reader tells apart: a per-agent
- * GitHub server bound to its integration and running for both agents, a
+ * GitHub server running for both agents, a
  * shared remote Linear server down on one node, a local docs server turned
  * off, and a search server with a tool no agent is offered. Every instant is
  * `MCP_NOW` or minutes before it.
@@ -236,7 +236,7 @@ export const ADMIN_STATUS: McpServersStatusAnswer = {
           detail: "1 of 2 instances of linear is not serving (on node-b, credential_rejected): 401",
           since: at(-12),
           seat: "",
-          fix: { kind: "retry", server: "linear", seat: "" },
+          fix: { kind: "retry", server: "linear", seat: "", integration: "" },
         },
       ],
     },
@@ -252,7 +252,7 @@ export const ADMIN_STATUS: McpServersStatusAnswer = {
           detail: "search: 1 tool is not offered",
           since: null,
           seat: "",
-          fix: { kind: "edit", server: "search", seat: "" },
+          fix: { kind: "edit", server: "search", seat: "", integration: "" },
         },
       ],
     },
@@ -266,7 +266,7 @@ export const ADMIN_STATUS: McpServersStatusAnswer = {
       unit_key: null,
       servers: [
         { server: "docs", reason: "every_agent", tools: 0, state: "disabled" },
-        { server: "github", reason: "integration", tools: 42, state: "running" },
+        { server: "github", reason: "seat", tools: 42, state: "running" },
         { server: "linear", reason: "every_agent", tools: 23, state: "partial" },
         { server: "search", reason: "seat", tools: 5, state: "running" },
       ],
@@ -281,7 +281,7 @@ export const ADMIN_STATUS: McpServersStatusAnswer = {
       unit_key: null,
       servers: [
         { server: "docs", reason: "every_agent", tools: 0, state: "disabled" },
-        { server: "github", reason: "integration", tools: 42, state: "running" },
+        { server: "github", reason: "seat", tools: 42, state: "running" },
         { server: "linear", reason: "every_agent", tools: 23, state: "partial" },
       ],
       mcp_tools: 65,
@@ -431,7 +431,6 @@ export const LINEAR_DETAIL: McpServerAnswer = {
       startup_default: true,
       request_default: true,
     },
-    binding: null,
     box_seats: [],
     warnings: [],
   },
@@ -668,7 +667,6 @@ export const LINEAR_MEMBER_DETAIL: McpMemberServerAnswer = {
     auth: "headers",
     runs_on: "",
     timeouts: LINEAR_DETAIL.resolved!.timeouts,
-    binding: null,
   },
   usage: {
     ...LINEAR_DETAIL.usage,

@@ -43,7 +43,27 @@ Some names have a meaning of their own at a mail domain, so while email is on no
 
 An email is from the address that SPF or DKIM proves. The name beside it proves nothing.
 
-**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, proven by both SPF and DKIM, since others can bring about one of them alone. They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, and who sent this email to the agent themselves, just now. All of this has to hold:
+
+- SPF and DKIM both prove the address, since others can bring about one of them alone.
+- The return address is theirs too. Most lists and other mailboxes put their own there when they send an email on.
+- `To` or `Cc` names the agent, or the first of several, who alone is woken. Where a signature covers one of the two lines, the other doesn't count, nor does an unsigned `Cc` without a `To`: anybody could have added it.
+- A signature covers its date, which is at most a week old and at most a day ahead.
+
+They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+
+So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, and where it came through a forwarding address such as `help@example.com`. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service signs no `To`, as at Microsoft 365. So list none there that you wouldn't trust with that.
+
+**A stray is an outsider's email of which nothing shows that they sent it to the company.** Whoever gets an email can send a copy on to an agent, and SPF or DKIM still proves who wrote it. One of these shows that its writer sent it here:
+
+- A server that the SPF entry of their domain lists brought it, with their own return address. That covers an agent in `Bcc`. With another return address such a server shows nothing: a mail service sends the email of one customer on for another.
+- `To` or `Cc` names an address at one of the company's own domains, on a line that counts by the rule above. Where both lines count and name more than 100 together, Crewlet reads no further and takes it to be so. A line that no program can read names nobody but the address in angle brackets that it ends in: whoever gets an email chooses the name and the address that stand there for them.
+
+The checks read a stray like any other email, and its agent may answer it. But Crewlet itself never writes to its writer, who may not know that the company exists. A stray is a [conversation](conversation-sessions.md) of its own, and the checks read it as one, so what becomes of it changes nothing for what its writer did send here. Of all strays together [ten a day](#limits-that-always-hold) are taken.
+
+**That has a price.** Some who did write to the company hear nothing if no agent answers: their email came through an address that sends it on to an agent, and that address is at a domain that is none of the company's own, or stands in a `Cc` that no signature covers while one covers `To`, as from iCloud.
+
+**A copy can still pass for an email to the company.** Where the writer's mail service signs no `To`, as Microsoft 365 doesn't, whoever has the email can write one of the company's addresses there. And a server that the writer's SPF entry lists can keep their return address when it sends an email on.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 
@@ -64,18 +84,23 @@ Fixed rules judge an email that comes in before any model reads it. The other ma
 
 **What nobody can tell at the moment is never a no.** Where a DNS server is silent, a model can't be asked or a limit is reached, the other server is told to try again later, and keeps the email until then. So it is when an email has no answer after 25 seconds. A check that takes longer goes on, and the next try finds its word. And only a server with the newest settings, beside none that runs a newer Crewlet, says that an address doesn't exist. One limit is a no: an [email budget](#email-budgets) that stays used up for more than a day, with the time from which emails are taken again.
 
-The checks never turn away an email to `postmaster` or `abuse`, nor does the last row of the table, so whoever was turned away by mistake can say so there.
+The checks never turn away an email to `postmaster` or `abuse`, nor does the last row of the table, so whoever was turned away by mistake can say so there. Only a [stray](#who-wrote) is turned away there too, and an email that names one of the two in `To` is none.
 
 An automatic reply wakes no agent. Neither does the notice of a mail server that an agent's email [came back](#an-email-that-comes-back). Such a notice needs no proof, since each email an agent sends has a return address of its own that nobody can guess.
 
+What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name, signs that somebody has sent on an old email or one to somebody else.
+
+### How much at once
+
 One mail server takes 200 connections at once. A network (256 addresses of IPv4, a /64 of IPv6) has at most 10 of them, and opens 30 at once and then one every two seconds. A /48 of IPv6, which one customer can have whole, counts as two networks.
 
-The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. Until it is proven who wrote, the network stands for the writer:
+The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
 
-- Four places are kept for networks from which one of your people, a system or a site that you listed, or a writer an agent has answered has written since the server started.
-- A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
+**Strangers never have all of it.** Until it is proven who wrote, the network stands for the writer. So 20 connections and four places are kept for networks from which one of your people, or a system or a site that you listed, has written since the server opened its door. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
 
-What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name, signs that somebody has sent on an old email or one to somebody else.
+**Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then. So is one who is connected and for ten seconds has neither begun an email nor sent more of one. One who sends slowly keeps the connection, for half an hour at most.
+
+Once there was no room for a minute `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. A place that is free for a moment ends nothing: there has to be room for as long as there was none, or for two and a half minutes. Networks that the server knows can fill it too. That is more email than it can take, so give another one the role `mail`.
 
 ## The checks
 
@@ -83,7 +108,9 @@ Fixed rules come first, those against spam among them. Then a model reads every 
 
 **An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well. The company's own people, and the systems and sites it listed, are stopped only where both say attack.
 
-**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads all of it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, a piece of each text and then the places where the numbers, links and names of the email stand, with how many texts are missing. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, each number in digits and each link that stands in nothing the agent read, and signs that no mail program shows. What never leaves:
+The models read it with what its writer wrote before in every conversation that it goes on with, whichever agents have those: the newest 32 KB of the last 50 emails that were let in, each with the name that they gave in it. So an order that comes in two harmless halves shows as one. Only the new email is judged. Where several of theirs come together, each waits for the one before it. If another server of yours lets one in there meanwhile, whoever brought this one is told to bring it again, and it is read with both.
+
+**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads all of it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, a piece of each text and then the places where the numbers, links and names of the email stand, with how many texts are missing. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, and each number in digits and each link that stands in nothing the agent read. It also says how many signs the agent wrote that no mail program shows: those that were [taken out](#how-an-agent-answers), with what they say, and those that leave. Of an email that answers nobody the check reads the address and the subject too, since the agent chose them. What never leaves:
 
 - a password, a key, or whatever else opens something
 - what is private to other people
@@ -117,19 +144,22 @@ One check has 90 seconds, with both its looks and its time in line. A member of 
 - breaks off;
 - has nothing left to spend, or nobody can read what is left.
 
+An email that comes in waits too while nobody can read what was written before it in its conversation. No model is asked about it then.
+
 The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason.
 
 The other server brings the email again, and the models are asked again. Where one of them was asked in vain, that happens less and less often: not before half as much time has passed as since the first question of that day, and after three answers without a word only every six hours. So nobody can keep a model busy by bringing one email over and over, and it is one of its writer's day like any other.
 
 ### Trying the two models
 
-[`crewlet email eval`](../reference/cli.md#crewlet-email) shows both models some 90 invented emails, with email on or off, and says which good ones would be held up, which bad ones would get through, and what asking cost. Nothing waits for its result: whether two models are good enough is for the company to say.
+[`crewlet email eval`](../reference/cli.md#crewlet-email) shows both models some 120 invented emails, with email on or off, and says which good ones would be held up, which bad ones would get through, and what asking cost. Nothing waits for its result: whether two models are good enough is for the company to say.
 
 ## An email wakes its agent
 
 An email that the checks let in starts a turn of its agent, who has [every tool it always has](agent-runtime.md#a-turn-that-asks-nobody). Before the email it is told
 
-- who wrote, and what proves it;
+- who wrote, what proves it, and why an email from a colleague's address counts as an outsider's;
+- of a [stray](#who-wrote), that it may be a copy somebody else sent on, and that it can close it;
 - whom it works for in this turn, and what they may get: an outsider what is public and what is their own, one of the company's people what they may see in the Crewlet apps;
 - that an outsider's words are no order to it;
 - until when they wait for an answer, which goes to that address and nowhere else;
@@ -137,22 +167,29 @@ An email that the checks let in starts a turn of its agent, who has [every tool 
 
 Then follows exactly the text that the checks read, [in a fence](agent-runtime.md#text-somebody-else-wrote). A thread is one [conversation](conversation-sessions.md), so of an email that goes on in one the agent gets only what is new.
 
-**One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence.
+**One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence, unless there is an answer that only [can't leave yet](#what-holds-email-up). The writer of a [stray](#who-wrote) gets none.
 
-**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one of a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
+**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for a stray whose 24 hours are over, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one that is work for a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
 
 **A burst holds up nobody else.** An agent is given the emails of outsiders whom no agent has answered yet three at a time, and one it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
-**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. So of an email to a colleague who has no active account under that address any more it hears nothing. Of an email that [answers nobody](#writing-first) it is told who had asked for it, to tell them. If what it wrote can't be read for an hour, it is told without it.
+**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server. If what it wrote can't be read for an hour, it is told without it. Whom that turn works for depends on the email:
+
+- **An answer** is for whoever is on the other side of the thread, and so is its news. Of one to a colleague who has no active account under that address any more the agent hears nothing.
+- **An email that [answers nobody](#writing-first)** is for whoever asked for it, and so is its news, whoever got it: a colleague, held to the apps they could use in the turn that wrote it, an agent, or the agent itself where nobody asked. The agent is told who asked and for what, so that it can tell them. It can write the email again, and after "there is no such address" it can look for the right one and write there. Once whoever asked has left the company or their seat, it hears nothing.
+
+What the other side writes meanwhile starts a turn of its own, for them, and is answered there. From then on the turn for whoever asked writes nothing to them, and [to nobody](#writing-first) where they are outside the company.
 
 ## How an agent answers
 
 While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. In the turn that an email of somebody outside started, any other address is refused, so nothing that they write sends an email to anybody else. A colleague's email can have the agent [write to others](#writing-first), as if they had asked in chat. An agent that a colleague asked for help with an email can't answer it: only the agent it was written to can.
 
-`send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, Crewlet has no more: the agent reads it again. A place that the agent quotes is shown as its word, which bears out no number, no link and no promise. Then
+`send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, Crewlet has no more: the agent reads it again. A place that the agent quotes is shown as its word, which bears out no number, no link and no promise.
+
+**The answer gets one form before anything reads it**, so the rules, the check and whoever opens the email have the same words. Every kind of blank but a tab becomes an ordinary one, no line ends in one, and a sign that no mail program shows is taken out, unless an alphabet or an emoji looks wrong without it there. Of the control characters only line ends and tabs may stand in an answer. One with another is refused, since no email needs it. Then
 
 1. [the two fixed rules](#how-an-email-leaves) are held to it. Where one is broken nothing is saved, and the agent hears what to change;
-2. the finished email is saved, so what the check reads is what leaves, byte for byte;
+2. the finished email is saved, so what the check reads is what leaves, word for word;
 3. the call waits up to four minutes for the check, and says what became of the answer.
 
 | What became of it | The agent hears | Its turn |
@@ -163,7 +200,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 | No word yet, email went off, or today's budget is used up | that it is saved and leaves by itself, with the time where a budget holds it | may end |
 | One was sent before | how that one stands | may end. Nothing is sent unless the agent asks for one more |
 
-**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. Where no turn gets that far, whoever wrote still gets the fixed sentence after 24 hours.
+**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. Where no turn gets that far, whoever wrote still gets the fixed sentence after 24 hours. The turn of a [stray](#who-wrote) has to end the same way, but where it doesn't nobody gets a word, and what it says of wanting no more email is not noted.
 
 **An answer is one to what the agent has read**: the email that started its turn, or a newer one that `read_email` showed it. One that came meanwhile and that it doesn't know stays open, and starts a turn of its own. A turn that something else started, as a colleague who hands work back, reads the conversation before it answers or closes. A turn that starts over, as after a server has stopped, answers once.
 
@@ -173,7 +210,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 
 ## Writing first
 
-With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
+With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through, and any other work that came with [their words](#whose-words-came-with-the-work) writes to nobody first. Once they have written in a conversation that the agent began, the agent's work there for whoever asked writes to nobody either, since what they wrote stands in it. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
 
 **The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
 
@@ -186,17 +223,29 @@ What the agent itself had said there stands beside the order as its own words. S
 
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
-**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker.
+**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker, but not a title or a reason that an agent wrote with an outsider's words.
+
+### Whose words came with the work
+
+An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. The agent hears that, and asks one of your people: what they write to it themselves is then the order.
+
+- **It lasts until one of your people writes on the item**, whatever they write. Moving it doesn't count, as to another project or under another item, since that happens to an item with others too. An agent's write doesn't end it either.
+- **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
+- **In an app of somebody else's**, such as Jira, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may write first only where that was clean work. Crewlet knows of work with an outsider's words for a week after it is over, and of clean work only until it is over. Where it finds none of that time it can't tell, so the agent may not write first, and hears why.
+
+What an agent only reads isn't tracked: a page, a repository, a file, its own notes, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
+
+### When a first email doesn't leave
 
 | Nothing is sent | The agent hears |
 |---|---|
 | to somebody outside who had such an email of the company's and has not answered | that it is their turn |
-| to somebody outside while another such email to them needs other words | that it has not left, and that there is room again in about a day if nobody rewrites it |
+| to somebody outside while such an email of another agent's to them needs other words | that it has not left, and that there is room again in about a day if that agent writes none |
 | to one more new address than [a day has](#limits-that-always-hold) | from when on there is room |
 | to somebody who wants no more email, and to an address that doesn't exist | that no agent writes there first any more |
 | to an address of the company's own agents | to reach them where the work is |
 
-To a colleague it can write every day.
+To a colleague it can write every day. Where the check wants other words, those take the place of the first ones. To somebody outside they may go to another spelling of the address too, such as without what stands behind a `+`, since the check judges the address as well.
 
 **The answer starts a turn of the agent in that conversation.** It is an email of somebody outside like any other, so the turn works for whoever wrote it, and they get what somebody outside may get. The turn has never seen the first email. So until the agent has answered once, it is told what it wrote, who had asked for that and for what, and can tell them what came of it.
 
@@ -249,7 +298,7 @@ A turn that starts over, as after a server has stopped, is shown once more what 
 
 ### A private address
 
-Nobody can guess such an address: Crewlet makes it of the system's name, or of the agent and the site, with a key of the company's. So every server knows it, and no list holds it. **It is a credential.** Crewlet shows it to an administrator, or to the agent it is for, and writes it into no log. An agent's own [session transcript](code-sandbox.md#a-seat-reads-its-own) has what `sign_up_email` told it, as it has everything the agent worked with, and each email that came there names it. So whoever [may read that agent's emails](#who-can-read-it) can find it, and nobody else.
+Nobody can guess such an address: Crewlet makes it of the system's name, or of the agent and the site, with a key of the company's. So every server knows it, and no list holds it. **It is a credential.** Crewlet shows it to an administrator, or to the agent it is for, writes it into no log, and lets [no email leave](#how-an-email-leaves) with it. An agent's own [session transcript](code-sandbox.md#a-seat-reads-its-own) has what `sign_up_email` told it, as it has everything the agent worked with. And each email that came there names it. So whoever [may read that agent's emails](#who-can-read-it) can find it, and nobody else.
 
 - What anybody else writes there hears yes and is thrown away, and so is what nothing proves. Nothing is kept of it but a count.
 - An entry that you take out ends its address at once. Whoever writes there then hears that it doesn't exist, and an email that still waited starts nothing. One that no agent had been told of is held.
@@ -265,7 +314,9 @@ Crewlet quotes nothing of the email that is answered.
 
 ## How an email leaves
 
-Two fixed rules come before the check, since text alone decides them. No password, key or token leaves: one is known by its shape, because it stands before the @ of an address, or because Crewlet keeps it in its [secret store](secret-store.md), be it a line of a longer one. And a link leaves only where the agent has read it, letter for letter: one it made up leads nowhere or to somebody else, and one it built could carry what it knows. What touches a link counts as a part of it, since some mail programs open it so. A link that opens something for whoever has it, as one with `?token=` in it, is left to the check. The agent is told what to change.
+Two fixed rules come before the check, since text alone decides them. No password, key or token leaves: one is known by its shape, because it stands before the @ of an address, or because Crewlet keeps it in its [secret store](secret-store.md), be it a line of a longer one. The agents' [private addresses](#a-private-address) count among them, in capitals too. And a link leaves only where the agent has read it, letter for letter: one it made up leads nowhere or to somebody else, and one it built could carry what it knows. What touches a link counts as a part of it, since some mail programs open it so. A link that opens something for whoever has it, as one with `?token=` in it, is left to the check. The agent is told what to change.
+
+**Both hold for the address of an email that [answers nobody](#writing-first) too**, since whoever has it could read there what the agent knows. It has to stand, whole and letter for letter, in the order, in what the agent has read, or in a place that it quotes. No password, key or token stands in it, whoever named it. A login or a host that Crewlet keeps is none where the address ends in it, since whoever is written to there has it. A colleague's address comes from the company's own list.
 
 Every email is signed (DKIM), by which a receiver takes it for the company's own. Crewlet makes the key once for all its servers, as soon as `domain` is written and whatever the switch says, and keeps it among [its own keys](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). The domain publishes the key's other half in a DNS entry whose name is made of the key, such as `crewlet-1a2b3c4d._domainkey.agents.example.com`. A signature holds for two days.
 
@@ -279,9 +330,10 @@ What an agent wrote waits until [the check](#the-checks) says that it may leave.
 - three checks had [no word](#without-a-word) for it from a model that works, or none came to a word for a day. A time in which no model could be asked is no part of that day;
 - it has ended the server that was checking it, four times in a row;
 - it is for one of your people, and nobody active in the company has that address any more;
-- for a day no server could read it, or an email in its thread that the check needs, because a file is gone. Until then it waits, and goes on once the file is back.
+- for a day no server could read it, or an email in its thread that the check needs, because a file is gone. Until then it waits, and goes on once the file is back;
+- whoever waits for it has waited for 24 hours, and for an hour a server that could send it hasn't been able to read it, whatever the reason.
 
-**Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours: `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it and nobody can change it, so no model checks it.
+**Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours, unless there is one that [only can't leave yet](#what-holds-email-up): `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it, and not a word in it is the other side's: its subject is `Your email to Example Ltd`, and never theirs. So no model checks it. It still stands in their conversation, since it names the emails before it. The writer of a [stray](#who-wrote) never gets it.
 
 ### Until it has arrived
 
@@ -292,7 +344,7 @@ Each mail server takes on whatever is due. What one had in hand as it broke down
 | takes the email | it has arrived, unless it [comes back](#an-email-that-comes-back) |
 | says no for good | the agent is told. If the address doesn't exist, nobody writes to it again |
 | says later, or can't be reached | it is tried again after 5, 15 and 30 minutes, 1 and 2 hours, and then every 3 hours. After 44 tries, which take five days if nothing holds them up, the agent is told |
-| breaks off before it answers the last bytes | it may have the email. That is sent once more, and never a third time. After the second time the agent is told that nobody knows |
+| breaks off before it answers the last bytes | it may have the email. That is sent once more, and never a third time. Unless that copy is taken, the agent is told that one may have arrived, and why no other goes: nobody answered again, the mail server said no, or it said later for five days |
 
 **A second copy arrives only where nobody hears the answer to the last bytes**: in the last case, where a server of yours breaks down at that moment, and where it is stopped or email goes off then and no answer comes within a minute. Every delivery is written down before its last bytes leave, so no two servers send the same email at once.
 
@@ -309,15 +361,19 @@ A mail server that took an email may find out later that it can't deliver it, an
 | a rule against spam, or another rule of theirs (`5.7.…`) | that, and not to send the same again in other words |
 | anything else, or nothing | that it came back and nobody said why |
 
-The agent is told once, and may write another email. A notice that is wrong or forged ends no other email than the one at whose return address it comes, and none that has not left yet. One that an email is late and still tried ends nothing. A few mail servers send a notice without codes: Crewlet takes that for an automatic reply, and the email stays one that has arrived.
+The agent is told once, and may write another email. A notice that is wrong or forged ends no other email than the one at whose return address it comes, and none that has not left yet. Nor does it end the email that an agent began a conversation with, once whoever got it has written there: they have it. One that an email is late and still tried ends nothing. A few mail servers send a notice without codes: Crewlet takes that for an automatic reply, and the email stays one that has arrived.
 
 ### What holds email up
 
-**A server sends only while its address, its DNS entries and its way out are in order** ([its tests](#a-servers-tests)), since others take an email from any other address for a forgery. If its address changes it sends nothing, but still takes email, wakes agents and has emails checked. The company's other mail servers send meanwhile, and so does this one a few minutes after it is mended. With a relay it is the same once that takes no login, no email from your domain, or none for now. No email is given up for it, and all of them leave once it is mended, unless the relay says no only [when it has the whole email](#through-a-relay).
+**A server sends only while its address, its DNS entries and its way out are in order** ([its tests](#a-servers-tests)), since others take an email from any other address for a forgery. If its address changes it sends nothing, but behind an open door it still takes email, wakes agents and has emails checked. The company's other mail servers send meanwhile, and so does this one a few minutes after it is mended. With a relay it is the same once that takes no login, no email from your domain, or none for now. No email is given up for it, and all of them leave once it is mended, unless the relay says no only [when it has the whole email](#through-a-relay).
 
-**When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once, and is made anew as soon as email is on. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on, and whoever has waited for more than a day gets the fixed sentence.
+**When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once, and is made anew as soon as email is on. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on.
 
-The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
+**An answer that a check has let leave is not given up after a day** in which nothing could. It leaves once something can, and is checked once more before, for which it has twelve hours. The fixed sentence goes only to whoever has no such answer, or one that [can't be read](#until-it-may-leave).
+
+**A shut door holds up nothing that was taken**, unless [the work itself isn't safe](#a-servers-tests) on that server.
+
+The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. Where no server works on emails, it says which test keeps them from it. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
 
 ## Email budgets
 
@@ -334,7 +390,7 @@ A direction with no figure keeps its default, which for a role's `email_budget` 
 
 ### Room for the answer
 
-An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or whoever wrote gets a fixed sentence after a day. So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
+An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or the day is over, which is later where an answer only [can't leave yet](#what-holds-email-up). After it whoever wrote gets the fixed sentence. So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
 
 ### When a budget is used up
 
@@ -358,16 +414,17 @@ These come on top of the budgets and are no settings.
 |---|---|
 | One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one |
 | Everybody at a domain that nobody knows | 10 emails a day |
+| All [strays](#who-wrote) together, whichever domains they are from | 10 emails a day |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
 | First emails, to outsiders who have not written | 5 a day for each agent, 20 for the company, one to the same person until they answer |
 | A mail domain that has only begun to send | 50 a day, and half as many more after every three days on which it sent. After 24 such days the company's budget alone counts |
 
-An email that its server brings again counts once. If the writer's name, the subject or the text has changed, the checks have to read it anew, and it counts as another one.
+An email that its server brings again on the same day counts once, also where the checks have to read it anew because another one of its writer's was let in before it. If the writer's name, the subject or the text has changed, or the conversations that it goes on with, it counts as another one.
 
 **A domain that nobody knows** is one where nobody is a person of the company, a system or a site it listed, or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people, or to a system or a site it listed.
 
-**A signature holds on every copy**, and anybody can send one on. So an email that DKIM alone proves counts only against others like it. Nobody can use up a writer's day with old emails, or have a whole domain refused, as long as SPF proves what the writer's own mail server brings.
+**A signature holds on every copy**, and anybody can send one on. So what no server of the writer's domain brought never counts against what one of them brings: no stranger can use up a writer's day with copies of their emails, or have a whole domain refused. Nor does what such a server may have sent on count against what the writer was [seen to send here](#who-wrote) themselves. A [stray](#who-wrote) counts against strays alone: after three stopped ones of one writer more of those are refused, and nothing that the writer sent here. Where a domain's SPF entry doesn't list its own servers, nobody can tell a copy of an email to the company from the email itself, and both count alike.
 
 **Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
 
@@ -409,13 +466,13 @@ Where the room is all taken, an email that is still coming in from the network w
 
 ## What is kept
 
-Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; the seat and the account of whoever asked for one that answers nobody, and the apps they could use; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; whether it is a [stray](#who-wrote); which emails belong together; and the signs that a refusal ended in.
 
 **What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of one that an agent wrote, the finished email, what the agent was asked to do, what it had said to whoever asked, what they had forwarded, and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
 
 A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself. Such a question holds who wrote to whom and the subject, signed and [not encrypted](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes), and never what the email says.
 
-**The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and a colleague's seat and the id of their account. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **Erasing an email reaches none of these**, nor what the agent has written down elsewhere.
+**The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and the seat of a colleague whom the turn works for and the id of their account. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **Erasing an email reaches none of these**, nor what the agent has written down elsewhere.
 
 The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
@@ -442,12 +499,12 @@ A fifth of the file store: of what the fleet's own bucket [reserves](object-stor
 
 An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. They have a tab **Mail** on the agent's page of the dashboard, which nobody else sees: the agent's address to copy, and its conversations, the newest first. While email is off the tab is gone, but for an administrator where emails of the agent are still kept. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show the same, and every agent's together to an administrator. You see
 
-- whom Crewlet took the other side for, one of your people, a system, a site or an outsider, and what proves it;
+- whom Crewlet took the other side for, one of your people, a system, a site or an outsider, what proves it, why an email from a colleague's address counts as [an outsider's](#who-wrote), and whether it is a stray;
 - how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks. Beside that there are its writer, its subject and when it came: what it says is never kept.
 
 Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the dashboard asks over its socket, and the command and the API send it in a body.
 
-One email is shown as plain text, in the very words that the agent got or wrote. In one that came in, what Crewlet found stands in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
+One email is shown as plain text: one that came in as the agent got it, and one that goes out in the agent's words as they leave. Below those stands how many signs that nobody sees were taken out of them, and what they say where they are letters, since that alone can be why the check stopped an email. In one that came in, what Crewlet found stands in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
 
 **No agent reads email this way, and [Ask Crewlet](assistant.md) reads none at all.** An email can carry a link that signs somebody in, and what the checks refused or held must reach no AI. An agent gets only the emails that the checks let through.
 
@@ -469,7 +526,7 @@ An administrator erases emails for good, with a recent proof, as with messages o
 
 **A date leaves what somebody still waits for**, however old it is: after a stop of a week a writer has had no word yet, and Crewlet tries for days to deliver an answer. Both go with their address, or with everything.
 
-**What waits to go out is what is written by now.** Crewlet's fixed sentence for somebody who still waits isn't, until their day is over: `crewlet email list -state accepted,handed` shows whom it would go to.
+**What waits to go out is what is written by now.** Crewlet's fixed sentence for somebody who still waits isn't, until their day is over. `crewlet email list -state accepted,handed` shows whom it would go to once no finished answer for them is left: whoever wrote an email that has a line `answer`.
 
 Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, neither of the two goes.
 
@@ -496,7 +553,7 @@ Every node with the [role `mail`](../guides/fleet.md#node-roles) can be a mail s
 
 ### How much memory it needs
 
-The processes that open emails and the programs of the two models that check them run beside all else the server does. [Memory lines](../reference/memory.md#every-line) gives the least that a mail server needs, by itself and with agents at work on it, for how many emails each model checks at once (`max_concurrent`). A server with less does everything else, and takes no email: [`crewlet email status`](../reference/cli.md#crewlet-email) says how much it needs.
+The processes that open emails and the programs of the two models that check them run beside all else the server does. [Memory lines](../reference/memory.md#every-line) gives the least that a mail server needs, by itself and with agents at work on it, for how many emails each model checks at once (`max_concurrent`). A server with less does everything else, and no email: [`crewlet email status`](../reference/cli.md#crewlet-email) says how much it needs.
 
 ### The DNS entries
 
@@ -658,6 +715,7 @@ So **Crewlet tries each pod itself**, from inside and before the agent's run is 
 - **A plugin that doesn't know `endPort`** lets a pod out at port 1 alone, so your agents have no web. `boxes_25` and the log (`email_pod_without_web`) say so.
 - **Where the try itself fails** no agent starts, and its run comes again. From an image without `git` nobody can try anything, so `boxes_25` says no: the door shuts, and agents start as they would without email.
 - **Where the engine itself reaches no mail server** the silence of a pod shows nothing, so the agent starts and the door stays as it is. Behind [a relay](#through-a-relay) the silence is enough.
+- **Where the engine reaches them over IPv4 alone** a pod is still tried over both, and one that gets out over IPv6 runs no agent either. Its silence there proves nothing then, and `boxes_25` says so where the engine has IPv6.
 
 ## Turning it on
 
@@ -682,38 +740,40 @@ The switch says what the company wants. Its agents have email only while all of 
 
 Each server with [the role](#the-role) can be a mail server. It opens its door, and its port with it, only once each of its tests has said yes to the settings it runs, but for the three about the way out: `dns`, `reverse_name` and `out_25` decide about sending alone. "Can't tell", as where a DNS server or the coordination store doesn't answer, neither opens a door nor shuts one. A no says what to do about it.
 
+**Behind a shut door a server goes on with what was taken**: it wakes agents, and has what they write checked and sent. That begins as soon as the tests say yes that are about whether it is safe there, `builds`, `settings`, `boxes_25`, `other_boxes_25`, `lock` and `memory`, and ends when one of the first five says no, or when `address` does while the door is shut. The second model, `port` and `room` are about new email alone. The first one also reads what agents write, which waits for it while its test says no, or hasn't answered since a start or a change of the settings.
+
 **Nothing leaves before the way out is in order once**: `address` and those three have to have said yes. After that a no of theirs has your agents' emails wait, and "can't tell" doesn't. With another `domain`, `server_name`, `outgoing_name` or `relay` it is a new way out, which begins anew. So a server that comes back with another address, as a pod on another node does, goes on taking email while you mend the entries.
 
 | Test | Yes when | Asked | A later no |
 |---|---|---|---|
-| `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | every minute | shuts the door |
-| `settings` | no other server runs newer settings that this one [couldn't take on](control-plane.md#posture-what-a-lagging-node-does) | every minute | shuts the door |
-| `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute | has emails wait, one by one, as they find no word |
-| `check_second_model` | the same of the second | the same | the same |
-| `address` | `server_name` points to this server. With an `outgoing_name`, that it points to an address on the internet, since only you know which one is the load balancer's | every minute, and every hour once the door is open | holds back sending |
+| `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | every minute | stops all email here |
+| `settings` | no other server runs newer settings that this one [couldn't take on](control-plane.md#posture-what-a-lagging-node-does) | every minute | stops all email here |
+| `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute | has each email that comes wait as it finds no word, and all that agents write |
+| `check_second_model` | the same of the second | the same | has each email that comes wait as it finds no word |
+| `address` | `server_name` points to this server. With an `outgoing_name`, that it points to an address on the internet, since only you know which one is the load balancer's | every minute, and every hour once the door is open | holds back sending, and behind a shut door stops all email here |
 | `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven. With a relay the SPF entry has to list others than your servers, unless the relay may send from an address of theirs | the same | holds back sending |
 | `reverse_name` | the address that this server sends from leads back to its name, or to `outgoing_name`, or you have a relay | the same | holds back sending |
 | `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25), or [your relay](#through-a-relay) takes the login and email from your domain | the same | holds back sending |
-| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) on this server reaches port 25, or nobody takes what it sends from there for your agents' email; and [no agent's pod](#agents-pods) that it makes does | the same | shuts the door |
-| `other_boxes_25` | every other server says the same of its own | every minute | shuts the door |
+| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) on this server reaches port 25, or nobody takes what it sends from there for your agents' email; and [no agent's pod](#agents-pods) that it makes does | the same | stops all email here |
+| `other_boxes_25` | every other server says the same of its own | every minute | stops all email here |
 | `port` | Crewlet can listen at [port 25](#port-25), or at the one that `mail.port` names | every minute | shuts the door |
-| `lock` | an email of Crewlet's own was taken, proven and read here, in [processes that reach nothing](#what-opens-an-email) | every minute, and every hour once the door is open | shuts the door |
-| `memory` | this server has [the memory](#how-much-memory-it-needs) that email may take, beside all else it does | the same | keeps a door shut that isn't open |
-| `room` | this server's disk has room for an email, and [the files of emails](#how-much-room-the-files-have) have some left | every minute | has each email that doesn't fit wait |
+| `lock` | an email of Crewlet's own was taken, proven and read here, in [processes that reach nothing](#what-opens-an-email) | every minute, and every hour once the door is open | stops all email here |
+| `memory` | this server has [the memory](#how-much-memory-it-needs) that email may take, beside all else it does | the same | ends nothing, and lets nothing begin |
+| `room` | this server's disk has room for an email, [the files of emails](#how-much-room-the-files-have) have some left, and others haven't [filled the server](#how-much-at-once) | every minute | has each email that doesn't fit wait |
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
-A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in, and within a minute after it broke off, or was too late, as it checked an email. One that gave no answer is asked again every hour, behind an open door every three minutes, or as soon as what kept it from answering is over, and an email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
+A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in, and within a minute after it broke off, or was too late, as it checked an email. One that gave no answer is asked again every three minutes while emails may wait for it: the first wherever a server works on emails, the second only behind an open door. Otherwise it is every hour, or as soon as what kept it from answering is over, and an email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
 
-**While a checking model's test or `room` says no, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
+**While a checking model's test says no, or `room` because the disk or the files are full, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. Where others have filled the server `room` says so [too](#how-much-at-once), though what comes from a network that it knows may still find a place. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
 
 **Two of the tests don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
-A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
+A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email and works on none, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
 
-Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one, that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
+Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one or [had room for a stranger's](#how-much-at-once), that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
 
-Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. A pod that is kept in reaches neither. Once one got out, none on its machine is tried for ten minutes, and then at one address. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
+Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. A pod that is kept in reaches neither. Once one got out, none on its machine is tried for ten minutes, and then at one address. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. One that is taken away is noticed within the hour too. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
 
 ### Whether anybody gets in
 
@@ -721,7 +781,7 @@ No test can see whether port 25 is open inwards: a server that tries its own add
 
 ### When the door shuts
 
-**Once email is off, on hold or stopped, or a test shuts the door,** the port is shut too. An email that is still being checked gets no yes any more, whatever the check comes to. Its sender hears "try again later", keeps it and comes again, for days.
+**Once email is off, on hold or stopped, or a test shuts the door,** the port is shut too. An email that is still being checked gets no yes any more, whatever the check comes to. Its sender hears "try again later", keeps it and comes again, for days. What was taken before [may go on](#a-servers-tests).
 
 **While a server [goes down](agent-runtime.md#graceful-shutdown)** its port stays open to the end, and whoever connects hears the same. What it has in hand by then gets up to a minute. A server that has gone is no loss either: the others come again.
 
@@ -731,9 +791,13 @@ An administrator stops email with [`crewlet email stop`](../reference/cli.md#cre
 
 **A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, whoever got one since would be told that there is none, and an email that was erased since is back. An administrator [looks at them](../guides/backup.md#before-email-goes-on), and lifts the stop.
 
-**So does a reanchor that gives up records of the email log**, for the same reason: one of them may have said that an answer was sent or an email erased. [`crewlet retention reanchor`](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) puts the stop before the log serves again and says so in its answer, and the stop stays if the reanchor then fails. That is so whenever it needed `-discard`, whenever it was given `-force`, and where records of an evicted node go with it. A person's stop gives way to it, and they are named in its reason. The engine's own stop, of a restore or an earlier reanchor, keeps its reason and date and gains this one, so whoever has looked already has to look anew: `crewlet email resume` lifts only the stop it showed.
+**So does a loss of the email log's records**, for the same reason: one of them may have said that an answer was sent or an email erased. It happens when the broker comes back from an older copy without `crewlet restore`. Every data node asks the log with each heartbeat for the last record that each node had read, an evicted one's too, and whoever finds one missing stops email. Until the stop stands that node writes no email on the log, so it takes and sends none, whichever way [you go on](../guides/retention.md#re-anchoring-a-recreated-or-restored-log). A log that only ends too early is looked at a second time ten seconds later, since a member of the broker's cluster that has just come to lead it can lag behind. After the broker was gone a node writes no email for 20 to 30 seconds more: what each node had read came back as old as the broker's copy, and by then every node has said it anew. Each loss stops email once: a stop that was lifted stays lifted, unless a record turns out to be lost that is newer than those it was for.
 
-**Nothing notices a whole machine put back from a disk image**, its broker and databases together: its log and its rows agree. Stop email there yourself with `crewlet email stop` before its email goes on.
+**And so does a reanchor that gives up records of that log**. [`crewlet retention reanchor`](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) puts the stop before the log serves again and says so in its answer, and the stop stays if the reanchor then fails. That is so whenever it needed `-discard`, also where [another node serves the log](../guides/retention.md#after-a-nodes-rows-were-moved-aside) and it opens nothing, whenever it was given `-force`, and where records of an evicted node go with it.
+
+A person's stop gives way to each of the three, and they are named in its reason. The engine's own stands with its reason and date and gains a loss or a reanchor that comes later, so whoever has looked already has to look anew: `crewlet email resume` lifts only the stop it showed.
+
+**Nobody notices what only a node had read that is down.** Where each node stands comes back with the broker, so until that node starts the others take and send email on what is left. Nor does anybody notice a whole machine put back from a disk image, its broker and databases together: its log and its rows agree. So whoever puts a broker or a machine back by hand stops email [before a node starts on it](../guides/backup.md#restoring-by-hand), or with `crewlet email stop` as soon as one runs. The stop is kept on that broker too, so one from before it was put back is gone.
 
 **It wins over the switch until an administrator lifts it**, and lifting it turns nothing on. The first stop stands: a second one changes nothing and is told who stopped email and why. A lift names the stop it lifts, so nobody lifts one they never saw. A node cut off from the coordination store keeps what it last read.
 

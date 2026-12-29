@@ -39,8 +39,8 @@ func acme() *org.Organization {
 					Responsibilities:     []string{"Write tests."},
 					BehavioralGuidelines: []string{"Be concise."},
 					MCPEnv: org.MCPEnv{
-						"atlassian": {"token": "x"},
-						"github":    {"Authorization": "Bearer x"},
+						"tracker": {"token": "x"},
+						"github":  {"Authorization": "Bearer x"},
 					},
 				},
 			},
@@ -86,12 +86,9 @@ func mixedAcme() *org.Organization {
 			Lead: "sarah-chen",
 			Roles: []*org.Role{
 				{
-					Name: "Sarah Chen",
-					Kind: org.KindHuman,
-					Contact: &org.HumanContact{
-						Accounts:           map[string]string{"lounge": "u-sarah"},
-						AtlassianAccountID: "5b10-s",
-					},
+					Name:         "Sarah Chen",
+					Kind:         org.KindHuman,
+					Contact:      &org.HumanContact{Accounts: map[string]string{"lounge": "u-sarah"}},
 					Availability: "CET business hours; replies within ~4h",
 					Backstory:    "20 years in infrastructure.",
 					Manages:      []string{"eng"},
@@ -181,7 +178,7 @@ func profiledReports(n int) *org.Organization {
 		}
 		if i%2 == 1 {
 			report.Kind = org.KindHuman
-			report.Contact = &org.HumanContact{AtlassianAccountID: fmt.Sprintf("5b1REPORT%03d", i)}
+			report.Contact = &org.HumanContact{Accounts: map[string]string{"lounge": fmt.Sprintf("u-report%03d", i)}}
 			report.Availability = "CET business hours; replies within about four hours"
 		} else {
 			report.DeclaredHandle = fmt.Sprintf("report-%03d", i)

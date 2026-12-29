@@ -8,7 +8,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -22,12 +21,12 @@ import (
 //   - GET /fleet/broker answers what every live node advertises about its
 //     broker, the metadata group as a member reports it, and where they
 //     disagree. Any node answers ([engine.FleetBroker.List]).
-//   - POST /fleet/broker/remove/{node}?confirm={node}[&force=true] removes a
-//     member through a live member's system account by the peer id its node id
-//     hashes to. Refused while the node holds a live presence lease, unless
-//     forced: a running member taken out stores and answers nothing until its next start.
-//   - POST /fleet/broker/remove-peer/{peer}?confirm={peer}[&force=true] is the
-//     same by raft peer id, for a voter with no node id.
+//   - POST /fleet/broker/remove-peer/{peer}?confirm={peer}[&force=true] removes
+//     a voter through a live member's system account, by its raft peer id.
+//     Refused while its node holds a live presence lease, unless forced: a
+//     running member taken out stores and answers nothing until its next start.
+//     For a voter that no node can be named for: a node is removed whole, its
+//     voter with it (fleetremovals.go).
 
 // FleetBrokerControl is the broker-membership seam — see [engine.FleetBroker].
 // Every engine has one, so it is required.
@@ -134,66 +133,39 @@ func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
 	return FleetRefusal{}, false
 }
 
-// mountFleetBroker registers the two removals, through the mount
+// mountFleetBroker registers the removal, through the mount
 // [App.mountDeployment] hands it — which is what decides the grant: a removal
 // changes the quorum every election runs on, so it is `admin`'s and asks for a
 // recent proof. The listing is a named read route over the `fleet_broker`
 // question, so the socket's query channel and REST answer it from one
 // implementation — see rest.go.
 func (a *App) mountFleetBroker(mount func(string, authz.Effect, http.HandlerFunc)) {
-	// A MEMBER TAKEN OUT OF THE GROUP is gone from its quorum for good.
-	mount("POST /fleet/broker/remove/{node}", authz.EffectDestroys,
-		func(w http.ResponseWriter, r *http.Request) {
-			a.serveBrokerRemove(w, r, voterByNode, r.PathValue("node"))
-		})
-	mount("POST /fleet/broker/remove-peer/{peer}", authz.EffectDestroys,
-		func(w http.ResponseWriter, r *http.Request) {
-			a.serveBrokerRemove(w, r, voterByPeer, r.PathValue("peer"))
-		})
+	// A VOTER TAKEN OUT OF THE GROUP is gone from its quorum for good.
+	mount("POST /fleet/broker/remove-peer/{peer}", authz.EffectDestroys, a.serveBrokerRemove)
 }
 
-// voterName is how a removal route names the voter: the rule its path
-// segment is held to, and the removal it becomes.
-type voterName struct {
-	// what is the identifier's name in a sentence, and key its name in a
-	// log line.
-	what, key string
-	// valid is its spelling.
-	valid func(string) bool
-	// removal names the voter to the engine.
-	removal func(id string) engine.BrokerRemoval
-}
-
-var (
-	voterByNode = voterName{what: "node id", key: "node", valid: config.ValidNodeID,
-		removal: func(id string) engine.BrokerRemoval { return engine.BrokerRemoval{Node: id} }}
-	voterByPeer = voterName{what: "peer id", key: "peer", valid: raftpeer.Valid,
-		removal: func(id string) engine.BrokerRemoval { return engine.BrokerRemoval{Peer: id} }}
-)
-
-// serveBrokerRemove answers both removal routes, the voter named by id as
-// the route's voterName reads it.
-func (a *App) serveBrokerRemove(w http.ResponseWriter, r *http.Request, by voterName, id string) {
+// serveBrokerRemove answers the removal of the voter whose peer id the path names.
+func (a *App) serveBrokerRemove(w http.ResponseWriter, r *http.Request) {
+	peer := r.PathValue("peer")
 	// THE CONFIRMATION ECHOES THE ID, the shape every destructive gesture
 	// here takes: a removed member is no longer counted in any election,
 	// which is a change to the quorum every node runs on.
-	if id == "" || r.URL.Query().Get("confirm") != id {
+	if peer == "" || r.URL.Query().Get("confirm") != peer {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeConfirmRequired,
 			httpjson.Detail{
-				"detail": "the " + by.what + " was not repeated: removing a member " +
+				"detail": "the peer id was not repeated: removing a member " +
 					"changes the quorum every election and every create of the " +
 					"fleet's broker runs on",
-				"hint": "repeat the " + by.what + " in ?confirm=",
+				"hint": "repeat the peer id in ?confirm=",
 			})
 		return
 	}
-	if !by.valid(id) {
+	if !raftpeer.Valid(peer) {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeVoterInvalid,
 			httpjson.Detail{
-				"detail": id + " is not a " + by.what,
-				"hint": "name the voter by the node id GET /fleet/broker lists it " +
-					"under, or by its peer id through /fleet/broker/remove-peer " +
-					"where no member knows its name",
+				"detail": peer + " is not a peer id",
+				"hint": "name the voter by the peer id that GET /fleet/broker lists it " +
+					"under, or remove its node through /fleet/remove",
 			})
 		return
 	}
@@ -205,18 +177,16 @@ func (a *App) serveBrokerRemove(w http.ResponseWriter, r *http.Request, by voter
 	// and the credential they pressed it through.
 	actor := iam.ActorFor(caller)
 	force := r.URL.Query().Get("force") == "true"
-	removal := by.removal(id)
-	removal.Force, removal.By = force, actor
-	done, err := a.fleetBroker.Remove(r.Context(), removal)
+	done, err := a.fleetBroker.Remove(r.Context(), engine.BrokerRemoval{Peer: peer, Force: force, By: actor})
 	if refusal, ok := RenderBrokerRefusal(err); ok {
 		log.WarnContext(r.Context(), "api_broker_remove_refused", "by", actor.Name, "operator", actor.OperatorID,
-			by.key, id, "force", force, "code", refusal.Code, "error", err)
+			"peer", peer, "force", force, "code", refusal.Code, "error", err)
 		refusal.Write(w)
 		return
 	}
 	if err != nil {
 		log.WarnContext(r.Context(), "api_broker_remove_failed", "by", actor.Name, "operator", actor.OperatorID,
-			by.key, id, "error", err)
+			"peer", peer, "error", err)
 		httpjson.FailWithFields(w, http.StatusInternalServerError, httpjson.CodeBrokerRemoveFailed,
 			httpjson.Detail{
 				"detail": err.Error(),

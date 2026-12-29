@@ -210,26 +210,27 @@ const (
 )
 
 // WHAT AGENTS WRITE LEAVES WHILE ONE SERVER CAN HAVE IT READ AND ONE SENDS, which may be two: the steps
-// of an email run on any server with an open door. A model that only can't tell is asked all the same.
+// of an email run on any server that works on them, behind a shut door too. A model that only can't tell is
+// asked all the same.
 //
-// Mutation: take a server that sends for enough, ask one server for both, or read a model behind a shut
-// door.
+// Mutation: take a server that sends for enough, ask one server for both, or ask the model of one that does
+// no work.
 func TestWhatAgentsWriteLeavesOnceItIsReadAndSent(t *testing.T) {
 	t.Parallel()
-	server := func(state coord.MailState, sends bool, model coord.MailAnswer) *coord.MailStatus {
-		return &coord.MailStatus{State: state, Sends: sends, Tests: []coord.MailTest{{Name: emailModelTest, Answer: model}}}
+	server := func(works, sends bool, model coord.MailAnswer) *coord.MailStatus {
+		return &coord.MailStatus{State: coord.MailShut, Works: works, Sends: sends, Tests: []coord.MailTest{{Name: emailModelTest, Answer: model}}}
 	}
-	reads, sends := server(coord.MailOpen, false, coord.MailYes), server(coord.MailOpen, true, coord.MailNo)
+	reads, sends := server(true, false, coord.MailYes), server(true, true, coord.MailNo)
 	for name, c := range map[string]struct {
 		servers []*coord.MailStatus
 		want    bool
 	}{
-		"one does both":                    {[]*coord.MailStatus{server(coord.MailOpen, true, coord.MailYes)}, true},
-		"nobody can tell of its model":     {[]*coord.MailStatus{server(coord.MailOpen, true, coord.MailCantTell)}, true},
+		"one does both":                    {[]*coord.MailStatus{server(true, true, coord.MailYes)}, true},
+		"nobody can tell of its model":     {[]*coord.MailStatus{server(true, true, coord.MailCantTell)}, true},
 		"its model is away":                {[]*coord.MailStatus{sends}, false},
 		"its way out is shut":              {[]*coord.MailStatus{reads}, false},
 		"one reads and another sends":      {[]*coord.MailStatus{sends, reads}, true},
-		"the one that reads has shut":      {[]*coord.MailStatus{sends, server(coord.MailShut, false, coord.MailYes)}, false},
+		"the one that reads does no work":  {[]*coord.MailStatus{sends, server(false, false, coord.MailYes)}, false},
 		"there is no mail server that ran": {nil, false},
 	} {
 		if got := EmailLeaves(c.servers); got != c.want {
@@ -399,8 +400,8 @@ func TestAnEmailThatBreaksItsProcessIsRefusedForGood(t *testing.T) {
 // its no does to a door that is open. An administrator goes by the page, and nobody hears of a no that
 // shuts nothing any more. A server that the name doesn't lead to is asked for two of them alone.
 //
-// Mutations, each red: take `shuts`, `sends` or `always` from any of Engine.emailTests, or give it to
-// another one; ask one more of a server that nobody meant.
+// Mutations, each red: take `shuts`, `safe`, `sends` or `always` from any of Engine.emailTests, or give it
+// to another one; ask one more of a server that nobody meant.
 func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 	t.Parallel()
 	page, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "email.md"))
@@ -434,8 +435,12 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 		if want := asked == "every minute" || slices.Contains(keep, test.name); test.always != want {
 			t.Errorf("`%s` is asked every minute while the door is open: %v, and the page says %q", test.name, test.always, asked)
 		}
-		if test.shuts != (no == "shuts the door") || test.sends != (no == "holds back sending") {
-			t.Errorf("a no of `%s` shuts the door %v and holds back sending %v, and the page says %q", test.name, test.shuts, test.sends, no)
+		does, behind, _ := strings.Cut(no, ", and behind a shut door ")
+		ends, begins := does == "stops all email here", does == "ends nothing, and lets nothing begin"
+		if test.shuts != (ends || does == "shuts the door") || test.safe != (ends || begins) || test.sends != (does == "holds back sending") ||
+			(behind == "stops all email here") != (test.name == emailAddressTest) { // by [emailServer.leaveOut]
+			t.Errorf("a no of `%s` shuts the door %v, is about the work itself %v and holds back sending %v, and the page says %q",
+				test.name, test.shuts, test.safe, test.sends, no)
 		}
 		if e.emailTestDue(test) {
 			elsewhere = append(elsewhere, test.name)
@@ -1025,7 +1030,7 @@ func TestAServerThatCantTellWhoComesSaysSo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 		e.email.server.state = coord.MailOpen
-		e.email.entrance.at = &emailListener{} // open, so that its test tries no port
+		e.email.entrance.at = &emailListener{door: door.New(e.emailDoorOptions(newSharedBook()))} // open, so that its test tries no port
 		says := func(what string, clients int, since time.Duration, why string) {
 			t.Helper()
 			got, test := doorReading(t, e), e.testEmailPort(t.Context())

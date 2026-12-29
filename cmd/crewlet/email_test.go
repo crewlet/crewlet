@@ -95,7 +95,8 @@ func newEmailNode(t *testing.T) *emailNode {
 			if n.unread {
 				stop = coord.EmailStop{Version: stop.Version}
 			}
-			answer.Stop = &queries.EmailStop{EmailStop: stop, Version: stop.Version}
+			said := queries.NewEmailStop(stop)
+			answer.Stop = &said
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(answer)
@@ -146,7 +147,8 @@ func (n *emailNode) run(t *testing.T, said string, args ...string) (string, erro
 // tests wait for `address` it says so. What somebody wrote as the reason moves no terminal's cursor.
 //
 // Mutation: print the first reason only, or the reason as it came, or count every open door; say of
-// a node that is no mail server, or of one that is asked everything, that more tests follow.
+// a node that is no mail server, or of one that is asked everything, that more tests follow; leave out
+// that agents still get what was taken, or say what they write leaves where it waits.
 func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -199,6 +201,16 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		}
 	}
 	n.status.Nodes[0].Takes = false
+	const still = "What was taken before still reaches your agents, and what they write "
+	for _, c := range []struct {
+		works, leaves bool
+		says          string
+	}{{true, true, still + "leaves all the same.\n"}, {true, false, still + "waits until the tests below let it leave.\n"}, {false, false, ""}} {
+		n.status.Nodes[0].Works, n.status.Leaves = c.works, c.leaves
+		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, c.says) || strings.Contains(out, still) != c.works {
+			t.Errorf("with a server that takes none, works on emails %t, and what agents write leaves %t, the status says %q (%v)", c.works, c.leaves, out, err)
+		}
+	}
 	n.status.Nodes[0].Server = false
 	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now: no server that runs now has the role `mail`. Start one") {
 		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)

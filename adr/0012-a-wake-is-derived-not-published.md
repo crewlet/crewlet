@@ -180,9 +180,10 @@ already, and a wake that no turn has worked is made again after 1, 4 and 12
 hours. A feed would have to hold a record back for as long, or keep a list of its
 own beside the row.
 
-So the row says when it is due. The loop of every mail server whose door is open
-reads what is due, publishes the wake, and then notes on the row that it did
-(`internal/engine`, `internal/email/book`). The decision above holds unchanged:
+So the row says when it is due. The loop of every mail server on which that work
+is safe, whether or not its door is open, reads what is due, publishes the wake,
+and then notes on the row that it did (`internal/engine`,
+`internal/email/book`). The decision above holds unchanged:
 whoever commits the email wakes nobody, and a server that ends between the
 publish and the note leaves a row that is due again. Nobody claims a wake, so
 there is nothing to fail open: its id is the email's own and its instant the

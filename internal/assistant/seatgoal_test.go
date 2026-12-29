@@ -19,20 +19,22 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/authz"
-	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers Google Cloud's seat access
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// shellURL is Cloud Shell's page, which Google Cloud's setup runs its block at.
-const shellURL = "https://console.cloud.google.com/?cloudshell=true"
+// accountsURL is the vendor's page, which the setup makes an account on.
+const accountsURL = "https://console.cloud.example/acme-prod/iam/accounts"
 
-// shellStep is the plan's step that runs it there.
-const shellStep = "guide-run-the-block-in-cloud-shell"
+// cloudLane is an agent's access to Acme Cloud, a module's, so the lane goes by its name.
+const cloudLane = seataccess.Lane("acme_cloud")
 
-// seatRig is a company whose Google Cloud is not connected yet and whose
+// accountStep is the plan's step that makes it there.
+const accountStep = "guide-setup"
+
+// seatRig is a company whose Acme Cloud is not set up in full yet and whose
 // Agents tab lists SRE, off: what an agent's goal reads.
 type seatRig struct {
 	mu   sync.Mutex
@@ -40,28 +42,29 @@ type seatRig struct {
 	// access is the Agents tab the rig answers, cloudAccess where nil.
 	access func() seataccess.Answer
 	// prepares offers the person's set_seat_access and do_plan_step, whose
-	// preview the rig's check answers, on Google Cloud connected: a seat goal's
+	// preview the rig's check answers, on Acme Cloud connected: a seat goal's
 	// own steps are the plan's next.
 	prepares bool
 }
 
-// cloudSetup is Google Cloud's setup answer, connected or not.
+// cloudSetup is Acme Cloud's setup answer, finished or not.
 func cloudSetup(connected bool) exec.Response {
-	return evals.JSON(map[string]any{"key": "google_cloud", "configured": connected,
+	return evals.JSON(map[string]any{"key": "acme_cloud", "configured": true,
+		"module": map[string]any{"name": "acme_cloud", "title": "Acme Cloud"},
 		"requirements": []any{
-			map[string]any{"field": "identity_project", "label": "Identity project ID", "kind": "id",
+			map[string]any{"field": "business", "label": "Business portfolio ID", "kind": "id",
 				"required": true, "present": connected},
-			map[string]any{"field": "provider", "label": "Workload identity provider", "kind": "id",
-				"required": true, "present": connected, "printed_by": "federation_key"},
+			map[string]any{"field": "account", "label": "Account ID", "kind": "id",
+				"required": true, "present": connected},
 		},
 		"prepare": []any{
-			map[string]any{"id": "choose-the-identity-project", "title": "Choose the identity project",
-				"where": "Crewlet", "yields": "identity_project",
-				"text": []any{map[string]any{"text": "Keep the suggested ID."}}},
-			map[string]any{"id": "run-the-block-in-cloud-shell", "title": "Run the block in Cloud Shell",
-				"where": "Cloud Shell", "text": []any{map[string]any{"text": "Cloud Shell", "url": shellURL}}},
-			map[string]any{"id": "paste-the-provider", "title": "Paste the provider", "where": "Crewlet",
-				"yields": "provider", "text": []any{map[string]any{"text": "Paste that last line."}}},
+			map[string]any{"id": "choose-the-business", "title": "Choose the business",
+				"where": "Crewlet", "yields": "business",
+				"text": []any{map[string]any{"text": "Choose the company's business."}}},
+			map[string]any{"id": "make-an-account", "title": "Make an account",
+				"where": "Acme Cloud", "text": []any{map[string]any{"text": "System users", "url": accountsURL}}},
+			map[string]any{"id": "paste-its-id", "title": "Paste its ID", "where": "Crewlet",
+				"yields": "account", "text": []any{map[string]any{"text": "Paste the account's ID."}}},
 			map[string]any{"id": "turn-agents-on", "title": "Turn agents on", "where": "Crewlet",
 				"text": []any{map[string]any{"text": "On the Agents tab, turn on each agent."}}},
 		}})
@@ -74,13 +77,13 @@ func (r *seatRig) answering(access func() seataccess.Answer) {
 	r.access = access
 }
 
-// cloudAccess is Google Cloud's Agents tab: its levels, the projects prepared
-// for Crewlet, and SRE's lane.
+// cloudAccess is Acme Cloud's Agents tab: its levels, the projects a person
+// may name, and SRE's lane.
 func cloudAccess() seataccess.Answer {
-	lane := seataccess.LaneGoogleCloud
-	return seataccess.Answer{Kind: integration.KindGoogleCloud, Revision: "r1",
-		Options: []seataccess.Options{{Lane: lane, Scoped: true, ScopeRequired: true, ScopeLive: true,
-			Scope: []string{"acme-web"}, ScopeNames: map[string]string{"acme-web": "Acme web"},
+	lane := cloudLane
+	return seataccess.Answer{Kind: integration.Kind("acme_cloud"), Name: "Acme Cloud", Revision: "r1",
+		Options: []seataccess.Options{{Lane: lane, Scoped: true, ScopeRequired: true, ScopeLive: true, Levelled: true,
+			Scope: []string{"acme-prod"}, ScopeNames: map[string]string{"acme-prod": "Acme production"},
 			Levels: []seataccess.Level{{ID: "viewer", Name: "Viewer"}, {ID: "operator", Name: "Operator"},
 				{ID: "administer", Name: "Administer"}}}},
 		Seats: []seataccess.SeatAnswer{{Handle: "sre", Name: "SRE", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
@@ -92,11 +95,11 @@ func (r *seatRig) handle(req exec.Request) exec.Response {
 	defer r.mu.Unlock()
 	r.seen = append(r.seen, req.Method+" "+req.Path)
 	switch req.Method + " " + req.Path {
-	case "GET /setup/integrations/google_cloud":
+	case "GET /setup/integrations/acme_cloud":
 		return cloudSetup(r.prepares)
-	case "GET /setup/integrations/google_cloud/places":
-		return evals.JSON(map[string]any{"kind": "google_cloud", "values": map[string]any{}, "places": []any{}})
-	case "GET /setup/integrations/google_cloud/access":
+	case "GET /setup/integrations/acme_cloud/places":
+		return evals.JSON(map[string]any{"kind": "acme_cloud", "values": map[string]any{}, "places": []any{}})
+	case "GET /setup/integrations/acme_cloud/access":
 		if r.access != nil {
 			return evals.JSON(r.access())
 		}
@@ -105,18 +108,18 @@ func (r *seatRig) handle(req exec.Request) exec.Response {
 		return evals.JSON(map[string]any{"roles": []any{
 			map[string]any{"handle": "sre", "name": "SRE", "kind": "agent"},
 			map[string]any{"handle": "qa", "name": "QA", "kind": "agent"}}, "units": []any{}})
-	case "PUT /setup/integrations/google_cloud/access":
+	case "PUT /setup/integrations/acme_cloud/access":
 		// THE ROUTE'S OWN CHECK answers the plan a preview draws; the rig
 		// applies nothing, so a write that is no check is refused.
 		if req.Query.Get(authz.DryRunQuery) == "true" {
-			return evals.JSON(seataccess.PlanAnswer{Kind: integration.KindGoogleCloud, Revision: "r1",
+			return evals.JSON(seataccess.PlanAnswer{Kind: integration.Kind("acme_cloud"), Revision: "r1",
 				Plans: []seataccess.SeatPlan{}})
 		}
 	}
 	return assistanttest.Routes(nil)(req)
 }
 
-// seatPlanRig is a conversation that asks for Google Cloud's setup with
+// seatPlanRig is a conversation that asks for Acme Cloud's setup with
 // rounds, as an administrator.
 func seatPlanRig(t *testing.T, rounds ...evals.Round) *assistanttest.Rig {
 	t.Helper()
@@ -136,13 +139,13 @@ func seatPlanRigOn(t *testing.T, rig *seatRig, rounds ...evals.Round) *assistant
 	}
 	f := assistanttest.NewRig(t, evals.RigOptions{Tools: tools, Acts: acts,
 		Handler: rig.handle, Person: &admin, Rounds: rounds})
-	f.Store.Seed(f.Person.ID, f.Conversation, "Google Cloud for SRE")
+	f.Store.Seed(f.Person.ID, f.Conversation, "Acme Cloud for SRE")
 	return f
 }
 
-// sreAt are SRE's Google Cloud goal's step ids at level.
+// sreAt are SRE's Acme Cloud goal's step ids at level.
 func sreAt(level string) plan.SeatSteps {
-	return plan.SeatStepsOf(wire.PlanSeat{Handle: "sre", Lane: "google_cloud", Level: level})
+	return plan.SeatStepsOf(wire.PlanSeat{Handle: "sre", Lane: "acme_cloud", Level: level})
 }
 
 // activePlan is the conversation's active plan as the person reads it now.
@@ -164,12 +167,12 @@ func activePlan(t *testing.T, f *assistanttest.Rig) wire.PlanCard {
 func TestAnAgentsGoalIsBoundByTheEngine(t *testing.T) {
 	t.Parallel()
 	f := seatPlanRig(t,
-		evals.Call("bad", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
+		evals.Call("bad", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud",
 			"agent": "SRE", "access": "Superuser"}),
-		evals.Call("ok", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
+		evals.Call("ok", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud",
 			"agent": "SRE", "access": "Operator"}),
-		evals.Say("Google Cloud is set up for SRE step by step."))
-	asked, err := f.Ask("goal", "Prepare the SRE seat for Google Cloud, like its Jira access", nil)
+		evals.Say("Acme Cloud is set up for SRE step by step."))
+	asked, err := f.Ask("goal", "Prepare the SRE seat for Acme Cloud, like its SSH access", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +183,8 @@ func TestAnAgentsGoalIsBoundByTheEngine(t *testing.T) {
 	}
 	answer, _ := lastToolAnswer(f, "ok")
 	ids := sreAt("operator")
-	for _, want := range []string{"Set up Google Cloud for SRE", "[" + ids.On + "] Turn SRE on at Operator",
-		"SRE works on Google Cloud at Operator, which does not hold yet"} {
+	for _, want := range []string{"Set up Acme Cloud for SRE", "[" + ids.On + "] Turn SRE on at Operator",
+		"SRE works on Acme Cloud at Operator, which does not hold yet"} {
 		if !strings.Contains(answer.Content, want) {
 			t.Errorf("the model read %q, want %q", answer.Content, want)
 		}
@@ -204,12 +207,12 @@ func TestAnAgentsGoalIsBoundByTheEngine(t *testing.T) {
 func TestAnAgentsGoalRevisesTheIntegrationsRunningPlan(t *testing.T) {
 	t.Parallel()
 	f := seatPlanRig(t,
-		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud"}),
+		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud"}),
 		evals.Say("Here is the plan."),
-		evals.Call("p2", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
+		evals.Call("p2", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud",
 			"agent": "sre", "access": "operator"}),
 		evals.Say("The plan now carries SRE's own steps."))
-	asked, err := f.Ask("setup", "Help me set up Google Cloud", nil)
+	asked, err := f.Ask("setup", "Help me set up Acme Cloud", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,14 +221,14 @@ func TestAnAgentsGoalRevisesTheIntegrationsRunningPlan(t *testing.T) {
 	if _, err := f.MovePlan(context.Background(), "auto", assistant.PlanChooseMode, "", wire.PlanAuto); err != nil {
 		t.Fatal(err)
 	}
-	asked, err = f.Ask("goal", "Now give SRE access like it has on Jira", nil)
+	asked, err = f.Ask("goal", "Now give SRE access like it has on SSH", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.Follow(asked.TurnID, 0)
 	card := activePlan(t, f)
 	if card.PlanID != first.PlanID || card.Revision != 2 || card.Revised == nil ||
-		card.Revised.Reason != "your goal for SRE on Google Cloud" {
+		card.Revised.Reason != "your goal for SRE on Acme Cloud" {
 		t.Fatalf("the plan = %s revision %d revised %+v, want the same plan's second revision",
 			card.PlanID, card.Revision, card.Revised)
 	}
@@ -249,20 +252,20 @@ func TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors(t *testing.T) {
 	rig := &seatRig{}
 	rig.answering(func() seataccess.Answer {
 		a := cloudAccess()
-		la := a.Seats[0].Lanes[seataccess.LaneGoogleCloud]
+		la := a.Seats[0].Lanes[cloudLane]
 		// ON BELOW THE LEVEL THE GOAL ASKS, so the plan's earlier steps are to do.
-		la.Desired = seataccess.Desired{Enabled: true, Level: "viewer", Scope: []string{"acme-web"}}
+		la.Desired = seataccess.Desired{Enabled: true, Level: "viewer", Scope: []string{"acme-prod"}}
 		la.Sync = &seataccess.SyncResult{Outcome: seataccess.OutcomeFailed, Steps: []seataccess.StepOutcome{},
 			Error: &seataccess.Failure{Step: seataccess.VerbGrant, Said: said, Actor: seataccess.ByYou}}
-		a.Seats[0].Lanes[seataccess.LaneGoogleCloud] = la
+		a.Seats[0].Lanes[cloudLane] = la
 		return a
 	})
 	f := seatPlanRigOn(t, rig,
-		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
+		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud",
 			"agent": "sre", "access": "operator"}),
 		evals.Say("The plan carries SRE's own steps."),
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}))
-	asked, err := f.Ask("goal", "Prepare SRE for Google Cloud", nil)
+	asked, err := f.Ask("goal", "Prepare SRE for Acme Cloud", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,11 +276,11 @@ func TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors(t *testing.T) {
 		}
 	}
 	if goal := activePlan(t, f).Goal; goal == nil ||
-		!strings.Contains(goal.Blocks, "Google Cloud refused the last sync.") || strings.Contains(goal.Blocks, "attacker") {
+		!strings.Contains(goal.Blocks, "Acme Cloud refused the last sync.") || strings.Contains(goal.Blocks, "attacker") {
 		t.Fatalf("the goal = %+v, want the refusal in the engine's words alone", goal)
 	}
 	first := len(f.Model.Requests())
-	run, err := inBrowser(f, "run", card, shellStep)
+	run, err := inBrowser(f, "run", card, accountStep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +306,7 @@ func TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors(t *testing.T) {
 		t.Errorf("the vendor's refusal was fenced as %q, want an API answer at external trust", fences[vendor])
 	case strings.Count(told, "attacker") != 1:
 		t.Errorf("the run was told the vendor's words outside their fence:\n%s", told)
-	case !strings.Contains(told, "Google Cloud refused the agent's last sync, in its own words:"):
+	case !strings.Contains(told, "Acme Cloud refused the agent's last sync, in its own words:"):
 		t.Errorf("the run was not told whose words the fence holds:\n%s", told)
 	}
 }
@@ -318,11 +321,11 @@ func TestASeatGoalNamedAfterOutsideTextIsLabelled(t *testing.T) {
 	t.Parallel()
 	f := seatPlanRig(t,
 		evals.Call("r1", catalog.ReadAPITool, map[string]any{"route": "GET /setup/integrations/{kind}/access",
-			"path": map[string]any{"kind": "google_cloud"}}),
-		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
+			"path": map[string]any{"kind": "acme_cloud"}}),
+		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud",
 			"agent": "sre", "access": "operator"}),
 		evals.Say("The plan carries SRE's own steps."))
-	asked, err := f.Ask("goal", "Prepare SRE for Google Cloud", nil)
+	asked, err := f.Ask("goal", "Prepare SRE for Acme Cloud", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,15 +354,15 @@ func TestASeatGoalTheLaneCannotExpressIsRefused(t *testing.T) {
 		}, "operator", "permission by permission"},
 		{"no levels", func() seataccess.Answer {
 			a := cloudAccess()
-			a.Options[0].Levels = nil
+			a.Options[0].Levelled, a.Options[0].Levels = false, nil
 			return a
 		}, "operator", "has no levels; leave access out"},
 	} {
 		f := seatPlanRigOn(t, &seatRig{access: c.answer},
-			evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
+			evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud",
 				"agent": "sre", "access": c.access}),
 			evals.Say("That goal cannot be set this way."))
-		asked, err := f.Ask("goal", "Prepare SRE for Google Cloud", nil)
+		asked, err := f.Ask("goal", "Prepare SRE for Acme Cloud", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -370,12 +373,12 @@ func TestASeatGoalTheLaneCannotExpressIsRefused(t *testing.T) {
 	}
 }
 
-// withQA is Google Cloud's Agents tab listing QA beside SRE, off.
+// withQA is Acme Cloud's Agents tab listing QA beside SRE, off.
 func withQA() seataccess.Answer {
 	a := cloudAccess()
 	qa := a.Seats[0]
 	qa.Handle, qa.Name = "qa", "QA"
-	return seataccess.Answer{Kind: a.Kind, Revision: a.Revision, Options: a.Options,
+	return seataccess.Answer{Kind: a.Kind, Name: a.Name, Revision: a.Revision, Options: a.Options,
 		Seats: append(a.Seats, qa)}
 }
 
@@ -390,12 +393,12 @@ func revisedGoal(t *testing.T, rig *seatRig, then map[string]any,
 	t.Helper()
 	rig.prepares = true
 	f := seatPlanRigOn(t, rig,
-		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
+		evals.Call("p1", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud",
 			"agent": "sre", "access": "administer"}),
 		evals.Call("d1", catalog.DoPlanStepTool, map[string]any{"step": sreAt("administer").On}),
 		evals.Call("p2", catalog.StartSetupPlanTool, then),
 		evals.Say("The plan carries the new goal."))
-	asked, err := f.Ask("goal", "Give SRE Administer on Google Cloud", nil)
+	asked, err := f.Ask("goal", "Give SRE Administer on Acme Cloud", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -450,10 +453,10 @@ func TestASeatGoalsRevisionWithdrawsTheProposalOfEveryStepItReplaced(t *testing.
 		then   map[string]any
 		seat   wire.PlanSeat
 	}{
-		{"viewer only", nil, map[string]any{"integration": "google_cloud", "agent": "sre", "access": "viewer"},
-			wire.PlanSeat{Handle: "sre", Lane: "google_cloud", Level: "viewer"}},
-		{"another agent", withQA, map[string]any{"integration": "google_cloud", "agent": "qa",
-			"access": "administer"}, wire.PlanSeat{Handle: "qa", Lane: "google_cloud", Level: "administer"}},
+		{"viewer only", nil, map[string]any{"integration": "acme_cloud", "agent": "sre", "access": "viewer"},
+			wire.PlanSeat{Handle: "sre", Lane: "acme_cloud", Level: "viewer"}},
+		{"another agent", withQA, map[string]any{"integration": "acme_cloud", "agent": "qa",
+			"access": "administer"}, wire.PlanSeat{Handle: "qa", Lane: "acme_cloud", Level: "administer"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -509,7 +512,7 @@ func TestASeatGoalsRevisionWithdrawsTheProposalOfEveryStepItReplaced(t *testing.
 func TestASeatGoalsRevisionReadsAnAppliedProposalFromTheSeat(t *testing.T) {
 	t.Parallel()
 	rig := &seatRig{}
-	f, old, _ := revisedGoal(t, rig, map[string]any{"integration": "google_cloud", "agent": "sre",
+	f, old, _ := revisedGoal(t, rig, map[string]any{"integration": "acme_cloud", "agent": "sre",
 		"access": "viewer"}, func(f *assistanttest.Rig, p assistantdomain.Proposal) {
 		if err := f.Store.ApproveProposal(t.Context(), assistant.Write{Owner: f.Person.ID, Key: "approve"},
 			p.ID); err != nil {
@@ -517,9 +520,9 @@ func TestASeatGoalsRevisionReadsAnAppliedProposalFromTheSeat(t *testing.T) {
 		}
 		rig.answering(func() seataccess.Answer {
 			a := cloudAccess()
-			la := a.Seats[0].Lanes[seataccess.LaneGoogleCloud]
-			la.Desired = seataccess.Desired{Enabled: true, Level: "administer", Scope: []string{"acme-web"}}
-			a.Seats[0].Lanes[seataccess.LaneGoogleCloud] = la
+			la := a.Seats[0].Lanes[cloudLane]
+			la.Desired = seataccess.Desired{Enabled: true, Level: "administer", Scope: []string{"acme-prod"}}
+			a.Seats[0].Lanes[cloudLane] = la
 			return a
 		})
 	})
@@ -535,7 +538,7 @@ func TestASeatGoalsRevisionReadsAnAppliedProposalFromTheSeat(t *testing.T) {
 		t.Errorf("SRE's Viewer goal reads done while SRE holds Administer: %+v", ready)
 	}
 	answer, _ := lastToolAnswer(f, "p2")
-	if want := "SRE works on Google Cloud at another level than Viewer yet."; !strings.Contains(answer.Content, want) {
+	if want := "SRE works on Acme Cloud at another level than Viewer yet."; !strings.Contains(answer.Content, want) {
 		t.Errorf("the model read %q, want %q", answer.Content, want)
 	}
 }

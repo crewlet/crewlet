@@ -115,8 +115,8 @@ func (d vendorDisconnect) Disconnect(
 // forgetRemoved deletes the sealed values whose accounts a teardown removed.
 //
 // The one writer of that deletion ([provision.TokenSink.Forget]), never a
-// vendor package: a credential left sealed keeps the tracker's identity
-// cache, keyed on the CREDENTIAL, on an account that is gone.
+// vendor package: a credential left sealed goes on resolving for an account that
+// is gone.
 //
 // Run before [Engine.dropBlock] drops the block, whose `${VAR}`s every name
 // came from. A failure, an unbuildable sink included (an engine without its

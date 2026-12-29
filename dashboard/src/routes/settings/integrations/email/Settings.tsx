@@ -84,7 +84,7 @@ export function EmailSettings({
       // THEY ARE TRIED WHERE THEY RUN, with that machine's sign-ins, so by a command and not here.
       note: both && (
         <p className="t-caption">
-          To see what the two make of some 90 invented emails, run{" "}
+          To see what the two make of some 120 invented emails, run{" "}
           <InlineCode>crewlet email eval</InlineCode> on the server that takes the email.{" "}
           <Link external size="inherit" href={TRY_HREF}>
             How to try them

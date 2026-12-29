@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
 import type { AccessOptions } from "~/contract/access.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
+import type { SetupToolState } from "~/contract/setup.ts";
 import {
   engineAnswer,
   mountSettings,
@@ -95,6 +96,14 @@ test("a module nobody connected is set up from its own page", async () => {
   expect(link.getAttribute("href")).toBe(`${PAGE}?edit=settings`);
 });
 
+// THE PAGE SAYS WHAT THE MODULE IS, so the form on it doesn't. Mutation: have the engine's
+// answer carry the module's summary too and this is red.
+test("a module's page says once what it is while it is set up", async () => {
+  await open(`${PAGE}?edit=settings`, []);
+  await screen.findByRole("button", { name: "Connect" });
+  expect(screen.getAllByText(DESK.summary)).toHaveLength(1);
+});
+
 // THE HIDDEN FIELD MAKES THE CONNECTION: without it, a module that asks for
 // nothing could never be connected. Mutation: leave a hidden field's default
 // out of the save and this is red.
@@ -119,6 +128,64 @@ test("a connected module says what is left at its app, in its own words", async 
   ).toBe("https://desk.example.com/api-pro");
   expect(left.textContent).toContain("https://crewlet.example.com/webhooks/desk");
   expect(left.textContent).toContain("Support");
+});
+
+// NOBODY FILLS IN WHAT CREWLET READS AT THE APP, so one it found nothing for isn't shown as
+// missing; what it makes is for a person to paste, and is. Mutation: show every kept value, or
+// only those there are, and this is red.
+test("a kept value the app has nothing for is left out, and a made one that is missing is not", async () => {
+  const setup = deskSetup("desk", true);
+  const module = setup.module!;
+  const answering = (tool: SetupToolState) => ({
+    engine: ({ path, method }: EngineCall) =>
+      method === "GET" && path === "/setup/integrations"
+        ? engineAnswer({ tools: [tool], external_url: null }, 200)
+        : undefined,
+  });
+  const kept = [
+    { label: "Webhook switched on again", made: false, secret_name: "", present: false },
+    { ...module.kept![1]!, present: false },
+  ];
+  await open(SETTINGS, ["desk"], undefined, answering({ ...setup, module: { ...module, kept } }));
+  const left = (await screen.findByRole("heading", { name: "At Acme Desk" })).closest("section")!;
+  expect(left.textContent).not.toContain("Webhook switched on again");
+  expect(left.textContent).toContain("Signing secret");
+  cleanup();
+
+  // AND NO HEADING STANDS OVER NOTHING.
+  const { public_url: _, ...silent } = setup;
+  const bare = { ...module, announce: [], kept: [kept[0]!] };
+  await open(SETTINGS, ["desk"], undefined, answering({ ...silent, module: bare }));
+  await screen.findByRole("button", { name: "Edit settings" });
+  expect(screen.queryByRole("heading", { name: "At Acme Desk" })).toBeNull();
+});
+
+// AN APP THAT SENDS NO EVENTS HAS NO COUNT OF THEM AND NO EMPTY LIST, which told a person to
+// check that it is sending. Mutation: leave either to show for a row with no path.
+test("a module without a webhook has no deliveries to speak of", async () => {
+  const at = (inbound_path: string | null) => ({
+    answers: {
+      integrations: connectedAs(["desk"], () => ({
+        module: "desk",
+        title: "Acme Desk",
+        inbound_path,
+      })),
+      events: { events: [] },
+    },
+  });
+  const said = () => document.body.textContent!;
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk"));
+  expect(await screen.findByText("Nothing has arrived on Acme Desk")).toBeTruthy();
+  expect(said()).toContain("Delivered");
+  expect(said()).toContain("Dropped");
+  cleanup();
+
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(null));
+  expect(await screen.findByText("Last check")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
+  for (const gone of ["Delivered", "Dropped", "Acme Desk deliveries", "Nothing has arrived"]) {
+    expect(said()).not.toContain(gone);
+  }
 });
 
 // A SECRET IS READ ON A PRESS AND NEVER BEFORE, since each reading is logged.
@@ -308,12 +375,12 @@ test("a connection whose agents may ask to spend has its caps per account", asyn
   expect(screen.queryByRole("heading", { name: "Spending caps" })).toBeNull();
 });
 
-// WHERE THE COMPANY KEEPS ITS WORK AND ITS PAGES IS CHOSEN ON THE APP'S PAGE, where the
-// engine says that this app can keep them: one connected for its tools alone has the row
-// too, and an app that keeps none has none. Mutation: show a row on every connection, or
-// the tracker's row for an app that keeps pages alone.
-test("an app that keeps work or pages has the company's choice of it on its page", async () => {
-  const choice = (group: "tracker" | "knowledge", own: string, choices: string[]) => ({
+// WHERE THE COMPANY KEEPS ITS WORK AND ITS PAGES, AND WHERE IT TALKS, IS CHOSEN ON THE
+// APP'S PAGE, where the engine says that this app can do it: one connected for its tools
+// alone has the row too, and an app that does none of them has none. Mutation: show a row
+// on every connection, or the tracker's row for an app that keeps pages alone.
+test("an app that keeps work or pages, or that people talk on, has the company's choice of it on its page", async () => {
+  const choice = (group: "tracker" | "knowledge" | "chat", own: string, choices: string[]) => ({
     key: `${group}.backend`,
     group,
     kind: "choice",
@@ -324,14 +391,19 @@ test("an app that keeps work or pages has the company's choice of it on its page
     has_off: false,
     choices: [own, ...choices, "none"].map((value) => ({ value, title: value })),
   });
-  const row = (work: string[], pages: string[] = []) => ({
-    settings: [choice("tracker", "worklet", work), choice("knowledge", "doclet", pages)],
+  const row = (work: string[], pages: string[] = [], talks: string[] = []) => ({
+    settings: [
+      choice("tracker", "worklet", work),
+      choice("knowledge", "doclet", pages),
+      choice("chat", "chatlet", talks),
+    ],
   });
   await open(SETTINGS, ["desk"], undefined, { answers: { settings: row(["desk"]) } });
   expect((await screen.findByRole("row", { name: /Work tracker/ })).textContent).toContain(
     "worklet",
   );
-  expect(screen.getByRole("button", { name: "Change Work tracker" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change Work tracker" }));
+  expect(await screen.findByText(/Worklet starts once each node restarts/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Knowledge base/ })).toBeNull();
   cleanup();
 
@@ -339,7 +411,16 @@ test("an app that keeps work or pages has the company's choice of it on its page
   expect((await screen.findByRole("row", { name: /Knowledge base/ })).textContent).toContain(
     "doclet",
   );
-  expect(screen.getByRole("button", { name: "Change Knowledge base" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change Knowledge base" }));
+  expect(await screen.findByText(/Doclet starts once each node restarts/)).toBeTruthy();
+  expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
+  cleanup();
+
+  await open(SETTINGS, ["desk"], undefined, { answers: { settings: row([], [], ["desk"]) } });
+  const chat = await screen.findByRole("row", { name: /Company chat/ });
+  expect(chat.textContent).toContain("chatlet");
+  fireEvent.click(within(chat).getByRole("button", { name: "Change Company chat" }));
+  expect(await screen.findByText(/Chatlet starts once each node restarts/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
   cleanup();
 

@@ -453,8 +453,8 @@ func emailSection(offered []string) []string {
 // EmailRules are the rules that an email is checked by before it leaves
 // (internal/email/mailcheck), said beforehand, since each round that the check asks for keeps
 // somebody waiting.
-const EmailRules = "People write to your own address. Where an email started the turn, answer with `" + toolname.SendEmail +
-	"`, in plain text, or say with `" + toolname.CloseEmail + "` that it needs no answer: they wait for one of the two. " +
+const EmailRules = "People write to your own address. Where an email of theirs started the turn, answer with `" + toolname.SendEmail +
+	"`, in plain text, or say with `" + toolname.CloseEmail + "` that it needs no answer: the turn isn't done before one of the two. " +
 	"Where the company's own work needs it, `" + toolname.SendEmail + "` also writes to somebody first, never to win a customer. " +
 	"Their answer starts a turn of yours. Every email is checked before it leaves, with who asked you for it:\n" +
 	"- Promise, price and state only what something you read bears out.\n" +

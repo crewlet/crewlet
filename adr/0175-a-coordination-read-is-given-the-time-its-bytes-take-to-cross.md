@@ -47,7 +47,7 @@
   - `internal/engine.TestTheMCPBeatReadsDefinitionsOnTheLoopsContext`
   - `internal/engine.TestTheAtlasReadsTheFleetsListingsFromTheWatchedCopy`
   - `internal/seataccess.TestALaneIsSizedInItsVendorsWords`
-  - `internal/seataccess.TestAHeldLaneHoldsOnlyItself`
+  - `internal/seataccess.TestALaneGoingOffIsNotHeldToItsRecordsBound`
   - `internal/seataccess.TestAVendorsLongRefusalIsKeptAtItsHead`
   - `internal/seataccess.TestARecordPastItsClassFailsItsSeatNotThePass`
   - `internal/engine.TestOneSeatsAccessRecordIsReadByItsKey`
@@ -139,7 +139,7 @@
   - `internal/coord/kv.TestContract`
   - `internal/coord/kv.TestNodeStatusRecordContract`
   - `internal/coord/kv.TestANodeStatusListingIsOnePassWhateverItsClasses`
-  - `internal/config.TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt`
+  - `internal/config.TestAnObjectStoreFitsTheFleetsRecordOfIt`
   - `internal/coord.TestASessionClaimHoldsEverySessionIDABoxMayName`
   - `internal/notify.TestEveryFollowReasonFitsWhatAFollowHolds`
   - `internal/engine.TestTheWidestCollectionReportIsCutToItsRecordKeepingEveryCount`
@@ -236,9 +236,9 @@ floor and backup point, a node's admission to publish, a node's removal
 (`removed`), a node's capture stamp version (`capture_stamp`), the fields it
 reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
 email, a box reading, a conversation hold, a model retry, an MCP tool's
-acceptance and restart, an SSH test, an issue report, an insight record, a
-Google identity, the settings of the whole fleet and how far it has come to
-them. Each record's widest is its fields' widest as stored, every byte of free
+acceptance and restart, an SSH test, an issue report, an insight record, the
+settings of the whole fleet and how far it has come to them. Each record's
+widest is its fields' widest as stored, every byte of free
 text one JSON escapes six-fold: each field is bounded where its record is
 validated, an engine-written sentence cut to what it takes as stored
 (`coord.FitText`), a value a person or the configuration gives refused naming
@@ -256,7 +256,7 @@ takes no step and is told to narrow it, while a lane going off is never held.
 Every class a boot reads (a node's positions, a floor, an admission) is small,
 read at the term, so no boot window moves. Two readers that cannot wait a
 crossing read less: the atlas lists the MCP listings from the node's watched
-copy, never the store, and one seat's access record (a turn's, a Google Cloud
+copy, never the store, and one seat's access record (a turn's, an issued
 token's) is read by its key, never its integration's
 ledger. The MCP beat reads the definitions a moved catalogue names on its
 loop's context, each under its own read's crossing, since a few at their bound
@@ -387,7 +387,7 @@ of the sources (a person's question, the dashboard's poll, the
 `atlas_refresh` tool) listed every source's whole: at the floor a delivery
 past about 169 KiB outlasts a pass's quiet. Clause 3 splits it. The standing
 is what those readers need, the misses a count on it, and its read decides a
-person's ask for a read. Its widest plain form is 53,043 bytes, 200 scopes
+person's ask for a read. Its widest plain form is 53,037 bytes, 200 scopes
 (one per server a company may declare, each id a host's) beside 16 refused
 listings, and its writer cuts a vendor's text that escaping widens past the
 bound: each listing's detail, then the last fault, then each listing's name,
@@ -474,7 +474,8 @@ is rows now, each a key of its own and each held to
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 697 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 | the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
-| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,077 bytes |
+| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,090 bytes |
+| how far the node is with the record of where the company's files are, and why it can't use a store that this names, at most 3 | `files_status.<node>` | 1,800 bytes |
 
 The machine's figures are a row of their own, which moves with every reading, every 15 seconds, and so are the errors, which move with every line logged
 at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
@@ -482,7 +483,8 @@ beside the machine's, which has no room for them, and the alarms one of their
 own, which no other row has room for: written where none stands too, so a reader
 tells that from a node that has judged none. The node's part in email has a row for
 the same want of room, written in a company without email too, since a record without
-one is a build that knows nothing of it. Each width is every text at exactly
+one is a build that knows nothing of it. How far it is with the files has one for that
+reason, and since it moves while they do, when the own row stands still. Each width is every text at exactly
 its bound as stored, which plain text past it reaches and escaped text never
 passes. Every text is held to its bound as stored, so a byte JSON writes
 as six cannot pass it sixfold, and the harness's words a row names (a route, a
@@ -515,9 +517,10 @@ value); one of several declares a class for every family it
 holds, and the store writes no key outside them, so its rest, a small value,
 holds none. Each record below is a small value read at the term, its widest
 its fields' widest as stored, every text bounded where it is written: an
-identifier or a word the engine chose refused past its bound before anything
-is sent (a cut would name nothing), a person's or the configuration's
-refused naming its field, a report's lists and errors cut to fit.
+identifier, a word the engine chose or a record of those refused past its
+bound before anything is sent (a cut would name nothing), a person's or the
+configuration's refused naming its field, a report's lists and errors cut to
+fit.
 
 | Bucket | Its records at their widest |
 |---|---|
@@ -525,11 +528,11 @@ refused naming its field, a report's lists and errors cut to fit.
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
-| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (128), or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
+| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (512), its widest naming two runs that left a message unanswered, 431 bytes, a seen-through mark of `coord.MaxSeenMarkBytes` (128), or a seat's runs that are over, at most `coord.MaxRunsOver` (32) of them, each two instants beside whose words it had, `coord.MaxRunOverWordsBytes` (64), 5,237 bytes |
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
 | claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |
-| objects | the agreed store, `store.objects.s3`'s endpoint, bucket and prefix held to 2,048, 255 and 1,024 characters, 13,292 bytes; the collector's report, naming its store by the identity's SHA-256, each sentence cut to 1 KiB and each file's name to 512 bytes as stored, its unreadable files the longest opening of their list that fits, every count whole; the trash reaper's, at most 16 sources each named in 64 bytes, each source's error cut to 512 |
+| objects | the collector's report, naming its store by the identity's SHA-256, each sentence cut to 1 KiB and each file's name to 512 bytes as stored, its unreadable files the longest opening of their list that fits, every count whole; the trash reaper's, at most 16 sources each named in 64 bytes, each source's error cut to 512 |
 
 Two gates hold every key to a declared class. The contract suites record
 every put as the broker carries it and fail a key falling to the rest of a

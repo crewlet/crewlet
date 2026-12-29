@@ -30,45 +30,45 @@ func TestAnAnswerIsReadAsAPersonReadsIt(t *testing.T) {
 	}
 }
 
-// A SIGN THAT NOBODY SEES IS KNOWN FOR ONE, and one that an alphabet or an emoji needs for that:
-// without it a word of Persian is another word, and a family three people.
-func TestASignThatNobodySeesIsKnownForOne(t *testing.T) {
-	t.Parallel()
-	for text, want := range map[string]string{ // the unseen ones without a use
-		"a\u200bb\u00adc\u2060d\ufeffe":                      "\u200b\u00ad\u2060\ufeff",
-		"a\u200dc \u202eno\u202c \u200fx":                    "\u200d\u202e\u202c\u200f",
-		"\U000e0068\U000e0069 a\ufe0f \u3164":                "\U000e0068\U000e0069\ufe0f\u3164",
-		"می\u200cخواهم क्\u200dष":                            "",
-		"👩\u200d👧 ❤\ufe0f\u200d🔥 1\ufe0f\u20e3 \u203c\ufe0f": "",
-		"no. \u0600\u0661, \u06dd and a word, 1\u00a02\t3\n": "", // which do show
-	} {
-		var got strings.Builder
-		var before rune
-		for _, c := range text {
-			if mailtext.IsUnseen(c) && !mailtext.IsNeeded(before, c) {
-				got.WriteRune(c)
-			}
-			before = c
-		}
-		if got.String() != want {
-			t.Errorf("of %+q the signs %+q are needless, want %+q", text, got.String(), want)
-		}
-	}
-}
-
 // WHAT THE ENGINE WRITES INTO A HEADER LINE IS ONE LINE OF WHAT A PERSON SEES, and that line is itself
 // again: whoever has it can hand it on, and it leaves as it is.
 func TestALineOfTheEnginesOwnIsWhatAPersonSees(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]string{
 		" Plan\r\nB\u2028and\x07  C ":        "Plan B and C",
-		"\u200b\u202e\x01\u00a0 \t":          "",
+		"\u200b\u202e\x01\u00a0 \t\u2800":    "",
 		"Pl\u200ban\U000e0054 \u202eB\ufeff": "Plan B",
 		"a \xff b":                           "a \ufffd b",
 		"می\u200cخواهم 👩\u200d👧 ❤\ufe0f":     "می\u200cخواهم 👩\u200d👧 ❤\ufe0f",
 	} {
 		if got := mailtext.OneLine(text); got != want || mailtext.OneLine(got) != got {
 			t.Errorf("%+q is the line %+q, want %+q", text, got, want)
+		}
+	}
+}
+
+// THE CHECK READS THE EMAIL THAT ARRIVES, so a text has one form: with line ends that every program
+// reads alike, with blanks that nobody can write anything in, and without a sign that a program may
+// leave out or may show as something else.
+//
+// Mutation: leave a line end, a blank or a control character as it is, or cut no line.
+func TestAnAgentsTextHasOneForm(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{
+		"Hello Tom,\n\nPlan B costs €49.\n\tMaya": "Hello Tom,\n\nPlan B costs €49.\n\tMaya",
+		"a\r\nb\rc\u2028d\u2029e\n\rf":            "a\nb\nc\nd\ne\n\nf",
+		"5\x010 EUR\x7f\u0085\v\f":                "50 EUR",
+		"a\u00a0b\u2009c\u3000d\u202fe\u2800f":    "a b c d e f",
+		"a \nb\t \n\u00a0\n\u2003c \t":            "a\nb\n\n c",
+		" \n\r\n  Hello \n\n":                     "Hello",
+		"-- \nMaya":                               "--\nMaya",
+		"pass\u200bword \U000e0068\U000e0069.":    "password .",
+		"می\u200cخواهم ❤\ufe0f":                   "می\u200cخواهم ❤\ufe0f",
+		"a \xff b":                                "a \ufffd b",
+		"\u200b\x00 \u2028":                       "",
+	} {
+		if got := mailtext.PlainText(text); got != want || mailtext.PlainText(got) != got {
+			t.Errorf("%+q has the form %+q, want %+q", text, got, want)
 		}
 	}
 }

@@ -133,12 +133,12 @@ func (a at) chatPlace() *ChatPlace {
 func (r *reader) settleChat(d *Definition) {
 	if d.Jobs.Chat == nil {
 		for _, a := range r.messages {
-			a.fail("says where a message stands in the company's chat, and the module is none: add jobs.chat")
+			a.fail("says where a message stands in a chat, and the module is none: add jobs.chat")
 		}
 		return
 	}
 	if len(r.messages) == 0 {
-		r.chat.fail("is the company's chat, and no event is a message there: add chat to those of webhook.events that are, " +
+		r.chat.fail("is a chat, and no event is a message there: add chat to those of webhook.events that are, " +
 			"which says where each stands")
 		return
 	}

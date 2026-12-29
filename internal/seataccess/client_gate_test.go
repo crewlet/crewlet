@@ -104,7 +104,7 @@ func wireMembers(typ reflect.Type) map[string]bool {
 // THE DASHBOARD KNOWS EXACTLY THE VALUES THE ENGINE SENDS AND TAKES: a
 // permission's access words, the seat actions, the tool states, a step's op, verb and actor,
 // a sync's outcome, who disabled an account, a credential's source, and who
-// manages a lane or the document. A value the dashboard names that the engine
+// manages the document. A value the dashboard names that the engine
 // refuses is a control that is always refused; one the engine sends that the
 // dashboard lacks is a row drawn with no words. A lane is not one of them: a
 // module's is named by its connection, so the dashboard takes any.
@@ -125,9 +125,7 @@ func TestTheDashboardKnowsExactlyTheAccessValues(t *testing.T) {
 			string(seataccess.ActionRetry), string(seataccess.ActionDone),
 		), func(v string) bool { return seataccess.SeatAction(v).Valid() }},
 		{"AccessToolState", strs(
-			string(seataccess.ToolLive), string(seataccess.ToolBuiltin),
-			string(seataccess.ToolWaiting), string(seataccess.ToolNoServer),
-			string(seataccess.ToolServerOff), string(seataccess.ToolOff),
+			string(seataccess.ToolBuiltin), string(seataccess.ToolWaiting), string(seataccess.ToolOff),
 		), nil},
 		{"AccessOp", wire(seataccess.Ops()), func(v string) bool { return seataccess.Op(v).Valid() }},
 		{"AccessVerb", wire(seataccess.StepVerbs()),
@@ -150,9 +148,7 @@ func TestTheDashboardKnowsExactlyTheAccessValues(t *testing.T) {
 		{"AccessDisabledBy", strs(
 			string(seataccess.DisabledByCrewlet), string(seataccess.DisabledByHand),
 		), nil},
-		{"AccessCredentialSource", strs(seataccess.CredentialMinted, seataccess.CredentialExternal,
-			seataccess.CredentialIssued), nil},
-		{"AccessManaged", strs(seataccess.ManagedExternal), nil},
+		{"AccessCredentialSource", strs(seataccess.CredentialMinted, seataccess.CredentialIssued), nil},
 		{"AccessManagedBy", strs(seataccess.ManagedByOperator), nil},
 	} {
 		client, err := clientsource.Union(tree, c.client)

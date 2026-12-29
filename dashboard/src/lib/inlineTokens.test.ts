@@ -32,7 +32,6 @@ function said(text: string, owners: readonly string[] = []): string[] {
 
 const GHE = githubHost(undefined, "https://github.example.com");
 const FORGE: LinkHost = {
-  kind: "module",
   url: "https://forge.example.com",
   owners: ["acme"],
   app: {
@@ -52,7 +51,6 @@ const FORGE: LinkHost = {
   },
 };
 const TRACKER: LinkHost = {
-  kind: "module",
   url: "https://tracker.example.com/acme/issue",
   app: {
     title: "Acme Tracker",
@@ -60,8 +58,15 @@ const TRACKER: LinkHost = {
     forms: [{ address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}" }],
   },
 };
-const JIRA: LinkHost = { kind: "jira", url: "https://jira.example.com" };
-const WIKI: LinkHost = { kind: "confluence", url: "https://wiki.example.com/confluence" };
+/** A module's tracker whose items are at `/browse/<key>` under its own address. */
+const browsed = (url: string): LinkHost => ({
+  url,
+  app: {
+    title: "Acme Tracker",
+    logo: "<svg/>",
+    forms: [{ address: `${url}/browse/{key}`, shown: "{key}" }],
+  },
+});
 
 describe("colours", () => {
   test("a colour in prose has a digit and a letter, so an issue and a hashtag are words", () => {
@@ -276,7 +281,6 @@ describe("what an address is", () => {
   // THE LABEL IS WHAT THE ADDRESS IS REBUILT FROM, never the title a writer put behind it.
   test("a page of a module's wiki reads as its space and id, and one without a space as its id", () => {
     const shelf = (address: string, shown: string): LinkHost => ({
-      kind: "module",
       url: "https://acme.shelf.example.com",
       app: { title: "Acme Shelf", logo: "<svg/>", forms: [{ address, shown }] },
     });
@@ -315,16 +319,104 @@ describe("what an address is", () => {
   test("a self-hosted app is the company's only where its own hosts say so, path prefix and all", () => {
     expect(describeLink("https://github.example.com/a/b/pull/2", [])?.app).toBeNull();
     expect(describeLink("https://github.example.com/a/b/pull/2", [GHE])?.label).toBe("a/b#2");
-    expect(describeLink("https://jira.example.com/browse/MOB-12", [JIRA])).toMatchObject({
-      app: { name: "Jira", vendor: "atlassian" },
+    const own = [browsed("https://work.example.com/tracker")];
+    expect(describeLink("https://work.example.com/tracker/browse/MOB-12", own)).toMatchObject({
+      app: { name: "Acme Tracker" },
       label: "MOB-12",
     });
-    expect(
-      describeLink("https://wiki.example.com/confluence/spaces/DES/pages/1/Brand+tokens", [WIKI]),
-    ).toMatchObject({ app: { name: "Confluence", vendor: "atlassian" }, label: "DES page 1" });
-    expect(
-      describeLink("https://wiki.example.com/other/spaces/DES/pages/1/T", [WIKI])?.app,
-    ).toBeNull();
+    expect(describeLink("https://work.example.com/other/browse/MOB-12", own)?.app).toBeNull();
+  });
+
+  // TWO APPS AT ONE HOST: the code at its root, and others under a path of it.
+  test("an address below another app's on a code host's own host is no repository of it", () => {
+    const tracker = {
+      ...browsed("https://forge.example.com/jira"),
+      url: "https://forge.example.com/jira/browse",
+    };
+    const app = { name: "Acme Tracker", vendor: null, logo: "<svg/>" };
+    for (const hosts of [
+      [FORGE, tracker],
+      [tracker, FORGE],
+    ]) {
+      expect(describeLink("https://forge.example.com/jira/browse/ENG-42", hosts)?.label).toBe(
+        "ENG-42",
+      );
+      // Its other pages begin with less than its items do.
+      for (const path of ["jira/browse", "jira/projects/ENG", "jira/boards/issues/7"]) {
+        const url = `https://forge.example.com/${path}`;
+        expect(describeLink(url, hosts), path).toEqual({
+          app,
+          label: `forge.example.com/${path}`,
+          code: false,
+          canonical: null,
+          place: null,
+        });
+        // SO A BARE NUMBER BESIDE IT is no issue of a repository `jira/projects`.
+        expect(messageScope([`See ${url}`], hosts), path).toBe(NO_SCOPE);
+      }
+      // Everything else there is the code host's still, another's repository too.
+      for (const [path, label] of [
+        ["acme/web/issues/7", "acme/web#7"],
+        ["other/web", "other/web"],
+        ["jirafans/web", "jirafans/web"],
+      ]) {
+        expect(describeLink(`https://forge.example.com/${path}`, hosts), path).toMatchObject({
+          app: { name: "Acme Forge" },
+          label,
+          code: true,
+        });
+      }
+    }
+  });
+
+  test("a tracker inside one of the company's own groups takes its own addresses alone", () => {
+    const inside: LinkHost = {
+      url: "https://forge.example.com/acme/web/tickets",
+      app: {
+        ...TRACKER.app,
+        forms: [{ address: "https://forge.example.com/acme/web/tickets/{key}", shown: "{key}" }],
+      },
+    };
+    const said = (path: string, hosts = [FORGE, inside]) =>
+      describeLink(`https://forge.example.com/${path}`, hosts);
+    expect(said("acme/web/tickets/ENG-42")?.label).toBe("ENG-42");
+    expect(said("acme/web/tickets")?.app?.name).toBe("Acme Tracker");
+    expect(said("acme/web")?.label).toBe("acme/web");
+    expect(said("acme/web/changes/41")?.label).toBe("acme/web!41");
+    // A host that names no owners can't tell a folder from a group.
+    const unnamed = { ...FORGE, owners: [] };
+    expect(said("acme/app", [unnamed, inside])?.label).toBe("acme/app");
+  });
+
+  test("the deepest of the apps at one host has an address, whatever they keep", () => {
+    const at = (root: string, title: string, form: string, owners?: string[]): LinkHost => ({
+      url: `https://work.example.com${root}`,
+      owners,
+      app: {
+        title,
+        logo: "<svg/>",
+        forms: [
+          { address: `https://work.example.com${root}/${form}`, shown: form.replace("/", " ") },
+        ],
+      },
+    });
+    const hosts = [
+      at("", "Wiki", "{space}/{id}"),
+      at("", "Forge", "{repository}", ["acme"]),
+      at("/git", "Second forge", "{repository}", ["acme"]),
+      at("/desk/item", "Desk", "{key}"),
+      at("/desk/shelf", "Shelf", "{id}"),
+    ];
+    for (const order of [hosts, hosts.toReversed()]) {
+      const name = (path: string) =>
+        describeLink(`https://work.example.com/${path}`, order)?.app?.name;
+      expect(name("git/acme/web")).toBe("Second forge");
+      expect(name("desk/item/ENG-42")).toBe("Desk");
+      // No item of either, and both begin with `/desk`: the one it is below.
+      expect(name("desk/item")).toBe("Desk");
+      expect(name("desk/shelf")).toBe("Shelf");
+      expect(name("ENG/7")).toBe("Wiki");
+    }
   });
 
   test("Slack and Atlassian Cloud are theirs on their own domains", () => {
@@ -337,76 +429,33 @@ describe("what an address is", () => {
     expect(describeLink("https://acme.slack.com/archives/C07LQ2V4K", [])?.label).toBe(
       "Channel in acme",
     );
-    // A TENANT ANYBODY CAN REGISTER says its host after the label; a site the
-    // company configured is its own and its labels stand alone. A PAGE IS
+    // A TENANT ANYBODY CAN REGISTER says its host after the label, and opens
+    // nothing; the company's own site is its module's, whose labels stand
+    // alone. A PAGE IS
     // LABELLED BY ITS SPACE AND ID, never by the title its address carries.
     expect(describeLink("https://acme.atlassian.net/browse/GP-1", [])).toMatchObject({
+      app: { name: "Jira", vendor: "atlassian" },
       label: "GP-1 (acme.atlassian.net)",
       code: false,
+      canonical: null,
     });
     expect(
       describeLink("https://acme.atlassian.net/wiki/spaces/D/pages/2/Sign+in+to+GitHub", [])?.label,
     ).toBe("D page 2 (acme.atlassian.net)");
-    const own: LinkHost[] = [
-      { kind: "jira", url: "https://acme.atlassian.net" },
-      { kind: "confluence", url: "https://acme.atlassian.net/wiki" },
-    ];
-    expect(describeLink("https://acme.atlassian.net/browse/GP-1", own)?.label).toBe("GP-1");
-    expect(
-      describeLink("https://acme.atlassian.net/wiki/spaces/D/pages/2/Brand+tokens", own)?.label,
-    ).toBe("D page 2");
-  });
-
-  // THE DASHBOARD'S OWN REBUILT ADDRESS, cited back, is a page too: the
-  // canonical form carries no title, and a page needs none to be one.
-  //
-  // Mutation: require a title after the id and the canonical form is inert.
-  test("a Confluence page with no title in its address is the same page", () => {
-    const own: LinkHost[] = [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }];
-    expect(describeLink("https://acme.atlassian.net/wiki/spaces/ENG/pages/123", own)).toMatchObject(
-      {
-        label: "ENG page 123",
-        canonical: "https://acme.atlassian.net/wiki/spaces/ENG/pages/123",
-      },
-    );
-  });
-
-  // A LABEL IS ONLY WHAT AN ADDRESS IS REBUILT FROM: a Confluence page's
-  // title is the writer's words, and a label made of them says whatever the
-  // writer chose beside a vendor's mark.
-  //
-  // Mutation: label a page by its title and this shows the writer's words.
-  test("no label carries words the rebuilt address drops", () => {
-    const own: LinkHost[] = [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }];
-    const page = describeLink(
-      "https://acme.atlassian.net/wiki/spaces/D/pages/2/Sign+in+to+GitHub",
-      own,
-    );
-    expect(page?.label).toBe("D page 2");
-    expect(page?.label).not.toContain("GitHub");
-  });
-
-  // A CONFLUENCE PAGE IS REBUILT AS ITS SPACE AND ID ALONE: a segment before
-  // `spaces` is the writer's, and so is the title after the id.
-  //
-  // Mutation: rebuild from the written path up to the id and the first two
-  // carry the writer's segment to the company's host.
-  test("a Confluence page on the company's site is rebuilt as spaces/<key>/pages/<id>", () => {
-    const wiki: LinkHost[] = [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }];
-    const site: LinkHost[] = [{ kind: "confluence", url: "https://acme.atlassian.net" }];
-    const canonical = (raw: string, hosts: LinkHost[]) => describeLink(raw, hosts)?.canonical;
-    expect(canonical("https://acme.atlassian.net/wiki/SECRET/spaces/D/pages/2/T", wiki)).toBeNull();
-    expect(canonical("https://acme.atlassian.net/wiki/x/y/spaces/D/pages/2/T", site)).toBeNull();
-    expect(canonical("https://acme.atlassian.net/wiki/spaces/D/pages/2/Title?x=1", wiki)).toBe(
-      "https://acme.atlassian.net/wiki/spaces/D/pages/2",
-    );
-    expect(canonical("https://acme.atlassian.net/wiki/spaces/~me/pages/2/T", site)).toBe(
-      "https://acme.atlassian.net/wiki/spaces/~me/pages/2",
-    );
-    expect(canonical("https://acme.atlassian.net/wiki/spaces/D/pages/abc/T", wiki)).toBeNull();
-    // DOTS ALONE ARE NO SEGMENT: a URL parser keeps `...`, and rebuilt as a
-    // path it is a name no space has, so the page is drawn as words.
-    expect(canonical("https://acme.atlassian.net/wiki/spaces/.../pages/2/T", wiki)).toBeNull();
+    // THE WRITER'S SEGMENT BEFORE THE SPACE, and an id that is no number, are no page.
+    for (const path of ["x/spaces/D/pages/2/T", "spaces/D/pages/abc/T", "spaces/.../pages/2/T"]) {
+      const url = `https://acme.atlassian.net/wiki/${path}`;
+      expect(describeLink(url, []), path).toMatchObject({
+        app: { name: "Confluence", vendor: "atlassian" },
+        label: `acme.atlassian.net/wiki/${path}`,
+      });
+    }
+    const own = [browsed("https://acme.atlassian.net")];
+    expect(describeLink("https://acme.atlassian.net/browse/GP-1", own)).toMatchObject({
+      app: { name: "Acme Tracker" },
+      label: "GP-1",
+      canonical: "https://acme.atlassian.net/browse/GP-1",
+    });
   });
 
   test("a segment that decodes to a slash, or that no code host allows, labels nothing", () => {
@@ -673,7 +722,7 @@ describe("cost", () => {
   test("a configured host's base path of slashes reads in linear time", () => {
     const base = (n: number) => `https://x.test${"/".repeat(n)}a`;
     const under = (n: number) => `${base(n)}/browse/GP-1`;
-    const hosts = (n: number): LinkHost[] => [{ kind: "jira", url: base(n) }];
+    const hosts = (n: number): LinkHost[] => [browsed(base(n))];
     expect(describeLink(under(1_000), hosts(1_000))?.label).toBe("GP-1");
     holdsLinear(
       growth((n) => {

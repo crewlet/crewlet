@@ -2,6 +2,7 @@ package setupapi_test
 
 import (
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func tierA(id string) iam.Principal {
 func managedSetup(t *testing.T) *surface {
 	t.Helper()
 	s := newManagedSurface(t, "operator")
-	res := s.doAs(t, tierA("operator"), http.MethodPut, "/config", companyDoc,
+	res := s.doAs(t, tierA("operator"), http.MethodPut, "/config", deskDoc,
 		map[string]string{"X-Summary": "first import"})
 	if res.Code != http.StatusCreated {
 		t.Fatalf("import = %d: %s", res.Code, res.Body)
@@ -57,13 +58,13 @@ func TestAManagedDocumentRefusesAConnectBeforeSealing(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
 
-	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/jira/inputs", jiraConnect, nil)
+	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/desk/inputs", deskConnect, nil)
 	refusedAsManaged(t, res, res.Body.String())
-	if _, sealed := s.vault.get("JIRA_WEBHOOK_SECRET"); sealed {
+	if _, sealed := s.vault.get("MODULE_DESK__KEY"); sealed {
 		t.Error("a refused connect sealed a credential nothing points at")
 	}
 
-	res = s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/jira/inputs", jiraConnect, nil)
+	res = s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/desk/inputs", deskConnect, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
@@ -76,19 +77,19 @@ func TestAManagedDocumentRefusesAConnectBeforeSealing(t *testing.T) {
 func TestARotationOnAManagedDocumentIsOpen(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
-	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/jira/inputs",
-		jiraConnect, nil); res.Code != http.StatusCreated {
+	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/desk/inputs",
+		deskConnect, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
-	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/jira/inputs",
-		`{"values": {"token": "a-new-token"}}`, nil)
+	res := s.doAs(t, tierA("alice"), http.MethodPost, "/setup/integrations/desk/inputs",
+		deskRotate, nil)
 	if res.Code/100 != 2 {
 		t.Fatalf("alice's rotation = %d: %s", res.Code, res.Body)
 	}
 	if !strings.Contains(res.Body.String(), `"reloaded":true`) {
 		t.Errorf("the rotation did not reload the unchanged document: %s", res.Body)
 	}
-	if got, _ := s.vault.get("JIRA_TOKEN"); got != "a-new-token" {
+	if got, _ := s.vault.get("MODULE_DESK__KEY"); got != "sk-2" {
 		t.Errorf("the rotated value was not sealed: %q", got)
 	}
 }
@@ -98,18 +99,22 @@ func TestARotationOnAManagedDocumentIsOpen(t *testing.T) {
 func TestAManagedDocumentRefusesADisconnect(t *testing.T) {
 	t.Parallel()
 	s := managedSetup(t)
-	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/jira/inputs",
-		jiraConnect, nil); res.Code != http.StatusCreated {
+	if res := s.doAs(t, tierA("operator"), http.MethodPost, "/setup/integrations/desk/inputs",
+		deskConnect, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
+	before, _, err := s.status.LoadIntegration(t.Context(), "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, body := range []string{``, `{"force": true}`} {
-		res := s.doAs(t, tierA("alice"), http.MethodDelete, "/setup/integrations/jira", body, nil)
+		res := s.doAs(t, tierA("alice"), http.MethodDelete, "/setup/integrations/desk", body, nil)
 		refusedAsManaged(t, res, res.Body.String())
 	}
-	if row, found, err := s.status.LoadIntegration(t.Context(), "jira"); err != nil || found {
-		t.Errorf("a refused disconnect recorded a status row: %+v, %v", row, err)
+	if row, _, err := s.status.LoadIntegration(t.Context(), "desk"); err != nil || !reflect.DeepEqual(row, before) {
+		t.Errorf("a refused disconnect changed the status row to %+v, %v; it was %+v", row, err, before)
 	}
-	res := s.doAs(t, tierA("operator"), http.MethodDelete, "/setup/integrations/jira", `{"force": true}`, nil)
+	res := s.doAs(t, tierA("operator"), http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("the writer's forced disconnect = %d: %s", res.Code, res.Body)
 	}

@@ -3,8 +3,10 @@ package mailtext
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"net/mail"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/publicsuffix"
 )
@@ -49,6 +51,60 @@ func (a Address) String() string {
 // Key is what two spellings of one address have in common: all of it in lower case. It
 // is for comparing and counting, and never for writing to.
 func (a Address) Key() string { return strings.ToLower(a.String()) }
+
+// StandsIn is whether the address stands in a text, and is no part of a longer one there. It is read as
+// somebody copies one from a text, and as programs that make a link of one do: a bar, a brace, a slash or an
+// equals sign before it is the text's, as in a table or in email=tom@example.org, though RFC 5322 lets a name
+// begin with one. The name is as it stands there or all in small letters: a choice between the two at each
+// letter would tell something that the text does not. A domain leaves no such choice, and may be in its own
+// alphabet there.
+func (a Address) StandsIn(text string) bool {
+	for range a.places(text) {
+		return true
+	}
+	return false
+}
+
+// Without is a text with mark in the place of the address, wherever that stands in it ([Address.StandsIn]).
+func (a Address) Without(text, mark string) string {
+	var out strings.Builder
+	last := 0
+	for from, to := range a.places(text) {
+		out.WriteString(text[last:from] + mark)
+		last = to
+	}
+	return out.String() + text[last:]
+}
+
+// places are where the address stands in a text, from and to in bytes.
+func (a Address) places(text string) iter.Seq2[int, int] {
+	return func(yield func(from, to int) bool) {
+		for at := range len(text) {
+			from := at - len(a.local)
+			if text[at] != '@' || a.IsZero() || from < 0 || text[from:at] != a.local && strings.ToLower(text[from:at]) != a.local {
+				continue
+			}
+			before := text[:from]
+			if ahead := before[len(strings.TrimRightFunc(before, mayStandAhead)):]; strings.ContainsFunc(ahead, isLatin) {
+				continue
+			}
+			name := text[at+1:]
+			host := mailHostIn(strings.TrimRight(name[:nameLength(name)], ends))
+			if asciiHost(host) == a.domain && !yield(from, at+1+len(host)) {
+				return
+			}
+		}
+	}
+}
+
+// mayStandAhead is whether a sign before a name can be more of it, to whoever reads an address in a text.
+func mayStandAhead(c rune) bool {
+	return isLatin(c) || unicode.IsMark(c) || strings.ContainsRune("+%'.-_", c)
+}
+
+// isLatin is whether a sign is a digit or a letter of the alphabet that an address is written in, with an
+// accent or without. One of another script that touches it is a word beside it, as where Korean says to whom.
+func isLatin(c rune) bool { return isAlphanumeric(c) || unicode.Is(unicode.Latin, c) }
 
 // MarshalText is [Address.String].
 func (a Address) MarshalText() ([]byte, error) { return []byte(a.String()), nil }
@@ -157,4 +213,18 @@ func ParseAddresses(line string) ([]Named, error) {
 		named = append(named, Named{Name: tidy(a.Name), Address: address})
 	}
 	return named, nil
+}
+
+// LastAddress is the address that a line of receivers ends in, in the only angle brackets on it, and none
+// where there is no such one. It is for a line that [ParseAddresses] refuses: many a program writes the name
+// in front without the quotes it needs, as in `kim@example.com <kim@example.com>`. THAT NAME IS WHAT THE
+// RECEIVER CALLS HIMSELF, so an address in it says nothing, and beside other brackets nobody can tell
+// which ones are the program's.
+func LastAddress(line string) Address {
+	_, last, _ := strings.Cut(line, "<")
+	text, rest, isShut := strings.Cut(last, ">")
+	if a, err := ParseAddress(text); err == nil && isShut && rest == "" {
+		return a
+	}
+	return Address{}
 }

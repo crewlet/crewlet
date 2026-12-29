@@ -63,8 +63,8 @@ const diff = {
   to: "01JCFGAAAA0000000000000001",
   changes: [
     { path: "integrations.pager.settings.owner", kind: "added", to: "sre-lead" },
-    { path: "integrations.jira.url", kind: "changed", from: "a", to: "b" },
-    { path: "integrations.jira", kind: "removed", from: {} },
+    { path: "integrations.ssh.url", kind: "changed", from: "a", to: "b" },
+    { path: "integrations.ssh", kind: "removed", from: {} },
   ],
   changes_total: 3,
 };
@@ -196,9 +196,9 @@ test("a change is drawn as its setting's lines, each kind said in words", async 
   ]);
   expect(lines.map((el) => el.querySelector(".crewlet-diff-view__path")?.textContent)).toEqual([
     "integrations.pager.settings.owner",
-    "integrations.jira.url",
-    "integrations.jira.url",
-    "integrations.jira",
+    "integrations.ssh.url",
+    "integrations.ssh.url",
+    "integrations.ssh",
   ]);
   // AND THE VALUE OF THE SIDE EACH LINE IS: the new for an addition, the old
   // for a removal, and both halves of the change on their own lines.
@@ -854,6 +854,7 @@ describe("which nodes run a revision", () => {
       unplaceable: [],
       unmanned_roles: [],
       away: [],
+      removals: [],
       this_node: nodes[0]!.id,
       target_epoch: 3,
       activation: { epoch: 3, revision_id: id, at: "2026-08-23T15:00:00Z", summary: "" },

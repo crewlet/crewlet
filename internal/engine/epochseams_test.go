@@ -375,8 +375,9 @@ var classified = map[string]struct {
 		"in a room is its membership rows', never the chart's"},
 	"chatlet.Options.Now": {seamNone, "the clock an authored instant is stamped from"},
 	"chatlet.Options.DefaultPrivate": {seamValue, "the visibility a create that states none " +
-		"resolves to, from the epoch's chat.chatlet.default_private: a room created under a " +
-		"default a revision then flipped is one its creator could have made by stating it"},
+		"resolves to, read live from the epoch's chat.chatlet.default_channel_private: a room " +
+		"created under a default a revision then flipped is one its creator could have made by " +
+		"stating it"},
 
 	"chatlet.ReaderOptions.Log":       {seamNone, "the chat log's read authority"},
 	"chatlet.ReaderOptions.Committed": {seamNone, "the applier's position"},

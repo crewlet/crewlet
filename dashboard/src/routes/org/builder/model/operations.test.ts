@@ -512,11 +512,11 @@ describe("replacing a saved seat", () => {
     const dev = company.units![0]!.roles![1]!;
     dev.mcp_env = {
       git: { TOKEN: "__redacted__", HOST: "${GIT_HOST}" },
-      jira: { TOKEN: "__redacted__" },
+      desk: { TOKEN: "__redacted__" },
     };
     dev.integrations = {
       pager: { token: "__redacted__", signing_key: "__redacted__" },
-      jira: { scope: ["API"], token: "${JIRA_KEY}" },
+      desk: { scope: ["API"], token: "${DESK_KEY}" },
     };
     const { draft: next } = run(fixture(company), {
       type: "replaceSeat",
@@ -529,12 +529,12 @@ describe("replacing a saved seat", () => {
       ...rest,
       handle: "developer",
       mcp_env: { git: { HOST: "${GIT_HOST}" } },
-      integrations: { jira: { scope: ["API"], token: "${JIRA_KEY}" } },
+      integrations: { desk: { scope: ["API"], token: "${DESK_KEY}" } },
     });
     expect(JSON.stringify(doc(next))).not.toContain("__redacted__");
     expect(withoutMasked(dev).masked).toEqual([
       "mcp_env.git.TOKEN",
-      "mcp_env.jira.TOKEN",
+      "mcp_env.desk.TOKEN",
       "integrations.pager.token",
       "integrations.pager.signing_key",
     ]);

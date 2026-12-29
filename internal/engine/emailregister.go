@@ -116,7 +116,7 @@ func (e *Engine) emailRows() (*emaildomain.Log, error) {
 		return b.rows, nil
 	}
 	b.rows, err = emaildomain.NewLog(emaildomain.Options{
-		Publisher: running.publisher, Reader: running.reader, Keys: e.emailKeys,
+		Publisher: running.publisher, Reader: running.reader, Keys: e.emailKeys, Room: e.roomForEmail,
 		Limits: func(ctx context.Context) (book.Limits, error) { return e.emailLimits(ctx, running) },
 	})
 	return b.rows, err
@@ -124,22 +124,27 @@ func (e *Engine) emailRows() (*emaildomain.Log, error) {
 
 // emailLimits are the limits one decision about an email is held to, read anew for each:
 // the budgets as the settings have them now, and the log's own clock, which every server
-// decides by whatever its own says.
+// decides by whatever its own says. The room is asked for apart ([emaildomain.Options.Room]).
 func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Limits, error) {
 	company := e.Company()
 	if company == nil {
 		return book.Limits{}, errors.New("engine: there is no company whose limits an email could be held to")
 	}
+	s, err := e.stateLogOf()
+	if err != nil {
+		return book.Limits{}, err
+	}
+	if s.fleet != nil { // or no heartbeat looks
+		if err = s.lostEmail.firstLook(ctx); err != nil {
+			return book.Limits{}, err
+		}
+	}
 	now, err := running.log.Clock(ctx)
 	if err != nil {
 		return book.Limits{}, err
 	}
-	room, err := e.roomForEmail(ctx)
-	if err != nil {
-		return book.Limits{}, err
-	}
 	caps := func(c config.EmailCeilings) (received, sent coord.Caps) { return c.Received, c.Sent }
-	limits := book.Limits{Now: now, Space: room, Domain: company.Config.Email.Domain,
+	limits := book.Limits{Now: now, Domain: string(company.Config.Email.Domain),
 		Agent: func(handle string) (coord.Caps, coord.Caps) {
 			return caps(company.Config.SeatEmailCeilings(handle))
 		},

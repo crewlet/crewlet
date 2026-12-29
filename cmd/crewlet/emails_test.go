@@ -100,6 +100,16 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 		!strings.Contains(carls, "eve@stranger.example, the system billing\n") || !strings.Contains(carls, "promised by 2026-12-08T09:01:00Z, which has passed\n") {
 		t.Errorf("a colleague's email and a system's, a day later, are listed as\n%s(%v)", carls, err)
 	}
+	// WHY A COLLEAGUE'S ADDRESS IS AN OUTSIDER'S stands below whom Crewlet took them for.
+	theirs := n.shelf.Bring(booktest.Letter{From: email.Party{Who: email.WhoOutsider, Address: tom.Address, Doubt: email.DoubtReturn}, To: []string{"carl"},
+		Subject: "Hi again", Text: "Hi."})
+	for _, args := range [][]string{{"list", "-agent", "carl"}, {"show", theirs.ID.String()}} {
+		out, err := n.run(t, "", args...)
+		if _, why, found := strings.Cut(out, "from     tom@customer.example, an outsider\n"); err != nil || !found || !strings.HasPrefix(why, "           This is the address of one of your people.") ||
+			!strings.Contains(strings.Join(strings.Fields(why), " "), "since its return address isn't theirs. subject Hi again") {
+			t.Errorf("why a colleague counts as an outsider is told by %v as\n%s(%v)", args, out, err)
+		}
+	}
 	// OF AN AUTOMATIC REPLY NOTHING IS KEPT but that it came, so nobody is told whose it was, nor
 	// that this couldn't be read. And an email that waits says until when.
 	away := n.shelf.Bring(booktest.Letter{Kind: email.KindAutomatic, From: tom, To: []string{"ben"}, Subject: "I am away", Text: "Until Monday."})
@@ -187,9 +197,10 @@ func terminal(out string) (rows []string) {
 // ONE EMAIL IS PLAIN TEXT, and no line of it passes for one of the command's: each stands behind a bar,
 // folded where the terminal would, and without what moves a cursor or turns the order of signs
 // around. Of a refused one there is nothing but why, and of one that is held though nobody could
-// read it the original.
+// read it the original. What was taken out of an agent's words is told, since the check read it.
 //
-// Mutation: print the text as it came, or each line in one piece; or say of what is kept that it isn't.
+// Mutation: print the text as it came, or each line in one piece; or say of what is kept that it isn't,
+// or nothing of the signs that nobody sees.
 func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -211,8 +222,17 @@ func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 		t.Errorf("the email prints what moves a cursor:\n%q", out)
 	}
 	if out, err := n.run(t, "", "show", sent.ID.String()); err != nil || !strings.Contains(out, "to       tom@customer.example") ||
-		!strings.Contains(out, "for what:\n  | Jane asked for it.\n") || !strings.Contains(out, "  | It left on Monday.\n") {
+		!strings.Contains(out, "for what:\n  | Jane asked for it.\n") || !strings.Contains(out, "  | It left on Monday.\n") || strings.Contains(out, "taken out") {
 		t.Errorf("an email of ours is shown as\n%s(%v)", out, err)
+	}
+	for unseen, want := range map[string]string{
+		"\u200b":                               "\n1 sign that nobody sees was taken out of it.\n",
+		"\u200b\U000e0045\U000e0076\U000e0065": "\n4 signs that nobody sees were taken out of it. They say:\n  | Eve\n",
+	} {
+		stopped := n.shelf.Checked(n.shelf.Reply(came, "It left"+unseen+" on Monday."), email.WordStop)
+		if out, err := n.run(t, "", "show", stopped.ID.String()); err != nil || !strings.Contains(out, "  | It left on Monday.\n"+want) {
+			t.Errorf("an email that was written with %+q is shown as\n%s(%v)", unseen, out, err)
+		}
 	}
 	if out, err := n.run(t, "", "show", refused.ID.String()); err != nil || !strings.Contains(out, "why      It carries an Office file with macros.") ||
 		!strings.Contains(out, "Nothing is kept of what it says.") || strings.Contains(out, "-original") {

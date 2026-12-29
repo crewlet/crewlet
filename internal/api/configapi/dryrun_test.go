@@ -276,7 +276,7 @@ func TestADryRunAnswersTheBaseTheWarningsAndTheDerivedHierarchy(t *testing.T) {
 	empty := newCountedSurface(t)
 	created := empty.do(t, http.MethodPut, "/config?dry_run=true", strings.Replace(
 		companyJSONDoc, `"name":"Acme",`, `"name":"Acme","roles":[{"name":"Founder",`+
-			`"kind":"human","contact":{"atlassian_account_id":"acc-founder"}}],`, 1),
+			`"kind":"human"}],`, 1),
 		map[string]string{"If-None-Match": "*"})
 	if created.Code != http.StatusOK {
 		t.Fatalf("create dry run = %d, want 200: %s", created.Code, created.Body)
@@ -606,7 +606,7 @@ func TestADryRunMarksTheWarningsItIntroduces(t *testing.T) {
 	s := newCountedSurface(t, func(o *configapi.Options) {
 		o.Modules = moduletest.Packages{moduletest.Digest: moduletest.Lounge}
 	})
-	s.seedStored(t, heldDoc+strings.ReplaceAll(moduletest.Installed, "desk", "lounge")+"integrations: {lounge: {}}\n",
+	s.seedStored(t, heldDoc+strings.ReplaceAll(moduletest.Installed, "desk", "lounge")+"integrations: {lounge: {}}\nchat: {backend: lounge}\n",
 		func(map[string]any) {})
 	introduced := func(body string) map[string]bool {
 		t.Helper()

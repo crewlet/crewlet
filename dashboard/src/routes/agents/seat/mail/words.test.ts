@@ -247,6 +247,15 @@ describe("who is on the other side", () => {
     for (const row of [sent(), awayReply(), bounce()]) expect(proofOf(row), row.kind).toBe("");
   });
 
+  // AN ADMINISTRATOR ASKS WHY THEIR OWN EMAIL COUNTED AS A STRANGER'S. Mutation: leave the reason out.
+  test("behind the proof it says why a colleague's address counts as an outsider's", () => {
+    const doubt = "This is the address of one of your people.";
+    const party = { who: "outsider", address: "jane.doe@example.com", doubt } as const;
+    expect(proofOf(email({ party: { ...party, proof: "DKIM" } }))).toBe(`Proven by DKIM. ${doubt}`);
+    expect(proofOf(email({ party }))).toBe(`Nothing proves who wrote it. ${doubt}`);
+    expect(side(email({ party: { ...party, proof: "DKIM" } })).taken).toBe("Outsider");
+  });
+
   test("an email's line says who wrote it", () => {
     const tom = side(TALK[0]!);
     const line = (row: EmailRow) => headlineOf(row, "Maya", tom);

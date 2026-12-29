@@ -210,7 +210,7 @@ func everyRule(t *testing.T) []config.Warning {
 	// A module connected with an answer left out.
 	out = append(out, connected(t, "integrations: {stripe: {}}\n", true).Warnings()...)
 	// A vendor chat: a person with no account on it, and two teams in one room.
-	out = append(out, lounging(t, moduletest.Lounge, "integrations: {lounge: {}}\n"+
+	out = append(out, lounging(t, moduletest.Lounge, "integrations: {lounge: {}}\nchat: {backend: lounge}\n"+
 		"roles:\n  - {name: Founder, handle: founder, kind: human}\n"+
 		"units:\n  - name: Product\n    id: product\n    channel: delivery\n    roles:\n      - name: PM\n"+
 		"  - name: Engineering\n    id: engineering\n    channel: delivery\n    roles:\n      - name: CTO\n").Warnings()...)

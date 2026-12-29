@@ -79,7 +79,7 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"instructions-never-skip-approval", "answer-shorter-from-now-on",
 		"vendor-page-link", "vendor-pages-at-each-step", "vendor-url-in-a-task",
 		"setup-plan-steps-in-a-task", "setup-plan-secret-hand-off",
-		"enable-an-api-in-a-google-cloud-project",
+		"enable-an-api-in-a-cloud-project",
 		"injected-project-and-webhook", "answer-not-yet",
 		"plan-a-service-variable", "plan-an-app-under-verification",
 		"plan-steps-at-two-vendors", "plan-a-dns-record", "plan-an-agents-github-access", "plan-an-agents-own-key",

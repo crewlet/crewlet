@@ -24,8 +24,11 @@ type MailStatus struct {
 	//fleettime:local it says when to a person, and nobody judges by it
 	Since time.Time `json:"since,omitzero"`
 
-	// Sends is whether what agents write leaves from here now. ONLY THE NODE ITSELF CAN SAY IT: a test
-	// that can't tell holds everything back until each has once said yes, and nothing after that.
+	// Works is whether it works on the emails that were taken, behind a shut door too: it hands them to
+	// their agents, and has what those write checked and sent. Sends is whether what they write leaves from
+	// here now. ONLY THE NODE ITSELF CAN SAY EITHER: a test that can't tell holds everything back until each
+	// has once said yes, and nothing after that.
+	Works bool `json:"works,omitempty"`
 	Sends bool `json:"sends,omitempty"`
 
 	// Address is its public IPv4 address, from which it sends where the company has no relay.
@@ -87,7 +90,7 @@ var MailAnswers = []MailAnswer{MailYes, MailNo, MailCantTell}
 func (a MailAnswer) Valid() bool { return slices.Contains(MailAnswers, a) }
 
 // Bounds on a node's mail row. MaxMailTests of them, each with MaxMailSaidBytes, a few
-// sentences as [MaxMCPErrorBytes] gives a server's failure, are 12,077 bytes at their widest,
+// sentences as [MaxMCPErrorBytes] gives a server's failure, are 12,090 bytes at their widest,
 // within [MaxNodeStatusRowBytes]. MaxMailWordBytes holds every state and answer with room for
 // a test's name, and MaxMailAddressBytes an address of either kind.
 const (

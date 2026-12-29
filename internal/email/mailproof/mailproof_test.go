@@ -298,7 +298,7 @@ func TestTheLinesThatNothingProvesAreNamed(t *testing.T) {
 		"one that does not hold": {"", strings.Replace(signature{names: "From:Subject:Date"}.on(signature{names: "From:Subject:To"}.on(all)), "b=", "b=AAAA", 1),
 			but(mailproof.LineTo)},
 		"only what is there":             {"", signature{names: "From:Subject"}.on(letter), []mailproof.Line{mailproof.LineDate, mailproof.LineMessageID, mailproof.LineTo}},
-		"from its server, too":           {"ada@example.com", signature{names: "From:Subject"}.on(all), nil},
+		"from its server, too":           {"ada@example.com", signature{names: "From:Subject"}.on(all), mailproof.Lines}, // which can be sending it on
 		"from another domain's, too":     {"eve@example.net", signature{names: "From:Subject"}.on(all), mailproof.Lines},
 		"from its server alone":          {"ada@example.com", all, nil},
 		"proven by nothing whatsoever":   {"", all, nil},
@@ -822,8 +822,8 @@ func TestAResultThatCheckCannotGiveIsRefused(t *testing.T) {
 		"lines it knows nobody has":          {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{"x-other"} }},
 		"lines out of order":                 {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo, mailproof.LineDate} }},
 		"a line twice":                       {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo, mailproof.LineTo} }},
-		"lines that its server proves": {proven, func(r *mailproof.Result) {
-			r.SPF, r.Both, r.Unproven = pass, mailproof.Yes, []mailproof.Line{mailproof.LineTo}
+		"lines of one that nobody signed": {proven, func(r *mailproof.Result) {
+			r.SPF, r.Signatures, r.Both, r.Unproven = pass, nil, mailproof.No, []mailproof.Line{mailproof.LineTo}
 		}},
 		"lines of an unproven one":   {unproven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo} }},
 		"a name in two lines":        {proven, func(r *mailproof.Result) { r.Name = "Ada\nBob" }},

@@ -20,7 +20,7 @@ import (
 // server ([Engine.emailTests]). A model's sign-in and its limits are known without asking it,
 // and don't say that it answers. So each gets ONE REAL QUESTION, about an invented email, after
 // a start and after a change of the model or of what signs it in, and is asked again each hour
-// until it answers one, or every few minutes behind an open door. Any other time a test costs
+// until it answers one, or every few minutes where emails may wait for it. Any other time a test costs
 // nothing, however long the door waits for another one, such as a DNS entry that somebody has yet
 // to write.
 //
@@ -35,15 +35,18 @@ const (
 )
 
 const (
-	// emailTrialEvery is how often a model that gave no answer is asked again while the door is shut. What
-	// keeps it from answering is somebody's to mend, and a mended sign-in or another model is tried at once.
+	// emailTrialEvery is how often a model that gave no answer is asked again while no email here needs it.
+	// What keeps it from answering is somebody's to mend, and a mended sign-in or another model is tried at
+	// once.
 	emailTrialEvery = time.Hour
 
-	// emailTrialOpen is the same while the door is open. An email that comes there is checked whatever the
-	// last trial found, so a no that is over would be untrue, and an operator hears of it after five minutes
-	// (the alarm `email_not_taken`): one that is well again within three raises none. A question is some
-	// 3,000 tokens at most, and none for a model that breaks off at once.
-	emailTrialOpen = 3 * time.Minute
+	// emailTrialAtWork is the same while emails may wait for it. For the first model that is wherever this
+	// server works on emails: what agents write waits for its next trial ([Engine.emailModelHeld]). THE SECOND
+	// IS ASKED ABOUT NEW EMAIL ALONE, so for that one it is behind an open door. An email that comes in there is
+	// checked whatever the last trial found, and an operator hears of a no after five minutes (the alarm
+	// `email_not_taken`): one that is over within three raises none. A question is some 3,000 tokens at most,
+	// and none for a model that breaks off at once.
+	emailTrialAtWork = 3 * time.Minute
 )
 
 // emailChecks is what this node keeps for the checks: who waits for a slot of a model, and
@@ -119,8 +122,8 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 		return m.told(err)
 	}
 	of, now, every := m.identity(), e.now(), emailTrialEvery
-	if e.emailDoorOpen() {
-		every = emailTrialOpen
+	if e.emailDoorOpen() || !second && e.emailWorks() {
+		every = emailTrialAtWork
 	}
 	// WHAT EMAILS HAVE SHOWN of this very model since the last test: an answer is as good as a trial's, and
 	// after a failure the yes of the last trial says nothing more.
@@ -137,9 +140,13 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	if err = c.trial(ctx, company, second); err != nil {
 		switch noWordIn(err).Why {
 		case noWordSilent, noWordLate, noWordFailed:
+			until := "; until it answers no email is taken"
+			if !second {
+				until += ", and what agents write waits for its check"
+			}
 			log.WarnContext(ctx, "email_model_gave_no_word", "setting", m.setting, "model", m.ref, "error", err,
 				"detail", "it was asked about an invented email, and is asked again in "+statelog.SpokenWait(every)+
-					", or as soon as the model or its sign-in changes; no email is taken until it answers")
+					", or as soon as the model or its sign-in changes"+until)
 		default:
 			// That says nothing of the model. What it was is seen without a question for as long as it
 			// lasts, so the first test after it asks the model.
@@ -218,6 +225,9 @@ func (m checkModel) told(err error) coord.MailTest {
 	case noWordUncounted:
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "The coordination store doesn't answer, so nobody can " +
 			"say whether the budget " + no.Of + " has room for the checks of email."}
+	case noWordUnread:
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "What was written before an email can't be read, so the " +
+			"model was not asked about it."}
 	case noWordOff:
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "Email went off before the model answered."}
 	}

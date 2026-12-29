@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
-	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -205,7 +204,7 @@ func TestACodeWakeNamesItsWorkItem(t *testing.T) {
 	t.Parallel()
 	for name, item := range map[string]types.WorkItem{
 		"a Worklet task": workletTask,
-		"a jira issue":   {Backend: types.WorkJira, ID: "10042", Key: "ENG-12", Project: "ENG"},
+		"an app's item":  {Backend: "desk", ID: "10042", Key: "ENG-12", Project: "ENG"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -237,42 +236,6 @@ func TestAPersonWakeHasNoItem(t *testing.T) {
 	if start.WorkItem != nil || summary.WorkItem != nil || done.WorkItem != nil {
 		t.Errorf("a person wake was charged to %+v / %+v / %+v",
 			start.WorkItem, summary.WorkItem, done.WorkItem)
-	}
-}
-
-// A VENDOR WAKE IS ON ITS ISSUE, BY THE IDENTITY THAT SURVIVES A RENAME.
-//
-// Each source's own prompt says what its metadata names. The identity is the
-// part that does not move — a Jira issue id rather than its key — and a delivery missing that
-// part names no item rather than one keyed on a label.
-func TestAVendorWakeNamesItsIssue(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		source string
-		meta   map[string]string
-		want   *types.WorkItem
-	}{
-		"a jira issue": {jira.Backend, map[string]string{
-			"issue_key": "ENG-12", "issue_id": "10042", "project": "ENG",
-		}, &types.WorkItem{Backend: types.WorkJira, ID: "10042", Key: "ENG-12", Project: "ENG"}},
-		"a jira delivery with no issue id": {jira.Backend, map[string]string{
-			"issue_key": "ENG-12", "project": "ENG",
-		}, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			item, basis := workItemOfEvent(events.New(types.ExternalNotification{
-				NotificationSource: tc.source, Metadata: tc.meta,
-			}, events.TraceContext{}))
-			switch {
-			case tc.want == nil && item != nil:
-				t.Fatalf("named %+v, want no item", item)
-			case tc.want == nil:
-				return
-			case item == nil || *item != *tc.want || basis != types.BasisTrigger:
-				t.Fatalf("named %+v (%q), want %+v (trigger)", item, basis, tc.want)
-			}
-		})
 	}
 }
 

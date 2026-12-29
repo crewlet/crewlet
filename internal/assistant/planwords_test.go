@@ -37,7 +37,7 @@ func TestAPlanWithNoCurrentStepIsStillToldAsItStands(t *testing.T) {
 				"title": "Check Site Reliability Engineer's row", "steps": []any{
 					map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
 						"verify": "The row no longer reads Refused.",
-						"open": map[string]any{"screen": "integration-agent", "kind": "google_cloud",
+						"open": map[string]any{"screen": "integration-agent", "kind": "ssh",
 							"handle": "Site Reliability Engineer"}}}}),
 			evals.Say("See it on the Agents tab."),
 			evals.Say("Every step is done.")}})

@@ -49,6 +49,10 @@ func generationReason(f statelog.GenerationFacts) string {
 	case statelog.ReanchorPassed:
 		return "a trim had gone past the rows of the node that re-anchored it, and no node had more; it is followed " +
 			"from these rows and the first record it held" + goneReason(f) + skippedReason(f)
+	case statelog.ReanchorLost:
+		return "the log had come back from an older copy and the database of the node that re-anchored it had been " +
+			"replaced; it is followed from these rows, and what that node had read past its end was given up on the " +
+			"operator's word" + skippedReason(f)
 	case statelog.ReanchorRepeated:
 		reason := "the broker was restored from a copy older than this node's last reanchor " +
 			"of the log, before these rows had read its record; the log is followed from their " +

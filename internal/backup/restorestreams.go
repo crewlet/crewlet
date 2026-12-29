@@ -15,6 +15,46 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
+// StreamsRoom is how much a broker has to have left to reserve, for streams of so many
+// copies, for [Verified.RestoreStreams] to bring it every one of the backup that is kept in
+// as many, and how much of that they go on taking: all that each may hold, whatever it holds
+// yet, and for one without a ceiling what it holds, for as long as it comes in alone.
+func (m Manifest) StreamsRoom(copies int) (needs, takes int64, err error) {
+	err = m.eachStream(func(config server.StreamConfig, holds int64) {
+		if max(config.Replicas, 1) == copies {
+			most := max(config.MaxBytes, 0)
+			needs = max(needs, takes+max(most, holds))
+			takes += most
+		}
+	})
+	return needs, takes, err
+}
+
+// StreamsCopies is how many copies the backup's streams were kept in, the most where they
+// differ, and 0 where it has none: a restore keeps the number, and a broker that is one
+// server refuses more than one.
+func (m Manifest) StreamsCopies() (most int, err error) {
+	err = m.eachStream(func(config server.StreamConfig, _ int64) { most = max(most, config.Replicas, 1) })
+	return most, err
+}
+
+// eachStream hands visit the configuration that each stream of the backup had, in the order
+// that they are restored in, and how many bytes it held.
+func (m Manifest) eachStream(visit func(config server.StreamConfig, holds int64)) error {
+	for _, artifact := range m.Streams {
+		var config server.StreamConfig
+		if err := json.Unmarshal(artifact.Config, &config); err != nil {
+			return fmt.Errorf("restore: read %s's recorded configuration: %w", artifact.Name, err)
+		}
+		var state server.StreamState
+		if err := json.Unmarshal(artifact.State, &state); err != nil {
+			return fmt.Errorf("restore: read %s's recorded state: %w", artifact.Name, err)
+		}
+		visit(config, int64(state.Bytes))
+	}
+	return nil
+}
+
 // RestoreStreams restores every stream snapshot the backup holds through conn,
 // in the JetStream API api addresses, in the manifest's order, by the server's
 // own protocol (package doc, "Restoring").

@@ -276,7 +276,7 @@ func TestATalkThatIsGivenUpIsOver(t *testing.T) {
 	if err := <-over; err == nil || !strings.Contains(err.Error(), "cannot be sent") {
 		t.Errorf("the talk is %v", err)
 	}
-	if heard := d.hears(); heard != "421 4.3.2 This server is stopping, try again later" {
+	if heard := d.hears(); heard != "421 4.3.2 This server has to end the connection, try again later" {
 		t.Errorf("behind that it hears %q", heard)
 	}
 	if left := processes(); len(left) != 1 {

@@ -180,7 +180,19 @@ func composeCeiling(ctx context.Context, turn *turnctx.Turn, seat string, r Requ
 	if strangers(turn, seat, as) {
 		return authz.Ceiling{Kind: authz.CeilingStranger}, nil
 	}
-	return ceilingActingAs(ctx, as, r)
+	return ceilingCarried(ctx, as, turn.WorkingFor, seat, r)
+}
+
+// ceilingCarried is [ceilingActingAs] with whose words the carrier w says the work of
+// seat's turn came with ([types.WorkingFor.OutsidersWords]).
+func ceilingCarried(ctx context.Context, as types.ActsAs, w *types.WorkingFor, seat string, r Requesters) (
+	authz.Ceiling, error) {
+
+	c, err := ceilingActingAs(ctx, as, r)
+	if of, came := w.OutsidersWords(); came && err == nil {
+		c.WordsOf, c.Seat = of, seat
+	}
+	return c, err
 }
 
 // strangers reports a turn of seat acting as nobody and carrying nobody that
@@ -266,7 +278,7 @@ func unknownSender(turn *turnctx.Turn, seat string) bool {
 func WorkingForCeiling(ctx context.Context, w types.WorkingFor, seat string, r Requesters) (authz.Ceiling,
 	error) {
 
-	return ceilingActingAs(ctx, types.ActingAs(seat, "", "", nil, &w), r)
+	return ceilingCarried(ctx, types.ActingAs(seat, "", "", nil, &w), &w, seat, r)
 }
 
 // heldThen is the grants now holds that then held too, each set expanded
@@ -282,25 +294,31 @@ func heldThen(now, then []iam.Grant) []iam.Grant {
 // turn's ceiling ([workingForOf]): a follow-up always names whom it works for,
 // the nobody kind where that turn worked for nobody but its seat (ADR-0212).
 func followUpWorkingFor(c authz.Ceiling) *types.WorkingFor {
-	if w := workingForOf(c); w != nil {
-		return w
+	if c.Kind == authz.CeilingNone {
+		return &types.WorkingFor{Kind: types.WorkingForNobody, WordsOf: c.WordsOf}
 	}
-	return &types.WorkingFor{Kind: types.WorkingForNobody}
+	return workingForOf(c)
 }
 
 // workingForOf is whom a turn's hand-on works for ([types.WorkingFor]), on an
-// ask and every write ([writtenForTurn]): nil for the turn's own seat; the
-// requester's seat, pinned to the grants the ceiling holds them to; a
-// credential with the apps already narrowed here; the same outsider; a stranger
-// for a stranger or a ceiling this build cannot read. It reads the call's bound ceiling
-// ([ceilingOf]) and nothing else, so it cannot drift from the rule every
-// family decides by and nothing the model writes reaches it.
+// ask and every write ([writtenForTurn]): [whomFor], WITH THE WORDS THE WORK CAME
+// WITH, the turn's own seat named then too ([types.WithWords]). It reads the
+// call's bound ceiling ([ceilingOf]) and nothing else, so it cannot drift from
+// the rule every family decides by and nothing the model writes reaches it.
+func workingForOf(c authz.Ceiling) *types.WorkingFor {
+	return types.WithWords(whomFor(c), c.Seat, c.WordsOf)
+}
+
+// whomFor is nil for the turn's own seat; the requester's seat, pinned to the
+// grants the ceiling holds them to; a credential with the apps already narrowed
+// here; the same outsider; a stranger for a stranger or a ceiling this build
+// cannot read.
 //
 // EVERY SEAT HAND-ON PINS, not only one from a pinned turn: the ceiling's
 // grants are already the handing turn's whole reach ([heldThen] narrowed them
 // where its own carrier pinned), so the woken turn never holds more than the
 // handing turn did, and one rule needs no ceiling to remember a pin (ADR-0109).
-func workingForOf(c authz.Ceiling) *types.WorkingFor {
+func whomFor(c authz.Ceiling) *types.WorkingFor {
 	switch c.Kind {
 	case authz.CeilingNone:
 		return nil

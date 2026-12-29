@@ -652,7 +652,6 @@ func TestAHumanSeatIsNeverARunner(t *testing.T) {
 	// as schedule_no_runners rather than as a silent nothing.
 	human := &org.Role{
 		Name: "Sarah Chen", Kind: org.KindHuman,
-		Contact: &org.HumanContact{AtlassianAccountID: "acc-human"},
 	}
 	each := &org.Organization{Name: "Acme", Units: []*org.Unit{{
 		Name: "Quality", Type: org.UnitTypeTeam, Lead: "qa-lead",

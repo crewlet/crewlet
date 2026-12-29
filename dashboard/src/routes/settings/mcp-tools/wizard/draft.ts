@@ -40,7 +40,6 @@ import type {
   McpCheckedTool,
   McpOAuthClient,
   McpToolLevel,
-  McpValueState,
 } from "~/contract/mcp.ts";
 import type { ConfigProblem } from "~/protocol/types.ts";
 import { CLIENT_SECRET } from "../api.ts";
@@ -151,10 +150,7 @@ export interface Draft {
   headers: ValueRow[];
   /** A local server's variables. */
   env: ValueRow[];
-  /**
-   * One instance for the company, or one per agent, chosen on Who gets it. A
-   * server an integration signs in for each agent runs one per agent.
-   */
+  /** One instance for the company, or one per agent, chosen on Who gets it. */
   shared: boolean;
   /** Who gets it: every agent, or the teams and agents its `access` names. */
   access: Access;
@@ -169,11 +165,6 @@ export interface Draft {
   autoAccept: boolean;
   /** The tools the draft's test listed, which the approvals step sets levels on. */
   listed: readonly McpCheckedTool[];
-  /**
-   * The keys an integration fills for each agent, which an edit writes back
-   * as the entry spells them and draws as no row.
-   */
-  bound: readonly string[];
   detected: Detected | null;
   /** The sign-ins the server offers, from the catalogue; null where nobody has said. */
   supported: readonly McpAuthMethod[] | null;
@@ -206,45 +197,30 @@ export function emptyDraft(): Draft {
     levels: {},
     autoAccept: false,
     listed: [],
-    bound: [],
     detected: null,
     supported: null,
   };
 }
 
 /**
- * The sign-in a catalogue entry starts on: its integration where it has one,
- * else the first method it lists, which the catalogue orders by what it
- * recommends.
+ * The sign-in a catalogue entry starts on: the first method it lists, which
+ * the catalogue orders by what it recommends.
  */
 function firstSignIn(entry: McpCatalogueEntry): McpAuthMethod {
-  if (entry.integration) return "integration";
   return entry.auth[0] ?? "none";
 }
 
-/**
- * A catalogue entry's rows for a sign-in, keeping what `current` holds: none the
- * integration sends in its own sign-in unless the entry stores a value, which wins.
- */
-export function catalogueRows(
-  entry: McpCatalogueEntry,
-  signIn: SignInChoice,
-  current: readonly ValueRow[],
-): ValueRow[] {
+/** A catalogue entry's rows, keeping what `current` holds. */
+export function catalogueRows(entry: McpCatalogueEntry, current: readonly ValueRow[]): ValueRow[] {
   const inputs = (entry.transport === "http" ? entry.headers : entry.env).filter(
     (i) => i.value === "",
   );
-  const sent = new Set(
-    signIn === "integration" ? inputs.filter((i) => i.from_integration).map((i) => i.name) : [],
-  );
   const held = new Map(current.map((r) => [r.key.trim(), r]));
-  const rows = inputs
-    .filter((i) => !sent.has(i.name) || held.get(i.name)?.stored)
-    .map((i) => ({
-      ...(held.get(i.name) ?? newRow(i.name)),
-      required: i.required,
-      format: i.format,
-    }));
+  const rows = inputs.map((i) => ({
+    ...(held.get(i.name) ?? newRow(i.name)),
+    required: i.required,
+    format: i.format,
+  }));
   const named = new Set(inputs.map((i) => i.name));
   return [...rows, ...current.filter((r) => !named.has(r.key.trim()))];
 }
@@ -255,7 +231,7 @@ export function catalogueRows(
  */
 export function fromCatalogue(entry: McpCatalogueEntry, base: Draft): Draft {
   const signIn = firstSignIn(entry);
-  const rows = catalogueRows(entry, signIn, []);
+  const rows = catalogueRows(entry, []);
   return {
     ...base,
     catalogue: entry,
@@ -270,7 +246,7 @@ export function fromCatalogue(entry: McpCatalogueEntry, base: Draft): Draft {
     oauthClient: entry.oauth_client || "cimd",
     headers: entry.transport === "http" ? rows : [],
     env: entry.transport === "http" ? [] : rows,
-    shared: !entry.integration,
+    shared: true,
     detected: { auth: signIn, from: "catalogue", title: entry.title, client: entry.oauth_client },
     supported: entry.auth,
   };
@@ -305,18 +281,15 @@ function levelsOf(block: unknown): Pick<Draft, "baseline" | "levels" | "autoAcce
 /**
  * A draft of a saved server, for an edit: the entry as written, each key the
  * server is sent a row marked stored, and the catalogue entry the engine
- * recognises it as. A key an integration fills for each agent is not a row.
+ * recognises it as.
  */
 export function fromServer(
   entity: Record<string, unknown>,
-  values: readonly McpValueState[],
   entry: McpCatalogueEntry | null,
   signIn: McpAuthMethod,
 ): Draft {
-  const bound = new Set(values.filter((v) => v.bound_by).map((v) => v.key));
   const rows = (block: unknown) =>
     Object.keys(isRecord(block) ? block : {})
-      .filter((k) => !bound.has(k))
       .sort((a, b) => a.localeCompare(b))
       .map((k) => newRow(k, { stored: true }));
   const http = entity.transport === "http" || (!entity.command && typeof entity.url === "string");
@@ -349,7 +322,6 @@ export function fromServer(
     access: accessOf(entity.access),
     ...levelsOf(entity.tools),
     shared: entity.shared !== false,
-    bound: [...bound],
     // The methods the entry offers and the one the server uses, which stays
     // choosable even where the catalogue has since stopped listing it.
     supported: entry ? [...new Set<McpAuthMethod>([...entry.auth, signIn])] : null,
@@ -368,11 +340,10 @@ export function rowsOf(d: Draft): ValueRow[] {
 
 /**
  * Whether the draft's rows are sent: a local server's always, a remote one's
- * with a header sign-in, or with an integration's, whose rows are the keys
- * it does not send. An OAuth server's headers are no rows.
+ * with a header sign-in. An OAuth server's headers are no rows.
  */
 export function sendsRows(d: Draft): boolean {
-  return d.transport === "stdio" || d.signIn === "headers" || d.signIn === "integration";
+  return d.transport === "stdio" || d.signIn === "headers";
 }
 
 /** Whether the draft signs in with OAuth, as a person or as a service identity. */
@@ -470,10 +441,8 @@ export function entityOf(d: Draft, base: Record<string, unknown> | null): Record
   }
   // `shared` is written only to say false: unset is the shared default.
   if (!d.shared) out.shared = false;
-  // WHO GETS IT, left out for every agent. A server an integration signs in
-  // for takes its agents from the integration, and the engine refuses
-  // `access` on it.
-  const access = d.signIn === "integration" ? undefined : accessEntity(d.access);
+  // WHO GETS IT, left out for every agent.
+  const access = accessEntity(d.access);
   if (access) out.access = access;
   // THE LEVELS AND AUTO-ACCEPT, left out where none is set: each tool then
   // starts at the level its hints give it, and its changes wait for a review.
@@ -490,10 +459,6 @@ export function entityOf(d: Draft, base: Record<string, unknown> | null): Record
   // THE CATALOGUE'S SWITCHES on a new server only: an edit's are rows, kept as
   // the entry spells them, whatever it was changed to since.
   const block: Record<string, unknown> = base ? {} : { ...fixedValues(d.catalogue) };
-  // Keys an integration fills, which are no row, stay as the entry wrote them.
-  for (const k of d.bound) {
-    if (k in written) block[k] = written[k];
-  }
   // AN OAUTH SERVER'S HEADERS are no row here (its sign-in is the oauth
   // block), so they stay as the entry wrote them.
   if (signsInWithOAuth(d)) Object.assign(block, written);

@@ -39,13 +39,9 @@ roles:
   - name: Founder
     handle: founder
     kind: human
-    contact:
-      atlassian_account_id: acc-founder
   - name: Designer
     handle: designer
     kind: human
-    contact:
-      atlassian_account_id: acc-designer
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)

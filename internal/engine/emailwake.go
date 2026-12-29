@@ -25,9 +25,10 @@ import (
 )
 
 // THE LOOP OF A MAIL SERVER takes each email of the company's book one step further: every
-// server whose door is open runs it. internal/email/book says which steps there are, when one
-// is due and who may take it, so several servers walk one book at once, and a server that ends
-// in the middle of a step leaves an email that is due again.
+// server runs it where the work on emails is safe, and behind a shut door too ([emailNeedsSafe]).
+// internal/email/book says which steps there are, when one is due and who may take it, so several
+// servers walk one book at once, and a server that ends in the middle of a step leaves an email
+// that is due again.
 //
 // A LANE FOR EACH KIND OF STEP, so that none waits for another's: an agent is woken while a
 // slow server takes its time over a delivery.
@@ -111,7 +112,7 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 // emailLoopWorker is the worker that walks lanes.
 func (e *Engine) emailLoopWorker(lanes func(book allEmails) []emailLane) emailWorker {
 	w := &emailWalk{engine: e, lanes: lanes}
-	return emailWorker{name: "loop", need: emailNeedsOpen, run: w.run, stop: w.stop}
+	return emailWorker{name: "loop", need: emailNeedsSafe, run: w.run, stop: w.stop}
 }
 
 // emailWalk is the loop at work. Its lanes begin with the first run and end with the stop.
@@ -338,32 +339,38 @@ func (e *Engine) emailAgentsAway(context.Context, []emailBegun) (email.Ripe, err
 	return r, nil
 }
 
-// emailTextAwaited is how long an agent isn't told of an email whose text this server can't read.
+// emailTextAwaited is how long this server waits for an email that it can't read, before its agent is
+// told of it without the text, and before whoever has waited for a day gets the fixed sentence instead.
 // A store that is away is back within the hour as a rule, and what is lost or damaged stays so.
 // Nobody has measured it.
 const emailTextAwaited = time.Hour
 
-// emailUnread is since when this server has failed to read what an email says. NOT SINCE THE EMAIL
-// IS DUE: that of an agent that was paused is due for days at the first try.
+// emailUnread is when this server first failed to read an email, and when it did last. NOT SINCE THE
+// EMAIL IS DUE: that of an agent that was paused is due for days at the first try. It outlives the loop,
+// or each stop of that would begin the time anew.
 type emailUnread struct {
-	mu    sync.Mutex
-	since map[uuid.UUID]time.Time
+	mu     sync.Mutex
+	failed map[uuid.UUID]emailFailing
 }
 
-// awaited is whether an email whose text can't be read now may still be read soon. What failed
-// longer ago than two of these times was another trouble, or is another server's by now.
+type emailFailing struct{ first, last time.Time }
+
+// awaited is whether an email that can't be read now may still be read soon. Where the last failure is
+// longer ago than that time it was another trouble, or the email is another server's by now.
 func (u *emailUnread) awaited(id uuid.UUID, now time.Time) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	maps.DeleteFunc(u.since, func(_ uuid.UUID, first time.Time) bool { return now.Sub(first) >= 2*emailTextAwaited })
-	first, failed := u.since[id]
-	if !failed {
-		if u.since == nil {
-			u.since = map[uuid.UUID]time.Time{}
+	maps.DeleteFunc(u.failed, func(_ uuid.UUID, f emailFailing) bool { return now.Sub(f.last) >= emailTextAwaited })
+	f, known := u.failed[id]
+	if !known {
+		if u.failed == nil {
+			u.failed = map[uuid.UUID]emailFailing{}
 		}
-		first, u.since[id] = now, now
+		f.first = now
 	}
-	return now.Sub(first) < emailTextAwaited
+	f.last = now
+	u.failed[id] = f
+	return now.Sub(f.first) < emailTextAwaited
 }
 
 // tellOfEmail wakes an agent with an email: one that came for it, or one of its own that it
@@ -372,8 +379,8 @@ func (u *emailUnread) awaited(id uuid.UUID, now time.Time) bool {
 // dropped where a turn has worked it.
 func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Message) error {
 	if m.Late {
-		// WHOEVER WROTE HAS WAITED A DAY, so nobody is woken any more. They get the fixed
-		// sentence, which the book writes as it closes this one.
+		// WHOEVER WROTE HAS WAITED A DAY, so nobody is woken any more. They get the fixed sentence,
+		// which the book writes as it closes this one, unless an answer only waits to leave or it is a stray.
 		return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed})
 	}
 	told := email.Outcome{State: m.State}

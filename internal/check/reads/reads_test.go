@@ -14,21 +14,11 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
-// company is a company whose integrations name values but connect nothing,
-// so no prober is built and no vendor is asked.
+// company is a company with a public host of its own and nothing connected.
 func company() *config.Company {
 	return &config.Company{
 		PublicHosts: []string{"docs.acme-site.example"},
-		Integrations: config.Integrations{
-			GoogleCloud: &config.GoogleCloud{Provisioning: &config.GoogleCloudProvisioning{
-				IdentityProject: "acme-identity"}},
-		},
-		Roles: []config.Role{
-			{Name: "PM", Handle: "pm", Integrations: config.RoleIntegrations{
-				GoogleCloud: &config.RoleGoogleCloud{Projects: []string{"${EXTRA_PROJECT}", "acme-${UNSET_NAME}"}}}},
-			{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				GoogleCloud: &config.RoleGoogleCloud{Projects: []string{"acme-web", "acme-web"}}}},
-		},
+		Roles:       []config.Role{{Name: "PM", Handle: "pm"}, {Name: "SRE", Handle: "sre"}},
 	}
 }
 
@@ -44,20 +34,15 @@ func connections(on map[string]connection.OnAtlas) map[string]connection.Checks 
 	return map[string]connection.Checks{"hub": {Values: map[string][]string{"repo": on["hub"]["repository"]}}}
 }
 
-// EVERY BOUND VALUE IS THE COMPANY'S: config's and the atlas's, a reference
-// resolved and one that does not resolve dropped, and no seat an agent check
-// could ask.
+// EVERY BOUND VALUE IS THE COMPANY'S: what the atlas holds of it, and no seat an
+// agent check could ask.
 func TestEveryBoundValueIsTheCompanys(t *testing.T) {
 	t.Parallel()
-	env := config.NewResolver(config.MapSource{"EXTRA_PROJECT": "acme-kiosk"})
-	r, err := reads.For(t.Context(), company(), env, reads.Deps{Atlas: atlas, Connections: connections})
+	r, err := reads.For(t.Context(), company(), reads.Deps{Atlas: atlas, Connections: connections})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]map[string][]string{
-		"hub":          {"repo": {"acme/docs"}},
-		"google_cloud": {"project": {"acme-identity", "acme-kiosk", "acme-web"}},
-	}
+	want := map[string]map[string][]string{"hub": {"repo": {"acme/docs"}}}
 	if !reflect.DeepEqual(r.Bounds.Values, want) {
 		t.Errorf("the bound values are %v, want %v", r.Bounds.Values, want)
 	}
@@ -72,7 +57,7 @@ func TestEveryBoundValueIsTheCompanys(t *testing.T) {
 // address the atlas holds is that one host alone.
 func TestALookalikeHostIsNotACompanyHost(t *testing.T) {
 	t.Parallel()
-	r, err := reads.ForRuns(t.Context(), company(), nil, reads.Deps{Atlas: atlas})
+	r, err := reads.ForRuns(t.Context(), company(), reads.Deps{Atlas: atlas})
 	if err != nil {
 		t.Fatal(err)
 	}

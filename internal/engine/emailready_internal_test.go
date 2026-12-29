@@ -488,10 +488,11 @@ func TestAMovedServerGoesOnReceiving(t *testing.T) {
 // UNTIL THE WAY OUT HAS BEEN FOUND IN ORDER ONCE NOTHING LEAVES, and from then on nobody waits for a test
 // that can't tell. The door asks none of these, and an operator hears at once only of a no. IT IS PROVEN ANEW
 // once email was off, or the name led to another server, and for each other way out, for which an answer
-// from before says nothing.
+// from before says nothing. The same names written in capitals are no other way out.
 //
 // Mutations, each red: let what hasn't answered hold nothing back; hold back for "can't tell" for good; keep
-// the proof when email goes off, when the name leads elsewhere, or over another domain, name or relay.
+// the proof when email goes off, when the name leads elsewhere, or over another domain, name or relay; have
+// config.DomainName keep the capitals.
 func TestNothingLeavesBeforeTheWayOutIsProven(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -567,6 +568,15 @@ func TestNothingLeavesBeforeTheWayOutIsProven(t *testing.T) {
 			anew(what, true, func() { hasEmail(e, change) })
 		}
 		anew("with another contact", false, func() { hasEmail(e, func(m *config.Email) { m.Contact = "https://example.com/other" }) })
+		anew("with every name in capitals", false, func() {
+			hasEmail(e, func(m *config.Email) {
+				for _, name := range []*config.DomainName{&m.Domain, &m.ServerName, &m.OutgoingName, &m.Relay.Host} {
+					if err := name.UnmarshalText([]byte(strings.ToUpper(string(*name)))); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+		})
 	})
 }
 

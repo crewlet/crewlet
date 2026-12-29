@@ -167,12 +167,12 @@ func TestAProductNobodyConnectedAnswersByItsName(t *testing.T) {
 	if ads.Made || ads.RestsOn() != "suite" || ads.Product != "suite_ads" {
 		t.Errorf("it is %+v, on %q (made: %v)", ads.Ref, ads.RestsOn(), ads.Made)
 	}
-	first := ads.Guide().Prepare[0]
+	first := ads.Guide(nil).Prepare[0]
 	if first.Needs != "suite" || first.Title != "Set up Acme Suite first" || first.Text.String() != "Acme Ads works with what Acme Suite is set up with." {
 		t.Errorf("its guide begins with %+v", first)
 	}
-	if slices.ContainsFunc(ads.Base.Guide().Prepare, func(s setup.Step) bool { return s.Needs != "" }) {
-		t.Errorf("the module's own begins with %+v", ads.Base.Guide().Prepare)
+	if slices.ContainsFunc(ads.Base.Guide(nil).Prepare, func(s setup.Step) bool { return s.Needs != "" }) {
+		t.Errorf("the module's own begins with %+v", ads.Base.Guide(nil).Prepare)
 	}
 	other := suiteOf(t, moduletest.Suite(), "integrations: {suite: {}, sms: {base: suite, product: suite_sms}}\n")
 	if of, err := connection.Of(other, "sms"); !errors.Is(err, connection.ErrNone) {
@@ -181,6 +181,28 @@ func TestAProductNobodyConnectedAnswersByItsName(t *testing.T) {
 	none := suiteOf(t, moduletest.Suite(), "")
 	if _, err := connection.Of(none, "suite_ads"); !errors.Is(err, connection.ErrNone) || !slices.Equal(connection.Names(none), []string{"suite"}) {
 		t.Errorf("without a connection to its module it answers %v, of %q", err, connection.Names(none))
+	}
+}
+
+// A PRODUCT'S STEPS SAY WHAT THE COMPANY ANSWERED FOR ITS BASE, in a name to copy as much as
+// among words: the product's own form has no such box, so nothing on the page could fill the
+// place. Mutation: leave it to the form, as an answer of the product's is.
+func TestAProductsStepsAreFilledFromItsBase(t *testing.T) {
+	t.Parallel()
+	definition := strings.Replace(moduletest.Suite(), "hosts: [ads.suite.example.com]\n", "hosts: [ads.suite.example.com]\n"+
+		"company: {steps: [\"In {base.account}, invite **crewlet@{base.account}.example.com** at [Ads](https://ads.suite.example.com/{base.account}).\"]}\n", 1)
+	for account, want := range map[string]string{
+		"{account: acme}": "In acme, invite crewlet@acme.example.com at Ads. https://ads.suite.example.com/acme",
+		"{}":              "In the account of Acme Suite, invite crewlet@the account of Acme Suite.example.com at Ads. ",
+	} {
+		ads, err := connection.Of(suiteOf(t, definition, "integrations: {suite: {settings: "+account+"}}\n"), "suite_ads")
+		if err != nil {
+			t.Fatal(err)
+		}
+		step := ads.Guide(variables{}.read).Prepare[1].Text
+		if got := step.String() + " " + strings.Join(step.URLs(), " "); got != want {
+			t.Errorf("with %s the step is %q, want %q", account, got, want)
+		}
 	}
 }
 

@@ -174,13 +174,21 @@ func (w *world) mail(from email.Party, to ...string) email.Arrival {
 	n := w.next()
 	text := fmt.Sprintf("Text %d.", n)
 	a := email.Arrival{
-		Case: email.Case{Writer: from, Copy: text}, With: "prompt 1, model a, model b", SPF: true, Kind: email.KindMail,
+		Case: email.Case{Writer: from, Copy: text}, With: "prompt 1, model a, model b", SPF: true, Own: true, Kind: email.KindMail,
 		Subject: fmt.Sprintf("Subject %d", n), MessageID: fmt.Sprintf("%d@mail.example", n), Date: w.time(),
 		Original: strings.NewReader(text), Size: int64(len(text)),
 	}
 	for _, agent := range to {
 		a.To = append(a.To, email.Target{Agent: agent})
 	}
+	return a
+}
+
+// stray is a new email of somebody's of which nothing shows that he sent it to these agents, since
+// somebody else brings a copy.
+func (w *world) stray(from email.Party, to ...string) email.Arrival {
+	a := w.mail(from, to...)
+	a.SPF, a.Own, a.Stray = false, false, true
 	return a
 }
 
@@ -237,8 +245,13 @@ func (w *world) look(a email.Arrival) email.Standing {
 	return s
 }
 
+// take is what becomes of an email. The word that it has was given about its conversation as it stands now,
+// as whoever brings one in asks for it.
 func (w *world) take(a email.Arrival) email.Standing {
 	w.Helper()
+	if a.Word != "" {
+		a.Joins = w.look(again(a)).Joins
+	}
 	s, err := w.book.Take(w.Context(), a)
 	w.must(err, "take")
 	return s

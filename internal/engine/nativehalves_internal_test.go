@@ -8,16 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/accessreview"
-	"github.com/crewlet/crewlet/internal/alarmwake"
-	"github.com/crewlet/crewlet/internal/artifactsdomain"
-	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
-	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
-	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -25,18 +20,16 @@ import (
 
 // EVERY READER OF WHICH HALVES A NODE RUNS AGREES, because each reads them
 // from [Engine.nativeHalves] rather than from the two runtime pointers itself.
-// Readers that disagree route a half's changes to seats handed no tool for it,
-// or hand tools for a half whose changes wake nobody, once a runtime is built
-// with one half and not the other. So this walks every shape a node's runtime
+// Readers that disagree hand tools for a half that seat admission does not wait
+// on, once a runtime is built with one half and not the other. So this walks every shape a node's runtime
 // takes (none, a data node's own with each half, a node without `data` with
-// each half) and asks each reader: the operator, the seats' tracker,
-// knowledge-base and chat seams, the inbound parsers, the knowledge searcher
-// and the skill source.
+// each half) and asks each reader: the operator, the tracker, knowledge-base
+// and chat seams, the seats' tools, the knowledge searcher and the skill source.
 func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 	t.Parallel()
 	router := halvesRouter(t)
 	own := ownRuntime
-	company := &Company{Config: &config.Company{
+	company := &Company{Org: &org.Organization{}, Config: &config.Company{
 		Knowledge: config.Knowledge{Backend: config.KnowledgeDoclet},
 	}}
 	for _, tc := range []struct {
@@ -44,11 +37,10 @@ func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 		native        *native
 		remote        *remoteNative
 		tracker, wiki bool
-		// chat is the company running Chatlet, whose changes the chat
-		// parser routes and whose seams the seats are handed.
+		// chat is the company running Chatlet, whose seams the seats are
+		// handed.
 		chat bool
-		// code is the company hosting its repositories in the engine, whose
-		// changes the code parser routes.
+		// code is the company hosting its repositories in the engine.
 		code bool
 		// walk is the skill walk the node takes, by the method's name, or
 		// "" where it reads no Doclet skills at all.
@@ -84,6 +76,7 @@ func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := &Engine{router: router, mode: statelog.ModeNormal}
+			e.epoch.current.Store(company)
 			if tc.native != nil {
 				e.native.Store(tc.native)
 			}
@@ -105,31 +98,14 @@ func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 			if _, ok := e.chatHalves(); ok != tc.chat {
 				t.Errorf("the seats are handed chat tools = %v, want %v", ok, tc.chat)
 			}
-			var routed []string
-			parsers, prompts := e.nativeParsers(company)
-			for _, p := range parsers {
-				routed = append(routed, p.Source())
+			if _, ok := OperatorCode(e); ok != tc.code {
+				t.Errorf("Gitlet is served = %v, want %v", ok, tc.code)
 			}
-			// THE ALARMS' WAKES ROUTE ON EVERY NODE, whatever halves it runs
-			// (routed by the chart alone), AND THE ACCESS REVIEWS (which name
-			// their seat and read no row), artifact comments (whose record
-			// carries its routing) and emails (whose wake names its agent).
-			want := []string{alarmwake.Source, accessreview.Source, atlaswake.Source, artifactsdomain.Source, emailwake.Source}
-			if tc.tracker {
-				want = append(want, worklet.Source)
-			}
-			if tc.wiki {
-				want = append(want, doclet.Source)
-			}
-			if tc.chat {
-				want = append(want, chatlet.Source)
-			}
-			if tc.code {
-				want = append(want, gitlet.Source)
-			}
-			if !slices.Equal(routed, want) || len(prompts) != len(want) {
-				t.Errorf("the inbound edge routes %v with %d prompts, want %v",
-					routed, len(prompts), want)
+			work, pages, rooms := e.workDeps(company), e.pageDeps(company), e.chatDeps(company)
+			if work.Reader != nil != tc.tracker || pages.Reader != nil != tc.wiki || rooms.Reader != nil != tc.chat {
+				t.Errorf("an agent has the tracker's tools = %v, the knowledge base's = %v and the chat's = %v, "+
+					"want %v, %v and %v", work.Reader != nil, pages.Reader != nil, rooms.Reader != nil,
+					tc.tracker, tc.wiki, tc.chat)
 			}
 			if got := e.Knowledge() != nil; got != tc.wiki {
 				t.Errorf("a knowledge searcher handed out = %v, want %v", got, tc.wiki)
@@ -279,19 +255,15 @@ func TestANodeInAMaintenanceModeHandsOutNoWriterWhateverItHolds(t *testing.T) {
 // acknowledges one from a declared source this company does not run. So one
 // routed and not declared circles its group for ten minutes, then waits in the
 // dead letters for a build that already runs; one declared and never routed is
-// a newer build's acknowledged away. Read off a node running every half.
+// a newer build's acknowledged away. Read off a node that runs no half, since
+// every node routes them all ([TestANodeBuiltBeforeAMoveWakesTheAgents]).
 //
 // Mutation: leave a source out of declaredInboundSources, or add one no parser
 // routes, and the two sets differ.
 func TestEveryFirstPartySourceTheEngineRoutesIsDeclared(t *testing.T) {
 	t.Parallel()
-	e := &Engine{}
-	e.remote.Store(&remoteNative{tracker: true, wiki: true, chat: true,
-		built: builtWith{code: config.CodeGitlet}})
 	var routed []string
-	parsers, _ := e.nativeParsers(&Company{Config: &config.Company{
-		Knowledge: config.Knowledge{Backend: config.KnowledgeDoclet},
-	}})
+	parsers, _ := (&Engine{}).nativeParsers(&Company{Config: &config.Company{}})
 	for _, p := range parsers {
 		routed = append(routed, p.Source())
 	}

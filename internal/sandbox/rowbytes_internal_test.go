@@ -1201,7 +1201,8 @@ func worstRow(t *testing.T) PendingRun {
 	// constituents too), each at the sixty-four bytes this model gives an id.
 	workingFor := func() *types.WorkingFor {
 		return &types.WorkingFor{Kind: types.WorkingForKind(plain(32)), Seat: plain(iam.MaxLogin),
-			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps), Grants: new(slices.Clone(iam.AllGrants))}
+			Login: plain(iam.MaxLogin), Apps: slices.Clone(iam.Apps), Grants: new(slices.Clone(iam.AllGrants)),
+			WordsOf: types.EmailConversation(uuid.Max)}
 	}
 	// THE CALLS THE JOB PARKED ON, as many as it may ([MaxParkedCalls]), each
 	// tool name at its bound in its most-escaping bytes, each marked the ask and

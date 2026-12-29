@@ -7,11 +7,12 @@
 //
 // AN EMAIL THAT CAME for it. The turn gets the reading copy whole and as the check read it,
 // in the engine's fence, and before it what the engine knows: who wrote and what proves it,
-// whom the turn works for and what they may get, until when they wait for an answer, and
-// where the company's people open the email as it came. Of an email that goes on in a thread
-// only that one is given, since its conversation goes on as well. One from a system that the
-// company listed has the job on top that the company gave the agent for it: that is the
-// company's word, and the email below it is nobody's order.
+// whether nothing shows that they sent it here, whom the turn works for and what they may get,
+// until when they wait for an answer, and where the company's people open the email as it
+// came. Of an email that goes on in a thread only that one is given, since its conversation
+// goes on as well. One from a system that the company listed has the job on top that the
+// company gave the agent for it: that is the company's word, and the email below it is nobody's
+// order.
 //
 // AN EMAIL OF ITS OWN that needs it once more ([Told]): the check wants other words, or it
 // will not leave or did not arrive. The reason is one of a closed list and said in the
@@ -34,10 +35,16 @@
 //
 // # Whom the turn works for
 //
-// Whoever is on the other side of the thread, in both cases: one of the company's people as
-// in chat, an outsider by the thread they wrote in ([types.OutsiderOf]), and for a system or a
-// site that the company listed the agent itself. The conversation is the thread
-// ([types.EmailConversation]).
+// Of an email that came, and of what became of an answer to one, whoever is on the other side of
+// the thread: one of the company's people as in chat, an outsider by the thread they wrote in
+// ([types.OutsiderOf]), and for a system or a site that the company listed the agent itself.
+//
+// WHAT BECAME OF AN EMAIL THAT ANSWERS NOBODY IS FOR WHOEVER ASKED FOR IT, within what the turn
+// held that wrote it ([Request.For]), and for the agent itself where nobody had. Whoever it went
+// to has not written yet, and their apps are not what the agent goes by as it looks for another
+// way. One that doesn't say who asked is told as a stranger's.
+//
+// The conversation is the thread in each case ([types.EmailConversation]).
 package emailwake
 
 import (
@@ -92,8 +99,15 @@ type Request struct {
 	Name    string    `json:"name,omitempty" untrusted:"name"`
 	Seat    string    `json:"seat,omitempty"`
 	Proof   string    `json:"proof,omitempty"`
-	// Account is whose the seat of a person was as the wake was asked for. By the time its
-	// turn starts they can have left, and the seat can be somebody else's.
+	// Doubt is why an outsider with a colleague's address is one ([email.Party.Doubt]).
+	Doubt email.Doubt `json:"doubt,omitempty"`
+	// Stray is one that came of which nothing shows that its writer sent it to the company
+	// ([email.Message.Stray]). It can be answered until AnswerBy, which nobody was promised.
+	Stray bool `json:"stray,omitempty"`
+	// For is whom an email of the agent's was written for that answers none ([email.Message.For]).
+	For *types.WorkingFor `json:"for,omitempty"`
+	// Account is that of the person whom the turn works for, as the wake was asked for. By the
+	// time the turn starts they can have left, and their seat can be somebody else's.
 	Account string `json:"account,omitempty"`
 
 	// Task is the agent's job with an email of a system that the company listed, in the words of
@@ -138,26 +152,29 @@ func BegunWith(m email.Message, body email.Body, itself bool) Begun {
 }
 
 // Of is the wake for m, whose Text is text. original is where people open it, if anywhere.
-// Whoever asks for the wake adds the Account of a person, which the book does not keep.
+// Whoever asks for the wake adds the Account, as it is by then.
 func Of(m email.Message, text, original string) Request {
 	r := Request{
 		Agent: m.Agent, Email: m.ID, Thread: m.Thread, State: m.State, At: m.At, AnswerBy: m.AnswerBy,
-		Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat, Proof: m.Party.Proof,
+		Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat, Proof: m.Party.Proof, Doubt: m.Party.Doubt,
 		Text: text, Original: original,
 	}
 	if m.Out {
-		r.Rewrites, r.Why, r.Answer = m.Rewrites, whyOf(m), m.Kind == email.KindAnswer
+		r.Rewrites, r.Why, r.Answer, r.For = m.Rewrites, whyOf(m), m.Kind == email.KindAnswer, m.For
 		// Its party is whom it went to. Nothing they said is in it, nothing was proven, and
 		// nobody sent an original.
-		r.Name, r.Proof, r.Original = "", "", ""
+		r.Name, r.Proof, r.Doubt, r.Original = "", "", "", ""
 	} else {
-		r.State = email.StateAccepted
+		r.State, r.Stray = email.StateAccepted, m.Stray
 	}
 	return r
 }
 
 // told is whether r is about an email of the agent's own.
 func (r Request) told() bool { return slices.Contains(Told, r.State) }
+
+// forItsAsker is whether it tells of one that answers nobody, and so works for whoever asked for it.
+func (r Request) forItsAsker() bool { return r.told() && !r.Answer }
 
 // ErrNotARequest is a delivery under [Source] that carries no wake this build can read.
 var ErrNotARequest = errors.New("emailwake: the delivery is no wake of an email")
@@ -174,7 +191,7 @@ func (r Request) check() error {
 		return fmt.Errorf("%w: it names no email or no thread", ErrNotARequest)
 	case r.State == "" || r.Who == "":
 		return fmt.Errorf("%w: it does not say where email %s stands or who is on the other side", ErrNotARequest, r.Email)
-	case r.Who == email.WhoPerson && (r.Seat == "" || r.Account == ""):
+	case r.Who == email.WhoPerson && (r.Seat == "" || r.Account == "" && !r.forItsAsker()):
 		return fmt.Errorf("%w: it names no seat or no account for the person of email %s", ErrNotARequest, r.Email)
 	case r.At.IsZero():
 		return fmt.Errorf("%w: it does not say when email %s came", ErrNotARequest, r.Email)
@@ -247,8 +264,9 @@ func OriginalPath(id uuid.UUID) string { return "/email/messages/" + id.String()
 type Why string
 
 // WhyAddress is an address that does not exist, WhyTried one whose mail server never took the
-// email, WhyLeft one that was a colleague's and is none's any more, WhyUnfit an email that
-// Crewlet itself could not send, and WhyUnread one that it could not read. WhyFull, WhySpam and
+// email, WhyTwice one whose server took it twice and gave no answer, WhyLeft one that was a
+// colleague's and is none's any more, WhyUnfit an email that Crewlet itself could not send, and
+// WhyUnread one that it could not read. WhyFull, WhySpam and
 // WhyUnsaid are of one that a mail server took and sent back. Every other reason is a word of
 // the check ([email.Rewrites]), or one of the book's own.
 const (
@@ -257,6 +275,7 @@ const (
 	WhySpam    Why = book.ReasonSpam
 	WhyUnsaid  Why = book.ReasonUnsaid
 	WhyTried   Why = book.ReasonTries
+	WhyTwice   Why = book.ReasonTwice
 	WhyLeft    Why = book.ReasonLeft
 	WhyUnfit   Why = book.ReasonUnfit
 	WhyUnread  Why = book.ReasonUnread
@@ -269,8 +288,8 @@ const (
 // Valid reports a reason of the list.
 func (w Why) Valid() bool {
 	return email.Word(w).Rewrite() ||
-		slices.Contains([]Why{WhyAddress, WhyFull, WhySpam, WhyUnsaid, WhyTried, WhyLeft, WhyUnfit, WhyUnread, WhyStopped,
-			WhySilent, WhyBroken, WhyDomain}, w)
+		slices.Contains([]Why{WhyAddress, WhyFull, WhySpam, WhyUnsaid, WhyTried, WhyTwice, WhyLeft, WhyUnfit, WhyUnread,
+			WhyStopped, WhySilent, WhyBroken, WhyDomain}, w)
 }
 
 // whyOf is why m stands where it does, and nothing where that would be somebody else's words.

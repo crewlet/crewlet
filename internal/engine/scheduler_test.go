@@ -63,8 +63,6 @@ providers:
 roles:
   - name: Founder
     kind: human
-    contact:
-      atlassian_account_id: acc-founder
 `
 
 // A COMPANY WITH AN AGENT SEAT ARMS THE LOOP THOUGH IT DECLARES NO SCHEDULE:

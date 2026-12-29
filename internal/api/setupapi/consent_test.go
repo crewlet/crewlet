@@ -105,7 +105,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	}{
 		{"no_address", "no_external_url", http.StatusConflict},
 		{"turned_off", "vendor_refused", http.StatusConflict},
-		{"jira", "unknown_kind", http.StatusNotFound},
+		{"nobodys", "unknown_kind", http.StatusNotFound},
 	} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/"+c.kind+"/consent", "{}", nil)
 		if got := decode(t, res); res.Code != c.status || got["error"] != c.code {
@@ -123,7 +123,7 @@ func TestAConsentSignInIsStartedReadAndGivenUpThroughSetup(t *testing.T) {
 	if got := decode(t, res); res.Code != http.StatusOK || got["revocation"] != "shared" {
 		t.Errorf("a sign-out = %d %v", res.Code, got)
 	}
-	if res := s.do(t, http.MethodDelete, "/setup/integrations/jira/consent", "", nil); res.Code != http.StatusNotFound {
+	if res := s.do(t, http.MethodDelete, "/setup/integrations/nobodys/consent", "", nil); res.Code != http.StatusNotFound {
 		t.Errorf("a sign-out nobody signed in to = %d", res.Code)
 	}
 

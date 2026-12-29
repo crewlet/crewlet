@@ -23,6 +23,7 @@ func TestWhatIsFetchedStandsWhereItMay(t *testing.T) {
 		"an event that fetches nothing": {fetch, "", "webhook.events[1].title[0] reads what the program fetched, and nothing is for this event"},
 		"which event it is":             {"when: {type: note.added}", "when: {fetched.kind: note}", "asked only once the event is known"},
 		"who acted":                     {who, "      by: fetched.writer\n      about: note.id\n", "who acted has to stand in the delivery"},
+		"who acted, beside a name":      {who, "      by: {account: fetched.writer, name: note.by}\n      about: note.id\n", "who acted has to stand in the delivery"},
 		"what the engine is told": {fetch, fetch + "      tells: {change: {address: fetched.url, state: merged}}\n",
 			"takes this from the delivery before anything is fetched"},
 		"the id of a delivery":   {"  id: id\n", "  id: fetched.id\n", "webhook.id reads what the program fetched, and only an event has that"},

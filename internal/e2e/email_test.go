@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
@@ -198,7 +199,7 @@ func (o *outside) writes(ctx context.Context, i int) error {
 		return err
 	}
 	if _, err := io.WriteString(w, "From: Ada <ada@client.example>\r\nTo: postmaster@"+mailDomain+"\r\nSubject: Better pills\r\n"+
-		"Message-ID: <1@client.example>\r\nDate: Mon, 28 Dec 2026 09:00:00 +0000\r\n\r\nBuy them today.\r\n"); err != nil {
+		"Message-ID: <1@client.example>\r\nDate: "+time.Now().Format(time.RFC1123Z)+"\r\n\r\nBuy them today.\r\n"); err != nil {
 		return err
 	}
 	return w.Close() // whose error is what the member says of the email

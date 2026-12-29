@@ -74,6 +74,9 @@ func readsOver(t *testing.T, s *shelf, woke email.Message) (call func(from strin
 	t.Helper()
 	deps := gated(fullDeps(t))
 	deps.Email, deps.Emails = emailDepsOver(s), emailPastOver(&heldRows{})
+	if woke.Out {
+		woke.State = email.StateUnsure // as its agent heard of it: of one that is on its way it hears nothing
+	}
 	tool, turn := registered(t, deps, builtin.ReadEmailTool), (&mails{T: t}).turnOf(woke)
 	return func(from string) tools.Result {
 		args := map[string]any{}
@@ -89,7 +92,7 @@ type readAnswer struct {
 	Emails []struct {
 		ID                                                  uuid.UUID
 		From, To, Address, Name, Colleague, Subject, Stands string
-		Text, Part                                          string
+		Text, Part, Doubt                                   string
 		AnswerBy                                            *time.Time `json:"answer_by"`
 	}
 	Next, Older string
@@ -175,13 +178,17 @@ func describe(s *shelf, word string) string {
 // company, and the whole answer says so once more. Only of somebody who still waits it is said
 // that they do, and of one that a budget holds back, not that it is on its way. Of the fixed sentence
 // there is no text. Of one of the agent's own that answers nobody it says to whom it went, and about what.
+// Whoever writes from a colleague's address without a sign that they sent it here is an outsider, and it says why.
+// Of an email that nothing shows was sent to the company it says that too, and that nobody waits.
 //
 // Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words; or
-// leave out whom the agent wrote to, or that an email has no room.
+// leave out whom the agent wrote to, that an email has no room, that one is a stray, or why nobody can
+// tell what became of one.
 func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	by := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
 	outsiders, colleagues := partyOf(t, email.WhoOutsider), partyOf(t, email.WhoPerson)
+	doubted := email.Party{Who: email.WhoOutsider, Address: colleagues.Address, Doubt: email.DoubtReceiver}
 	for name, c := range map[string]struct {
 		m                    email.Message
 		from, stands, fenced string
@@ -192,6 +199,16 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			"they", "they wait for your answer", "source=email trust=colleague authors=human:founder"},
 		"an outsider who doesn't": {email.Message{State: email.StateClosed, Reason: book.ReasonNoAnswer, Party: outsiders},
 			"they", "it needs no answer", "source=email trust=external authors=unknown"},
+		"a colleague's address, of which nothing shows that they sent it": {email.Message{State: email.StateHanded, AnswerBy: by, Party: doubted},
+			"they", "they wait for your answer", "source=email trust=external authors=unknown"},
+		"one that nothing shows was sent here": {email.Message{State: email.StateHanded, AnswerBy: by, Party: outsiders, Stray: true},
+			"they", "you can answer it, but nobody was promised an answer", "source=email trust=external authors=unknown"},
+		"the same from a colleague's address": {email.Message{State: email.StateAccepted, AnswerBy: by, Party: doubted, Stray: true},
+			"they", "you can answer it, but nobody was promised an answer", "source=email trust=external authors=unknown"},
+		"the same after its day": {email.Message{State: email.StateClosed, Reason: book.ReasonStray, Party: outsiders, Stray: true},
+			"they", "nobody answered it, and they were told nothing", "source=email trust=external authors=unknown"},
+		"an answer to such an address": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindAnswer, Party: doubted},
+			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
 		"a system": {email.Message{State: email.StateHanded, Party: partyOf(t, email.WhoSystem)},
 			"they", "it needs no answer", "source=email trust=external authors=unknown"},
 		"a site": {email.Message{State: email.StateAccepted, Party: partyOf(t, email.WhoSite)},
@@ -209,6 +226,10 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 		"its own that has no room": {email.Message{State: email.StateWaiting, Reason: book.ReasonNoRoom, Due: by, Out: true,
 			Kind: email.KindAnswer, Party: outsiders}, "you",
 			"it has not left: the limit for emails is used up. It leaves by itself, not before 8 December, 09:00 UTC",
+			"source=email trust=own authors=agent:agent-cto"},
+		"its own that may have arrived": {email.Message{State: email.StateUnsure, Reason: book.ReasonLeft, Out: true, Kind: email.KindColleague,
+			Party: colleagues}, "you",
+			"it may have arrived, and nobody can tell: a mail server took all of it once, and gave no answer. Nobody active in the company has this address any more.",
 			"source=email trust=own authors=agent:agent-cto"},
 		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
 			"the company", "delivered", ""},
@@ -243,6 +264,16 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 				(e.Address != "") == c.m.Out || (e.Colleague == "founder") != (!c.m.Out && c.m.Party.Who == email.WhoPerson) ||
 				(a.HowToRead == "") != c.m.Out || e.To != to || e.Subject != subject {
 				t.Errorf("the email is shown as %+v, read as %q", e, a.HowToRead)
+			}
+			var doubts []string
+			if c.m.Party.Doubt != "" && !c.m.Out {
+				doubts = append(doubts, "the address is a colleague's, but nothing shows that they sent it to you then, since neither To nor Cc names the agent")
+			}
+			if c.m.Stray {
+				doubts = append(doubts, "nothing shows that they sent it to the company: it may be a copy that somebody else sent on")
+			}
+			if want := strings.Join(doubts, ", and "); e.Doubt != want {
+				t.Errorf("what nothing shows of the email is told as %q, want %q", e.Doubt, want)
 			}
 			if text == "" {
 				if e.Text != "" {

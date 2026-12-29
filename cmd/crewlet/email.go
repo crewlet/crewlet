@@ -104,6 +104,7 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 type emailStanding struct {
 	Enabled bool `json:"enabled"`
 	On      bool `json:"on"`
+	Leaves  bool `json:"leaves"`
 	Off     []struct {
 		Why  string `json:"why"`
 		Said string `json:"said"`
@@ -127,6 +128,7 @@ type emailStanding struct {
 		Said    bool      `json:"said"`
 		State   string    `json:"state"`
 		Takes   bool      `json:"takes"`
+		Works   bool      `json:"works"`
 		Since   time.Time `json:"since"`
 		Address string    `json:"address"`
 		Tests   []struct {
@@ -254,6 +256,13 @@ func renderEmail(w io.Writer, s emailStanding) {
 		}
 	case taking == 0:
 		fmt.Fprintln(w, "Email is on, and no server takes any now: "+cmp.Or(s.noServer(), "see what its tests say."))
+		if s.works() {
+			written := "waits until the tests below let it leave"
+			if s.Leaves {
+				written = "leaves all the same"
+			}
+			fmt.Fprintf(w, "What was taken before still reaches your agents, and what they write %s.\n", written)
+		}
 	default:
 		fmt.Fprintf(w, "Email is on, and %s.\n", words.Count(taking, "server takes it", "servers take it"))
 	}
@@ -279,6 +288,16 @@ func (s emailStanding) taking() (servers int) {
 		}
 	}
 	return servers
+}
+
+// works is whether a server works on the emails that were taken.
+func (s emailStanding) works() bool {
+	for _, n := range s.Nodes {
+		if n.Works {
+			return true
+		}
+	}
+	return false
 }
 
 // renderServers prints how each server's door stands, and what its tests found. A SERVER THAT

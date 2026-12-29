@@ -36,7 +36,10 @@ func TestATenantOwnsTheNameBelowItsService(t *testing.T) {
 }
 
 // A NAME IS WITHIN A DOMAIN WHERE ITS LAST LABELS ARE THAT ONE'S, whole ones: notexample.com has
-// nothing to do with example.com.
+// nothing to do with example.com. LETTER FOR LETTER, since whoever asks has both in one spelling: in
+// another it is a mistake of the code that hands it on, and shows.
+//
+// Mutation: compare without case.
 func TestANameIsWithinADomainByWholeLabels(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -45,8 +48,8 @@ func TestANameIsWithinADomainByWholeLabels(t *testing.T) {
 	}{
 		{"example.com", "example.com", true},
 		{"mail.example.com", "example.com", true},
-		{"a.b.Mail.Example.COM", "mail.example.com", true},
-		{"mail.example.com", "Example.Com", true},
+		{"a.b.mail.example.com", "mail.example.com", true},
+		{"mail.example.com", "Example.com", false},
 		{"notexample.com", "example.com", false},
 		{"example.com", "mail.example.com", false},
 		{"example.com.example.net", "example.com", false},

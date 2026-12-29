@@ -47,11 +47,6 @@ export interface LaneWords {
    * ("an hour"), where the lane's credential is issued rather than sealed.
    */
   issued?: string;
-  /**
-   * What the details add beside the settings Crewlet puts in a seat's box,
-   * where the CLI they serve has to come with the box image.
-   */
-  boxNote?: string;
 }
 
 /** What a credential the account still holds besides the sealed one is called: one of them, and several. */
@@ -68,55 +63,6 @@ const GENERIC: LaneWords = {
 };
 
 export const LANE_WORDS: Record<string, LaneWords> = {
-  jira: {
-    name: "Jira",
-    access: "Project role",
-    turnOn:
-      "Turning it on creates an Atlassian service account and adds it to the chosen project role.",
-    off: "Crewlet removes the account from its Jira project roles and narrows its API token to Confluence, or revokes the token when Confluence is also off. Atlassian product access is one grant for every agent and stays, since Atlassian has no documented way to remove it.",
-    remove:
-      "With both products off, Crewlet deletes the service account. Its issues and comments keep its name.",
-    rotate:
-      "Crewlet mints a new API token for the service account and revokes the old one, for Jira and Confluence alike.",
-    scope: { noun: "Projects", singular: "project", empty: "No project" },
-    tool: "Crewlet's own Jira tools",
-  },
-  confluence: {
-    name: "Confluence",
-    access: "Space role",
-    turnOn:
-      "Turning it on creates an Atlassian service account and gives it the chosen space role.",
-    off: "Crewlet removes the account's Confluence space access and narrows its API token to Jira, or revokes the token when Jira is also off. Atlassian product access is one grant for every agent and stays, since Atlassian has no documented way to remove it.",
-    remove:
-      "With both products off, Crewlet deletes the service account. Its pages keep their author.",
-    rotate:
-      "Crewlet mints a new API token for the service account and revokes the old one, for Jira and Confluence alike.",
-    scope: { noun: "Spaces", singular: "space", empty: "No space" },
-    tool: "Crewlet's own Confluence tools",
-  },
-  google_cloud: {
-    name: "Google Cloud",
-    access: "Roles on its projects",
-    turnOn:
-      "Turning it on creates a Google Cloud service account for the agent and grants it the chosen level's roles on its projects.",
-    off: "Crewlet disables the agent's service account, so it loses Google Cloud at once, and removes its roles on every chosen project. The account and its audit history stay, so turning it back on keeps the same identity.",
-    remove: "Crewlet deletes the service account. Cloud Audit Logs keep its entries.",
-    rotate: "Google issues the agent's token for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Projects",
-      singular: "project",
-      empty: "No project",
-      none: "No projects are set up for Crewlet yet",
-      noneLink: {
-        label: "Prepare a project",
-        doc: "google-cloud",
-        anchor: "prepare-a-project-for-crewlet",
-      },
-    },
-    tool: "Google Cloud MCP servers, one set per agent",
-    issued: "an hour",
-    boxNote: "gcloud token file provided; the Google Cloud CLI must be in the box image",
-  },
   ssh: {
     name: "SSH",
     access: "Level on its servers",

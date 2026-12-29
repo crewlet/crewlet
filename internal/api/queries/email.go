@@ -51,15 +51,22 @@ type EmailStatus struct {
 	Nodes []EmailNode `json:"nodes"`
 }
 
-// EmailStop is the stop of the company's email as an answer carries it: with its version,
-// which whoever lifts it names.
+// EmailStop is the stop of the company's email as an answer carries it: who stopped it, why and
+// when, with its version, which whoever lifts it names. What only the engine reads of a
+// [coord.EmailStop] has no field here, so that no reader is promised one that never comes.
 type EmailStop struct {
-	coord.EmailStop
-	Version uint64 `json:"version"`
+	By         string        `json:"by"`
+	ByKind     iam.ActorKind `json:"by_kind"`
+	OperatorID string        `json:"operator_id,omitempty"`
+	Reason     string        `json:"reason" untrusted:"fence"`
+	At         time.Time     `json:"at"`
+	Version    uint64        `json:"version"`
 }
 
 // NewEmailStop is s as an answer carries it.
-func NewEmailStop(s coord.EmailStop) EmailStop { return EmailStop{EmailStop: s, Version: s.Version} }
+func NewEmailStop(s coord.EmailStop) EmailStop {
+	return EmailStop{By: s.By, ByKind: s.ByKind, OperatorID: s.OperatorID, Reason: s.Reason, At: s.At, Version: s.Version}
+}
 
 // EmailNode is one node's part in the company's email, as it says it on its status record.
 type EmailNode struct {
@@ -81,7 +88,9 @@ type EmailNode struct {
 	// Takes is whether it takes email at this moment: its door is open, and neither the test of a checking
 	// model nor `room` says no ([engine.TakesEmail]).
 	Takes bool `json:"takes"`
-	// Sends is whether what agents write leaves from it at this moment ([coord.MailStatus.Sends]).
+	// Works is whether it works on the emails that were taken, behind a shut door too, and Sends whether
+	// what agents write leaves from it at this moment ([coord.MailStatus]).
+	Works bool `json:"works"`
 	Sends bool `json:"sends"`
 	// Tests is what each of its tests found. Always a list.
 	Tests []coord.MailTest `json:"tests"`
@@ -141,7 +150,7 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 		node := EmailNode{Node: id, Server: placement.FromMeta(id, lease.Meta).RunsMail(), State: coord.MailOff, Tests: []coord.MailTest{}}
 		if m := records[id].Mail; m != nil {
 			node.Said, node.Carries, node.State, node.Since, node.Address = true, m.Carries, m.State, m.Since, m.Address
-			node.Takes, node.Sends = engine.TakesEmail(m), m.Sends
+			node.Takes, node.Works, node.Sends = engine.TakesEmail(m), m.Works, m.Sends
 			node.Tests = append(node.Tests, m.Tests...)
 			mails = append(mails, m)
 		}

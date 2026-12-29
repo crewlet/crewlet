@@ -45,7 +45,7 @@ type askedBook struct {
 func newAskedBook(c *Company) *askedBook {
 	return &askedBook{Book: booktest.New(func() book.Limits {
 		all := c.Config.EmailCeilings()
-		l := book.Limits{Now: time.Now().UTC(), Domain: c.Config.Email.Domain, Space: 1 << 30,
+		l := book.Limits{Now: time.Now().UTC(), Domain: string(c.Config.Email.Domain), Space: 1 << 30,
 			Received: all.Received, Sent: all.Sent,
 			Agent: func(handle string) (received, sent coord.Caps) {
 				its := c.Config.SeatEmailCeilings(handle)
@@ -99,7 +99,7 @@ func (b *askedBook) takes(t *testing.T, from string, bySPF bool, to ...string) e
 	}
 	b.asked++
 	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: writer}, Copy: fmt.Sprint("Text ", b.asked)},
-		With: "prompt 1", SPF: bySPF, Kind: email.KindMail, MessageID: uuid.NewString() + "@client.example", Original: strings.NewReader("text"),
+		With: "prompt 1", SPF: bySPF, Own: bySPF, Kind: email.KindMail, MessageID: uuid.NewString() + "@client.example", Original: strings.NewReader("text"),
 		Size: 4, Word: email.WordFine, Looks: []email.Look{{Entry: "big", Word: email.WordFine}}}
 	for _, agent := range to {
 		a.To = append(a.To, email.Target{Agent: agent})

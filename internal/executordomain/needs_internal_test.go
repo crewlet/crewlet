@@ -84,8 +84,10 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 	harness := late
 	harness.AsOf = time.Time{}
 	emailed := everyFieldOf[FollowUpSet](t)
-	asked := emailed
-	asked.Emails = executorkeep.EmailNone
+	withWords := emailed
+	withWords.Emails = executorkeep.EmailNone
+	asked := withWords
+	asked.WorkingFor = asked.WorkingFor.WithoutWords()
 	onWork := asked
 	onWork.Asked = types.Asked{}
 	onNone := onWork
@@ -133,6 +135,11 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		}},
 		"a follow-up naming its order": {FollowUpAskedNeeds(), [][]string{
 			whole(SeatSubject(seat), OpFollowUpSet, asked),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up naming whose words it came with": {FollowUpWordsNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, withWords),
 			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
 			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
 		}},

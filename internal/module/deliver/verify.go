@@ -37,13 +37,48 @@ func Verify(p module.Proof, d Delivery, secret string, now time.Time) error {
 	if err := Usable(p, secret); err != nil {
 		return err
 	}
+	return check(p, d, secret, func(at time.Time, within time.Duration) error { return recent(at, within, now) })
+}
+
+// Signed is when a delivery says that it was signed, and how long after that a node takes
+// it. Zero for a proof that says no time.
+type Signed struct {
+	At     time.Time
+	Within time.Duration
+}
+
+// Fault is what is wrong with d under p whatever the secret is: an [ErrUnproven] with the
+// reason, and nil where only the secret can say. IT HOLDS NO TIME AGAINST d, since a
+// delivery that somebody recorded is always an old one: that is for the reader of [Signed].
+func Fault(p module.Proof, d Delivery) (Signed, error) {
+	if d.Address == "" {
+		d.Address = "-" // No signature is compared, so that it is not known is no fault of the delivery's.
+	}
+	var signed Signed
+	err := check(p, d, "", func(at time.Time, within time.Duration) error {
+		signed = Signed{At: at, Within: within}
+		return nil
+	})
+	if _, only := errors.AsType[*anothers](err); only {
+		err = nil
+	}
+	return signed, err
+}
+
+// anothers is a proof that is all there and is not this secret's.
+type anothers struct{ says string }
+
+func (a *anothers) Error() string { return a.says }
+
+// check holds d to p under secret, and hands the time it was signed at to fresh.
+func check(p module.Proof, d Delivery, secret string, fresh func(at time.Time, within time.Duration) error) error {
 	switch p.Kind {
 	case module.ProofHMAC:
-		return verifyHMAC(p, d, secret, now)
+		return verifyHMAC(p, d, secret, fresh)
 	case module.ProofToken:
 		return verifyToken(p, d, secret)
 	case module.ProofStandard:
-		return verifyStandard(d, secret, now)
+		return verifyStandard(d, secret, fresh)
 	}
 	return unproven("this engine has no check called %q", p.Kind)
 }
@@ -83,12 +118,12 @@ func verifyToken(p module.Proof, d Delivery, secret string) error {
 	case got == "":
 		return unproven("it has no %s", where)
 	case subtle.ConstantTimeCompare([]byte(got), []byte(secret)) != 1:
-		return unproven("its %s is another token", where)
+		return unproven("%w", &anothers{"its " + where + " is another token"})
 	}
 	return nil
 }
 
-func verifyHMAC(p module.Proof, d Delivery, secret string, now time.Time) error {
+func verifyHMAC(p module.Proof, d Delivery, secret string, fresh func(time.Time, time.Duration) error) error {
 	sent := d.Header.Values(p.Header)
 	if p.Part != "" {
 		sent = parts(sent, p.Part)
@@ -112,7 +147,7 @@ func verifyHMAC(p module.Proof, d Delivery, secret string, now time.Time) error 
 		// The one text that is both compared and signed, so nobody can have
 		// one of two times checked and the other covered.
 		signedAt = times[0]
-		if err := recent(signedAt, p.Time.Within, now); err != nil {
+		if err := signedIn(signedAt, p.Time.Within, fresh); err != nil {
 			return err
 		}
 	}
@@ -147,12 +182,18 @@ func verifyHMAC(p module.Proof, d Delivery, secret string, now time.Time) error 
 		return err
 	}
 	// Any one of them: a vendor that is changing its secret signs with both.
+	readable := false
 	for _, s := range sent {
-		if got, ok := decode(s); ok && hmac.Equal(got, want) {
+		got, ok := decode(s)
+		if ok && hmac.Equal(got, want) {
 			return nil
 		}
+		readable = readable || ok
 	}
-	return unproven("its signature is not this secret's over these bytes")
+	if !readable {
+		return unproven("its signature in the header %s is not written as %s", p.Header, p.Value)
+	}
+	return unproven("%w", &anothers{"its signature is not this secret's over these bytes"})
 }
 
 // written reads a signature off a header as value says it is written.
@@ -197,19 +238,19 @@ func written(value module.Template) (func(string) ([]byte, bool), error) {
 // verifyStandard checks the Standard Webhooks scheme: `{id}.{time}.{body}`
 // under the key a `whsec_` secret stands for, sent as `v1,<base64>`, several
 // with spaces between.
-func verifyStandard(d Delivery, secret string, now time.Time) error {
-	key, _ := whsec.Key(secret) // [Verify] has refused one that is none.
+func verifyStandard(d Delivery, secret string, fresh func(time.Time, time.Duration) error) error {
+	key, _ := whsec.Key(secret) // [Verify] has refused one that is none, and [Fault] has none.
 	id, at := d.Header.Get("webhook-id"), d.Header.Get("webhook-timestamp")
 	if id == "" || at == "" {
 		return unproven("it has no webhook-id or no webhook-timestamp")
 	}
-	if err := recent(at, standardWindow, now); err != nil {
+	if err := signedIn(at, standardWindow, fresh); err != nil {
 		return err
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(id + "." + at + "."))
 	mac.Write(d.Body)
-	want := mac.Sum(nil)
+	want, readable := mac.Sum(nil), false
 	for _, line := range d.Header.Values("webhook-signature") {
 		for one := range strings.FieldsSeq(line) {
 			// Another version is another construction. Passing over it is what
@@ -218,21 +259,31 @@ func verifyStandard(d Delivery, secret string, now time.Time) error {
 			if !ok {
 				continue
 			}
-			if got, err := base64.StdEncoding.DecodeString(text); err == nil && hmac.Equal(got, want) {
+			got, err := base64.StdEncoding.DecodeString(text)
+			if err == nil && hmac.Equal(got, want) {
 				return nil
 			}
+			readable = readable || err == nil
 		}
 	}
-	return unproven("it has no v1 signature of this secret's over these bytes")
+	if !readable {
+		return unproven("it has no v1 signature in the header webhook-signature")
+	}
+	return unproven("%w", &anothers{"it has no v1 signature of this secret's over these bytes"})
 }
 
-// recent refuses a time further than within from now, on either side: one from
-// the future is what an old delivery looks like to a clock that runs slow.
-func recent(text string, within time.Duration, now time.Time) error {
+// signedIn reads the time that text says and hands it to fresh.
+func signedIn(text string, within time.Duration, fresh func(time.Time, time.Duration) error) error {
 	at, ok := module.Moment(text)
 	if !ok {
 		return unproven("what stands where it says when it was signed is no time")
 	}
+	return fresh(at, within)
+}
+
+// recent refuses a time further than within from now, on either side: one from
+// the future is what an old delivery looks like to a clock that runs slow.
+func recent(at time.Time, within time.Duration, now time.Time) error {
 	if now.Sub(at).Abs() > within {
 		return unproven("it was signed at %s, more than %s from now", at.UTC().Format(time.RFC3339), within)
 	}
