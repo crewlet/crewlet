@@ -150,4 +150,8 @@
 // wants to fill a server can have that first, from each network that he has. And a network pays for
 // the time in which its emails held a place and no model was asked: a stranger chooses the DNS
 // servers that a proof waits for, and none of those emails counts in the book.
+//
+// What is left to strangers somebody can still fill who has networks enough, and nobody but the operator
+// can shut him out. So the door knows since when strangers have found no room, and from how many networks
+// those came who had it ([Door.Full]).
 package door

@@ -1,0 +1,93 @@
+package door
+
+import (
+	"net/netip"
+	"time"
+)
+
+// WHEN STRANGERS FIND NO ROOM. Who fills this server is the operator's to find out and to shut out,
+// so a [crowd] knows for how long it has been full and from how many networks ([Door.Full]).
+
+// makesUp is how much room makes up for any time without. Whoever fills a server opens a
+// connection that he has lost again within seconds.
+const makesUp = 30 * time.Second
+
+// shortage is since when strangers have found no room. A PLACE THAT COMES FREE DOES NOT END IT, since
+// it can be gone again a moment later, and to whom says nothing: one of those who fill the server
+// can begin an email too. What ends it is as much time with room as there was without, or makesUp.
+type shortage struct {
+	since time.Time     // zero while there is none
+	is    bool          // whether there has been no room since at
+	at    time.Time     // when that was looked at last
+	lasts time.Duration // how long there was none, less how long there was some, and makesUp at most
+	// held and networks are [Full.Held] and [Full.Networks].
+	held, networks int
+}
+
+// note says whether there is no room from now on.
+func (s *shortage) note(is bool) {
+	now := time.Now()
+	passed := now.Sub(s.at)
+	if s.is {
+		s.lasts = min(s.lasts+passed, makesUp)
+	} else if s.lasts -= passed; s.lasts <= 0 {
+		s.since, s.lasts = time.Time{}, 0
+	}
+	if s.is, s.at = is, now; is && s.since.IsZero() {
+		s.since = now
+	}
+}
+
+// moved is called by whoever let somebody in or out, and holds c.mu.
+func (c *crowd) moved() {
+	if c.short.note(c.isShort()); c.short.is {
+		c.short.held, c.short.networks = c.strangers()
+	}
+}
+
+// strangers is how many are in from networks that are not known, and from how many of those. A /48 of
+// IPv6 is one, since one customer can have it whole.
+func (c *crowd) strangers() (in, networks int) {
+	from := map[netip.Prefix]bool{}
+	for p := range c.held {
+		if !c.known[p.network.Near] {
+			in++
+			from[p.network.Wide] = true
+		}
+	}
+	return in, len(from)
+}
+
+// Full is that strangers find no room at this server, and who has it.
+type Full struct {
+	// AtCheck is whether it is at the check that they find none, and not at the port.
+	AtCheck bool
+	// Since is when that began. For more than half of the time since then there was none.
+	Since time.Time
+	// Held is how many of all Most strangers had when there was none last, and Networks from how
+	// many networks they came.
+	Held, Most, Networks int
+}
+
+// Full is since when strangers have found no room here, at the port or else at the check, and nil
+// while they find some.
+func (d *Door) Full() *Full {
+	if f := d.connections.shortFor(); f != nil {
+		return f
+	}
+	f := d.places.shortFor()
+	if f != nil {
+		f.AtCheck = true
+	}
+	return f
+}
+
+// shortFor is [Door.Full] of one crowd.
+func (c *crowd) shortFor() *Full {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.short.note(c.isShort()); c.short.since.IsZero() {
+		return nil
+	}
+	return &Full{Since: c.short.since, Held: c.short.held, Most: c.most, Networks: c.short.networks}
+}

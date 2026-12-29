@@ -44,7 +44,7 @@ func TestACrowdHoldsNobodyTwice(t *testing.T) {
 	enter(d, true, false).leave()
 	second.leave()
 	third.leave()
-	if c.in != 0 || c.strange != 0 || len(c.networks) != 0 {
+	if c.in != 0 || c.strange != 0 || len(c.networks) != 0 || len(c.held) != 0 {
 		t.Errorf("all have left, and there are %d, %d of them strange, of %d networks", c.in, c.strange, len(c.networks))
 	}
 }

@@ -90,16 +90,18 @@ type crowd struct {
 	mu       sync.Mutex
 	in       int
 	strange  int // how many came from a network that was not known
+	held     map[*place]struct{}
 	networks map[netip.Prefix]int
 	// known grows by one with an email that is taken from somebody who is no stranger, of which
 	// the budgets let some hundreds in a day.
 	known map[netip.Prefix]bool
 	owes  map[netip.Prefix]time.Time // when a network has paid for what it held
+	short shortage                   // for how long strangers have found no room
 }
 
 func newCrowd(most, each, kept int) *crowd {
 	return &crowd{most: most, each: each, kept: kept, networks: map[netip.Prefix]int{}, known: map[netip.Prefix]bool{},
-		owes: map[netip.Prefix]time.Time{}}
+		owes: map[netip.Prefix]time.Time{}, held: map[*place]struct{}{}}
 }
 
 // place is one that is in.
@@ -145,6 +147,7 @@ func (c *crowd) isShort() bool { return c.in >= c.most || c.strange >= c.most-c.
 func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer c.moved()
 	one, full := c.counted(n)
 	if !one {
 		return nil, full
@@ -154,6 +157,7 @@ func (c *crowd) enter(n email.Network) (p *place, full bool) {
 		c.networks[part]++
 	}
 	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], last: c.in == c.most, holders: 1}
+	c.held[p] = struct{}{}
 	if p.strange {
 		c.strange++
 	}
@@ -204,6 +208,8 @@ func (p *place) leave() {
 	if p.holders--; p.holders > 0 {
 		return
 	}
+	defer c.moved()
+	delete(c.held, p)
 	c.in--
 	if p.strange {
 		c.strange--
