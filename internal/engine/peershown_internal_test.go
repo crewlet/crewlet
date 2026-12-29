@@ -648,7 +648,7 @@ func TestARowThatRefusedNothingIsKeptWholeAsItGoesBad(t *testing.T) {
 	level.CheckpointStoredAt = level.CheckpointStoredAt.Truncate(time.Microsecond)
 	tracker, pages := level, level
 	tracker.Stood = coord.StoodIn{StreamCreatedAt: at.Add(-time.Hour), Generation: 3, Seq: 7, StoredAt: at.Add(-time.Minute)}
-	pages.Seq = 0
+	tracker.Asks, pages.Asks, pages.Seq = new(true), nil, 0
 	row := coord.NodePositions{NodeID: "node-x", At: at, Domains: map[string]coord.DomainPosition{
 		worklet.Domain{}.Name(): tracker, doclet.Domain{}.Name(): pages}}
 	if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
@@ -847,4 +847,37 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 		p.beats()
 		named(p, "evicted again", false)
 	})
+}
+
+// THAT A NODE ASKS WHAT BECOMES OF WHAT IT HAD READ OUTLIVES A START BESIDE ITS ROW UNREADABLE, so its removal takes somebody's word
+// then as before. One whose row said that it doesn't ask, or didn't say, is removed without one before that start and after it.
+//
+// Mutations: keep nothing of it over a start; take a row that doesn't say for one that asks; take every kept row for one that asks.
+func TestANodeThatAskedIsRememberedOverARestart(t *testing.T) {
+	t.Parallel()
+	for name, asks := range map[string]*bool{"it asks": new(true), "it doesn't": new(false), "it doesn't say": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, want := startsBesideAPeer(t, rowRefusals[0]), asks != nil && *asks
+			p.readsTo(p.level, asks)
+			answers := func(when string) {
+				t.Helper()
+				loss, what := losesOnceDown(t, p.e, "node-x")
+				if (loss == coord.LosesCopies) != want || strings.Contains(fmt.Sprint(what), "it asks what becomes of what it had read of") != want {
+					t.Errorf("%s its removal loses %q: %q, want it to say that the node asks: %v", when, loss, what, want)
+				}
+				if _, err := p.removesX(NodeRemovalAsk{Check: true}); err == nil == want {
+					t.Errorf("%s its removal without a word for that is answered %v, want a refusal: %v", when, err, want)
+				}
+			}
+			answers("while its row reads")
+			unreadRow(t, p.back, "node-x", true)
+			p.beats()
+			answers("once its row can't be read")
+			p.starts()
+			answers("started again beside that row")
+			p.starts()
+			answers("and once more")
+		})
+	}
 }
