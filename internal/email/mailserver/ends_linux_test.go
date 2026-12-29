@@ -42,13 +42,16 @@ func (h holding) LookupTXT(ctx context.Context, name string) ([]string, error) {
 	if h.holdsOn {
 		ctx = context.WithoutCancel(ctx)
 	}
-	h.asked <- struct{}{}
-	select {
-	case <-h.answers:
-	case <-ctx.Done():
-		return nil, errSilent
+	// WHETHER ANYBODY LISTENS IS NO MATTER: a test hears of the questions it counts, and there can be more.
+	for asked := h.asked; ; asked = nil {
+		select {
+		case asked <- struct{}{}:
+		case <-h.answers:
+			return h.Resolver.LookupTXT(ctx, name)
+		case <-ctx.Done():
+			return nil, errSilent
+		}
 	}
-	return h.Resolver.LookupTXT(ctx, name)
 }
 
 // proves begins a proof by a script, which came has the end of.
