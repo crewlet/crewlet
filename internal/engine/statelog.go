@@ -4312,11 +4312,12 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 	read map[string]coord.StoodIn) coord.StoodIn {
 
 	name := running.domain.Name()
-	if s.stood == nil || unread != nil || running.unjudged.Load() || running.runner.LostRead() != nil {
-		return s.stood[name] // what it had read is asked about by this alone
+	if s.stood == nil || unread != nil {
+		return s.stood[name]
 	}
-	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
+	now, own, err := s.readsNow(ctx, running)
 	switch {
+	case err == nil && !own: // what it had read is asked about by this alone
 	case err == nil:
 		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
 		read[running.spec.Name] = s.stood[name]
