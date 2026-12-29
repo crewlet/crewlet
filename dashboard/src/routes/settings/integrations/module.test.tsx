@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { useRoute } from "~/app/router.tsx";
 import type { AccessOptions } from "~/contract/access.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
+import type { SetupToolState } from "~/contract/setup.ts";
 import {
   engineAnswer,
   mountSettings,
@@ -127,6 +128,36 @@ test("a connected module says what is left at its app, in its own words", async 
   ).toBe("https://desk.example.com/api-pro");
   expect(left.textContent).toContain("https://crewlet.example.com/webhooks/desk");
   expect(left.textContent).toContain("Support");
+});
+
+// NOBODY FILLS IN WHAT CREWLET READS AT THE APP, so one it found nothing for isn't shown as
+// missing; what it makes is for a person to paste, and is. Mutation: show every kept value, or
+// only those there are, and this is red.
+test("a kept value the app has nothing for is left out, and a made one that is missing is not", async () => {
+  const setup = deskSetup("desk", true);
+  const module = setup.module!;
+  const answering = (tool: SetupToolState) => ({
+    engine: ({ path, method }: EngineCall) =>
+      method === "GET" && path === "/setup/integrations"
+        ? engineAnswer({ tools: [tool], external_url: null }, 200)
+        : undefined,
+  });
+  const kept = [
+    { label: "Webhook switched on again", made: false, secret_name: "", present: false },
+    { ...module.kept![1]!, present: false },
+  ];
+  await open(SETTINGS, ["desk"], undefined, answering({ ...setup, module: { ...module, kept } }));
+  const left = (await screen.findByRole("heading", { name: "At Acme Desk" })).closest("section")!;
+  expect(left.textContent).not.toContain("Webhook switched on again");
+  expect(left.textContent).toContain("Signing secret");
+  cleanup();
+
+  // AND NO HEADING STANDS OVER NOTHING.
+  const { public_url: _, ...silent } = setup;
+  const bare = { ...module, announce: [], kept: [kept[0]!] };
+  await open(SETTINGS, ["desk"], undefined, answering({ ...silent, module: bare }));
+  await screen.findByRole("button", { name: "Edit settings" });
+  expect(screen.queryByRole("heading", { name: "At Acme Desk" })).toBeNull();
 });
 
 // AN APP THAT SENDS NO EVENTS HAS NO COUNT OF THEM AND NO EMPTY LIST, which told a person to
