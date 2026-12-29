@@ -214,13 +214,13 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 // re-anchor moves the fleet one node at a time. An absent domain reads as zero, a
 // company that never re-anchored. One that cannot be judged is in unread.
 //
-// ONLY WHAT STANDS ON THE LIVE STREAM counts past the caller's own generation
-// (above): a log built again starts its numbers again, so a row at 2 of the
-// deleted one is past nothing there. Evicted nodes' rows and floors are left out
-// too (this file's top comment), and answered in given, which a passed verdict's
-// remedy turns on ([statelog.Runner.RecheckPassed]).
+// ONLY WHAT STANDS ON THE LIVE STREAM counts past the caller's own generation (above), and stats,
+// asked of such a log alone, says which stream that is ([statsSeen] for a caller that a log without
+// a leader may not hold up): a row at 2 of a deleted log is past nothing on the next one. Evicted
+// nodes' rows and floors are left out too (this file's top comment), and answered in given, which a
+// passed verdict's remedy turns on ([statelog.Runner.RecheckPassed]).
 func (s *stateLog) fleetGenerations(ctx context.Context, rows []coord.NodePositions,
-	floors publishedFloors, logs map[string]*jetstream.DomainLog,
+	floors publishedFloors, logs map[string]*jetstream.DomainLog, stats statsOf,
 	above map[string]uint32) (newest, given map[string]uint32, unread map[string]error) {
 
 	newest, given, unread = map[string]uint32{}, map[string]uint32{}, map[string]error{}
@@ -257,8 +257,7 @@ func (s *stateLog) fleetGenerations(ctx context.Context, rows []coord.NodePositi
 				"the nodes ahead of this one on it are evicted cannot be read", name)
 			continue
 		}
-		// WHEN IT WAS MADE and nothing else, which every copy tells alike.
-		stats, err := log.AnyStats(ctx)
+		live, err := stats(ctx, name)
 		if err != nil {
 			unread[name] = fmt.Errorf("engine: read which stream of %s the nodes ahead of "+
 				"this one stand on: %w", name, err)
@@ -266,7 +265,7 @@ func (s *stateLog) fleetGenerations(ctx context.Context, rows []coord.NodePositi
 		}
 		var others []string
 		ahead = slices.DeleteFunc(ahead, func(a standsAt) bool {
-			return !sameStream(a.at.StreamCreatedAt, stats.CreatedAt)
+			return !sameStream(a.at.StreamCreatedAt, live.CreatedAt)
 		})
 		for _, a := range ahead {
 			if a.node != "" && a.node != s.nodeID {
@@ -310,10 +309,14 @@ func floorStands(floor coord.TrimFloor) coord.DomainPosition {
 }
 
 // passedHolders is what holds the generation a passed verdict on running names, as one
-// beat read the register ([stateLog.fleetGenerations]).
-func (s *stateLog) passedHolders(running *runningLog, newest, given uint32) statelog.GenerationHolders {
+// beat read the register ([stateLog.fleetGenerations]). A log that this beat didn't hear,
+// unheard saying why, is not asked again.
+func (s *stateLog) passedHolders(running *runningLog, newest, given uint32, unheard error) statelog.GenerationHolders {
 	return statelog.GenerationHolders{Fleet: newest, Evicted: given, Runs: s.runs, Log: running.log,
 		Openers: func(ctx context.Context, above uint32) (map[uint32]string, error) {
+			if unheard != nil {
+				return nil, unheard
+			}
 			enc, err := generationEncoder(running.domain)
 			if err != nil {
 				return nil, err

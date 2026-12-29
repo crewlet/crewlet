@@ -57,14 +57,8 @@ func newGateWatch(admits func(ctx context.Context) bool) *gateWatch {
 // admission disarms the watch; a refusal arms and nudges it, because a log that
 // came level while this pass decided found the watch unarmed, and with every
 // log level no later event would come before the tick.
-//
-// THE PASS WAITS NO LONGER THAN [servingRead]: a log without a leader answers nothing,
-// and the first pass is asked before this node is announced ([seat.Host.Start]). The
-// watch then asks again by itself, for as long as a log's leader is waited for.
 func (w *gateWatch) gate(ctx context.Context) bool {
-	asked, cancel := context.WithTimeout(ctx, servingRead)
-	defer cancel()
-	if w.admits(asked) {
+	if w.admits(ctx) {
 		w.refused.Store(false)
 		return true
 	}

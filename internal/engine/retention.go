@@ -479,6 +479,9 @@ func (e *Engine) RetentionReport(ctx context.Context) (statelog.Report, bool) {
 	return r.Report(ctx), true
 }
 
+// TrimArmed is whether this node armed a trim, so that [Engine.RetentionReport] has something to say.
+func (e *Engine) TrimArmed() bool { return e.retention.Load() != nil }
+
 // Alarms is the kinds this node's latest evaluation found standing, one per
 // kind however many logs it stands on and the longest-standing first
 // ([statelog.Tracker.Standing]), and false where no evaluation has run: a node
@@ -874,7 +877,7 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 	}
 	in.gone = statelog.EvictedFromAll(r.evictions(ctx))
 	if r.state != nil {
-		_, in.upTo = r.presentGenerations(ctx, r.state.running(), in.positions, floors)
+		_, in.upTo = r.presentGenerations(ctx, r.state.running(), r.state.statsNow(), in.positions, floors)
 	}
 	return in, nil
 }

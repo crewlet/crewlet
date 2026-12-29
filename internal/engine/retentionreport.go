@@ -95,6 +95,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// reads a round trip apart could put one figure on the row and judge another.
 	held := r.state.running()
 	var applyLag time.Duration
+	lagUnread := false
 	// EACH LOG'S CENSUS, read off the recorder once for every log, as the
 	// reading's other windowed figures are ([retention.census]) — and sized,
 	// for a log whose census counts readers of its own, by the ceiling the
@@ -107,8 +108,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// entries from the broker, and a listing of a feed's only when that count
 	// moved. A read that failed carries the last listing that answered.
 	feedLetters := r.feedLetters.read(ctx, r.feedSources, now)
-	present, upTo := r.presentGenerations(ctx, held, in.Register, read)
+	// ONE LOOK FOR THE WHOLE REPORT, after the register's rows ([stateLog.publishPositions]).
 	looks := looksAt(ctx, held, r.logClockOf)
+	present, upTo := r.presentGenerations(ctx, held, statsSeen(held, looks), in.Register, read)
 	for i, running := range held {
 		name := running.domain.Name()
 		d := statelog.DomainInputs{
@@ -222,6 +224,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
+			lagUnread = lagUnread || healthErr != nil
 		}
 		r.remembered(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
@@ -267,7 +270,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	in.Tombstones = fleetTombstones(perLog)
 
-	in.Reading = r.reading(ctx, now, applyLag, nodes)
+	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes)
 	return statelog.NewReport(in)
 }
 
@@ -290,7 +293,7 @@ func (e *Engine) LogGenerations(ctx context.Context) map[string]uint32 {
 		return out
 	}
 	held := r.state.running()
-	_, upTo := r.presentGenerations(ctx, held, rows, readFloorsOf(ctx, r.fleet, registeredNames()))
+	_, upTo := r.presentGenerations(ctx, held, r.state.statsNow(), rows, readFloorsOf(ctx, r.fleet, registeredNames()))
 	for _, running := range held {
 		if running.domain.ClaimsIdentity() {
 			out[running.spec.Name] = upTo[running.domain.Name()]
@@ -303,7 +306,7 @@ func (e *Engine) LogGenerations(ctx context.Context) map[string]uint32 {
 // reanchor can have passed this node, or this node's own where the fleet's is unread. upTo
 // is the latest one a backup of it can be of: the same, and any where that is unread, since
 // a copy skipped for a generation nobody could check would leave an older one standing.
-func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
+func (r *retention) presentGenerations(ctx context.Context, held []*runningLog, stats statsOf,
 	rows []coord.NodePositions, floors publishedFloors) (present, upTo map[string]uint32) {
 
 	own := make(map[string]uint32, len(held))
@@ -313,7 +316,7 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	if len(own) == 0 {
 		return own, own
 	}
-	fleet, _, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
+	fleet, _, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), stats, own)
 	present, upTo = make(map[string]uint32, len(own)), make(map[string]uint32, len(own))
 	for name, generation := range own {
 		present[name] = max(generation, fleet[name])
@@ -455,9 +458,9 @@ func (r *retention) replica() statelog.ReplicaReport {
 // [statelog.Reading]. That is what lets a node with no recorder and no search
 // backend evaluate the same table as one with both.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, nodes nodesRead) statelog.Reading {
+	applyLag time.Duration, lagUnread bool, nodes nodesRead) statelog.Reading {
 
-	out := statelog.Reading{ApplyLag: applyLag}
+	out := statelog.Reading{ApplyLag: applyLag, ApplyLagUnread: lagUnread}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
 	// the wider bound while it stands ([statelog.Reading.Up]).
 	if r.alarms != nil {

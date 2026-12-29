@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -214,34 +213,6 @@ func TestARefusalIsItselfAnEventForTheWatch(t *testing.T) {
 		t.Error("a pass the gate admitted told the watch, which has nothing to do")
 	default:
 	}
-}
-
-// A PASS WAITS FOR NO LOG'S LEADER, though the gate reads one that has none: the node's first pass is
-// asked before it is announced. The watch waits as long as that read takes, and asks for the pass.
-//
-// Mutation: hand the gate the pass's own context.
-func TestAPassWaitsForNoLogsLeader(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		const leads = 20 * time.Second
-		began := time.Now()
-		w := newGateWatch(func(ctx context.Context) bool {
-			select {
-			case <-ctx.Done():
-				return false
-			case <-time.After(leads - time.Since(began)):
-				return true
-			}
-		})
-		if w.gate(t.Context()) || time.Since(began) > servingRead {
-			t.Errorf("a pass was answered after %v, want refused within %v", time.Since(began), servingRead)
-		}
-		host := &countingHost{}
-		w.readmit(t.Context(), host)
-		if n := host.asks.Load(); n != 1 {
-			t.Errorf("once the log had a leader the host was asked for %d passes, want one", n)
-		}
-	})
 }
 
 // AND THE WATCH, RUNNING, ASKS FOR THE PASS THE GATE'S OPENING CALLS FOR: end
