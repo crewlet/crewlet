@@ -115,6 +115,7 @@ func (s *stateLog) readShown(ctx context.Context) error {
 	s.shown = make(map[shownOn]statelog.PeerShown, len(kept))
 	for _, p := range kept {
 		s.shown[shownOn{p.Stream, p.Peer}] = p
+		s.against.Remember(p.Stream, p.Peer, p.Evicted)
 	}
 	return nil
 }
@@ -133,6 +134,24 @@ func (s *stateLog) shownRow(node string) (row coord.NodePositions, kept bool) {
 	return row, kept
 }
 
+// wentOn is what node's row showed, by domain, of each log on which it spoke against its eviction: the node had gone on.
+func (s *stateLog) wentOn(node string) map[string]statelog.PeerShown {
+	s.rowsRead.Lock()
+	defer s.rowsRead.Unlock()
+	row, was := s.lastRows[node]
+	if !was {
+		row, _ = s.shownRow(node)
+	}
+	out := map[string]statelog.PeerShown{}
+	for _, domain := range registeredDomains() {
+		name, stream := domain.Name(), domain.Stream().Name
+		if at, runs := row.Domains[name]; runs && !s.against.Eviction(stream, node).IsZero() {
+			out[name] = statelog.ShownBy(stream, node, at, row.At)
+		}
+	}
+	return out
+}
+
 // keepShown keeps what the rows of peers show of running's log, BEFORE THIS NODE REFUSES IT OVER THEM, and only where that
 // isn't what it keeps already. Never a condition: unwritten, the refusal stands all the same.
 //
@@ -145,6 +164,7 @@ func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register 
 	for _, row := range register.judged() {
 		if slices.Contains(peers, row.NodeID) {
 			p := statelog.ShownBy(stream, row.NodeID, row.Domains[name], row.At)
+			p.Evicted = s.against.Eviction(stream, row.NodeID)
 			if was, kept := s.shown[shownOn{stream, row.NodeID}]; !kept || !was.Same(p) ||
 				slices.Contains(register.unread, row.NodeID) && p.Said.After(was.Said) {
 				fresh = append(fresh, p)
@@ -168,9 +188,16 @@ func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register 
 
 // dropShown forgets what is kept of each peer that running's log, at own, is refused over no longer: standing is who it is.
 // A PEER WHOSE ROW IS GONE SAID NOTHING OTHERWISE, so what is kept of it stays, until these rows are in a later generation.
+//
+// WHICH EVICTION A ROW SPOKE AGAINST GOES WITH IT, and once a row that reads refuses nothing.
 func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register registerRows, own uint32, standing []string) {
 	s.rowsRead.Lock()
 	defer s.rowsRead.Unlock()
+	for _, row := range register.read {
+		if !slices.Contains(standing, row.NodeID) {
+			s.against.Forget(running.spec.Name, row.NodeID)
+		}
+	}
 	var over []statelog.PeerShown
 	for on, p := range s.shown {
 		says := slices.ContainsFunc(register.judged(), func(row coord.NodePositions) bool { return row.NodeID == on.peer })
@@ -187,6 +214,7 @@ func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register 
 	}
 	for _, p := range over {
 		delete(s.shown, shownOn{p.Stream, p.Peer})
+		s.against.Forget(p.Stream, p.Peer)
 	}
 }
 

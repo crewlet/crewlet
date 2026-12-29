@@ -19,6 +19,9 @@ type PeerShown struct {
 	// read where it ran as the row went bad.
 	At   coord.DomainPosition
 	Said time.Time
+
+	// Evicted is the broker's instant of the peer's eviction that the row spoke against ([SpokeAgainst]), zero for none.
+	Evicted time.Time
 }
 
 // ShownBy is what at, a row's position on stream, shows of peer as of said.
@@ -32,14 +35,15 @@ func ShownBy(stream, peer string, at coord.DomainPosition, said time.Time) PeerS
 func (p PeerShown) Same(other PeerShown) bool {
 	a, b := p.At, other.At
 	return p.Stream == other.Stream && p.Peer == other.Peer && a.Generation == b.Generation && a.Seq == b.Seq &&
-		a.LogDiverged == b.LogDiverged && a.StreamCreatedAt.Equal(b.StreamCreatedAt) && a.CheckpointStoredAt.Equal(b.CheckpointStoredAt)
+		a.LogDiverged == b.LogDiverged && a.StreamCreatedAt.Equal(b.StreamCreatedAt) && a.CheckpointStoredAt.Equal(b.CheckpointStoredAt) &&
+		(p.Evicted.IsZero() && other.Evicted.IsZero() || sameEviction(p.Evicted, other.Evicted))
 }
 
 // PeersShown is everything this node's own database keeps of its peers' rows.
 func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 	var out []PeerShown
 	err := db.Read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged
+		rows, err := tx.QueryContext(ctx, `SELECT stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged, evicted_at
 			FROM statelog_peer_shown ORDER BY stream, peer`)
 		if err != nil {
 			return err
@@ -47,11 +51,11 @@ func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var p PeerShown
-			var said, created, generation, seq, stored, diverged int64
-			if err := rows.Scan(&p.Stream, &p.Peer, &said, &created, &generation, &seq, &stored, &diverged); err != nil {
+			var said, created, generation, seq, stored, diverged, evicted int64
+			if err := rows.Scan(&p.Stream, &p.Peer, &said, &created, &generation, &seq, &stored, &diverged, &evicted); err != nil {
 				return err
 			}
-			p.Said = decodeInstant(said)
+			p.Said, p.Evicted = decodeInstant(said), decodeInstant(evicted)
 			p.At = coord.DomainPosition{StreamCreatedAt: decodeInstant(created), Generation: uint32(generation), Seq: uint64(seq),
 				CheckpointStoredAt: decodeInstant(stored), LogDiverged: diverged != 0}
 			out = append(out, p)
@@ -73,17 +77,19 @@ func KeepPeersShown(ctx context.Context, db NodeEstate, shown []PeerShown) error
 				diverged = 1
 			}
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO statelog_peer_shown (stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				INSERT INTO statelog_peer_shown (stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged,
+					evicted_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (stream, peer) DO UPDATE SET
 					said_at           = excluded.said_at,
 					stream_created_at = excluded.stream_created_at,
 					generation        = excluded.generation,
 					seq               = excluded.seq,
 					stored_at         = excluded.stored_at,
-					diverged          = excluded.diverged`,
+					diverged          = excluded.diverged,
+					evicted_at        = excluded.evicted_at`,
 				p.Stream, p.Peer, encodeInstant(p.Said), encodeInstant(p.At.StreamCreatedAt), int64(p.At.Generation), int64(p.At.Seq),
-				encodeInstant(p.At.CheckpointStoredAt), diverged); err != nil {
+				encodeInstant(p.At.CheckpointStoredAt), diverged, encodeInstant(p.Evicted)); err != nil {
 				return fmt.Errorf("%s on %s: %w", p.Peer, p.Stream, err)
 			}
 		}
@@ -116,6 +122,9 @@ func ForgetPeersShown(ctx context.Context, db NodeEstate, shown []PeerShown) err
 type PeerSaid struct {
 	Peer string
 	At   time.Time
+
+	// WentOn is the generation that row showed the peer in after its eviction, 0 where it is none's.
+	WentOn uint32
 }
 
 // goesBy is the clause a refusal that rests on it carries, "" where none does.
@@ -123,6 +132,11 @@ func (s PeerSaid) goesBy() string {
 	if s.Peer == "" {
 		return ""
 	}
-	return fmt.Sprintf(" (this goes by what %s's row in the positions register said at %s; that row can't be read now)",
-		s.Peer, s.At.UTC().Format(time.RFC3339))
+	wentOn := ""
+	if s.WentOn > 0 {
+		wentOn = fmt.Sprintf(". By that row %s had gone on into generation %d after it was evicted, so evicting it again gives up "+
+			"what it wrote there", s.Peer, s.WentOn)
+	}
+	return fmt.Sprintf(" (this goes by what %s's row in the positions register said at %s; that row can't be read now%s)",
+		s.Peer, s.At.UTC().Format(time.RFC3339), wentOn)
 }

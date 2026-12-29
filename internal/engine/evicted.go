@@ -46,7 +46,7 @@ func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec st
 	if err != nil {
 		return nil, err
 	}
-	by.Stands, by.Walks = s.standsOn(domain), &s.goneWalks
+	by.Stands, by.Walks, by.Against = s.standsOn(domain), &s.goneWalks, &s.against
 	for _, node := range nodes {
 		if out[node], err = standings.Gone(ctx, node, by, below); err != nil {
 			return nil, err
@@ -315,7 +315,11 @@ func (s *stateLog) fleetGenerations(ctx context.Context, rows registerRows,
 		if i := slices.IndexFunc(ahead, says); i >= 0 && !slices.ContainsFunc(ahead, func(a standsAt) bool {
 			return says(a) && a.by != byItsLastWord
 		}) {
-			on.said[name] = rows.said(ahead[i].node)
+			said := rows.said(ahead[i].node)
+			if !s.against.Eviction(domain.Stream().Name, said.Peer).IsZero() {
+				said.WentOn = newest[name]
+			}
+			on.said[name] = said
 		}
 	}
 	return on

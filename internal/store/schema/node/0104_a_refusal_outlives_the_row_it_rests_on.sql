@@ -12,6 +12,9 @@
 -- stood by its row, whether it said that the log diverged from its rows, and an instant at which it said so. It goes
 -- once the peer's row says otherwise, the peer is evicted, or this node's own rows are in a later generation.
 --
+-- evicted_at IS THE EVICTION THE ROW SPOKE AGAINST, by the broker's instant, 0 for none: the peer had gone on after it.
+-- Without it a node started again would take that eviction for one that stands, and go past what the peer wrote since.
+--
 -- READ FOR A ROW THAT IS THERE AND CAN'T BE READ, at a start: one that reads counts alone, whatever is kept here.
 --
 -- WHO HAS TO AGREE ON IT: this node alone. It is what this node last read of a row that every node reads for itself.
@@ -24,5 +27,6 @@ CREATE TABLE statelog_peer_shown (
     seq               INTEGER NOT NULL,
     stored_at         INTEGER NOT NULL,
     diverged          INTEGER NOT NULL,
+    evicted_at        INTEGER NOT NULL,
     PRIMARY KEY (stream, peer)
 );

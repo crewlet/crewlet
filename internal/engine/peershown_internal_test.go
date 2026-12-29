@@ -305,6 +305,78 @@ func TestARefusalSaysWhenTheRowItRestsOnSaidSo(t *testing.T) {
 	})
 }
 
+// AN EVICTION THAT A PEER'S ROW SPOKE AGAINST ISN'T TAKEN FOR ONE THAT STANDS once that row goes bad: the node goes on refusing the
+// generation the peer went into after it, over a restart too, and says what evicting it again gives up. A new eviction ends it, and
+// a row that reads again and is level leaves nothing behind.
+//
+// Mutations: ask the log alone beside such a row; keep which eviction it was in memory alone, or not at all; drop what is kept while
+// that is remembered; say nothing of what a new eviction gives up.
+func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[1])
+	remembered := func() bool {
+		return !p.e.core.Load().log.against.Eviction(worklet.Domain{}.Stream().Name, "node-x").IsZero()
+	}
+	p.says("node-x", false)
+	p.beats()
+	evictsX(t, p.e)
+	p.beats()
+	p.refuses("beside a level peer that is evicted", false)
+
+	said := p.says("node-x", true)
+	p.beats()
+	p.refuses("once the peer went on", true)
+	p.keeps("once the peer went on", "node-x")
+	unreadRow(t, p.back, "node-x", true)
+	const gives = "node-x had gone on into generation 1 after it was evicted, so evicting it again gives up what it wrote there"
+	for _, when := range []string{"as its row goes bad", "started again", "and once more"} {
+		if words := p.refuses(when, true); when != "as its row goes bad" && !strings.Contains(words, gives) {
+			t.Errorf("%s the refusal says %q, want %q in it", when, words, gives)
+		}
+		p.beats()
+		if words := p.refuses(when+", a beat later", true); !strings.Contains(words, gives) || strings.Contains(words, "only nodes the fleet has evicted") {
+			t.Errorf("%s the refusal says %q a beat later, want %q in it", when, words, gives)
+		}
+		p.keeps(when, "node-x")
+		p.starts()
+	}
+
+	res, err := p.e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "evict-x-again"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("evicting node-x again = %+v (%v), want every log to hold it", res, err)
+	}
+	for _, d := range res.Domains {
+		if d.Domain != (worklet.Domain{}).Name() {
+			if d.WentOn != nil {
+				t.Errorf("evicting it again says of %s that it went on there: %+v", d.Domain, d.WentOn)
+			}
+		} else if d.WentOn == nil || d.WentOn.At.Generation != 1 || !d.WentOn.Said.Equal(statelog.AppliedInstant(said)) && !d.WentOn.Said.Equal(said) {
+			t.Errorf("evicting it again gives up %+v on the tracker's log, want what it wrote in generation 1 by its row of %s", d.WentOn, said)
+		}
+	}
+	p.beats()
+	if words := p.refuses("evicted again", true); !strings.Contains(words, "only nodes the fleet has evicted") {
+		t.Errorf("evicted again the refusal says %q, want that only evicted nodes hold that generation", words)
+	}
+	p.keeps("evicted again")
+	p.starts()
+	p.refuses("evicted again and started", false)
+
+	p.table.refuses.Store(true) // so that nothing it keeps ends the memory
+	p.says("node-x", true)
+	p.beats()
+	p.refuses("once it went on after that one too", true)
+	unreadRow(t, p.back, "node-x", true)
+	p.beats()
+	p.says("node-x", false)
+	p.beats()
+	p.refuses("once its row reads again and is level", false)
+	p.keeps("once its row reads again and is level")
+	if remembered() {
+		t.Error("once its row reads again and is level the node remembers that it spoke against its eviction")
+	}
+}
+
 // WHAT IS KEPT REFUSES NOTHING BY ITSELF: a row that reads counts alone, and so does one that is gone. The latter said nothing
 // otherwise, so what was kept of it stays, for the next start beside a row that can't be read.
 //

@@ -280,6 +280,9 @@ type stateLog struct {
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
 
+	// against is which eviction of a peer its row spoke against, as it last read.
+	against statelog.SpokeAgainst
+
 	// clock is the engine's measure of this node's clock against the fleet's,
 	// which every publish records (fleetclock.go) under publishing.
 	clock *fleetClock

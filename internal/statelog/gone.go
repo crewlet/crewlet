@@ -42,11 +42,13 @@ func sameInstant(a, b time.Time) bool {
 // node without a row.
 type PeerReader func(ctx context.Context, node string) (PeerStands, error)
 
-// Register is what [Standings.Gone] asks beside the log: where a peer stands now, and what
-// was already read of the log for it, nil to read it afresh.
+// Register is what [Standings.Gone] asks beside the log: where a peer stands now, what was
+// already read of the log for it, nil to read it afresh, and which evictions its row spoke
+// against, nil to remember none.
 type Register struct {
-	Stands PeerReader
-	Walks  *GoneWalks
+	Stands  PeerReader
+	Walks   *GoneWalks
+	Against *SpokeAgainst
 
 	// Passing is whether a reanchor of these rows asks. It makes the generations past them
 	// void, so an eviction written in one of those lets it past nobody: the peer would count
@@ -91,8 +93,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	if err != nil {
 		return false, err
 	}
+	eviction := word.at
 	if !found {
-		if word.evicts, err = s.rowsEvict(ctx, node); err != nil {
+		if word.evicts, eviction, err = s.rowsEvict(ctx, node); err != nil {
 			return false, err
 		}
 	}
@@ -105,6 +108,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	if err != nil && !unread {
 		return false, fmt.Errorf("statelog: read where %s stands on %s: %w", node, s.gates.stream, err)
 	}
+	if unread && sameEviction(reg.Against.Eviction(s.gates.stream, node), eviction) {
+		return false, nil // It showed that the node went on, and can't take that back.
+	}
 	stood := word.names
 	if !found {
 		last, _, lastErr := s.gates.last(ctx, node)
@@ -115,6 +121,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	}
 	past, err := s.past(ctx, node, row, stood)
 	if err != nil || !past {
+		if err == nil && !unread {
+			reg.Against.Forget(s.gates.stream, node)
+		}
 		return err == nil, err
 	}
 	if !found {
@@ -127,7 +136,13 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	}
 	// THE CHEAP HALF FIRST: the row differs in nearly every case that is refused.
 	if !word.evicts || !unread && !unchanged(word.names, row) {
+		if !unread && row != (PeerStands{}) { // A row that is gone says nothing.
+			reg.Against.Remember(s.gates.stream, node, eviction)
+		}
 		return false, nil
+	}
+	if !unread {
+		reg.Against.Forget(s.gates.stream, node)
 	}
 	gates, err := s.ordered(ctx)
 	if err != nil || gates.cameBack(node, word.seq) {
@@ -149,7 +164,8 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 // unchanged is whether row is exactly the one an eviction names, which shows what a restore took
 // off the log. A ROW THAT IS GONE ISN'T, and one that is there and can't be read is taken for it:
 // the missing one shows that the register itself came from a copy, the other shows nothing, and
-// then a person's eviction stands while nothing on the log speaks against it.
+// then a person's eviction stands while nothing speaks against it: the log, or that row as it
+// last read ([SpokeAgainst]).
 func unchanged(names *PeerStands, row PeerStands) bool { return names != nil && names.Same(row) }
 
 // past is whether node stands past these rows: by its row, by where its eviction had it, since
@@ -192,22 +208,74 @@ func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood
 	return false, nil
 }
 
-// rowsEvict is whether this node's own rows hold node evicted.
-func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, error) {
+// rowsEvict is whether this node's own rows hold node evicted, and the instant of that eviction.
+func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, time.Time, error) {
 	if s.rows == nil {
-		return false, nil
+		return false, time.Time{}, nil
 	}
 	rows, err := s.rows(ctx)
 	if err != nil {
-		return false, err
+		return false, time.Time{}, err
 	}
 	for _, row := range rows {
 		if row.NodeID == node {
-			return !row.Back, nil
+			return !row.Back, row.At, nil
 		}
 	}
-	return false, nil
+	return false, time.Time{}, nil
 }
+
+// SpokeAgainst remembers which eviction of a peer that peer's row spoke against as it last read:
+// the peer had gone on since. ONE THAT CAN'T BE READ TAKES NOTHING BACK THAT IT SHOWED, so that
+// eviction lets nobody past the peer until the row reads again. A new one does. Safe for
+// concurrent use; a nil one remembers nothing.
+type SpokeAgainst struct {
+	mu sync.Mutex
+	at map[peerOn]time.Time
+}
+
+// peerOn is a peer on a log, by its stream.
+type peerOn struct{ stream, node string }
+
+// evictionResolution is the coarsest a log's own rows keep an eviction's instant at
+// ([EvictionTable.Instant]).
+const evictionResolution = time.Millisecond
+
+// sameEviction is whether both are the broker's instant of one eviction of a node. NOT BY ITS
+// SEQUENCE: a generation record carries an eviction on under its own ([CarriedEviction]).
+func sameEviction(a, b time.Time) bool {
+	return !a.IsZero() && a.Truncate(evictionResolution).Equal(b.Truncate(evictionResolution))
+}
+
+// Eviction is the instant of the one node's row on stream spoke against, zero for none.
+func (s *SpokeAgainst) Eviction(stream, node string) time.Time {
+	if s == nil {
+		return time.Time{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.at[peerOn{stream, node}]
+}
+
+// Remember notes that node's row on stream speaks against the eviction stored at at, or none where that is zero.
+func (s *SpokeAgainst) Remember(stream, node string, at time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at.IsZero() {
+		delete(s.at, peerOn{stream, node})
+		return
+	}
+	if s.at == nil {
+		s.at = map[peerOn]time.Time{}
+	}
+	s.at[peerOn{stream, node}] = at
+}
+
+// Forget is that node's row on stream speaks against none.
+func (s *SpokeAgainst) Forget(stream, node string) { s.Remember(stream, node, time.Time{}) }
 
 // cameBack is whether a gate or generation record above sequence after says that node went on:
 // one it wrote, or a readmission of it, whoever wrote that and whatever became of it.

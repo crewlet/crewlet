@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ type gateLine struct {
 	// carries is whom a generation record brings as evicted, and from and through what its
 	// opener's rows went through ([statelog.Decided]).
 	carries string
+	carried time.Time // the eviction's instant, zero for one of long before
 	lost    bool
 	from    []uint32
 	through []uint32
@@ -45,8 +47,12 @@ func readmitsNode(writer, node string) gateLine {
 
 // gateLog is a log of those records, the first at 1, each stored a second after the one
 // before ([reanchorLog.At]).
-func gateLog(lines ...gateLine) *reanchorLog {
+func gateLog(lines ...gateLine) *reanchorLog { return gateLogLate(0, lines...) }
+
+// gateLogLate is gateLog with each record stored that much later.
+func gateLogLate(late time.Duration, lines ...gateLine) *reanchorLog {
 	log := newReanchorLog(nil)
+	log.late = late
 	for i, l := range lines {
 		if l.plain {
 			log.put(probePrefix+".row."+l.writer, fmt.Sprintf("op-%d", i), []byte(fmt.Sprintf(`{"gen":%d,"writer":%q}`, l.gen, l.writer)))
@@ -57,7 +63,7 @@ func gateLog(lines ...gateLine) *reanchorLog {
 				Inputs: statelog.ReanchorInputs{Through: l.from}, Gates: statelog.DecidedGates{Through: l.through, Since: l.since}}
 			if l.carries != "" {
 				facts.Gates.Evicted = []statelog.CarriedEviction{{Node: l.carries, By: "ops", Lost: l.lost,
-					At: reanchorCreated.Add(-time.Hour)}}
+					At: cmp.Or(l.carried, reanchorCreated.Add(-time.Hour))}}
 			}
 			rec, _, _ := probeGeneration{keeps: true}.GenerationRecord(facts)
 			log.put(probePrefix+"."+rec.Subject.String(), rec.OpID, rec.Payload)
@@ -238,6 +244,79 @@ func TestAPeerIsLookedForAgainOnceTheLogIsRestored(t *testing.T) {
 				log.put(probePrefix+".row."+writer, fmt.Sprintf("since-%d", i), []byte(fmt.Sprintf(`{"gen":4,"writer":%q}`, writer)))
 			}
 			asked(false)
+		})
+	}
+}
+
+// evictedProbe is the evicting probe whose rows hold node-b evicted at that instant.
+type evictedProbe struct {
+	evictingProbe
+	at time.Time
+}
+
+func (p evictedProbe) Evictions(context.Context, store.ReplicatedReader) ([]statelog.EvictionRow, error) {
+	return []statelog.EvictionRow{{NodeID: "node-b", By: "ops", At: p.at}}, nil
+}
+
+// A ROW THAT GOES BAD TAKES NOTHING BACK THAT IT SHOWED: the eviction it spoke against lets nobody past its node, by whichever
+// record or rows that eviction is known, until the row reads again. Another eviction does.
+//
+// Mutations: remember nothing; keep it once the row says otherwise; know the eviction by its sequence; compare the instants to the
+// microsecond; hold it against every eviction.
+func TestAnEvictionItsNodesRowSpokeAgainstStaysSoWhileThatRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	stood := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 3, Seq: 1, StoredAt: reanchorCreated.Add(time.Second)}
+	wentOn, further := stood, stood
+	wentOn.Generation, further.Generation = 4, 5
+	late := 1500 * time.Microsecond
+	first := reanchorCreated.Add(time.Second + late)
+	names := func(at *statelog.PeerStands) gateLine {
+		return gateLine{writer: "node-a", gen: 3, node: "node-b", evicts: true, stands: at}
+	}
+	carries := gateLine{writer: "node-c", gen: 5, opens: true, from: []uint32{3}, through: []uint32{3}, carries: "node-b", carried: first}
+	unread := fmt.Errorf("node-b's row: %w", coord.ErrPositionsUnreadable)
+	log := func(trim []uint64, lines ...gateLine) *reanchorLog {
+		l := gateLogLate(late, lines...)
+		l.forget(trim...)
+		return l
+	}
+	rowsHold := evictedProbe{at: first.Truncate(time.Millisecond)}
+	for name, tc := range map[string]struct {
+		was  *statelog.PeerStands // where the eviction has it, stood where nil
+		row  statelog.PeerStands  // as it last read
+		then *reanchorLog         // the log once it can't be read
+		by   statelog.Domain      // and whose rows
+		read int                  // how much of that log they read
+		gone bool
+	}{
+		"it went on":                             {row: wentOn, then: log(nil, names(&stood)), by: listingProbe{}},
+		"it went on, and these rows read that":   {row: wentOn, then: log(nil, names(&stood)), by: rowsHold, read: 1},
+		"it did, and the log lost the eviction":  {row: wentOn, then: log([]uint64{1}, names(&stood), evictsNode("node-c", "node-d")), by: rowsHold, read: 1},
+		"it did, and a third node carries it on": {row: wentOn, then: log([]uint64{1}, names(&stood), carries), by: listingProbe{}},
+		"it did, and is evicted again":           {row: wentOn, then: log(nil, names(&stood), names(nil)), by: listingProbe{}, gone: true},
+		"readmitted and evicted again since": {row: wentOn, then: log(nil, names(&stood), readmitsNode("node-a", "node-b"), names(nil)),
+			by: listingProbe{}, gone: true},
+		"it is as the eviction names it":  {row: stood, then: log(nil, names(&stood)), by: listingProbe{}, gone: true},
+		"it is so again, past these rows": {was: &wentOn, row: wentOn, then: log(nil, names(&wentOn)), by: listingProbe{}, gone: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			was := cmp.Or(tc.was, &stood)
+			row, rowErr := further, error(nil)
+			register := statelog.Register{Walks: &statelog.GoneWalks{}, Against: &statelog.SpokeAgainst{},
+				Stands: func(context.Context, string) (statelog.PeerStands, error) { return row, rowErr }}
+			asked := func(when string, d statelog.Domain, log *reanchorLog, read int, want bool) {
+				t.Helper()
+				s := standingsOn(t, d, log, rowsAt(t, uint64(read), reanchorCreated, 0).Reader())
+				if gone, err := s.Gone(t.Context(), "node-b", register, 0); err != nil || gone != want {
+					t.Errorf("%s node-b is gone: %v (%v), want %v", when, gone, err, want)
+				}
+			}
+			asked("beside a row that shows it went on", listingProbe{}, log(nil, names(was)), 0, false)
+			row = tc.row
+			asked("as the row last read", listingProbe{}, log(nil, names(was)), 0, tc.row == *was)
+			row, rowErr = statelog.PeerStands{}, unread
+			asked("once the row can't be read", tc.by, tc.then, tc.read, tc.gone)
 		})
 	}
 }
