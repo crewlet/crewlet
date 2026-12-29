@@ -439,8 +439,8 @@ An email that its server brings again on the same day counts once, also where th
 
 **A firm that writes more waits until the next day**: one from which more than ten emails a day come from writers no agent has answered yet, or more than a fifth of the day's emails from the others. Its mail server is told to come again. A program of theirs that writes a lot is no outsider once it is [on your list](#systems-and-sign-ups).
 
-- **The fifth begins at ten.** While the company's own mail domain has only begun to send, it is a fifth of what that may send, and no setting raises it: 10 emails at first, 15, 23 and 34 after three, six and nine days on which it sent. After twelve such days it is 40, where the company sets no budget.
-- **From then on a larger `email.budget` raises it**: `received.day`, and `sent.day` where that is less. Nothing raises the ten for new writers.
+- **The fifth begins at ten.** Until the company's mail domain has sent on 24 days, it is at most a fifth of what that may send: 10, 15, 23, 34, 51, 76, 114 and 170 emails, the next after every three days on which it sent. Where the company sets no budget it is 40 from 12 such days on.
+- **A larger `email.budget` raises it up to that**, and in full after the 24 days: `received.day`, and `sent.day` where that is less. Nothing raises the ten for new writers.
 - **It goes by the figures for a day.** Of a budget that has one for the week or the month alone, one firm can use up all that outsiders have, so write one for the `day` beside it.
 
 **Whoever writes what the checks stop is shut out.** After three different emails in 30 days that the checks stopped, a writer is refused for seven days. Writers at one domain whom no agent has answered yet are counted together for that, and refused together, unless one of the company's people, a system or a site it listed is there. Nobody else pays for them, and it never happens to the company's own people, or to a system or a site it listed. It is counted anew for each email that comes. So one of them whom an agent has answered by then, as at `postmaster`, is heard again, unless three of the stopped emails were their own.
