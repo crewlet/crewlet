@@ -75,6 +75,9 @@ const halfLaunch, halfOver = "launch", "over"
 // settingsRemark is what a look says of a file, named before it, somebody wrote a comment into.
 const settingsRemark = " had a comment written into it during the run, which is not kept: only changes to its settings are"
 
+// settingsGivenBack ends what is said of a file whose text told nothing, for a save over a link to say after it what that lacks too.
+const settingsGivenBack = "and is given back as it was before that"
+
 // settingsKept opens the end of the name of a file that doesn't read, kept beside it,
 // eight digits of its content's SHA-256 after it: one file for one content.
 const settingsKept = ".crewlet-kept-"
@@ -327,7 +330,9 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		saves = append([]overText{{path: f.file, file: true, way: -1, times: fileTimes(f)}}, overs...)
 	}
 	saves = inOrder(saves)
-	var heard []overText // the texts that tell something
+	var heard []overText        // the texts that tell something
+	var whole homesettings.Text // the file before a text of it that told nothing, which said[told] says
+	told := -1
 	for _, over := range saves {
 		if over.file {
 			over.texts = homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
@@ -340,7 +345,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			}
 			if why != "" {
 				// WHAT AN EARLIER LOOK TOOK UP STAYS, where this one finds nothing to go by.
-				said, stood, out = append(said, why), exitSettingsStood, exitSettingsOver
+				told, said, stood, out = len(said), append(said, why), exitSettingsStood, exitSettingsOver
 				if over.texts.Now = taken; ran.last.Exists {
 					over.texts.Now = ran.last
 				}
@@ -350,6 +355,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			}
 			over.change = change
 			changes, heard = append(changes, change), append(heard, over)
+			if whole = home; told >= 0 {
+				if made, madeErr := run.Apply(home, changes...); madeErr == nil {
+					whole = made.Text
+				}
+			}
 			continue
 		}
 		over.texts.Home, over.texts.Launches = home, wrote
@@ -431,6 +441,17 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			said = append(said, f.say+settingsRemark)
 		}
 		return stood, said, nil
+	}
+	if told >= 0 {
+		// A SAVE MADE FROM A FILE CUT SHORT LACKS WHAT THAT DID, and so does the file by it: as it was before, it stands beside it.
+		if lacks := run.Short(whole, now, back.Text); len(lacks) > 0 {
+			at, _, wholeErr := setAside(f.file, whole.Bytes)
+			if wholeErr != nil {
+				return exitSettingsHeld, unkept(f.file, at, f.file), wholeErr
+			}
+			said[told] = strings.Replace(said[told], settingsGivenBack, fmt.Sprintf(
+				"%s, but for what a text saved over a link to it lacks there as well: %s. That file as it was before is %s", settingsGivenBack, entriesNamed(lacks), at), 1)
+		}
 	}
 	if len(back.Dropped) > 0 && !ran.there {
 		// NO LAUNCH WROTE THE FILE SINCE THE HOLD, which named what it held then (settings-left) and noted that text: what
@@ -592,16 +613,16 @@ func settingsChange(run homesettings.Run, t homesettings.Texts, path, say, half 
 	none := homesettings.Change{}
 	switch {
 	case errors.Is(err, homesettings.ErrEmpty):
-		return none, say + " was left empty, as a save cut short leaves it, and is given back as it was before that", nil
+		return none, say + " was left empty, as a save cut short leaves it, " + settingsGivenBack, nil
 	case err == nil && (half == "" || !t.Now.Exists):
 		return change, "", nil
 	case half == halfLaunch && t.Home.Exists && bytes.Equal(t.Now.Bytes, t.Home.Bytes):
 		return none, "", nil // the launch had not written it yet, nor had anybody else
 	case err == nil, errors.Is(err, homesettings.ErrUnread) && half != "":
 		// SAVED BY SOMEBODY AS A RUN WAS WRITING IT, before or over which text can't be told.
-		return none, keptBeside(path, run, t, fmt.Sprintf("%s %s, and is given back as it was before that", say, halves[half])), nil
+		return none, keptBeside(path, run, t, fmt.Sprintf("%s %s, "+settingsGivenBack, say, halves[half])), nil
 	case errors.Is(err, homesettings.ErrCut):
-		return none, keptBeside(path, run, t, say+" holds only the beginning of what stood there, as a save cut short leaves it, and is given back as it was before that"), nil
+		return none, keptBeside(path, run, t, say+" holds only the beginning of what stood there, as a save cut short leaves it, "+settingsGivenBack), nil
 	case errors.Is(err, homesettings.ErrUnread):
 		return none, keptBeside(path, run, t, say+" no longer reads as settings after the run, and is given back as it was before it"), nil
 	}

@@ -270,6 +270,22 @@ func (r Run) Gone(whole, t, back, save Text) (paths []string) {
 	return paths
 }
 
+// Short is each entry, by path, that whole had, and neither cut, the same file found cut short, nor back, what it is to have, has so. One
+// that cut lacks and back has with another value is nobody's loss: it was changed in a text that had it whole.
+func (r Run) Short(whole, cut, back Text) (paths []string) {
+	w, werr := r.Form.values(whole.Bytes)
+	b, berr := r.Form.values(back.Bytes)
+	if errors.Join(werr, berr) != nil {
+		return nil
+	}
+	for _, one := range r.Tells(Texts{Home: whole, From: whole, Launched: whole, Now: cut}) {
+		if had, has := r.entryAt(w, one.path), r.entryAt(b, one.path); had.set && !has.equal(had) && !(one.Out && has.set) {
+			paths = append(paths, one.Path)
+		}
+	}
+	return paths
+}
+
 // partOf reports that each entry below path that n has is as whole has it.
 func (r Run) partOf(path []string, n, whole entry) bool {
 	nt, nok := n.table()

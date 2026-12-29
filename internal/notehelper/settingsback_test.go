@@ -555,6 +555,66 @@ func TestAFileCutShortTakesNoSaveOverItsLinkAlong(t *testing.T) {
 	}
 }
 
+// A SAVE MADE FROM A FILE CUT SHORT LEAVES WHAT BOTH LACK BESIDE THE FILE, as it was before the cut, and named by entry, never by value: a part of
+// a server, or of a value. Nothing is kept so where the save was made from the whole file, or took out what the cut had not touched, or none was cut.
+//
+// Mutations, each red: say nothing of what both lack; ask it of a file that was not cut; ask it of whole entries alone; go by what the save lacks,
+// whatever the cut touched; go by the home's own as it was before the file's changes.
+func TestASaveMadeFromAFileCutShortKeepsWhatThatHad(t *testing.T) {
+	t.Parallel()
+	const (
+		value = "secret-of-theirs"
+		last  = "[mcp_servers.srv]\ncommand = \"x\"\nargs = [\"" + value + "\"]\n"
+		first = last + "[z]\nb = 100\n"
+		ran   = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
+	)
+	part := func(text string) string { return strings.Replace(text, "args = [\""+value+"\"]\n", "", 1) }
+	for name, tc := range map[string]struct {
+		own, now, saved, out string
+		lacks                string // what the file as it was before is named for, "" for none kept
+		earlier              string // what an earlier look took up of the file
+	}{
+		"a server's part":                         {"a = 1\n" + last, "a = 1\n" + part(last), "k = 1\na = 1\n" + part(last), "k = 1", "mcp_servers.srv", ""},
+		"a value's part":                          {"k = 1\n" + first, "k = 1\n" + strings.TrimSuffix(first, "00\n"), "k = 2\n" + strings.TrimSuffix(first, "00\n") + "\n", "k = 2", "z.b", ""},
+		"a server's part, another change before":  {"a = 1\n" + last, "a = 1\n" + part(last), "k = 1\na = 1\n" + part(last), "a = 5", "mcp_servers.srv", "a = 5\n" + last},
+		"the save made from the whole":            {"a = 1\n" + last, "a = 1\n" + part(last), "k = 1\na = 1\n" + last, "k = 1", "", ""},
+		"taken out where the cut touched nothing": {first, strings.TrimSuffix(first, "00\n"), part(first), "b = 100", "", ""},
+		"taken out, nothing cut":                  {"a = 1\n" + last, "a = 1\n" + last + ran, "a = 1\n" + part(last), "a = 1", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			base, file := dir+"/base", dir+"/config.toml"
+			at := base + settingsRan + "/"
+			over, whole := at+settingsOver+"1/", tc.own
+			if tc.earlier != "" {
+				whole = tc.earlier
+				writeSettings(t, at+settingsLast, whole+ran)
+			}
+			for path, text := range map[string]string{base: tc.own, base + ".now": tc.now, at + "launched": tc.own + ran, at + "from": tc.own, base + settingsTimes: "200 200\n",
+				over + "path": dir + "/path\n", over + "text": tc.saved + ran, over + "launched": tc.own + ran, over + "from": tc.own, over + settingsWhen: "0\n300 300\n"} {
+				writeSettings(t, path, text)
+			}
+			var stderr bytes.Buffer
+			code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir + "/home",
+				"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+			said, out := stderr.String(), readSettings(base+".out")
+			if !once || code == exitError || code == exitSettingsHeld || !strings.Contains(out, tc.out) || strings.Contains(said, value) {
+				t.Fatalf("it answered %d, giving\n%s\nand said %q", code, out, said)
+			}
+			var kept string
+			for _, one := range keptBy(t, file) {
+				if readSettings(one) == whole {
+					kept = one
+				}
+			}
+			if named := settingsGivenBack + ", but for"; (kept != "") != (tc.lacks != "") || strings.Contains(said, named) != (tc.lacks != "") ||
+				!strings.Contains(said, "as well: "+tc.lacks+". That file as it was before is "+kept) && tc.lacks != "" {
+				t.Errorf("the file as it was before is kept as %q, and it said %q, the file being\n%s\nwant it for %q", kept, said, out, tc.lacks)
+			}
+		})
+	}
+}
+
 // keptBy is every text kept beside file.
 func keptBy(t *testing.T, file string) []string {
 	t.Helper()
