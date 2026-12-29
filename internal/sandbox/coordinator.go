@@ -3008,14 +3008,14 @@ func endedAtDeadline(result Result, deadline time.Time, asked string) Result {
 
 // cutShort is result as a run the engine ended reports it: never a success, why
 // it was ended said first, then the question it had asked and the failure it
-// had reported, where it had any.
+// had reported, where it had any, each on a line of its own ([launchFailure]).
 func cutShort(result Result, why, asked string) Result {
 	if asked != "" {
-		why += ". It had asked: " + asked
+		why += ".\nIt had asked: " + asked
 	}
 	result.Success = false
 	if result.Error != "" {
-		why += ". It had reported: " + result.Error
+		why += ".\nIt had reported: " + result.Error
 	}
 	result.Error = why
 	return result
@@ -3460,10 +3460,20 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 
 // launchFailure is why a launch that did not succeed failed, redacted, and the
 // kind of that failure, as its record states both ([types.ExecutorCollected]).
+//
+// ITS FIRST LINE HAS NO WORD THAT THE RUN WROTE, since that line is shown to
+// whoever may not read them ([types.ReasonLine]): it is the engine's sentence, or
+// the error of the harness or its vendor. A harness that ends in an error can
+// give the run's last text for its error.
 func launchFailure(run PendingRun, result Result) (why, kind string) {
 	why, kind = redact.Secrets(result.Error), types.ExecutorErrorLaunchFailed
-	if why == "" {
+	line, _, _ := strings.Cut(why, "\n")
+	said, _, _ := strings.Cut(strings.TrimSpace(redact.Secrets(result.Text)), "\n")
+	switch {
+	case why == "":
 		why = "the executor's launch did not succeed and gave no reason"
+	case said != "" && strings.Contains(line, said):
+		why = "the run ended in an error, and this was its last text:\n" + why
 	}
 	switch {
 	case result.TurnCapExceeded:

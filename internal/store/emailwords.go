@@ -29,7 +29,7 @@ func (r EventRecord) WithoutEmailWords() EventRecord {
 }
 
 // WithoutEmailWords is the turn for a reader who may not read the emails it held: neither what woke it nor what it
-// did, and of why it failed the engine's own account ([types.ReasonLine]).
+// did, and of why it failed the first line ([types.ReasonLine]).
 func (t Turn) WithoutEmailWords() Turn {
 	t.Summary, t.Trigger, t.Error = "", "", types.ReasonLine(t.Error)
 	return t

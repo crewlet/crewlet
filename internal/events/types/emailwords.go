@@ -81,8 +81,9 @@ func withoutWords(path string, v any) any {
 	return v
 }
 
-// ReasonLine is the engine's own account of a failure, without what a harness, a vendor or a tool wrote below
-// it, which can quote whatever the run read: the first line, and of that no more than says what went wrong.
+// ReasonLine is why something failed, without what its turn read and wrote: the first line, which is the engine's
+// sentence or the error that a harness or its vendor gave, and of that no more than says what went wrong. Whoever
+// writes such a text puts what a run or a tool had said below that line (internal/sandbox's launchFailure).
 func ReasonLine(text string) string {
 	line, _, _ := strings.Cut(text, "\n")
 	return textcut.Ellipsis(strings.TrimSuffix(strings.TrimSpace(line), ":"), maxReasonLine)

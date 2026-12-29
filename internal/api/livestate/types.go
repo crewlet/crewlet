@@ -146,8 +146,8 @@ type ErrorInfo struct {
 	// [Reach.Config].
 	Detail string `json:"detail,omitempty"`
 	// Emails is what the turn that failed held of its agent's emails: what a
-	// harness wrote as it died can quote them, so without [Reach.Emails] the
-	// engine's own first line is all that is left of Detail.
+	// harness wrote as it died can quote them, so without [Reach.Emails] its
+	// first line ([types.ReasonLine]) is all that is left of Detail.
 	Emails  executorkeep.EmailHeld `json:"emails,omitempty"`
 	Phase   string                 `json:"phase"`
 	TurnID  string                 `json:"turn_id"`

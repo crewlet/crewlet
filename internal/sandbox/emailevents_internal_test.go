@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -93,5 +95,40 @@ func TestWhatIsHandedToARunSaysWhatItHoldsOfEmails(t *testing.T) {
 				t.Errorf("handed over is %+v, want one event that says that its turn held emails", handed)
 			}
 		})
+	}
+}
+
+// WHY A LAUNCH FAILED BEGINS WITH NO WORD THAT ITS RUN WROTE, since the first line of it is shown to whoever may not
+// read the emails that the run held: neither its last text, which a harness can give for its error, nor the question
+// it had asked. Whoever may read them finds all of it below, and an error of the harness's own stays where it was.
+//
+// Mutation: put what the run had asked or reported on the line that says why the engine ended it, or record a last
+// text as the error that it was given for.
+func TestWhyALaunchFailedBeginsWithNoWordOfTheRun(t *testing.T) {
+	t.Parallel()
+	const words = "The zebra offer: 4,200 EUR by Friday."
+	const said = words + "\nI stopped there."
+	const atCap = "the run was ended at its turn's wall-clock cap, 1970-01-01T00:00:00Z, before it finished; what it had " +
+		"done by then is collected."
+	for name, c := range map[string]struct {
+		result Result
+		line   string
+	}{
+		"its last text is its error": {Result{Text: said, Error: said}, "the run ended in an error, and this was its last text"},
+		"it stands after how the run ended": {Result{Text: said, Error: "error_during_execution: " + said},
+			"the run ended in an error, and this was its last text"},
+		"its server went away": {cutOff(Result{Text: said, Error: said}, LossBoxGone),
+			"the run was cut off before it finished, when " + LossBoxGone.Why() + "."},
+		"the engine ended it": {endedAtDeadline(Result{Text: said, Error: said}, time.Unix(0, 0), ""), atCap},
+		"the engine ended it, and it had asked": {endedAtDeadline(Result{Error: said}, time.Unix(0, 0), said), atCap},
+		"its harness had an error": {Result{Text: said, Error: "Not logged in\n" + said}, "Not logged in"},
+	} {
+		why, _ := launchFailure(PendingRun{}, c.result)
+		if line := types.ReasonLine(why); line != c.line {
+			t.Errorf("%s: it failed on %q, want %q", name, line, c.line)
+		}
+		if !strings.Contains(why, said) {
+			t.Errorf("%s: what the run said is lost from\n%s", name, why)
+		}
 	}
 }

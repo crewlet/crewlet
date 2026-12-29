@@ -48,8 +48,8 @@ func (s Session) Redacted() Session {
 }
 
 // WithoutEmailWords is the row for a reader who may not read the emails its turn held ([Session.Emails]): what it
-// was asked and all that its model, its box and people said of it are left out, and of why it failed the engine's
-// own account stays ([types.ReasonLine]). How it ended, when, and what is kept of it stay too.
+// was asked and all that its model, its box and people said of it are left out, and of why it failed the first line
+// stays ([types.ReasonLine]). How it ended, when, and what is kept of it stay too.
 func (s Session) WithoutEmailWords() Session {
 	s.AskExcerpt, s.HarnessVersion, s.ShedPlans = "", "", nil
 	if s.Ending == nil {
