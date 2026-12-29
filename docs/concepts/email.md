@@ -57,9 +57,13 @@ So a colleague's own email counts as an outsider's where the agent is only in `B
 **A stray is an outsider's email of which nothing shows that they sent it to the company.** Whoever gets an email can send a copy on to an agent, and SPF or DKIM still proves who wrote it. One of these shows that its writer sent it here:
 
 - A server that the SPF entry of their domain lists brought it, with their own return address. That covers an agent in `Bcc`. With another return address such a server shows nothing: a mail service sends the email of one customer on for another.
-- `To` or `Cc` names an address at one of the company's own domains, on a line that counts by the rule above. Where more than 100 are named, Crewlet reads no further and takes it to be so.
+- `To` or `Cc` names an address at one of the company's own domains, on a line that counts by the rule above. Where both lines count and name more than 100 together, Crewlet reads no further and takes it to be so. A line that no program can read names nobody but the address in angle brackets that it ends in: whoever gets an email chooses the name and the address that stand there for them.
 
-The checks read a stray like any other email, and its agent may answer it. It is a [conversation](conversation-sessions.md) of its own, so nothing that becomes of it changes what becomes of an email that its writer did send. But Crewlet itself never writes to its writer, who may not know that the company exists. **That has a price**: whoever wrote to an address that sends their email on to an agent, at a domain that is none of the company's own, hears nothing if no agent answers. Of all such emails together [ten a day](#limits-that-always-hold) are taken.
+The checks read a stray like any other email, and its agent may answer it. But Crewlet itself never writes to its writer, who may not know that the company exists. A stray is a [conversation](conversation-sessions.md) of its own, so what becomes of it changes nothing for what its writer did send here. Of all strays together [ten a day](#limits-that-always-hold) are taken.
+
+**That has a price.** Some who did write to the company hear nothing if no agent answers: their email came through an address that sends it on to an agent, and that address is at a domain that is none of the company's own, or stands in a `Cc` that no signature covers while one covers `To`, as from iCloud.
+
+**A copy can still pass for an email to the company.** Where the writer's mail service signs no `To`, as Microsoft 365 doesn't, whoever has the email can write one of the company's addresses there. And a server that the writer's SPF entry lists can keep their return address when it sends an email on.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 

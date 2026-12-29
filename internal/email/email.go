@@ -36,7 +36,7 @@
 //     nobody else, also after it was handed on inside Crewlet.
 //   - NOBODY IS LEFT WITHOUT A WORD. A writer gets a refusal from their own mail server,
 //     an answer, or after 24 hours one fixed sentence with the company's contact. That
-//     sentence never goes to one who may not have written to the company ([Message.Stray]).
+//     sentence doesn't go where nothing shows that they sent their email here ([Message.Stray]).
 //   - LIMITS ARE CODE, for each writer, thread, agent and company, and never something a
 //     model is asked to keep to.
 //

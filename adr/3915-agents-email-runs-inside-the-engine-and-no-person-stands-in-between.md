@@ -84,10 +84,10 @@ hold on a copy that somebody sends on too, so the return address, the receivers
 and a signed date have to agree. Otherwise it counts as an outsider's, and the
 agent hears why.
 
-For the same reason an outsider who may never have written to the company gets no
-word of the engine's own, only what an agent answers them, and the agent hears
-that the email may be a copy. The price is that an email which reached the
-company through an address it doesn't own can end without any.
+For the same reason an outsider gets no word of the engine's own where nothing
+shows that they sent the email to the company, only what an agent answers them,
+and the agent hears that it may be a copy. The price is that an email which
+reached the company through an address it doesn't own can end without any.
 
 A program that the company listed, a system or a site that an agent signs up at,
 writes to an address of its own. The engine makes that address with a secret of
