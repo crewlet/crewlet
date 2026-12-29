@@ -24,12 +24,12 @@ var emailStopClass = entryClass[coord.EmailStop]{
 	stands: true,
 }
 
-var emailLossClass = entryClass[coord.EmailLoss]{
+var emailLossClass = entryClass[coord.EmailLosses]{
 	name:   "what the log of emails lost",
 	filter: coord.DocumentFilter(coord.EmailStopClass),
 	key:    coord.EmailStopEntryKey,
 	entry:  coord.EmailLossEntryOf,
-	stored: func(l coord.EmailLoss, _ string, version uint64) coord.EmailLoss {
+	stored: func(l coord.EmailLosses, _ string, version uint64) coord.EmailLosses {
 		l = l.UTC()
 		l.Version = version
 		return l
@@ -82,14 +82,14 @@ func emailLossEntry() string {
 	return entry
 }
 
-// EmailLoss reads what the log of emails lost and is answered.
-func (f *FleetStore) EmailLoss(ctx context.Context) (coord.EmailLoss, error) {
+// EmailLosses reads which losses of the log of emails are answered.
+func (f *FleetStore) EmailLosses(ctx context.Context) (coord.EmailLosses, error) {
 	l, _, err := emailLossClass.read(ctx, f, emailLossEntry())
 	return l, err
 }
 
-// SetEmailLoss writes what the log of emails lost at the version it was read at.
-func (f *FleetStore) SetEmailLoss(ctx context.Context, l coord.EmailLoss) (bool, error) {
+// SetEmailLosses writes which are answered at the version they were read at.
+func (f *FleetStore) SetEmailLosses(ctx context.Context, l coord.EmailLosses) (bool, error) {
 	if err := l.Validate(); err != nil {
 		return false, err
 	}

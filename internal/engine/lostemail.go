@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -20,28 +21,39 @@ import (
 // older copy: one of them may have said that an answer was sent, or an email erased. The stop stands before this node
 // writes that log again, so whichever way an operator goes on (a reanchor, an eviction, another node's rows) finds it.
 //
-// THE REGISTER REMEMBERS THE FINDING, and the record beside the stop the answer ([coord.EmailLoss]). A node's row says
-// what it had read, also once the node is evicted or its rows are replaced, so every look asks the log for each of those
-// records anew. A node that starts writes no email before its first look, which finds what it knew before.
-//
-// THE REFUSAL KEEPS THE EMAILS IN, so the stop can wait for a second look where the first may be wrong ([lossVerdict]).
+// THE REGISTER REMEMBERS WHAT A NODE HAD READ, and the record beside the stop which losses are answered
+// ([coord.EmailLosses]). So every look asks the log for each of those records anew, and a node that starts, and writes no
+// email before its first look, finds what it knew before. ONE LIMIT: the row of a node that runs says it only until the
+// node reads a newer record, as an eviction's, which is written while emails are refused. From then on a loss that isn't
+// answered yet is known to the nodes that found it and to nobody after them.
 
 // lookAgainAfter is how much later the second look comes at a log that ends too early: half a heartbeat, which the next
 // one is past and one that something else wakes at once ([stateLog.heartbeatNudge]) is not.
 const lookAgainAfter = statelog.PositionHeartbeat / 2
 
+// rowsAnewAfter is how long looks have to succeed again, after one that failed, before one that finds nothing counts. THE
+// REGISTER COMES BACK WITH THE BROKER and can be as old as its copy. By then every node that runs has said anew what it
+// had read: within a heartbeat, and half a one for whoever reached the broker later.
+const rowsAnewAfter = statelog.PositionHeartbeat + lookAgainAfter
+
 // lostEmail is what this node knows of records that the log of emails lost. The zero value has not looked, and refuses.
 type lostEmail struct {
-	// looking is held through a look, which asks the broker. unread is that the one before failed, and said that the
-	// log names what was found.
-	looking      sync.Mutex
-	unread, said bool
+	// looking is held through a look, which asks the broker, and is over what one look keeps for the next: what the log
+	// lost and email isn't stopped for, whether the engine's log names it, whether the last look failed, and since when
+	// they succeed again, zero once they have for [rowsAnewAfter].
+	looking sync.Mutex
+	found   map[readRecord]foundLost
+	said    bool
+	unread  bool
+	again   time.Time
 
-	// mu is over what every write of an email asks, which so waits for no broker: whether this node writes them, and what
-	// was found and is not answered. Only a look changes the two, and reads them without it.
+	// mu is over what every write of an email asks. No look holds it while it asks the broker, so no write waits for one:
+	// whether this node has looked, why it writes no email, nil where it does, and what is closed for whoever waits for the
+	// first look, nil while nobody does.
 	mu     sync.Mutex
-	serves bool
-	found  map[readRecord]foundLost
+	looked bool
+	why    error
+	first  chan struct{}
 }
 
 // readRecord names a record of the log of emails that a node had read: when the log was made, its number, and when the
@@ -73,8 +85,9 @@ type foundLost struct {
 type lossVerdict int
 
 const (
-	// lossUnsaid is no sign. A trim took the record, or a damaged file, and then whoever lacks it goes no further
-	// (loggap.go). Or it is of an earlier log, and this node's rows bring all that was read of that.
+	// lossUnsaid is no sign. A trim took the record, or a file of the broker's is damaged, whether it says so or not, and
+	// whoever lacks the record then goes no further (loggap.go). Or it is of an earlier log, and this node's rows bring all
+	// that was read of that.
 	lossUnsaid lossVerdict = iota
 	// lossNone is that the log holds it, which alone ends a finding.
 	lossNone
@@ -113,46 +126,45 @@ func recordsRead(rows []coord.NodePositions, own coord.DomainPosition, node stri
 	return read
 }
 
-// lookForLostEmail is a heartbeat's look at the log of emails, on what the heartbeat read of the register and of it. Of
-// any other log it does nothing, nor without the register, which leaves things as the look before did.
-func (s *stateLog) lookForLostEmail(ctx context.Context, running *runningLog, rows []coord.NodePositions, unread error,
-	stats jetstream.LogStats) {
+// lookForLostEmail is a heartbeat's look at the log of emails, on what the heartbeat read of the register and of the log.
+// unread is why it could not read one of the two. Of any other log it does nothing.
+func (s *stateLog) lookForLostEmail(ctx context.Context, running *runningLog, rows []coord.NodePositions,
+	stats jetstream.LogStats, unread error) {
 
-	if running.domain.Name() != (emaildomain.Domain{}).Name() || unread != nil {
+	if running.domain.Name() != (emaildomain.Domain{}).Name() {
 		return
 	}
-	s.lostEmail.looking.Lock()
-	defer s.lostEmail.looking.Unlock()
-	s.looked(ctx, s.lookAt(ctx, running, rows, stats))
-}
-
-// lookBeforeWriting is this node's first look where a write comes before the first heartbeat's does. LOOKED FOR HERE,
-// rather than refused until then: a server's first email after its start would be sent away.
-func (s *stateLog) lookBeforeWriting() {
-	running := s.Domain(emaildomain.Domain{}.Name())
-	if running == nil || !errors.Is(s.lostEmail.refusal(), emailUnasked) {
-		return
+	l := &s.lostEmail
+	l.looking.Lock()
+	defer l.looking.Unlock()
+	why := unread
+	if why == nil {
+		if l.unread {
+			l.again = time.Now()
+		}
+		why = s.lookAt(ctx, running, rows, stats)
 	}
-	s.lostEmail.looking.Lock()
-	defer s.lostEmail.looking.Unlock()
-	if !errors.Is(s.lostEmail.refusal(), emailUnasked) {
-		return // the heartbeat has looked meanwhile
-	}
-	// AS LONG AS A READ WAITS for the broker, since a write waits for this.
-	ctx, cancel := context.WithTimeout(s.run, statelog.ReadBudget)
-	defer cancel()
-	rows, err := s.fleet.Positions(ctx)
-	if err == nil {
-		var stats jetstream.LogStats
-		if stats, err = running.log.Stats(ctx); err == nil {
-			err = s.lookAt(ctx, running, rows, stats)
+	failed := why != nil && !errors.Is(why, errRowsAwaited) && !errors.As(why, new(emailGoesOn))
+	if failed {
+		if !l.unread && ctx.Err() == nil {
+			log.WarnContext(ctx, "email_log_unjudged", "node", s.nodeID, "error", why.Error(),
+				"detail", "this node could not ask whether the log of the agents' emails lost records that a node had read, or could "+
+					"not stop email for those it lost. It tries again with every heartbeat, and writes no email before it could and "+
+					"every node has said anew what it had read")
+		}
+		l.again = time.Time{}
+		if len(l.found) > 0 {
+			why = emailGoesOn{over: why}
+		} else {
+			why = fmt.Errorf("engine: this node can't tell whether the log of the agents' emails lost records that a node had read: %w", why)
 		}
 	}
-	s.looked(s.run, err)
+	l.unread = failed
+	l.conclude(why)
 }
 
-// lookAt asks the log for every record that a node had read, stops email for those it lost and nobody was told of, and
-// lets this node write emails where there is none. Under lostEmail.looking.
+// lookAt asks the log for every record that a node had read, has email stopped for those it lost and nobody was told of,
+// and answers why this node writes no email yet, nil where it does. Under lostEmail.looking.
 func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord.NodePositions, stats jetstream.LogStats) error {
 	l := &s.lostEmail
 	stance := running.runner.Stance()
@@ -184,45 +196,54 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 		if !before {
 			is.since = time.Now()
 		}
-		is.recordReader, is.sure = by, is.sure || verdict == lossSure
+		is.recordReader, is.sure = by, verdict == lossSure
 		lost[r], heldAll = is, heldAll && !before
 	}
 	if heldAll {
-		l.said = false
 		log.WarnContext(ctx, "email_log_lost_records_cleared", "node", s.nodeID, "domain", running.domain.Name(), "last_seq", stats.LastSeq,
 			"detail", "the log of the agents' emails holds the records after all that it seemed to have lost: a member of the "+
 				"broker's cluster had not caught up. Email isn't stopped for it")
 	}
-	if len(lost) == 0 {
-		l.set(true, nil)
-		return nil
-	}
-	told, err := s.fleet.EmailLoss(ctx)
-	if err != nil {
-		l.set(false, lost)
-		return fmt.Errorf("engine: read which losses of the log of emails the company was told of: %w", err)
-	}
-	for r, is := range lost {
-		// A NODE THAT HAD NO EMAIL ITSELF can't speak for one whose own rows hold what was lost.
-		if told.Covers(r.storedAt()) && (told.Stopped || !is.own) {
-			delete(lost, r)
+	l.said = l.said && !heldAll
+	if l.found = lost; len(lost) > 0 {
+		told, err := s.fleet.EmailLosses(ctx)
+		if err != nil {
+			return fmt.Errorf("engine: read which losses of the log of emails the company was told of: %w", err)
+		}
+		for r, is := range lost {
+			// A NODE THAT HAD NO EMAIL ITSELF can't speak for one whose own rows hold what was lost.
+			if answered, stopped := told.Answered(r.storedAt()); stopped || answered && !is.own {
+				delete(lost, r)
+			}
 		}
 	}
 	if len(lost) > 0 {
-		l.set(false, lost)
-		return s.answerLostEmail(ctx, running, stance, stats, lost)
-	}
-	if !l.serves {
-		if arrived, readErr := s.stopArrived(ctx); readErr != nil || !arrived {
-			return readErr
+		l.conclude(emailGoesOn{}) // before the stop stands, which takes its time
+		answered, err := s.answerLostEmail(ctx, running, stance, stats, lost)
+		if err != nil {
+			return err
+		}
+		if !answered {
+			return emailGoesOn{}
 		}
 	}
-	l.set(true, nil)
+	l.found, l.said = nil, false
+	// EMAIL GOES BY THIS NODE'S COPY of the stop ([Engine.emailOn]), which a watch keeps. The store it watches comes back
+	// with the broker too, so each look takes what the store says now.
+	if s.readEmailStop != nil {
+		if err := s.readEmailStop(ctx); err != nil {
+			return err
+		}
+	}
+	if !l.again.IsZero() && time.Since(l.again) < rowsAnewAfter {
+		return errRowsAwaited
+	}
+	l.again = time.Time{}
 	return nil
 }
 
-// verdictOf is what the log, whose ends stats reads, says of r, which by had read. own is where this node's rows stand,
-// zero where they decide nothing.
+// verdictOf asks the log of emails what became of r, which by had read. stats has the log's ends, and own is where this
+// node's rows stand, zero where they decide nothing.
 func verdictOf(ctx context.Context, running *runningLog, stats jetstream.LogStats, own coord.DomainPosition, r readRecord,
 	by recordReader) (lossVerdict, error) {
 
@@ -243,6 +264,8 @@ func verdictOf(ctx context.Context, running *runningLog, stats jetstream.LogStat
 	}
 	_, _, stored, held, err := running.log.At(ctx, r.seq)
 	switch {
+	case errors.Is(err, jsapi.ErrUnread):
+		return lossUnsaid, nil
 	case err != nil:
 		return lossUnsaid, fmt.Errorf("engine: ask the log of emails for its record %d, which node %s had read: %w", r.seq, by.node, err)
 	case held && stored.UnixMicro() == r.stored:
@@ -256,9 +279,9 @@ func verdictOf(ctx context.Context, running *runningLog, stats jetstream.LogStat
 }
 
 // answerLostEmail has email stopped for lost, once a finding among them is sure or was made twice, or writes down that
-// there is none to stop. This node goes on refusing until the look after it, which finds that its own copy says so too.
+// there is none to stop, and answers whether it did either.
 func (s *stateLog) answerLostEmail(ctx context.Context, running *runningLog, stance statelog.Stance, stats jetstream.LogStats,
-	lost map[readRecord]foundLost) error {
+	lost map[readRecord]foundLost) (answered bool, err error) {
 
 	holds, err := s.emailHeld(ctx, running.log)
 	if err == nil && !holds && !statelog.Replayable(stance.At.Seq, stats.FirstSeq) {
@@ -269,29 +292,27 @@ func (s *stateLog) answerLostEmail(ctx context.Context, running *runningLog, sta
 		s.sayLost(ctx, running, stats, lost)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	due := !holds
 	for _, is := range lost {
 		due = due || is.sure || time.Since(is.since) >= lookAgainAfter
 	}
 	if !due {
-		return nil
+		return false, nil
 	}
 	loss, err := lossOf(ctx, running, stats, lost)
 	if err != nil {
-		return err
+		return false, err
 	}
 	loss.Stopped = holds
 	if holds {
 		if _, err = stopEmailAnew(ctx, s.fleet, lossStops(loss)); err != nil {
-			return fmt.Errorf("engine: stop email for what its log lost: %w", err)
+			return false, fmt.Errorf("engine: stop email for what its log lost: %w", err)
 		}
 	}
-	if err = tellEmailLoss(ctx, s.fleet, loss); err == nil && !holds {
-		s.lostEmail.set(true, nil)
-	}
-	return err
+	err = tellEmailLoss(ctx, s.fleet, loss)
+	return err == nil, err
 }
 
 // lossOf is the run of records that running's log lost: up to the newest of lost, from after the newest one that the log
@@ -315,17 +336,16 @@ func lossOf(ctx context.Context, running *runningLog, stats jetstream.LogStats, 
 	return coord.EmailLoss{After: after, Upto: time.UnixMicro(newest).UTC()}, nil
 }
 
-// tellEmailLoss writes down that loss is answered, beside what was before it.
+// tellEmailLoss writes down that loss is answered, beside those before it.
 func tellEmailLoss(ctx context.Context, fleet coord.EmailStops, loss coord.EmailLoss) error {
 	for {
-		told, err := fleet.EmailLoss(ctx)
-		next := told.With(loss)
-		if err == nil && next.After.Equal(told.After) && next.Upto.Equal(told.Upto) && next.Stopped == told.Stopped {
-			return nil
-		}
-		written := false
+		told, err := fleet.EmailLosses(ctx)
+		next, written := told.With(loss), false
 		if err == nil {
-			written, err = fleet.SetEmailLoss(ctx, next)
+			if slices.Equal(next.Runs, told.Runs) {
+				return nil
+			}
+			written, err = fleet.SetEmailLosses(ctx, next)
 		}
 		if err != nil {
 			return fmt.Errorf("engine: write down which loss of the log of emails the company was told of: %w", err)
@@ -336,25 +356,11 @@ func tellEmailLoss(ctx context.Context, fleet coord.EmailStops, loss coord.Email
 	}
 }
 
-// stopArrived is whether this node's own copy of the stop is what the store holds, or none stands. An email goes by the
-// copy ([Engine.emailOn]), which a node that had lost the store can hold for longer than the refusal.
-func (s *stateLog) stopArrived(ctx context.Context) (bool, error) {
-	if s.emailStopped == nil {
-		return true, nil
-	}
-	stop, stands, err := s.fleet.EmailStop(ctx)
-	if err != nil {
-		return false, fmt.Errorf("engine: read the stop of email: %w", err)
-	}
-	copied, _ := s.emailStopped()
-	return !stands || copied != nil && copied.Version == stop.Version, nil
-}
-
 // emailLogLost opens why a loss stops email: after is when the last record was stored that the log kept, zero for none.
 func emailLogLost(after time.Time) string {
 	what := "The broker came back without the agents' email log, which began anew. "
 	if !after.IsZero() {
-		what = "The broker came back from an older copy, whose email log ends on " + after.UTC().Format("2 January 2006, 15:04 UTC") + ". "
+		what = "The broker came back from an older copy whose email log ends on " + after.UTC().Format("2 January 2006, 15:04 UTC") + ". "
 	}
 	return what + mayGoOutAgain
 }
@@ -363,20 +369,22 @@ func emailLogLost(after time.Time) string {
 // person's gives way.
 func lossStops(loss coord.EmailLoss) func(coord.EmailStop) coord.EmailStop {
 	return func(stood coord.EmailStop) coord.EmailStop {
-		says := emailLogLost(loss.After)
 		switch {
 		case stood.ByKind != iam.ActorSystem:
-			return coord.EmailStop{By: engineActor, ByKind: iam.ActorSystem, Reason: says + thenResume(stood)}
-		case strings.HasPrefix(stood.Reason, says) && !loss.Upto.After(stood.At):
+			stood = coord.EmailStop{By: engineActor, ByKind: iam.ActorSystem, Reason: emailLogLost(loss.After) + thenResume(stood)}
+		case stood.Lost.Holds(loss):
 			// ANOTHER NODE STOPPED IT for this very loss, or this one did before it could write that down.
 			return stood
+		default:
+			stood = lostAgain(stood, byBroker, time.Now())
 		}
-		return lostAgain(stood, byBroker, loss.Upto)
+		stood.Lost = loss
+		return stood
 	}
 }
 
 // emailIdentity is what the log of emails refuses a write over: what its runner does, and what the log lost while email
-// isn't stopped for it.
+// isn't stopped for it, or while this node can't tell.
 type emailIdentity struct {
 	*statelog.Runner
 	log *stateLog
@@ -395,57 +403,88 @@ func (i emailIdentity) Truncated() error {
 	if err := i.Runner.Truncated(); err != nil {
 		return err
 	}
-	i.log.lookBeforeWriting()
 	return i.log.lostEmail.refusal()
 }
 
-// writesRefused is why running's writes are refused until an operator has decided about its log or, on the log of emails,
-// email is stopped for what it lost. A look not made yet refuses none, since the write makes it.
-func (s *stateLog) writesRefused(running *runningLog) error {
-	err := running.runner.Truncated()
-	if err == nil && s.fleet != nil && running.domain.Name() == (emaildomain.Domain{}).Name() {
-		if refused := s.lostEmail.refusal(); !errors.Is(refused, emailUnasked) {
-			return refused
+// writesRefused is why running's writes are refused while its reads are served, nil where they are not: the log lost what a
+// node had read, and an operator hasn't decided about it or, on the log of emails, email isn't stopped for it. Or this node
+// can't ask the log of emails. A node that has yet to look refuses nobody, since a write waits for its look.
+func (s *stateLog) writesRefused(running *runningLog) *statelog.DomainRefusal {
+	refused := running.runner.Truncated()
+	if refused == nil && s.fleet != nil && running.domain.Name() == (emaildomain.Domain{}).Name() {
+		if refused = s.lostEmail.refusal(); errors.Is(refused, errEmailUnasked) {
+			return nil
 		}
 	}
-	return err
+	if refused == nil {
+		return nil
+	}
+	return &statelog.DomainRefusal{Code: string(statelog.TruncatedReason(refused)), Detail: refused.Error()}
 }
 
-// emailRefused is why this node writes no email while its log lost records: a refusal as one over what a peer's rows hold.
-type emailRefused string
-
-func (r emailRefused) Error() string { return string(r) }
-
-// Is has it cross to another node as that one does.
-func (emailRefused) Is(target error) bool { return target == statelog.ErrLogTruncated }
-
-const (
-	emailUnasked emailRefused = "engine: this node has yet to ask the log of the agents' emails for the records that a node had read"
-	emailGoesOn  emailRefused = "engine: the log of the agents' emails lost records that a node had read, and email isn't stopped for it yet"
+var (
+	errEmailUnasked = errors.New("engine: this node has yet to ask the log of the agents' emails for the records that a node had read")
+	errRowsAwaited  = errors.New("engine: this node has only just reached the company's storage again, and waits for every node to " +
+		"say anew what it had read of the log of the agents' emails")
 )
+
+// emailGoesOn is that the log of emails lost records that a node had read and email isn't stopped for it yet, over what if
+// that failed. A REFUSAL AS ONE OVER WHAT A PEER'S ROWS HOLD, and it crosses to another node as that one does.
+type emailGoesOn struct{ over error }
+
+func (e emailGoesOn) Error() string {
+	const says = "engine: the log of the agents' emails lost records that a node had read, and email isn't stopped for it yet"
+	if e.over != nil {
+		return says + ": " + e.over.Error()
+	}
+	return says
+}
+
+func (e emailGoesOn) Unwrap() error { return e.over }
+
+func (emailGoesOn) Is(target error) bool { return target == statelog.ErrLogTruncated }
 
 // refusal is why this node writes no email, nil where it does.
 func (l *lostEmail) refusal() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	switch {
-	case l.serves:
-		return nil
-	case len(l.found) == 0:
-		return emailUnasked
+	if !l.looked {
+		return errEmailUnasked
 	}
-	return emailGoesOn
+	return l.why
 }
 
-// set has this node write emails or not, over what was found and is not answered.
-func (l *lostEmail) set(serves bool, found map[readRecord]foundLost) {
-	l.said = l.said && !serves
+// conclude has this node write emails, or none over why.
+func (l *lostEmail) conclude(why error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.serves, l.found = serves, found
+	if l.looked, l.why = true, why; l.first != nil {
+		close(l.first)
+		l.first = nil
+	}
 }
 
-// sayLost names what was found, once until this node writes emails again.
+// firstLook waits until this node has looked, or ctx ends. The heartbeat looks as the node starts, and a server's first
+// email that comes before it would be sent away.
+func (l *lostEmail) firstLook(ctx context.Context) error {
+	l.mu.Lock()
+	if !l.looked && l.first == nil {
+		l.first = make(chan struct{})
+	}
+	first := l.first
+	l.mu.Unlock()
+	if first == nil {
+		return nil
+	}
+	select {
+	case <-first:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", errEmailUnasked, ctx.Err())
+	}
+}
+
+// sayLost names what was found, once until it is answered.
 func (s *stateLog) sayLost(ctx context.Context, running *runningLog, stats jetstream.LogStats, lost map[readRecord]foundLost) {
 	if s.lostEmail.said {
 		return
@@ -462,21 +501,6 @@ func (s *stateLog) sayLost(ctx context.Context, running *runningLog, stats jetst
 		"detail", "the log of the agents' emails lost records that a node had read, as when its broker comes back from an older copy, "+
 			"and one of them may have said that an answer was sent. This node writes no email until the company's email is stopped "+
 			"for it (`email_stopped`). Where the log only ends too early, it looks once more first, with its next heartbeat")
-}
-
-// looked ends a look: one that failed has the next write ask again before it, as a start does, or a verdict that the
-// runner reached meanwhile could lift with nothing in its place. It is named once until one succeeds.
-func (s *stateLog) looked(ctx context.Context, err error) {
-	l := &s.lostEmail
-	if err != nil {
-		l.set(false, l.found)
-	}
-	if err != nil && !l.unread && ctx.Err() == nil {
-		log.WarnContext(ctx, "email_log_unjudged", "node", s.nodeID, "error", err.Error(),
-			"detail", "this node could not ask whether the log of the agents' emails lost records that a node had read, or could not "+
-				"stop email for those it lost. It writes none until it can, and tries again with every heartbeat")
-	}
-	l.unread = err != nil
 }
 
 // lostEmailToo is what the line that names the ways on after a loss adds for the log of emails.
@@ -502,9 +526,12 @@ func (s *stateLog) emailRowsUntold(ctx context.Context, domain statelog.Domain, 
 	if err != nil || lost == nil {
 		return nil, err
 	}
-	told, err := s.fleet.EmailLoss(ctx)
-	if err != nil || told.Stopped && told.Covers(stored) {
+	told, err := s.fleet.EmailLosses(ctx)
+	if err != nil {
 		return nil, err
+	}
+	if _, stopped := told.Answered(stored); stopped {
+		return nil, nil
 	}
 	held, err := s.emailHeld(ctx, log)
 	if err != nil || !held {

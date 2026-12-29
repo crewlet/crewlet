@@ -67,10 +67,20 @@ func stopRestoredEmail(ctx context.Context, b *config.Bootstrap, broker *jetstre
 	}
 	// ANSWERED FOR EVERY NODE, or one whose own rows are newer than the backup would stop email again for what the
 	// restore took, once somebody has looked and lifted this stop. A clock that is behind the backup names nothing.
-	if lost := (coord.EmailLoss{After: m.TakenAt, Upto: time.Now().UTC(), Stopped: true}); lost.Validate() == nil {
+	log, err := restoredEmailLog(ctx, b, broker)
+	if err != nil {
+		return true, err
+	}
+	if lost := restoresLoss(m.TakenAt, log); lost.Upto.After(lost.After) {
 		err = tellEmailLoss(ctx, fleet, lost)
 	}
 	return true, err
+}
+
+// restoresLoss is what the restore of a backup taken then lost of the log of emails: all since, UP TO NOW ON THE BROKER'S
+// CLOCK, which every record is stored by. This machine's may be ahead, and what is lost later would pass for answered.
+func restoresLoss(taken time.Time, log *natsjs.StreamInfo) coord.EmailLoss {
+	return coord.EmailLoss{After: taken, Upto: log.TimeStamp, Stopped: true}
 }
 
 // stopEmailAnew puts the stop that next answers where none stands, or in the place of the one that does, which next is
@@ -115,22 +125,25 @@ func emailRestored(ctx context.Context, b *config.Bootstrap, broker *jetstream.C
 	if _, placed := m.Domains[emaildomain.Domain{}.Stream().Name]; !placed {
 		return false, nil // of a Crewlet that had no emails
 	}
-	return emailOnRestoredLog(ctx, b, broker)
+	log, err := restoredEmailLog(ctx, b, broker)
+	if err != nil {
+		return false, err
+	}
+	return log.State.Subjects[emaildomain.BookSubject().Wire()] > 0, nil
 }
 
-// emailOnRestoredLog is whether the restored log of emails has a record of the book.
-func emailOnRestoredLog(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (bool, error) {
-	stream, book := emaildomain.Domain{}.Stream().Name, emaildomain.BookSubject().Wire()
+// restoredEmailLog is what the broker says of the restored log of emails: the records of the book, and what time it is.
+func restoredEmailLog(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (*natsjs.StreamInfo, error) {
 	info, err := jsprovision.ReadWith(ctx, jsprovision.Clustered(clusteredStream(b)).Timing(),
 		func(ctx context.Context) (*natsjs.StreamInfo, error) {
-			log, err := broker.JetStream().Stream(ctx, stream)
+			log, err := broker.JetStream().Stream(ctx, emaildomain.Domain{}.Stream().Name)
 			if err != nil {
 				return nil, err
 			}
-			return log.Info(ctx, natsjs.WithSubjectFilter(book))
+			return log.Info(ctx, natsjs.WithSubjectFilter(emaildomain.BookSubject().Wire()))
 		}, nil)
 	if err != nil {
-		return false, fmt.Errorf("engine: read the restored log of emails: %w", err)
+		return nil, fmt.Errorf("engine: read the restored log of emails: %w", err)
 	}
-	return info.State.Subjects[book] > 0, nil
+	return info, nil
 }

@@ -98,15 +98,15 @@ func (f *Fleet) emailStopLocked() *coord.EmailStop {
 	return &s
 }
 
-// EmailLoss reads what the log of emails lost and is answered.
-func (f *Fleet) EmailLoss(context.Context) (coord.EmailLoss, error) {
+// EmailLosses reads which losses of the log of emails are answered.
+func (f *Fleet) EmailLosses(context.Context) (coord.EmailLosses, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.emailLoss, nil
+	return f.emailLosses.UTC(), nil
 }
 
-// SetEmailLoss writes what the log of emails lost at the version it was read at.
-func (f *Fleet) SetEmailLoss(_ context.Context, l coord.EmailLoss) (bool, error) {
+// SetEmailLosses writes which are answered at the version they were read at.
+func (f *Fleet) SetEmailLosses(_ context.Context, l coord.EmailLosses) (bool, error) {
 	if err := l.Validate(); err != nil {
 		return false, err
 	}
@@ -115,11 +115,11 @@ func (f *Fleet) SetEmailLoss(_ context.Context, l coord.EmailLoss) (bool, error)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if l.Version != f.emailLoss.Version {
+	if l.Version != f.emailLosses.Version {
 		return false, nil
 	}
 	f.version++
-	f.emailLoss = l.UTC()
-	f.emailLoss.Version = f.version
+	f.emailLosses = l.UTC()
+	f.emailLosses.Version = f.version
 	return true, nil
 }

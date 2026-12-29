@@ -462,10 +462,10 @@ type applyHooks struct {
 	// this node's copy of the book of emails ([Engine.EmailBook]).
 	emailMoves *emaildomain.Moves
 
-	// emailStopped is this node's copy of the stop of email ([Engine.emailStopped]),
-	// which the log of emails waits for where it lost records ([stateLog.stopArrived]).
-	// No batch calls it. Nil waits for none.
-	emailStopped func() (*coord.EmailStop, bool)
+	// readEmailStop brings this node's copy of the stop of email up to date, which each
+	// look at what the log of emails lost ends with ([stateLog.lookAt]). No batch calls
+	// it. Nil on a runtime with no copy.
+	readEmailStop func(ctx context.Context) error
 
 	// replaced is what the state log calls once its replicated estate was
 	// replaced under a running node ([stateLog.estateReplaced]), for what is
@@ -486,7 +486,7 @@ func (e *Engine) applyHooks() applyHooks {
 		artifactDataMoved: e.artifactDataMoved,
 		chatApplied:       e.chatApplied,
 		emailMoves:        &e.emailMoves,
-		emailStopped:      e.emailStopped,
+		readEmailStop:     e.readEmailStop,
 		replaced:          e.estateReplaced,
 	}
 }
@@ -2678,14 +2678,16 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 // snapshotAsked tells every applier what the ask for a snapshot came to
 // ([statelog.Runner.SnapshotAsked]): an artefact covers every log, so its absence
 // keeps every passed one waiting. A donor that is not ready says nothing of a
-// fault of this node's own, which only an install ends.
+// fault of this node's own, which only an install ends; nor do rows that wait for the
+// stop of email alone, which one more ask gives up with nobody acting.
 func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
+	kept := need.toDecide()
 	for _, running := range s.running() {
-		if outcome == joinKeptOut {
-			running.runner.SnapshotKeptOut(need.kept, need.unread)
+		if outcome == joinKeptOut && len(kept) > 0 {
+			running.runner.SnapshotKeptOut(kept, need.unread)
 			continue
 		}
-		if outcome == joinDonorUnready {
+		if outcome == joinKeptOut || outcome == joinDonorUnready {
 			running.runner.SnapshotComing()
 			continue
 		}
@@ -2883,6 +2885,10 @@ type joinNeed struct {
 	// gave no answer to the first, so kept may lack what they lost.
 	kept   []statelog.LostRows
 	unread []string
+
+	// untold is the one of kept, if any, that nobody has to decide about: what shows that the
+	// log of emails lost records, until email is stopped for it ([stateLog.emailRowsUntold]).
+	untold *statelog.LostRows
 
 	// lost is, by log, what these rows applied and the log lost from inside it since,
 	// which an artefact has to cover ([stateLog.lostInside]).
@@ -4355,6 +4361,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// Behind is read from the broker's last sequence, not the consumer's
 		// backlog: an idle node owes nothing, and a stall needs owed work.
 		stats, statsErr := running.log.Stats(ctx)
+		s.lookForLostEmail(ctx, running, rows, stats, errors.Join(rowsErr, statsErr))
 		behind := backlogOf(stats, statsErr, at.Seq, running.progress.owed())
 		if statsErr == nil {
 			// How long behind, for the request path ([runningLog.lagNanos]).
@@ -4377,7 +4384,6 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// read before this answer: the only order in which a checkpoint
 			// past the end means another history rather than a record landing
 			// between reads, what fence 0 refuses on.
-			s.lookForLostEmail(ctx, running, rows, rowsErr, stats) // before a verdict below can lift
 			s.observeStream(ctx, name, running.runner, stance, stats)
 			// Whether the log still holds, at the checkpoint, the record it
 			// consumed there: the loop asks before applying past it; this

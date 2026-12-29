@@ -40,7 +40,7 @@ const mayGoOutAgain = "What went out may go out again, and whoever got an answer
 	"an erased one back. Look with `crewlet email list` first. "
 
 // lookAnew opens what the engine's own standing stop gains by a later loss of records. ONE SENTENCE FOR ALL OF THEM, with
-// each cause and the newest's date in it, since a reason has a bound.
+// each cause in it and when the newest was noticed, since a reason has a bound: whoever looked before that looks again.
 const lookAnew = " Look anew: "
 
 // What loses records under a stop that stands, as that sentence names it.
@@ -49,7 +49,7 @@ const (
 	byBroker   words.Said = "the broker"
 )
 
-// lostAgain is the engine's own stop that stands, with what by lost at at beside its own reason and date.
+// lostAgain is the engine's own stop that stands, with what by lost, noticed at at, beside its own reason and date.
 func lostAgain(stood coord.EmailStop, by words.Said, at time.Time) coord.EmailStop {
 	reason, since, _ := strings.Cut(stood.Reason, lookAnew)
 	var all []words.Said
@@ -58,7 +58,7 @@ func lostAgain(stood coord.EmailStop, by words.Said, at time.Time) coord.EmailSt
 			all = append(all, cause)
 		}
 	}
-	stood.Reason = reason + lookAnew + words.And(all) + " lost more, last on " + at.UTC().Format("2 January 2006, 15:04 UTC") + "."
+	stood.Reason = reason + lookAnew + words.And(all) + " lost more records by " + at.UTC().Format("2 January 2006, 15:04 UTC") + "."
 	return stood
 }
 

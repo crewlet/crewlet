@@ -106,9 +106,14 @@ func TestAReanchorThatGivesEmailsUpStopsEmail(t *testing.T) {
 	}
 	lift()
 
-	// THE BROKER TAKES NO MORE RECORDS, so the reanchor fails at its own.
+	// A LOG THAT IS MADE ANEW under a node that has just re-anchored it lost nothing that these rows lack.
 	rebuildLog(t, js, stream)
 	e.core.Load().log.publishPositions(t.Context())
+	if stop := stands(); stop.By != "" {
+		t.Errorf("with every node at the reanchor's own record, email is stopped for a loss: %+v", stop)
+	}
+
+	// THE BROKER TAKES NO MORE RECORDS, so the reanchor fails at its own.
 	seal(t, js, stream.Name)
 	if done, err := reanchor(stream, true); err == nil || !done.EmailStopped || stands().By != reanchorStopsAs {
 		t.Errorf("one that fails at its record answers %+v, %v, with the stop %+v; want email stopped", done, err, stands())
@@ -168,6 +173,46 @@ func TestAReasonHasRoomForTheLongestNameAndEveryLossAfterIt(t *testing.T) {
 				t.Errorf("%s with %s after it says: %s", name, words.And(order), stop.Reason)
 			}
 		}
+	}
+}
+
+// ONE LOSS IS SAID ONCE, WHATEVER THE CLOCK OF WHOEVER STOPPED EMAIL FOR IT SAYS, and to whoever looked before a later one
+// that one is the newer: it is dated when it was noticed, by a reanchor or the broker, and never by what was lost.
+//
+// Mutations: take the stop's own date for how far its loss goes; date a loss of the broker's by its last record.
+func TestALossIsSaidOnceAndDatedWhenItWasNoticed(t *testing.T) {
+	t.Parallel()
+	lost := time.Now().UTC()
+	loss := coord.EmailLoss{After: lost.Add(-2 * time.Hour), Upto: lost, Stopped: true}
+	stop := lossStops(loss)(coord.EmailStop{})
+	stop.At = lost.Add(-time.Hour) // by a clock that is behind the broker's
+	for name, again := range map[string]coord.EmailLoss{
+		"the same loss, by another node":          loss,
+		"the same, by one that had read less far": {After: loss.After, Upto: lost.Add(-time.Minute), Stopped: true},
+	} {
+		if got := lossStops(again)(stop); got != stop {
+			t.Errorf("%s: over %+v stands %+v", name, stop, got)
+		}
+	}
+	further := coord.EmailLoss{After: loss.After, Upto: lost.Add(time.Minute), Stopped: true}
+	if got := lossStops(further)(stop); got.Lost != further || !strings.Contains(got.Reason, lookAnew+string(byBroker)) {
+		t.Errorf("a loss that goes further leaves %+v", got)
+	}
+
+	const minute = "2 January 2006, 15:04 UTC"
+	dated := func(s coord.EmailStop) time.Time {
+		t.Helper()
+		_, last, _ := strings.Cut(s.Reason, " lost more records by ")
+		at, err := time.Parse(minute, strings.TrimSuffix(last, "."))
+		if err != nil {
+			t.Fatalf("the sentence of a later loss has no date: %s", s.Reason)
+		}
+		return at
+	}
+	re := lostAgain(stop, byReanchor, time.Now())
+	older := coord.EmailLoss{After: lost.Add(-72 * time.Hour), Upto: lost.Add(-48 * time.Hour), Stopped: true}
+	if got := lossStops(older)(re); dated(got).Before(dated(re)) {
+		t.Errorf("after a reanchor, a loss of older records takes its date back from %s to %s", dated(re), dated(got))
 	}
 }
 
