@@ -206,13 +206,14 @@ func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstr
 			"detail", fmt.Sprintf("%s's row can't be read, and %[1]s was readmitted since this node last read it, if it ever did. This "+
 				"node goes by where the readmission found %[1]s", row.NodeID))
 	}
-	s.saysSilent(ctx, len(last) > 0, silent, why)
+	asks := func(row coord.NodePositions) bool { return row.NodeID != s.nodeID }
+	s.saysSilent(ctx, slices.ContainsFunc(last, asks), silent, why)
 	register.last = slices.DeleteFunc(last, func(row coord.NodePositions) bool { return row.Domains == nil })
 	return register
 }
 
 // saysSilent says which logs didn't answer who was readmitted, by whose row it was asked for, as that changes and not with every
-// beat; and that all answer again, where anybody still asks.
+// beat; and that all answer again, where there is still a row to ask them about.
 func (s *stateLog) saysSilent(ctx context.Context, asked bool, silent map[string][]string, why error) {
 	if ctx.Err() != nil {
 		return // the asking was cut off, which says nothing of a log

@@ -4414,7 +4414,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// peers could not be read waits while the others are judged
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
 	register, rowsErr := s.readRegister(ctx)
-	register = s.goByReadmissions(ctx, s.openLogs(), register, s.readmittedTo)
+	if rowsErr == nil { // a register that wasn't read says nothing of which logs were silent
+		register = s.goByReadmissions(ctx, s.openLogs(), register, s.readmittedTo)
+	}
 	rows := register.judged()
 	unpublished := s.readStood(ctx)
 	floors := s.readFloors(ctx)
