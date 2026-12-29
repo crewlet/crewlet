@@ -784,6 +784,7 @@ test("an app being disconnected offers no Disconnect until something holds it", 
   // In the list and on the page.
   expect(await screen.findAllByText("Disconnecting")).toHaveLength(2);
   expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "" })).toBeNull();
   cleanup();
   seen.integrations[0]!.reconcile = {
     phase: "disconnecting",
