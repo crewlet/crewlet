@@ -671,11 +671,6 @@ func TestASilentDNSIsNoAnswer(t *testing.T) {
 			t.Errorf("for a caller that has gone %s is %q: %s", test.Name, test.Answer, test.Said)
 		}
 	}
-	for _, test := range Judge(t.Context(), w, struct{ mailproof.Resolver }{whole}) {
-		if (test.Name == TestCAA) != (test.Answer == coord.MailCantTell) {
-			t.Errorf("asked through a resolver that knows no CAA entry, %s is %q: %s", test.Name, test.Answer, test.Said)
-		}
-	}
 }
 
 // NO QUESTION WAITS FOR EVER, or a server would never hear that its DNS is away.

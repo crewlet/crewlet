@@ -971,6 +971,7 @@ func (oneServer) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
 func (oneServer) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
 	return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 }
+func (oneServer) HasCAA(context.Context, string) (bool, error) { return false, nil }
 
 // speaks talks with a mail server in the test's own process.
 type speaks struct{}

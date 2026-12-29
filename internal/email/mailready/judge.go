@@ -26,9 +26,10 @@ const (
 	named = 3
 )
 
-// authorities is a resolver that can also say whether a name has a CAA entry, as
-// internal/email/mailserver's can.
-type authorities interface {
+// DNS answers what a [Judge] asks: the questions of a proof, and whether name itself has a CAA entry
+// that says who may issue a certificate for it.
+type DNS interface {
+	mailproof.Resolver
 	HasCAA(ctx context.Context, name string) (bool, error)
 }
 
@@ -36,16 +37,14 @@ type authorities interface {
 // order: yes, no, or that nobody can tell now. It asks one question after another, and once ctx
 // has ended the rest is that nobody can tell. The advice comes last, since a DNS server may drop
 // a question for a CAA entry and answer every other.
-//
-// dns is one that keeps to mailproof.Resolver, and asks for a CAA entry where it has a HasCAA.
-func Judge(ctx context.Context, w Want, dns mailproof.Resolver) []coord.MailTest {
+func Judge(ctx context.Context, w Want, dns DNS) []coord.MailTest {
 	j := judge{Want: w.whole(), dns: dns}
 	if j.entries = Entries(w); len(j.entries) == 0 {
 		return nil
 	}
 	out := []coord.MailTest{j.mx(ctx), j.a(ctx), j.spf(ctx), j.dkim(ctx), j.dmarc(ctx)}
 	reverse := j.reverse(ctx)
-	return append(out, j.caa(ctx), reverse)
+	return append(out, j.caa(ctx, dns), reverse)
 }
 
 type judge struct {
@@ -365,11 +364,7 @@ func (j judge) names(ctx context.Context, address netip.Addr) ([]string, error) 
 
 // caa is whether anything says who may issue a certificate for the domain. WHAT SOMEBODY HAS
 // THERE IS RIGHT: a company with a web page at the domain names its own authority.
-func (j judge) caa(ctx context.Context) coord.MailTest {
-	dns, asks := j.dns.(authorities)
-	if !asks {
-		return cantTell(TestCAA, "Nobody was asked about the CAA entry of %s.", j.Domain)
-	}
+func (j judge) caa(ctx context.Context, dns DNS) coord.MailTest {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
 	switch has, err := dns.HasCAA(ctx, j.Domain+"."); {

@@ -120,6 +120,11 @@ func (o *outside) LookupMX(_ context.Context, name string) (out []*net.MX, err e
 	return out, err
 }
 
+func (o *outside) HasCAA(_ context.Context, name string) (bool, error) {
+	_, err := o.find("CAA", name)
+	return err == nil, nil
+}
+
 // enter makes every one of the entries that the company's email needs.
 func (o *outside) enter(entries []engine.EmailEntry) {
 	o.mu.Lock()

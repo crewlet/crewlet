@@ -61,8 +61,8 @@ const (
 
 // emailWorld is what a mail server and its tests meet outside this process.
 type emailWorld struct {
-	// names answers questions to the DNS, about a CAA entry too ([mailserver.Names]).
-	names mailproof.Resolver
+	// names answers questions to the DNS ([mailserver.Names]).
+	names mailready.DNS
 	// cards is the public IPv4 addresses on this machine's network cards.
 	cards func() []netip.Addr
 	// greet says hello as name to the mail server at an address and a port, and leaves. met is
@@ -110,7 +110,7 @@ func (e *Engine) emailOutside() emailWorld {
 // it does as with the real one: its tests of a mail server, its rules, and processes behind their walls.
 type MailWorld struct {
 	// Names is the DNS.
-	Names mailproof.Resolver
+	Names mailready.DNS
 	// Dial connects to a mail server: another one at its address, the company's relay by its name.
 	// Listen opens this node's own port, each time that the node opens it.
 	Dial   func(ctx context.Context, address string) (net.Conn, error)
@@ -157,6 +157,7 @@ func (silentDNS) LookupAddr(context.Context, string) ([]string, error) { return 
 func (silentDNS) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
 	return nil, errSilentDNS
 }
+func (silentDNS) HasCAA(context.Context, string) (bool, error) { return false, errSilentDNS }
 
 // publicCards is the public IPv4 addresses on this machine's network cards, in their order.
 func publicCards() (out []netip.Addr) {
