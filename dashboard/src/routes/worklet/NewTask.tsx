@@ -87,7 +87,7 @@ import { useLeaveGuard, useNavigator } from "~/app/router.tsx";
 import type { NewTaskPreset } from "~/app/newTask.ts";
 import { colleagueSendable } from "~/app/palette/hits.ts";
 import { TitleField } from "~/components/TitleField.tsx";
-import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
+import { WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { useAct } from "~/lib/useAct.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
@@ -475,7 +475,6 @@ export function NewTaskSheet({ preset, onClose }: { preset: NewTaskPreset; onClo
           <WriteButton
             write={write}
             variant="primary"
-            showRefusal={false}
             blocked={blocked}
             onPress={() => void submit()}
           >
@@ -631,8 +630,6 @@ export function NewTaskSheet({ preset, onClose }: { preset: NewTaskPreset; onClo
             />
           )}
         </FormField>
-
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );

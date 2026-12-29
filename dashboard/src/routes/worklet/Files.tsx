@@ -482,13 +482,14 @@ function FileGrid({
           confirmLabel="Remove file"
           destructive
           onConfirm={() => remove(removing)}
-        >
-          {removal && (
-            <Callout variant="danger" role="alert">
-              {removal}
-            </Callout>
-          )}
-        </ConfirmModal>
+          outcome={
+            removal && (
+              <Callout variant="danger" role="alert">
+                {removal}
+              </Callout>
+            )
+          }
+        />
       )}
     </>
   );

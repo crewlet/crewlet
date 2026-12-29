@@ -164,6 +164,14 @@ export function TaskTypesDialog({ onClose }: { onClose: () => void }) {
           Done
         </Button>
       }
+      outcome={
+        write.answer &&
+        write.answer.kind !== "done" && (
+          <Callout variant={write.answer.kind === "unknown" ? "warning" : "danger"} role="alert">
+            {write.answer.text}
+          </Callout>
+        )
+      }
     >
       <div className="col gap-3">
         <p className="t-caption">
@@ -351,11 +359,6 @@ export function TaskTypesDialog({ onClose }: { onClose: () => void }) {
               </ul>
               <span className="t-caption">They take no new work. Tasks filed as one keep it.</span>
             </div>
-          )}
-          {write.answer && write.answer.kind !== "done" && (
-            <Callout variant={write.answer.kind === "unknown" ? "warning" : "danger"}>
-              {write.answer.text}
-            </Callout>
           )}
         </QueryState>
       </div>

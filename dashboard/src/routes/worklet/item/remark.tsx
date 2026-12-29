@@ -261,11 +261,11 @@ function RemoveRemarkDialog({
           </Button>
         </>
       }
+      outcome={<KeyedNote answer={write.answer} />}
     >
       <Text as="p" variant="body">
         {`Its words are taken down for everybody, here and in the inbox. The thread keeps its place, so replies to it still read in order.`}
       </Text>
-      <KeyedNote answer={write.answer} />
     </Modal>
   );
 }

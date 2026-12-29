@@ -95,7 +95,7 @@ import {
   UndoGlyph,
 } from "@crewlethq/icons/glyphs";
 import { UNKNOWN_TITLE, useAct, type Act } from "~/lib/useAct.ts";
-import { RefusalNote, WriteButton } from "~/components/WriteButton.tsx";
+import { WriteButton } from "~/components/WriteButton.tsx";
 import { useQuery, withFloor } from "~/lib/useQuery.ts";
 import { noTaskWords } from "~/lib/search.ts";
 import { useSearchQuery } from "~/lib/useSearchQuery.ts";
@@ -819,7 +819,7 @@ function SubtreeDialog({
  * company's active ones, and what the move does said before it is made.
  *
  * THE ENGINE DECIDES WHO MAY (the lead of the project the task is in, or an
- * administrator), and a refusal is drawn under the choice in its own words,
+ * administrator), and a refusal is drawn above the foot in its own words,
  * so the reader can pick again or close. The task is re-keyed in the project
  * it moves to, and its subtasks with it; the old keys still open them.
  */
@@ -867,7 +867,6 @@ function MoveDialog({
             write={write}
             size="small"
             variant="primary"
-            showRefusal={false}
             blocked={to ? undefined : "Choose the project it moves to."}
             onPress={() => void move()}
           >
@@ -896,7 +895,6 @@ function MoveDialog({
             }}
           />
         </FormField>
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -912,7 +910,7 @@ const MERGE_HITS = 8;
  *
  * THE ENGINE DECIDES WHETHER IT MAY (a task folded into itself, a subtask
  * moved across projects, a reader who may not change the task), and its
- * refusal is drawn under the choice, naming the way out it offers. Once it
+ * refusal is drawn above the foot, naming the way out it offers. Once it
  * lands the reader is taken to the task that carries the work on.
  */
 function MergeDialog({
@@ -963,7 +961,6 @@ function MergeDialog({
             write={write}
             size="small"
             variant="primary"
-            showRefusal={false}
             blocked={chosen ? undefined : "Choose the task it merges into."}
             onPress={() => void merge()}
           >
@@ -1024,7 +1021,6 @@ function MergeDialog({
             },
           ]}
         />
-        <RefusalNote write={write} />
       </div>
     </Modal>
   );
@@ -1086,6 +1082,13 @@ function PurgeDialog({
           </Button>
         </>
       }
+      outcome={
+        failed && (
+          <Callout variant={failed.kind === "unknown" ? "warning" : "danger"} role="alert">
+            {failed.text}
+          </Callout>
+        )
+      }
     >
       <div className="col gap-3">
         <p>
@@ -1105,11 +1108,6 @@ function PurgeDialog({
           />
         </FormField>
         <ConfirmField phrase={target.key} value={typed} onValueChange={setTyped} autoFocus />
-        {failed && (
-          <Callout variant={failed.kind === "unknown" ? "warning" : "danger"}>
-            {failed.text}
-          </Callout>
-        )}
       </div>
     </Modal>
   );
