@@ -69,31 +69,64 @@ leader, and no consumer at all — beside its read of the log's ends, and
 compares this node's checkpoint against the higher of that floor and the log's
 first surviving sequence. Every other reader of the floors names the domains
 it asks about too, each domain's key on its own, so the floor class is never
-listed. It used to be: a listing's consumer is created and deleted through the
-metadata group every stream and consumer in the fleet is placed through, and
-on a loaded three-member fleet that create ran past the client's five-second
-API timeout often enough to refuse a page create `floor_unknown` with the
-register perfectly readable. In four runs of the end-to-end fleet at a load
-average of 32 to 65 on four cores, 48 of the 1,467 listings every reader of
-the register made failed so, every one at the consumer's create. After the
-change, ten runs at a lighter load (20 to 40) made 402 key reads for the write
-fence and none failed — a different load and a different population, so the
-two are not one comparison. What one read of each kind costs is
-`BenchmarkAFloorRead`'s (`internal/coord/kv`): measured at a load average of 6
-to 7, one key is one API request and no consumer, 0.09–0.16 ms on a member and
-0.19–0.23 ms through a leaf; the listing it replaced is four requests, two of
-them a consumer's create and delete, 1.04–1.16 ms and 1.41–1.81 ms — on an
-idle member a millisecond, and on a clustered broker two proposals the
-metadata group must agree to. The register's other classes are still listed —
+listed: a write waits for one request, where a listing is an index, a consumer
+and its deliveries. What one read of each kind costs is
+`BenchmarkAFloorRead`'s (`internal/coord/kv`): measured on a busy machine, one key
+is one API request, 0.10–0.18 ms at the median on a member and 0.24–0.29 ms through a
+leaf; a listing of the class is three and its deliveries, 1.02–1.17 ms and
+1.69–2.30 ms. The register's other classes are listed —
 by the node's own loops on their own clocks, and by the operator's gestures
 (the retention report, a readmission, a backup, a retirement), each once per
 gesture rather than once per request.
 
-A pass on its own **cannot tell that it is complete**. The marker that ends it
-is the client's guess from a pending count, and every bucket here keeps one
+**The pass is read from the stream leader's own copy.** The broker puts an ordinary
+consumer, and so the client library's watch, on any member's copy, and a member that [no
+longer writes its copy of the stream](../guides/deployment.md#a-stream-that-is-no-longer-written)
+goes on handing out what held when it stopped, as live: with one copy of three stopped, a
+third of the listings would name a node gone for minutes, and a healthy node would give its
+seats to it. So a pass has a consumer that only the leader makes, over its own copy, and an
+answer by a server that made an ordinary one is no pass.
+
+**A leader cut off from the others is not believed.** Such a member goes on
+answering as the leader for up to twenty seconds, while they elect another after four and
+store on. Its answer to the index says when it last heard from each copy, and one that heard
+from no majority within three seconds is asked for again, as if there were no leader.
+
+**A pass shows that its copy is whole.** A leader that was replaced can answer beside the new
+one: for a moment once it is back from such a cut, and while its disk hangs for as long as
+that lasts, also when its copy was taken out of the stream meanwhile and no answer names it
+any more. So a pass counts only once its copy reaches the revision the index ended at, which
+an older leader's doesn't, and a key read by itself only where its answer is newer than that,
+or where an index that reaches as far no longer names it. Asked for a pass, both servers may
+deliver to its one listener. Each numbers its deliveries from one, so a number that goes back
+is a second server's, and that pass doesn't count either.
+A listing of the whole bucket meets the bucket's newest message anyway. One of some keys asks
+beside the index which key that message is on, and reads it along. Where it was removed since,
+another was written as the two were asked, or its value may be large and would cross a link,
+the consumer's heartbeat shows the end, a tenth of a second later.
+
+**Up to about two seconds are left.** Where only the link between the leader and the member elected
+in its place is cut, the old leader still hears from a majority, and leads on until a member
+that reaches both refuses its next heartbeat. One whose machine was paused leads on for its
+first moment. A listing then can lack what was written since the election. So can one whose keys
+were read one by one (below) while an older leader answered that no pass had met: the answer for
+one key doesn't say whose copy it is.
+
+**Nothing is mended in a pass.** One that did not come to its end, because its consumer was
+refused, went silent or lost a delivery, or because the leader moved, is thrown away and
+another is made. After three of those every key the index names is read from the leader by
+itself, sixteen at a time, and the log says so once a bucket
+(`coordination_listing_read_key_by_key`). Where a pass met an older leader or a member is away,
+the answer for one key may be that leader's, so more passes are made instead,
+for as long as a read nobody answers is asked (below), and a listing still without one is
+**unavailable**. A broker whose server makes no such pass has every key read by
+itself then too, each as current as a read by key is.
+
+A pass on its own **cannot tell that it is complete**. It ends at the count
+its consumer began with, and every bucket here keeps one
 revision per key, so rewriting a key the pass has not reached yet removes the
-revision it was about to deliver and appends the replacement *behind* the
-marker. A renew is exactly that rewrite, and every live lease takes one on
+revision it was about to deliver and appends the replacement *behind* that
+end. A renew is exactly that rewrite, and every live lease takes one on
 every heartbeat: measured against the embedded broker, with five presence
 leases and three of them renewed in tight loops, 848 of 3,634 membership reads
 missed at least one lease that was live the whole time — a live node that
@@ -139,18 +172,26 @@ members hold it. Until then a key of that file is **unavailable**, even with the
 file put back: restart that member. A reanchor of a restored state log refuses over
 either, since such a log has no gaps of its own.
 
-One copy that is behind still answers as the leader, and the bound on it is
+One copy that is behind still answers a read by key as the leader, and the bound on it is
 stated rather than removed. A member cut off from its peers while it leads a
 stream goes on answering that stream's leader reads from its own copy until it
-notices it has lost them — about **ten seconds**, the broker's lost-quorum
-interval — while the majority elects a leader of its own and moves on. So
+notices it has lost them — **ten to twenty seconds**, the broker's lost-quorum
+interval and its check — while the majority elects a leader of its own and moves on. So
 through a node on the minority side of a partition, a bucket its member led
-reads up to that far behind, and a record the majority wrote reads as absent.
+reads up to that far behind: a record the majority changed reads as it was, and one that had
+been removed before reads as absent though they wrote it again. A key this copy holds nothing
+of is **unavailable** there, since that absence is held to the key index, and a member cut
+off from the rest is not believed about that.
 Nothing written through that node lands, since a write needs its quorum, and a
 lease is fenced by its epoch, so what the window can mislead is a decision that
 writes nothing. Closing it would take a read that proves a quorum — a barrier
 append per read, as the state log's linearizable read is — which would turn
 every lease heartbeat's read into a write.
+
+That bound is a leader's that was cut off. **One whose disk hangs**, so that a write neither
+succeeds nor fails, notices nothing until the disk answers again. Replaced by the others, it
+goes on answering reads by key from its old copy until then, and through nodes whose own
+broker works, too. A listing is held to more, as above, and is not affected.
 
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's
@@ -201,44 +242,28 @@ The read a writer waits on for a subject's newest record keeps the
 two-second cadence, a request dropped across an election being the thing
 it must recover from in seconds.
 
-A **tombstone** the pass delivered is not taken as the key's answer either.
-The pass is served by whichever replica the broker placed its consumer on, so
-on a clustered bucket a key that was deleted and re-created before the listing
-began, read by a pass on a replica that has applied the delete but not yet the
-re-creation, comes back as a delete marker although it was live throughout. So
-a marker the pass delivered, for a key the index names, is read again from the
-stream leader exactly as a key the pass lost is, and the leader's answer — the
-live value, a marker, or nothing — is what the listing holds. A marker for a
-key the index does *not* name needs no read: the leader held nothing on that
-key at an instant inside the listing, so the key was not live throughout, and
-absent is a correct answer for it.
+A **tombstone** the pass delivered is the key's answer, and costs no read: it is the
+leader's own, so the key was gone while the listing ran.
 
-A **lease that nobody holds** isn't taken from the pass either. Giving a lease up
-writes a value rather than removing the key, so a replica whose server was away
-for a moment still holds that value after somebody else has taken the lease.
-Read there, a seat that is held, or a node that runs, was listed as nobody's
-until the copy had caught up. So a lease the pass delivers as given up, half
-claimed or lapsed is read again from the stream leader, whose record decides.
+A **lease that nobody holds** is asked for once more. Giving a lease up writes a value
+rather than removing the key, and whether a lease has lapsed is judged by a clock read
+after the pass, so one the pass delivers as given up, half claimed or lapsed may be held
+by then. It is read again from the stream leader, whose record decides.
 
-A pass can also **stop short and never end**, and the certification is what
-makes ending it safe. The client sends the marker that ends a pass on a
-delivery, so a pass whose pending messages are all removed before it reaches
-them — the last counters of a window ageing out, a marker another node's sweep
-purged — receives nothing and would wait for ever: measured as one listing of
-an idle budget bucket that held its caller for nine minutes. So a pass that
-goes quiet is ended there, and every key the index named that it had not
-delivered is read from the leader like any other key it lost. The index is read
+A pass can also **run out of messages before its count**: its last ones aged out, or a
+marker another node's sweep purged. Its consumer says four times a second that it has nothing
+left, which ends the pass, and every key the index named that it had not delivered is read
+from the leader like any other key it lost. The index is read
 before the pass begins: across a link its answer would otherwise cross behind
-the values the pass is already delivering. Quiet is **five seconds** without a
-delivery (the broker's own idle interval for this kind of consumer) in the
-store's own process; across a link it adds the time the largest value the pass
-may deliver takes to cross at the slowest pace allowed, as stored rather than
+the values the pass is already delivering. A consumer that says nothing at all is taken for
+lost after its **quiet**: **five seconds** (the broker's own idle interval for this kind of
+consumer) in the store's own process; across a link it adds the time the largest value the
+pass may deliver takes to cross at the slowest pace allowed, as stored rather than
 base64-encoded: 185 seconds for the sandbox runs, five for a bucket read at the
-term. Every delivery restarts it, so only a pass the broker has stopped feeding,
-or one whose pending messages were removed, is ever ended this way; across a
-link the second holds a listing of the runs up to 185 seconds. The marker
-sweep, which nothing certifies and which owes nobody a complete answer, ends a
-pass that goes quiet the same way and sweeps the rest on its next tick.
+term. Whatever arrives restarts it.
+
+The marker sweep reads through a watch, on any member's copy, headers alone: nothing
+certifies it, it owes nobody a complete answer, and what it misses goes on its next tick.
 
 The **watches** the store hands its callers all begin with exactly this
 listing. Three follow a family of records, through one implementation: the
@@ -252,25 +277,26 @@ its listing over that record's key alone: the node serving the executor's tool
 bridge opens it for the turn's notes. A first answer is
 the one a node replaces its copy with, so it is certified like any other: a
 pause the pass had not delivered when it ended is read from the leader rather
-than left out, which would lift that seat's hold, and a pass that goes quiet is
-ended after the same quiet rather than leaving the node with no answer
+than left out, which would lift that seat's hold, and a pass that is lost is made
+again rather than leaving the node with no answer
 — and deferring every delivery it receives — until somebody next pauses or
-resumes a seat. The changes then come from the same consumer, so none can fall
-between the answer and the first change, and a revision of a record no newer
+resumes a seat. The changes then come from a consumer that begins right after the
+revision the listing began at, so none can fall between the answer and the first
+change, whichever copy serves it, and a revision of a record no newer
 than the one the answer holds is not passed on as a change — an older read
 state pushed late would put a tab back on a cursor its person had moved past.
 It costs what a listing costs, once for each watch a node starts — a family's
 at boot, a run's each time the node takes the run up — and again whenever a
 watch has to be re-opened.
 
-A watch of a shared-state bucket, and the pass under each of its listings, is
+A watch of a shared-state bucket is
 the store's **own consumer**, not the client library's KV watch. That one has
 the broker send a heartbeat every five seconds and starts its consumer over
 when nothing arrived in ten; no heartbeat passes a value still crossing, so
 across a link a value longer than ten seconds to arrive is cut and sent again
 for ever. Measured, a run's record taking 20 or 25 seconds to cross never
 arrived, and about four copies of it were carried in four times its crossing.
-The store's consumer beats at the pass's quiet for what it watches, so the same
+The store's consumer beats at a pass's quiet for what it watches, so the same
 records arrived once, at 20.5 and 25.6 seconds. The cost is a lost consumer
 noticed after up to twice that quiet: six minutes for a run's watch across a
 link, ten seconds in process. One lost before it was made, with a broker member
@@ -280,8 +306,8 @@ alone, which cross in milliseconds, and beats every five seconds. The pass of
 the sandbox runs' **standing** carries headers alone too: the seat, the
 handle's SHA-256 and the lease epoch a run's writer states as headers in the
 same message as its record, which the boot's epoch floor and one seat's
-listings read in place of the records. It keeps the runs' quiet and beats at
-it, since its headers wait behind any record its link is carrying. A record
+listings read in place of the records. It keeps the runs' quiet,
+since its headers wait behind any record its link is carrying. A record
 that pass missed, or one stating none (an older version's write), is read
 whole. A waiting harness memory lists by its **head** the same way, except that
 one without a readable head fails the listing. Every crossing is counted for
@@ -289,23 +315,19 @@ one value on the link at
 a time, as a write's is.
 
 A key live from before the listing began until after it ended is therefore in
-it, however often it was rewritten in between and whichever replica served the
-pass. A listing that fails at any step hands its caller nothing rather than the
+it, however often it was rewritten in between. A listing that fails at any step hands its caller nothing rather than the
 half it read, and each key is handed over once, at the newest revision the
 listing read. What a listing may do is **lag** — a key claimed or deleted while
 it ran can be seen late, which is a placement that converges one tick later.
 
 The certification costs one index read — one API request for each hundred
-thousand keys of the class, run beside the pass rather than after it so their
-round trips overlap — and one leader read for each key the pass lost or
-delivered as a marker. The lost keys are zero
+thousand keys of the class — and one leader read for each key the pass lost.
+The lost keys are zero
 without concurrent writes and bounded by the keys written while the listing
-ran. The markers are bounded by the [marker sweep](#removal-markers-are-swept):
-a bucket with no age would otherwise keep the marker of every record it ever
-removed, and every listing whose pass met one would read it again, so without
-the sweep a listing's cost grew with every record the company had ever
-removed. It is never a read per key, unless the broker stopped delivering a
-pass for a whole quiet and the rest of it had to be read key by key.
+ran. It is a read per key only where three passes in a row were lost. The
+[marker sweep](#removal-markers-are-swept) bounds the rest: a bucket with no age would
+otherwise keep the marker of every record it ever removed, and every listing would be named
+and delivered each one.
 
 Past the broker's page size for that index, **100,000 keys under one
 filter**, the index is read a page at a time, each page its own leader read,
@@ -388,7 +410,7 @@ under load:
 | Read | What the client does | What it returned |
 |---|---|---|
 | A key | A *direct get*, which the server hands to a random replica (the bucket is created with `allow_direct` on) | The revision before an acknowledged write, 5–8 times in 100; a member cut off from the cluster answered from its own copy indefinitely |
-| A listing | An ordered pass over a consumer the server places on a random member | The bucket without its newest write, up to 3 passes in 100 hosted on a follower; never on the leader |
+| A listing | The client's watch: an ordered pass over a consumer the server places on a random member | The bucket without its newest write, up to 3 passes in 100 hosted on a follower; never on the leader |
 | A create over a removed key | Reads the removal's marker with the same direct get before stepping over it | "Already exists", from a replica that had not seen the removal, for a key nobody had created |
 
 None was an error. A charge was counted short, an executor's record just
@@ -402,19 +424,18 @@ needed. So:
   answers nothing. Either way the read is asked again until its bound, and is
   the third value only once the election outlasts it
   ([above](#the-three-valued-answer)).
-- **A listing is certified against the leader's key index.** The stream's
-  per-subject index is read from the leader beside the pass, and every key it
-  names that the pass did not deliver live (never delivered, or delivered as a
-  removal marker) is read again with that leader get, before any row is handed
-  to the caller (see [the listing](#the-three-valued-answer) above). An index
+- **A listing is read from the leader's copy and certified against its key index.** The
+  stream's per-subject index is read from the leader before the pass, and every key it
+  names that the pass did not deliver is read with that leader get, before any row is
+  handed to the caller (see [the listing](#the-three-valued-answer) above). One that holds
+  nothing by then has gone (aged, removed) since. An index
   a leaderless member answers from its own store names no leader, and is asked
   for again the same way: the third value once the election outlasts the bound,
   never a short list.
 - **A create's step over a removal reads the marker from the leader.**
 
 No answer a caller gets is a replica's alone, even where a stale one looked
-harmless. A listing's pass is still served by whichever member hosts it, but
-nothing is handed over until the leader's index has certified it.
+harmless.
 
 **The buckets' own `allow_direct` setting is left as it is.** Turning it off
 is an outage on a running fleet: a bucket keeps the configuration it was
@@ -456,9 +477,12 @@ record and the store's clock first.
 
 A leader cut off from its quorum does not know it at once. Until nats-server's
 lost-quorum check notices (ten seconds without a quorum, checked every ten
-seconds) it goes on answering reads from its own copy, while the other members
-have elected a successor. Every **write** through it fails for that whole
-time, since it has nothing to commit against. This is the isolated former
+seconds) it goes on answering reads by key from its own copy, while the other members
+have elected a successor. One whose disk hangs does so for as long as it hangs. A listing is
+held to more ([The three-valued answer](#the-three-valued-answer)), which leaves the
+moment named there.
+Every **write** through a leader cut off fails for that whole time, since it has
+nothing to commit against. This is the isolated former
 leader the state logs' `linearizable` level is built around
 ([Read consistency](../guides/consistency.md#how-linearizable-actually-works)).
 The coordination store pays no barrier append per read to rule it out, because
@@ -467,9 +491,10 @@ the **same bucket** the read came from (a compare-and-set at the revision it
 read, a mailbox retired at the version the sweep judged, the trim's floor,
 published before the purge it licenses and licensing nothing when it cannot
 be), and a former leader cannot commit that write. The reads that decide
-nothing on their own (a usage report, a follow check, the completion ledger,
-which fails open by design) are wrong for at most that window, on a side of
-the partition that can write nothing to that bucket.
+nothing on their own (a follow check, the completion ledger, which fails open
+by design) are wrong for at most that window, on a side of
+the partition that can write nothing to that bucket. That is the bound of a leader that was
+cut off: what one answers whose disk hangs is as old as the hang, through any node.
 
 On a fleet whose buckets share their members (three nodes at three replicas,
 the usual shape) a member without a quorum for one bucket has none for any,
@@ -800,11 +825,11 @@ This is also why the retention sweep in the [maintenance duty](seat-ownership.md
 
 ### Removal markers are swept
 
-Removing a record does not remove it from the bucket's stream: a delete or a purge appends a **marker** that says the key was removed, and on these buckets — one revision per key — the marker replaces the value. An aged bucket takes its markers with everything else. An ageless one keeps each for the life of the deployment, and every [listing](#the-three-valued-answer) whose pass meets one reads it again from the stream leader, so without a sweep a listing's cost would grow with every record the company had ever removed.
+Removing a record does not remove it from the bucket's stream: a delete or a purge appends a **marker** that says the key was removed, and on these buckets — one revision per key — the marker replaces the value. An aged bucket takes its markers with everything else. An ageless one keeps each for the life of the deployment, and every [listing](#the-three-valued-answer) is named each one and delivered it, so without a sweep a listing's cost would grow with every record the company had ever removed.
 
 So the [maintenance duty](seat-ownership.md#singleton-duties) sweeps them, as the job `coordination_markers`: on one node for the whole fleet, every 15-minute maintenance tick, from **every shared-state bucket with no age** — `config`, `meets`, `sandbox runs`, `harness pending`, `secrets`, `integrations`, `atlas sources`, `atlas source refreshes`, `atlas code scans`, `mailboxes`, `chat reads`, `objects` and `positions`. That set is derived from the retention each bucket is opened with rather than listed, so a new ageless bucket is covered without anybody remembering to add it, and one that never removes a record costs a pass that finds nothing. `epochs` is the one ageless bucket outside it, and needs nothing: a fencing counter is never removed, so it holds no marker. The sweep removes the markers written more than **three hours** (`coord.MarkerRetention`) before the tick, and a bucket it could not sweep is retried on the next tick without stopping the others.
 
-Three hours is not what keeps an answer right. Nothing in the engine takes a marker as an answer: a listing asks the leader about each one its pass delivered, and a create over a removed key asks the leader what the key holds before it writes — a live value is the key existing, a marker is the revision to write over, and nothing at all is a key never written. The contract suite sweeps every marker, however new, and holds each record family to the answers it gave before. The horizon decides how long a removal stays visible in the bucket against what that costs: a listing reads again each marker its pass meets, so it pays for the removals of the last three hours and a quarter — the horizon plus one tick — where without the sweep it paid for every removal the deployment had ever made; and three hours is the longest claim any operation on these records can hold (`coord.MaxDutyTTL`), so nothing that read a record before it was removed can still be acting on that read when its marker goes.
+Three hours is not what keeps an answer right. A listing answers the same for a key whose marker is there and for one with nothing at all, and a create over a removed key asks the leader what the key holds before it writes — a live value is the key existing, a marker is the revision to write over, and nothing at all is a key never written. The contract suite sweeps every marker, however new, and holds each record family to the answers it gave before. The horizon decides how long a removal stays visible in the bucket against what that costs: a listing is delivered each marker, so it pays for the removals of the last three hours and a quarter — the horizon plus one tick — where without the sweep it paid for every removal the deployment had ever made; and three hours is the longest claim any operation on these records can hold (`coord.MaxDutyTTL`), so nothing that read a record before it was removed can still be acting on that read when its marker goes. A watch rests on it too: its consumer begins where its listing did, and still finds the marker of whatever was removed meanwhile.
 
 The sweep removes only what it saw. It purges each key **through the marker's own revision**, and the broker applies that bound, so a record created again after the sweep's pass saw the marker has a later revision and is untouched. The client library's own sweep (`PurgeDeletes`) purges a key outright, and would take that new record with the marker.
 

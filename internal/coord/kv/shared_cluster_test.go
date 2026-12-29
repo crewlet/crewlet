@@ -149,7 +149,7 @@ func TestBrowserControlContractOnACluster(t *testing.T) {
 //
 // THE CUT MEMBER LEADS NEITHER STREAM THE CASE READS: a cut leader answers
 // leader reads from its own copy until it notices (package doc, "Every
-// single-key read is the leader's", about ten seconds), a window the broker
+// single-key read is the leader's", ten to twenty seconds), a window the broker
 // gives no guarantee inside.
 func TestAReadIsNeverAnsweredByACopyThatIsBehind(t *testing.T) {
 	t.Parallel()
