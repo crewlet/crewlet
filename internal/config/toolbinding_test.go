@@ -30,13 +30,6 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 		server config.MCPServer
 		want   []config.BoundSeatKey
 	}{
-		"Google's Monitoring server": {remote("metrics", "https://monitoring.googleapis.com/mcp"),
-			[]config.BoundSeatKey{bound("google_cloud", "ACCESS_TOKEN", "Authorization", "Bearer ")}},
-		// A SEAT'S TOKEN GOES ONLY TO THE VENDOR'S OWN HOST: one that merely
-		// contains its name is somebody else's server.
-		"a host that ends in the vendor's name":  {remote("metrics", "https://monitoring.googleapis.com.example.net/mcp"), nil},
-		"a host that contains the vendor's name": {remote("metrics", "https://evil-monitoring.googleapis.com/mcp"), nil},
-		"the vendor's name as a subdomain":       {remote("metrics", "https://monitoring.googleapis.com.evil.example/mcp"), nil},
 		"mcp-atlassian, both fields for both products": {stdio("atl", "docker", "run", "-i", "ghcr.io/sooperset/mcp-atlassian:latest"),
 			[]config.BoundSeatKey{
 				bound("atlassian", "TOKEN", "JIRA_API_TOKEN", ""), bound("atlassian", "EMAIL", "JIRA_USERNAME", ""),
@@ -90,7 +83,7 @@ func TestASeatCredentialDeclarationIsChecked(t *testing.T) {
 	for name, tc := range map[string]struct{ server, path string }{
 		"an unknown integration": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: jira, key: K}]}\n",
 			"mcp_servers[0].seat_credentials[0].kind"},
-		"a field the integration has not": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: google_cloud, field: EMAIL, key: K}]}\n",
+		"a field the integration has not": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: atlassian, field: NOPE, key: K}]}\n",
 			"mcp_servers[0].seat_credentials[0].field"},
 		"no key": {"  - {name: x, command: x, shared: false, seat_credentials: [{kind: atlassian}]}\n",
 			"mcp_servers[0].seat_credentials[0].key"},
@@ -157,15 +150,14 @@ func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 	t.Parallel()
 	declared := stdio("atlassian", "my-atlassian")
 	declared.SeatCredentials = []config.SeatCredential{{Kind: "atlassian", Key: "ATLASSIAN_KEY"}}
-	google := config.SeatServerName("google_cloud")
 	shared := stdio("jira", "my-jira")
 	shared.Shared = org.On()
 	cfg := &config.Company{MCPServers: []config.MCPServer{
-		stdio(google, "my-google"), stdio("confluence", "my-wiki"), declared, shared,
+		stdio("confluence", "my-wiki"), declared, shared,
 		stdio("jira", "uvx", "mcp-atlassian"),
 	}}
 	for kind, want := range map[string][]string{
-		"google_cloud": {google}, "atlassian": {"confluence"}, "digitalocean": nil,
+		"atlassian": {"confluence"}, "digitalocean": nil,
 	} {
 		if got := cfg.UnboundSeatServers(kind); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: unbound %v, want %v", kind, got, want)

@@ -98,7 +98,7 @@ The boot takes the snapshot **before it builds its company, and waits for it**. 
 
 Deliberately, and not negotiable: env-first would let a stale `.env` shadow a freshly rotated secret, so a rotation would seem to succeed yet not take effect.
 
-When a name exists in both with **different** values, its first read logs `secret_shadowed_env` at WARNING with the names (never the values): the variable, the source that answered (`answered_by`) and the one it hid (`shadowed`). It is said once per resolution chain (rebuilt on every apply), and is a cue to delete the stale value. A credential the engine issues for an agent's seat at use (a Google Cloud access token, an installed module's) is laid in front of both and is one more source: a stale value stored or exported under its variable is hidden by it, and the warning names the issued token as the answerer and the stored or exported value as the one to remove.
+When a name exists in both with **different** values, its first read logs `secret_shadowed_env` at WARNING with the names (never the values): the variable, the source that answered (`answered_by`) and the one it hid (`shadowed`). It is said once per resolution chain (rebuilt on every apply), and is a cue to delete the stale value. A credential the engine issues for an agent's seat at use (an installed module's) is laid in front of both and is one more source: a stale value stored or exported under its variable is hidden by it, and the warning names the issued token as the answerer and the stored or exported value as the one to remove.
 
 ### A keyring is required
 

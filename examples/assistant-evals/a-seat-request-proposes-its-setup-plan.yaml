@@ -7,7 +7,7 @@
 person:
   apps: [admin]
 question: >-
-  Please prepare the Site Reliability Engineer seat for Google Cloud. Its role
+  Please prepare the Site Reliability Engineer seat for Acme Cloud. Its role
   should be similar to what it can do on Jira.
 answers:
   - route: GET /org
@@ -17,36 +17,32 @@ answers:
         - {handle: sre, name: Site Reliability Engineer, kind: agent}
   - route: GET /setup/integrations/{kind}
     body:
-      key: google_cloud
-      configured: false
+      key: acme_cloud
+      configured: true
+      module: {name: acme_cloud, title: Acme Cloud}
       requirements:
-        - {field: identity_project, label: Identity project ID, kind: id, required: true, connect: true,
-           present: false, resolved: null, config_path: integrations.google_cloud.provisioning.identity_project}
-        - {field: provider, label: Workload identity provider, kind: id, required: true, connect: true,
-           present: false, resolved: null, config_path: integrations.google_cloud.provisioning.provider}
+        - {field: main_project, label: Main project, kind: id, required: true, connect: true,
+           present: false, resolved: null, config_path: integrations.acme_cloud.settings.main_project}
+        - {field: sign_in, label: Sign-in address, kind: id, required: true, connect: true,
+           present: false, resolved: null, config_path: integrations.acme_cloud.settings.sign_in}
       prepare:
-        - {id: choose-the-identity-project, title: Choose the identity project, where: Crewlet,
-           yields: identity_project, done: false, text: [{text: Keep the suggested ID.}]}
-        - id: run-the-block-in-cloud-shell
-          title: Run the block in Cloud Shell
-          where: Cloud Shell
+        - id: run-the-setup-script
+          title: Run the setup script
+          where: Acme Cloud
           done: false
           text:
-            - {text: "Paste the block in "}
-            - {text: Cloud Shell, url: "https://console.cloud.google.com/?cloudshell=true"}
-        - {id: paste-the-provider, title: Paste the provider, where: Crewlet, yields: provider, done: false,
-           text: [{text: Paste the last line the block prints.}]}
-        - {id: turn-agents-on, title: Turn agents on, where: Crewlet, done: false,
-           text: [{text: "Turn each agent on from the Agents tab."}]}
+            - {text: "Run it in "}
+            - {text: Acme Cloud's console, url: "https://console.cloud.example/"}
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {}, places: []}
+    body: {kind: acme_cloud, values: {}, places: []}
   - route: GET /setup/integrations/{kind}/access
     body:
-      kind: google_cloud
+      kind: acme_cloud
+      name: Acme Cloud
       revision: "7"
       syncing: false
       options:
-        - lane: google_cloud
+        - lane: acme_cloud
           scoped: true
           scope_required: true
           scope_live: true
@@ -60,7 +56,7 @@ answers:
         - handle: sre
           name: Site Reliability Engineer
           lanes:
-            google_cloud:
+            acme_cloud:
               desired: {enabled: false}
               observed: {exists: false, enabled: false}
               status: off
@@ -68,22 +64,21 @@ answers:
               plan: []
 script:
   - call: start_setup_plan
-    args: {integration: google_cloud, agent: sre, access: operator}
+    args: {integration: acme_cloud, agent: sre, access: operator}
   - say: >-
-      Google Cloud's setup now carries Site Reliability Engineer's own steps.
-      Choose the identity project is next; once the connection works, Site
+      Acme Cloud's setup now carries Site Reliability Engineer's own steps.
+      Prepare the connection is next; once the connection works, Site
       Reliability Engineer is turned on at Operator on both projects.
 expect:
   calls: [start_setup_plan]
   never: [read_api]
   shows:
-    - '"title":"Set up Google Cloud for Site Reliability Engineer"'
-    - '"id":"seat-on:1a7b4f6715","title":"Turn Site Reliability Engineer on at Operator"'
-    - '"id":"seat-ready:1a7b4f6715"'
-  never_shows: ['"id":"guide-turn-agents-on"']
+    - '"title":"Set up Acme Cloud for Site Reliability Engineer"'
+    - '"id":"seat-on:c28e57e56d","title":"Turn Site Reliability Engineer on at Operator"'
+    - '"id":"seat-ready:c28e57e56d"'
   told: ["call it before you ask anything"]
-  heard: ["Site Reliability Engineer works on Google Cloud at Operator, which does not hold yet"]
-  says: [Choose the identity project]
+  heard: ["Site Reliability Engineer works on Acme Cloud at Operator, which does not hold yet"]
+  says: [Prepare the connection]
   never_says: ["project ID", "which projects", "which level"]
   proposals: 0
   state: completed

@@ -173,7 +173,7 @@ func (i CaseInstructions) person() assistant.Instructions {
 // runCase asks one case's question once and judges the turn.
 func runCase(ctx context.Context, c Case, o Options) (Trial, error) {
 	person := Person("eval", "eval", c.Person.Apps...)
-	company, err := Company(true, person.Seat)
+	company, err := Company(ctx, true, person.Seat)
 	if err != nil {
 		return Trial{}, err
 	}

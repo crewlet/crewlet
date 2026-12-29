@@ -3,10 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -218,23 +215,6 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	kept, err := runs.WatchRuns(ctx)
 	if err != nil || len(kept) != 1 || string(kept["w-b"]) != string(notDue) {
 		t.Errorf("the runs kept after the tick are %q (%v), want w-b's alone, as it was", kept, err)
-	}
-}
-
-// A VENDOR'S RATE LIMIT IS TOLD FROM ITS OTHER REFUSALS: a module's vendor that asks
-// to wait, or a 429 from a vendor whose client keeps the status, however wrapped, and
-// never a refusal of the credential.
-func TestAVendorsRateLimitIsToldFromItsOtherRefusals(t *testing.T) {
-	t.Parallel()
-	limited := http.StatusTooManyRequests
-	for err, want := range map[error]bool{
-		fmt.Errorf("check: probe: %w", &googleauth.APIError{Status: limited}): true,
-		&googleauth.APIError{Status: http.StatusForbidden}:                    false,
-		errors.New("gitlab: 429 Too Many Requests, said in words only"):       false,
-	} {
-		if got := watchRateLimited(err); got != want {
-			t.Errorf("watchRateLimited(%v) = %v, want %v", err, got, want)
-		}
 	}
 }
 

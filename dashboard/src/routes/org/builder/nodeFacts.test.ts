@@ -148,7 +148,7 @@ describe("the engine's answers about a node", () => {
 describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
-    expect(isConnected({ integrations: { google_cloud: {} } }, "google_cloud")).toBe(true);
+    expect(isConnected({ integrations: { ssh: {} } }, "ssh")).toBe(true);
     expect(isConnected(company, "ssh")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
   });
@@ -207,16 +207,10 @@ describe("credentials", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
     };
-    doc.units![1]!.roles![0]!.integrations = { google_cloud: { enabled: true, level: "operator" } };
     // The engine refuses a seat key in mcp_env, so it names no account.
     doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
     doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
@@ -227,9 +221,7 @@ describe("credentials", () => {
       return found.node;
     };
     expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
-    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([
-      "its Google Cloud service account",
-    ]);
+    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual([]);
     // Connected tools, a block that is off and a stale credential: no enrolment.
     expect(vendorIdentities(state, seat("seat:sre"))).toEqual([]);
 
@@ -248,38 +240,6 @@ describe("credentials", () => {
     });
     const qa = locate(added.draft, "new:qa");
     expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
-  });
-
-  // A GOOGLE CLOUD SERVICE ACCOUNT OUTLIVES ITS SEAT: the engine disables it
-  // when the seat goes and deletes it only when somebody removes it, so a seat
-  // enrolled at Google Cloud names it. One not enrolled names nothing.
-  test("a Google Cloud seat names its service account to decommission", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      google_cloud: {
-        enabled: true,
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-          provider:
-            "projects/123456789/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine",
-        },
-      },
-    };
-    const role = doc.units![0]!.children![0]!.roles![0]!;
-    role.integrations = {
-      google_cloud: { enabled: true, level: "viewer", projects: ["acme-prod"] },
-    };
-    const on = keyedState(doc);
-    const sre = locate(on.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(TOOL_NAMES.google_cloud).toBe("Google Cloud");
-    expect(vendorIdentities(on, sre.node)).toEqual(["its Google Cloud service account"]);
-    role.integrations = { google_cloud: { enabled: false, level: "viewer", projects: [] } };
-    const off = keyedState(doc);
-    const offSeat = locate(off.draft, "seat:sre");
-    if (offSeat?.kind !== "seat") throw new Error("seat:sre");
-    expect(vendorIdentities(off, offSeat.node)).toEqual([]);
   });
 
   // AN SSH SEAT LEAVES NOTHING BEHIND: it holds only certificates the engine

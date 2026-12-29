@@ -2178,7 +2178,7 @@ one allowance on a node whose store had gone.
 
 The scrub's values were collected at the launch and the login read again at the
 capture. A token the engine issues the seat — an AWS session, renewed every ten
-minutes; a GitHub or Google Cloud token, about once an hour — is rewritten in
+minutes; a token an installed module issues, about once an hour — is rewritten in
 the box's files by the completion poll while the run works, and was in neither:
 read again at a capture it would be another issue, never the token the box
 holds, and the shapes do not name an AWS session's secret or its token printed

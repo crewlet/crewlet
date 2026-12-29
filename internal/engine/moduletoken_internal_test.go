@@ -178,6 +178,25 @@ func atTheDesk(t *testing.T, e *Engine, gotIn bool, settles time.Duration) {
 	}
 }
 
+// THE ISSUERS ARE IN ONE ORDER, the connections' and each one's values as its file has
+// them: a variable two of them gave would be answered by the first on every node.
+// Mutation: go through the connections in another order.
+func TestTheIssuersStandInTheConnectionsOrder(t *testing.T) {
+	t.Parallel()
+	e, _ := deskEngine(t, deskIssues(time.Hour))
+	c := companyAt(t, e, strings.Replace(deskDocument, "{desk: {}}", "{desk_eu: {module: desk}, desk: {}}", 1), issuingDesk)
+	var got []string
+	for _, issuer := range e.seatIssuers(c) {
+		got = append(got, issuer.variable(c, "builder"))
+	}
+	want := []string{"MODULE_DESK__GRANT__BUILDER", "MODULE_DESK__PASSPORT__BUILDER", "MODULE_DESK__SESSION__BUILDER",
+		"CONNECTION_DESK_EU__DESK__GRANT__BUILDER", "CONNECTION_DESK_EU__DESK__PASSPORT__BUILDER",
+		"CONNECTION_DESK_EU__DESK__SESSION__BUILDER"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the issuers give %q, want %q", got, want)
+	}
+}
+
 func deskRig(t *testing.T, refused bool) issuerRig {
 	v := deskIssues(time.Hour)
 	if refused {
@@ -205,7 +224,7 @@ func deskAnswers() issuerAnswers {
 			vendorCase{name: "gone, as its file says", at: at, no: true,
 				says: vendorSays{status: 422, body: `{"code": "NoSuchAgent"}`}})
 	}
-	return issuerAnswers{bubble: true, holds: 11 * time.Minute, oneAtATime: true, engine: deskEngine, cases: cases,
+	return issuerAnswers{bubble: true, holds: 11 * time.Minute, engine: deskEngine, cases: cases,
 		vendor: func() *turnedVendor { return deskIssues(45 * time.Minute) }}
 }
 

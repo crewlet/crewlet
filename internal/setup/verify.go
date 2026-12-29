@@ -189,10 +189,6 @@ type Check struct {
 	// host rule names (Isolated Cloud), from it. Every client this engine
 	// builds for those products is handed the same declaration.
 	Declared atlassianhost.Deployment
-
-	// Company is the company's name, carried for Google Cloud's probe: the
-	// federation token it signs names an issuer and a subject made from it.
-	Company string
 }
 
 // Secret is the credential under check, for a probe that must keep it out
@@ -422,12 +418,6 @@ func Sayable(reason string, secrets ...string) string {
 // or an empty fact where it gave none fit to repeat ([Sayable]).
 func SaidBy(app, reason string, secrets ...string) Fact {
 	return Fact{Label: app + " said", Value: strings.TrimRight(Sayable(reason, secrets...), ".")}
-}
-
-// ErrorOf is an error's text as a verdict's fact, for a failure no vendor
-// sentence describes.
-func ErrorOf(err error) Fact {
-	return Fact{Label: "Error", Value: strings.TrimRight(strings.TrimSpace(err.Error()), ".")}
 }
 
 func statusText(status int) string {

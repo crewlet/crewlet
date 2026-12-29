@@ -88,7 +88,7 @@ closed catalogue, and the grant is made only by a person who previewed it.**
 **Amended: one permission at an integration, beside the level (ADR-0150).**
 The tool takes a second form, `integration`, `permission`, optional `scope`
 and `hours`, for one permission from that integration's live catalogue (a
-Google Cloud role) held beside the agent's level rather than
+cloud's role) held beside the agent's level rather than
 replacing it. The engine checks it against the live catalogue, stores the
 request and posts a decision of three options, its grant options carrying
 the request's id under the reserved prefix (`grant-r<id>-t` for the

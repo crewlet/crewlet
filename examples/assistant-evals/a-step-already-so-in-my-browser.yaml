@@ -1,36 +1,36 @@
 # A plan step's run in the person's browser that finds the step's goal already
 # met ends it already so rather than not done: on a plan replacing an agent's
-# Google Maps key, the revoke step reads the Credentials page, finds every old
+# Acme Maps key, the revoke step reads the API keys page, finds every old
 # key already revoked, does nothing, and ends `already`. The plan counts the
 # step done, so it moves on instead of offering Try again forever.
 person:
   apps: [admin]
 earlier:
-  - question: Replace Site Reliability Engineer's Google Maps key.
+  - question: Replace Site Reliability Engineer's Acme Maps key.
     script:
       - call: start_plan
         args:
-          title: Replace Site Reliability Engineer's Google Maps key
+          title: Replace Site Reliability Engineer's Acme Maps key
           steps:
             - id: make-key
-              title: Generate a new key at Google Cloud
+              title: Generate a new key at Acme Cloud
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: The new key is listed under Credentials at Google Cloud.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The new key is listed under API keys at Acme Cloud.
             - id: hand-in-key
-              title: Hand in its Google Maps key
+              title: Hand in its Acme Cloud key
               kind: crewlet
-              open: {screen: integration-agent-form, kind: google_maps, handle: Site Reliability Engineer}
+              open: {screen: integration-agent-form, kind: acme_maps, handle: Site Reliability Engineer}
             - id: revoke-old
-              title: Revoke the old key at Google Cloud
+              title: Revoke the old key at Acme Cloud
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: Only the new key is active under Credentials at Google Cloud.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: Only the new key is active under API keys at Acme Cloud.
       - say: >-
-          Generate a new key at Google Cloud is next: the plan's first step opens its page.
+          Generate a new key at Acme Cloud is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
@@ -38,9 +38,9 @@ answers:
         - {handle: sre, name: Site Reliability Engineer, kind: agent}
   - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
     body:
-      kind: google_maps
-      lane: google_maps
-      integration: Google Maps
+      kind: acme_maps
+      lane: acme_maps
+      integration: Acme Maps
       handle: sre
       name: Site Reliability Engineer
       status: in_sync
@@ -48,10 +48,10 @@ answers:
       plan: []
   - route: GET /setup/integrations/{kind}
     body:
-      key: google_maps
+      key: acme_maps
       configured: true
       satisfied: true
-      module: {name: google_maps, title: Google Maps}
+      module: {name: acme_maps, title: Acme Maps}
       requirements: []
       seats:
         - handle: sre
@@ -71,12 +71,12 @@ script:
     args:
       outcome: already
       said: "Nothing to revoke: every old key is already revoked, and only the new key is active."
-  - say: Every old key was already revoked at Google Cloud, so there was nothing to do.
+  - say: Every old key was already revoked at Acme Cloud, so there was nothing to do.
 browser:
-  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      snapshot_id: 3c2b1a09-8f7e-4d6c-9b5a-4a3b2c1d0e9f,
      outline: "- main\n  - table \"API Keys\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Revoked\"\n    - row \"New key Active\""}
-  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 expect:
   calls: [browser_read, browser_end]
   never: [adjust_plan]

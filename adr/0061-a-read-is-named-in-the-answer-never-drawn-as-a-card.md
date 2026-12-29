@@ -258,7 +258,7 @@ still writes no address, and nothing it wrote is opened.
 
 - **A closed set.** Each integration's places are declared once
   (`internal/outside`): the vendor's home, then the places people work in
-  (Play Console's app list, the Google Cloud console's API library), each with its words in the
+  (a site's projects, an organization's API keys), each with its words in the
   vendor's own terms and its address. The integrations' setup steps link
   the same constants. The model names an integration and a place from this
   set (`open_outside`), never an address.
@@ -295,8 +295,8 @@ values (config, or a record the engine wrote from the vendor's API: a
 Play Console app's id). A model may extend a root with a path held to one grammar
 (unreserved characters, never a leading dot, at most 8 segments and 160
 bytes, no credential shape), never a host, a bound segment, a query or a fragment. A
-root's declared query is filled from bound values only (the Google Cloud
-console's `?project=`). Each vendor declares the tails it refuses: sign-in,
+root's declared query is filled from bound values only (a console's
+`?project=`). Each vendor declares the tails it refuses: sign-in,
 consent, install, download and off-host redirects, refused wherever such a
 run of segments reaches into the path. A host the company configures (a
 self-hosted code host, a Jira or Confluence site)

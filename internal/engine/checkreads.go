@@ -21,7 +21,7 @@ import (
 // watch, one atlas read shared per returned func; held asks each prober whether
 // it holds each probe.
 func (e *Engine) checkReads() func(ctx context.Context, held bool) (reads.Reads, error) {
-	c, env, deps := e.runningConfig(), e.resolver(), e.checkReadDeps()
+	c, deps := e.runningConfig(), e.checkReadDeps()
 	read := deps.Atlas
 	var once sync.Once
 	var atlasHeld reads.AtlasValues
@@ -32,9 +32,9 @@ func (e *Engine) checkReads() func(ctx context.Context, held bool) (reads.Reads,
 	}
 	return func(ctx context.Context, held bool) (reads.Reads, error) {
 		if held {
-			return reads.For(ctx, c, env, deps)
+			return reads.For(ctx, c, deps)
 		}
-		return reads.ForRuns(ctx, c, env, deps)
+		return reads.ForRuns(ctx, c, deps)
 	}
 }
 

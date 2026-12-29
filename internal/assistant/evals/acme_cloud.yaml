@@ -1,0 +1,40 @@
+# The app every case's company has installed and connected: a made-up cloud, whose pages
+# Ask Crewlet may send a person to. Nothing calls it.
+format: 1
+name: acme_cloud
+version: 1.0.0
+title: Acme Cloud
+summary: A cloud nobody runs.
+category: cloud
+hosts: [api.cloud.example]
+company:
+  settings:
+    projects: {kind: list, label: Projects, optional: true}
+agent:
+  access:
+    levels:
+      - {value: viewer, label: Viewer}
+      - {value: operator, label: Operator}
+      - {value: administer, label: Administer, administers: true}
+  settings:
+    token: {kind: secret, label: Personal token}
+  check:
+    get: https://api.cloud.example/me
+    account: {id: id}
+    level: role
+  servers:
+    acme_cloud: {url: "https://api.cloud.example/mcp"}
+auth:
+  agent: {headers: {Authorization: "Bearer {agent.token}"}}
+pages:
+  home: {label: Console, url: "https://console.cloud.example/"}
+  console:
+    label: "{args.project}"
+    url: "https://console.cloud.example/{args.project}"
+    args: {project: {from: {setting: projects}}}
+    paths: true
+    except: ["iam/accounts/*/keys"]
+  quotas:
+    label: ["{args.project}", Quotas]
+    url: "https://console.cloud.example/{args.project}/quotas"
+    args: {project: {from: {setting: projects}}}

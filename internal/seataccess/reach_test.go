@@ -36,7 +36,6 @@ func listingCompany() *config.Company {
 		Integrations: config.Integrations{
 			SSH: &config.SSH{Enabled: true, Hosts: []config.SSHHost{{ID: "api-1"}},
 				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}},
-			GoogleCloud: &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
 	}

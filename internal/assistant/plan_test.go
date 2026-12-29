@@ -20,7 +20,7 @@ import (
 // shopCallback is the address a shop's app sends a person back to after a sign-in.
 const shopCallback = "https://crewlet.example.com/webhooks/mcp-oauth"
 
-// shopSetup is an installed shop's setup answer: Google Cloud connected, the
+// shopSetup is an installed shop's setup answer: Acme Cloud connected, the
 // account not named, and a sign-in nobody could read yet.
 func shopSetup() exec.Response {
 	return evals.JSON(map[string]any{"key": "shop", "configured": false,
@@ -33,9 +33,9 @@ func shopSetup() exec.Response {
 				"present": false, "resolved": nil},
 		},
 		"prepare": []any{
-			map[string]any{"id": "base", "title": "Set up Google Cloud first", "where": "Crewlet",
-				"needs": "google_cloud", "connected": true,
-				"text": []any{map[string]any{"text": "Acme Shop works with what Google Cloud is set up with."}}},
+			map[string]any{"id": "base", "title": "Set up Acme Cloud first", "where": "Crewlet",
+				"needs": "acme_cloud", "connected": true,
+				"text": []any{map[string]any{"text": "Acme Shop works with what Acme Cloud is set up with."}}},
 		}})
 }
 

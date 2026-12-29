@@ -353,7 +353,7 @@ func TestAWayToSignIsNotRefused(t *testing.T) {
 	}
 }
 
-// TestAVendorMayRunAServerForEachService holds that an agent can have all of Google Cloud's
+// TestAVendorMayRunAServerForEachService holds that an agent can have all of one cloud's
 // tool servers through one module, and that a file can't add them without end.
 func TestAVendorMayRunAServerForEachService(t *testing.T) {
 	const first = "    tracker: {url: https://mcp.tracker.example.com/v1}\n"

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -127,7 +128,7 @@ func TestASaveMintsAKeyBeforeAFieldThatWaitsOnIt(t *testing.T) {
 	if err := mintInto(values, reqs, []string{"signing_key"}); err != nil {
 		t.Fatalf("mintInto: %v", err)
 	}
-	if _, err := setup.ES256KeyID(values["signing_key"]); err != nil {
+	if _, err := es256.ParseKey(values["signing_key"]); err != nil {
 		t.Fatalf("the minted value is not an ES256 key: %v", err)
 	}
 	if _, sent := values["trust_link"]; sent {

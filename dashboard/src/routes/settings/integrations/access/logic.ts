@@ -619,17 +619,6 @@ export function credentialNote(
   return o.credential?.minted_at ? `, minted ${ago(o.credential.minted_at, now)}` : "";
 }
 
-/** The details' "Set by Crewlet" value: the settings, and the lane's note on them, or null. */
-export function boxSettingsFact(
-  lane: Lane,
-  saved: AccessSeatLane,
-  words: LaneWords = laneWords(lane),
-): { settings: string; note?: string } | null {
-  const settings = boxSettings(saved);
-  if (!settings) return null;
-  return words.boxNote ? { settings, note: words.boxNote } : { settings };
-}
-
 /** The tool, as one value: whether it works, and what it works through. */
 export function toolWords(lane: Lane, saved: AccessSeatLane): string {
   const through = laneWords(lane).tool;

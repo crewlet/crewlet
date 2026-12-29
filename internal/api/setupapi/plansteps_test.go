@@ -22,6 +22,14 @@ func requirementOf(t *testing.T, s *surface, kind, field string) map[string]any 
 	return nil
 }
 
+// newSurfaceSeeded is a surface over the plain company, nothing connected.
+func newSurfaceSeeded(t *testing.T) *surface {
+	t.Helper()
+	s := newSurface(t)
+	s.seed(t)
+	return s
+}
+
 // THE SETTINGS ROUTE WRITES A SETTING AND NEVER A CREDENTIAL: a key sent to it
 // is refused before anything is sealed, naming the settings it does write, and
 // a setting lands as the inputs route would land it. Mutation: let Settable
