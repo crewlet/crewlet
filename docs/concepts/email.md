@@ -63,7 +63,7 @@ So a colleague's own email counts as an outsider's where the agent is only in `B
 
 The checks read a stray like any other email, and its agent may answer it. But Crewlet itself never writes to its writer, who may not know that the company exists. A stray is a [conversation](conversation-sessions.md) of its own, for the checks too, so what becomes of it changes nothing for what its writer did send here. **All strays together share [ten a day](#limits-that-always-hold)**, so one sender can use them up for all.
 
-**That has a price.** Some who did write to the company hear nothing if no agent answers: their email came through an address that sends it on to an agent, and that address is at a domain that is none of the company's own, or stands in a `Cc` that no signature covers while one covers `To`.
+**That Crewlet never writes to them has a price.** Some who did write to the company hear nothing if no agent answers: their email came through an address that sends it on to an agent, and that address is at a domain that is none of the company's own, or stands in a `Cc` that no signature covers while one covers `To`.
 
 **A copy can still pass for an email to the company.** Where the writer's mail service doesn't sign `To`, whoever has the email can write one of the company's addresses there. And a server that the writer's SPF entry lists can keep their return address when it sends an email on.
 
@@ -71,7 +71,7 @@ The checks read a stray like any other email, and its agent may answer it. But C
 
 ## What is turned away
 
-Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. Some emails the mail server itself stops reading, and gives the reason without the `contact`: one over 25 MB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow.
+Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. Crewlet's mail server itself stops reading some emails, and gives the reason without the `contact`: one over 25 MB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow.
 
 | | Refused |
 |---|---|
@@ -152,7 +152,7 @@ One check has 90 seconds, for both models and the time in line. A member of a fl
 - breaks off;
 - has nothing left to spend, or nobody can read what is left.
 
-The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason. An email that came in is brought again by the other server, and the models are asked again. Where one of them was asked in vain, that happens less and less often: each pause lasts half as long as the time since that day's first question, and six hours after three answers without a word. So nobody can keep a model busy by bringing one email over and over.
+The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason. An email that came in is brought again by the other server, and the models are asked again. Where one of them was asked in vain, that happens less and less often: each pause lasts half as long as the time since that day's first question, and six hours at most. After three answers without a word each lasts six hours. So nobody can keep a model busy by bringing one email over and over.
 
 No model is asked while nobody can read what was written before in the conversation. **But an earlier email whose file is lost holds up the later ones for an hour at most**, on each server from its first failure to read it. Then the models are asked without it, and are told that one is missing. What an agent wrote is checked so too, but never without [the newest email that it answers](#until-it-may-leave). The alarm [`objects_missing`](object-store.md#alarms) names the file, and once that is back the next check reads it again.
 
@@ -194,7 +194,7 @@ What the other side writes meanwhile starts a turn of its own, for them, and is 
 
 ## How an agent answers
 
-While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email, and only the agent that it was written to can give it. A turn that an email of somebody outside started writes to no other address, so nothing that they write sends an email to anybody else. A colleague's email can have the agent [write to others](#writing-first), as if they had asked in chat.
+While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for what they get: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. Only the agent they wrote to can answer, and not one that a colleague asked for help with it. A turn that an email of somebody outside started writes to no other address, so nothing that they write sends an email to anybody else. A colleague's email can have the agent [write to others](#writing-first), as if they had asked in chat.
 
 The agent gives `send_email` the whole answer, and quotes the places it rests on where it read them outside Crewlet's tools. The check takes such a quote for the agent's word, which bears out no number, no link and no promise. What Crewlet knows itself it shows the check: what the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn. A link or a longer text that the agent gave a tool itself bears nothing out, so it is taken out wherever a tool gives it back. What the agent read before its turn waited, as for a colleague's answer, it has to read again, since Crewlet has it no more.
 
@@ -212,11 +212,11 @@ The agent gives `send_email` the whole answer, and quotes the places it rests on
 | No word yet, email went off, or today's budget is used up | that it is saved and leaves by itself, with the time where a budget holds it | may end |
 | One was sent before | how that one stands | may end. Nothing is sent unless the agent asks for one more |
 
-**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. The turn of a [stray](#who-wrote) has to end so too, but notes no such wish.
+**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. The turn of a [stray](#who-wrote) has to end so too, but that its writer wants no more email is not noted there.
 
 **An answer is one to what the agent has read**: the email that started its turn, or a newer one that `read_email` showed it. A newer one that it doesn't know stays open, and starts a turn of its own. A turn that something else started, as a colleague who hands work back, reads the conversation before it answers or closes. A turn that starts over, as after a server has stopped, answers once.
 
-**`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, of an automatic reply and of the notice that one came back the agent sees nothing, not even that there is one. Its own email that came back stands there with the word that it did not arrive.
+**`read_email` shows what the checks let in and what they let leave** of the agent's own conversation. Of an email that was refused or held back, of an automatic reply and of the notice that one came back the agent sees nothing, not even that there is one. Its own email that came back stands there with the word that it did not arrive.
 
 **When email is turned off** a turn that begins has none of these tools. One under way hears it at its next call, or within seconds where it waits for the check, and so does any turn while email is [stopped](#stopping-it-at-once). What an agent wrote is saved, and leaves once there is email again.
 
@@ -455,7 +455,7 @@ These come on top of the budgets and are no settings.
 |---|---|
 | One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one, and at Gmail so is every way to set the dots |
 | The outsiders at one domain together | 10 emails a day from writers no agent has answered yet. From the others a fifth of what the company may receive or send in a day, whichever is less, and never under 10 |
-| All [strays](#who-wrote) together, whichever domains they are from | 10 emails a day, which one sender can use up for all |
+| All [strays](#who-wrote) together, whichever domains they are from | 10 emails a day |
 | All outsiders together | three quarters of each budget, and writers no agent has answered yet half |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
@@ -594,7 +594,7 @@ An administrator erases emails for good, with a recent proof, as with messages o
 
 **A date leaves what somebody still waits for**, however old it is: after a stop of a week a writer has had no word yet, and Crewlet tries for days to deliver an answer. Both go with their address, or with everything.
 
-**What waits to go out is what is written by now.** Crewlet's fixed sentence is written only once somebody has waited for 24 hours, so it still goes. `crewlet email list -state accepted,handed` shows to whom, where no finished answer for them is left: whoever wrote an email that has a line `answer`.
+**What waits to go out is what is written by now.** Crewlet's fixed sentence is written only once somebody has waited for 24 hours, so it still goes. `crewlet email list -state accepted,handed` shows to whom: whoever wrote an email with a line `answer`, unless a finished answer to it is still there.
 
 Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, the last two of the table aren't erased.
 
