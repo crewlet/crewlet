@@ -195,6 +195,7 @@ export function DeleteDialog({
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <div className="chat-delete-preview">
         <ChatFace person={author} size={28} status={false} />
@@ -210,7 +211,6 @@ export function DeleteDialog({
           </div>
         </div>
       </div>
-      <StartNote report={report} />
       <p className="chat-dialog-note">
         Everyone in the room sees that a message was deleted, and by whom. This can&rsquo;t be
         undone.
@@ -329,6 +329,7 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report?.taken ? null : report} />}
     >
       <div className="chat-form">
         <FormField
@@ -452,7 +453,6 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
             },
           ]}
         />
-        <StartNote report={report?.taken ? null : report} />
       </div>
     </Modal>
   );
@@ -647,6 +647,7 @@ export function AddPeopleDialog({ room, onClose }: { room: string; onClose: () =
           )}
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <div className="chat-form chat-form--fills">
         {unit ? (
@@ -701,7 +702,6 @@ export function AddPeopleDialog({ room, onClose }: { room: string; onClose: () =
                 </ul>
               )}
             </div>
-            <StartNote report={report} />
             {admin && channel.kind === "public" && (
               <div className="chat-admin-setting">
                 <span className="chat-admin-setting__label">
@@ -866,6 +866,7 @@ export function RoomTextDialog({
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <FormField
         label={copy.label}
@@ -900,7 +901,6 @@ export function RoomTextDialog({
           )
         }
       </FormField>
-      <StartNote report={report} />
     </Modal>
   );
 }
@@ -974,6 +974,7 @@ export function TemplateDialog({ room, onClose }: { room: string; onClose: () =>
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <div className="chat-form">
         <ChoiceCards
@@ -1003,7 +1004,6 @@ export function TemplateDialog({ room, onClose }: { room: string; onClose: () =>
             <p className="chat-template-preview__text">{template.purpose}</p>
           </div>
         </figure>
-        <StartNote report={report} />
       </div>
     </Modal>
   );

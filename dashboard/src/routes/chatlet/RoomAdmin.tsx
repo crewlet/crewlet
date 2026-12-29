@@ -190,13 +190,13 @@ export function ArchiveDialog({
           </WriteButton>
         </>
       }
+      outcome={<StartNote report={report} />}
     >
       <p className="chat-dialog-note">
         {archive
           ? `Everyone in it can still read and search it, and it takes no new messages from anybody. It leaves the room list, and stays under Browse rooms, Archived. Only ${ARCHIVERS} can reopen it.`
           : "It takes new messages again, and comes back to the room list of everybody in it."}
       </p>
-      <StartNote report={report} />
     </Modal>
   );
 }
@@ -314,6 +314,7 @@ export function RetentionDialog({ room, onClose }: { room: string; onClose: () =
           </Button>
         </>
       }
+      outcome={<AdminOutcome answer={gesture.answer} />}
     >
       <p className="chat-dialog-note">Now: {keptFor(current)}.</p>
       <ChoiceCards
@@ -371,7 +372,6 @@ export function RetentionDialog({ room, onClose }: { room: string; onClose: () =
           onValueChange={setConfirmed}
         />
       )}
-      <AdminOutcome answer={gesture.answer} />
     </Modal>
   );
 }
@@ -438,6 +438,7 @@ export function PruneDialog({ room, onClose }: { room: string; onClose: () => vo
           </Button>
         </>
       }
+      outcome={<AdminOutcome answer={gesture.answer} />}
     >
       <p className="chat-dialog-note">
         Everything posted in {where} before the start of this day is deleted for good, for everyone,
@@ -460,7 +461,6 @@ export function PruneDialog({ room, onClose }: { room: string; onClose: () => vo
         )}
       </FormField>
       <ConfirmField phrase={name} value={typed} onValueChange={setTyped} />
-      <AdminOutcome answer={gesture.answer} />
     </Modal>
   );
 }
@@ -524,6 +524,7 @@ export function EraseDialog({
           </Button>
         </>
       }
+      outcome={<AdminOutcome answer={gesture.answer} />}
     >
       <div className="chat-delete-preview">
         <ChatFace person={author} size={28} status={false} />
@@ -555,7 +556,6 @@ export function EraseDialog({
           />
         )}
       </FormField>
-      <AdminOutcome answer={gesture.answer} />
     </Modal>
   );
 }
