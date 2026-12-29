@@ -2065,6 +2065,23 @@ func (s *stateLog) health(ctx context.Context, running *runningLog,
 	return floored(health, running.domain, floors)
 }
 
+// healthBy is [stateLog.health] with the log's ends as look read them, which asks the log nothing:
+// for a caller that has looked at all of them at once ([looksAt]).
+func (s *stateLog) healthBy(ctx context.Context, running *runningLog, look logLook,
+	floors publishedFloors) (statelog.Health, error) {
+
+	health, err := s.observeWith(ctx, running, func(_ context.Context, at statelog.Position) (streamEnds, error) {
+		if look.err == nil && !look.ends.of(at) {
+			return streamEnds{}, errUnusableRead
+		}
+		return look.ends, look.err
+	})
+	if err != nil {
+		return health, err
+	}
+	return floored(health, running.domain, floors)
+}
+
 // observe is every term of one domain's health but its floor, read now: the
 // half a reading can take before the published floors land
 // ([readHealthsWith]). [floored] completes it.
@@ -4241,6 +4258,46 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 	return s.stood[name]
 }
 
+// logLook is where a log's rows stood, and what the log said of itself right after: its ends for a
+// health too ([stateLog.healthBy]), and its clock where a look asks for it.
+type logLook struct {
+	stance statelog.Stance
+	stats  jetstream.LogStats
+	ends   streamEnds
+	clock  coord.LogReading
+	err    error
+}
+
+// looksAt is one look at each of held's logs, in held's order, with the clock that clockOf says is
+// theirs, nil for none.
+//
+// AT ONCE, and for no longer than a beat: a log that has no leader answers nothing, and as many as
+// have none, read one after another, would hold this node's row back for longer than the fleet
+// takes it for fresh ([donorRowFresh], [skewRowFresh]), and its alarms with it ([retention.beat]).
+func looksAt(ctx context.Context, held []*runningLog, clockOf func(*runningLog) logClock) []logLook {
+	ctx, cancel := context.WithTimeout(ctx, statelog.PositionHeartbeat)
+	defer cancel()
+	looks := make([]logLook, len(held))
+	var all sync.WaitGroup
+	for i, running := range held {
+		all.Go(func() {
+			look := &looks[i]
+			look.stance = running.runner.Stance()
+			before := running.runner.Reached()
+			look.stats, look.err = running.log.Stats(ctx)
+			if look.err == nil {
+				look.ends = streamEnds{first: look.stats.FirstSeq, last: look.stats.LastSeq, before: before}
+				running.ends.store(look.ends, time.Now())
+			}
+			if clockOf != nil {
+				look.clock, _ = readLog(ctx, clockOf(running))
+			}
+		})
+	}
+	all.Wait()
+	return looks
+}
+
 // publishPositions writes one row describing every domain this node runs (the
 // trim asks about all of them at once), with the snapshot this node holds as
 // its snapshot loop last concluded, not re-read from disk every ten seconds
@@ -4330,9 +4387,10 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			}
 		}
 	}
-	for _, running := range held {
+	looks := looksAt(ctx, held, nil)
+	for i, running := range held {
 		name := running.domain.Name()
-		stance := running.runner.Stance()
+		stance, stats, statsErr := looks[i].stance, looks[i].stats, looks[i].err
 		at, record := stance.At, stance.StoredAt
 		// Passed by a reanchor: the join's own predicate, so the rejoin
 		// this requests is one the join acts on. The runner is told first,
@@ -4403,7 +4461,6 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// looks every interval, keeping a health read pure ([progress]).
 		// Behind is read from the broker's last sequence, not the consumer's
 		// backlog: an idle node owes nothing, and a stall needs owed work.
-		stats, statsErr := running.log.Stats(ctx)
 		behind := backlogOf(stats, statsErr, at.Seq, running.progress.owed())
 		if statsErr == nil {
 			// How long behind, for the request path ([runningLog.lagNanos]).
@@ -4492,7 +4549,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		s.requestRejoin(row.At)
 	}
 	stampSnapshot(&row, s.snapshot.Load())
-	s.positionGauges(ctx, row, floors)
+	s.positionGauges(ctx, row, floors, held, looks)
 	s.deferralGauges(row.At)
 	// STAMPED AS IT IS WRITTEN, so its offset errs by the write alone, which
 	// the stamp-to-ack it carries bounds (fleetclock.go).
@@ -4643,27 +4700,26 @@ func bootPut(err error) error {
 
 // positionGauges publishes each domain's progress on the beat the register row
 // is written: these are states, and set per applied batch a quiet log would
-// leave the last burst's lag standing. floors is the beat's own read.
+// leave the last burst's lag standing. floors and looks, in held's order, are the
+// beat's own reads: a log without a leader asked again here would hold the row back.
 func (s *stateLog) positionGauges(ctx context.Context, row coord.NodePositions,
-	floors publishedFloors) {
+	floors publishedFloors, held []*runningLog, looks []logLook) {
 	if s.metrics == nil {
 		return
 	}
-	for name, at := range row.Domains {
+	for i, running := range held {
+		name := running.domain.Name()
+		at := row.Domains[name]
 		attrs := metrics.Attrs{"domain": name}
 		s.metrics.Set(metrics.StatelogAppliedThrough, float64(at.AppliedThrough), attrs)
 		s.metrics.Set(metrics.StatelogDeferredCount, float64(at.Deferred), attrs)
-		running := s.Domain(name)
-		if running == nil {
-			continue
-		}
 		s.metrics.Set(metrics.StatelogDrainRowsPerSecond, running.runner.Drain(), attrs)
 		// The commit rate beside it: rows/s is progress, commits/s the fsync
 		// rate a device's write budget is spent by.
 		s.metrics.Set(metrics.StatelogDrainCommitsPerSecond,
 			running.runner.Commits(), attrs)
 		s.lagGauge(name, running)
-		health, err := s.health(ctx, running, floors)
+		health, err := s.healthBy(ctx, running, looks[i], floors)
 		if err != nil || health.Lag == nil {
 			// Unreadable is not zero, and a gauge has no third value: this
 			// one keeps its last.

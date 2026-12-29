@@ -108,7 +108,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// moved. A read that failed carries the last listing that answered.
 	feedLetters := r.feedLetters.read(ctx, r.feedSources, now)
 	present, upTo := r.presentGenerations(ctx, held, in.Register, read)
-	for _, running := range held {
+	looks := looksAt(ctx, held, r.logClockOf)
+	for i, running := range held {
 		name := running.domain.Name()
 		d := statelog.DomainInputs{
 			Domain:      name,
@@ -118,7 +119,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			Reservation: statelog.ReservationOf(running.domain),
 			CreatedAt:   running.runner.StreamCreatedAt(),
 		}
-		if stats, err := running.log.Stats(ctx); err == nil {
+		if stats := looks[i].stats; looks[i].err == nil {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq
 			d.Bytes, d.MaxBytes, d.OldestAge = stats.Bytes, stats.MaxBytes, stats.OldestAge
 			d.StreamReadable = true
@@ -165,7 +166,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// THIS NODE'S OWN REFUSAL OF THE DOMAIN, from the readiness its
 		// probe reads — so the not-ready state the guides send an operator
 		// here to find is a line this report prints, naming the finding.
-		health, healthErr := r.state.health(ctx, running, read)
+		health, healthErr := r.state.healthBy(ctx, running, looks[i], read)
 		if healthErr != nil {
 			// THE PROBE'S OWN ANSWER to a health nobody could read.
 			d.NotReady = &statelog.DomainRefusal{
@@ -199,7 +200,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			if read {
 				nodes.evicted.landed(name, tombs)
 			}
-			d.Clock, _ = readLog(ctx, r.logClockOf(running))
+			d.Clock = looks[i].clock
 		} else {
 			d.CarriesNone = true
 		}
