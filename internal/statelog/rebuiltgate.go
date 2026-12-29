@@ -282,11 +282,12 @@ func (p *Publisher) gateStands(ctx context.Context, req Request, res Result) (Re
 	return res, nil
 }
 
-// leftBehind is whether req is a node gate on a log a peer re-anchored past this node's rows
-// ([Publisher.checkIdentity]), and not one built again under them ([Publisher.onRebuilt]).
+// leftBehind is whether req is a node gate on a log whose records this node's rows may never come to
+// ([Publisher.checkIdentity]): a peer re-anchored past them, or this node asks what it had read ([ErrReadBefore]) and its
+// rows can end past the log. So the log judges the gate, not the rows. Not one built again under them ([Publisher.onRebuilt]).
 func (p *Publisher) leftBehind(req Request) bool {
 	err := p.identity.StreamIdentity()
-	return req.NodeGate && errors.Is(err, ErrGenerationPassed) && !errors.Is(err, ErrStreamRecreated)
+	return req.NodeGate && (errors.Is(err, ErrGenerationPassed) || errors.Is(err, ErrReadBefore)) && !errors.Is(err, ErrStreamRecreated)
 }
 
 // expectOnLog is the expectation of a gate this node writes behind a peer's reanchor: the last

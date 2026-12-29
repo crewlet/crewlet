@@ -22,6 +22,11 @@ package notify
 // protects none of the others, which is exactly what it was.
 const ActorField = "actor_external_id"
 
+// ActorNameField is the metadata key carrying what the app calls whoever caused an event: a
+// label to show beside [ActorField]'s account. Its owner chose it, so nothing finds a person
+// by it.
+const ActorNameField = "actor_name"
+
 // SelfAction reports whether an event describes an action by the party it
 // would wake.
 //

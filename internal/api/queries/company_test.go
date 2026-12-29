@@ -1547,7 +1547,8 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 
 // A MODULE'S SECRET IS SAID AS EVERY OTHER'S IS: one the document holds is
 // present once it is written there, whether or not it resolved, and one the
-// engine makes is present once the node holds it.
+// engine makes is present once the node holds it. Where events come to an agent's
+// address alone, nobody lacks a secret before an agent is on.
 func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 	t.Parallel()
 	inDocument := strings.NewReplacer(
@@ -1556,22 +1557,30 @@ func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 	besideAgents := strings.NewReplacer(
 		"webhook:\n  steps:\n", "webhook:\n  address: [agent, company]\n  steps:\n   agent: [Add its address.]\n   company:\n",
 		`secret: "{company.key}"`, `secret: {agent: "{agent.token}", company: "{company.key}"}`).Replace(inDocument)
+	agentsAlone := strings.NewReplacer(
+		"webhook:\n  steps:\n", "webhook:\n  address: agent\n  steps:\n",
+		`secret: "{company.key}"`, `secret: "{agent.token}"`).Replace(inDocument)
+	const on = "roles: [{name: Ada, integrations: {desk: {enabled: true}}}]\n"
 	for name, c := range map[string]struct {
 		file, settings  string
 		verifiable      []string
 		present, usable any
+		roles           string
 	}{
-		"made, and held":             {moduletest.Desk, "{}", []string{"desk"}, true, true},
-		"made, and not held":         {moduletest.Desk, "{}", []string{}, false, false},
-		"made, and nobody can say":   {moduletest.Desk, "{}", nil, nil, nil},
-		"written, and resolved":      {inDocument, `{key: "${DESK_KEY}"}`, []string{"desk"}, true, true},
-		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false},
-		"asked for, and not written": {inDocument, "{}", []string{}, false, false},
-		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil},
-		"beside each agent's own":    {besideAgents, "{}", []string{"desk"}, true, true},
+		"made, and held":             {moduletest.Desk, "{}", []string{"desk"}, true, true, ""},
+		"made, and not held":         {moduletest.Desk, "{}", []string{}, false, false, ""},
+		"made, and nobody can say":   {moduletest.Desk, "{}", nil, nil, nil, ""},
+		"written, and resolved":      {inDocument, `{key: "${DESK_KEY}"}`, []string{"desk"}, true, true, ""},
+		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false, ""},
+		"asked for, and not written": {inDocument, "{}", []string{}, false, false, ""},
+		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil, ""},
+		"beside each agent's own":    {besideAgents, "{}", []string{"desk"}, true, true, ""},
+		"an agent's, with none on":   {file: agentsAlone, settings: "{}", verifiable: []string{}},
+		"an agent's, and not held":   {agentsAlone, "{}", []string{}, false, false, on},
+		"an agent's, and held":       {agentsAlone, "{}", []string{"desk"}, true, true, on},
 	} {
 		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
-			"integrations: {desk: {settings: " + c.settings + "}}\n"))
+			"integrations: {desk: {settings: " + c.settings + "}}\n" + c.roles))
 		if err != nil {
 			t.Fatal(err)
 		}

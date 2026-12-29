@@ -21,7 +21,8 @@ subcommand below is served by it.
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
 | `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. Nor does it where another node serves the log as it is and this one had read more: `-discard` then gives that up here. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
+| `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -1089,7 +1090,7 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. One that doesn't is asked again for up to a minute. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 
@@ -2086,7 +2087,7 @@ crewlet: nothing was done yet: run this again with -confirm node-c
 | `-confirm <node>` | The node id again: remove it |
 | `-now` | Don't wait for the work it runs: its turns and what its agents run in boxes there are ended, and run again elsewhere |
 | `-without-roles` | Remove it although no other node has a role that the company needs, and do without each that was named |
-| `-without-copies` | Remove one that is down although nothing else may have a copy of something, which is lost for good then. Of a node that runs nothing is lost: others are given it first |
+| `-without-copies` | Remove one that is down although nothing else may have a copy of something, or it had read records that a state log doesn't hold, which are lost for good then. Of a node that runs nothing is given up: others are given its copies first, and it answers for those records before it goes |
 | `-wait` | Go on until it is removed (`remove`) or counts again (`readmit`), printing how far it is whenever that changes |
 
 The fleet goes on with a removal whether or not anybody waits. Asked once more for a node that is on its way out, the command says how far it is, and has it hurry, or go without what you name, where you confirm that. With `-wait` it fails where the removal has waited for the same thing for half an hour, where somebody takes it back, and where the node you ask is the one that goes: `-api` names another. `removals` lists every node that was removed until it is had back.
@@ -2517,7 +2518,7 @@ room's depends on what the room had, which the command does not read.
 ## `crewlet retention`
 
 ```
-crewlet retention status|snapshots|ack|evict|readmit|reanchor|verify
+crewlet retention status|snapshots|ack|evict|readmit|reanchor|adopt-snapshot|verify
     [<config.yaml>] [-api URL]
 ```
 
@@ -2534,7 +2535,8 @@ engine, which binds no socket. The exception is `verify --restore`, which reads 
 
 A domain this node **refuses** leads with the
 refusal's own sentence, and for a `wrong_stream` the finding behind it
-(`recreated`, `ahead_of_log`, `log_diverged`, `generation_passed`):
+(`recreated`, `ahead_of_log`, `log_diverged`, `read_before`,
+`generation_passed`):
 
 ```
 NOT READY pages: wrong_stream (recreated): pages's rows are keyed to the stream created at … and the broker's CREWLET_PAGES_LOG was created at …
@@ -2617,7 +2619,8 @@ each of them a line too where there are several.
 Its own verb because the repository is per
 node: *which of my machines can donate, and how old is what they hold*. A node with no artefact still gets a row carrying the reason:
 `sole_node`, `lagging`, `unhydrated`, `deferred`, `insufficient_space`,
-`ahead_of_log`, `log_diverged`, `generation_passed`, `recreated` or `failed`. A
+`ahead_of_log`, `log_diverged`, `read_before`, `generation_passed`,
+`recreated` or `failed`. A
 node holding a current artefact carries no reason (`recent` is the
 skip a healthy node takes, never published).
 
@@ -2663,6 +2666,7 @@ its own line with its
 ```
 $ crewlet retention evict node-4 -confirm node-4
 evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
+  What node-4 had read is known by its report of 2026-09-23T12:01:40Z. Whatever it read after that and the logs don't hold is given up too.
   tracker: applied at CREWLET_TRACKER_LOG 918280002
   pages: applied at CREWLET_PAGES_LOG 4410
   iam: applied at CREWLET_IAM_LOG 58311
@@ -2698,6 +2702,9 @@ eviction takes effect: **the node stays counted for about a minute**, so a live
 one has read its own tombstone before the trim passes it.
 The node you ran it on writes every log itself (every data node holds the
 whole estate).
+Under a log that doesn't hold a record the node had read, a line names that
+record: it is [given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
+The line below the operation says as of when it is known what the node had read, or that it isn't.
 
 The gesture is **judged once, before any log is written**. A node that still
 runs or comes back is refused with `409 eviction_refused`, since eviction would
@@ -2819,6 +2826,26 @@ pin the eviction had lifted, so the trim stops
 advancing. The node's writes were never the danger; its own fence refuses any write
 that assumes a history it does not hold.
 
+### `crewlet retention adopt-snapshot`
+
+```
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG -confirm 2031-04-02T03:00:00.418226517Z
+```
+
+For a node that
+[had read more of a log](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+than its rows and the log hold now, and whose own newest snapshot holds some of
+that. Without `-confirm` it prints how far the snapshot reads, which logs are
+read again from there and which wait for a reanchor afterwards, then the command
+to run, and changes nothing. With it, the snapshot is put back whole, over the
+rows of every log.
+
+It refuses where the node isn't asking about that log, where the snapshot holds
+nothing more, and where another log would lose records by it, naming that log.
+It re-anchors nothing: until you run the `reanchor` commands it prints, the node
+goes on refusing those logs.
+
 ### `crewlet retention reanchor`
 
 ```
@@ -2834,7 +2861,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The six cases are where the log is followed **from**:
+The eight cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2873,7 +2900,7 @@ The six cases are where the log is followed **from**:
   [just what an evicted peer's had](../guides/retention.md#going-on-in-an-evicted-peers-generation)
   when that one opened it, or this node had stood there itself. Where the rows end
   up as every node's there, the verb opens no new generation: it follows the log in
-  the open one, from where the log and the rows still agree. Where they hold more, it opens the next one over that. Where the
+  the open one, from where the log and the rows still agree. Where they hold more, or end short of what this node had read there, it opens the next one over that. Where the
   replaced database held records that the log and these rows both lack, it names
   them and every other log that asks the same, and refuses unless you pass
   `-force`, which opens the next generation. In an evicted peer's generation, it
@@ -2887,6 +2914,18 @@ The six cases are where the log is followed **from**:
   where the log still holds a record that this node wrote in it. It
   [asks for `-discard` as well](../guides/retention.md#after-this-nodes-database-was-replaced)
   where nothing says whether that generation still counted;
+- **lost**: the rows and the log agree, but this node
+  [had read more](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+  than both hold, or nobody can say whether it had. It is followed from this
+  node's own checkpoint, in the next generation. The verb names the newest record
+  that is gone and refuses unless you pass `-discard`, and names the node's own
+  snapshot first where that holds more;
+- **served**: as *lost*, while another node serves the log as it is, from rows that
+  end within it. Nothing is re-anchored and no other node has to take a snapshot:
+  `-discard` gives up what this node had read, and it goes on from its own
+  checkpoint in the generation that is open. So a node
+  [whose rows were moved aside](../guides/retention.md#after-a-nodes-rows-were-moved-aside)
+  asks once;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
@@ -2942,6 +2981,13 @@ flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-g
 and holds what this one lacks. The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
+
+It refuses too where a peer
+[had read more than its rows hold now](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read),
+and neither the log nor this node's rows are shown to hold that. It names the
+peer, the record and how far the peer's newest snapshot reads: put that one back
+first if it reaches further. `-force` goes on without it, also while that peer
+runs, since it answers nothing from that log.
 
 It also refuses while a peer has already re-anchored **another** of those logs,
 and says what to do instead: the other nodes adopt one node's database whole,

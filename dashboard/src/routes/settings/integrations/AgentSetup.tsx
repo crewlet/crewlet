@@ -5,7 +5,6 @@
  */
 
 import { ButtonLink } from "@crewlethq/ui";
-import { savedPlaces } from "../places.ts";
 import type { SetupSection } from "../SetupForm.tsx";
 import type { AgentSetup } from "./access/AgentsAccess.tsx";
 import { agentFormAddress } from "./address.ts";
@@ -59,7 +58,7 @@ export function agentSetupFor(
           announce={seat.module.announce}
           kept={seat.module.kept}
           address={seat.public_url}
-          places={savedPlaces(seat.requirements)}
+          asked={seat.requirements}
         />
       ),
     };
