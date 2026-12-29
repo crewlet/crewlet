@@ -142,7 +142,8 @@
 // 22, and would have the line keep a second [compileRoom] for these three seconds, while
 // whoever waits for one of them would have it two seconds later. One of 12 MB needed room
 // ([walled.Hold]) for 205 MiB on one processor, 252 on two and 268 on four. One of 14 MB that
-// fills a table of 1,300 entries in a single function needed it for 457, 520 and 583.
+// fills a table of 1,300 entries in a single function needed it for 457, 520 and 583, and on
+// four at times for more than there is. It is then compiled on one ([Host.compile]).
 //
 // A list of 4.9 MB took 1.8 s to read into memory, and 6.2 s with the runtime's own way to
 // end a run. While up to three programs read it again and again, a small question took 27 to

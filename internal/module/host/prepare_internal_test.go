@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -196,6 +198,47 @@ func TestAProgramIsCompiledOnce(t *testing.T) {
 	}
 	if n := compiled.Load(); n != 1 {
 		t.Errorf("it was compiled %d times, want once", n)
+	}
+}
+
+// A COMPILE THAT TAKES TOO MUCH MEMORY ON SEVERAL PROCESSORS HAS ONE, and only that one says
+// that the node can't: what it needs grows with how many work on it. Any other fault would
+// be the same on one.
+func TestACompileThatTakesTooMuchHasOneProcessor(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(8))
+	for name, c := range map[string]struct {
+		fails, fits string // how it ends, but on so many processors
+		want        []string
+		says        string
+	}{
+		"it fits":       {"swells", "-cpus=4", []string{"-cpus=4"}, ""},
+		"on one":        {"swells", "-cpus=1", []string{"-cpus=4", "-cpus=1"}, ""},
+		"never":         {"swells", "", []string{"-cpus=4", "-cpus=1"}, "compiling it takes more than the 640 MiB a node has for that"},
+		"another fault": {"breaks", "-cpus=1", []string{"-cpus=4"}, "compiling it ended with exit status 2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := alone(t)
+			var had []string
+			h.command = func(args []string) *exec.Cmd {
+				if !compiles(args) {
+					return workerProcess(args)
+				}
+				had = append(had, args[len(args)-1])
+				if args[len(args)-1] != c.fits {
+					return exec.Command(os.Args[0], c.fails)
+				}
+				return workerProcess(args)
+			}
+			err := h.Prepare(t.Context(), shipped("tracker", answers))
+			if c.says != "" {
+				wantReason(t, err, Unloadable, c.says)
+			} else if err != nil {
+				t.Error(err)
+			}
+			if !slices.Equal(had, c.want) {
+				t.Errorf("it was compiled with %v, want %v", had, c.want)
+			}
+		})
 	}
 }
 
