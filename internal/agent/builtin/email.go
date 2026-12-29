@@ -227,8 +227,8 @@ func (t mailTalk) toAnswer(turn *turnctx.Turn) (email.Message, bool) {
 	return copied, copied.ID != uuid.Nil
 }
 
-// shownToAgent is whether an agent may see what an email of its own conversations says: of
-// those that came, what the check let through, and of its own what has left, also where it came
+// shownToAgent is whether an agent may see what an email of its own conversations says: what the
+// check let through, of those that came as of its own, also where one of these still waits or came
 // back. NOTHING of the others is shown, neither the subject nor the name of a file: not of one
 // that was refused or is held, of an automatic reply or of the notice that an email came back, and
 // not that there is one.

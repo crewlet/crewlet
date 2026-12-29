@@ -303,7 +303,7 @@ func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
 // AN AGENT'S LIST HAS ONLY WHAT THE CHECK LET THROUGH, as the conversation has that it reads: neither
 // who wrote nor about what of an email that was refused, held or not read yet, that a program sent, or
 // that says that another one came back, and not that there is a conversation of which it sees nothing.
-// And of its own only what has left, also where it came back.
+// And of its own only what the check let leave, also where that still waits or came back.
 //
 // Mutation: list one more state or one more kind, or leave the agent out of the question.
 func TestAnAgentsListHasOnlyWhatTheCheckLetThrough(t *testing.T) {
