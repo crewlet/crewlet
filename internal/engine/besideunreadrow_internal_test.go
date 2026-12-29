@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -191,5 +192,41 @@ func TestAClockBeatGoesByTheRowsThatRead(t *testing.T) {
 	if _, _, ok := e.fleetTime.Offset(); !ok || reading.ClockSkewNodes != 2 {
 		t.Errorf("beside a row that can't be read fleet time is measured: %v, against %d nodes, want against the two whose rows read",
 			ok, reading.ClockSkewNodes)
+	}
+}
+
+// A NODE WHOSE ROW CAN'T BE READ MAY RUN A LOG THIS BUILD DOESN'T KNOW, so nothing is collected beside it, and the pass names it
+// and what ends that. Once it is evicted it holds nothing back, as any other.
+//
+// Mutations: fail the question over that row; pass over it; ask nobody whether the node counts.
+func TestANodeWhoseRowCantBeReadMayNameObjects(t *testing.T) {
+	t.Parallel()
+	runs := map[string]coord.DomainPosition{"tracker": {}}
+	e := unseenNode(t, nil, coord.NodePositions{NodeID: "data-b", Domains: runs}, coord.NodePositions{NodeID: "data-c", Domains: runs})
+	if why, err := e.unseen(t.Context()); err != nil || why != "" {
+		t.Fatalf("the premise: with every row read something is unseen: %q, %v", why, err)
+	}
+	e.backends.Fleet = rowUnread{e.backends.Fleet, "data-b"}
+	why, err := e.unseen(t.Context())
+	if err != nil {
+		t.Fatalf("beside a row that can't be read what is unseen can't be told: %v", err)
+	}
+	for _, said := range []string{`"data-b" can't be read`, "upgrade this node", "start a node that is down", "crewlet retention evict"} {
+		if !strings.Contains(why, said) {
+			t.Errorf("what is unseen is %q, want it to say %q", why, said)
+		}
+	}
+	if strings.Contains(why, "data-c") {
+		t.Errorf("what is unseen is %q, and it names data-c, whose row reads", why)
+	}
+	unread := []string{"data-b", "data-d"}
+	if got := hiddenLogs(unread, map[string]bool{"data-c": true}); len(got) != 0 {
+		t.Errorf("with both evicted what is unseen is %q, want nothing", got)
+	}
+	if got := hiddenLogs(unread, map[string]bool{"data-d": true}); len(got) != 1 || strings.Contains(got[0], "data-b") {
+		t.Errorf("with data-b evicted what is unseen is %q, want data-d alone", got)
+	}
+	if !slices.Equal(unread, []string{"data-b", "data-d"}) {
+		t.Errorf("the question changed the names it was given: %v", unread)
 	}
 }
