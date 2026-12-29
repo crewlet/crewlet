@@ -38,6 +38,9 @@ type Call struct {
 
 	// Answer is a recorded answer of the app's, nil for none.
 	Answer []byte
+
+	// Program is what a tool that the module's program answers is run with, nil for nothing.
+	Program *Program
 }
 
 // Show writes what the engine makes of c. Its error is one of the file, the arguments or
@@ -47,8 +50,17 @@ func (c Call) Show(ctx context.Context, w io.Writer, d *module.Definition) error
 	if err != nil {
 		return err
 	}
-	if def.By == module.ByProgram {
-		return fmt.Errorf("the module's program answers %s, so its file can't say what is sent: run it with %s", def.Name, Kit)
+	byProgram := def.By == module.ByProgram
+	switch {
+	case byProgram && c.Program == nil:
+		return fmt.Errorf("the module's program answers %s, so its file can't say what is sent: build the program, record what "+
+			"the app answers it, and name the folder with -answers DIR. Or run it with %s", def.Name, Kit)
+	case byProgram && c.Answer != nil:
+		return fmt.Errorf("the module's program answers %s, and may ask the app for several things: give their answers with -answers DIR, not -answer", def.Name)
+	case byProgram && def.TakesFile():
+		return fmt.Errorf("%s takes a file of the company's, and there is none here: run it with %s", def.Name, Kit)
+	case !byProgram && c.Program != nil:
+		return fmt.Errorf("%s is one request that the file writes down: give the app's answer with -answer FILE, not -answers", def.Name)
 	}
 	set, err := Read(d, c.Set)
 	if err != nil {
@@ -59,10 +71,15 @@ func (c Call) Show(ctx context.Context, w io.Writer, d *module.Definition) error
 		return err
 	}
 	if c.Answer != nil {
-		if _, err := answerOf(c.Answer); err != nil {
+		if _, err = answerOf(c.Answer); err != nil {
 			return fmt.Errorf("the recorded answer: %w", err)
 		}
 		a.answer = c.Answer
+	}
+	if byProgram {
+		if a.asker, a.player, err = set.asker(c.Program, a.caller, def.From); err != nil {
+			return err
+		}
 	}
 	args := map[string]any{}
 	for name, v := range c.Args {
@@ -79,6 +96,9 @@ func (c Call) Show(ctx context.Context, w io.Writer, d *module.Definition) error
 		}
 		return fmt.Errorf("the arguments are not what %s takes: %s", a.tool.Name(), strings.Join(why, "; "))
 	}
+	if byProgram {
+		return a.showProgram(ctx, w, args)
+	}
 	return a.show(ctx, w, args)
 }
 
@@ -92,18 +112,30 @@ type app struct {
 	tool   *builtin.ModuleTool
 	turn   *turnctx.Turn
 	answer []byte
+
+	// Of a program's tool: what asks it, what answers it, the last plan it made, and why it
+	// gave no answer.
+	asker  *ask.Asker
+	player *player
+	plan   *plan.Plan
+	broke  error
 }
 
-func newApp(d *module.Definition, def *module.Tool, set *Settings) (*app, error) {
-	o := call.Options{Definition: d, Connection: d.Name, Stored: set.stored}
-	if d.Base != nil {
-		base, err := call.New(call.Options{Definition: d.Base, Connection: d.Base.Name, Stored: set.based})
+// caller is a connection's with these settings, which holds no secret to sign with.
+func (s *Settings) caller() (*call.Caller, error) {
+	o := call.Options{Definition: s.of, Connection: s.of.Name, Stored: s.stored}
+	if s.of.Base != nil {
+		base, err := call.New(call.Options{Definition: s.of.Base, Connection: s.of.Base.Name, Stored: s.based})
 		if err != nil {
 			return nil, err
 		}
 		o.Base = base
 	}
-	caller, err := call.New(o)
+	return call.New(o)
+}
+
+func newApp(d *module.Definition, def *module.Tool, set *Settings) (*app, error) {
+	caller, err := set.caller()
 	if err != nil {
 		return nil, err
 	}
@@ -143,8 +175,17 @@ func (a *app) Send(ctx context.Context, _ string, r *module.Request, to call.For
 	return a.caller.Recorded(ctx, r, to, &http.Response{StatusCode: said.status, Header: said.header, Body: io.NopCloser(bytes.NewReader(said.body))})
 }
 
-// Plan is what a node plans of a tool that its file writes down.
+// Plan is what a node plans of the tool, but for the company's caps of money.
 func (a *app) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to call.For) error {
+	if t.By == module.ByProgram {
+		said, err := a.asker.Plan(ctx, to.Agent, t, to.Args)
+		if a.broke = a.player.wrong(err); err != nil {
+			return err
+		}
+		p.Take(said)
+		a.plan = p
+		return p.Through(ctx, a.player)
+	}
 	drawn, err := a.caller.Draw(ctx, &t.Request, to)
 	if err != nil {
 		return err
@@ -155,12 +196,14 @@ func (a *app) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to call.Fo
 	return nil
 }
 
-// Ask is of a program's tool, which [Call.Show] has refused.
-func (a *app) Ask(context.Context, string, string, *module.Tool, map[string]any) (*ask.ToolAnswer, error) {
-	return nil, errors.New("no program runs here")
+// Ask has the module's program answer the call.
+func (a *app) Ask(ctx context.Context, _, agent string, t *module.Tool, args map[string]any) (*ask.ToolAnswer, error) {
+	answer, err := a.asker.Tool(ctx, agent, t, args)
+	a.broke = a.player.wrong(err)
+	return answer, err
 }
 
-// Hold is of a program's tool too.
+// Hold is of an account that no other call here is about.
 func (a *app) Hold(context.Context, *plan.Plan) (func(), error) { return func() {}, nil }
 
 func (a *app) show(ctx context.Context, w io.Writer, args map[string]any) error {
@@ -213,11 +256,7 @@ func (a *app) show(ctx context.Context, w io.Writer, args map[string]any) error 
 	if err != nil {
 		return err
 	}
-	how := "The agent reads"
-	if read.Failed {
-		how = "The agent reads, as a call that wasn't done"
-	}
-	fmt.Fprintf(w, "\n%s:\n%s\n\nNot shown: %s\n", how, read.Output, last)
+	fmt.Fprintf(w, "\n%s:\n%s\n\nNot shown: %s\n", reads(&read), read.Output, last)
 	return nil
 }
 
@@ -225,6 +264,95 @@ func (a *app) show(ctx context.Context, w io.Writer, args map[string]any) error 
 func (a *app) call(ctx context.Context, args map[string]any) (tools.Result, error) {
 	read, _, err := tools.Invoke(ctx, tools.Invocation{Name: a.tool.Name(), Tool: a.tool, Args: tools.ArgsOf(a.tool, false, args), AsSeat: true, Turn: a.turn, Where: "try"})
 	return read, err
+}
+
+// showProgram is show for a tool of the program's.
+func (a *app) showProgram(ctx context.Context, w io.Writer, args map[string]any) error {
+	var held builtin.HeldPrep
+	var read *tools.Result
+	if a.def.Asks != nil {
+		if read = a.tool.BeforeHold(ctx, a.turn, args); read == nil {
+			held, read = a.tool.PrepareHold(ctx, a.turn, args)
+		}
+	} else if said, err := a.call(ctx, args); err != nil {
+		return err
+	} else {
+		read = &said
+	}
+	if a.broke != nil {
+		return a.broke
+	}
+	fmt.Fprintf(w, "%s\n\nWho has it: %s\n", a.tool.Name(), a.whoHasIt())
+	switch {
+	case a.def.Asks == nil:
+		fmt.Fprintln(w, "Asks first: nobody")
+	case read == nil:
+		fmt.Fprintf(w, "Asks first: an administrator, each time: %q\n", held.Question)
+		if a.plan.Final {
+			fmt.Fprintln(w, "  Nobody can undo it.")
+		}
+	case a.plan == nil:
+		fmt.Fprintln(w, "Asks first: nobody, since the program refuses this call")
+	default:
+		fmt.Fprintln(w, "Asks first: nobody, since a call that only stops something is made at once")
+	}
+	money := "no"
+	if a.plan != nil && a.plan.Money != nil {
+		money = fmt.Sprintf("yes, %s %s a day, which the company's own limit may refuse", a.plan.Money.Adds, a.plan.Money.Currency)
+	}
+	fmt.Fprintf(w, "Counts against the company's limit of money: %s\n\n", money)
+	a.player.writeAsked(w)
+	if a.plan != nil {
+		a.writePlan(w)
+	}
+	for _, place := range a.set.lacking() {
+		fmt.Fprintf(w, "%s has no value here: add -set %s=VALUE\n", place, place)
+	}
+	a.set.writeUntold(w)
+	if read == nil {
+		ctx = tools.WithApproval(ctx, tools.Approval{By: "administrator", HeldID: "try", Binding: held.Binding})
+		said, err := a.call(ctx, args)
+		if err != nil {
+			return err
+		}
+		read = &said
+	}
+	last := "whether " + at(a.of) + " answers like this today, and whether the key may do it"
+	var none *unanswered
+	switch missing := a.player.wrong(nil); {
+	case errors.As(missing, &none):
+		fmt.Fprintf(w, "\nNot shown: what the agent reads, since %v\n", none)
+	default:
+		fmt.Fprintf(w, "\n%s:\n%s\n", reads(read), read.Output)
+	}
+	fmt.Fprintf(w, "\nNot shown: %s\n", last)
+	a.player.writeFiles(w)
+	return nil
+}
+
+// writePlan writes what the program's plan sends, as an administrator reads it on the call's page.
+func (a *app) writePlan(w io.Writer) {
+	fmt.Fprintf(w, "\nThen it sends:\n")
+	for _, s := range a.plan.Sends {
+		if s.Does != "" {
+			fmt.Fprintf(w, "  To %s:\n", s.Does)
+		}
+		fmt.Fprintf(w, "  %s %s\n    as %s\n", s.Method, s.Address, s.As)
+		for _, name := range slices.Sorted(headersOf(s.Header)) {
+			fmt.Fprintf(w, "    %s: %s\n", name, s.Header[name])
+		}
+		if s.Body != "" {
+			fmt.Fprintf(w, "    %s\n", strings.ReplaceAll(s.Body, "\n", "\n    "))
+		}
+	}
+}
+
+// reads is how an answer is told to whoever isn't the agent.
+func reads(r *tools.Result) string {
+	if r.Failed {
+		return "The agent reads, as a call that wasn't done"
+	}
+	return "The agent reads"
 }
 
 func headersOf(h map[string]string) func(func(string) bool) {
