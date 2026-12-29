@@ -21,7 +21,7 @@ import (
 // ([Company.checksShare]). Each is a helper's (helpermodel.go), so it runs with no tool of
 // its own, and reads what the engine hands it and nothing else.
 type EmailChecks struct {
-	Model       string `yaml:"model,omitempty" json:"model,omitempty" desc:"The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says."`
+	Model       string `yaml:"model,omitempty" json:"model,omitempty" desc:"The model that reads every email that an agent is to read or has written, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says."`
 	SecondModel string `yaml:"second_model,omitempty" json:"second_model,omitempty" desc:"The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker."`
 
 	// TokenBudget is the two checks' together, in the shape every token budget takes, on

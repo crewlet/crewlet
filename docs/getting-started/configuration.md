@@ -367,7 +367,7 @@ is for, and what turning email on asks for;
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
 | `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
-| `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
+| `checks.model` | none | The model that reads every email that an agent is to read or has written: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
 | `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Outsiders may have [three quarters of it](../concepts/email.md#who-goes-first), and writers no agent has answered yet half. |
 | `checks.never_send` | none | What no email to somebody outside may say, in the company's words: at most 4000 characters, and never a credential. |
