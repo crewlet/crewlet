@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
@@ -21,7 +22,8 @@ import (
 
 // atForge connects r's company to Forge, where swe has the account u-swe and each person
 // u- and their handle, and returns what takes a delivery of Forge's to the agents' inboxes.
-func (r *routerRig) atForge(t *testing.T) func(body string) {
+// The passages of its file given as pairs are replaced.
+func (r *routerRig) atForge(t *testing.T, replace ...string) func(body string) {
 	t.Helper()
 	company := *r.e.Company()
 	chart := *company.Org
@@ -42,9 +44,10 @@ func (r *routerRig) atForge(t *testing.T) func(body string) {
 	registry.SetAccounts(notify.Accounts{"forge": {"swe": {IDs: []string{"u-swe"}, Name: "swe"}}})
 	r.e.notify.registry = registry
 
-	forge, err := module.Parse([]byte(moduletest.Forge))
-	if err != nil {
-		t.Fatal(err)
+	file := strings.NewReplacer(replace...).Replace(moduletest.Forge)
+	forge, err := module.Parse([]byte(file))
+	if err != nil || (file == moduletest.Forge) != (len(replace) == 0) {
+		t.Fatalf("Forge with %q: %v", replace, err)
 	}
 	fleet := coordmem.NewFleet()
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{

@@ -26,16 +26,17 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// WHAT AN AGENT WRITES IN SOMEBODY ELSE'S APP STARTS WORK THAT SAYS WHOSE WORDS IT CAME WITH, by the runs the
-// agent had as it wrote: the app names the agent and nobody it worked for. A comment at a code host and a message
-// in a chat come the whole way here, from the delivery through the engine's own service to the turn. ONLY A RUN
-// THAT MAY HAVE WRITTEN IT SAYS ANYTHING, none that began since, by a second, or had stopped before, and one that
-// is gone since says it too. The code host gives the name that whoever wrote has there beside their account, and a
-// stranger who takes the agent's account for a name is a stranger.
+// WHAT AN AGENT WRITES IN SOMEBODY ELSE'S APP STARTS WORK THAT SAYS WHOSE WORDS IT CAME WITH, by the runs the agent
+// had as it wrote: the app names the agent and nobody it worked for. A comment at a code host and a message in a chat
+// come the whole way here, from the delivery to the turn. ONLY A RUN THAT MAY HAVE WRITTEN IT SAYS ANYTHING, one that
+// is gone since too: by when it was written and not when it comes, or, where the app doesn't say when, by all the time
+// that it may deliver late. WHAT NAMES NOBODY is the agent's own work with words that can't be told, by a name alone
+// too. A stranger who takes the agent's account for a name is a stranger.
 //
-// Mutations: take the runs of anybody but the writer, or none for clean work; take a run that began later, or one
-// that had stopped, for the one that wrote; take the first run for the one; leave out one that is gone, or that
-// there was no room for; or build the service without the lookup.
+// Mutations: take the runs of anybody but the writer, or none for clean work; take a run that began later, by a
+// second, or one that had stopped, for the one that wrote; take the first run for the one; leave out one that is gone,
+// or that there was no room for; build the service without the lookup; ask by the arrival; take a time before those
+// that are over are kept for clean; or say of nobody's that no words came with it.
 func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 	t.Parallel()
 	config.RunEmailInTests()
@@ -64,26 +65,24 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 		return over
 	}
 	hers := []sandbox.PendingRun{ran("t-1", before, forSeat("ada"))}
-	const by, named = "by: writer\n", "by: {account: writer, name: called}\n"
-	forge, err := module.Parse([]byte(strings.Replace(moduletest.Forge, by, named, 1)))
-	if err != nil || !strings.Contains(moduletest.Forge, by) {
-		t.Fatalf("a code host that says what its writers go by: %v", err)
-	}
-	for app, wrote := range map[string]func(from, calls string) (notify.Parser, notify.Prompt, []byte){
-		"forge": func(from, calls string) (notify.Parser, notify.Prompt, []byte) {
+	forge := forgeWithNames(t)
+	for app, wrote := range map[string]func(by, calls string) (notify.Parser, notify.Prompt, map[string]any){
+		"forge": func(by, calls string) (notify.Parser, notify.Prompt, map[string]any) {
 			parser, prompt := moduleInbound(writtenChart(t), "forge", forge)
-			return parser, prompt, payloadOf(t, map[string]any{"id": "7", "type": "comment",
-				"sent_at": now.Format(time.RFC3339Nano), "writer": "u-" + from, "called": calls,
+			return parser, prompt, map[string]any{"id": "7", "type": "comment", "writer": by, "called": calls,
 				"change": map[string]any{"id": 42, "title": "Forty rungs"}, "file": "rungs.md", "line": 40,
-				"text": "@swe Please order them from Tom."})
+				"text": "@swe Please order them from Tom."}
 		},
-		lounge: func(from, _ string) (notify.Parser, notify.Prompt, []byte) {
+		lounge: func(by, _ string) (notify.Parser, notify.Prompt, map[string]any) {
 			parser, prompt := loungeInbound(writtenChart(t))
-			return parser, prompt, payloadOf(t, loungeMessage("1.1", "u-"+from, "Please order them from Tom."))
+			return parser, prompt, loungeMessage("1.1", by, "Please order them from Tom.")
 		},
 	} {
 		for name, tc := range map[string]struct {
-			from, calls string // cto where empty, and the name they have there
+			from, calls string // cto where empty, nobody for "-", and the name they have there
+			ago         time.Duration
+			undated     bool // the app doesn't say when it was written
+			noEmail     bool // the company has none
 			runs, over  []sandbox.PendingRun
 			leaves      string // the one of runs that is over once either of the two was read
 			unread      string // which of the two can't be
@@ -125,11 +124,30 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 			"a person, beside it":                                         {from: "ada", runs: []sandbox.PendingRun{ran("t-1", before, bob)}},
 			"a stranger under the agent's account for a name": {from: "tom", calls: "u-cto",
 				runs: []sandbox.PendingRun{ran("t-1", before, bob)}},
+			"hours ago, at his that is over since": {ago: 5 * time.Hour, runs: hers,
+				over: []sandbox.PendingRun{ended(ran("t-2", now.Add(-6*time.Hour), bob), now.Add(-4*time.Hour))}, want: withWordsOf("cto", bob)},
+			"hours ago, his begun since": {ago: 5 * time.Hour, runs: []sandbox.PendingRun{ran("t-1", now.Add(-6*time.Hour), forSeat("ada")),
+				ran("t-2", before, bob)}},
+			"longer ago than the app tries by itself": {ago: 100 * time.Hour, runs: hers,
+				over: []sandbox.PendingRun{ended(ran("t-2", now.Add(-101*time.Hour), bob), now.Add(-99*time.Hour))}, want: withWordsOf("cto", bob)},
+			"longer ago than those over are kept": {ago: 8 * 24 * time.Hour,
+				runs: []sandbox.PendingRun{ran("t-1", now.Add(-9*24*time.Hour), forSeat("ada"))}, want: untold},
+			"nobody knows when, his over for hours": {undated: true, runs: hers,
+				over: []sandbox.PendingRun{ended(ran("t-2", now.Add(-6*time.Hour), bob), now.Add(-5*time.Hour))}, want: withWordsOf("cto", bob)},
+			"nobody knows when, his over for longer than it tries": {undated: true, runs: hers,
+				over: []sandbox.PendingRun{ended(ran("t-2", now.Add(-100*time.Hour), bob), now.Add(-80*time.Hour))}},
+			"nobody":                                 {from: "-", runs: hers, want: types.WithWords(nil, "swe", types.WordsUntold)},
+			"nobody, in a company without email":     {from: "-", runs: hers, noEmail: true},
+			"an agent's, in a company without email": {ago: 8 * 24 * time.Hour, noEmail: true},
 		} {
 			t.Run(app+", "+name, func(t *testing.T) {
 				t.Parallel()
-				if tc.from == "" {
-					tc.from = "cto"
+				by, asks := "u-"+cmp.Or(tc.from, "cto"), cmp.Or(tc.from, "cto")
+				switch tc.from {
+				case "-":
+					by, asks = "", ""
+				case "tom":
+					asks = ""
 				}
 				o := writtenChart(t)
 				reg := partyRegistry(o, nil)
@@ -138,7 +156,7 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 					t.Fatal(err)
 				}
 				e := &Engine{backends: &Backends{}}
-				e.epoch.current.Store(&Company{Org: o, Config: &config.Company{Email: config.Email{Enabled: true}}})
+				e.epoch.current.Store(&Company{Org: o, Config: &config.Company{Email: config.Email{Enabled: !tc.noEmail}}})
 				e.notify.registry = reg
 				store := &seatRuns{PendingStore: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), runs: slices.Clone(tc.runs),
 					leaves: tc.leaves, unread: tc.unread}
@@ -148,12 +166,11 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 					}
 				}
 				e.sandbox.Store(&sandboxRuntime{pending: store})
-				parser, prompt, body := wrote(tc.from, cmp.Or(tc.calls, "Somebody"))
-				turn := turnOn(t, o, reg, "swe", wakeBy(t, e, parser, prompt, body, now))
-				asks := tc.from
-				if tc.from == "tom" {
-					asks = ""
+				parser, prompt, body := wrote(by, cmp.Or(tc.calls, "Somebody"))
+				if !tc.undated {
+					body["sent_at"] = now.Add(-tc.ago).Format(time.RFC3339Nano)
 				}
+				turn := turnOn(t, o, reg, "swe", wakeBy(t, e, parser, prompt, payloadOf(t, body), now))
 				if !reflect.DeepEqual(turn.WorkingFor, tc.want) || turn.Requester != asks {
 					t.Errorf("swe's turn works for %+v by %q, want %+v by %q", turn.WorkingFor, turn.Requester, tc.want, asks)
 				}
@@ -184,6 +201,31 @@ func TestAnAgentsOwnActIsAskedOfNoRunThatIsOver(t *testing.T) {
 	}
 	if of, kept := e.wordsBetween(t.Context(), "cto", now.Add(-time.Hour), now); of != bob.Login || !kept {
 		t.Errorf("the premise: from an instant it answers %q and %v, want his words", of, kept)
+	}
+}
+
+// NO RUN IS ASKED WHOSE WORDS THEY ARE THAT NOBODY IS NAMED FOR, nor of a time from before those that are over are
+// kept: none could say it. The answer is that it can't be told, and where the company has no email that there are none.
+//
+// Mutation: ask the runs of nobody, or those of that time that are left.
+func TestNoRunIsAskedOfWhatNoneCanSay(t *testing.T) {
+	t.Parallel()
+	config.RunEmailInTests()
+	now := time.Now().UTC()
+	for name, tc := range map[string]struct {
+		handle string
+		ago    time.Duration
+	}{"of nobody": {}, "of a time long ago": {"cto", coord.LedgerRetention + time.Minute}} {
+		for _, email := range []bool{true, false} {
+			e := &Engine{}
+			e.epoch.current.Store(&Company{Config: &config.Company{Email: config.Email{Enabled: email}}})
+			e.sandbox.Store(&sandboxRuntime{pending: struct{ sandbox.PendingStore }{}}) // which panics whatever it is asked
+			want := map[bool]string{true: types.WordsUntold}[email]
+			at := now.Add(-tc.ago)
+			if of, kept := e.wordsBetween(t.Context(), tc.handle, at.Add(-time.Minute), at); of != want || !kept {
+				t.Errorf("%s, with email %v: it answers %q and %v, want %q and true", name, email, of, kept, want)
+			}
+		}
 	}
 }
 
@@ -220,8 +262,19 @@ func (s *seatRuns) answered(ctx context.Context, list string) error {
 	return nil
 }
 
+// forgeWithNames is the made-up code host, which says of whoever wrote a comment what they go by there too.
+func forgeWithNames(t *testing.T) *module.Definition {
+	t.Helper()
+	const by, named = "by: writer\n", "by: {account: writer, name: called}\n"
+	forge, err := module.Parse([]byte(strings.Replace(moduletest.Forge, by, named, 1)))
+	if err != nil || !strings.Contains(moduletest.Forge, by) {
+		t.Fatalf("a code host that says what its writers go by: %v", err)
+	}
+	return forge
+}
+
 // wakeBy is the one wake that a vendor's delivery of body puts on swe's inbox at the instant at, routed by e's own
-// notification service.
+// notification service, which is e's from then on.
 func wakeBy(t *testing.T, e *Engine, parser notify.Parser, prompt notify.Prompt, body []byte, at time.Time) *events.Event {
 	t.Helper()
 	q := memory.New()
@@ -239,6 +292,7 @@ func wakeBy(t *testing.T, e *Engine, parser notify.Parser, prompt notify.Prompt,
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.notify.service = svc
 	raw := types.RawWebhook{BodyRaw: body}
 	if err = json.Unmarshal(body, &raw.Body); err != nil {
 		t.Fatal(err)

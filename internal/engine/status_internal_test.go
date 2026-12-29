@@ -239,7 +239,7 @@ func indicatingOn(t *testing.T, mode notify.StatusMode, prov llm.Provider,
 
 	t.Helper()
 	ws := newWorkspace(t)
-	chat := loungeChat(t, &http.Client{Transport: httpxtest.Rewrite(t, ws.Server)}, saidInThread())
+	chat := loungeChat(t, &http.Client{Transport: httpxtest.Rewrite(t, ws.Server)}, saidInThread(), false)
 	status := notify.NewStatusDriver(notify.StatusOptions{Poster: chat, Mode: mode, Phrases: notify.NewPhrases(nil)})
 	t.Cleanup(func() { status.Stop(context.Background()) })
 

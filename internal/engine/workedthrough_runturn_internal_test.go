@@ -91,6 +91,40 @@ func threadedEngine(t *testing.T, thread ...ask.ChatMessage) *Engine {
 		}},
 	})
 	e.notify.registry = notify.NewRegistry(organization, nil)
-	e.notify.chats = []*connection.Chat{loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...))}
+	e.notify.chats = []*connection.Chat{loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...), false)}
 	return e
+}
+
+// WHAT ANOTHER AGENT WROTE THERE BEFORE IS NOT WORKED THROUGH in a company with email: it may have written that for
+// somebody outside, which the app doesn't know, so its own turn is owed. What a person wrote is, there too, and
+// without email what an agent did.
+//
+// Mutation: drop the mark on such a message, or leave the company's email out of what its chat is told.
+func TestAnAgentsWaitingMessageAtAVendorsIsOwedItsTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		by     string
+		emails bool
+		worked []string
+	}{{"cto", true, nil}, {"cto", false, []string{"1.1"}}, {"ana", true, []string{"1.1"}}} {
+		by, thread := "u-"+tc.by, []ask.ChatMessage{{ID: "1.0", By: "u-ana", Text: "the api test is flaking"},
+			{ID: "1.05", By: "u-swe", Text: "looking at it now"}, {ID: "1.1", By: "u-" + tc.by, Text: "it loops on /login"},
+			{ID: "1.2", By: "u-" + tc.by, Text: "and on /logout"}}
+		e := threadedEngine(t)
+		e.notify.chats = []*connection.Chat{loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...), tc.emails, "cto")}
+		delivery := loungeMessage("1.2", by, "and on /logout")
+		delivery["thread"] = "1.0"
+		res, err := e.runTurn(t.Context(), Request{Handle: "swe", WorkKey: "wk-thread", Depth: 3, WorkSince: time.Now().UTC(),
+			Events: []*events.Event{loungeEvent(delivery)}})
+		if err != nil {
+			t.Fatalf("runTurn: %v", err)
+		}
+		var want []string
+		for _, id := range tc.worked {
+			want = append(want, chatMessageKey(lounge, "C0ENG", id))
+		}
+		if !slices.Equal(res.WorkedThrough, want) {
+			t.Errorf("a turn that %s's message woke, with email %v, worked through %v, want %v", tc.by, tc.emails, res.WorkedThrough, want)
+		}
+	}
 }

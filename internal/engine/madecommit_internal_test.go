@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -256,30 +257,47 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 
 // A MODULE'S FAILED CHECK COMES THE WHOLE WAY, from the delivery that names a commit to the
 // run whose box made it. The seat's other run, which works on something else and is older,
-// hears nothing.
+// hears nothing. ONE THAT NAMES NOBODY WHO PUSHED COMES THERE TOO, and the run is told of
+// nobody that they did it: that it can't be told whose words are in it is for a turn of its
+// own (ADR-0109).
 //
-// Mutation: leave the commit out of what a module's event says, and no box is asked.
+// Mutations: leave the commit out of what a module's event says, and no box is asked; or ask
+// whether nobody's may join, or say who did it, by the words that its own turn would have.
 func TestAModulesFailedCheckReachesTheRunThatMadeTheCommit(t *testing.T) {
 	t.Parallel()
 	const commit = "4a6357db00000000000000000000000000000000"
-	ctx := t.Context()
-	r := newChartRig(t)
-	r.startRun(t, "run-2", "chat:C2")
-	r.inBoxes(t, 0, map[string]boxSays{"run-1": saysMade(strings.Repeat("b", 40)), "run-2": saysMade(commit)})
-	r.atForge(t)(`{"id": "1", "type": "check", "result": "failed", "check": "ci",
-		"pusher": "u-swe", "change": {"id": 41}, "commit": "` + commit + `"}`)
-	route := newSeatRoute()
-	for range 2 {
-		r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
-		r.e.wakeRouters.asking.Wait()
-	}
-	if first, second := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); first != 0 || second != 1 {
-		t.Fatalf("run-1 holds %d messages and run-2 %d, want only the one that made the commit to hear", first, second)
-	}
-	told := r.wakesOn(t, "run-2")[0].Happened
-	if told == nil || told.Did != "A check of what you pushed has failed" ||
-		!slices.Contains(told.Facts, types.NotificationFact{Label: module.CommitFact, Value: commit[:12]}) {
-		t.Errorf("the run is told %+v, want the check that failed and its commit", told)
+	for name, tc := range map[string]struct {
+		file     []string
+		relation steer.Relation
+	}{
+		"as its own":  {nil, steer.RelationSelf},
+		"as nobody's": {[]string{"      by: pusher\n      tell_author: true\n", "      by: nobody\n"}, steer.RelationOutside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			r := newChartRig(t)
+			r.startRun(t, "run-2", "chat:C2")
+			r.inBoxes(t, 0, map[string]boxSays{"run-1": saysMade(strings.Repeat("b", 40)), "run-2": saysMade(commit)})
+			r.atForge(t, tc.file...)(`{"id": "1", "type": "check", "result": "failed", "check": "ci",
+				"pusher": "u-swe", "change": {"id": 41}, "commit": "` + commit + `"}`)
+			route := newSeatRoute()
+			for range 2 {
+				r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+				r.e.wakeRouters.asking.Wait()
+			}
+			if first, second := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); first != 0 || second != 1 {
+				t.Fatalf("run-1 holds %d messages and run-2 %d, want only the one that made the commit to hear", first, second)
+			}
+			w := r.wakesOn(t, "run-2")[0]
+			if w.Happened == nil || w.Happened.Did != "A check of what you pushed has failed" ||
+				!slices.Contains(w.Happened.Facts, types.NotificationFact{Label: module.CommitFact, Value: commit[:12]}) {
+				t.Errorf("the run is told %+v, want the check that failed and its commit", w.Happened)
+			}
+			if w.Relation != tc.relation {
+				t.Errorf("whoever did it is told as %q, want %q", w.Relation, tc.relation)
+			}
+		})
 	}
 }
 

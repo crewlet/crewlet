@@ -131,6 +131,29 @@ func TestATurnIsShownAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 	}
 }
 
+// WHETHER THE COMPANY HAS EMAIL REACHES WHAT IS READ THERE, from each revision: whom another of its agents wrote for
+// can then not be told ([notify.Message.WorkingForUntold]).
+//
+// Mutation: make its chats without a word of its email.
+func TestAConnectedChatKnowsWhetherTheCompanyHasEmail(t *testing.T) {
+	t.Parallel()
+	config.RunEmailInTests()
+	e, _ := loungeEngine(t, asktest.Program{"chat_thread": func(context.Context, asktest.Question) (any, error) {
+		return map[string]any{"messages": []any{map[string]string{"id": "2.0", "by": "u-bo", "text": "The build is red."}}}, nil
+	}})
+	e.notify.accounts = notify.Accounts{"team_talk": {"ada": {IDs: []string{"u-ada"}}, "bo": {IDs: []string{"u-bo"}}}}
+	for _, on := range []bool{false, true, false} {
+		c := loungeCompany(t, e, onLounge, moduletest.Lounge)
+		c.Config.Email.Enabled = on
+		e.refreshParties(t.Context(), c)
+		e.applyChatStatus(t.Context(), c)
+		got, ok := e.ChatThreads().ReadThread(t.Context(), "ada", notify.Thread{Backend: "team_talk", Channel: "C-1", Root: "2.0"})
+		if !ok || len(got.Messages) != 1 || got.Messages[0].WorkingForUntold != on {
+			t.Errorf("with email %v ada reads what Bo wrote as %+v (%v)", on, got, ok)
+		}
+	}
+}
+
 // AN AGENT IS SHOWN AT WORK WHEREVER THE MESSAGE CAME FROM, and what was said before is read
 // there: at the engine's own chat and at each app that people talk on, whichever of them the
 // company named as its chat, or none.
