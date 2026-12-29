@@ -190,21 +190,26 @@ func TestWhichCameFirstIsSaidHoweverLateARunLooks(t *testing.T) {
 	}
 }
 
-// A RUN THAT ITS OUTPUT ENDED SAYS SO, HOWEVER FAST ITS CHILD GOES: here it is gone before
-// the kill has returned, and the run was ended for its [Cut] all the same.
+// A RUN THAT ITS OUTPUT ENDED SAYS SO, HOWEVER FAST ITS CHILD GOES: here the kill returns
+// only once the child is gone and the run has looked at what ended it, and it was ended for
+// its [Cut] all the same.
 //
 // Mutation: kill the child before the call is cancelled, or before it is noted that the
 // engine ends it.
 func TestARunItsOutputEndedSaysSoHoweverFastItsChildGoes(t *testing.T) {
 	t.Parallel()
-	gone := make(chan struct{})
+	looked := make(chan struct{})
 	spec := standInSpec(t, "stay")
 	spec.Hooks = &Hooks{
 		Reserve: noRoom,
-		waited:  func() { close(gone) },
+		// Asked for as the end begins, after the run has looked. This one never comes.
+		Deadline: func(time.Time) <-chan time.Time {
+			close(looked)
+			return nil
+		},
 		kill: func(pid int) error {
 			err := procgroup.Kill(pid)
-			<-gone
+			<-looked
 			return err
 		},
 	}
