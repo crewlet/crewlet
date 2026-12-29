@@ -285,8 +285,7 @@ func (d *decision) claimTry(r *Row, by string) error {
 	case r.spent():
 		return lost(d.over(r, r.end()))
 	case written && r.Sent.IsZero() && (r.Word != email.WordSend || !d.l.fresh(r.Asked, wordSends)):
-		r.Word, r.Asked, r.Due, r.Reason = "", time.Time{}, d.l.Now, ""
-		return lost(d.step(r, email.StateChecking))
+		return lost(d.checkAgain(r))
 	}
 	if r.Sent.IsZero() {
 		promises, room, err := d.mayGo(*r)
@@ -305,6 +304,26 @@ func (d *decision) claimTry(r *Row, by string) error {
 	r.By, r.Leaving = by, false
 	r.Due = d.l.Now.Add(max(tryClaim, wait(r.Tries)))
 	return d.step(r, email.StateWaiting)
+}
+
+// checkAgain has the check say once more whether r may go, since its last word is too old. AN ANSWER
+// THAT MIGHT HAVE LEFT IS NOT GIVEN UP FOR THE MINUTES THAT TAKES. So whoever waits for it is looked
+// at again only after as long as his email ever waits for its next step ([longest]): twelve hours, by
+// when a model whose limit was used up can mostly be asked again. THE TIME IS NOTED ON HIS EMAIL and
+// not on r, so it ends also where nobody can ask a model for days.
+func (d *decision) checkAgain(r *Row) error {
+	promises, err := d.promises(*r)
+	if err != nil {
+		return err
+	}
+	for _, in := range promises {
+		in.Due = d.l.Now.Add(longest(in.State))
+		if err := d.step(&in, in.State); err != nil {
+			return err
+		}
+	}
+	r.Word, r.Asked, r.Due, r.Reason = "", time.Time{}, d.l.Now, ""
+	return d.step(r, email.StateChecking)
 }
 
 // mayGo is whether there is room for r, which nobody has sent yet, and the emails that somebody
@@ -468,10 +487,20 @@ func (d *decision) sentence(in Row) error {
 	return d.step(&r, email.StateWaiting)
 }
 
-// dayOver ends the promise to answer in once its day is over: with the fixed sentence, which
-// ends every answer that nobody has claimed yet. WHOEVER WROTE HEARS ONE WORD, so where such
-// an answer is for more of his emails than in, the one sentence is for all of them.
+// dayOver is for in, whose writer has waited for a day. AN ANSWER THAT MAY LEAVE IS NOT GIVEN UP FOR
+// THE FIXED SENTENCE, which leaves by the same way out and so no sooner: in stays open for it, and is
+// looked at again. Without one the sentence ends the promise, and every answer that no check has let
+// leave. WHOEVER WROTE HEARS ONE WORD, so where such an answer is for more of his emails than in,
+// the one sentence is for all of them that have no better one.
 func (d *decision) dayOver(in Row) error {
+	ready, err := d.ready(in)
+	if err != nil {
+		return err
+	}
+	if ready {
+		in.Due = d.l.Now.Add(placesWait)
+		return d.step(&in, in.State)
+	}
 	promises := []Row{in}
 	for i := 0; i < len(promises); i++ {
 		drafts, err := d.drafts(promises[i])
@@ -483,10 +512,27 @@ func (d *decision) dayOver(in Row) error {
 			if err != nil {
 				return err
 			}
-			promises = append(promises, slices.DeleteFunc(its, func(o Row) bool { return isAmong(promises, o) })...)
+			for _, o := range its {
+				if isAmong(promises, o) {
+					continue
+				}
+				if ready, err := d.ready(o); err != nil {
+					return err
+				} else if !ready {
+					promises = append(promises, o)
+				}
+			}
 		}
 	}
 	return d.saySentence(promises)
+}
+
+// ready is whether an answer for in may leave, and waits for nothing but its first try: whoever waits
+// has a place for it. ONE THAT IS CHECKED ONCE MORE COUNTS TOO, and shows by in alone, since only
+// [decision.checkAgain] and [decision.dayOver] put an email off whose day is over.
+func (d *decision) ready(in Row) (bool, error) {
+	drafts, err := d.drafts(in)
+	return d.l.late(in) && !d.l.due(in) || slices.ContainsFunc(drafts, func(r Row) bool { return r.State == email.StateWaiting }), err
 }
 
 // isAmong is whether r is one of rows.
@@ -677,10 +723,10 @@ func (d *decision) endWake(r *Row, o email.Outcome) error {
 	switch {
 	case !r.Holds():
 		return d.endProgram(r, o)
-	case o.State == email.StateClosed && (d.l.late(*r) || d.l.undated(*r)):
+	case o.State == email.StateClosed && d.l.due(*r) && (d.l.late(*r) || d.l.undated(*r)):
 		return d.dayOver(*r)
 	case o.State == email.StateClosed:
-		return email.ErrLost // an answer may still come
+		return email.ErrLost // an answer may still come, or it was put off for one meanwhile
 	case o.State != email.StateHanded:
 		return errors.New("book: an email that came in ends a step handed or closed")
 	}

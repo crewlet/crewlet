@@ -21,6 +21,10 @@ import (
 // still write.
 var answerCases = []suiteCase{
 	{"AnAnswerOrTheSentenceNeverBoth", anAnswerOrTheSentence},
+	{"AnAnswerThatMayLeaveOutlastsTheDay", anAnswerThatMayLeaveOutlastsTheDay},
+	{"WhatTwoWaitForGoesToBothOrIsOneSentence", whatTwoWaitFor},
+	{"AnAnswerCheckedOnceMoreHasTwelveHours", anAnswerCheckedOnceMore},
+	{"WhoHasNoAnswerThatMayLeaveGetsTheSentenceAlone", whoHasNoAnswerThatMayLeave},
 	{"TheRealAnswerGoesAfterAnInterimOne", theRealAnswerGoesAfterAnInterimOne},
 	{"AnAnswerFromWorkHandedBackEndsThePromise", anAnswerFromWorkHandedBack},
 	{"OneAnswerIsForAllThatItsRunHad", oneAnswerForAllThatItsRunHad},
@@ -44,15 +48,14 @@ var answerCases = []suiteCase{
 }
 
 // AN ANSWER OR THE SENTENCE, NEVER BOTH: whichever the book has first. The first claim of
-// an answer ends the promise, and the sentence ends every draft that nobody has claimed,
-// wherever it stands.
+// an answer ends the promise, and the sentence ends every draft that no check has let leave.
 func anAnswerOrTheSentence(w *world) {
 	claimed := w.taken(tom, "maya")
 	answer := w.written(w.draft(claimed))
 	w.check(answer, email.WordSend)
-	var late []uuid.UUID // a draft in each state that nobody has claimed for its first try
+	var late []uuid.UUID // a draft in each state from which none may leave
 	var asked []email.Message
-	for _, word := range []email.Word{"", email.WordRewriteSecret, email.WordSend} {
+	for _, word := range []email.Word{"", email.WordRewriteSecret} {
 		in := w.taken(eve, "ben")
 		id := w.written(w.draft(in))
 		if word != "" {
@@ -89,6 +92,200 @@ func anAnswerOrTheSentence(w *world) {
 	w.lost(w.book.End(w.Context(), underCheck, by, email.Outcome{Word: email.WordSend}), "a word about an answer that came too late")
 	if n := len(w.sentences(claimed.ID)); n != 0 {
 		w.Errorf("%d sentences beside an answer", n)
+	}
+}
+
+// daysEnd does what a server does with every email whose day is over, once each hour for so many
+// hours, while nothing that is written may leave.
+func (w *world) daysEnd(hours int) {
+	w.Helper()
+	for range hours {
+		w.pass(time.Hour)
+		for _, m := range w.due(email.Ripe{States: []email.State{email.StateHanded}}) {
+			if m.Late {
+				w.end(m.ID, "", email.Outcome{State: email.StateClosed})
+			}
+		}
+	}
+}
+
+// goes has a server deliver an answer that lay there until now. Where its word is too old by
+// then, the check says word about it first.
+func (w *world) goes(id uuid.UUID, word email.Word) {
+	w.Helper()
+	if _, err := w.book.Claim(w.Context(), w.message(id), "opened"); err == nil {
+		w.must(w.book.Ahead(w.Context(), id, "opened"), "ahead")
+		w.end(id, "opened", email.Outcome{State: email.StateDelivered})
+		return
+	}
+	w.check(id, word)
+	if word == email.WordSend {
+		w.deliver(id)
+	}
+}
+
+// AN ANSWER THAT MAY LEAVE OUTLASTS THE DAY. Here nothing can leave for 62 hours, and the fixed
+// sentence could go no sooner. Three strangers write at hour 0, 18 and 50 and are answered at once.
+// Each of them gets that answer, and nobody the sentence. Until then their emails keep their
+// places, and are looked at no more than once an hour.
+func anAnswerThatMayLeaveOutlastsTheDay(w *world) {
+	var asked []email.Message
+	var ready []uuid.UUID
+	at := 0
+	for _, hour := range []int{0, 18, 50, 62} {
+		w.daysEnd(hour - at)
+		if at = hour; hour == 62 {
+			break
+		}
+		in := w.taken(outsider(fmt.Sprintf("s@domain%d.example", hour)), "maya")
+		id := w.written(w.draft(in))
+		w.check(id, email.WordSend)
+		asked, ready = append(asked, in), append(ready, id)
+	}
+	if u := w.used("", book.CounterSent, "day"); u.Held != 3 || u.Used != 0 {
+		w.Errorf("before anything can leave %d places are held and %d used up, want 3 and none", u.Held, u.Used)
+	}
+	for i, in := range asked {
+		m := w.message(in.ID)
+		rest := m.Due.Sub(w.time()) //fixedwait:stated the clock of the book, which the case sets
+		if m.State != email.StateHanded || m.AnswerBy.IsZero() || m.Late && (rest <= 0 || rest > time.Hour) {
+			w.Errorf("after 62 hours email %d is %q and looked at again in %s", i, m.State, rest)
+		}
+		w.goes(ready[i], email.WordSend)
+		w.is(ready[i], email.StateDelivered)
+		if m = w.message(in.ID); m.State != email.StateAnswered || !m.AnswerBy.IsZero() || len(w.sentences(in.ID)) != 0 {
+			w.Errorf("once its answer has gone email %d is %q, with %d sentences", i, m.State, len(w.sentences(in.ID)))
+		}
+	}
+	if u := w.used("", book.CounterSent, "day"); u.Held != 0 || u.Used != 3 {
+		w.Errorf("after three answers %d places are held and %d used up", u.Held, u.Used)
+	}
+}
+
+// Somebody writes twice, and the one answer is for both emails. They stay open together while it
+// can't leave, and end together: with that answer, or with one sentence for both where the check
+// says no to it once its word has grown old.
+func whatTwoWaitFor(w *world) {
+	for word, state := range map[email.Word]email.State{email.WordSend: email.StateAnswered, email.WordStop: email.StateClosed} {
+		from := outsider(string(word) + "@twice.example")
+		first := w.taken(from, "maya")
+		w.hand(first.ID)
+		w.pass(2 * time.Hour)
+		second := w.accepted(w.take(fine(named(w.mail(from, "maya"), first))))
+		w.hand(second.ID)
+		both := w.written(w.draft(second))
+		w.check(both, email.WordSend)
+		w.daysEnd(30)
+		for _, in := range []email.Message{first, second} {
+			if m := w.message(in.ID); m.State != email.StateHanded || m.AnswerBy.IsZero() {
+				w.Errorf("while the answer for it can't leave an email is %q for %q", m.State, m.Reason)
+			}
+		}
+		w.goes(both, word)
+		for _, in := range []email.Message{first, second} {
+			if m := w.message(in.ID); m.State != state || !m.AnswerBy.IsZero() || !m.Due.IsZero() {
+				w.Errorf("after %q one of two emails is %q for %q, want %q", word, m.State, m.Reason, state)
+			}
+		}
+		want := 0
+		if word == email.WordStop {
+			want = 1
+		}
+		if n := len(w.sentences(first.ID)) + len(w.sentences(second.ID)); n != want {
+			w.Errorf("after %q whoever wrote twice hears %d sentences, want %d", word, n, want)
+		}
+	}
+}
+
+// AN ANSWER WHOSE WORD GREW OLD HAS TWELVE HOURS TO BE LET LEAVE AGAIN. In the minutes that its
+// check takes nobody ends it for the sentence, not even a server that found the day over a moment
+// before. Where no model can be asked the sentence goes after those hours. An agent whose words are
+// wanted otherwise by now has the rest of them.
+func anAnswerCheckedOnceMore(w *world) {
+	old := func() (in email.Message, id uuid.UUID) {
+		in = w.taken(tom, "maya")
+		id = w.written(w.draft(in))
+		w.check(id, email.WordSend)
+		w.daysEnd(30)
+		w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "late")), "the first try with a word of yesterday")
+		w.is(id, email.StateChecking)
+		return in, id
+	}
+	sentenceAfter := func(what string, in email.Message, id uuid.UUID) {
+		w.Helper()
+		w.pass(12*time.Hour - time.Minute)
+		w.lost(w.book.End(w.Context(), in.ID, "", email.Outcome{State: email.StateClosed}), "the sentence before twelve hours are over")
+		if w.isDue(in.ID) || len(w.sentences(in.ID)) != 0 {
+			w.Errorf("%s: before twelve hours are over the email is due: %v", what, w.isDue(in.ID))
+		}
+		w.pass(time.Minute)
+		if !w.isDue(in.ID) {
+			w.Fatalf("%s: whoever wrote waits without an end", what)
+		}
+		w.end(in.ID, "", email.Outcome{State: email.StateClosed})
+		if m := w.message(id); m.State != email.StateDropped || m.Reason != book.ReasonSentence || len(w.sentences(in.ID)) != 1 {
+			w.Errorf("%s: after twelve hours the answer is %q for %q, with %d sentences", what, m.State, m.Reason, len(w.sentences(in.ID)))
+		}
+	}
+
+	in, id := old()
+	w.lost(w.book.End(w.Context(), in.ID, "", email.Outcome{State: email.StateClosed}), "the sentence for one whose answer is checked once more")
+	w.check(id, email.WordSend)
+	w.daysEnd(13) // Now no way out is open again, for longer than those hours.
+	w.is(in.ID, email.StateHanded)
+	w.goes(id, email.WordSend)
+	w.is(in.ID, email.StateAnswered)
+
+	in, id = old()
+	sentenceAfter("nobody can ask the model", in, id)
+
+	in, id = old()
+	w.check(id, email.WordRewriteSecret)
+	sentenceAfter("its agent writes no other words", in, id)
+
+	in, id = old()
+	w.check(id, email.WordRewriteSecret)
+	w.pass(time.Hour)
+	if got := w.written(w.draft(in)); got != id {
+		w.Error("its other words are another draft")
+	}
+	w.check(id, email.WordSend)
+	w.deliver(id)
+	w.is(in.ID, email.StateAnswered)
+}
+
+// WHO HAS NO ANSWER THAT MAY LEAVE GETS THE SENTENCE, ALONE. Somebody's first email has such an
+// answer. He writes once more, and what the agent then writes to both is never let leave. The
+// sentence is for the second email, and the first one still waits for its answer.
+func whoHasNoAnswerThatMayLeave(w *world) {
+	for _, checkedOnceMore := range []bool{false, true} {
+		first := w.taken(tom, "maya")
+		own := w.written(w.draft(first))
+		w.check(own, email.WordSend)
+		w.pass(8 * time.Hour)
+		second := w.accepted(w.take(fine(named(w.mail(tom, "maya"), first))))
+		w.hand(second.ID)
+		d := w.draft(second)
+		both := w.written(d)
+		w.daysEnd(17)
+		if checkedOnceMore {
+			w.lost(errOf(w.book.Claim(w.Context(), w.message(own), "late")), "the first try with a word of yesterday")
+		}
+		w.daysEnd(7)
+		if m := w.message(second.ID); m.State != email.StateClosed || m.Reason != book.ReasonSentence || len(w.sentences(second.ID)) != 1 {
+			w.Errorf("after a day without an answer that may leave the second email is %q for %q", m.State, m.Reason)
+		}
+		w.is(both, email.StateDropped)
+		if m := w.message(first.ID); m.State != email.StateHanded || m.AnswerBy.IsZero() || len(w.sentences(first.ID)) != 0 {
+			w.Errorf("the first email, whose answer may leave, is %q for %q", m.State, m.Reason)
+		}
+		if checkedOnceMore {
+			w.check(own, email.WordSend)
+			w.deliver(own)
+		} else {
+			w.goes(own, email.WordSend)
+		}
+		w.is(first.ID, email.StateAnswered)
 	}
 }
 
@@ -242,21 +439,18 @@ func whatOneAnswerIsForHearsOneWord(w *world) {
 		w.deliver(both)
 		hear("one of two answers was stopped", first, second, 0, email.StateAnswered)
 	}
-	// The first one's day is over, and the answer that is for both has not gone: it is dropped.
-	for _, checked := range []bool{false, true} {
-		first, second := twice()
-		w.pass(21 * time.Hour)
-		both := w.written(w.draft(second))
-		if checked {
-			w.check(both, email.WordSend)
-		}
-		w.pass(time.Hour)
-		w.end(first.ID, "", email.Outcome{State: email.StateClosed})
-		w.is(both, email.StateDropped)
-		hear("an answer came too late for the first of two", first, second, 1, email.StateClosed)
-	}
+	// The first one's day is over, and no check has let the answer that is for both leave: it is dropped.
 	first, second := twice()
-	own, both := w.written(w.draft(first)), w.written(w.draft(second))
+	w.pass(21 * time.Hour)
+	both := w.written(w.draft(second))
+	w.pass(time.Hour)
+	w.end(first.ID, "", email.Outcome{State: email.StateClosed})
+	w.is(both, email.StateDropped)
+	hear("an answer came too late for the first of two", first, second, 1, email.StateClosed)
+
+	first, second = twice()
+	own := w.written(w.draft(first))
+	both = w.written(w.draft(second))
 	w.check(own, email.WordStop)
 	w.check(both, email.WordStop)
 	hear("both answers were stopped", first, second, 1, email.StateClosed)

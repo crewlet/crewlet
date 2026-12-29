@@ -3,6 +3,7 @@ package booktest
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -144,6 +145,23 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 		},
 		"claim a try": func(v book.View, l book.Limits) (err error) {
 			change, _, err = book.Claim(v, l, w.message(ready), "me")
+			return err
+		},
+		"claim a try with a word of yesterday": func(v book.View, l book.Limits) (err error) {
+			l.Now = l.Now.Add(25 * time.Hour)
+			if change, _, err = book.Claim(v, l, w.message(ready), "me"); errors.Is(err, email.ErrLost) {
+				return nil // It goes back to its check, which the change says.
+			}
+			return err
+		},
+		"end a day": func(v book.View, l book.Limits) (err error) {
+			l.Now = l.Now.Add(25 * time.Hour)
+			change, err = book.End(v, l, in.ID, "", email.Outcome{State: email.StateClosed})
+			return err
+		},
+		"end a day with an answer that may leave": func(v book.View, l book.Limits) (err error) {
+			l.Now = l.Now.Add(25 * time.Hour)
+			change, err = book.End(v, l, w.message(ready).Answers, "", email.Outcome{State: email.StateClosed})
 			return err
 		},
 		"ahead": func(v book.View, l book.Limits) (err error) {

@@ -91,7 +91,10 @@ func (h *history) watch() {
 			h.promiseEnds(old, m, sentence)
 		}
 		underWay := old.State == email.StateChecking || old.State == email.StateWaiting
-		if underWay && m.State == email.StateDropped && m.Reason == book.ReasonSentence && !late[old.Thread] {
+		switch given := m.State == email.StateDropped && m.Reason == book.ReasonSentence; {
+		case given && old.State == email.StateWaiting:
+			h.breaks("a %s that may leave is given up for the sentence", kindOf(old))
+		case given && underWay && !late[old.Thread]:
 			h.breaks("a %s that was under way is given up, and nobody had waited too long", kindOf(old))
 		}
 	}
