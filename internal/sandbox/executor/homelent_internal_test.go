@@ -1185,15 +1185,22 @@ func TestASlipSavedOverALinkStopsNoEnd(t *testing.T) {
 				}
 				h.savedOver(h.live, strings.Replace(c.right, "@", launched, 1))
 				last := backs[len(backs)-1]
-				if c.broken {
+				if c.broken { // the launch's own, then the one the slip is held to, which the look before moved aside for the text put right
 					records := h.writes()
-					record := records[len(records)-1] + "/launched"
-					was, stood := readAt(record), readAt(h.target)
-					putAt(t, record, "d = [\n")
-					if code, said := h.runs(last); code == 0 || readAt(h.target) != stood || !strings.Contains(said, launchs) || !strings.Contains(said, filepath.Dir(record)) {
-						t.Errorf("with a launch's record broken it exited %d, the file reading %q, saying %q", code, readAt(h.target), said)
+					for _, find := range []string{records[len(records)-1], h.holds + heldShared + heldRan + "/over.0.*"} {
+						found, err := filepath.Glob(find)
+						h.do(err)
+						if len(found) != 1 {
+							t.Fatalf("the records at %s are %q, want one", find, found)
+						}
+						record := found[0] + "/launched"
+						was, stood := readAt(record), readAt(h.target)
+						putAt(t, record, "d = [\n")
+						if code, said := h.runs(last); code == 0 || readAt(h.target) != stood || !strings.Contains(said, launchs) || !strings.Contains(said, found[0]) {
+							t.Errorf("with %s broken it exited %d, the file reading %q, saying %q", record, code, readAt(h.target), said)
+						}
+						putAt(t, record, was)
 					}
-					putAt(t, record, was)
 				}
 				code, said := h.runs(last)
 				if to, _ := os.Readlink(h.live); code != 0 || to != "../dotfiles/config.toml" || linesOf(readAt(h.target)) != linesOf(c.want) || strings.Contains(said, launchs) || strings.Contains(said, "given back") {

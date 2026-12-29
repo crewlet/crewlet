@@ -393,7 +393,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			return exitError, nil, changeErr
 		}
 		if why != "" && !run.Reads(over.texts.Now) && slices.ContainsFunc(saves[i+1:], func(p overText) bool { return p.path == over.path }) {
-			// PUT RIGHT SINCE, by a save that counts.
+			// A LATER SAVE STANDS THERE by now, so the path isn't given back for this one.
 			why = keptBeside(over.path, run, over.texts, fmt.Sprintf("an earlier file saved over the link at %s does not read as settings, so nothing of it counts", over.path))
 		}
 		if why != "" {

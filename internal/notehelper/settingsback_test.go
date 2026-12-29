@@ -919,7 +919,8 @@ func TestWhatStoodAtAPathBeforeASaveIsKept(t *testing.T) {
 // launch's own record that does not read still stops it.
 //
 // Mutations, each red: hold it to the slip; go one step back alone; have none to hold it to where the slip's record is gone; take a launch's
-// for a slip; take the first such slip, not the nearest before; say of one put right since that the file is given back.
+// for a slip; take the first such slip, not the nearest before; say of one put right since that the file is given back;
+// have the save know what was changed in the file.
 func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
 	const own, slip, other = "a = 1\nc = 1\n", "a = 1\nc = 1\nb = [\n", "a = 1\nc = 1\nb = {\n"
 	const ours = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
@@ -928,20 +929,25 @@ func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
 	for name, c := range map[string]struct {
 		saves map[string]save
 		out   string // "-", none, for held
+		file  string // what the file has by then, "" for what the launch wrote
 	}{
-		"after a slip":                        {map[string]save{first: {slip + ours, own + ours, own, ""}, last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n"},
-		"after two":                           {map[string]save{settingsOver + "0.7": {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {other + ours, slip + ours, slip + ours, slip + ours}, last: {"a = 2\n" + ours, other + ours, other + ours, other + ours}}, "a = 2\n"},
-		"after a change and a slip":           {map[string]save{first: {"a = 1\nc = 3\n" + ours, own + ours, own, ""}, settingsOver + "0z.7": {slip + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours}, last: {"a = 2\nc = 3\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 3\n"},
-		"after the same slip twice":           {map[string]save{first: {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, settingsOver + "0zz.7": {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}, last: {"a = 2\nc = 1\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 1\n"},
-		"before the same slip again":          {map[string]save{first: {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, last: {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}}, own + "z = 1\n"},
-		"after a slip with no record":         {map[string]save{last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n"},
-		"after a launch's that does not read": {map[string]save{last: {"a = 2\n" + ours, slip + ours, own, ""}}, "-"},
+		"after a slip":                        {map[string]save{first: {slip + ours, own + ours, own, ""}, last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n", ""},
+		"after two":                           {map[string]save{settingsOver + "0.7": {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {other + ours, slip + ours, slip + ours, slip + ours}, last: {"a = 2\n" + ours, other + ours, other + ours, other + ours}}, "a = 2\n", ""},
+		"after a change and a slip":           {map[string]save{first: {"a = 1\nc = 3\n" + ours, own + ours, own, ""}, settingsOver + "0z.7": {slip + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours}, last: {"a = 2\nc = 3\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 3\n", ""},
+		"after the same slip twice":           {map[string]save{first: {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, settingsOver + "0zz.7": {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}, last: {"a = 2\nc = 1\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 1\n", ""},
+		"before the same slip again":          {map[string]save{first: {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, last: {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}}, own + "z = 1\n", ""},
+		"after a slip, the file changed too":  {map[string]save{first: {slip + ours, own + ours, own, ""}, last: {"a = 2\nc = 1\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 1\n", "a = 5\nc = 1\n" + ours},
+		"after a slip with no record":         {map[string]save{last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n", ""},
+		"after a launch's that does not read": {map[string]save{last: {"a = 2\n" + ours, slip + ours, own, ""}}, "-", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			base, path := dir+"/base", dir+"/path.toml"
 			at := base + settingsRan + "/"
 			records := map[string]string{base: own, base + ".now": own + ours, at + "launched": own + ours, at + "from": own, at + "whole": ""}
+			if c.file != "" {
+				records[base+".now"] = c.file
+			}
 			for over, s := range c.saves {
 				over = at + over + "/"
 				records[over+"path"], records[over+"text"], records[over+"launched"], records[over+"from"] = path+"\n", s.text, s.launched, s.from
@@ -957,6 +963,7 @@ func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
 				"-none", base + settingsNone, "-now", base + ".now", "-out", dir + "/out", "-file", dir + "/config.toml", "-say", "config.toml"}, nil, nil, nil, &stderr)
 			if out := readSettings(dir + "/out"); (code == exitSettingsHeld) != (c.out == "-") || code == exitError || out != c.out ||
 				strings.Contains(stderr.String(), "a record of what a run's launch wrote there") != (c.out == "-") ||
+				strings.Contains(stderr.String(), "saved from a text older") || strings.Contains(stderr.String(), "What was saved at ") != (c.file != "") ||
 				strings.Contains(stderr.String(), "given back") != strings.HasPrefix(c.saves[last].text, slip) {
 				t.Errorf("settings-back = %d, -out %q, want %q, saying %q", code, out, c.out, stderr.String())
 			}
