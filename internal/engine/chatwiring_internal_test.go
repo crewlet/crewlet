@@ -86,13 +86,12 @@ roles:
 				t.Fatalf("start the stateless runtime: %v", err)
 			}
 			runs := e.remote.Load()
-			if runs == nil || runs.chat != want {
+			if runs == nil || runs.built.runsChat() != want {
 				t.Fatalf("a stateless node on chat.backend %s runs %+v, want chat=%v",
 					backend, runs, want)
 			}
-			if _, ok := e.chatHalves(); ok != want {
-				t.Errorf("a stateless node on chat.backend %s hands its seats chat "+
-					"halves=%v, want %v", backend, ok, want)
+			if _, _, ok := e.writers(e.halvesAtStart()); ok != want {
+				t.Errorf("a stateless node on chat.backend %s writes to Chatlet = %v, want %v", backend, ok, want)
 			}
 		})
 	}

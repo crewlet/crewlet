@@ -5908,9 +5908,9 @@ exists that no node holds.
 Whether the backend runs is asked **at every request**: a node that booted with
 no company builds Worklet and Doclet at the first revision it applies, so a
 company bootstrapped live is served from then on with no restart. After that,
-the halves a node serves are those its runtime was built with until it
+the halves a node serves are those its company used at the start until it
 restarts: a revision that moves the company onto a connected app (or turns
-on a half the node was built without) activates, logs
+on a half that the node started without) activates, logs
 `native_backend_needs_restart`, and changes these answers only at the next
 restart (see
 [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)).

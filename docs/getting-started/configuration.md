@@ -2254,7 +2254,7 @@ An installed [module](#modules) can connect an app that people talk on. The ques
 
 - A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
 - A person with no account there is told of as somebody that messages don't reach.
-- Chatlet is off, at once for agents and on the dashboard. A node that was built with it answers other readers until it [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
+- Chatlet is off, at once for agents and on the dashboard. A node that started with it answers other readers until it [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
 - The connection can't be disconnected until another chat is chosen.
 
 ### Chatlet's own policy

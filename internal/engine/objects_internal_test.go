@@ -48,7 +48,7 @@ func TestTheCollectorReadsEveryDeclaredTable(t *testing.T) {
 // the company's backends. Its readers are zero values: only the estates' names
 // are read here.
 func objectsRuntime() *native {
-	return &native{trackerFiles: &worklet.Reader{}, codeReader: &gitlet.Reader{}}
+	return &native{trackerReader: &worklet.Reader{}, codeReader: &gitlet.Reader{}}
 }
 
 // collectorEstates is every estate the collector reads on a data node, as
