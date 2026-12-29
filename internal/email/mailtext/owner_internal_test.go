@@ -9,7 +9,7 @@ import (
 // has below it is his. The domain itself, and everybody else's, are what somebody registered.
 func TestATenantOwnsTheNameBelowItsService(t *testing.T) {
 	t.Parallel()
-	for _, name := range strings.Fields(sharedNames) {
+	for _, name := range sharedNames {
 		if own := Registered(name); name != strings.ToLower(name) || !IsShared(name) || !IsShared(own) {
 			t.Errorf("%s is not found", name)
 		}
@@ -21,6 +21,9 @@ func TestATenantOwnsTheNameBelowItsService(t *testing.T) {
 		"bakery.onmicrosoft.com":      "bakery.onmicrosoft.com",
 		"bakery.mail.onmicrosoft.com": "bakery.mail.onmicrosoft.com",
 		"onmicrosoft.com":             "onmicrosoft.com",
+		"jane.fastmail.com":           "jane.fastmail.com",
+		"fastmail.com":                "fastmail.com",
+		"nyc.rr.com":                  "rr.com", // a region's, and nobody's own
 		"a.b.example.co.uk":           "example.co.uk",
 		"example.com":                 "example.com",
 	} {

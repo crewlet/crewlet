@@ -62,7 +62,7 @@ yahoo.co.za yahoo.com.ar yahoo.com.au yahoo.com.br yahoo.com.co yahoo.com.hk yah
 yahoo.com.ph yahoo.com.sg yahoo.com.tr yahoo.com.tw yahoo.com.ve yahoo.com.vn yahoo.de yahoo.dk yahoo.es yahoo.fr
 yahoo.gr yahoo.ie yahoo.in yahoo.it yahoo.nl yahoo.no yahoo.pl yahoo.ro yahoo.se ymail.com rocketmail.com myyahoo.com
 proton.me protonmail.com protonmail.ch pm.me tuta.com tuta.io tutamail.com tutanota.com tutanota.de keemail.me
-mailbox.org posteo.de posteo.net fastmail.com fastmail.fm hey.com hushmail.com mailfence.com runbox.com startmail.com
+mailbox.org posteo.de posteo.net fastmail.com fastmail.fm hey.com hush.com hushmail.com mailfence.com runbox.com startmail.com
 zoho.com zoho.eu zohomail.com zohomail.eu mail.com email.com post.com usa.com europe.com consultant.com engineer.com
 gmx.net gmx.de gmx.at gmx.ch gmx.com gmx.eu gmx.fr gmx.info web.de email.de t-online.de freenet.de arcor.de
 online.de vodafone.de kabelmail.de unity-mail.de a1.net aon.at chello.at bluewin.ch hispeed.ch sunrise.ch

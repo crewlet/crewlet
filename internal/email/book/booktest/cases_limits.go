@@ -462,20 +462,27 @@ func aMailServiceIsNeverCountedWhole(w *world) {
 }
 
 // At some domains each customer of one service has a name below it. ONE OF THEM IS NOT THE
-// OTHERS: a tenant counts, is known and is shut out by itself.
+// OTHERS: a tenant counts, is known and is shut out by itself. SO IS A MAIL SERVICE'S CUSTOMER WHO HAS
+// A NAME THERE, since he can write from any address below it, while each at the service's own domain
+// counts for itself.
 func theTenantsOfOneDomain(w *world) {
-	at := func(name, tenant string) email.Party { return outsider(name + "@" + tenant + ".onmicrosoft.com") }
-	for i := range 12 {
-		w.take(says(w.mail(at("x", fmt.Sprint("tenant", i)), "maya"), email.WordSpam))
+	for _, service := range []string{"onmicrosoft.com", "fastmail.com"} {
+		at := func(name, tenant string) email.Party { return outsider(name + "@" + tenant + "." + service) }
+		for i := range 12 {
+			w.take(says(w.mail(at("x", fmt.Sprint("tenant", i)), "maya"), email.WordSpam))
+		}
+		if s := w.look(w.mail(at("jane", "honest-bakery"), "maya")); s.Room.May != email.MayYes {
+			w.Errorf("twelve other tenants of %s were stopped: %s", service, words(s))
+		}
+		for i := range 3 {
+			w.take(says(w.mail(at(fmt.Sprint("n", i), "spammer"), "maya"), email.WordSpam))
+		}
+		if s := w.look(w.mail(at("n4", "spammer"), "maya")); s.Room.Limit != book.LimitShutOut {
+			w.Errorf("three of one tenant of %s were stopped: %s", service, words(s))
+		}
 	}
-	if s := w.look(w.mail(at("jane", "honest-bakery"), "maya")); s.Room.May != email.MayYes {
-		w.Errorf("twelve other tenants were stopped: %s", words(s))
-	}
-	for i := range 3 {
-		w.take(says(w.mail(at(fmt.Sprint("n", i), "spammer"), "maya"), email.WordSpam))
-	}
-	if s := w.look(w.mail(at("n4", "spammer"), "maya")); s.Room.Limit != book.LimitShutOut {
-		w.Errorf("three of one tenant were stopped: %s", words(s))
+	if s := w.look(w.mail(outsider("n4@fastmail.com"), "maya")); s.Room.May != email.MayYes {
+		w.Errorf("three of a customer's own name were stopped: %s", words(s))
 	}
 }
 

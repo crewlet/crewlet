@@ -197,7 +197,7 @@ func TestTwoCustomersOfAPublicSuffixAreNeverOne(t *testing.T) {
 func TestTwoCustomersOfAServiceAreNeverOne(t *testing.T) {
 	yes, no := mailproof.Yes, mailproof.No
 	const relaxed, strict = "v=DMARC1; p=reject", "v=DMARC1; p=reject; aspf=s; adkim=s"
-	for _, service := range []string{"zendesk.com", "onmicrosoft.com", "mail.onmicrosoft.com"} {
+	for _, service := range []string{"zendesk.com", "onmicrosoft.com", "mail.onmicrosoft.com", "fastmail.com"} {
 		for _, c := range []struct {
 			writer, other, record string
 			want                  mailproof.Answer

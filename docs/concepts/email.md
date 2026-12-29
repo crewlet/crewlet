@@ -428,7 +428,7 @@ These come on top of the budgets and are no settings.
 
 An email that its server brings again on the same day counts once, also where the checks have to read it anew because another one of its writer's was let in before it. If the writer's name, the subject or the text has changed, or the conversations that it goes on with, it counts as another one.
 
-**An answer makes known whoever got it, and nobody else at their domain**, since an agent gives it by itself. So the outsiders at one domain share a limit. A mail service that gives anybody an address, such as Gmail, is no such domain: there each address stands for itself. One that hands out addresses by the dozen, such as `duck.com`, is one, and nobody is known by it. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself.
+**An answer makes known whoever got it, and nobody else at their domain**, since an agent gives it by itself. So the outsiders at one domain share a limit. A mail service that gives anybody an address, such as Gmail, is no such domain: there each address stands for itself. One that hands out addresses by the dozen, such as `duck.com`, is one, and nobody is known by it. Where a service gives each customer a name below its own domain, as Microsoft 365 does at `onmicrosoft.com` and Fastmail at `fastmail.com`, each of those names is a domain for itself.
 
 **A firm that writes more waits until the next day**: one from which more than ten emails a day come from writers no agent has answered yet, or more than a fifth of the day's emails from the others. Its mail server is told to come again. A program of theirs that writes a lot is no outsider once it is [on your list](#systems-and-sign-ups).
 

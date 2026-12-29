@@ -27,8 +27,12 @@ func TestEveryMailServiceIsFoundByItsDomain(t *testing.T) {
 		}
 	}
 	for _, name := range strings.Fields(serviceNames + aliasNames) {
-		if own := mailtext.Owner("somewhere.below." + name); own != name {
-			t.Errorf("%s is not a domain that somebody registered, which is %s", name, own)
+		want, own := name, mailtext.Owner("somewhere.below."+name)
+		if mailtext.IsShared(name) {
+			want = "below." + name
+		}
+		if own != want {
+			t.Errorf("somewhere.below.%s is %s's, want %s's", name, own, want)
 		}
 		if name != strings.ToLower(name) || !MailService(name) {
 			t.Errorf("%s is not found", name)

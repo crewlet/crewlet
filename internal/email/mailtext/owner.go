@@ -1,8 +1,8 @@
 package mailtext
 
 import (
+	"slices"
 	"strings"
-	"sync"
 )
 
 // Owner is the domain that stands for everybody at domain: the one that somebody registered,
@@ -19,24 +19,25 @@ func Owner(domain string) string {
 
 // IsShared is whether a service shares domain out among its customers, so that each name below it
 // is another owner's. domain is in lower case.
-func IsShared(domain string) bool { return shared()[domain] }
+func IsShared(domain string) bool { return slices.Contains(sharedNames, domain) }
 
-var shared = sync.OnceValue(func() map[string]bool {
-	set := map[string]bool{}
-	for _, name := range strings.Fields(sharedNames) {
-		set[name] = true
-	}
-	return set
-})
-
-// sharedNames are the domains below which each customer of a service has a name that his
-// email comes from until he brings his own, where the list at publicsuffix.org lacks them:
-// those of Microsoft 365, of help desks and of Jira. It is closed and kept by hand. One that is
-// missing in it is taken for the domain of one owner, and all its customers for him.
-const sharedNames = `
-onmicrosoft.com mail.onmicrosoft.com onmicrosoft.us mail.onmicrosoft.us onmicrosoft.de onmschina.cn partner.onmschina.cn
-zendesk.com freshdesk.com zohodesk.com intercom-mail.com atlassian.net
-`
+// sharedNames are the domains below which each customer of a service has a name that his email
+// comes from, where the list at publicsuffix.org lacks them. It is closed and kept by hand. One that
+// is missing in it is taken for the domain of one owner, and all its customers for him. ONE WHOSE
+// NAMES BELOW IT ARE SHARED BY A WHOLE REGION, such as rr.com, has no place in it.
+var sharedNames = []string{
+	// Microsoft 365, until a customer brings a domain of his own.
+	"onmicrosoft.com", "mail.onmicrosoft.com", "onmicrosoft.us", "mail.onmicrosoft.us", "onmicrosoft.de",
+	"onmschina.cn", "partner.onmschina.cn",
+	// Help desks, and Jira.
+	"zendesk.com", "freshdesk.com", "zohodesk.com", "intercom-mail.com", "atlassian.net",
+	// Mail services, each with its own page that says so.
+	"fastmail.com", "fastmail.fm", // www.fastmail.com/help/articles/360060591053
+	"hush.com",                                    // Hushmail: www.hushmail.com/faq
+	"plus.com", "force9.co.uk", "free-online.net", // www.plus.net/help/email-guides/how-to-use-plusnet-email
+	"bizml.ru",       // Mail.ru: workspace.vk.ru/docs/saas/get-started/register-bizml-domain
+	"comcastbiz.net", // forums.businesshelp.comcast.com, which gives none to new customers
+}
 
 // IsWithin is whether domain is of, or a name below it. Both are in lower case.
 func IsWithin(domain, of string) bool {
