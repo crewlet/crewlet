@@ -1,6 +1,6 @@
-// AN AGENT'S SCOPE, LAID OUT: the first entry's chip, the count of the rest
-// and the control share one line inside the table at any name's length, the
-// chip ending in an ellipsis rather than pushing the count or the control out.
+// AN AGENT'S CHOICES, LAID OUT in its opened row: they are there at every
+// width, whatever columns the table had to give up, and a scope's first chip,
+// the count of the rest and the control share one line at any name's length.
 import { afterEach, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import { flushSync } from "react-dom";
@@ -12,7 +12,7 @@ import type { AccessAnswer } from "~/contract/access.ts";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import { AgentsAccess } from "./AgentsAccess.tsx";
-import { robotsGrantsAnswer, harborAnswer } from "./fixtures.ts";
+import { cloudGrantsAnswer, harborAnswer, robotsGrantsAnswer } from "./fixtures.ts";
 
 // LONGER THAN THE COLUMN at either width, so the chip has to give way: the
 // longest name Harbor allows, a 39 character owner and a 100 character
@@ -60,6 +60,7 @@ async function mount(width: number, data: AccessAnswer = harborWithLongScope()) 
               {
                 harbor: "Harbor",
                 robots: "Acme Robots",
+                cloud: "Acme Cloud",
               }[data.kind] ?? data.kind
             }
             data={data}
@@ -74,10 +75,56 @@ async function mount(width: number, data: AccessAnswer = harborWithLongScope()) 
   await document.fonts.ready;
 }
 
+/** Opens an agent's row, its choices among the details. */
+async function openRow(who: string) {
+  document
+    .querySelector<HTMLElement>(`button[aria-label="Show ${who} access and details"]`)!
+    .click();
+  await laidOut();
+}
+
+// THE PANE BESIDE THE LIST OF APPS IS 684px AT A 1280px WINDOW. The table gives
+// up columns there, and the controls once went with them: an agent could be
+// turned on and given neither its level nor its projects. Mutation: draw a
+// choice in the table's cell again and it is gone at this width.
+test.each([684, 390])(
+  "an agent turned on at %ipx has its level and its projects to choose in its row",
+  async (width) => {
+    await mount(width, cloudGrantsAnswer());
+    document.querySelector<HTMLElement>('[role="switch"]:not(:checked)')!.click();
+    await laidOut();
+    const table = document.querySelector<HTMLElement>('[role="table"]')!.getBoundingClientRect();
+    for (const name of ["PM's Acme Cloud access", "Choose PM's Acme Cloud projects"]) {
+      const control = document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
+      const box = control.getBoundingClientRect();
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.left).toBeGreaterThanOrEqual(table.left);
+      expect(box.right).toBeLessThanOrEqual(table.right + 0.5);
+    }
+    // THE REASON THE REVIEW IS HELD is on screen, whole and inside the window.
+    const lead = document.querySelector<HTMLElement>(".agent-access-lead")!;
+    expect(lead.textContent).toContain("Choose at least one project for PM");
+    expect(lead.scrollWidth).toBeLessThanOrEqual(lead.clientWidth + 1);
+    expect(lead.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+  },
+);
+
+// THE LEVEL IS WHAT AGENTS ARE COMPARED BY, so it outlasts every other column
+// that may go. Mutation: let it go before the projects or the grants.
+test("a table with no room for every column keeps the level", async () => {
+  await mount(684, cloudGrantsAnswer());
+  const heads = [...document.querySelectorAll<HTMLElement>('[role="columnheader"]')]
+    .filter((head) => head.getBoundingClientRect().width > 0)
+    .map((head) => head.textContent);
+  expect(heads.join(" ")).toContain("Access");
+  expect(heads.join(" ")).not.toContain("Grants");
+});
+
 test.each([1440, 390])(
   "a long name's chip, the count and the pencil share one line at %ipx",
   async (width) => {
     await mount(width);
+    await openRow("QA's Harbor");
     const edit = document.querySelector<HTMLElement>(
       `[aria-label="Edit QA's Harbor repositories"]`,
     )!;
@@ -100,19 +147,18 @@ test.each([1440, 390])(
 );
 
 // THE LEVEL PICKER'S LIST IS READ AT A READING WIDTH, not at its cell's. Each
-// level is a name over the sentence saying what it grants, and the list was
-// drawn at the Access column's width (about 120px): Secure's sentence broke a
+// level is a name over the sentence saying what it grants, and a list as wide
+// as a narrow field (about 120px) reads badly: Secure's sentence broke a
 // word or two to a line, taller than the window, and scrolled in a small box.
 // The screen's own min-width could not lift it, since the app's sheet, the
 // design system's among it, is linked after a screen's.
 test.each([1440, 390])(
   "the level picker's list is wide enough to read its levels at %ipx, and leaves its field in view",
   async (width) => {
-    // With a grant beside the level, as a catalogue that offers grants draws
-    // it: the Grants column is what leaves the Access column narrow.
     const data = robotsGrantsAnswer();
     data.seats[1]!.lanes.robots!.desired.level = "secure";
     await mount(width, data);
+    await openRow("SRE's Acme Robots");
     const trigger = document.querySelector<HTMLElement>(`[aria-label="SRE's Acme Robots access"]`)!;
     trigger.click();
     await laidOut();

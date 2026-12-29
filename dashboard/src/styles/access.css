@@ -87,6 +87,25 @@
   flex: none;
   gap: var(--spacing-1);
 }
+/* What is chosen for the agent, over its facts and as wide as the row. */
+.agent-access-choices {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+/* One choice: its words and its control on one line, a picker at a width its
+   levels are read at. */
+.agent-access-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+  max-width: 24rem;
+}
+/* A sentence that is pressed, so it wraps where a button's label would not. */
+.agent-access .agent-access-lead {
+  white-space: normal;
+  text-align: start;
+}
 /* Whose account the agent works with, over its facts and as wide as the row. */
 .agent-access-identity {
   flex: 1 0 100%;
