@@ -71,6 +71,6 @@ func (f *FleetStore) AddRunOver(ctx context.Context, handle string, run coord.Ru
 	return err
 }
 
-// runsOverKey is a seat's ledger key: apart from every completion key and seen-through mark, neither of which
-// starts with this prefix.
-func runsOverKey(handle string) string { return encodeKey("over|" + handle) }
+// runsOverKey is a seat's ledger key, of TWO SEGMENTS: a completion's and a seen-through mark's have one, which
+// begins with whatever a seat is called.
+func runsOverKey(handle string) string { return coord.DocumentKey("over", handle) }

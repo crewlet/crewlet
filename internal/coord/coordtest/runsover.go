@@ -51,6 +51,10 @@ var runsOverCases = []fleetCase{
 		if over := h.runsOver("swe"); len(over.Runs) != 0 {
 			h.t.Errorf("another seat's read %+v, want none", over)
 		}
+		// APART FROM THE COMPLETIONS BESIDE THEM, whatever a seat is called.
+		if worked, err := h.f.Worked(h.ctx, "over", []string{"cto"}); err != nil || worked["cto"] {
+			h.t.Errorf("a seat called over has done work that it hasn't: %v (%v)", worked, err)
+		}
 	}},
 	{name: "every run that ends at once is kept, up to the bound, and past it when the last one left out ended", fn: func(h *fleetHarness) {
 		const more = 3
