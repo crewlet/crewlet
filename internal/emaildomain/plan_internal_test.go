@@ -195,7 +195,6 @@ func emailStatements(t *testing.T) []planStatement {
 		{name: "the last from outside", sql: wayInRow, index: "email_messages_at_idx", seeks: true},
 		// ONE ROW IS ENOUGH for it, so it needs no index.
 		{name: "whether there is any", sql: anything, whole: true},
-		{name: "whether a copy has a table for it", sql: theTable, args: make([]any, 1), whole: true},
 		{name: "a step", sql: moveRow, args: make([]any, len(new(Step).moving())+1), index: key + "email_messages_1", seeks: true},
 		{name: "a deletion", sql: dropRow, args: make([]any, 1), index: key + "email_messages_1", seeks: true},
 		{name: "what is over", sql: overOfAll, args: make([]any, 2), index: "email_messages_at_idx", seeks: true},

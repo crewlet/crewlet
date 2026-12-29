@@ -356,12 +356,12 @@ func (e *Engine) EmailIsOff(ctx context.Context) (bool, error) {
 func (e *Engine) mailServer() bool { return e.profile.RunsMail() }
 
 // emailCarries is what this build can do with the work an email starts
-// ([coord.MailStatus.Carries]): nothing in a version that can't run email, and in this one all
-// there is, the private addresses of systems and sites with it. A server that carries less
-// leaves such an address to this one ([emailWho.Target]).
+// ([coord.MailStatus.Carries]): nothing in a version that can't run email, else 1, and one more for
+// each thing that a later build can do. A server leaves an address that it doesn't know to one that
+// carries more ([emailWho.Target]).
 func emailCarries() int {
 	if config.EmailRuns() {
-		return 2
+		return 1
 	}
 	return 0
 }

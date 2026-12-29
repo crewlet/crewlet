@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -626,17 +625,5 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 	systems := bare.emailSystems(t.Context(), bare.Company())
 	if len(systems) != 2 || systems[0] != (EmailSystem{Name: "Bills", From: "billing.example.net", Agent: "maya"}) {
 		t.Errorf("without the keys the status shows %+v, want the systems without an address", systems)
-	}
-}
-
-// A SERVER THAT KNOWS THE PRIVATE ADDRESSES SAYS SO, so that one that doesn't says "later" of
-// them and not that they don't exist.
-//
-// Mutation: leave emailCarries as it was.
-func TestAServerSaysThatItKnowsPrivateAddresses(t *testing.T) {
-	t.Parallel()
-	config.RunEmailInTests()
-	if status := (&Engine{}).mailStatus(); status.Carries != 2 || status.State != coord.MailOff {
-		t.Errorf("a server says that it carries %d", status.Carries)
 	}
 }
