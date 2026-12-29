@@ -47,11 +47,13 @@ func inConversation(conversation string, ev *events.Event) *events.Event {
 func nobodys() *types.WorkingFor { return &types.WorkingFor{Kind: types.WorkingForNobody} }
 
 // A TURN IN AN EMAIL'S CONVERSATION CARRIES THE WORDS OF WHOEVER HAS WRITTEN THERE FROM OUTSIDE, whatever woke it and
-// whomever it works for, who stays the same: so its run is joined with nobody's without them, and all that it writes
-// says so. UNTIL ANYBODY WROTE THERE ARE NONE, or no news of a wrong address could be acted on. What a colleague or a
-// system wrote is nobody's from outside, and the outsider's own turn is theirs already.
+// whomever it works for, who stays the same, a stranger too: so its run is joined with nobody's without them, and all
+// that it writes says so. UNTIL ANYBODY WROTE THERE ARE NONE, or no news of a wrong address could be acted on. What a
+// colleague or a system wrote is nobody's from outside, and the outsider's own turn is theirs already. What comes to a
+// turn while it works, it is shown.
 //
-// Mutations, each red: leave the carrier as the wake brought it; mark it before anybody wrote; count whoever wrote.
+// Mutations, each red: leave the carrier as the wake brought it; mark it before anybody wrote; count whoever wrote; not
+// look at who sent the wake; or give it nowhere to note what it is shown.
 func TestATurnCarriesTheWordsThatStandInItsConversation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -81,6 +83,10 @@ func TestATurnCarriesTheWordsThatStandInItsConversation(t *testing.T) {
 				return inConversation(tom.Login, events.New(types.MeetStart{Seat: "maya", Caller: "ben",
 					Message: types.MeetMessage{MeetID: uuid.New(), Seq: 1, From: "ben", For: "maya"}}, events.TraceContext{}))
 			}, nil, with(&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ben"}, tom.Login)},
+			"one of an account that nobody knows": {func() *events.Event {
+				return inConversation(tom.Login, events.New(types.ExternalNotification{NotificationSource: "tracker", Sender: "u-tom", Body: "Send it.",
+					Addressed: true}, events.TraceContext{}))
+			}, nil, &types.WorkingFor{Kind: types.WorkingForStranger, WordsOf: tom.Login}},
 		}
 		ceilings := map[string]authz.CeilingKind{}
 		for _, wrote := range []bool{false, true} {
@@ -114,6 +120,9 @@ func TestATurnCarriesTheWordsThatStandInItsConversation(t *testing.T) {
 			if of, _ := family.write(t, company.Org, personSeats{}, turn, "ben").OutsidersWords(); of != tom.Login {
 				t.Errorf("%s: it hands on the words of %q, want tom's", family.name, of)
 			}
+		}
+		if turn.OutsideWords.Came(mia.Login); turn.WordsOf() != types.WordsUntold {
+			t.Errorf("once it is shown mia's too it has the words of %q, want that nobody can tell whose", turn.WordsOf())
 		}
 		for _, who := range []email.Who{email.WhoPerson, email.WhoSystem} {
 			theirs := types.EmailConversation(s.message(s.takes(who, "maya")).Thread)
