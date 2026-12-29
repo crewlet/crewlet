@@ -223,15 +223,14 @@ func shownToAgent(m email.Message) bool {
 	if m.Out {
 		return slices.Contains(shownOut, m.State)
 	}
-	return m.Kind == email.KindMail && slices.Contains(shownIn, m.State)
+	return m.Kind == email.KindMail && slices.Contains(email.LetIn, m.State)
 }
 
-// shownIn and shownOut are the states of what came and of the agent's own that [shownToAgent] shows,
-// and shownKinds the kinds of which it shows any. THE BOOK IS ASKED FOR THESE ALONE: a program's
-// automatic replies cost whoever sends them nothing, and in a list they would take the places of what
-// the agent may see.
+// shownOut are the states of the agent's own emails that [shownToAgent] shows, beside [email.LetIn] of
+// those that came, and shownKinds the kinds of which it shows any. THE BOOK IS ASKED FOR THESE ALONE: a
+// program's automatic replies cost whoever sends them nothing, and in a list they would take the places of
+// what the agent may see.
 var (
-	shownIn    = []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}
 	shownOut   = []email.State{email.StateWaiting, email.StateDelivered, email.StateUndelivered, email.StateUnsure}
 	shownKinds = []email.Kind{email.KindMail, email.KindAnswer, email.KindSentence, email.KindFirst, email.KindColleague}
 )

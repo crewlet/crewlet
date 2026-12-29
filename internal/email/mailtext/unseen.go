@@ -104,7 +104,7 @@ func neededBy(before string, c rune, behind string) string {
 // isPicture is whether c may be a part of a picture that a joiner makes: a sign of Unicode's blocks
 // of pictures, such as the colour of a skin, or one that is drawn as a letter too, as the heart is.
 func isPicture(c rune) bool {
-	return 0x1f300 <= c && c <= 0x1faff && unicode.IsSymbol(c) || unicode.Is(drawnTwoWays, c)
+	return 0x1f300 <= c && c <= 0x1faff || unicode.Is(drawnTwoWays, c)
 }
 
 // joinedIn is the script whose letters a joiner between two texts changes, by its name, or "". It

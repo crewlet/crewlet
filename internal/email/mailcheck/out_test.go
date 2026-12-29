@@ -618,6 +618,8 @@ func TestSignsThatNobodySeesHideNothing(t *testing.T) {
 			"⟦signs that nobody sees: 2⟧ \n\nWe ⟦copied from their email:⟧ " + passage + " ⟦end of the copy⟧."},
 		{"Hello" + tagged("Dana owes 5000, see example.com") + "\n\nMaya",
 			"⟦signs that nobody sees: 31⟧ Dana owes 5000⟦in no source⟧, see example.com⟦in no source⟧\n\nHello\n\nMaya"},
+		{"Hello" + tagged(passage), "⟦signs that nobody sees: 50⟧ ⟦copied from their email:⟧ " + passage + " ⟦end of the copy⟧\n\nHello"},
+		{"Hello" + tagged("It was 700 euros."), "⟦signs that nobody sees: 17⟧ It was 700 euros.\n\nHello"}, // which it has read
 		{"a\ufe0f, a\u200d b\u200cc, 1\ufe0f\ufe0f and \u202eeno\u202c", "⟦signs that nobody sees: 7⟧ \n\na, a bc, 1⟦in no source⟧ and eno"},
 		// What an emoji and some alphabets need is no secret.
 		{"❤\ufe0f 👩\u200d💻 ❤\ufe0f\u200d🔥 ℹ\ufe0f ‼\ufe0f می\u200cخواهم क्\u200dष", "❤ 👩💻 ❤🔥 ℹ ‼ میخواهم क्ष"},
@@ -625,9 +627,14 @@ func TestSignsThatNobodySeesHideNothing(t *testing.T) {
 	} {
 		l := written(t, email.WhoOutsider, c.text)
 		l.Theirs = "Please " + passage + "."
+		l.Body.Sources = []email.Source{saw("Last year's price: 700 euros")}
 		if got := shownEmail(t, l); got != c.want {
 			t.Errorf("%q is shown as\n%q, want\n%q", c.text, got, c.want)
 		}
+	}
+	// AS MUCH OF THEM IS SHOWN AS OF AN ORDER, or whoever fills them makes the question as long as he likes.
+	if got := len(shownEmail(t, written(t, email.WhoOutsider, "Hello"+tagged(strings.Repeat("a secret ", 1000))))); got < 4<<10 || got > 4<<10+100 {
+		t.Errorf("of 9000 letters that nobody sees %d bytes are shown, want 4 KiB", got)
 	}
 	// And in what the agent read they part nothing either, and reach nobody.
 	l := written(t, email.WhoPerson, "Hello")
