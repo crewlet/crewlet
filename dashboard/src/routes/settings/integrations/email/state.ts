@@ -47,6 +47,9 @@ const TEST_TITLES: Record<EmailTestName, string> = {
 
 const TEST_ORDER = Object.keys(TEST_TITLES);
 
+/** The one test that counts of a server that the name leads past. */
+const BOXES_TEST: EmailTestName = "boxes_25";
+
 /** A test's name in words: its own name read as words for one that a later engine asks. */
 export function testTitle(name: string): string {
   return Object.hasOwn(TEST_TITLES, name) ? TEST_TITLES[name as EmailTestName] : humanize(name);
@@ -89,7 +92,8 @@ export interface Standing {
 
 export function standingOf(status: EmailStatusAnswer): Standing {
   const { nodes } = status;
-  const { open, passed } = testsOf(nodes);
+  const led = ledTo(nodes);
+  const { open, passed } = testsOf(nodes, led);
   const missing = status.enabled
     ? [...reasonsOf(status), ...serversMissing(nodes), ...open]
     : [...serversMissing(nodes), ...entriesMissing(status.entries), ...open];
@@ -102,12 +106,13 @@ export function standingOf(status: EmailStatusAnswer): Standing {
       ...missing.filter((t) => t.answer !== "no"),
     ],
     passed,
-    opened: status.on && nodes.some((n) => n.state === "open"),
+    // NOBODY COMES TO A DOOR THAT THE NAME LEADS PAST, so nobody can try it.
+    opened: status.on && nodes.some((n) => n.state === "open" && !isPast(n, led)),
     receives,
     sends,
     // BEHIND A DOOR THAT IS OPEN the others are asked all the same.
     othersFollow:
-      ledTo(nodes).length === 0 &&
+      led.length === 0 &&
       nodes.some((n) => n.state !== "open" && answerOf(n, EMAIL_ADDRESS_TEST) === "no"),
   };
 }
@@ -125,6 +130,11 @@ function answerOf(node: EmailNode, test: string): EmailAnswer | undefined {
 /** The servers that the mail server's name leads to. */
 function ledTo(nodes: readonly EmailNode[]): string[] {
   return nodes.filter((n) => answerOf(n, EMAIL_ADDRESS_TEST) === "yes").map((n) => n.node);
+}
+
+/** Whether the name leads past `node`: to those in `led`, and not to it. */
+function isPast(node: EmailNode, led: readonly string[]): boolean {
+  return led.length > 0 && answerOf(node, EMAIL_ADDRESS_TEST) === "no";
 }
 
 /** Whether email can be turned on: the engine names the switch as what keeps it off. */
@@ -198,14 +208,18 @@ function entriesMissing(entries: readonly EmailEntry[]): Thing[] {
 }
 
 /** Every test, once for all the servers that found the same. */
-function testsOf(nodes: readonly EmailNode[]): Pick<Standing, "open" | "passed"> {
-  const led = ledTo(nodes).length > 0;
+function testsOf(
+  nodes: readonly EmailNode[],
+  led: readonly string[],
+): Pick<Standing, "open" | "passed"> {
   const open = new Map<string, Thing>();
   const passed = new Map<string, Thing>();
-  for (const node of nodes)
+  for (const node of nodes) {
+    const past = isPast(node, led);
     for (const t of node.tests) {
-      // A SERVER THAT THE NAME LEADS PAST lacks nothing: [serverLines] says that it stands aside.
-      if (led && t.name === EMAIL_ADDRESS_TEST && t.answer === "no") continue;
+      // WHAT A SERVER LACKS THAT THE NAME LEADS PAST holds nothing up, and to mend it would lead the
+      // name back. [serverLines] says where it leads. Its agents' boxes are asked for all the same.
+      if (past && t.name !== BOXES_TEST) continue;
       const into = t.answer === "yes" ? passed : open;
       const key = JSON.stringify([t.name, t.answer, t.said]);
       const same = into.get(key);
@@ -224,6 +238,7 @@ function testsOf(nodes: readonly EmailNode[]): Pick<Standing, "open" | "passed">
       if (t.asked && (!same.asked || Date.parse(t.asked) < Date.parse(same.asked)))
         same.asked = t.asked;
     }
+  }
   return { open: inOrder(open), passed: inOrder(passed) };
 }
 
@@ -262,27 +277,25 @@ export function serverLines(nodes: readonly EmailNode[]): ServerLine[] {
   return nodes
     .filter((n) => n.server && n.said)
     .map((n) => {
-      const past = led.length > 0 && answerOf(n, EMAIL_ADDRESS_TEST) === "no";
-      const aside = past && !n.works;
+      const past = isPast(n, led);
       const door = Object.hasOwn(DOOR_WORDS, n.state)
         ? DOOR_WORDS[n.state]
         : ({ label: humanize(n.state), tone: "neutral" } as const);
       return {
         node: n.node,
-        // NOBODY MEANT IT TO TAKE EMAIL, so its shut door is no warning.
-        door: aside ? { ...door, tone: "neutral" } : door,
+        // NOBODY MEANT IT TO TAKE EMAIL, so its shut door is no warning, and its open one is no yes.
+        door: past ? { ...door, tone: "neutral" } : door,
         ...(n.since ? { since: n.since } : {}),
-        does: aside
-          ? `It stands aside: the mail server’s name leads to ${andList(led)}.`
-          : n.takes
-            ? n.sends
-              ? "It takes email, and sends it."
-              : "It takes email, and sends none now."
-            : n.sends
-              ? "It takes no email now, and sends it."
-              : "It takes no email now, and sends none.",
+        does: past
+          ? `${n.works ? doesNow(n) : "It stands aside"}: the mail server’s name leads to ${andList(led)}.`
+          : `${doesNow(n)}.`,
       };
     });
+}
+
+function doesNow({ takes, sends }: EmailNode): string {
+  if (takes) return sends ? "It takes email, and sends it" : "It takes email, and sends none now";
+  return sends ? "It takes no email now, and sends it" : "It takes no email now, and sends none";
 }
 
 /** A state's word and tone, in the list and in the page's header. */

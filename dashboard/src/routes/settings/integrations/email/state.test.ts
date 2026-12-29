@@ -37,6 +37,16 @@ const ASIDE = server("node-b", {
   tests: [test("address", { answer: "no", said: "It points to node-a." }), test("boxes_25")],
 });
 
+/** One that the name has left: behind its open door it goes on with what it took. */
+const LEFT = server("node-b", {
+  takes: false,
+  sends: false,
+  tests: tests({
+    address: { answer: "no", said: "It points to node-a." },
+    dns: { answer: "no", said: "The SPF entry doesn't list 203.0.113.26." },
+  }),
+});
+
 describe("the one state", () => {
   it.each([
     ["nothing is set up", UNSET, "unset"],
@@ -115,10 +125,32 @@ describe("what it waits for", () => {
     expect(alone.open.map((t) => t.title)).toEqual(["The mail server’s name"]);
     expect(alone.othersFollow).toBe(true);
     // BEHIND A DOOR THAT IS STILL OPEN they are asked all the same, so nothing follows.
-    const left = server("node-b", { sends: false, tests: tests({ address: { answer: "no" } }) });
-    const opened = standingOf({ ...OPEN, leaves: false, nodes: [left] });
-    expect(opened.open.map((t) => t.title)).toEqual(["The mail server’s name"]);
-    expect(opened.othersFollow).toBe(false);
+    const opened = standingOf({ ...OPEN, leaves: false, nodes: [LEFT] });
+    expect(opened.open.map((t) => t.title)).toEqual(["The mail server’s name", "The DNS entries"]);
+    expect(opened).toMatchObject({ othersFollow: false, opened: true });
+  });
+
+  it("counts of a server that the name has left its agents' boxes, and nothing else", () => {
+    const standing = standingOf({ ...OPEN, nodes: [server("node-a"), LEFT] });
+    expect(standing.state).toBe("on");
+    expect(standing.open).toEqual([]);
+    const its = standing.passed.filter((t) => t.servers.includes("node-b"));
+    expect(its.map((t) => t.title)).toEqual(["The agents’ boxes"]);
+    // WHAT GETS OUT OF THEM can write in the company's name to whoever trusts its servers.
+    const out = tests({
+      address: { answer: "no" },
+      boxes_25: { answer: "no", said: "One got out." },
+    });
+    const { open } = standingOf({ ...OPEN, nodes: [server("node-a"), { ...LEFT, tests: out }] });
+    expect(open.map((t) => [t.said, t.servers])).toEqual([["One got out.", ["node-b"]]]);
+  });
+
+  it("goes by no door that the name leads past", () => {
+    const port = tests({ port: { answer: "no", said: "Something else listens there." } });
+    const shut = server("node-a", { state: "shut", takes: false, tests: port });
+    const standing = standingOf({ ...OPEN, nodes: [shut, LEFT] });
+    expect(standing).toMatchObject({ state: "waiting", opened: false, receives: false });
+    expect(standing.open.map((t) => t.servers)).toEqual([["node-a"]]);
   });
 
   it("waits for a server that can't tell whether the name leads to it", () => {
@@ -223,14 +255,11 @@ describe("a mail server's line", () => {
       door: { label: "Door shut", tone: "neutral" },
       does: "It stands aside: the mail server’s name leads to node-a and node-c.",
     });
-    // ONE THAT STILL WORKS, as while the name moves, stands aside for nobody.
-    const old = server("node-b", { sends: false, tests: ASIDE.tests });
-    expect(serverLines([server("node-a"), old])[1]!.does).toBe(
-      "It takes email, and sends none now.",
-    );
-    expect(serverLines([server("node-a"), { ...old, takes: false }])[1]!.does).toBe(
-      "It takes no email now, and sends none.",
-    );
+    // ONE THAT GOES ON WITH WHAT IT TOOK says what it does, and its open door is no yes.
+    expect(serverLines([server("node-a"), LEFT])[1]).toMatchObject({
+      door: { label: "Door open", tone: "neutral" },
+      does: "It takes no email now, and sends none: the mail server’s name leads to node-a.",
+    });
   });
 });
 
