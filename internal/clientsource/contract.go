@@ -138,8 +138,7 @@ var contract = []Entry{
 	// alarms.ts
 	{"NOTICE_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
 	{"CLOSES_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
-	{"NODE_GONE_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmsItActsOn"},
-	{"FLEET_SETTING_NOT_SET_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmsItActsOn"},
+	{"FLEET_SETTING_NOT_SET_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmItActsOn"},
 
 	// engineErrors.ts
 	{"EngineErrorsAnswer", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
@@ -494,7 +493,6 @@ var contract = []Entry{
 	// setup.ts
 	{"SetupRequirementKind", ReadUnion, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupStep", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
-	{"SetupTrouble", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupCaution", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupRequirement", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupToolState", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
@@ -1104,6 +1102,11 @@ var contract = []Entry{
 	{"AWAY_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
 	{"AwayFailure", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
 	{"AwayNode", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
+	{"REMOVAL_STEPS", ReadLiteral, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"REMOVAL_LOSSES", ReadLiteral, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"NodeRemoval", ReadInterface, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"NodeRemovalSaid", ReadInterface, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"NODE_REMOVAL_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastANodesRemoval"},
 	{"OBJECTS_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectsState"},
 	{"OBJECT_FINDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectFinding"},
 	{"OBJECT_COLLECT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},

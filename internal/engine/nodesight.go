@@ -37,6 +37,8 @@ type fleetSight struct {
 	// counted and evicted are by how many of the state logs each is counted and evicted, once whoever sees to a removal asked for that
 	// ([Engine.countedByLogs]).
 	counted, evicted map[string]int
+	// needs is in how many copies each node that runs has to have the streams kept.
+	needs copiesNeeded
 	// servers are the broker's, nil where it is one node's alone or somebody else's. streams are what it keeps, and data who has all of
 	// each state log, once anybody asked for what one of the nodes has ([Engine.copiesOn]).
 	servers *brokerMembers
@@ -53,6 +55,9 @@ func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
 	var err error
 	if out.where, err = e.whereAll(ctx); err != nil {
 		return nil, err
+	}
+	if out.needs, err = e.copiesNeeded(ctx, out.where); err != nil {
+		return nil, fmt.Errorf("engine: read what the nodes say of themselves: %w", err)
 	}
 	// A NODE WITHOUT THE COMPANY'S DATA says nothing of it, and is known by its other records.
 	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true})

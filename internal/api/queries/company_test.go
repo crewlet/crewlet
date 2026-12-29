@@ -236,7 +236,7 @@ func TestIntegrationsSaysHowEachSurfaceIsWired(t *testing.T) {
 			t.Errorf("%s is configured and absent from the answer", kind)
 		}
 	}
-	if _, present := byKind["google_cloud"]; present {
+	if _, present := byKind["ssh"]; present {
 		t.Error("an integration the company does not configure was reported")
 	}
 	// LISTED rather than counted: "which seats reach Confluence" is the
@@ -1404,7 +1404,6 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
-	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		Converges: func(kind integration.Kind) bool {
@@ -1412,11 +1411,11 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		},
 		Reconciles: func(context.Context) []integration.State {
 			return []integration.State{{
-				Kind:   integration.KindGoogleCloud,
+				Kind:   integration.KindSSH,
 				Report: integration.Report{Phase: integration.PhaseReady},
 				Findings: []integration.Finding{{
 					Kind:      integration.FindingCredentialExpiring,
-					Detail:    "the company's sign-in expires on 2026-10-01",
+					Detail:    "the certificate authority's key expires on 2026-10-01",
 					ExpiresAt: pinned.Add(5 * 24 * time.Hour),
 				}},
 				Outcome: integration.OutcomeSettled,
@@ -1440,19 +1439,17 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	for key, state := range map[string]string{
 		// Ready, and a credential about to lapse: a person's deadline.
-		"google_cloud": "attention",
+		"ssh": "attention",
 		// Configured, and no pass converges either surface: judged on their
 		// ingress, which nothing here says is broken.
 		"atlassian": "connected",
-		// Configured, a pass converges it, and it has not reported yet.
-		"ssh": "not_connected",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
 		}
 	}
-	if got := tools["google_cloud"]["label"]; got != "Credential expiring" {
-		t.Errorf("google_cloud's label = %v, want the expiry named", got)
+	if got := tools["ssh"]["label"]; got != "Credential expiring" {
+		t.Errorf("ssh's label = %v, want the expiry named", got)
 	}
 
 	// NOTHING CONFIGURED is a state of its own, for every tool.
@@ -2534,7 +2531,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{}
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
-	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -2564,14 +2560,13 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 // Its API key is a PROVISIONING credential, not a delivery-verification
 // secret, so `secret_usable` and `routes` must be null ("not applicable", which
 // the screen hides), never false, which the dashboard draws as "every delivery
-// is refused" and "routes nowhere". Google Cloud is the same.
+// is refused" and "routes nowhere".
 func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	t.Parallel()
 	cfg := company(t)
 	cfg.Integrations.Atlassian = &config.Atlassian{
 		OrgID: "f1240761-c455-41b5-a7f5-4a64f9c6e729", APIKey: "${ATLASSIAN_API_KEY}",
 	}
-	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
 		// BOTH KNOWN, so a null here is this surface's own answer rather
@@ -2582,7 +2577,7 @@ func TestTheAtlassianOrganizationClaimsNoIngress(t *testing.T) {
 	}, "integrations", nil))
 
 	rows, _ := body["integrations"].([]any)
-	for _, key := range []string{"atlassian", "google_cloud"} {
+	for _, key := range []string{"atlassian"} {
 		var org map[string]any
 		for _, row := range rows {
 			if entry, _ := row.(map[string]any); entry["key"] == key {

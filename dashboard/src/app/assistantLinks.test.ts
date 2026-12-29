@@ -106,7 +106,7 @@ test("an integration's links open that integration, at a tab or form its page ha
     const route = resolve(path.split("/"));
     // ONE AGENT'S OWN FORM is a module's alone, so its link opens a connection to one.
     const agents = link.screen === "integration-agent-form";
-    const [kind, name] = agents ? ["stripe", "stripe"] : ["google_cloud", "Google Cloud"];
+    const [kind, name] = agents ? ["stripe", "stripe"] : ["ssh", "SSH"];
     expect(route.resolved && route.screen === "integrations" && route.kind).toBe(kind);
     expect(link.label).toContain(name);
     const asked = new URLSearchParams(query);
@@ -116,7 +116,7 @@ test("an integration's links open that integration, at a tab or form its page ha
     if (edit !== null && !agents) expect(INTEGRATION_FORMS).toContain(edit);
     expect(isAgentForm(edit), link.href).toBe(agents);
   }
-  expect(ours.find((l) => l.screen === "integration-setup")!.label).toBe("Google Cloud setup");
+  expect(ours.find((l) => l.screen === "integration-setup")!.label).toBe("SSH setup");
 });
 
 // A NODE'S LINKS OPEN THAT NODE, never the list, and one of its settings opens

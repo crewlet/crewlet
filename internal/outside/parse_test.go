@@ -1,7 +1,6 @@
 package outside_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -9,7 +8,7 @@ import (
 )
 
 // credentials is a project's page of API keys and OAuth clients.
-const credentials = "https://console.cloud.google.com/apis/credentials"
+const credentials = "https://console.cloud.example/apis/credentials"
 
 // A STEP'S LINK OPENS THE COMPANY'S OWN PAGE, however the step spells it: a
 // root's declared query is gained, a page a root and path cover opens itself,
@@ -23,21 +22,21 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 		values        outside.Values
 		want          string
 	}{
-		{"google_cloud", credentials, outside.Values{"project": {"acme-crewlet-id"}},
-			"https://console.cloud.google.com/apis/credentials?project=acme-crewlet-id"},
+		{"cloud", credentials, outside.Values{"project": {"acme-crewlet-id"}},
+			"https://console.cloud.example/apis/credentials?project=acme-crewlet-id"},
 		{"hub", "https://hub.example.com/acme/web/settings/hooks", atHub("hub.example.com"),
 			"https://hub.example.com/acme/web/settings/hooks"},
-		{"google_cloud", "https://console.cloud.google.com/iam-admin/workload-identity-pools/x",
+		{"cloud", "https://console.cloud.example/iam/pools/x",
 			outside.Values{"project": {"acme-crewlet-id"}},
-			"https://console.cloud.google.com/iam-admin/workload-identity-pools/x?project=acme-crewlet-id"},
+			"https://console.cloud.example/iam/pools/x?project=acme-crewlet-id"},
 		{"atlassian", outside.AtlassianAPIKeysURL, outside.Values{"org_id": {"abc-123"}},
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
-		{"google_cloud", outside.GoogleCloudNewProjectURL, outside.Values{}, outside.GoogleCloudNewProjectURL},
+		{"cloud", "https://console.cloud.example/projects/new", outside.Values{}, "https://console.cloud.example/projects/new"},
 		{"hub", "https://hub.example.com/acme/web/releases/download/v1/x", atHub("hub.example.com"),
 			"https://hub.example.com/acme/web"},
 	}
 	for _, c := range cases {
-		v, _ := slices.Concat(outside.BuiltIn(), outside.Set{hub}).Vendor(c.kind)
+		v, _ := madeUp().Vendor(c.kind)
 		got, ok := v.Parse(c.address, c.values)
 		if !ok || got.URL != c.want || !v.Allows(got.URL, nil) {
 			t.Errorf("%s %s = %q, %v, want %s", c.kind, c.address, got.URL, ok, c.want)
@@ -69,7 +68,6 @@ func TestAnAddressNeverOpensWhatTheCompanyDoesNotHold(t *testing.T) {
 			t.Errorf("%s opened %q, want nothing", address, got.URL)
 		}
 	}
-	cloud, _ := outside.BuiltIn().Vendor("google_cloud")
 	if got, ok := cloud.Parse(credentials+"?project=other-project",
 		outside.Values{"project": {"acme-crewlet-id"}}); ok || strings.Contains(got.URL, "other-project") {
 		t.Errorf("another project's credentials = %q, %v, want nothing", got.URL, ok)

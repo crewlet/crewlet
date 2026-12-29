@@ -11,8 +11,6 @@
  * only, with one line saying why.
  */
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Profiler, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -51,7 +49,7 @@ import {
   pagerAnswer,
   depotAnswer,
   harborAnswer,
-  googleCloudAnswer,
+  sshAnswer,
   jiraAnswer,
   kioskAnswer,
   neutralAnswer,
@@ -61,7 +59,6 @@ import {
   cloudAnswer,
   seat,
 } from "./fixtures.ts";
-import { laneWords } from "./words.ts";
 import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
 import { agentArrivalOf, type AgentArrival } from "../address.ts";
 
@@ -1653,90 +1650,46 @@ test("a cloud agent turned on with no project is held at the review", () => {
   expect(review.getAttribute("aria-disabled")).toBe("true");
 });
 
-// A VENDOR APPLYING A CHANGE IS NOT A PERSON'S STEP: it reads as the tool
-// waiting, in the engine's words, and never as Needs you.
-test("a seat waiting on its vendor says so in its tool, never Needs you", () => {
-  draw(googleCloudAnswer({ tool: "waiting", tool_reason: "Google is still applying the change" }));
-  expect(screen.queryByText("Needs you")).toBeNull();
-  details("SRE", "Google Cloud");
-  const facts = within(
-    document.querySelector<HTMLElement>('dl[aria-label="SRE on Google Cloud"]')!,
-  );
-  expect(
-    facts.getByText(
-      "Waiting: Google is still applying the change, Google Cloud MCP servers, one set per agent",
-    ),
-  ).toBeTruthy();
-});
-
-// A GOOGLE CLOUD SEAT IS A SERVICE ACCOUNT WITH A TOKEN NOBODY HOLDS: the
-// details name the account, the level, a token issued at use rather than a
-// time no node shares, and what Crewlet sets in the box for gcloud, which the
-// box image has to carry. There is nothing to rotate.
-test("a Google Cloud seat's details name its account, an issued token and what Crewlet sets for gcloud", () => {
-  draw(googleCloudAnswer());
-  details("SRE", "Google Cloud");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Google Cloud"]')!;
-  const facts = within(list);
-  expect(facts.getByText("crewlet-sre-3f9a@acme-crewlet-id.iam.gserviceaccount.com")).toBeTruthy();
-  expect(facts.getByText("Roles on its projects")).toBeTruthy();
-  expect(facts.getByText("Operator")).toBeTruthy();
-  expect(facts.getByText("GOOGLE_CLOUD_ACCESS_TOKEN_SRE").parentElement!.textContent).toBe(
-    "GOOGLE_CLOUD_ACCESS_TOKEN_SRE, issued for an hour at a time, at use",
-  );
-  expect(facts.getByText("Live, Google Cloud MCP servers, one set per agent")).toBeTruthy();
-  const box = facts.getByText(
-    "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE, CLOUDSDK_CORE_PROJECT and .config/crewlet/gcloud-token",
-  );
-  expect(box.parentElement!.textContent).toContain(
-    ". gcloud token file provided; the Google Cloud CLI must be in the box image",
-  );
+// AN SSH SEAT HAS NO ACCOUNT AND NO KEY: the details name who the servers log,
+// the level and Crewlet's own tools. There is nothing to rotate.
+test("an SSH seat's details name who the servers log, its level and Crewlet's tools", () => {
+  draw(sshAnswer());
+  details("SRE", "SSH");
+  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on SSH"]')!);
+  expect(facts.getByText("crewlet/sre")).toBeTruthy();
+  expect(facts.getByText("Level on its servers")).toBeTruthy();
+  expect(facts.getByText("Operate")).toBeTruthy();
+  expect(facts.getByText(/ssh_read, ssh_operate and ask_to_operate, built in/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
 });
 
-// GOOGLE'S DELAY IS NOT A PERSON'S STEP: a grant Google has not applied yet
-// reads as the tool waiting, in the engine's words, and never as Needs you.
-test("a Google Cloud seat waiting on Google says so in its tool, never Needs you", () => {
-  draw(googleCloudAnswer({ tool: "waiting", tool_reason: "Google is still applying the grant" }));
-  expect(screen.queryByText("Needs you")).toBeNull();
-  details("SRE", "Google Cloud");
-  const facts = within(
-    document.querySelector<HTMLElement>('dl[aria-label="SRE on Google Cloud"]')!,
-  );
-  expect(
-    facts.getByText(
-      "Waiting: Google is still applying the grant, Google Cloud MCP servers, one set per agent",
-    ),
-  ).toBeTruthy();
-});
-
-// A PROJECT IS NAMED AS GOOGLE NAMES IT, and a company with none set up for
-// Crewlet is pointed at the docs section that sets one up.
-test("a Google Cloud project reads by its name, and none set up links to preparing one", () => {
-  const { redraw } = draw(googleCloudAnswer());
-  expect(screen.getByText("Acme Production")).toBeTruthy();
-  const none = googleCloudAnswer(undefined, { scope: [], scope_names: {} });
-  none.seats[1]!.lanes.google_cloud!.desired.scope = [];
+// A SERVER READS BY ITS NAME, and a company with none registered is pointed at
+// the docs section that adds one.
+test("an SSH seat's server reads by its name, and none added links to adding one", () => {
+  const { redraw } = draw(sshAnswer());
+  expect(screen.getByText("web-1 (Storefront)")).toBeTruthy();
+  const none = sshAnswer({ scope: [], scope_names: {} });
+  none.seats[1]!.lanes.ssh!.desired.scope = [];
   redraw(none);
   // THE ON ROW SAYS IT, where its picker would be; the off row holds nothing.
-  expect(screen.getAllByText(/No projects are set up for Crewlet yet/)).toHaveLength(1);
-  for (const link of screen.getAllByRole("link", { name: /Prepare a project/ })) {
+  expect(screen.getAllByText(/No servers are added yet/)).toHaveLength(1);
+  const links = screen.getAllByRole("link", { name: /Add a server/ });
+  expect(links.length).toBeGreaterThan(0);
+  for (const link of links) {
     expect(link.getAttribute("href")).toBe(
-      "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
+      "https://docs.crewlet.com/engine/latest/integrations/ssh/#add-a-server",
     );
   }
 });
 
-// TURNING A GOOGLE CLOUD SEAT OFF KEEPS ITS IDENTITY: the account is disabled
-// and its roles removed, so it loses access at once and comes back as itself.
-test("turning a Google Cloud seat off says the account is disabled and kept", async () => {
-  draw(googleCloudAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Google Cloud" }));
+// WHAT TURNING A SEAT OFF DOES IS SAID IN THE REVIEW, in its integration's own
+// words: SSH has nothing on a server to take away.
+test("turning an SSH seat off says its certificates stop at once", async () => {
+  draw(sshAnswer());
+  fireEvent.click(screen.getByRole("switch", { name: "SRE on SSH" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(
-    await screen.findByText(
-      /Crewlet disables the agent's service account, so it loses Google Cloud at once/,
-    ),
+    await screen.findByText(/Crewlet stops signing the agent's certificates at once/),
   ).toBeTruthy();
 });
 
@@ -2110,43 +2063,6 @@ test("an agent whose own account isn't made yet has no credential", () => {
   details("Growth", "Kiosk");
   expect(screen.getByText("Not minted yet")).toBeTruthy();
   expect(screen.queryByText(/held by Crewlet/)).toBeNull();
-});
-
-// THE LAST SETUP STEP NAMES ONLY WHAT THIS TAB DRAWS: Google Cloud's
-// steps end by turning agents on here, and every control that step marks is a
-// column, switch or button of this tab (the engine's words, from
-// internal/api/setupapi/testdata/setup_steps.json; the tab itself is
-// Directory's). Mutation: rename Review changes, and the step names nothing.
-test("the setup step that turns agents on names this tab's own controls", async () => {
-  const fixture = JSON.parse(
-    readFileSync(
-      join(process.cwd(), "..", "internal", "api", "setupapi", "testdata", "setup_steps.json"),
-      "utf8",
-    ),
-  ) as {
-    kind: string;
-    states: { tool: { prepare?: { where?: string; text: { ui?: string[] }[] }[] } }[];
-  }[];
-  for (const [kind, answer] of [["google_cloud", googleCloudAnswer()]] as const) {
-    const steps = fixture.find((t) => t.kind === kind)!.states[0]!.tool.prepare ?? [];
-    const last = steps[steps.length - 1]!;
-    expect(last.where, kind).toBe("Crewlet");
-    const marked = last.text
-      .flatMap((p) => (p.ui ? [p.ui.join(" > ")] : []))
-      .filter((n) => n !== "Agents");
-    draw(answer);
-    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent?.trim());
-    fireEvent.click(
-      screen.getByRole("switch", { name: `SRE on ${laneWords({ key: kind }).name}` }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-    await screen.findByRole("button", { name: "Save and sync" });
-    for (const name of marked) {
-      const found = headers.includes(name) || screen.queryAllByRole("button", { name }).length > 0;
-      expect(found, `${kind}: "${name}" is not on the Agents tab`).toBe(true);
-    }
-    cleanup();
-  }
 });
 
 // TWO ACCOUNTS' APPS ARE LISTED UNDER THEIR ACCOUNTS, each by its name.

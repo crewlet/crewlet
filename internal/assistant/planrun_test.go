@@ -18,12 +18,12 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// cloudPlan is a goal plan of one step at Google Cloud, worked in the desktop
+// cloudPlan is a goal plan of one step at Acme Cloud, worked in the desktop
 // browser, which the person's words asked Ask Crewlet to do.
 func cloudPlan(run bool) map[string]any {
-	return map[string]any{"title": "Invite the account at Google Cloud", "run": run, "steps": []any{
-		map[string]any{"id": "invite", "title": "Invite the account at Google Cloud", "kind": "outside",
-			"open": home, "verify": "The account shows as invited at Google Cloud."},
+	return map[string]any{"title": "Invite the account at Acme Cloud", "run": run, "steps": []any{
+		map[string]any{"id": "invite", "title": "Invite the account at Acme Cloud", "kind": "outside",
+			"open": home, "verify": "The account shows as invited at Acme Cloud."},
 	}}
 }
 
@@ -31,7 +31,7 @@ func cloudPlan(run bool) map[string]any {
 // start_setup_plan and a read whose answer is text from outside the company.
 func runRig(t *testing.T, rounds ...evals.Round) *assistanttest.Rig {
 	t.Helper()
-	cloud := &cloudRig{}
+	cloud := &keyRig{}
 	handle := func(r exec.Request) exec.Response {
 		if r.Path == "/executors" {
 			return evals.JSON(map[string]any{"runs": []any{}})
@@ -100,7 +100,7 @@ func TestAPlanThePersonAskedToBeDoneStartsAtOnce(t *testing.T) {
 	for name, call := range map[string]evals.Round{
 		"goal plan": evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		"setup plan": evals.Call("p1", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "google_cloud", "run": true}),
+			map[string]any{"integration": "atlassian", "run": true}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -215,7 +215,7 @@ func TestAResumedSegmentNeverStartsAPlan(t *testing.T) {
 	t.Parallel()
 	f := runRig(t, evals.Call("t1", catalog.CreateTaskTool, map[string]any{"title": "Follow it up"}),
 		evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)), evals.Say("Planned."))
-	accepted, err := askFrom(f, "task", "File a follow-up, then invite the account at Google Cloud for me", true)
+	accepted, err := askFrom(f, "task", "File a follow-up, then invite the account at Acme Cloud for me", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,8 +252,8 @@ func TestOneQuestionStartsOnePlan(t *testing.T) {
 	t.Parallel()
 	f := runRig(t, evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		evals.Call("p2", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "google_cloud", "run": true}),
-		evals.Say("Starting with Google Cloud."))
+			map[string]any{"integration": "atlassian", "run": true}),
+		evals.Say("Starting with Acme Cloud."))
 	accepted, err := askFrom(f, "do", "Please do both for me in my browser", true)
 	if err != nil {
 		t.Fatal(err)

@@ -83,7 +83,7 @@ type BoxFileLine struct {
 
 // BoxLine is one variable in a seat's box: Name set to Value, as configured
 // and never what it resolves to. A credential holds the seat's own sealed or
-// issued name as a whole reference (`${GOOGLE_CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
+// issued name as a whole reference (`${CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
 // literal or a reference, or one of the box's files' paths from its home
 // (`~/.config/crewlet/token`).
 type BoxLine struct {

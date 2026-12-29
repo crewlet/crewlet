@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/raftpeer"
@@ -403,6 +404,11 @@ func (n *nodeSight) never(goes map[string]bool) (whys []string) {
 			whys = append(whys, fmt.Sprintf("too few of the broker's servers would run to decide anything without %s while %s %s down: start %s, "+
 				"or remove %s first", n.id, words.And(down), oneOf(len(down), "is", "are"), oneOf(len(down), "it", "them"), oneOf(len(down), "it", "them")))
 		}
+		// THE STREAMS COME DOWN TO THE SERVERS THERE ARE ([fleetSettingsDuty.fits]), and a node that goes by more couldn't start again.
+		if rests, _ := n.needs.over(len(stay), goes); rests != nil {
+			whys = append(whys, fmt.Sprintf("each stream would be kept in %s, and %s: add another node first, or take `stream.sync` out of %s",
+				words.Count(len(stay), "copy", "copies"), rests.Why(), oneOr(rests.Nodes, "its file", "their files")))
+		}
 	} else if data := func(p placement.NodeProfile) bool { return p.HoldsData() }; n.keepsData() && !slices.ContainsFunc(stays, data) {
 		whys = append(whys, "no other node keeps the company's data")
 	}
@@ -444,8 +450,8 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 			}
 		}
 		if at.stay > 0 {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("%s with one copy less, since every other server has one already.",
-				words.Count(at.stay, "stream goes on", "streams go on")))
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s with one copy less until there is another server, since every other one "+
+				"has a copy already.", words.Count(at.stay, "stream goes on", "streams go on")))
 		}
 	}
 	if asking := n.unseenTo(goes); len(asking) > 0 {
@@ -453,9 +459,13 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 			"`crewlet retention status` there says, and it goes on.", words.And(asking), oneOf(len(asking), "it asks", "one of them asks")))
 	}
 	if _, member := n.voter(); member {
-		if stay, _, _ := n.stay(goes); len(stay) == 2 {
+		stay, _, _ := n.stay(goes)
+		if len(stay) == 2 {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("Only %s are left to keep the company's data then, and nothing can be changed while "+
 				"either is down.", words.And(stay)))
+		}
+		if _, unsaid := n.needs.over(len(stay), goes); len(unsaid) > 0 && len(stay) < config.SyncWindowCopies {
+			out.Warnings = append(out.Warnings, syncUnsaid(unsaid)+".")
 		}
 	}
 	if bound := n.bound(goes, seats); len(bound) > 0 {

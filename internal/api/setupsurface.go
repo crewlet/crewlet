@@ -80,8 +80,8 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// AND THE CHECK A PERSON CAN MAKE BEFORE ANY OF THAT: one
 		// read-only identity call per vendor, with a credential typed and
 		// not yet stored, and what an installed module asks for its own.
-		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(),
-		Means: connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
+		Probes: engine.SetupProbes(),
+		Means:  connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
 		// AN INTEGRATION'S CONSENT GRANT, signed in by a person at the
 		// vendor and kept by the engine (ADR-0178).
 		Consents: consentSignIns{e: e},

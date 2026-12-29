@@ -4,15 +4,14 @@
 //
 // # Why a contract of its own
 //
-// Several vendor packages create an account per agent: Atlassian (for Jira and
-// Confluence) and Google Cloud among them. Before this package each decided on
-// its own whether a seat was "on" (by finding a `${VAR}` in the seat's
-// `mcp_env`), what it could do (one company-wide role), and what to do when the
-// vendor disagreed (nothing: no pass read an account back). Three failures came
-// from that shape, and the incident that started this work had all three: a
-// seat's credential sealed into a variable a company block also referenced, an
-// access level nobody could set per agent, and an account changed at the vendor
-// that the engine never noticed.
+// Atlassian (for Jira and Confluence) and most installed modules create an
+// account per agent. Before this package each vendor's own decided whether a seat
+// was "on" (by finding a `${VAR}` in the seat's `mcp_env`), what it could do (one
+// company-wide role), and what to do when the vendor disagreed (nothing: no pass
+// read an account back). Three failures came from that shape, and the incident
+// that started this work had all three: a seat's credential sealed into a variable
+// a company block also referenced, an access level nobody could set per agent, and
+// an account changed at the vendor that the engine never noticed.
 //
 // So the rules that are the SAME for every vendor live here, once:
 //
@@ -98,10 +97,9 @@ type Lane string
 
 // The lanes this build manages.
 const (
-	LaneJira        Lane = "jira"
-	LaneConfluence  Lane = "confluence"
-	LaneGoogleCloud Lane = "google_cloud"
-	LaneSSH         Lane = "ssh"
+	LaneJira       Lane = "jira"
+	LaneConfluence Lane = "confluence"
+	LaneSSH        Lane = "ssh"
 )
 
 // Lanes is every lane of the engine's own integrations, in the order an operator
@@ -110,7 +108,7 @@ const (
 func Lanes() []Lane {
 	return []Lane{
 		LaneJira, LaneConfluence,
-		LaneGoogleCloud, LaneSSH,
+		LaneSSH,
 	}
 }
 
@@ -240,8 +238,7 @@ type Desired struct {
 	//   - jira: the role id.
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - google_cloud `viewer`, `operator`, `administer`; ssh
-	//     `read`, `operate`. Unset reads as the first.
+	//   - ssh: `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
 
 	// Permissions is what it holds of each permission, on a lane that gives them one

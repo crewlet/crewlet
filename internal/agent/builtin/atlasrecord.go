@@ -32,8 +32,8 @@ import (
 // person confirms it. An agent never removes or retires anything (a dispute
 // shows beside the value and never wins, [atlas.Dispute]), never sets a fact
 // of meaning such as an owner or a dependency (the vocabulary refuses them),
-// and records nothing in a turn woken from outside the company or by somebody
-// without Atlas: the authority gate refuses it first (ADR-0109).
+// and records nothing in a turn woken by a stranger or by somebody without
+// Atlas: the gate refuses it first (ADR-0109). An outsider's email is neither.
 
 // The agent tools' names, each its authority row's action.
 const (

@@ -167,7 +167,7 @@ func TestACharterWriteIsANewRevisionOfTheWholeDocument(t *testing.T) {
 
 	// THE REST OF THE DOCUMENT IS UNTOUCHED, its credentials included.
 	doc := s.activeDocument(t)
-	for _, kept := range []string{"sk-literal", "${ROTATED}", signingSecret, "acme.atlassian.net"} {
+	for _, kept := range []string{"sk-literal", "${ROTATED}", signingSecret, "desk.acme.example"} {
 		if !strings.Contains(doc, kept) {
 			t.Errorf("the charter write lost %q from the document: %s", kept, doc)
 		}

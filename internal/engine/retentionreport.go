@@ -54,6 +54,10 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		now: fleet, ttl: r.leaseTTL, startWithin: r.cfg.RejoinWindow()}
 	if removals, err := removalsInOrder(ctx, r.fleet); err == nil {
 		nodes.removals, nodes.removalsRead = removals, true
+		in.Removals = make(map[string]coord.RemovalStep, len(removals))
+		for _, removal := range removals {
+			in.Removals[removal.Node] = removal.Step
+		}
 	}
 	// WHERE EVERY NODE IS, READ ONCE and as an eviction is judged
 	// ([Engine.whereAll]): the live data nodes are both who the node block

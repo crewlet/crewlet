@@ -71,16 +71,25 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	}
 }
 
-// company is a company connecting Google Cloud, with an agent in a project beside
-// the identity project.
-func company() *config.Company {
-	return &config.Company{
-		Integrations: config.Integrations{GoogleCloud: &config.GoogleCloud{Enabled: true,
-			Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-crewlet-id"}}},
-		Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-			GoogleCloud: &config.RoleGoogleCloud{Projects: []string{"acme-prod"}}}}},
-	}
+// cloud is a made-up vendor whose pages are one console's, the project in their query.
+var cloud = outside.Vendor{
+	Kind: "cloud", Hosts: []string{"console.cloud.example"},
+	Params: map[string]outside.Param{"project": {Pattern: regexp.MustCompile(`^[a-z-]+$`)}},
+	Roots: []outside.Root{
+		{ID: "home", Label: []string{"Acme Cloud"}, URL: "https://console.cloud.example/"},
+		{ID: "console", Label: []string{"Acme Cloud", "{project}"}, Which: "project", Tail: true,
+			URL: "https://console.cloud.example/?project={project}"},
+	},
+	Places: []outside.Place{
+		{ID: "new_project", Root: "home", Tail: "projects/new", Label: []string{"Acme Cloud", "New project"}},
+		{ID: "quotas", Root: "console", Tail: "iam/quotas", Label: []string{"Acme Cloud", "{project}", "Quotas"}},
+	},
+	Deny:   []string{"iam/accounts/*/keys"},
+	Values: func(*config.Company, func(string) string) outside.Values { return nil },
 }
+
+// madeUp are this build's vendors and the ones made up here.
+func madeUp() outside.Set { return slices.Concat(outside.BuiltIn(), outside.Set{hub, cloud}) }
 
 // hub is a made-up code host a company may run itself: a repository of the company's
 // owner, and pages under it.
@@ -123,10 +132,9 @@ func vendor(t *testing.T, kind string) outside.Vendor {
 // Mutation: write the pick into the address, or drop a grammar check.
 func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 	t.Parallel()
-	cloud := vendor(t, "google_cloud")
-	values := cloud.Values(company(), nil)
+	values := outside.Values{"project": {"acme-staging", "acme-prod"}}
 	got, err := cloud.Resolve(outside.Target{Place: "quotas", Which: "acme-prod"}, values)
-	if err != nil || got.URL != "https://console.cloud.google.com/iam-admin/quotas?project=acme-prod" {
+	if err != nil || got.URL != "https://console.cloud.example/iam/quotas?project=acme-prod" {
 		t.Fatalf("quotas = %+v, %v", got, err)
 	}
 	for _, pick := range []string{"evil-prod", "../../evil", "acme-prod/../x"} {
@@ -167,11 +175,10 @@ func TestAComposedPageIsLabelledFromItsRootAndPath(t *testing.T) {
 		got.Path != "settings/hooks" || strings.Join(got.Label, " › ") != "Acme Hub › acme/web › settings › hooks" {
 		t.Fatalf("composed = %+v, %v; want the root's words then the path", got, err)
 	}
-	gc := vendor(t, "google_cloud")
 	project := outside.Values{"project": {"acme-prod"}}
-	got, err = gc.Resolve(outside.Target{Root: "console", Path: "apis/library/androidpublisher.googleapis.com"}, project)
+	got, err = cloud.Resolve(outside.Target{Root: "console", Path: "apis/library/shop.example.com"}, project)
 	if err != nil || got.URL !=
-		"https://console.cloud.google.com/apis/library/androidpublisher.googleapis.com?project=acme-prod" {
+		"https://console.cloud.example/apis/library/shop.example.com?project=acme-prod" {
 		t.Errorf("api page = %+v, %v; want the path before the declared query", got, err)
 	}
 }
@@ -209,7 +216,7 @@ func TestAPathCannotLeaveTheCompanysRoot(t *testing.T) {
 // a caller could reach, or pass `?` through the path.
 func TestAModelNeverSuppliesAQuery(t *testing.T) {
 	t.Parallel()
-	for _, v := range outside.BuiltIn() {
+	for _, v := range madeUp() {
 		for _, r := range v.Roots {
 			_, query, ok := strings.Cut(r.URL, "?")
 			if !ok {
@@ -239,22 +246,15 @@ func TestAModelNeverSuppliesAQuery(t *testing.T) {
 func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	t.Parallel()
 	values := map[string]outside.Values{}
-	for _, v := range outside.BuiltIn() {
-		values[v.Kind] = v.Values(company(), nil)
+	for _, v := range madeUp() {
+		values[v.Kind] = v.Values(nil, nil)
 	}
-	values["google_cloud"] = outside.Values{"project": {"acme-prod"}}
+	values["cloud"] = outside.Values{"project": {"acme-prod"}}
+	values["hub"] = atHub("hub.example.com")
 	values["jira"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["confluence"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["atlassian"] = outside.Values{"org_id": {"abc-123"}}
-	want := map[string][]string{
-		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
-	}
-	for _, v := range outside.BuiltIn() {
-		for _, d := range want[v.Kind] {
-			if !slices.Contains(v.Deny, d) {
-				t.Errorf("%s does not refuse %s", v.Kind, d)
-			}
-		}
+	for _, v := range madeUp() {
 		for _, d := range v.Deny {
 			path := strings.ReplaceAll(d, "*", "x")
 			for _, r := range v.Roots {
@@ -294,7 +294,7 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 		"https://evil.example/admin.atlassian.com":  false,
 		"javascript:alert(1)//admin.atlassian.com":  false,
 		"https://admin.atlassian.com:8443/o":        false,
-		"https://console.cloud.google.com/":         false,
+		"https://console.cloud.example/":            false,
 	} {
 		if got := vendor(t, "atlassian").Allows(address, nil); got != want {
 			t.Errorf("Allowed(atlassian, %s) = %v, want %v", address, got, want)

@@ -19,14 +19,14 @@ A re-check after a while is not a sixth kind: it is a wait step in a plan, or a 
 A check is a typed spec. A model fills it in; the engine validates every field against what the company holds before anything runs, and answers every fault at once.
 
 ```json
-{"kind": "vendor_probe", "integration": "google_cloud", "probe": "api_enabled",
- "target": {"project": "acme-prod", "service": "pubsub.googleapis.com"},
- "cond": {"op": "equals", "value": "ENABLED"}}
+{"kind": "vendor_probe", "integration": "desk_eu", "probe": "queue",
+ "target": {"queue": "billing"},
+ "cond": {"op": "equals", "value": "active"}}
 ```
 
 - **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a service) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
 - **Conditions.** `equals`, `not_equals`, `exists`, `absent`, `contains`, `at_least`, `at_most` (numbers) and `changed` (against the first reading). A value is at most 200 bytes and never shaped like a credential. A `requirement` or `agent` check is decided by its own outcome and takes no condition.
-- **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see), `pending` (a vendor probe read something still in progress that does not meet the condition yet) or `error` (the read was refused or failed, a requirement whose route answers `unread` among them, which a plan records as `unread` in the route's words), with the engine's own sentence. A plan's card says it in a person's words, built from the check's own fields and never from a step's text: an agent's row at an integration by the agent, the vendor and the Agents tab's word for its status ("Site Reliability Engineer's Google Cloud row is not Refused"), any other read by what its route reaches and its field, a value the model wrote quoted and kept to letters, marks, digits, spaces and a key's punctuation, and a name it wrote put in words only where the engine knows it (a lane, an integration, a field the answer or probe declares) and quoted otherwise; a watch names the route's path, which the agent acting on it reads. Only a settled reading fails: a run queued or running, check runs not all finished with none failed, a deployment queued, in progress or not reported on yet, and a Play release still rolling out (`inProgress`) are each `pending`, and so is what [a module's own check](#an-installed-modules-checks) says is. A reading that already meets the condition passes, and a `changed` check compares only a settled reading.
+- **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see), `pending` (a vendor probe read something still in progress that does not meet the condition yet) or `error` (the read was refused or failed, a requirement whose route answers `unread` among them, which a plan records as `unread` in the route's words), with the engine's own sentence. A plan's card says it in a person's words, built from the check's own fields and never from a step's text: an agent's row at an integration by the agent, the vendor and the Agents tab's word for its status ("Site Reliability Engineer's Jira row is not Refused"), any other read by what its route reaches and its field, a value the model wrote quoted and kept to letters, marks, digits, spaces and a key's punctuation, and a name it wrote put in words only where the engine knows it (a lane, an integration, a field the answer or probe declares) and quoted otherwise; a watch names the route's path, which the agent acting on it reads. Only a settled reading fails: a run queued or running, check runs not all finished with none failed, a deployment queued, in progress or not reported on yet, and a Play release still rolling out (`inProgress`) are each `pending`, and so is what [a module's own check](#an-installed-modules-checks) says is. A reading that already meets the condition passes, and a `changed` check compares only a settled reading.
 
 ## No one's words reach the model through a check
 
@@ -34,11 +34,7 @@ A result shows what it read only where that is a typed value: a number, a boolea
 
 ## Vendor probes
 
-Each built-in probe is declared in its integration's package and runs on that integration's typed client. It is offered only where the company's credential already holds its read, so no permission is ever added for one.
-
-| Integration | Probe | Target | Reads | Credential and permission |
-|---|---|---|---|---|
-| Google Cloud | `api_enabled` | project, service | whether a service is `ENABLED` or `DISABLED` | the company's Google identity, only on projects where it holds `serviceusage.services.get` |
+A probe is one read of an integration's vendor. It is offered only where the company's credential already holds that read, so no permission is ever added for one. None of the engine's own integrations declares one today; an installed module declares its own.
 
 ### An installed module's checks
 

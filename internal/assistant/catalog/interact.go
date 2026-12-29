@@ -214,7 +214,7 @@ func interactionTools() []Tool {
 	for _, name := range []string{"key", "id"} {
 		params[name] = text("Where the screen takes one.", nameBytes)
 	}
-	params["kind"] = text("An integration's key, for its page: google_cloud, or the name of a "+
+	params["kind"] = text("An integration's key, for its page: ssh, or the name of a "+
 		"connected module.", nameBytes)
 	params["handle"] = text("A seat's handle or name, for its screen or its row on an "+
 		"integration's Agents tab.", nameBytes)

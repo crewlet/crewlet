@@ -8,7 +8,7 @@
  *   into one line with commas or semicolons.
  * - A JSON DOCUMENT (a request's body) is code, in a code block.
  * - TEXT ACROSS LINES (a page's body) is a preview of the page: the
- *   assistant's own Markdown (`ASSISTANT_WORDS`: no written address opened
+ *   assistant's own Markdown (`MODEL_WORDS`: no written address opened
  *   and no picture), so its headings and bullets read as they will.
  * - A COLOUR is its chip beside its hex. The chip is decoration; the hex is
  *   the words a screen reader hears.
@@ -23,7 +23,7 @@
 import type { ReactNode } from "react";
 import { ChangeListItems, CodeBlock, ColorChip, Inline, Prose } from "@crewlethq/ui";
 import type { AssistantPhrase } from "./phrase.ts";
-import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
+import { MODEL_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import type { InAppTarget } from "./openInApp.ts";
 import { namesRecord, phraseText } from "./phrase.ts";
 import { Phrase } from "./refs.tsx";
@@ -63,7 +63,7 @@ export function drawValue(text: string, items?: readonly string[] | null): Drawn
     return {
       node: (
         <Prose as="div" measure="narrow" className="prose md">
-          {renderMarkdown(text, ASSISTANT_WORDS)}
+          {renderMarkdown(text, MODEL_WORDS)}
         </Prose>
       ),
       block: true,

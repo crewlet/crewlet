@@ -72,7 +72,6 @@ var Tools = []Tool{
 		{string(KindJira), "Jira"},
 		{"forge", "Forge relay"},
 	}},
-	{Key: "google_cloud", Name: "Google Cloud", Surfaces: []ToolSurface{{string(KindGoogleCloud), "Google Cloud"}}},
 	{Key: "ssh", Name: "SSH", Surfaces: []ToolSurface{{string(KindSSH), "SSH"}}},
 }
 

@@ -101,7 +101,7 @@ type Param struct {
 // Vendor is one integration's roots, shortcuts, the hosts they open, and
 // where its values come from.
 type Vendor struct {
-	// Kind is the integration's kind ("google_cloud").
+	// Kind is the integration's kind ("atlassian").
 	Kind string
 	// Names are what the vendor is called in prose, beside its home's label and
 	// [consoleNames].

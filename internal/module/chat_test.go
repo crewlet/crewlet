@@ -111,6 +111,7 @@ func TestAWrongChatIsRefusedWithItsLine(t *testing.T) {
 		"what it belongs to, twice": {[]string{directChat, directChat + "      about: thread\n"}, "webhook.events[0] has an about beside its chat"},
 		"facts beside its words":    {[]string{directChat, directChat + "      facts: {Room: channel}\n"}, "webhook.events[0] has facts beside its chat"},
 		"a commit beside its words": {[]string{directChat, directChat + "      commit: message\n"}, "webhook.events[0] has a commit"},
+		"a comment beside its chat": {[]string{directChat, directChat + "      comment: true\n"}, "is a comment: leave out chat"},
 		"a message of no channel":   {[]string{directChat, strings.Replace(directChat, "channel: channel, ", "", 1)}, `webhook.events[0].chat needs "channel"`},
 		"a message without an id":   {[]string{directChat, strings.Replace(directChat, "message: message, ", "", 1)}, `webhook.events[0].chat needs "message"`},
 		"a message to nobody":       {[]string{directTo, ""}, `webhook.events[0] needs "for"`},

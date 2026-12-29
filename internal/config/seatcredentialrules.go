@@ -33,9 +33,6 @@ func SeatFields(kind string) []string {
 	switch kind {
 	case "atlassian":
 		return []string{"TOKEN", "EMAIL"}
-	case "google_cloud":
-		// The access token the engine issues at use for an hour, never sealed.
-		return []string{"ACCESS_TOKEN"}
 	default:
 		return nil
 	}
@@ -43,8 +40,7 @@ func SeatFields(kind string) []string {
 
 // credentialKindOf is the integration whose seat credential an `mcp_env`
 // block named server carries, by the server's conventional name (Jira's and
-// Confluence's are Atlassian's, google-cloud is google_cloud's), and whether it
-// carries one.
+// Confluence's are Atlassian's), and whether it carries one.
 func credentialKindOf(server string) (string, bool) {
 	kind := SeatServerKind(server)
 	return kind, slices.Contains(SeatCredentialKinds(), kind)

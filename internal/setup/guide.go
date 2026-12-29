@@ -34,14 +34,6 @@ type Step struct {
 	// Text is the step, imperative, its vendor UI names and pages marked.
 	Text vendortext.Text `json:"text"`
 
-	// Grants are the permissions, roles or scopes to grant, in the vendor's words.
-	Grants []string `json:"grants,omitempty"`
-
-	// Result is what the person sees once the step worked; Trouble is what
-	// people do hit at it, each with its fix.
-	Result  vendortext.Text `json:"result,omitempty"`
-	Trouble []Trouble       `json:"trouble,omitempty"`
-
 	// Yields names the field, in the same tool, the step produces a value for.
 	Yields string `json:"yields,omitempty"`
 
@@ -95,9 +87,3 @@ type Caution struct {
 
 // Here is the place a step taken in Crewlet's own form names.
 const Here = "Crewlet"
-
-// Trouble is one way a step goes wrong: what the person sees, and the fix.
-type Trouble struct {
-	Sign vendortext.Text `json:"sign"`
-	Fix  vendortext.Text `json:"fix"`
-}

@@ -673,7 +673,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.LoadToolSkillTool:        {"key": "deploys"},
 		builtin.LookupColleagueTool:      {"query": "agent-ceo"},
 		builtin.MoveArtifactTool:         {"artifacts": []any{artifact}, "folder": "Marketing"},
-		builtin.AtlasRefreshTool:         {"integration": "jira"},
+		builtin.AtlasRefreshTool:         {"integration": "desk"},
 		builtin.PauseSeatTool:            {"handle": "agent-ceo"},
 		builtin.PublishArtifactTool:      {"artifact": artifact, "base_version": 2, "content": "<p>plain</p>"},
 		builtin.QueryArtifactDataTool:    {"artifact": artifact, "collection": "notes"},

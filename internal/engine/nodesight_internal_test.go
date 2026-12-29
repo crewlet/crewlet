@@ -55,6 +55,7 @@ type seenFleet struct {
 	streams []jetstream.FleetStream
 	copies  map[string]map[string]shortcopy.Copy // by stream and server, where that isn't known to be whole
 	servers map[string]shortcopy.Member          // what one says of its store, where it has a limit
+	needs   copiesNeeded
 }
 
 // sight is that fleet, read.
@@ -62,7 +63,7 @@ func (f seenFleet) sight() *fleetSight {
 	if f.data == nil {
 		f.data = fleetServers
 	}
-	out := &fleetSight{self: member(f.data[0], everyRole...), streams: f.streams, evicted: map[string]int{}, more: f.more,
+	out := &fleetSight{self: member(f.data[0], everyRole...), streams: f.streams, needs: f.needs, evicted: map[string]int{}, more: f.more,
 		known: map[string]bool{}, counted: map[string]int{},
 		needed: func(role placement.NodeRole) bool { return slices.Contains(f.needed, role) },
 		where:  fleetWhere{nodes: map[string]whereabouts{}, stopped: map[string]coord.NodeAway{}, now: clockHere()}}
@@ -541,7 +542,7 @@ func TestWhatComesNextForANodeThatComesBack(t *testing.T) {
 // Mutations: count the node itself as one that stays; count one that goes before it, or not one that comes back; let a loss go past what
 // nothing could finish or undo, or past the other one; go past one without naming it, or naming only some of it; keep one that there isn't, or
 // forget one that was given up before; refuse one that is down, or can't run its engine, for what it did, or say that it runs; know a role only of
-// one that takes work; leave a warning out; name an agent that another node may run, that none may or that goes with another one, or none that the
+// one that takes work; let one go by whose copies another goes, or keep one for its own sake; leave a warning out; name an agent that another node may run, that none may or that goes with another one, or none that the
 // node's labels alone take; not know one that only a clock tells of.
 func TestWhatRemovingANodeComesTo(t *testing.T) {
 	t.Parallel()
@@ -604,7 +605,7 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		"one of four": {fleet: seenFleet{data: four}, warns: []string{steps}},
 		"one of three, with copies": {fleet: seenFleet{streams: []jetstream.FleetStream{keptOn("A", 10, goes), keptOn("B", 30, "node-a", goes),
 			keptOn("ALL", 5, fleetServers...)}}, copies: 2, bytes: 40,
-			warns: []string{"1 stream goes on with one copy less, since every other server has one already.", few, steps}},
+			warns: []string{"1 stream goes on with one copy less until there is another server, since every other one has a copy already.", few, steps}},
 		"one that has to wait first": {fleet: seenFleet{data: four, streams: []jetstream.FleetStream{keptOn("A", 10, goes)},
 			servers: map[string]shortcopy.Member{"node-b": {Limit: 5, Reserved: 9}}}, copies: 1, bytes: 10,
 			warns: []string{"It has to wait for something first: A can't leave it yet: node-b may store 5 B, less than the 9 B that its " +
@@ -631,6 +632,15 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 			whys: []string{`Too few of the broker's servers would run to decide anything without node-c while node-b is down: start it, or remove it first.`}},
 		"one of four while another is down": {fleet: seenFleet{data: four, silent: []string{"node-b"}},
 			whys: []string{`Too few of the broker's servers would run to decide anything without node-c while node-b is down: start it, or remove it first.`}},
+		"one of three, by whose copies the others go": {fleet: seenFleet{needs: copiesNeeded{"node-a": 3, "node-b": 3, goes: 3}}, whys: []string{
+			`Each stream would be kept in 2 copies, and "node-a" and "node-b" acknowledge a write before it is on the disk ` + "(`stream.sync`), which loses " +
+				"nothing only while each stream is kept in at least 3 copies: add another node first, or take `stream.sync` out of their files."}},
+		"one of three, by whose copies it alone goes": {fleet: seenFleet{needs: copiesNeeded{"node-a": 0, "node-b": 0, goes: 3}}, warns: []string{few, steps}},
+		"one of three, where another hasn't said that": {fleet: seenFleet{needs: copiesNeeded{"node-a": 0, "node-b": copiesUnsaid, goes: copiesUnsaid}},
+			warns: []string{few, `"node-b" hasn't said whether a write is on the disk there before it is acknowledged. ` + "Where it isn't (`stream.sync` is a " +
+				"time), fewer than 3 copies of each stream can lose one, so look at that first.", steps}},
+		"one of four, by three of whose copies another goes": {fleet: seenFleet{data: four, needs: copiesNeeded{"node-a": 3, "node-b": copiesUnsaid}},
+			warns: []string{steps}},
 		"the last that keeps data": {fleet: seenFleet{data: []string{"node-a", goes}, left: []string{goes},
 			roles: map[string][]placement.NodeRole{"node-a": {placement.RoleSeats, placement.RoleWorkers}}},
 			whys: []string{"No other node keeps the company's data."}},

@@ -20,10 +20,10 @@ import (
 func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 	t.Parallel()
 	cases := map[seataccess.Lane]seataccess.Desired{
-		robots:                     {Enabled: true, Level: "role-1"},
-		seataccess.LaneJira:        {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
-		seataccess.LaneConfluence:  {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
-		seataccess.LaneGoogleCloud: {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
+		robots:                    {Enabled: true, Level: "role-1"},
+		seataccess.LaneJira:       {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
+		seataccess.LaneConfluence: {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
+		seataccess.LaneSSH:        {Enabled: true, Level: "operate", Scope: []string{"db-1", "web-1"}},
 	}
 	for lane, want := range cases {
 		role := &config.Role{Name: "SRE", Handle: "sre"}
@@ -44,7 +44,7 @@ func TestAnAbsentBlockIsOff(t *testing.T) {
 	if d, present := seataccess.DesiredOf(nil, role, robots); !present || d.Enabled {
 		t.Fatalf("a block with no enabled = %+v, want present and off", d)
 	}
-	if d, present := seataccess.DesiredOf(nil, role, seataccess.LaneGoogleCloud); present || d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, role, seataccess.LaneSSH); present || d.Enabled {
 		t.Fatalf("an absent block = %+v present %v, want off and absent", d, present)
 	}
 }
@@ -141,15 +141,15 @@ func TestTheStepUpFailsClosedOnALevelTheOfferCannotVouchFor(t *testing.T) {
 func TestToolStateOf(t *testing.T) {
 	t.Parallel()
 	perSeat := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "gcp", Transport: config.TransportHTTP, URL: "https://mcp.gcp.example.com/", Shared: org.Off(),
-			SeatCredentials: []config.SeatCredential{{Kind: "google_cloud", Key: "Authorization"}}},
+		{Name: "tracker", Transport: config.TransportHTTP, URL: "https://mcp.example.com/", Shared: org.Off(),
+			SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}},
 	}}
 	none := &config.Company{}
-	// TURNED OFF, the server reads nobody's credential: the lane is not
-	// live however well the credential is sealed, and says why.
+	// TURNED OFF, the server reads nobody's credential: the lane is on the
+	// engine's own tools, as with none declared.
 	turnedOff := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "gcp", Transport: config.TransportHTTP, URL: "https://mcp.gcp.example.com/",
-			Shared: org.Off(), Enabled: org.Off(), SeatCredentials: []config.SeatCredential{{Kind: "google_cloud", Key: "Authorization"}}},
+		{Name: "tracker", Transport: config.TransportHTTP, URL: "https://mcp.example.com/",
+			Shared: org.Off(), Enabled: org.Off(), SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}},
 	}}
 	live := held("a")
 	waiting := held("a")
@@ -162,19 +162,18 @@ func TestToolStateOf(t *testing.T) {
 		have seataccess.Observed
 		tool seataccess.ToolState
 	}{
-		{"off", perSeat, seataccess.LaneGoogleCloud, seataccess.Desired{}, live, seataccess.ToolOff},
-		{"builtin", perSeat, seataccess.LaneJira, on("a"), live, seataccess.ToolBuiltin},
+		{"off", perSeat, seataccess.LaneJira, seataccess.Desired{}, live, seataccess.ToolOff},
+		{"builtin", none, seataccess.LaneJira, on("a"), live, seataccess.ToolBuiltin},
 		{"a module's", none, robots, on("a"), waiting, seataccess.ToolBuiltin},
 		// SSH'S TOOLS ARE THE ENGINE'S OWN, its certificate issued at use and
 		// never sealed: never a server to declare, nor a credential to wait on.
 		{"ssh, with no server", none, seataccess.LaneSSH, on("read"), waiting, seataccess.ToolBuiltin},
 		{"ssh, beside a server", perSeat, seataccess.LaneSSH, on("operate"), waiting, seataccess.ToolBuiltin},
 		{"ssh, off", none, seataccess.LaneSSH, seataccess.Desired{}, live, seataccess.ToolOff},
-		{"no server declared", none, seataccess.LaneGoogleCloud, on("a"), live, seataccess.ToolNoServer},
-		{"waiting for its key", perSeat, seataccess.LaneGoogleCloud, on("a"), waiting, seataccess.ToolWaiting},
-		{"live", perSeat, seataccess.LaneGoogleCloud, on("a"), live, seataccess.ToolLive},
-		{"its only server turned off", turnedOff, seataccess.LaneGoogleCloud, on("a"), live, seataccess.ToolServerOff},
-		{"its only server turned off, still off", turnedOff, seataccess.LaneGoogleCloud, seataccess.Desired{}, live, seataccess.ToolOff},
+		{"waiting for its key", perSeat, seataccess.LaneJira, on("a"), waiting, seataccess.ToolWaiting},
+		{"live", perSeat, seataccess.LaneJira, on("a"), live, seataccess.ToolLive},
+		{"its only server turned off", turnedOff, seataccess.LaneJira, on("a"), live, seataccess.ToolBuiltin},
+		{"its only server turned off, still off", turnedOff, seataccess.LaneJira, seataccess.Desired{}, live, seataccess.ToolOff},
 	}
 	for _, tc := range cases {
 		if got := seataccess.ToolStateOf(tc.c, tc.lane, tc.want, tc.have); got != tc.tool {
@@ -234,7 +233,7 @@ func TestRegisterRefusesAMismatchedCatalog(t *testing.T) {
 		seataccess.Register(v)
 	}
 	mustPanic("is not a kind that manages per-seat access", seataccesstest.NewVendor(integration.KindJira))
-	mustPanic("names no credential field", &seataccesstest.Vendor{KindValue: integration.KindGoogleCloud})
+	mustPanic("names no credential field", &seataccesstest.Vendor{KindValue: integration.KindSSH})
 }
 
 // KINDS AND LANES: Atlassian is the one kind with two lanes.
@@ -267,12 +266,12 @@ func TestTwoNodesShareTheLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "sre",
+	rec := seataccess.Record{Kind: integration.KindSSH, Handle: "sre",
 		Account: &seataccess.Account{ID: "u-7", State: seataccess.AccountActive, CreatedAt: at}}
 	if err := syncing.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
-	got, err := serving.Records(t.Context(), integration.KindGoogleCloud)
+	got, err := serving.Records(t.Context(), integration.KindSSH)
 	if err != nil {
 		t.Fatal(err)
 	}

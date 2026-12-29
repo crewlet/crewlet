@@ -89,7 +89,7 @@ import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
   accessWords,
   availableActions,
-  boxSettingsFact,
+  boxSettings,
   ceilingNote,
   choosesAccess,
   clockValue,
@@ -1425,7 +1425,7 @@ function Details({
   const outside = managedOutside(lane);
   const shares = identityIn(lane, saved.desired) === "company";
   // WHAT ELSE CREWLET PUTS IN THE SEAT'S BOX, beside the credentials its tool reads.
-  const settings = boxSettingsFact(lane, saved);
+  const settings = boxSettings(saved);
   const buttons =
     actions.length > 0 || setup?.open ? (
       <span className="agent-access-detail-actions">
@@ -1511,9 +1511,8 @@ function Details({
               ? [
                   [
                     "Set by Crewlet",
-                    <span key="box">
-                      <span className="mono">{settings.settings}</span>
-                      {settings.note && <>. {settings.note}</>}
+                    <span key="box" className="mono">
+                      {settings}
                     </span>,
                   ] as const,
                 ]

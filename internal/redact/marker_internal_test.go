@@ -94,6 +94,7 @@ func TestNoTokenOrAWSDecisionReadsPastABracket(t *testing.T) {
 	// each cut at every byte by a bracket below.
 	matches := []string{
 		"crewlet_rt1.Tq0d_8-x.subj.1792927401." + strings.Repeat("S", 43),
+		"cwl_pat_019948a2-7c1e-7000-8000-0123456789ab_17_" + strings.Repeat("0a", 32),
 		"ya29." + testRun(r, testB64url, 40) + "...a",
 		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0." + testRun(r, testB64url, 40),
 		"sk-proj-" + testRun(r, testB64url, 30), "sk-ant-" + testRun(r, testB64url, 30), "sk-" + testRun(r, testB64url, 30),

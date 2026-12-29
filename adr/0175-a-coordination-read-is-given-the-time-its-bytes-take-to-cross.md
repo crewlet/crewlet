@@ -236,9 +236,9 @@ floor and backup point, a node's admission to publish, a node's removal
 (`removed`), a node's capture stamp version (`capture_stamp`), the fields it
 reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
 email, a box reading, a conversation hold, a model retry, an MCP tool's
-acceptance and restart, an SSH test, an issue report, an insight record, a
-Google identity, the settings of the whole fleet and how far it has come to
-them. Each record's widest is its fields' widest as stored, every byte of free
+acceptance and restart, an SSH test, an issue report, an insight record, the
+settings of the whole fleet and how far it has come to them. Each record's
+widest is its fields' widest as stored, every byte of free
 text one JSON escapes six-fold: each field is bounded where its record is
 validated, an engine-written sentence cut to what it takes as stored
 (`coord.FitText`), a value a person or the configuration gives refused naming
@@ -256,7 +256,7 @@ takes no step and is told to narrow it, while a lane going off is never held.
 Every class a boot reads (a node's positions, a floor, an admission) is small,
 read at the term, so no boot window moves. Two readers that cannot wait a
 crossing read less: the atlas lists the MCP listings from the node's watched
-copy, never the store, and one seat's access record (a turn's, a Google Cloud
+copy, never the store, and one seat's access record (a turn's, an issued
 token's) is read by its key, never its integration's
 ledger. The MCP beat reads the definitions a moved catalogue names on its
 loop's context, each under its own read's crossing, since a few at their bound
@@ -387,7 +387,7 @@ of the sources (a person's question, the dashboard's poll, the
 `atlas_refresh` tool) listed every source's whole: at the floor a delivery
 past about 169 KiB outlasts a pass's quiet. Clause 3 splits it. The standing
 is what those readers need, the misses a count on it, and its read decides a
-person's ask for a read. Its widest plain form is 53,043 bytes, 200 scopes
+person's ask for a read. Its widest plain form is 53,037 bytes, 200 scopes
 (one per server a company may declare, each id a host's) beside 16 refused
 listings, and its writer cuts a vendor's text that escaping widens past the
 bound: each listing's detail, then the last fault, then each listing's name,
