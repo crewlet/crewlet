@@ -9,7 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -57,10 +61,14 @@ func (e *endedTurns) all() []string {
 	return slices.Clone(e.turns)
 }
 
+// hersToRead is the conversation whose emails a call in flight hands out.
+var hersToRead = executorkeep.EmailOf(types.EmailConversation(uuid.MustParse("0193f0c3-0d5e-7a14-8b2f-61c9e2d0a7f7")))
+
 // finishOnEnd makes call's update through the store, as the node still running
 // it would, once the coordinator ends its job's session
-// ([CoordinatorOptions.Ended]); it answers a channel closed once the update has
-// landed, and the sessions ended.
+// ([CoordinatorOptions.Ended]), and before it says on the run's row that it hands
+// out an email, as every tool that does says it before it answers; it answers a
+// channel closed once the update has landed, and the sessions ended.
 func finishOnEnd(t *testing.T, rig *coordRig, run PendingRun, call BridgeCall) (<-chan struct{}, *endedTurns) {
 	t.Helper()
 	landed := make(chan struct{})
@@ -71,14 +79,24 @@ func finishOnEnd(t *testing.T, rig *coordRig, run PendingRun, call BridgeCall) (
 		start.Do(func() {
 			go func() {
 				defer close(landed)
-				if _, err := rig.pending.AppendBridgeCall(context.Background(), run.TurnID, BridgeAppend{
-					Launch: run.LaunchID, Round: run.Round, Call: call}); err != nil {
-					t.Errorf("the call's update: %v", err)
-				}
+				answersAnEmail(t, rig, run, call)
 			}()
 		})
 	}
 	return landed, ended
+}
+
+// answersAnEmail is call of run answered with an email, as its tool and the bridge have it on the store.
+func answersAnEmail(t *testing.T, rig *coordRig, run PendingRun, call BridgeCall) {
+	t.Helper()
+	ctx := context.WithoutCancel(t.Context())
+	if _, err := rig.pending.HoldEmails(ctx, run.TurnID, hersToRead); err != nil {
+		t.Errorf("the word of the email on the run's row: %v", err)
+	}
+	if _, err := rig.pending.AppendBridgeCall(ctx, run.TurnID, BridgeAppend{Launch: run.LaunchID, Round: run.Round,
+		Call: call}); err != nil {
+		t.Errorf("the call's update: %v", err)
+	}
 }
 
 // EVERY COLLECTION WAITS FOR A CALL IN FLIGHT BEFORE IT READS THE LOG. A call
@@ -89,8 +107,13 @@ func finishOnEnd(t *testing.T, rig *coordRig, run PendingRun, call BridgeCall) (
 // settles the turn's outcome by what the call committed — here a work item. The
 // update goes through the store, so nothing of the bridge's own memory is read.
 //
+// AND IT READS THE ROW AGAIN, where the call has said meanwhile that it hands out an
+// email: by the claim's copy, the collected launch and the turn that gets the email's
+// words would say that they hold none.
+//
 // Mutation: read the log without waiting (collection-reads-without-the-drain),
-// and the resume reads the call as still in flight, its commit in no outcome.
+// and the resume reads the call as still in flight, its commit in no outcome. Or go
+// by the claim's copy.
 func TestEveryCollectionWaitsForACallInFlightBeforeItReadsTheLog(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -149,7 +172,64 @@ func TestEveryCollectionWaitsForACallInFlightBeforeItReadsTheLog(t *testing.T) {
 				t.Errorf("the turn's outcome is settled by %v, missing the work item the call filed",
 					logged.Changes())
 			}
+			if got := calls[0].Run.EmailsHeld(); got != hersToRead {
+				t.Errorf("the resumed turn gets the call's answer and says that it holds %q of emails, want %q", got, hersToRead)
+			}
+			if got := collectedOf(t, rig, "t1").Emails; got != hersToRead {
+				t.Errorf("the collected launch says that it holds %q of emails, want %q", got, hersToRead)
+			}
 		})
+	}
+}
+
+// collectedOf is the record that the collection of turnID's job published.
+func collectedOf(t *testing.T, rig *coordRig, turnID string) *events.Event {
+	t.Helper()
+	rig.queue.mu.Lock()
+	defer rig.queue.mu.Unlock()
+	for _, p := range rig.queue.published {
+		if rec, ok := p.event.Data.(*types.ExecutorCollected); ok && rec.TurnID == turnID {
+			return p.event
+		}
+	}
+	t.Fatalf("no collected launch of %s was published", turnID)
+	return nil
+}
+
+// lateAnswer is a run store on which a call's answer lands as the log is read.
+type lateAnswer struct {
+	PendingStore
+	land func()
+}
+
+func (s *lateAnswer) BridgeLog(ctx context.Context, run PendingRun) (BridgeLog, error) {
+	s.land()
+	return s.PendingStore.BridgeLog(ctx, run)
+}
+
+// A CALL THAT NOBODY WAITED FOR ANY LONGER CAN STILL ANSWER BEFORE ITS TURN GOES ON, and the resume reads its answer
+// off the log: so it reads after the log what the row says of the emails in it.
+//
+// Mutation: go on with what the row said as the collection had waited.
+func TestAResumeSaysOfTheEmailInAnAnswerThatCameLate(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRigWith(t, taking("node-b:collector", newTakerStore()))
+	rig.launch("t1")
+	rig.coordinator.countRun("swe", StatusRunning)
+	// PAST ITS BOUND by the collector's own clock (rowclock.go), so nothing waits for it.
+	call := BridgeCall{Name: "read_email", Seq: 1, StartedAt: rig.now, Until: rig.now.Add(-time.Second),
+		UntilClock: "node-b:collector"}
+	run := beginInFlight(t, rig, "t1", call)
+	rig.coordinator.pending = &lateAnswer{PendingStore: rig.coordinator.pending,
+		land: sync.OnceFunc(func() { answersAnEmail(t, rig, run, finished(call, "The offer.")) })}
+
+	rig.runner.Finish(Result{Success: true, Text: "read it"})
+	resumed := rig.resumedOnce()
+	if len(resumed.Bridged.Calls) != 1 || resumed.Bridged.Calls[0].Output != "The offer." {
+		t.Fatalf("premise: the resume reads %+v, want the late answer", resumed.Bridged.Calls)
+	}
+	if got := resumed.Run.EmailsHeld(); got != hersToRead {
+		t.Errorf("the resumed turn gets the answer and says that it holds %q of emails, want %q", got, hersToRead)
 	}
 }
 

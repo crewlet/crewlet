@@ -2225,6 +2225,11 @@ func (c *Coordinator) collectClaimed(ctx context.Context, run PendingRun) (Pendi
 	if err = c.drainCalls(ctx, run); err != nil {
 		return run, Result{}, false, c.collectFailed(ctx, run, err)
 	}
+	// AND WHAT THEY SAID ON THE ROW MEANWHILE of the emails that they handed
+	// out, which this claim, read before them, does not have ([Coordinator.heldNow]).
+	if run.Emails, err = c.heldNow(ctx, run); err != nil {
+		return run, Result{}, false, c.collectFailed(ctx, run, storeSilent(ctx, err))
+	}
 	if end != endNone && !keepsQuestion(run, end) || run.JobHold().Withdrawn != "" {
 		// NO QUESTION, whatever it asked on its way: a run being stopped is not
 		// one a person's answer could continue ([endedAtDeadline]), so it is
@@ -4343,6 +4348,11 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 	// a later attempt finds on the row alone.
 	c.frameBegins(run.TurnID)
 	calls, err := c.pending.BridgeLog(ctx, run)
+	if err == nil {
+		// AND THE ROW'S WORD OF THE EMAILS IN THEM, after the log: a call that no
+		// collection waited for any longer may have answered since.
+		run.Emails, err = c.heldNow(ctx, run)
+	}
 	if err == nil {
 		// WHAT THE READ SAW, before the held call is added
 		// ([ResumeRequest.BridgedRead]).

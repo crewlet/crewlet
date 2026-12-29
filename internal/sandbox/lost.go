@@ -209,6 +209,11 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	if err = c.drainCalls(ctx, run); err != nil {
 		return nil, c.collectFailed(ctx, run, err)
 	}
+	// AND WHAT THEY SAID ON THE ROW MEANWHILE of the emails that they handed
+	// out, as in a collection of a job that finished ([Coordinator.collectClaimed]).
+	if run.Emails, err = c.heldNow(ctx, run); err != nil {
+		return nil, c.collectFailed(ctx, run, storeSilent(ctx, err))
+	}
 	// WHAT IT PUSHED, read whether or not its box answered: the push record
 	// is Gitlet's, never the box's, so a job lost with its box still
 	// has its pushes on the record, and its report says what each became
