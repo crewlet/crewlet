@@ -107,6 +107,8 @@ export interface SetupRequirement {
   /** `with` is what else choosing one settles: words that say `{field.name}` say it. */
   choices?: { value: string; label: string; hint?: string; with?: Record<string, string> }[];
   format?: string;
+  /** `format` as a regular expression (flag `u`) the whole value has to match; absent where only the save can judge. */
+  pattern?: string;
   /** The one form a value has to take at the app; absent is a token. */
   shape?: string;
   /** A value that spans lines (a PEM key, a list): a box that keeps line breaks. */
@@ -294,6 +296,8 @@ export interface SetupVerdictFact {
 export interface SetupVerdictWarning {
   title?: string;
   action: string;
+  /** Where at the vendor it is done, as a finding's. Absent where nobody said. */
+  action_url?: string;
 }
 
 /** A Test's answer: one sentence, the facts it read and the warnings it raises. */

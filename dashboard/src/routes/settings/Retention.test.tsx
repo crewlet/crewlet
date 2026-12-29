@@ -631,6 +631,39 @@ test("a blocked domain reads blocked rather than a conclusion of zero", () => {
   expect(within(checks).getByText("holding the trim")).toBeTruthy();
 });
 
+// WHAT WAS LEFT OUT FOR A DECIDED LOSS IS SAID, WITH THE NEWEST OF IT: a line in each
+// server's log would be its only other trace.
+//
+// Mutations: leave it out where the trim has no terms yet; name the oldest generation alone.
+test("the checks say what was left out for what a re-anchor gave up", () => {
+  const newest = {
+    seq: 812,
+    kind: "message",
+    subject: "message.room-3",
+    writer: "node-b",
+    stored_at: "2031-04-01T12:00:00Z",
+  };
+  render(
+    <Checks
+      domain={domain({
+        terms: [],
+        left_out: [
+          { generation: 4, count: 12, newest },
+          { generation: 2, count: 1, newest: { ...newest, seq: 90 } },
+        ],
+      })}
+    />,
+  );
+  expect(
+    screen.getByText(
+      /^12 changes made before generation 4 was opened were left out.*room-3 at 812, written by node-b\.$/,
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(/^1 change made before generation 2 was opened was left out.* at 90/),
+  ).toBeTruthy();
+});
+
 // A DOMAIN THIS NODE REFUSES SAYS SO ABOVE EVERYTHING ELSE ABOUT IT, NAMING THE
 // FINDING — the guides send an operator here after a restore to find it.
 test("a refused domain names its refusal, the finding and the sentence", () => {

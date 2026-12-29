@@ -14,12 +14,11 @@ import (
 // ONE CONSTRUCTOR for `crewlet run` and the end-to-end suite, for
 // [NativeSources]' reason. NIL RATHER THAN AN EMPTY DOCUMENT: a process that
 // runs no trim has no floor or terms, and zeros would claim a perfectly
-// trimmed log. IT TAKES THE CALLER'S CONTEXT FOR THE PROBE: a coordination
-// read on an unreachable store is slow, and a `context.Background()` would
-// leave a shutdown unable to abandon it. The answer is assembled per call:
-// half is coordination that changes under it.
-func RetentionSource(ctx context.Context, e *engine.Engine) func(context.Context) any {
-	if _, runs := e.RetentionReport(ctx); !runs {
+// trimmed log. The answer is assembled per call: half is coordination that
+// changes under it, and none of it is read to tell which node this is, or a
+// start would wait for a log without a leader here.
+func RetentionSource(e *engine.Engine) func(context.Context) any {
+	if !e.TrimArmed() {
 		return nil
 	}
 	return func(ctx context.Context) any {

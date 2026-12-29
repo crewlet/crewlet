@@ -182,6 +182,8 @@ type Only struct {
 type Shape struct {
 	Pattern *regexp.Regexp
 	Says    string
+	// source is the pattern as written, its flags before it ([Shape.InBrowser]).
+	source string
 }
 
 // parts are the names of the pattern's groups, each a place of its own.
@@ -541,7 +543,7 @@ func (a at) shape() *Shape { return a.shapeIn("") }
 func (a at) shapeIn(flags string) *Shape {
 	var s Shape
 	a.object(keys{
-		"pattern": func(v at) { s.Pattern = v.pattern(flags) },
+		"pattern": func(v at) { s.Pattern, s.source = v.pattern(flags) },
 		"says":    func(v at) { s.Says = v.phrase(maxLabel) },
 	}, "pattern", "says")
 	if s.Pattern == nil {
@@ -551,17 +553,19 @@ func (a at) shapeIn(flags string) *Shape {
 }
 
 // pattern is one that a value is held to whole, so an author who leaves out the anchors
-// has not let one through that only contains a good one.
-func (a at) pattern(flags string) *regexp.Regexp {
+// has not let one through that only contains a good one. source is it as it is written,
+// without those ([Shape.InBrowser]).
+func (a at) pattern(flags string) (whole *regexp.Regexp, source string) {
 	p := a.phrase(maxPattern)
 	if p == "" {
-		return nil
+		return nil, ""
 	}
-	re, err := regexp.Compile(flags + `\A(?:` + p + `)\z`)
+	whole, err := regexp.Compile(flags + `\A(?:` + p + `)\z`)
 	if err != nil {
 		a.fail("is no pattern: %s", err)
+		return nil, ""
 	}
-	return re
+	return whole, flags + `(?:` + p + `)`
 }
 
 func (a at) keep(name string, half half) Keep {
@@ -577,7 +581,9 @@ func (a at) keep(name string, half half) Keep {
 		"issued": func(v at) { k.Issued = v.issued(half) },
 		"by":     func(v at) { by, k.By = v, oneOf(v, Bys) },
 		"pattern": func(v at) {
-			if k.Shape = (&Shape{Pattern: v.pattern("")}); k.Shape.Pattern != nil && len(k.Shape.parts()) == 0 {
+			k.Shape = &Shape{}
+			k.Shape.Pattern, k.Shape.source = v.pattern("")
+			if k.Shape.Pattern != nil && len(k.Shape.parts()) == 0 {
 				v.fail("names no part of the value, which is all it is for: write one as (?P<name>…)")
 			}
 		},
