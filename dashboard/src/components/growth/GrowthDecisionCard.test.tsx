@@ -204,7 +204,11 @@ test("a batch of ten replies shows every reply whole, under the review it answer
   expect(screen.getAllByRole("img", { name: "Rated 3 out of 5" })).toHaveLength(2);
   expect(screen.getByText("Reader 9")).toBeTruthy();
   expect(screen.getByText("Reply to a review, 10 of 10")).toBeTruthy();
-  expect(screen.getByText(/All 10 are published on Acme Shop,/)).toBeTruthy();
+  expect(
+    screen.getByText(
+      /All 10 are published on Acme Shop for everybody who can read them there, and allowed/,
+    ),
+  ).toBeTruthy();
 });
 
 test("an irreversible admin act is drawn in danger and held until the person confirms it", () => {
@@ -351,7 +355,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
   expect(screen.getByText("Notes that sync")).toBeTruthy();
   expect(screen.getByText("Notes for teams")).toBeTruthy();
   expect(screen.getByText(/Customers see all 2 on Acme Shop/)).toBeTruthy();
-  expect(screen.queryByText(/where anyone can read/)).toBeNull();
+  expect(screen.queryByText(/can read/)).toBeNull();
   expect(screen.getByText("What will change (2)")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /cannot be undone/ })).toBeTruthy();
 });
