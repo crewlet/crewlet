@@ -780,6 +780,31 @@ test("disconnecting the app the company keeps its tasks in says to choose anothe
   expect(screen.getByRole("link", { name: "Choose another" })).toBeTruthy();
 });
 
+// A CHECK THAT FAILED IS READ LIKE ONE THAT DID NOT: the engine recorded it, and dropped
+// what the check before it had found. Mutation: read the page again only after a success,
+// and the earlier check's finding stands below this one's answer.
+test("a failed Check now takes the earlier check's findings off the page", async () => {
+  const away = "Acme Ads could not be reached: the connection failed.";
+  const seen = structuredClone(answer);
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
+    integrations: seen,
+    check: () => {
+      seen.integrations[0]!.reconcile = {
+        phase: "activating",
+        last_error: "dial tcp: connection refused",
+        last_problem: away,
+      };
+      seen.tools![0]!.reason = away;
+      return engineJson({ error: "vendor_unreached", detail: `${away} Try again.` }, 502);
+    },
+  });
+  expect(await screen.findByText(expiring)).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+  expect(await screen.findByText(`${away} Try again.`)).toBeTruthy();
+  expect(await screen.findByText(away)).toBeTruthy();
+  expect(screen.queryByText(expiring)).toBeNull();
+});
+
 // THE AGENTS TAB COUNTS THE AGENTS THAT ARE ON, once the access answer has
 // said: one of SSH's agents. Mutation: count every agent and it reads more.
 test("the Agents tab counts the agents that are on", async () => {

@@ -805,20 +805,22 @@ export function useIntegrations(): Model {
       try {
         for (const kind of kinds)
           await rest.post(`/setup/integrations/${pathSegment(kind)}/check`, {});
-        watch();
         return null;
       } catch (err) {
         // ANOTHER PASS AT WORK, or this one, which goes on where its answer is
-        // no longer waited for. The page is to show what it finds.
+        // no longer waited for.
         const running =
           err instanceof RestError && (err.code === "pass_in_flight" || err.unanswered);
-        if (running) watch();
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
         const words =
           err instanceof RestError && !err.unanswered
             ? err.detail || err.sentence || "Refused."
             : refusalText(err);
         return { words, running };
+      } finally {
+        // A CHECK THAT FAILED IS RECORDED TOO, and took away what the one before it
+        // found: left unread, that stands under this one's answer as if it were its own.
+        watch();
       }
     },
     [setup.byKey, watch],
