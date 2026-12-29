@@ -615,7 +615,9 @@ describe("the stop", () => {
     fireEvent.click(act);
     const dialog = await screen.findByRole("alertdialog", { name: "Stop email on every server?" });
     expect(dialog.textContent).toContain(KEEPS);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
+    const stop = within(dialog).getByRole("button", { name: "Stop email" });
+    stop.focus();
+    fireEvent.click(stop);
     expect(await screen.findByText("Write why, for whoever finds email stopped.")).toBeTruthy();
     const foot = dialog.querySelector(".modal-outcome")!;
     expect(foot.textContent).toBe("Email wasn’t stoppedFix what is marked above.");
@@ -623,7 +625,7 @@ describe("the stop", () => {
     await waitFor(() => expect(document.activeElement).toBe(why));
     type(why, " a trial ");
     expect(foot.textContent).toBe("");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
+    fireEvent.click(stop);
     // THE ENGINE STILL ANSWERS THAT EMAIL IS ON, for some seconds: the page doesn't.
     expect(await screen.findByText(/^Email is stopped: nothing comes in/)).toBeTruthy();
     expect(calls.filter((c) => c.path === "/email/stop").map((c) => c.body)).toEqual([

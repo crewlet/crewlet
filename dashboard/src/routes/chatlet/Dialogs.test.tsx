@@ -363,7 +363,9 @@ describe("New room", () => {
     const { onClose } = await open({ kind: "new-room" });
     const name = await screen.findByLabelText(/^Name/);
     fireEvent.change(name, { target: { value: "launch" } });
-    fireEvent.click(screen.getByRole("button", { name: /create room/i }));
+    const create = screen.getByRole("button", { name: /create room/i });
+    create.focus();
+    fireEvent.click(create);
     expect(
       await screen.findByText("Another room already has that name. Pick another."),
     ).toBeTruthy();
