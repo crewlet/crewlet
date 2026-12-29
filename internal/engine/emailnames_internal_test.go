@@ -98,6 +98,40 @@ func TestAnyAnswerIsADNSServers(t *testing.T) {
 	}
 }
 
+// WHOEVER ASKED FIRST MAY BE THE LAST TO GIVE UP: the test asks, and so does each delivery. A silence from before
+// somebody else's answer is over, and takes back no yes. A name that was asked for behind that answer counts, though
+// the question began before it.
+//
+// Mutations, each red: let the last one to end have its say; go by when the question began.
+func TestASilenceFromBeforeAnAnswerIsOver(t *testing.T) {
+	t.Parallel()
+	for after, want := range map[time.Duration]coord.MailAnswer{
+		emailNameTime + time.Second: coord.MailYes, // while it asks for its second name
+		time.Second:                 coord.MailCantTell,
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+			e.startEmail(t.Context())
+			defer e.stopEmail()
+			time.Sleep(time.Second)
+			drops := func(kind string) { o.is(func(o *mailWorld) { o.drops = kind }) }
+			drops("MX")
+			first := make(chan error, 1)
+			go func() { first <- e.emailNamesAsked(t.Context()) }()
+			time.Sleep(after)
+			drops("")
+			second := e.emailNamesAsked(t.Context())
+			drops("MX")
+			if err := errors.Join(second, <-first); err != nil {
+				t.Fatal(err)
+			}
+			if got := emailSays(e, emailNamesTest); got.Answer != want {
+				t.Errorf("behind a question that nobody answered, and another %v after its beginning that was, the test says %+v, want %q", after, got, want)
+			}
+		})
+	}
+}
+
 // outages are the two ways in which the DNS finds nobody for a mail server: no DNS server says anything, or one has its
 // cache alone, since the line behind it is down.
 var outages = map[string]func(o *mailWorld, is bool){

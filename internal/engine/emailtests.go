@@ -57,8 +57,9 @@ type emailServer struct {
 	// proven is the way out for which every test that can hold back sending has said yes at one time,
 	// since email went on or the name led here again. The zero one is none.
 	proven emailLeavesBy
-	// silent is since when no DNS server has answered this one, zero while one does ([emailServer.heard]).
-	silent time.Time
+	// silent is since when no DNS server has answered this one, zero while one does, and answered when one did
+	// last ([emailServer.heard]).
+	silent, answered time.Time
 }
 
 // emailLeavesBy is what emails leave by: with another of these they need another entry, or reach

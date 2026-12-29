@@ -343,8 +343,9 @@ func emailAnswer(answers []coord.MailTest, name string) coord.MailTest {
 // cache, or is itself in charge of, it goes on saying while the line behind it is down and it finds nobody who
 // writes: the company's own domain first of all, so that is not asked for.
 func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
-	names, asked := e.emailOutside().names, time.Now()
+	names, asked := e.emailOutside().names, time.Time{}
 	answered := slices.ContainsFunc(emailWitnesses[:], func(w emailProvider) bool {
+		asked = time.Now()
 		asking, done := context.WithTimeout(ctx, emailNameTime)
 		defer done()
 		// What it begins with tells whoever reads a DNS server's log which test asks.
@@ -356,7 +357,7 @@ func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
 		return *emailUnanswered(emailNamesTest)
 	}
 	since := e.email.server.heard(asked, answered)
-	if answered {
+	if since.IsZero() {
 		return coord.MailTest{Answer: coord.MailYes, Said: "This machine's DNS servers answer."}
 	}
 	leaves := ", and nothing that your agents write leaves"
@@ -375,15 +376,16 @@ func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
 	return coord.MailTest{Answer: coord.MailNo, Said: said}
 }
 
-// heard notes whether a DNS server answered what was asked at asked, and is since when none has, zero
-// while one does.
+// heard notes whether a DNS server answered what was asked at asked, and is since when none has, zero while one
+// does. SEVERAL ASK AT ONCE, and a question that nobody answers ends long after one that somebody does: a silence
+// from before the last answer is over.
 func (s *emailServer) heard(asked time.Time, answered bool) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
 	case answered:
-		s.silent = time.Time{}
-	case s.silent.IsZero():
+		s.answered, s.silent = time.Now(), time.Time{}
+	case s.silent.IsZero() && !asked.Before(s.answered):
 		s.silent = asked
 	}
 	return s.silent
