@@ -57,7 +57,7 @@ email:
 - `footer` stands below every email: your company's details and a link to your privacy notice. That notice should say that an AI reads and answers, and [who else sees the emails](#what-the-makers-of-the-models-see).
 - `postmaster` is the agent who reads what is written to `postmaster@` and `abuse@`.
 - `checks` names the two models, each an entry of `providers.llm` or a `fleet:`. The first reads every email. The second has to agree before one is refused.
-- `never_send` is what must never leave, in your own words.
+- `never_send` is what no email to somebody outside may say, in your own words.
 
 [The reference](../getting-started/configuration.md#agents-email) has the bounds of each. Leave `enabled` out for now, and write the file into the settings with `crewlet config import company.yaml`.
 

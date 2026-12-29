@@ -28,11 +28,11 @@ type EmailChecks struct {
 	// top of the company's own.
 	TokenBudget TokenBudget `yaml:"token_budget,omitempty" json:"token_budget,omitzero" desc:"The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."`
 
-	NeverSend string `yaml:"never_send,omitempty" json:"never_send,omitempty" js:"maxlen=4000" desc:"What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt."`
+	NeverSend string `yaml:"never_send,omitempty" json:"never_send,omitempty" js:"maxlen=4000" desc:"What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes to somebody outside the company reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt."`
 }
 
 // maxNeverSend bounds `email.checks.never_send`, in characters: about 1,000 tokens, which
-// the check of every email that goes out pays again.
+// the check of every email that goes to somebody outside pays again.
 const maxNeverSend = 4000
 
 // What each check's model is there for, where email can't be on without it.
@@ -122,10 +122,10 @@ func (c *Company) validateEmailChecks(path Path) error {
 	p.wrap(checks.TokenBudget.validate(at(path, "token_budget")))
 	if n := utf8.RuneCountInString(checks.NeverSend); n > maxNeverSend {
 		p.add(at(path, "never_send"), ErrOutOfRange, "the text runs to %d characters; shorten it to "+
-			"at most %d, since the check of every email that goes out reads all of it", n, maxNeverSend)
+			"at most %d, since the check of every email that goes to somebody outside reads all of it", n, maxNeverSend)
 	}
 	p.addCredentials(at(path, "never_send"), checks.NeverSend, "the text reaches a model with every "+
-		"email that goes out")
+		"email that goes to somebody outside")
 	return p.err()
 }
 

@@ -1490,7 +1490,7 @@
           ]
         },
         "never_send": {
-          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
+          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes to somebody outside the company reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
           "maxLength": 4000,
           "type": [
             "string",
