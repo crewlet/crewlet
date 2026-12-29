@@ -136,7 +136,7 @@ func (s *Store) Comment(ctx context.Context, actor Actor, pageID string,
 		comment, err = s.landedComment(ctx, Comment{
 			V: DocumentVersion, ID: opID, PageID: pageID, Body: body,
 			ReplyTo: comment.ReplyTo,
-		}, opID)
+		}, opID, result)
 		return comment, written, err
 	}
 	return comment, written, nil
@@ -236,7 +236,7 @@ func (s *Store) EditComment(ctx context.Context, actor Actor, pageID,
 	if result.Collapsed {
 		out, err = s.landedComment(ctx, Comment{
 			V: DocumentVersion, ID: commentID, PageID: pageID,
-		}, opID)
+		}, opID, result)
 		return out, written, err
 	}
 	return out, written, nil
