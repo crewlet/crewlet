@@ -497,7 +497,7 @@ func collectorNodeOn(t *testing.T, source collect.Source,
 	}
 	e := &Engine{id: "data-a",
 		backends: &Backends{Fleet: fleet, Objects: stores},
-		objects:  &objectStore{store: store, follows: startRunning(t.Context(), stores.Run)}}
+		objects:  &objectStore{store: store, follows: startRunning(t.Context(), func(ctx context.Context) { stores.Run(ctx, func() {}) })}}
 	t.Cleanup(e.stopFollowingObjects)
 	duty := newCollectorDuty(c, copiesNamedBy(refs), nil)
 	e.objects.duty.Store(duty)
