@@ -56,6 +56,21 @@ func hasNothingToReanchor(t *testing.T, name string, in ReanchorInputs, served b
 	}
 }
 
+// A PEER GOES ON SERVING THE LOG WHERE A TRIM TOOK THE LAST RECORD IT HAD READ, and its rows end at a barrier after that:
+// nothing of it is lost, and an answer on another node opens no generation that would stop it.
+//
+// Mutation: take rows that went on past what was read for ones without it, where that can't be compared any more.
+func TestAPeerServesTheLogPastATrimOfWhatItHadRead(t *testing.T) {
+	t.Parallel()
+	log := stoodLog{3: atHour(3), 4: atHour(4), 5: atHour(5)} // begins at 3
+	peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0),
+		Runs: true, AsksNothing: true, Stood: coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 2, StoredAt: atHour(2)}}
+	nodes, err := ServedBy(t.Context(), log, LogEnds{First: 3, Last: 5}, Position{Seq: 4}, []PeerStanding{peer})
+	if err != nil || !slices.Equal(nodes, []string{"node-b"}) {
+		t.Errorf("%v serve the log (%v), want node-b", nodes, err)
+	}
+}
+
 // A NODE THAT ASKS TAKES THE ROWS OF ONE THAT STANDS FURTHER, and no flag opens a generation past it: not from rows below
 // a trim's floor either, from which the force flag takes a node past peers that it can't evict.
 //

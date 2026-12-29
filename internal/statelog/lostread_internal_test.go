@@ -90,6 +90,8 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		"asked, and the log holds it again":      {rows: &rows{live, 0, 4, 4}, known: asks(stood(0, 5, 5))},
 		"asked, over rows past the log's end":    {rows: &rows{live, 0, 9, 9}, known: asks(stood(0, 7, 7)), by: WitnessNode},
 		"asked about a log that was deleted":     {rows: &rows{gone, 0, 9, 10}, known: asks(other), by: WitnessNode},
+		"the rows went on, on a deleted log":     {rows: &rows{gone, 0, 10, 10}, known: []KnownRead{says(WitnessNode, other)}},
+		"they did, and past the log's end":       {rows: &rows{live, 0, 9, 9}, known: []KnownRead{says(WitnessNode, stood(0, 7, 7))}},
 	} {
 		if c.rows != nil {
 			rowsAt(t, estate, name, c.rows.created, c.rows.gen, c.rows.seq, atHour(c.rows.stored))
