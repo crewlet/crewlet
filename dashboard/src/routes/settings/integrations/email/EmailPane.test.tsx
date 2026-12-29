@@ -1034,7 +1034,8 @@ test("what the engine raises of email stands on its page, by the server it is ab
                 kind: "email_not_taken",
                 since: STOP.at,
                 title: "Emails to your agents are turned away",
-                person: "People who write to your agents get no answer for now, because their emails are turned away.",
+                person:
+                  "People who write to your agents get no answer for now, because their emails are turned away.",
               },
               { kind: "wal_large", since: STOP.at, title: "Another matter", person: "Not here." },
             ],
