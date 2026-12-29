@@ -601,7 +601,7 @@ Every data node takes and offers its own, whether or not it may write the estate
 
 A declined take is retried, not left for an interval:
 
-- A decline a boot settles by itself (`unhydrated`, `sole_node`, `lagging`): retried after a second, doubling to thirty seconds, and the moment each log first catches up.
+- A decline a boot settles by itself (`unhydrated`, `sole_node`, `lagging`), or the next heartbeat (`unjudged`): retried after a second, doubling to thirty seconds, and the moment each log first catches up.
 - Any other decline, or a failed take: every thirty seconds.
 - `recent`, once the artefact found has aged past `snapshot_interval`.
 
@@ -641,6 +641,7 @@ Every skip is published on the node's own register row, so a failed join has an 
 | `ahead_of_log` | this node's checkpoint is past the log's end, so its rows are keyed to a sequence space the stream no longer has |
 | `log_diverged` | the log holds, at this node's checkpoint, another record than the one it consumed there (a broker restored from an older copy and written past these rows), so they are a history the log does not continue |
 | `read_before` | this node [had read more of a log](#a-log-that-ends-before-what-this-node-had-read) than its rows and the log hold now, and nobody has decided about it yet |
+| `unjudged` | its rows came with a peer's snapshot, and it hasn't held yet against them [what it had read before](#a-log-that-ends-before-what-this-node-had-read). A heartbeat does that within seconds. If it stays, the log says why (`statelog_read_before_unjudged`) |
 | `generation_passed` | a peer [re-anchored](#re-anchoring-a-recreated-or-restored-log) a log past this node's rows, so nobody could adopt a copy of them, and this node needs the room for that peer's snapshot |
 | `recreated` | a log was deleted and built again under this node's rows |
 | `recent` | the newest artefact is younger than `snapshot_interval` **and names every domain this node runs, at the generation this node is on**; a young artefact short of a domain is replaced at once (`statelog_snapshot_recent_but_short`), because no joiner can adopt it (see [Running a Fleet](fleet.md#draining-and-rolling-upgrades)), and so is one a peer just asked for more than. And see below |

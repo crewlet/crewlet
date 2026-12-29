@@ -528,6 +528,15 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 				}
 			} else if err := running.runner.StreamIdentity(); err != nil || running.runner.LostRead() != nil {
 				t.Errorf("on rows that hold it, it asks %+v and refuses with %v", running.runner.LostRead(), err)
+			} else {
+				for _, on := range s.running() { // the beat of this test judges that one log alone
+					s.judgesReadAgain(ctx, on)
+				}
+				snap := donatesTo(t, s, t.TempDir())
+				waitUntil(t, 20*time.Second, "a snapshot of the rows once they are judged", func() bool {
+					_, err := snap.Take(ctx)
+					return err == nil
+				})
 			}
 		})
 	}
@@ -598,9 +607,9 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 
 // A NODE THAT STOPS BEFORE A BEAT HAS JUDGED ADOPTED ROWS still says in its own database what it had read itself, not where
 // the donor stands, and its next start asks about that. The donor's newest record is stored later, so written down it would
-// win over what the register says as well.
+// win over what the register says as well. Nor does a snapshot say it, whose manifest the start reads too.
 //
-// Mutation: write at the stop how far the rows reach, judged or not.
+// Mutations: write at the stop how far the rows reach, judged or not; take a snapshot of rows that nobody has judged.
 func TestAStopBeforeAdoptedRowsAreJudgedKeepsWhatTheNodeHadRead(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
@@ -641,6 +650,10 @@ func TestAStopBeforeAdoptedRowsAreJudgedKeepsWhatTheNodeHadRead(t *testing.T) {
 	if err != nil || !later || !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("the rows reach %+v (%v) and nobody has judged them: %v, want a record stored after %s", now, err,
 			running.unjudged.Load(), had.StoredAt)
+	}
+	_, err = donatesTo(t, s, t.TempDir()).Take(ctx)
+	if why, _ := statelog.Skipped(err); why != statelog.SkipUnjudged {
+		t.Errorf("a snapshot of the rows before they are judged ends in %v, want it skipped as %q", err, statelog.SkipUnjudged)
 	}
 	s.stop()
 	beatEnds()
