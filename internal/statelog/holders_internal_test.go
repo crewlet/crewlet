@@ -83,3 +83,22 @@ func TestWhoMayHoldALostRecord(t *testing.T) {
 		t.Errorf("who holds each of two records: %+v (%v), want a proven and c unread for the first", found, err)
 	}
 }
+
+// TWO NODES THAT LACK DIFFERENT RECORDS SEND THEIR OPERATOR TO THE SAME ONE, since who holds most goes by what the newest
+// generation was opened over. Were each to go by what it lacks itself, a would name b, and b would name a.
+//
+// Mutation: go by what the node asked lacks.
+func TestTwoNodesThatLackDifferentRecordsNameTheSameOne(t *testing.T) {
+	t.Parallel()
+	of := func(seq uint64, node string) LostRecord {
+		return LostRecord{Held: HeldRecord{Seq: seq}, Holders: []LostHolder{{RegisterRow: RegisterRow{Node: node}, Proven: true}}}
+	}
+	kept := []LostRecord{of(6, "a"), of(4, "b")}
+	for asked, lacks := range map[string]LostRecord{"a": kept[1], "b": kept[0]} {
+		in := ReanchorInputs{Node: asked, Kept: kept, Followed: &Followed{Held: []LostRecord{lacks}}}
+		other := map[string]string{"a": "b", "b": "a"}[asked]
+		if most := in.keepMost([]string{other}); len(most) != 1 || most[0] != "a" {
+			t.Errorf("asked on %s, %q hold most, want a alone, which holds the newest record", asked, most)
+		}
+	}
+}
