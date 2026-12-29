@@ -38,6 +38,10 @@ const (
 	// VerifyWorks is the vendor accepting the credential.
 	VerifyWorks VerifyOutcome = "works"
 
+	// VerifyPartly is the vendor accepting it, and something it was given for
+	// not working all the same: a second key it refused, a right it lacks.
+	VerifyPartly VerifyOutcome = "partly"
+
 	// VerifyRefused is the vendor answering and refusing it. Only the
 	// vendor's own refusal is this: a refusal is a claim, and a timeout or
 	// an outage reported as one sends a person to rotate a key that works.
@@ -55,7 +59,7 @@ const (
 
 // VerifyOutcomes is every outcome, in the order a reader meets them.
 var VerifyOutcomes = []VerifyOutcome{
-	VerifyWorks, VerifyRefused, VerifyUnreachable, VerifyUnchecked,
+	VerifyWorks, VerifyPartly, VerifyRefused, VerifyUnreachable, VerifyUnchecked,
 }
 
 // Valid reports whether o is an outcome this build knows.
@@ -84,6 +88,10 @@ type Verdict struct {
 
 	// Warnings are what a person has to act on, each with its action.
 	Warnings []Warning `json:"warnings,omitempty"`
+
+	// Said is what a program or a network said of the failure, word for word,
+	// where Summary says it in a person's. A form folds it away.
+	Said string `json:"said,omitempty" untrusted:"fence"`
 }
 
 // Fact is one thing a check read, as a label and its value.
@@ -110,7 +118,8 @@ type Warning struct {
 	Action string `json:"action"`
 }
 
-// Detail is what a verdict says after its Summary: a [Fact] or a [Warning].
+// Detail is what a verdict says after its Summary: a [Fact], a [Warning] or what
+// was [Said].
 type Detail interface {
 	addTo(v *Verdict)
 }
@@ -132,6 +141,11 @@ func (w Warning) addTo(v *Verdict) {
 		v.Warnings = append(v.Warnings, w)
 	}
 }
+
+// Said is a failure's own words ([Verdict.Said]).
+type Said string
+
+func (s Said) addTo(v *Verdict) { v.Said = strings.TrimSpace(string(s)) }
 
 // NothingStored is the fact every unreachable verdict ends on: a check stores
 // nothing, and a person reading that the vendor did not answer is owed that.
@@ -227,6 +241,12 @@ func NotCheckable(app, field string) error {
 // Works is the verdict for an accepted credential.
 func Works(summary string, details ...Detail) Verdict {
 	return verdict(VerifyWorks, summary, details)
+}
+
+// Partly is the verdict for an accepted credential beside something that does not
+// work, each named by a warning.
+func Partly(summary string, details ...Detail) Verdict {
+	return verdict(VerifyPartly, summary, details)
 }
 
 // Refused is the verdict for a credential the vendor answered and refused

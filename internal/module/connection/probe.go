@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -242,8 +244,8 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 		return setup.Verdict{}, setup.Unusable("Sign in to " + app + " again for the company first.")
 	}
 	said := setup.SaidBy(app, no.Says)
-	if no.Status == 0 && (no.Outcome == module.Down || no.Outcome == module.Wrong) {
-		return setup.Judge(setup.Failure{App: app, Err: &url.Error{Op: no.Method, URL: no.Address, Err: no.Err}}, ""), nil
+	if no.Unanswered() {
+		return c.outOfReach(no, no.Error()), nil
 	}
 	switch no.Outcome {
 	case module.Refused:
@@ -258,6 +260,47 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 	default:
 		return setup.Unreachable(app+" could not answer, so it could not say whether this works.", said), nil
 	}
+}
+
+// outOfReach is a vendor that gave no answer, whose silence somebody told as said.
+func (c *Connection) outOfReach(no *call.Error, said string) setup.Verdict {
+	v := setup.Judge(setup.Failure{App: c.Module.Title, Err: &url.Error{Op: no.Method, URL: no.Address, Err: no.Err}}, "")
+	v.Said = said
+	return v
+}
+
+// plainly is a look's fault with what it comes to in a person's words, where the vendor's
+// silence is all of it.
+func (c *Connection) plainly(err error) error {
+	no, _ := silence(err)
+	switch {
+	case no == nil:
+		return err
+	case errors.Is(no.Err, context.DeadlineExceeded):
+		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err}
+	}
+	return &integration.Plain{Says: c.outOfReach(no, "").Summary, Err: err}
+}
+
+// why is how a finding tells that a run came to nothing: that the vendor is out of reach, or
+// the run's own word.
+func (c *Connection) why(err error, run *host.RunError) string {
+	if plain, ok := errors.AsType[*integration.Plain](c.plainly(err)); ok {
+		return plain.Says
+	}
+	return run.Why
+}
+
+// silence is the request behind err that the vendor never answered, the engine's own or the
+// module's program's, with how whoever made it tells that. It is nil for any other fault.
+func silence(err error) (*call.Error, string) {
+	if away, ok := errors.AsType[*ask.Unreached](err); ok {
+		return away.No, away.Said()
+	}
+	if no, ok := errors.AsType[*call.Error](err); ok && no.Unanswered() {
+		return no, no.Error()
+	}
+	return nil, ""
 }
 
 // expiry is when the credentials a check was made with end, where its answer

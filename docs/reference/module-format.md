@@ -79,7 +79,7 @@ A test of one path takes one of `not`, `has` and `present`, and no two.
 
 ### Words for people
 
-Where a table says *words*, the text may name what is on the vendor's screen as `**API keys**` or `**Settings > API keys**`, and link with `[words](https://…)`. Nothing else is markup. It may name an open answer of the form, such as `{company.account}`. A *sentence* is plain text on one line.
+Where a table says *words*, the text may name what is on the vendor's screen as `**API keys**` or `**Settings > API keys**`, and link with `[words](https://…)`. Nothing else is markup. It may name an open answer of the form, such as `{company.account}`, inside a name in bold too; until that is answered, a person reads the setting's `example`, or what the setting is called. What a program says of the company or an agent, and what to do about it, may name what is on the screen in bold and nothing else. A *sentence* is plain text on one line.
 
 ## The definition
 

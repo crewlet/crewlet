@@ -61,6 +61,27 @@ func TestAnUnreachableVendorIsStillAWait(t *testing.T) {
 	}
 }
 
+// WHAT A FAULT COMES TO IS KEPT BESIDE IT, where whoever met it says that, and goes with
+// it. Mutation: leave the sentence of the last fault where the next has none.
+func TestAFaultKeepsWhatItComesTo(t *testing.T) {
+	now := time.Now().UTC()
+	refused := errors.New(`Get "https://desk.example.com/api": dial tcp 192.0.2.1:443: connection refused`)
+	plain := fmt.Errorf("desk: %w", &Plain{Says: "Acme Desk could not be reached.", Err: refused})
+	said, _ := Observe(State{}, "desk", nil, plain, now)
+	if said.LastProblem != "Acme Desk could not be reached." || !strings.Contains(said.LastError, refused.Error()) {
+		t.Errorf("it keeps %q beside %q", said.LastProblem, said.LastError)
+	}
+	leaving, _ := ObserveTeardown(State{}, "desk", plain, now)
+	if leaving.LastProblem != said.LastProblem {
+		t.Errorf("a teardown keeps %q", leaving.LastProblem)
+	}
+	for name, err := range map[string]error{"another fault": refused, "no fault": nil} {
+		if next, _ := Observe(said, "desk", nil, err, now); next.LastProblem != "" || (next.LastError != "") != (err != nil) {
+			t.Errorf("after %s it still says %q beside %q", name, next.LastProblem, next.LastError)
+		}
+	}
+}
+
 // The status rule is one rule, and the statuses that are NOT refusals matter
 // as much as the ones that are: a rate limit and a 5xx both clear on their
 // own, and reporting either as the operator's job sends somebody to rotate a

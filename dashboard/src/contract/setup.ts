@@ -276,7 +276,7 @@ export interface SetupSeatState {
 }
 
 /** What a Test of a typed credential found (`setup.VerifyOutcomes`). */
-export type VerifyOutcome = "works" | "refused" | "unreachable" | "unchecked";
+export type VerifyOutcome = "works" | "partly" | "refused" | "unreachable" | "unchecked";
 
 /** One thing a Test read: a term and its value. */
 export interface SetupVerdictFact {
@@ -292,12 +292,14 @@ export interface SetupVerdictWarning {
   action: string;
 }
 
-/** A Test's answer: one sentence beside the control, the facts it read and the warnings it raises. */
+/** A Test's answer: one sentence, the facts it read and the warnings it raises. */
 export interface SetupVerdict {
   outcome: VerifyOutcome;
   summary: string;
   facts?: SetupVerdictFact[];
   warnings?: SetupVerdictWarning[];
+  /** What a program or a network said of the failure, word for word. */
+  said?: string;
 }
 
 /** A consent sign-in (`POST /setup/integrations/{kind}/consent`, `GET /setup/consent-sign-ins/{id}`). */

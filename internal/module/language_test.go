@@ -337,7 +337,7 @@ func TestWordsHaveThreePartsAndNoMore(t *testing.T) {
 func TestATextIsFilledForWhoReadsIt(t *testing.T) {
 	text := vendortext.Text{
 		vendortext.W("In "), vendortext.W("{company.title}'s settings").At("https://acme.example.com/{company.path}/x"),
-		vendortext.W(" paste "), vendortext.UI("Webhooks", "{company.path}"),
+		vendortext.W(" name it "), vendortext.UI("Webhooks", "crewlet-{company.path}"),
 	}
 	fill := func(values map[string]string) vendortext.Text {
 		return Words(text, func(place string, link bool) (string, bool) {
@@ -352,9 +352,9 @@ func TestATextIsFilledForWhoReadsIt(t *testing.T) {
 	if whole[1].Text != "Acme's settings" || whole[1].URL != "https://acme.example.com/a%20b/x" {
 		t.Errorf("filled it is %+v", whole)
 	}
-	// A name on the vendor's screen is the vendor's, and stays as it was written.
-	if !slices.Equal(whole[3].UI, []string{"Webhooks", "{company.path}"}) {
-		t.Errorf("the vendor's own words became %q", whole[3].UI)
+	// A NAME TO GIVE THERE HOLDS PLACES TOO. Mutation: fill the words and the link alone.
+	if !slices.Equal(whole[3].UI, []string{"Webhooks", "crewlet-a b"}) {
+		t.Errorf("the name to give became %q", whole[3].UI)
 	}
 	half := fill(map[string]string{"company.title": "Acme"})
 	if half[1].Text != "Acme's settings" || half[1].URL != "" {
@@ -363,8 +363,9 @@ func TestATextIsFilledForWhoReadsIt(t *testing.T) {
 	if none := fill(nil); none[1].Text != "{company.title}'s settings" || none[0].Text != "In " {
 		t.Errorf("without a value it is %+v", none)
 	}
-	if text[1].Text != "{company.title}'s settings" || !strings.Contains(text[1].URL, "{company.path}") {
-		t.Errorf("filling a text changed the definition's own: %+v", text[1])
+	if text[1].Text != "{company.title}'s settings" || !strings.Contains(text[1].URL, "{company.path}") ||
+		text[3].UI[1] != "crewlet-{company.path}" {
+		t.Errorf("filling a text changed the definition's own: %+v", text)
 	}
 }
 

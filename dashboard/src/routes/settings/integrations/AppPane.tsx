@@ -354,6 +354,7 @@ export function AppPane({
       stepsOpen={stepsOpen}
       onStepsOpen={setStepsOpen}
       rotate={open === "key" ? (rotateIssue?.problem ?? "") : undefined}
+      rotateAt={open === "key" ? rotateIssue?.keyAt : undefined}
       onClose={closeForm}
       onDone={afterWrite}
     />
