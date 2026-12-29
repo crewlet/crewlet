@@ -521,12 +521,12 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 // check goes on without it, is shown below its name that it stood there, and the log has its number. THE HOUR RUNS
 // FROM THE FIRST FAILURE until that email can be read again or is erased, however far apart the tries are, for all
 // that are lost at once, and on each server anew. A store that is away begins no such hour and ends none, and one
-// that is erased is never passed over. Nor is the email that is answered.
+// that is erased is never passed over. Nor is the email that is answered, by the answer to it alone.
 //
 // Mutation: go on at once or never, forget the first failure where the tries lie apart or the store goes away, or
 // remember it where the email was read since, take a store that is away or an email that is erased for one that is
 // lost, begin the hour of one behind that of another, on its page or on the next, leave out the remark or the
-// name, log nothing, or at each try, or go on without what is answered.
+// name, log nothing, or at each try, go on without what is answered, or not without the newest one on the way in.
 func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 	logs := captureLogs(t)
 	const emails = 7 // on three pages
@@ -677,11 +677,26 @@ func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 	}
 
 	e := starts()
+	loses(fails{gone, []int{emails - 1}})
 	for _, after := range []time.Duration{0, 3 * time.Hour, 24 * time.Hour} {
 		now = now.Add(after)
-		loses(fails{gone, []int{emails - 1}})
 		if _, err := e.letterOf(t.Context(), b, answer); !errors.Is(err, gone) || errors.Is(err, errEarlierAwaited) {
 			t.Errorf("%s after the last try the email that is answered counts as one before it: %v", after, err)
+		}
+	}
+	// THE NEXT EMAIL OF THEIRS WAITS FOR IT AS FOR ANY OTHER, though it is the newest, or the only one before it,
+	// and no longer on the server that has failed to read it for that answer.
+	name, _ := says(emails - 1)
+	for _, those := range [][]email.Earlier{next.Joins.Emails, next.Joins.Emails[:1]} {
+		other := starts()
+		if _, err := (emailChecker{other}).earlier(t.Context(), those); !errors.Is(err, errEarlierAwaited) {
+			t.Errorf("behind %d emails, of which the newest is lost, another server doesn't wait: %v", len(those), err)
+		}
+		now = now.Add(emailTextAwaited)
+		for _, server := range []*Engine{e, other} {
+			if shown, err := (emailChecker{server}).earlier(t.Context(), those); err != nil || !strings.HasPrefix(shown, mailcheck.Lost(name)) {
+				t.Errorf("behind %d emails, of which the newest has been lost for an hour, a check is shown %q: %v", len(those), shown, err)
+			}
 		}
 	}
 }
