@@ -980,6 +980,41 @@ func TestAPageOfTheSkillsSpaceWakesNobody(t *testing.T) {
 	}
 }
 
+// AN APP DELIVERS AS LATE AS ITS OWN RETRIES GO, OR AS FAR BACK AS IT IS ASKED TO SEND ONE AGAIN,
+// whichever is longer: a message that says nothing of when it is from may be as old as that.
+//
+// Mutation: go by the retries alone, or by the file alone where it names the shorter time.
+func TestAnAppDeliversAsLateAsItIsAskedTo(t *testing.T) {
+	const id = "  id: id\n"
+	reg := registry(t)
+	reg.SetAccounts(notify.Accounts{"team_talk": moduleAccounts})
+	for missed, want := range map[string]time.Duration{
+		"":    notify.ModuleDeliveryWindow,
+		"72h": notify.ModuleDeliveryWindow,
+		"98h": 98 * time.Hour,
+	} {
+		file := moduletest.Lounge
+		if missed != "" {
+			file = strings.Replace(file, id, "  missed: {by: program, horizon: "+missed+"}\n"+id, 1)
+		}
+		d, err := module.Parse([]byte(file))
+		if err != nil || (d.Webhook.Missed != nil) != (missed != "") {
+			t.Fatalf("the premise: a chat that is asked %q far back is %+v (%v)", missed, d, err)
+		}
+		m := &moduleRig{coord: coordmemory.NewFleet()}
+		parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "team_talk", Definition: d, Follows: m, Counter: m, Claims: m,
+			Org: company(), Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(
+			`{"id": "1", "type": "message", "from": "u-x", "text": "Look.", "named": ["u-ana"], "channel": "C-1", "message": "2.5"}`)}, reg)
+		if err != nil || len(routed) != 1 || routed[0].Sequenced != (notify.Sequenced{Late: want}) {
+			t.Errorf("a chat that is asked %q far back delivers %+v (%v), want one message as late as %v", missed, routed, err, want)
+		}
+	}
+}
+
 // A MESSAGE IN THE COMPANY'S CHAT IS ONE OF ANY CHAT'S: it is found again where that reads
 // it, for the indicator, for the thread before it and for the run that is at work there,
 // which is handed it as its writer's words. The agent is told its id, by which the app's own
