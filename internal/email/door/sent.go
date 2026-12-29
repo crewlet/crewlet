@@ -52,7 +52,7 @@ func doubt(p mailproof.Result, from, to mailtext.Address, h mailread.Header) ema
 func isNamedByHim(p mailproof.Result, to mailtext.Address, h mailread.Header) bool {
 	openTo := slices.Contains(p.Unproven, mailproof.LineTo)
 	signedCc := len(h.Cc) > 0 && !slices.Contains(p.Unproven, mailproof.LineCc)
-	if isNamed(h.To, to) && !(openTo && signedCc) {
+	if isNamed(h.To, to) && (!openTo || !signedCc) {
 		return true
 	}
 	return isNamed(h.Cc, to) && (openTo || signedCc)
