@@ -1052,6 +1052,7 @@ A [module](../getting-started/configuration.md#connecting-an-installed-module) c
 - **What comes back is somebody else's words**, so it stands in a [fence](../concepts/agent-runtime.md). Where the file names the parts of the answer that matter, the agent reads those alone. An answer over 64 KiB is refused, and the agent is told how to ask for less.
 - **A write that got no answer may have been done.** The agent is told so, and told to look before it asks again. The engine never sends one twice. A program that ends without an answer after it asked for a change is one too.
 - **A missing or refused key is a person's to fix.** The agent is told which one and where it is filled in, and to pass that on.
+- **Where the app says no**, the agent reads the app's own words and whose account they were about: the company's, or its own with the level it has here. The level may not be the reason, but it is the one an administrator can change in Crewlet.
 - **A call is held to what the module says now.** An agent turned off or lowered, or a module updated, while a run is going has its next call refused and nothing sent.
 
 #### An app's own MCP servers

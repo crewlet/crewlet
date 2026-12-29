@@ -294,7 +294,7 @@ A change that still holds is sent from your own session, exactly as previewed: `
 
 Once it is sent, the page reports it (`POST /advisor/findings/{id}/applied`). The engine checks that the configuration now holds the change and marks the finding **applied**. Its class's next runs then check the change's effect: a condition they no longer find closes as fixed by it; one still found when its horizon passes on the fleet's time (an hour for a setting or an alarm, two hours for an error that keeps coming back, a week for a pattern of the week's work; never early, at most 40 seconds late) reopens as **ineffective**, and that change is never offered for it again: the next option is, or Ask Crewlet is asked what else would clear it.
 
-A fix that is not a change (opening a page or a setting, a step outside the engine, an atlas tool call, a draft with Ask Crewlet) is re-checked the same way before you act on it, and the engine sends nothing.
+A fix that is not a change (opening a page or a setting, a step outside the engine, an atlas tool call, a draft with Ask Crewlet) is re-checked the same way before you act on it, and the engine sends nothing. A step at an integration that has no link of its own names the integration's page under Settings, Integrations.
 
 ## The weekly report
 
