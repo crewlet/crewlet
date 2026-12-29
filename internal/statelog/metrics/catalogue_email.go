@@ -10,19 +10,21 @@ func emailInstruments() []Instrument {
 				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
 				"keep their emails and come again for some days. A 1 is not yet a server that takes " +
 				"email: while a checking model can't be asked, or there is no room for an email, an open " +
-				"door tells everybody to come again. The alarm `email_not_taken` counts both, and " +
-				"`crewlet email status` says which test it is and what to do.",
+				"door tells everybody to come again, and strangers while others have every connection that " +
+				"it keeps for them. The alarm `email_not_taken` counts all of it, and `crewlet email " +
+				"status` says which test it is and what to do.",
 		},
 		{
 			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"outcome"},
 			Shows: "Connections to this server's port for email, by what became of each: `open` (it began to " +
 				"bring an email), `silent` (it brought none, as a load balancer that looks whether the " +
-				"server is well), or turned away with \"try again later\", as `closed` (no email is taken " +
-				"at the moment), `private_client` (it brought one from an address inside a network), " +
-				"`no_proxy_line` (a load balancer of `mail.trusted_proxies` didn't say whose connection " +
-				"it is), `unlisted_proxy` (one that isn't listed there said it), `busy` (200 are open " +
-				"already) or `network_busy` (too many from one network). A run of `private_client`, " +
+				"server is well, or said nothing while others found no room), or turned away with \"try " +
+				"again later\", as `closed` (no email is taken at the moment), `private_client` (it " +
+				"brought one from an address inside a network), `no_proxy_line` (a load balancer of " +
+				"`mail.trusted_proxies` didn't say whose connection it is), `unlisted_proxy` (one that " +
+				"isn't listed there said it), `busy` (200 are open already, or the 180 that strangers may " +
+				"have) or `network_busy` (too many from one network). A run of `private_client`, " +
 				"`no_proxy_line` or `unlisted_proxy` with no `open` is a load balancer or a router " +
 				"that hides who comes, and no email arrives: have it hand connections on with the " +
 				"address they came from, or say it in the PROXY protocol and list its address.",
@@ -36,8 +38,9 @@ func emailInstruments() []Instrument {
 				"and nothing is kept), `automatic`, `returned` and `again` are a yes. `alone`, " +
 				"`unfinished` and what begins with `later_` are \"try again later\", by who had no " +
 				"answer: `later_dns`, `later_word` (no word from the check in time), `later_checks`, " +
-				"`later_book`, `later_directory`, `later_server`, `later_place`, `later_room`, " +
-				"`later_closed` (this server stopped taking email while it was brought) or " +
+				"`later_book`, `later_directory`, `later_server`, `later_place` (others had every place " +
+				"at the check that it could have), `later_room`, `later_closed` (this server stopped " +
+				"taking email while it was brought) or " +
 				"`later_fault`, a fault in Crewlet. All others are a no for good, by the rule that said " +
 				"it: a run of `stopped` is the check at work, and one of `unproven` mostly senders that " +
 				"nobody knows. What agents send is in `crewlet.email.tries`.",

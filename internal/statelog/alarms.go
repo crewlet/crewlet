@@ -659,11 +659,12 @@ type Reading struct {
 	// server, and on which Linux, empty where every one is locked in.
 	EmailLockOpen string
 
-	// EmailShutFor is for how long none of the company's servers has taken email,
-	// though it is on, and EmailShutWhy what this one's tests say of that, or that no
-	// live node is a mail server, in whole sentences. EmailHiddenFor is for how long
-	// this server has turned away whoever came, since nobody can tell who that is,
-	// EmailHidden how many that were and EmailHiddenWhy what hides them.
+	// EmailShutFor is for how long none of the company's servers has taken email, or
+	// had room for a stranger's, though it is on, and EmailShutWhy what this one's
+	// tests say of that, or that no live node is a mail server, in whole sentences.
+	// EmailHiddenFor is for how long this server has turned away whoever came, since
+	// nobody can tell who that is, EmailHidden how many that were and EmailHiddenWhy
+	// what hides them.
 	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
 	// a mail server that nobody meant to be one while a live one was meant.
 	EmailShutFor   time.Duration
@@ -2057,12 +2058,12 @@ var table = []rule{
 	{
 		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
 		kind:  KindEmailNotTaken,
-		title: "Your agents get no email",
-		person: "People who write to your agents get no answer, because no server takes their emails. " +
+		title: "Emails to your agents are turned away",
+		person: "People who write to your agents get no answer for now, because their emails are turned away. " +
 			"Do what the details say.",
 		fires: func(r Reading) (string, bool) {
 			if r.EmailShutFor > EmailNotTakenAlarm {
-				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
+				return fmt.Sprintf("for %s no server has taken everybody's email for the agents, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
 			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
@@ -2070,11 +2071,12 @@ var table = []rule{
 		},
 		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
 			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
-			"each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
-			"sent an email, so none is taken: have the load balancer or the router hand connections on with " +
-			"the address they came from. One that can't do that has to say it in the PROXY protocol, and " +
-			"its address has to stand in the server's `mail.trusted_proxies`: turn on whichever of the two " +
-			"is missing (see docs/concepts/email.md).",
+			"each server found and what to do about it. Where strangers have all the room that a server has " +
+			"for them, `ss -tn 'sport = :25'` on it lists the addresses that they come from. Where it is " +
+			"hidden who connects nobody can tell who sent an email, so none is taken: have the load balancer " +
+			"or the router hand connections on with the address they came from. One that can't do that has to " +
+			"say it in the PROXY protocol, and its address has to stand in the server's " +
+			"`mail.trusted_proxies`: turn on whichever of the two is missing (see docs/concepts/email.md).",
 	},
 	{
 		// What got past is the kernel's fault or somebody's who changed this machine, and
