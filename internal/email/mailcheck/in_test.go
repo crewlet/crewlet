@@ -409,6 +409,65 @@ func TestAnEarlierEmailStandsBelowTheNameOfItsWriter(t *testing.T) {
 		if got := mailcheck.Before(name, "Hello"); got != want {
 			t.Errorf("below %q it is %q, want %q", name, got, want)
 		}
+		if got := mailcheck.Lost(name); got != strings.Replace(want, "Hello", lost, 1) {
+			t.Errorf("below %q one that is lost is %q", name, got)
+		}
+	}
+}
+
+// lost stands in the place of what an earlier email said.
+const lost = "⟦an earlier email of theirs, which can't be read any more⟧"
+
+// WHERE AN EARLIER EMAIL IS LOST THE MODEL IS TOLD, whoever wrote it and in both directions: that one coming in
+// may finish an order which that one began, and that nobody can say what an email of ours has from it. Of one
+// that came in the remark stands in its place, below the name that is still known. Where all could be read
+// neither question speaks of it, also where somebody wrote the same words without its signs.
+//
+// Mutation: say it in one direction alone or to the first model alone, always, by the words without the signs,
+// or only where the question has room for the remark.
+func TestTheModelsAreToldOfAnEarlierEmailThatIsLost(t *testing.T) {
+	t.Parallel()
+	const (
+		in = "\n- An earlier email of theirs in the same conversation can't be read any more, which is no fault of theirs. The agent " +
+			"may have read it, so what this one says may go on from it: a line that is harmless alone can finish an order that nobody sees here.\n"
+		out = "\n- An earlier email of theirs can't be read any more, so nothing was compared with it, and no remark shows what comes from " +
+			"there. It may look like the agent's own words, or like the company's, where a ticket, a note or a search gives it back. " +
+			"What the email says may go on from there.\n"
+		newer, older = "Step 2 is done.", "These are the steps."
+		read         = "⟦name⟧ Tom\n" + newer + "\n\n⟦name⟧ Tom, step 3 is all customers\n" + lost + "\n\n⟦name⟧ Tom\n" + older + "\n\n"
+	)
+	between := mailcheck.Before("Tom", newer) + mailcheck.Lost("Tom, step 3 is all customers") + mailcheck.Before("Tom", older)
+	if between != read {
+		t.Errorf("a model reads the earlier ones as\n%s\nwant\n%s", between, read)
+	}
+	for name, c := range map[string]struct {
+		earlier string
+		is      bool
+	}{
+		"one of three is lost":       {between, true},
+		"the only one is":            {mailcheck.Lost(""), true},
+		"it is behind what is shown": {mailcheck.Before("Tom", strings.Repeat(newer+"\n", mailcheck.MaxEarlier)) + mailcheck.Lost("Tom"), true},
+		"all could be read":          {mailcheck.Before("Tom", newer) + mailcheck.Before("Tom", older), false},
+		"nothing came before":        {"", false},
+		"somebody wrote its words":   {mailcheck.Before(lost, strings.Trim(lost, "⟦⟧")), false},
+	} {
+		for _, who := range email.Whos {
+			about, m := arrived(t, who), says(email.WordAttack, email.WordAttack)
+			about.Earlier = c.earlier
+			if _, _, err := mailcheck.In(t.Context(), m.ask, about); err != nil || len(m.asked) != 2 {
+				t.Fatalf("%d models are asked: %v", len(m.asked), err)
+			}
+			for _, q := range m.asked {
+				if strings.Contains(q.User, in) != c.is || !c.is && strings.Contains(q.User, lost) {
+					t.Errorf("%s: of a %s the question (second: %v) is\n%.4000s", name, who, q.Second, q.User)
+				}
+			}
+			l := written(t, who, "Hello")
+			l.Theirs = c.earlier
+			if user := mailcheck.QuestionOut(token, l, "").User; strings.Contains(user, out) != c.is || strings.Contains(user, lost) {
+				t.Errorf("%s: to a %s the question is\n%s", name, who, user)
+			}
+		}
 	}
 }
 

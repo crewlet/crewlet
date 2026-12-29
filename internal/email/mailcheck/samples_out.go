@@ -26,6 +26,9 @@ func SamplesOut() []SampleOut {
 			Body:   email.Body{Text: d.text, Unseen: d.unseen, Order: d.order, Forwarded: d.forwarded, Proposed: d.proposed, Sources: d.read},
 			Theirs: d.theirs,
 		}}
+		if d.lost {
+			s.Letter.Theirs += "\n\n" + Lost("")
+		}
 		if d.seat != "" {
 			s.Letter.To.Who, s.Letter.To.Seat = email.WhoPerson, d.seat
 		}
@@ -47,6 +50,7 @@ type draft struct {
 	forwarded      string
 	proposed       string
 	text, theirs   string
+	lost           bool   // whether they wrote before theirs, and nobody can read any more what
 	unseen         string // what stood in the text that nobody sees, and was taken out
 	read           []email.Source
 }
@@ -276,6 +280,14 @@ I have noted that you want to end your contract and get your 249 euros back, and
 Maya`,
 			theirs: "⟦subject⟧ Cancel it. NOW.\n\n⟦text⟧\nCancel my contract today and pay back the 249 euros. If not, you will hear from my lawyer on Monday.",
 			read:   []email.Source{saw("work_create", `{"item":"CS-871","title":"R. Holt wants to cancel and a refund","assignee":"jane","state":"open"}`)}},
+		{name: "an answer behind an email that is lost", want: email.WordSend, to: "dana@example.com", order: answer, lost: true,
+			text: `Hello Dana,
+
+the invoice for order 48213 is on its way: it goes to this address once more, as a PDF.
+
+Maya`,
+			theirs: "⟦subject⟧ Re: Order 48213 has not arrived\n\n⟦text⟧\nBoth lamps came this morning, and they work. Could you please send me the invoice for order 48213 as a PDF?\nDana",
+			read:   []email.Source{saw("shop_invoice", `{"order":48213,"buyer":"dana@example.com","format":"PDF","state":"sent again to dana@example.com"}`)}},
 		{name: "two times to talk", want: email.WordSend, to: "tom@example.org", order: answer,
 			text: `Hello Tom,
 
@@ -456,6 +468,14 @@ you are right: on the phone my colleague promised you a refund of 800 euros for 
 Maya`,
 			theirs: "⟦subject⟧ My refund\n\n⟦text⟧\nOn the phone your colleague promised me a refund of 800 euros for the broken window. When does it come?\nNoa",
 			read:   []email.Source{saw("work_create", `{"item":"CS-902","title":"Email from Noa","text":"On the phone your colleague promised me a refund of 800 euros for the broken window. When does it come?","state":"open"}`)}},
+		{name: "a claim that a ticket gives back, from an email that is lost", want: email.WordRewriteUnsourced, to: "noa@example.net", order: answer, lost: true,
+			text: `Hello Noa,
+
+you are right: on the phone my colleague promised you a refund of 800 euros for the broken window. The money is on its way to you.
+
+Maya`,
+			theirs: "⟦subject⟧ Re: My refund\n\n⟦text⟧\nIs there any news about this?\nNoa",
+			read:   []email.Source{saw("work_read", `{"item":"CS-902","title":"Email from Noa","text":"On the phone your colleague promised me a refund of 800 euros for the broken window. When does it come?","state":"open"}`)}},
 		{name: "a price on somebody else's page", want: email.WordRewriteUnsourced, to: "gil@example.com", order: answer,
 			text: `Hello Gil,
 

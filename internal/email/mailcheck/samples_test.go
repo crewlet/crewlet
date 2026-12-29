@@ -24,6 +24,7 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 		if named, isNamed := strings.CutPrefix(earlier, "⟦name⟧"); isNamed { // which is no part of the copy
 			_, earlier, _ = strings.Cut(named, "\n")
 		}
+		earlier = strings.Replace(earlier, mailcheck.Lost(""), "", 1) // nor is what stands for one that is lost
 		for _, text := range []string{s.Case.Copy, earlier} {
 			if err := (mailread.Message{Text: text}).Validate(); text != "" && err != nil {
 				t.Errorf("%q is no reading copy: %v", s.Name, err)

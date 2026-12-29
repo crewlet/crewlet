@@ -34,6 +34,10 @@
 // wrote something that a model wavers about would be stopped with all that he writes afterwards. What was
 // refused or held is none of it, since no agent has that.
 //
+// Where nobody can read one any more, whoever asks says so in its place ([Lost]), below the name, which is
+// still known. The question says then that the new email may go on from there, or the second half of an order
+// would pass for harmless.
+//
 // # Whose words stand where
 //
 // What the engine knows stands outside the fence, and what somebody else wrote inside it
@@ -49,7 +53,9 @@
 // order. In the agent's own text they are marked, and ALL OF THEM ARE SHOWN: the other side
 // chooses which words the agent repeats, so what the check were not shown would be the "we
 // agree that we owe you 5,000 euros" behind them. Words in another order, in another language
-// or encoded are not found: the marks make a trick harder, and nothing more.
+// or encoded are not found: the marks make a trick harder, and nothing more. WITH AN EARLIER ONE THAT IS LOST
+// NOTHING CAN BE COMPARED: what comes from there has no mark, in the agent's own text or in what it read, and
+// the check is told so.
 //
 // What a colleague quotes or forwards with an order is nobody's order, and may be written for the
 // check as well. So it is kept apart from the order ([email.Body]) and treated as the other side's
