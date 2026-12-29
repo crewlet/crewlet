@@ -98,8 +98,8 @@ func TestWhatTheFleetHasSetIsSaidWithHowFarItHasCome(t *testing.T) {
 	said := func() FleetSettingsSaid {
 		t.Helper()
 		out, err := e.FleetSettings().Said(t.Context())
-		if err != nil || len(out.Settings) != len(fleetSettingTable()) {
-			t.Fatalf("Said = (%+v, %v), want each of %d settings", out, err, len(fleetSettingTable()))
+		if every := len(fleetSettingTable()) + len(filesPaths()); err != nil || len(out.Settings) != every {
+			t.Fatalf("Said = (%+v, %v), want each of %d settings", out, err, every)
 		}
 		return out
 	}

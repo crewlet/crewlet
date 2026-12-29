@@ -275,7 +275,7 @@ func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 		}
 	}
 	if r.Files != nil {
-		if err := add(NodeStatusFiles, "", map[string]any{"files": fitFiles(*r.Files)}); err != nil {
+		if err := add(NodeStatusFiles, "", map[string]any{"files": fitFiles(*r.Files, MaxUnopenedWhyBytes)}); err != nil {
 			return nil, err
 		}
 	}

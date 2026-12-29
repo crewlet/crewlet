@@ -173,3 +173,13 @@ counts or asks after it, and a store move leaves it behind. Like a derived
 row it owes no grace and its declaration no reviewed entry, because its
 reader goes on without it. The standings are the list `objstore.Standings`,
 and every refusal and every pass's walk names all four.
+
+## Amendment: a move copies what the stores list, whatever the standing
+
+[ADR-4272](4272-where-the-files-are-is-a-record-and-one-node-copies-them-while-the-others-work.md)
+moves the files while the company works, so two reasons above are gone. No node is started again at
+the move's end, so a reader that hasn't caught up may still be after a **retired** object: it's copied.
+And a conversation goes on during the move, so its sealed box, which is **expendable**, comes along
+from one bucket to another. Into the broker's own bucket none is copied: it would be gigabytes that
+nothing is restored from. Only what a `Required` row names holds a move up where no store gives it back
+whole.

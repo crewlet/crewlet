@@ -53,6 +53,28 @@ func TestAShellWordIsReadBackLiterally(t *testing.T) {
 	}
 }
 
+// A LINE SURVIVES BEING PASTED INTO A SHELL. A value with nothing a shell
+// reads specially is written as it is; anything else is single-quoted, a
+// quote inside it included.
+//
+// Mutation: write every value bare and the spaced and quoted rows fail.
+func TestAWordIsQuotedOnlyWhereAShellWouldReadIt(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{
+		"jane.doe":             "jane.doe",
+		"2026-06-01T00:00:00Z": "2026-06-01T00:00:00Z",
+		"ci:release":           "ci:release",
+		"two words":            "'two words'",
+		"${NAME}":              "'${NAME}'",
+		"it's":                 `'it'\''s'`,
+		"":                     "''",
+	} {
+		if got := shellword.Word(value); got != want {
+			t.Errorf("Word(%q) = %s, want %s", value, got, want)
+		}
+	}
+}
+
 // A PRINTED ANSWER IS READ BACK AS THE VALUE IT ENCODES, whatever its strings
 // hold: a shell runs [shellword.PrintJSON]'s command and prints JSON that
 // decodes to it, a reason with an apostrophe, a double quote, a backslash, a

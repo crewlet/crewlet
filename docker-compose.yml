@@ -26,7 +26,7 @@ services:
   #           access_key_id: ${S3_ACCESS_KEY_ID}
   #           secret_access_key: ${S3_SECRET_ACCESS_KEY}
   # or move a running company's files onto it with
-  # `crewlet objects migrate --to s3`. See docs/concepts/object-store.md.
+  # `crewlet fleet set store.objects.backend=s3 …`. See docs/concepts/object-store.md.
   #
   # SeaweedFS because it is one small Apache-2.0 binary that serves the S3
   # API with no license ceiling on how it is deployed, which is the reference
