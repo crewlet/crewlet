@@ -294,6 +294,8 @@ type fleetSettingsRaises struct {
 	held bool
 	// has is what somebody set for the fleet, as want has it.
 	has config.FleetSettings
+	// moving is how far the company's files have come, nil where another node moves them.
+	moving *filesRaised
 }
 
 // saw keeps what a look found.
@@ -310,13 +312,16 @@ func (r *fleetSettingsRaises) set() config.FleetSettings {
 	return r.has
 }
 
-// read fills the alarm reading at now with it, for a node whose own file is own.
-func (r *fleetSettingsRaises) read(own *config.Bootstrap, now time.Time, out *statelog.Reading) {
+// read fills the alarm reading at now with it, for a node whose own file is own and which has the company's files go into in, nil for one
+// without an object store.
+func (r *fleetSettingsRaises) read(own *config.Bootstrap, in *coord.ObjectBackend, now time.Time, out *statelog.Reading) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	out.FleetSettingsWaiting = append(out.FleetSettingsWaiting, r.moving.waits(now)...)
 	if r.want == nil {
 		return
 	}
+	out.FleetSettingsNotSet = append(out.FleetSettingsNotSet, filesNotSet(own.Store.Objects, in, r.has)...)
 	for _, s := range fleetSettingTable() {
 		at := r.is.Settings[s.path]
 		if to := s.gives(r.want); to > 0 {
@@ -368,7 +373,12 @@ func (e *Engine) startFleetSettings(ctx context.Context) {
 // fleetSettingsReading fills the alarm reading with what this node has to say of the settings that the whole fleet has
 // one value of.
 func (e *Engine) fleetSettingsReading(now time.Time, out *statelog.Reading) {
-	e.fleetSettingsRaised.read(e.boot, now, out)
+	var in *coord.ObjectBackend
+	if e.backends != nil && e.backends.Objects != nil {
+		record := e.backends.Objects.Record()
+		in = &record.In
+	}
+	e.fleetSettingsRaised.read(e.boot, in, now, out)
 }
 
 // stopFleetSettings ends it, waiting out a look in flight. Nil-safe.

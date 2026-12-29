@@ -80,16 +80,18 @@ func sizeSetting(path, name, domain string, most func(to uint64) uint64, gives f
 			}
 			return objstore.SizeAbout(int64(bytes))
 		},
-		// "2GiB", which a shell takes for one word, and a size that has no such words as its bytes.
-		types: func(bytes float64) string {
-			return strings.NewReplacer(" bytes", "", " ", "").Replace(objstore.SizeWords(int64(bytes)))
-		},
+		types: func(bytes float64) string { return sizeTyped(int64(bytes)) },
 		lacks: func(file, has float64) bool { return has != file },
 		most:  func(to int64) uint64 { return most(uint64(to)) },
 		judge: func(s *FleetSettings, ctx context.Context, now streamsNow, of fleetSetting, to int64) (foreseen, error) {
 			return s.judgeSize(ctx, now, of, name, domain, to)
 		},
 	}
+}
+
+// sizeTyped is how somebody types that many bytes: "2GiB", which a shell takes for one word, and a size that has no such words as its bytes.
+func sizeTyped(bytes int64) string {
+	return strings.NewReplacer(" bytes", "", " ", "").Replace(objstore.SizeWords(bytes))
 }
 
 // overfull reports whether the stream holds too much to be given to: more than leaves it room to write. One that gets more
