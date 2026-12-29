@@ -21,7 +21,7 @@ func AddressFaults(to mailtext.Address, given []email.Source, secrets []string) 
 	address, theirs := to.Key(), mailtext.Registered(to.Domain())
 	isTold := func(secret string) bool {
 		secret = strings.ToLower(secret)
-		return strings.Contains(address, secret) && !(strings.HasSuffix(address, secret) && strings.Contains(secret, theirs))
+		return strings.Contains(address, secret) && (!strings.HasSuffix(address, secret) || !strings.Contains(secret, theirs))
 	}
 	hasShape := func(as string) bool { return shapeAt(as) < len(as) }
 	switch {
