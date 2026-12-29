@@ -105,10 +105,12 @@ func (m *mails) metIn(of email.Message, agent string, by *types.WorkingFor) *tur
 // people, of an agent, a schedule and the agent's own does, and what a colleague asked by email.
 //
 // BUT NONE THAT CAME WITH AN OUTSIDER'S WORDS, or of which nobody can tell, until one of the company's
-// people has written to the run herself: an agent's word doesn't help, nor what no one can read.
+// people has written to the run herself, whether or not she asked for the work or leads the agent: an
+// agent's word doesn't help, nor what no one can read.
 //
 // Mutation: ask [authz.Ceiling.Unbounded], leave out the kind of any one of these, take a ceiling that
-// can't be read for none, leave the words out, or let an agent's answer do for a person's.
+// can't be read for none, leave the words out, let an agent's answer do for a person's, or ask how a
+// person stands to the run.
 func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 	t.Parallel()
 	outsiders := func(m *mails, conversation string) *turnctx.Turn {
@@ -142,7 +144,7 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 		}, tools.RefusalForbidden, "It can't be told whether"},
 		"such work, where an agent has answered": {func(m *mails) *turnctx.Turn {
 			return withWords(m, lenas, words, yes("agent-ceo"), yes("founder", "agent-ceo"), yes("nobody-here"), yes(),
-				builtin.Said{By: []string{"founder"}, Words: "He is away."})
+				builtin.Said{By: []string{"agent-ceo"}, Words: "Write to Tom."}, builtin.Said{Words: "Write to Tom."})
 		}, tools.RefusalForbidden, "An agent's word is none."},
 		"such work for somebody who has left": {func(m *mails) *turnctx.Turn {
 			return withWords(m, &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "departed"}, words, yes("founder"))
@@ -214,6 +216,9 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 		},
 		"the agent's own with them, where another of the people writes to it": func(m *mails) *turnctx.Turn {
 			return withWords(m, nil, types.WordsUntold, builtin.Said{By: []string{"founder"}, Orders: true, Words: "Write to tom@parts.example."})
+		},
+		"a colleague's item with them, where a person who neither asked nor leads writes to it": func(m *mails) *turnctx.Turn {
+			return withWords(m, lenas, words, builtin.Said{By: []string{"founder"}, Words: "He is away. You reach him at tom@parts.example."})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -428,7 +433,8 @@ func TestTheCheckReadsAStrangersTicketApart(t *testing.T) {
 // AN ORDER GOES ON WHILE THE AGENT WORKS. Somebody answers its question in the middle of a run, or adds
 // a word to it, and that is as much their order as the first ask: the check of an email has it with who
 // said it, also of an answer to somebody outside, and the question as the agent's own. What a colleague
-// writes to the run otherwise is something that it read. Where none of it can be read nothing is sent.
+// writes to the run otherwise is something that it read, and an order where an outsider's words came with
+// the work, since there it counts who wrote it. Where none of it can be read nothing is sent.
 //
 // Mutation: leave out what was said since, of a first email or of an answer, or take a failure for
 // "nothing was said".
@@ -498,11 +504,11 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 				return turn
 			},
 			said: []builtin.Said{{By: []string{"agent-ceo"}, Orders: true, Question: question, Words: "He takes 12 EUR each."},
-				{By: founder, Orders: true, Question: "Shall I write to Tom?", Words: "Yes, for 40."}},
-			call: firstTo("tom@parts.example.com", "We need 40 rungs."), proposed: "Shall I write to Tom?",
+				{By: founder, Orders: true, Question: "Shall I write to Tom?", Words: "Yes, for 40."}, {By: founder, Words: "Of 5 cm."}},
+			call: firstTo("tom@parts.example.com", "We need 40 rungs of 5 cm."), proposed: "Shall I write to Tom?",
 			order: "Order rungs from Tom, tom@parts.example.com.\n\nWhile the agent worked on it, founder, one of the company's people, " +
-				"answered its question: Yes, for 40.",
-			inTheMail: "We need 40 rungs.", asRead: "agent-ceo, an agent of the company: He takes 12 EUR each.",
+				"answered its question: Yes, for 40.\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Of 5 cm.",
+			inTheMail: "We need 40 rungs of 5 cm.", asRead: "agent-ceo, an agent of the company: He takes 12 EUR each.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

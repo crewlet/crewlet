@@ -192,7 +192,7 @@ func TestWorkWithAnOutsidersWordsSeesTheirConversationAlone(t *testing.T) {
 			sees("with an outsider's words", turn, theirs)
 			m.said = map[string][]builtin.Said{turn.RunID: {{By: []string{"agent-ceo"}, Orders: true, Words: "Look at all of them."}}}
 			sees("after an agent's word", turn, theirs)
-			m.said[turn.RunID] = []builtin.Said{{By: []string{"founder"}, Orders: true, Words: "Look at the other one too."}}
+			m.said[turn.RunID] = []builtin.Said{{By: []string{"founder"}, Words: "Look at the other one too."}}
 			sees("after a person's word", turn, theirs, other)
 			m.pastHides(item(types.EmailConversation(theirs.Thread)), other, m.keepsOf(other)...)
 			m.pastShows(item(types.EmailConversation(theirs.Thread)), theirs, m.keepsOf(theirs)...)
