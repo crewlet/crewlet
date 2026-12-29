@@ -37,7 +37,6 @@ import (
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 var pinned = time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
@@ -838,7 +837,7 @@ func TestAnUnknownKindIsRefusedByName(t *testing.T) {
 	if got := body["error"]; got != "unknown_kind" {
 		t.Errorf("error = %v", got)
 	}
-	if got, want := body["hint"], "One of "+words.Or(integration.Kinds)+"."; got != want {
+	if got, want := body["hint"], `One of "ssh" or "desk".`; got != want {
 		t.Errorf("hint = %v, want %q", got, want)
 	}
 }
@@ -952,14 +951,15 @@ func TestClearingARequiredFieldIsRefused(t *testing.T) {
 }
 
 // THE WHOLE DOCUMENT IS VALIDATED, so a field that is fine on its own is
-// still refused when it leaves the company invalid: SSH that is on needs an
-// authority to sign with.
+// still refused when it leaves the company invalid: a setting that names an
+// agent needs the company to have that agent.
 func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/ssh/inputs", `{"values": {"enabled": "true"}}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"values": {"connection.module": "desk",
+		"url": "https://desk.example.com", "key": "sk-1", "triage": "ghost"}}`, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
@@ -976,13 +976,20 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 		path, _ := problem["path"].(string)
 		paths = append(paths, path)
 	}
-	if !slices.Contains(paths, "integrations.ssh.provisioning.certificate_authority") {
-		t.Errorf("problems name %v, want the authority's place: %s", paths, res.Body)
+	if !slices.Contains(paths, "integrations.desk.settings.triage") {
+		t.Errorf("problems name %v, want the setting that names the agent: %s", paths, res.Body)
 	}
 	// AND THE HIERARCHY THE REFUSED DOCUMENT DERIVES, so the screen can
 	// place the problems on the company it would have produced.
 	if _, ok := body["derived"].(map[string]any); !ok {
 		t.Errorf("the refusal carries no derived hierarchy: %s", res.Body)
+	}
+	// AND THE CREDENTIAL IT SEALED FIRST: the document is checked as the
+	// activation builds it, after the key is in the store, so the refusal
+	// names what it left there. Mutation: drop the sealed names from refuse's
+	// validation arm.
+	if named, _ := body["wrote_secrets"].([]any); !slices.Equal(named, []any{"MODULE_DESK__KEY"}) {
+		t.Errorf("wrote_secrets = %v, want the sealed MODULE_DESK__KEY named", named)
 	}
 }
 

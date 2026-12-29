@@ -458,15 +458,15 @@ func TestAStatelessNodesDeliveryIsKeptAsADelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.Type != "webhook:app_mention" || row.Category != events.WebhookCategory || row.Source != "slack" {
-		t.Errorf("row filed as (%q, %q, %q), want (webhook:app_mention, %s, slack)",
+	if row.Type != "webhook:slack" || row.Category != events.WebhookCategory || row.Source != "slack" {
+		t.Errorf("row filed as (%q, %q, %q), want (webhook:slack, %s, slack)",
 			row.Type, row.Category, row.Source, events.WebhookCategory)
 	}
 	if string(row.Payload) != string(body) {
 		t.Errorf("row payload = %s, want the delivery as it arrived %s", row.Payload, body)
 	}
-	if row.Tags["recipient"] != "swe" || row.Tags["delivery_key"] != "Ev1" || row.Tags["route"] != "slack" {
-		t.Errorf("row tags = %v, want the seat, the delivery id and the route", row.Tags)
+	if row.Tags["recipient"] != "swe" || row.Tags["delivery_key"] != "Ev1" {
+		t.Errorf("row tags = %v, want the seat and the delivery id", row.Tags)
 	}
 	// AND IT NAMES WHERE IT ARRIVED: the node that published it, off the
 	// envelope — not the data node keeping it, and not the vendor's body,

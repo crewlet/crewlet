@@ -141,6 +141,7 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	}
 	active := s.active(t)
 	sealed := s.vault.snapshot()
+	row, _ := s.status.get("desk")
 
 	for _, body := range []string{
 		verifyBody("key", "a-new-key", ""),
@@ -169,8 +170,8 @@ func TestAVerifyWritesNothing(t *testing.T) {
 	if got := s.vault.snapshot(); !maps.Equal(got, sealed) {
 		t.Errorf("a check changed the sealed store: %v, was %v", got, sealed)
 	}
-	if _, recorded := s.status.get("desk"); recorded {
-		t.Error("a check wrote a reconcile row")
+	if got, _ := s.status.get("desk"); !reflect.DeepEqual(got, row) {
+		t.Errorf("a check changed the reconcile row to %+v, from %+v", got, row)
 	}
 }
 
