@@ -272,7 +272,8 @@ func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message
 
 // theirThread is what the other side wrote in the thread of m and an agent has, the newest first, as much of it
 // as the check compares. Without one that only another server has yet, their words could pass for a source, so
-// the list is brought up to date first. Of what m answers the check can't do without a word.
+// the list is brought up to date first. The check never goes on without the email that m answers. Of several that
+// is the newest, and an older one is awaited for an hour like any other.
 func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Message) (string, error) {
 	var words earlierWords
 	var awaited error

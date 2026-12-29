@@ -660,11 +660,11 @@ func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 						want, lines = without(c.fails)
 						why = nil
 					}
-					from := len(logs.records(t))
+					before := len(logs.records(t))
 					if shown, err := check(e); shown != want || !errors.Is(err, why) {
 						t.Errorf("at try %d the check is shown %q, want %q, and waits for %v, want %v", i+1, shown, want, err, why)
 					}
-					if got := logged(from); !slices.Equal(got, lines) {
+					if got := logged(before); !slices.Equal(got, lines) {
 						t.Errorf("at try %d the log says that a check goes on without %q, want %q", i+1, got, lines)
 					}
 				}
@@ -684,8 +684,8 @@ func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 			t.Errorf("%s after the last try the email that is answered counts as one before it: %v", after, err)
 		}
 	}
-	// THE NEXT EMAIL OF THEIRS WAITS FOR IT AS FOR ANY OTHER, though it is the newest, or the only one before it,
-	// and no longer on the server that has failed to read it for that answer.
+	// THE NEXT EMAIL OF THEIRS WAITS FOR IT AS FOR ANY OTHER, though it is the newest, or the only one before it.
+	// A server that has failed to read it for that answer since yesterday waits no more.
 	name, _ := says(emails - 1)
 	for _, those := range [][]email.Earlier{next.Joins.Emails, next.Joins.Emails[:1]} {
 		other := starts()
