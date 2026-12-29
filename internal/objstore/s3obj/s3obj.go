@@ -1416,9 +1416,14 @@ func (b *Backend) DeleteBatch(ctx context.Context, names []string) error {
 // time, each named by what follows the prefix — verbatim, since what a name
 // means is not this backend's to judge.
 func (b *Backend) List(ctx context.Context, visit func(objstore.Info) error) error {
+	return b.listUnder(ctx, "", visit)
+}
+
+// listUnder is List of the names that begin with dir: "", or one ending in "/", the only kind a directory bucket lists by.
+func (b *Backend) listUnder(ctx context.Context, dir string, visit func(objstore.Info) error) error {
 	pages := s3.NewListObjectsV2Paginator(b.engine.client, &s3.ListObjectsV2Input{
 		Bucket: aws.String(b.bucket),
-		Prefix: aws.String(b.prefix),
+		Prefix: aws.String(b.key(dir)),
 	})
 	var undated undatedCount
 	for pages.HasMorePages() {
@@ -1426,7 +1431,7 @@ func (b *Backend) List(ctx context.Context, visit func(objstore.Info) error) err
 			return pages.NextPage(ctx)
 		})
 		if err != nil {
-			return fmt.Errorf("s3obj: list %q: %w", b.prefix, err)
+			return fmt.Errorf("s3obj: list %q: %w", b.key(dir), err)
 		}
 		for _, obj := range page.Contents {
 			if obj.LastModified == nil {
