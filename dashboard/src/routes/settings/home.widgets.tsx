@@ -387,9 +387,10 @@ function Secrets() {
   const read = useRest("/secrets+/config/references", readSecrets, { pollMs: POLL_MS });
   const rows = read.data?.rows ?? [];
   // THE PAGE'S OWN ANSWER, `/config/references`: a model's credential is a
-  // use like any other field's, and the engine names it there.
+  // use like any other field's, and the engine names it there. A key an
+  // unfinished setup waits for is in no field yet, and is not unused.
   const used = read.data?.used ?? null;
-  const unused = used ? rows.filter((r) => !used.has(r.name)) : [];
+  const unused = used ? rows.filter((r) => !used.has(r.name) && !r.made_for) : [];
   const newest = [...rows].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   return (
     <WidgetCard title="Secrets" from="settings-secrets">

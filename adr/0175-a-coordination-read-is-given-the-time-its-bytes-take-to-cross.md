@@ -515,9 +515,10 @@ value); one of several declares a class for every family it
 holds, and the store writes no key outside them, so its rest, a small value,
 holds none. Each record below is a small value read at the term, its widest
 its fields' widest as stored, every text bounded where it is written: an
-identifier or a word the engine chose refused past its bound before anything
-is sent (a cut would name nothing), a person's or the configuration's
-refused naming its field, a report's lists and errors cut to fit.
+identifier, a word the engine chose or a record of those refused past its
+bound before anything is sent (a cut would name nothing), a person's or the
+configuration's refused naming its field, a report's lists and errors cut to
+fit.
 
 | Bucket | Its records at their widest |
 |---|---|
@@ -525,7 +526,7 @@ refused naming its field, a report's lists and errors cut to fit.
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |
-| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (128), or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
+| ledger | a completion's detail of `coord.MaxLedgerDetailBytes` (512), its widest naming two runs that left a message unanswered, 431 bytes, or a seen-through mark of `coord.MaxSeenMarkBytes` (128) |
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
 | claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |

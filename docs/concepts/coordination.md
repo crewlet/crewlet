@@ -557,12 +557,12 @@ record of the positions register is held to its class by its own fields, each
 bounded where its record is validated: an engine-written sentence is cut to
 what it takes as stored, and a value a person or the configuration gives is
 refused naming its field.
-Every other record is held to its class the same way: an identifier or a
-word the engine chose (a completion's detail, a follow's reason, an apply
-status's revisions, a lease's names) is refused past its bound before
-anything is sent; the object store's endpoint, bucket and prefix are refused
-past 2,048, 255 and 1,024 characters, naming the field, and past 5 KiB as
-they are recorded together; and the object
+Every other record is held to its class the same way: an identifier, a word
+the engine chose or a record of those (a completion's detail, a follow's
+reason, an apply status's revisions, a lease's names) is refused past its
+bound before anything is sent; the object store's endpoint, bucket and prefix
+are refused past 2,048, 255 and 1,024 characters, naming the field, and past
+5 KiB as they are recorded together; and the object
 collector's report keeps as many of its unreadable files as fit, every count
 whole. Every key the store writes is of a class its bucket declares: a bucket
 of several classes writes none outside them, which the contract suites check

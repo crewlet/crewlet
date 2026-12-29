@@ -47,7 +47,7 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 	none, _ := backUp(t, e)
 	in := emailToSWE(t, 1)
 	in.To[0].Agent = "ceo"
-	if s, err := emailBook(t, e).Take(ctx, in); err != nil || s.State != email.StateAccepted {
+	if s, err := takeEmail(t, emailBook(t, e), in); err != nil || s.State != email.StateAccepted {
 		t.Fatalf("the premise: an email stands %+v, %v", s, err)
 	}
 	some, _ := backUp(t, e)
