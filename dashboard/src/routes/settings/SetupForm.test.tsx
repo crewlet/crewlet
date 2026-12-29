@@ -242,7 +242,7 @@ test("a value in the wrong form is marked once its field is left, and can still 
   fireEvent.blur(box);
   expect(screen.getByText(wrong)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
-  await vi.waitFor(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
+  await eventually(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
 });
 
 // A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
