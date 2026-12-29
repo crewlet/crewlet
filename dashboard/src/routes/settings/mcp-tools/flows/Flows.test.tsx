@@ -12,7 +12,14 @@ import { afterMicrotasks } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { readEntity } from "~/protocol/configWrite.ts";
 import type { McpCheckAnswer, McpServerAnswer } from "~/contract/mcp.ts";
-import { removeServer, restartServer, setEnabled, storeValue, testServer } from "../api.ts";
+import {
+  removeServer,
+  restartServer,
+  setEnabled,
+  signOut,
+  storeValue,
+  testServer,
+} from "../api.ts";
 import type { McpData } from "../data.ts";
 import { LINEAR_APPROVAL, LINEAR_DETAIL, mcpData } from "../fixtures.ts";
 import { FAILURE } from "../words.ts";
@@ -75,6 +82,7 @@ vi.mock("../api.ts", async (actual) => ({
   readServer: vi.fn(async () => WITH_VALUE),
   testServer: vi.fn(async () => ({ kind: "ok", status: 200, value: REFUSED })),
   storeValue: vi.fn(),
+  signOut: vi.fn(),
   restartServer: vi.fn(async () => ({
     kind: "ok",
     status: 202,
@@ -307,6 +315,66 @@ test("a restart says what it ends before it is asked for", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Restart" }));
   await settle();
   expect(restartServer).toHaveBeenCalledWith("linear");
+});
+
+/** A server's action as the engine refuses it, and what the dialog then says. */
+const NOT_RUNNING = {
+  kind: "refused" as const,
+  status: 409,
+  code: "not_running",
+  sentence: "No node runs Linear.",
+  body: {},
+};
+const CONFLICT = {
+  kind: "conflict" as const,
+  reason: "revision_advanced" as const,
+  currentRevisionId: null,
+};
+const CHANGED =
+  "The configuration changed while this was open, so nothing was stored. Close this and try again.";
+
+// SAID WHERE THE PRESS WAS MADE: the dialog stays, and its foot says why. Mutation: answer with a
+// toast alone, and it is gone while the dialog still stands there.
+test.each([
+  {
+    flow: "restart",
+    press: "Restart",
+    refuse: () => vi.mocked(restartServer).mockResolvedValueOnce(NOT_RUNNING),
+    says: NOT_RUNNING.sentence,
+  },
+  {
+    flow: "revoke",
+    press: "Revoke",
+    refuse: () => vi.mocked(signOut).mockResolvedValueOnce(NOT_RUNNING),
+    says: NOT_RUNNING.sentence,
+  },
+  {
+    flow: "disable",
+    press: "Disable",
+    refuse: () => vi.mocked(setEnabled).mockResolvedValueOnce(CONFLICT),
+    says: CHANGED,
+  },
+  {
+    flow: "remove",
+    press: "Remove server",
+    refuse: () =>
+      vi.mocked(removeServer).mockResolvedValueOnce({
+        outcome: CONFLICT,
+        check: null,
+        written: null,
+      }),
+    says: CHANGED,
+  },
+])("a refused $flow says why on its dialog's foot", async ({ flow, press, refuse, says }) => {
+  mountAt(`#/settings/mcp-tools?flow=${flow}&server=linear`);
+  await settle();
+  refuse();
+  for (const clear of screen.queryAllByRole("checkbox", { name: /^Clear its settings/ })) {
+    fireEvent.click(clear);
+  }
+  fireEvent.click(screen.getByRole("button", { name: press }));
+  await settle();
+  expect(document.querySelector(".modal-outcome")!.textContent).toBe(says);
 });
 
 // A TEST RUNS ONCE, ON OPEN, and says where it stopped in the words of the

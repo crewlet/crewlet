@@ -30,6 +30,7 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { McpMemberServerStatus, McpOAuthView, McpSignIn } from "~/contract/mcp.ts";
 import { useLatestHandlers } from "~/lib/useLatestHandlers.ts";
 import { readSignIn, signOut, startSignIn } from "../api.ts";
@@ -162,9 +163,9 @@ export function SignInDialog({
       }
       outcome={
         stage.kind === "failed" && (
-          <Callout variant="danger" role="alert" title="The sign-in did not finish">
+          <Refused title="The sign-in did not finish">
             {stage.detail || `${server.title} did not confirm it.`}
-          </Callout>
+          </Refused>
         )
       }
     >
@@ -235,6 +236,7 @@ export function RevokeDialog({
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState("");
   return (
     <ConfirmModal
       open
@@ -242,6 +244,7 @@ export function RevokeDialog({
       submitting={busy}
       onConfirm={async () => {
         setBusy(true);
+        setRefused("");
         const answer = await signOut(server.name);
         if (answer.kind === "ok") {
           toast.show(signOutWords(server.title, answer.value));
@@ -249,13 +252,14 @@ export function RevokeDialog({
           onClose();
           return;
         }
-        toast.show({ variant: "danger", title: "Nothing was revoked", message: answer.sentence });
+        setRefused(answer.sentence);
         setBusy(false);
       }}
       title={`Revoke ${server.title}'s sign-in?`}
       message={`The engine revokes the grant at ${server.title} and forgets it. Its tools stop answering until somebody signs in again; the server's settings and levels are kept.`}
       confirmLabel="Revoke"
       destructive
+      outcome={<Refused>{refused}</Refused>}
     />
   );
 }
