@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -18,7 +20,7 @@ import (
 // they ask each of their tests; all else that a server needs it has, unless its script says no.
 type movedName struct {
 	*wayOut
-	presence coord.Backend
+	presence *flakyLeases // by which each server finds the others, and can't while it fails
 	dns      *mailWorld
 	script   map[string]map[string]*scriptedTest // by server and test
 	gone     map[string]bool                     // the servers that don't run now
@@ -36,7 +38,7 @@ type movedName struct {
 //fixedwait:bubble
 func aMovedName(t *testing.T) *movedName {
 	t.Helper()
-	m := &movedName{wayOut: wayOutOf(t), presence: coordmem.New(), dns: aWorld(mailOne),
+	m := &movedName{wayOut: wayOutOf(t), presence: &flakyLeases{Backend: coordmem.New()}, dns: aWorld(mailOne),
 		script: map[string]map[string]*scriptedTest{}, gone: map[string]bool{}}
 	m.startsAt("node-a", mailOne)
 	time.Sleep(emailEvery / 2)
@@ -87,12 +89,26 @@ func (m *movedName) leadsTo(at netip.Addr) {
 // begins has the operator's ear begin anew.
 func (m *movedName) begins() { m.began, m.first = time.Now(), map[string]time.Duration{} }
 
+// operatorHears is what an operator hears of e now, by server and kind, ctx being that of the look at the alarms.
+func operatorHears(ctx context.Context, e *Engine) map[string]string {
+	var read statelog.Reading
+	e.emailDoorReading(ctx, &read)
+	e.emailReading(ctx, &read)
+	said := map[string]string{}
+	for _, a := range statelog.Evaluate(read) {
+		said[e.selfNode()+": "+string(a.Kind)] = a.Detail
+	}
+	return said
+}
+
 // fleetPasses lets d pass as a fleet does: each server that runs files how it stands every twenty seconds, and
-// looks at its alarms every ten ([statelog.AlarmInterval]).
+// looks at its alarms every ten ([statelog.AlarmInterval]). WHAT EACH SAYS STANDS where it can't read the others.
 //
 //fixedwait:bubble
 func (m *movedName) fleetPasses(d time.Duration) {
 	m.Helper()
+	unread, cancel := context.WithCancel(m.Context())
+	cancel()
 	runs := slices.DeleteFunc(slices.Clone(m.servers), func(s *mailLoop) bool { return m.gone[s.e.selfNode()] })
 	for passed := time.Duration(0); passed < d; passed += statelog.AlarmInterval {
 		if passed%(2*statelog.AlarmInterval) == 0 {
@@ -105,14 +121,15 @@ func (m *movedName) fleetPasses(d time.Duration) {
 		m.sleeps(statelog.AlarmInterval)
 		m.up = map[string]string{}
 		for _, s := range runs {
-			read := doorReading(m.T, s.e)
-			s.e.emailReading(m.Context(), &read)
-			for _, a := range statelog.Evaluate(read) {
-				by := s.e.selfNode() + ": " + string(a.Kind)
+			said := operatorHears(m.Context(), s.e)
+			if still := operatorHears(unread, s.e); !maps.Equal(still, said) {
+				m.Fatalf("where the others can't be read an operator hears %q, and %q where they can", still, said)
+			}
+			for by, detail := range said {
 				if _, was := m.first[by]; !was {
 					m.first[by] = time.Since(m.began)
 				}
-				m.up[by] = a.Detail
+				m.up[by] = detail
 			}
 		}
 	}
@@ -131,12 +148,15 @@ func (m *movedName) silence(when string) {
 // minutes, on the first day or later: the open door of the other one is nobody's way in any more. The one that
 // the name has left says nothing of what it lacks, which is only its old place in the DNS, unless no server is
 // left that the name leads to. Where all is well neither says a word, though they hear of the move one after the
-// other and the second one is started anew later. An email that an agent writes then leaves once, from the second
-// one, and where that one works on none an operator hears that it waits and where to look.
+// other, the second one is started anew later, and emails wait there for each other at a slow receiver. An email
+// that an agent writes then leaves once, from the second one. Where that one works on none the first one says that
+// it waits, and where to look.
 //
 // Mutations, each red: count an open door that the name has left; ask where it leads once an hour; tell at once
 // that a server sends nothing since the name left it; tell it beside the one that the name leads to, or leave out
-// only its address there; name the old address in what is said of an email that waits.
+// only its address there; count what is to be sent beside a server that sends it, keep since when it waits there,
+// or count it nowhere; name the old address in what is said of it; forget how the others stood as soon as they
+// can't be read.
 func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 	t.Parallel()
 	const notTaken, notSent = "node-b: email_not_taken", "node-a: email_not_sent"
@@ -156,7 +176,17 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 		waits  bool               // whether the email waits that an agent writes then
 		mended func(m *movedName) // what lets it leave
 	}{
-		"and all is well":                        {later: func(m *movedName) { m.gone["node-b"] = true }, back: 3 * time.Minute},
+		"and all is well": {later: func(m *movedName) { m.gone["node-b"] = true }, back: 3 * time.Minute},
+		"and a receiver is slow": {back: 3 * time.Minute, later: func(m *movedName) {
+			m.outside.hangs(m.outside.before, "slow.example")
+			for range 5 { // The last of them is tried an hour after the first one.
+				m.toDana("slow.example")
+			}
+			m.presence.fail.Store(true)
+			m.fleetPasses(45 * time.Minute)
+			m.presence.fail.Store(false)
+			m.gone["node-b"] = true
+		}},
 		"whose port is taken from the first day": {lacks: emailPortTest, alarms: map[string]raised{notTaken: soon("as told")}},
 		"that can't lock in what opens an email": {lacks: emailLockTest, waits: true, alarms: map[string]raised{notTaken: soon("as told"),
 			notSent: {after: statelog.EmailLateAlarm, before: statelog.EmailLateAlarm + 5*time.Minute,
@@ -209,6 +239,9 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 				}
 				if n := m.outside.has(words); (n == 0) != is.waits || n > 1 {
 					t.Errorf("the email that an agent wrote after the move arrived %d times, and is to wait: %t", n, is.waits)
+				}
+				if n, counts := m.servers[0].waiting()[emailDeliveries]; counts != is.waits {
+					t.Errorf("node-a counts what is to be sent: %t (%v), want that only while node-b sends none", counts, n)
 				}
 
 				if is.lacks != "" {

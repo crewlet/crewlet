@@ -34,7 +34,7 @@ import (
 // slow server takes its time over a delivery.
 
 // emailDeliveries is the lane of the emails that are to be sent. It alone waits for the tests that hold back
-// sending ([Engine.emailReading]).
+// sending ([Engine.emailToSay]).
 const emailDeliveries = "deliveries"
 
 // emailLane is one kind of step.
@@ -154,7 +154,7 @@ func (w *emailWalk) run(ctx, work context.Context) error {
 			failed = append(failed, fmt.Errorf("%s: %w", l.name, err))
 		}
 	}
-	w.engine.noteEmailWaits(waits)
+	w.engine.noteEmailWaits(w.engine.emailToSay(ctx, waits))
 	return errors.Join(failed...)
 }
 

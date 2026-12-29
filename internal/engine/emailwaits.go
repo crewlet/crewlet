@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,8 +35,9 @@ import (
 // read once a minute, and past so many the number tells nobody more.
 const emailCounted = 1000
 
-// emailBacklog is what waits for this server, whether its loop runs or not. Empty where that isn't this node's
-// to say: without email, and beside a server that says it.
+// emailBacklog is what waits for this server, whether its loop runs or not. A lane that isn't this node's to say
+// is not in it: none is without email, or on a server that works on none beside one that does, and what is to be
+// sent can be another one's ([Engine.emailToSay]).
 //
 // ONE MEMORY FOR THE LOOP AND THE IDLE WORKER, whichever of them is at work: a test that says no for a while
 // ends no waiting, and an email that was handled in between begins anew when it waits again.
@@ -141,15 +143,15 @@ func (l *emailLaneAtWork) rests(ctx context.Context, id uuid.UUID, now time.Time
 	return err != nil || len(found) > 0 && found[0].Due.After(now)
 }
 
-// noteEmailWaits keeps lanes as what waits now. NIL WHERE THAT ISN'T THIS SERVER'S TO SAY ANY MORE, and then
-// since when each has waited is forgotten too.
+// noteEmailWaits keeps lanes as what waits now. ANY OTHER LANE IS NOT THIS SERVER'S TO SAY, so since when each
+// email has waited in it is forgotten.
 func (e *Engine) noteEmailWaits(lanes []emailWaits) {
 	b := &e.email.backlog
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if lanes == nil {
-		b.waiting = nil
-	}
+	maps.DeleteFunc(b.waiting, func(lane string, _ map[uuid.UUID]*emailWait) bool {
+		return !slices.ContainsFunc(lanes, func(is emailWaits) bool { return is.lane == lane })
+	})
 	for _, was := range b.lanes {
 		e.metrics.Unset(metrics.EmailWaiting, metrics.Attrs{"step": was.lane})
 	}
@@ -157,6 +159,24 @@ func (e *Engine) noteEmailWaits(lanes []emailWaits) {
 	for _, is := range lanes {
 		e.metrics.Set(metrics.EmailWaiting, float64(is.count), metrics.Attrs{"step": is.lane})
 	}
+}
+
+// emailToSay is those of waits, as this server's loop has found them, that are its own to say. WHERE THE MAIL
+// SERVER'S NAME LEADS TO ANOTHER ONE THAT WORKS ON EMAILS that one is to send them all, and knows which only wait
+// behind another one or for a slow receiver. Where it works on none nobody else says that they wait, so this
+// one does, and where to look.
+func (e *Engine) emailToSay(ctx context.Context, waits []emailWaits) []emailWaits {
+	toSend := slices.IndexFunc(waits, func(w emailWaits) bool { return w.lane == emailDeliveries })
+	if toSend < 0 || emailAnswer(e.mailTested().Tests, emailAddressTest).Answer != coord.MailNo {
+		return waits
+	}
+	switch _, others := e.emailNotTaken(ctx); {
+	case others.meantWorks:
+		return slices.Delete(waits, toSend, toSend+1)
+	case len(others.meant) > 0:
+		waits[toSend].why = "The mail server's name leads to " + words.And(others.meant) + ", and not here, so what holds them up is there."
+	}
+	return waits
 }
 
 // emailIdleWorker is the worker that says which emails wait WHILE NO SERVER'S LOOP RUNS, by the lanes that
@@ -179,7 +199,7 @@ func (e *Engine) emailIdles(ctx context.Context, lanes func(book allEmails) []em
 	switch {
 	case err != nil: // Nothing is known that wasn't, so what was said stands.
 		return fmt.Errorf("whether another server works on the company's emails can't be read: %w", err)
-	case others.work, len(others.sayFor(own)) > 0:
+	case others.work, others.sayFor(own):
 		e.noteEmailWaits(nil)
 		return nil
 	}
@@ -200,9 +220,8 @@ func (e *Engine) emailIdles(ctx context.Context, lanes func(book allEmails) []em
 
 // emailReading fills an alarm reading with what keeps the emails that this mail server is to work on.
 func (e *Engine) emailReading(ctx context.Context, out *statelog.Reading) {
-	var theirs []string
 	if e.emailWorks() { // Any other node may not even know its company yet.
-		out.EmailHeldBack, theirs = e.emailHeldBack(ctx)
+		out.EmailHeldBack = e.emailHeldBack(ctx)
 	}
 	b := &e.email.backlog
 	b.mu.Lock()
@@ -212,30 +231,26 @@ func (e *Engine) emailReading(ctx context.Context, out *statelog.Reading) {
 			out.EmailLateStep, out.EmailLateCount, out.EmailLateFor, out.EmailLateWhy = w.lane, w.count, w.late, w.why
 		}
 	}
-	if len(theirs) > 0 && out.EmailLateStep == emailDeliveries {
-		out.EmailLateWhy = "The mail server's name leads to " + words.And(theirs) + ", and not here, so what holds them up is there."
-	}
 }
 
 // emailHeldBack is why nothing that agents write leaves this server while it works, as an operator is to hear it at
-// once, "" for silence, and which other ones the mail server's name leads to instead.
+// once, "" for silence.
 //
 // WHERE THE NAME LEADS TO ANOTHER LIVE SERVER THIS ONE HOLDS NOTHING UP: that one is to send them all, and says
 // itself what keeps it from it. Where none is seen that it leads to, this one says it no sooner than that nobody
 // takes email: each hears in its own minute that the name has moved, and one that starts anew is soon back.
-func (e *Engine) emailHeldBack(ctx context.Context) (said string, theirs []string) {
+func (e *Engine) emailHeldBack(ctx context.Context) string {
 	held, own := e.emailSendingHeld(), e.mailTested()
 	switch {
 	case held == nil, held.Answer != coord.MailNo:
 		// ONLY A NO IS TOLD AT ONCE. A test that can't tell yet is how each start begins, and
 		// where it lasts the emails that wait for it say so.
-		return "", nil
+		return ""
 	case emailAnswer(own.Tests, emailAddressTest).Answer != coord.MailNo:
-		return held.Said, nil
+		return held.Said
 	}
-	since, theirs := e.emailNotTaken(ctx, own)
-	if len(theirs) > 0 || since <= statelog.EmailNotTakenAlarm {
-		return "", theirs
+	if since, others := e.emailNotTaken(ctx); len(others.meant) > 0 || since <= statelog.EmailNotTakenAlarm {
+		return ""
 	}
-	return held.Said, nil
+	return held.Said
 }

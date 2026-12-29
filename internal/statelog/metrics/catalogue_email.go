@@ -107,8 +107,9 @@ func emailInstruments() []Instrument {
 				"a minute, 1000 at most. What waits for a paused agent, for a later try, behind another " +
 				"email to the same domain or for a receiver whose mail server is slow is none of them. " +
 				"Where no mail server's tests let it work on emails, each that is meant to says what would " +
-				"be due to it. All mail servers count the same emails: read the largest number, and " +
-				"never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
+				"be due to it. Where the mail server's name leads to one that works on emails, one that it " +
+				"has left counts no `deliveries`. All mail servers count the same emails: read the largest " +
+				"number, and never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
 				"where one has waited for 30 minutes.",
 		},
 		{
