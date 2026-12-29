@@ -398,12 +398,12 @@ func TestAnEmailThatBreaksItsProcessIsRefusedForGood(t *testing.T) {
 
 // EACH TEST DOES WHAT THE PAGE SAYS OF IT, in the order it stands there: how often it is asked, and what
 // its no does to a door that is open. An administrator goes by the page, and nobody hears of a no that
-// shuts nothing any more. A server that the name doesn't lead to is asked for two of them alone, and the
-// status that every node reads has room for all.
+// shuts nothing any more. A server that the name doesn't lead to is asked for two of them alone, and for its lock
+// while something got past that. The status that every node reads has room for all.
 //
 // Mutations, each red: take `shuts`, `safe`, `sends`, `straight` or `always` from any of Engine.emailTests, or
 // give it to another one; leave one out of what keeps email out behind an open door, or put another in; ask
-// one more of a server that nobody meant.
+// one more of a server that nobody meant, or its lock no more.
 func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 	t.Parallel()
 	page, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "email.md"))
@@ -457,6 +457,11 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 	}
 	if !slices.Equal(elsewhere, []string{emailAddressTest, emailBoxesTest}) {
 		t.Errorf("a server that the name doesn't lead to is asked %q", elsewhere)
+	}
+	e.email.told.gotPast("it could read a file (Linux 6.1.0)")
+	tries := slices.DeleteFunc(tests, func(test emailTest) bool { return slices.Contains(elsewhere, test.name) || !e.emailTestDue(test) })
+	if len(tries) != 1 || tries[0].name != emailLockTest {
+		t.Errorf("once something got past its lock it is asked %d more", len(tries))
 	}
 }
 
@@ -831,15 +836,14 @@ func doorReading(t *testing.T, e *Engine) statelog.Reading {
 
 // ANOTHER SERVER'S NAME IS NO ALARM: one that `email.server_name` doesn't point to says nothing while
 // the one that it points to takes email, or is there to say itself what keeps it from it, behind a shut
-// door or an open one: what this one would say is to change a DNS entry that is right. Nor does it of
-// its lock, which nobody asks after there, so that no trial would ever end it. Once the other one is
+// door or an open one: what this one would say is to change a DNS entry that is right. Once the other one is
 // gone nobody takes email, and this one says it, with what its own tests say. A store that can't be read
 // for a moment ends no alarm, and begins none, here or beside the one that says it. THE OTHER WAY ROUND the
 // one that the name leads to counts for no email what an open door has that the name has left.
 //
-// Mutations, each red: tell of every shut door, or of a lock that nobody tries any more; stay silent
-// whatever the others do; count the other one only while its door is shut, or for its open door alone; forget
-// since when where the others can't be read, or that one of them says it, or begin there.
+// Mutations, each red: tell of every shut door; stay silent whatever the others do; count the other one only
+// while its door is shut, or for its open door alone; forget since when where the others can't be read, or that
+// one of them says it, or begin there.
 func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -848,7 +852,6 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		e.email.tests = []emailTest{{name: emailAddressTest, where: emailWhereServer}}
 		e.email.server.state = coord.MailShut
 		e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: elsewhere}}
-		e.email.told.past = "it could read a file (Linux 6.1.0)" // before the name led elsewhere, or as it said hello
 		gone, cancel := context.WithCancel(t.Context())
 		cancel()
 		var blind statelog.Reading
@@ -857,7 +860,7 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 			its = append(its, coord.MailTest{Name: emailAddressTest, Answer: coord.MailYes})
 			for range 20 {
 				fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: other, Tests: its}}})
-				if got := doorReading(t, e); got.EmailShutFor > statelog.EmailNotTakenAlarm || got.EmailLockOpen != "" {
+				if got := doorReading(t, e); got.EmailShutFor > statelog.EmailNotTakenAlarm {
 					t.Fatalf("beside a server whose door is %s, and whose tests are %+v, this one tells an operator %+v", other, its, got)
 				}
 				time.Sleep(time.Minute / 2) // within the presence of the other one
