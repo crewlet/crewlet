@@ -36,6 +36,7 @@ import type {
 } from "~/contract/growth.ts";
 import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";
 import { fmtBytes } from "~/lib/format.ts";
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
 import { spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
@@ -92,7 +93,7 @@ export function GrowthDecisionCard({
       changesHeading={headingOf(card, state)}
       note={noteOf(card)}
       approveLabel="Allow once"
-      labels={{ decline: "Deny" }}
+      labels={{ decline: "Deny", stepUpAhead: stepUpAhead("Allowing it") }}
       reply={{
         label: "Note to the agent",
         value: note,
