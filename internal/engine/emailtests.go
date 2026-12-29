@@ -49,11 +49,11 @@ type emailServer struct {
 	// since since when.
 	state coord.MailState
 	since time.Time
-	// safe is whether this server works on the emails that were taken: once each test that says whether
+	// works is whether this server works on the emails that were taken: once each test that says whether
 	// that is safe has said yes under the settings of that moment, until one that shuts says no. THE OTHERS
 	// KEEP NEW EMAIL OUT, as a port that won't open does, and are no reason to let an agent sleep or an
 	// answer lie.
-	safe bool
+	works bool
 	// proven is the way out for which every test that can hold back sending has said yes at one time,
 	// since email went on or the name led here again. The zero one is none.
 	proven emailLeavesBy
@@ -180,7 +180,7 @@ func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest,
 	goes := func(on bool, counts func(emailTest) bool) bool {
 		return s.allYes(tests, c, counts) || on && !(counts(t) && t.shuts && got.Answer == coord.MailNo)
 	}
-	s.safe = goes(s.safe, func(t emailTest) bool { return t.safe })
+	s.works = goes(s.works, func(t emailTest) bool { return t.safe })
 	if goes(s.state == coord.MailOpen, func(t emailTest) bool { return !t.out }) {
 		return coord.MailOpen
 	}
@@ -204,7 +204,7 @@ func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
 	if s.found[emailAddressTest].Answer != coord.MailNo || s.chosen(tests, c) {
 		return
 	}
-	s.proven, s.safe = emailLeavesBy{}, false
+	s.proven, s.works = emailLeavesBy{}, false
 	for _, t := range tests {
 		if t.where == emailWhereChosen {
 			delete(s.found, t.name)
@@ -227,7 +227,7 @@ func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTes
 func (e *Engine) forgetEmailTests(ctx context.Context) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
 		clear(s.found)
-		s.proven, s.safe = emailLeavesBy{}, false
+		s.proven, s.works = emailLeavesBy{}, false
 		return coord.MailOff
 	})
 	e.kickEmail() // for a test that was asked already since email is on again
@@ -242,9 +242,9 @@ func (e *Engine) judgeEmailDoor(ctx context.Context, judge func(s *emailServer) 
 	if s.found == nil {
 		s.found = map[string]emailFound{}
 	}
-	was, worked := s.state, s.safe
+	was, worked := s.state, s.works
 	state := judge(s)
-	works := s.safe
+	works := s.works
 	moved := was != state && (was != "" || state != coord.MailOff)
 	if moved {
 		s.state, s.since = state, e.now().UTC()
@@ -288,7 +288,7 @@ func (e *Engine) emailDoorOpen() bool {
 func (e *Engine) emailWorks() bool {
 	e.email.server.mu.Lock()
 	defer e.email.server.mu.Unlock()
-	return e.email.server.safe
+	return e.email.server.works
 }
 
 // emailModelHeld is the test of the first model as long as it lets no email of ours be checked: while it says
@@ -357,8 +357,8 @@ func (e *Engine) mailStatus() *coord.MailStatus {
 		out.State, out.Since = s.state, s.since
 	}
 	// THE LOOP COMES FIRST: only while it runs does a step of an email run here ([emailNeedsSafe]).
-	out.Works = s.safe
-	out.Sends = s.safe && s.holding(e.emailTests(), leavesBy(e.Company())) == nil
+	out.Works = s.works
+	out.Sends = s.works && s.holding(e.emailTests(), leavesBy(e.Company())) == nil
 	for _, t := range e.emailTests() {
 		if f, asked := s.found[t.name]; asked {
 			out.Tests = append(out.Tests, f.MailTest)

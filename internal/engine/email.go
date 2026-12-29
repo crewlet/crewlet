@@ -53,7 +53,7 @@ const (
 	// emailNeedsOn: the company has email ([Engine.emailOn]).
 	emailNeedsOn emailNeed = "on"
 	// emailNeedsSafe: the company has email, and it is safe to work on it here, behind a shut door too
-	// ([emailServer.safe]).
+	// ([emailServer.works]).
 	emailNeedsSafe emailNeed = "safe"
 	// emailNeedsOpen: the company has email, and this node's door is open.
 	emailNeedsOpen emailNeed = "open"

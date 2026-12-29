@@ -227,7 +227,7 @@ func TestWhatEmailMayTakeIsNotFreeForRuns(t *testing.T) {
 		{"works on none", false, 0, 0},
 	} {
 		e := sizedNode(16<<10, c)
-		e.email.server.state, e.email.server.safe = coord.MailShut, tc.works
+		e.email.server.state, e.email.server.works = coord.MailShut, tc.works
 		if got := e.unreserved(&boxMemory{email: tc.kept, room: sandbox.BoxRoom{Memory: 1}}); got != tc.want {
 			t.Errorf("%s: %d of the node's memory are not free, want %d", tc.name, got, tc.want)
 		}
