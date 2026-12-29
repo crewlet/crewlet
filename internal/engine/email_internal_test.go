@@ -682,9 +682,9 @@ func TestAWorkerIsNeverRunTwiceAtOnce(t *testing.T) {
 }
 
 // A STEP THAT PANICS ENDS ALONE: the worker beside it goes on, and so does the one it broke,
-// a minute later; a test that breaks is "can't tell", which opens no door. The log names
-// where it broke and never what the panic said, which can be a stranger's words, and
-// whoever reports defects is told that a stranger may have caused it.
+// a minute later; a test that breaks is "can't tell", which opens no door and begins no work.
+// The log names where it broke and never what the panic said, which can be a stranger's words,
+// and whoever reports defects is told that a stranger may have caused it.
 //
 // Mutation: drop the recover from emailStep, log the panic's value, or read a broken test
 // as a yes.
@@ -704,7 +704,7 @@ func TestAStepThatPanicsEndsAlone(t *testing.T) {
 		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 		broke := 0
 		beside, w := noted("beside", emailNeedsOn)
-		e.email.tests = []emailTest{{name: "broken", run: func(context.Context) coord.MailTest { panic(strangers) }}}
+		e.email.tests = []emailTest{{name: "broken", safe: true, run: func(context.Context) coord.MailTest { panic(strangers) }}}
 		e.email.workers = append(e.emailWorkers(), w, emailWorker{name: "breaks", need: emailNeedsOn,
 			run: func(context.Context, context.Context) error { broke++; panic(strangers) }})
 		e.startEmail(t.Context())
@@ -713,9 +713,9 @@ func TestAStepThatPanicsEndsAlone(t *testing.T) {
 		if runs, _, _ := beside.since(); runs != 6 || broke != 6 {
 			t.Errorf("in five minutes the worker beside one that breaks ran %d times, and that one %d, want 6 and 6", runs, broke)
 		}
-		if got := e.mailStatus(); got.State != coord.MailShut || len(got.Tests) != 1 ||
+		if got := e.mailStatus(); got.State != coord.MailShut || got.Works || len(got.Tests) != 1 ||
 			got.Tests[0].Answer != coord.MailCantTell || got.Tests[0].Name != "broken" {
-			t.Errorf("a mail server whose only test breaks says %+v, want a shut door and a test that can't tell", got)
+			t.Errorf("a mail server whose only test breaks says %+v, want a shut door, no work and a test that can't tell", got)
 		}
 	})
 	mu.Lock()
