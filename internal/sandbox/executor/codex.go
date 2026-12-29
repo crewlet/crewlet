@@ -870,7 +870,7 @@ func (Codex) Parse(stdout []byte) sandbox.Result {
 func (Codex) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexUndelivered(), p.CodexUndelivered()+".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexHanded(), p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),

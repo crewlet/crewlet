@@ -18,13 +18,13 @@ import (
 // hold client ([holder.hold]), even where nothing runs, so a run whose agent
 // asked a person takes no further turn, and prints `say <n> <k>` (the note in
 // -say, heard once its turn is over: -said; k the work running as it was said),
-// `end 0 0`, or `none 0 0` where the run ends as one that asks nothing. What
-// runs is each sub-agent thread still active and the commands a thread not at
-// work left running: a working sub-agent's are its own. Codex opens no turn at
-// a sub-agent's end (0.171.0, measured), so `tells` is false. A look or a cap's
-// read the server refuses or leaves unanswered is made again; a server gone,
-// or one it cannot dial or join, is the run's work lost ([exitLost]). -working
-// says each beat that the agent has a turn, till it ends or its script is gone.
+// `end 0 0`, or `none 0 0` where the run ends as one that asks nothing. Codex
+// opens no turn at a sub-agent's end (measured on 0.171.0 and 0.180.0), so
+// `tells` is false, and a note ends on the results its agent was not given yet
+// ([unheardResults]). A look or a cap's read the server refuses or leaves
+// unanswered is made again; a server gone, or one it cannot dial or join, is the
+// run's work lost ([exitLost]). -working says each beat that the agent has a turn,
+// till it ends or its script is gone.
 func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer,
 	getenv func(string) string) int {
 	fail := func(status int, err error) int {
@@ -35,10 +35,10 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 		return status
 	}
 	if f.holdEnv == "" || f.tries == "" || (!f.working && (f.socket == "" || f.threadFile == "" || f.say == "")) ||
-		(f.limit > 0 && (f.rollout == "" || f.after < 0)) {
+		(f.limit > 0 && f.rollout == "") || (f.rollout != "" && (f.after < 0 || f.handed == "")) {
 		return fail(exitUsage, errors.New("it takes -hold-env, the variable holding the hold route, and -tries, the "+
 			"file keeping its tries; and but for -working -socket, -thread-file and -say, the file for what the "+
-			"engine says; with -limit, also -rollout and -after"))
+			"engine says; with -limit also -rollout, and with that -after and -handed"))
 	}
 	h, err := newHolder(holdConfig{route: getenv(f.holdEnv), tries: f.tries, said: f.said, name: "codex-hold"}, stderr)
 	if err != nil {
@@ -81,10 +81,34 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	if err != nil {
 		return fail(exitError, err)
 	}
-	if err := handOver(word, f.say, stdout); err != nil {
+	stop()
+	if word.Do == "say" && f.rollout != "" {
+		var results string
+		results, err = unheardResults(ctx, a, thread, f, h.pace)
+		switch {
+		case errors.Is(err, errGone):
+			return fail(exitLost, err)
+		case err != nil:
+			// THE NOTE GOES WITHOUT THEM: a later message hands over what it leaves out.
+			fmt.Fprintf(stderr, "notehelper: codex-hold: the run's sub-agents' results: %v\n", err)
+		case results != "":
+			word.Say += "\n\n" + results
+		}
+	}
+	if err = handOver(word, f.say, stdout); err != nil {
 		return fail(exitError, err)
 	}
 	return exitDone
+}
+
+// unheardResults is what a note's turn says of the results its agent was not given
+// yet ([settled.hand]): a sub-agent the note says has finished has its own there.
+func unheardResults(ctx context.Context, a *appServer, thread string, f flags, pace pacing) (string, error) {
+	s, err := readRun(ctx, a, thread, f, true, pace)
+	if err != nil {
+		return "", err
+	}
+	return s.hand(f.handed)
 }
 
 // beatWorking says each beat that the run's agent has a turn, its last note said,
@@ -157,23 +181,23 @@ func openHoldSession(ctx context.Context, conn net.Conn, pace pacing) (*appServe
 	return openAppSession(ctx, conn, "", pace, events{}, skillSet{}, map[string]any{"experimentalApi": true})
 }
 
-// codexWork is what still runs of the run on thread, by id.
+// codexWork is what still runs of the run on thread, by id: each sub-agent thread
+// still active, and the commands a thread not at work left running. A working
+// sub-agent's are its own, and one unloaded has none left (0.180.0's source).
 func codexWork(ctx context.Context, a *appServer, thread string) ([]heldWork, error) {
-	threads, err := loadedThreads(ctx, a)
+	threads, err := runThreads(ctx, a, thread)
 	if err != nil {
 		return nil, err
 	}
 	idle := []string{thread}
 	work := []heldWork{}
 	for _, id := range slices.Sorted(maps.Keys(threads)) {
-		if id == thread || !descends(id, thread, threads) {
-			continue
+		switch t := threads[id]; {
+		case t.active():
+			work = append(work, heldWork{ID: t.name(id), Kind: "subagent", Name: holdName(t.called())})
+		case !t.unloaded():
+			idle = append(idle, id)
 		}
-		if threads[id].Status.Type == "active" {
-			work = append(work, heldWork{ID: id, Kind: "subagent", Name: holdName(threads[id].Preview)})
-			continue
-		}
-		idle = append(idle, id)
 	}
 	for _, id := range idle {
 		shells, lerr := backgroundTerminals(ctx, a, id)
@@ -191,17 +215,7 @@ func codexWork(ctx context.Context, a *appServer, thread string) ([]heldWork, er
 // SCRIPT STOPS ITS TURNS BY: the run's steps, or the turns, each at least one
 // step, where that is more.
 func codexStepsLeft(ctx context.Context, a *appServer, thread string, f flags) (*int, error) {
-	threads, err := loadedThreads(ctx, a)
-	if err != nil {
-		return nil, err
-	}
-	spawned := map[string]loadedThread{}
-	for id, t := range threads {
-		if id != thread && descends(id, thread, threads) {
-			spawned[id] = t
-		}
-	}
-	s, err := readSettled(thread, f.rollout, f.after, spawned)
+	s, err := readRun(ctx, a, thread, f, false, defaultPacing)
 	if err != nil {
 		return nil, err
 	}

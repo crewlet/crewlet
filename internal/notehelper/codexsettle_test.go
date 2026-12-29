@@ -5,12 +5,15 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A RUN'S SUB-AGENT IS A THREAD WHOSE PARENT CHAIN REACHES THE RUN'S: a
@@ -74,17 +77,19 @@ func TestASubAgentsResultIsDeliveredOnceAResponseFollowsIt(t *testing.T) {
 	}
 }
 
-// settleFixture is a measured run's sub-agent threads (testdata/codex/
-// 0.171.0/settle/<name>): each rollout but the run's, idle, its parent the
-// one its session_meta names, as the app-server lists them; and the run's.
-func settleFixture(t *testing.T, name, thread string) (run string, spawned map[string]loadedThread) {
+// settleFixture is a measured run's sub-agent threads (testdata/codex/<release>/
+// settle/<name>): each rollout but the run's, idle, its parent and the path it goes
+// by the ones its session_meta names, as the app-server lists them; and the run's,
+// the one no other started, whose thread is "run" here.
+func settleFixture(t *testing.T, release, name string) (run string, spawned map[string]loadedThread) {
 	t.Helper()
 	dir := t.TempDir()
-	paths, err := filepath.Glob(filepath.Join("testdata", "codex", "0.171.0", "settle", name, "rollout-*.jsonl.gz"))
+	paths, err := filepath.Glob(filepath.Join("testdata", "codex", release, "settle", name, "rollout-*.jsonl.gz"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("the %s fixture: %v", name, err)
 	}
 	spawned = map[string]loadedThread{}
+	var thread string
 	for _, gz := range paths {
 		raw, err := os.ReadFile(gz) //nolint:gosec // the case's own fixture
 		if err != nil {
@@ -106,19 +111,26 @@ func settleFixture(t *testing.T, name, thread string) (run string, spawned map[s
 			Payload struct {
 				ID     string `json:"id"`
 				Parent string `json:"parent_thread_id"`
+				Agent  string `json:"agent_path"`
 			} `json:"payload"`
 		}
 		first, _, _ := bytes.Cut(whole, []byte("\n"))
 		if err := json.Unmarshal(first, &meta); err != nil {
 			t.Fatalf("%s's session_meta: %v", gz, err)
 		}
-		if meta.Payload.ID == thread {
-			run = path
+		if meta.Payload.Parent == "" {
+			run, thread = path, meta.Payload.ID
 			continue
 		}
-		sub := loadedThread{Parent: meta.Payload.Parent, Path: path}
+		sub := loadedThread{Parent: meta.Payload.Parent, Path: path, agent: meta.Payload.Agent}
 		sub.Status.Type = "idle"
 		spawned[meta.Payload.ID] = sub
+	}
+	for id, sub := range spawned {
+		if sub.Parent == thread {
+			sub.Parent = "run"
+			spawned[id] = sub
+		}
 	}
 	return run, spawned
 }
@@ -137,26 +149,26 @@ func settleFixture(t *testing.T, name, thread string) (run string, spawned map[s
 func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, thread string
-		after, want  int
+		name        string
+		after, want int
 	}{
-		{"reopen", "01a2815b-a9ea-7bb3-bc8e-05dbaf786e51", 26, 0},
-		{"depth", "01a2815b-c49a-72e2-badf-499f2584c498", 0, 0},
-		{"nousage", "01a2815b-e969-79a3-bc36-842453234392", 0, 1},
-		{"resend", "01a28187-d1fa-72c0-b150-e26fcf345543", 0, 1},
-		{"resendfollow", "01a28187-ac7e-70b2-9137-68c827e212e2", 0, 0},
-		{"resendrace", "01a281b7-b447-75f3-b85e-d0548d52eb55", 0, 1},
-		{"resendrace2", "01a281bb-a94c-7bf3-a0bd-66a7a7b1e52d", 0, 1},
-		{"depthfollow", "01a281bb-84bb-78f3-a56f-aa526d472307", 0, 0},
-		{"subfail", "01a281b9-2fb9-79f1-a55b-930fc9f845b8", 0, 0},
-		{"interrupt", "01a281b9-41d7-7fb0-af33-dcf328e5a860", 0, 0},
-		{"resendfail", "01a281e1-8030-7da3-8ece-0be757135d0d", 0, 1},
-		{"resendfailwait", "01a281e5-0789-72c3-91b6-448ddb622516", 0, 0},
-		{"lateempty", "01a281e6-093e-7ee0-83c3-441a574bc79e", 0, 0},
-		{"waitokempty", "01a281e6-1fff-7820-a047-c04c23f5e5ec", 0, 0},
+		{"reopen", 26, 0},
+		{"depth", 0, 0},
+		{"nousage", 0, 1},
+		{"resend", 0, 1},
+		{"resendfollow", 0, 0},
+		{"resendrace", 0, 1},
+		{"resendrace2", 0, 1},
+		{"depthfollow", 0, 0},
+		{"subfail", 0, 0},
+		{"interrupt", 0, 0},
+		{"resendfail", 0, 1},
+		{"resendfailwait", 0, 0},
+		{"lateempty", 0, 0},
+		{"waitokempty", 0, 0},
 	} {
-		run, spawned := settleFixture(t, tc.name, tc.thread)
-		s, err := readSettled(tc.thread, run, tc.after, spawned)
+		run, spawned := settleFixture(t, "0.171.0", tc.name)
+		s, err := readSettled("run", run, tc.after, spawned, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -164,6 +176,246 @@ func TestAMeasuredRunsSubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
 			t.Errorf("%s: %d of %d sub-agents undelivered, want %d", tc.name, got, len(spawned), tc.want)
 		}
 	}
+}
+
+// standsAt cuts the rollout at path to its first n lines, as it stood when they were
+// the last written.
+func standsAt(t *testing.T, path string, n int) {
+	t.Helper()
+	lines := strings.SplitAfter(contents(t, path), "\n")
+	if len(lines) < n {
+		t.Fatalf("%s has %d lines, not %d", path, len(lines), n)
+	}
+	write(t, path, strings.Join(lines[:n], ""))
+}
+
+// agentsNamed is ids of spawned by the path each goes by.
+func agentsNamed(spawned map[string]loadedThread, ids []string) []string {
+	var names []string
+	for _, id := range ids {
+		names = append(names, spawned[id].name(id))
+	}
+	slices.Sort(names)
+	return names
+}
+
+// A MEASURED RUN'S V2 SUB-AGENTS ARE JUDGED AS CODEX DELIVERS THEM (0.171.0 and
+// 0.180.0), as the run stood when its rollout had its first lines, and alike whether
+// the app-server still lists them or has unloaded every one and the rollouts alone
+// name them: a result reached the run once a response followed its agent_message or
+// a list_agents that said it, one past the last response has not; and one its agent
+// interrupted owes nothing, unless it had finished first or was given more since.
+//
+// Mutations, each red: count only those listed; read no agent_message, or no
+// list_agents; take a message past the last response for heard; or take an interrupted
+// task for one that ended unread.
+func TestAMeasuredRunsV2SubAgentsAreJudgedAsCodexDeliversThem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		release, name string
+		stood, steps  int
+		owed          []string
+	}{
+		{"0.180.0", "v2-atend", 25, 4, []string{"/root/kid"}},
+		{"0.180.0", "v2-atend", 36, 5, []string{"/root/kid"}},
+		{"0.180.0", "v2-during", 32, 5, nil},
+		{"0.180.0", "v2-failed", 24, 2, []string{"/root/kid"}},
+		{"0.180.0", "v2-failed", 40, 4, nil},
+		{"0.180.0", "v2-empty", 25, 4, []string{"/root/kid"}},
+		{"0.180.0", "v2-empty", 41, 6, nil},
+		{"0.180.0", "v2-again", 47, 9, []string{"/root/kid"}},
+		{"0.180.0", "v2-interrupt", 34, 5, nil},
+		{"0.180.0", "v2-interrupt-again", 44, 8, []string{"/root/kid"}},
+		{"0.180.0", "v2-listed", 25, 6, []string{"/root/kid", "/root/kid/deep"}},
+		{"0.180.0", "v2-listed", 40, 8, nil},
+		{"0.180.0", "v2-unloaded", 97, 23, nil},
+		{"0.171.0", "v2-atend", 27, 4, []string{"/root/kid"}},
+		{"0.171.0", "v2-atend", 39, 5, []string{"/root/kid"}},
+		{"0.171.0", "v2-listed", 41, 8, nil},
+		{"0.171.0", "v2-interrupt-done", 37, 6, nil},
+	} {
+		run, spawned := settleFixture(t, tc.release, tc.name)
+		standsAt(t, run, tc.stood)
+		find := func(id string) (loadedThread, error) {
+			if got, ok := spawned[id]; ok {
+				got.Status.Type = "notLoaded"
+				return got, nil
+			}
+			return loadedThread{}, &rpcError{Code: -32600, Message: "thread not found"}
+		}
+		for how, listed := range map[string]map[string]loadedThread{"listed": spawned, "unloaded": nil} {
+			s, err := readSettled("run", run, 0, listed, find)
+			if err != nil {
+				t.Fatalf("%s %s, %s: %v", tc.release, tc.name, how, err)
+			}
+			if got := agentsNamed(spawned, s.undelivered()); !slices.Equal(got, tc.owed) {
+				t.Errorf("%s %s at %d lines, %s: undelivered %q, want %q", tc.release, tc.name, tc.stood, how, got, tc.owed)
+			}
+			if got := s.steps(); got != tc.steps || len(s.spawned) != len(spawned) || s.unended() {
+				t.Errorf("%s %s at %d lines, %s: %d steps by %d sub-agents, unended %v, want %d by %d, all ended", tc.release,
+					tc.name, tc.stood, how, got, len(s.spawned), s.unended(), tc.steps, len(spawned))
+			}
+		}
+	}
+}
+
+// A SUB-AGENT CODEX FAILS TO READ ENDS THE READ, and one it does not have is passed
+// over: the rollouts may name a thread of another store.
+//
+// Mutation: pass over every refusal, and the run's count is short of a sub-agent unsaid.
+func TestASubAgentCodexCannotReadEndsTheRead(t *testing.T) {
+	t.Parallel()
+	run, spawned := settleFixture(t, "0.180.0", "v2-atend")
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"it does not have":     {fmt.Errorf("reading: %w", &rpcError{Code: codeInvalidRequest, Message: "thread not loaded"}), true},
+		"it fails to read":     {fmt.Errorf("reading: %w", &rpcError{Code: -32603, Message: "failed to read thread"}), false},
+		"its server left with": {errGone, false},
+	} {
+		s, err := readSettled("run", run, 0, nil, func(string) (loadedThread, error) { return loadedThread{}, c.err })
+		if (err == nil) != c.want || len(s.spawned) != 0 {
+			t.Errorf("a sub-agent %s: it read %d of %d (%v), want an error %v", name, len(s.spawned), len(spawned), err, !c.want)
+		}
+	}
+}
+
+// A RUN'S SUB-AGENTS ARE FOUND THROUGH ONES THE SERVER UNLOADED (0.171.0 and
+// 0.180.0): the parent that let its own go on working is listed no more, so its child
+// is found by asking for it, and the run waits for the one at work, known to people
+// and to its agent by its path. One unloaded is asked for no command it left running.
+//
+// Mutations, each red: read only the threads listed; ask an unloaded one for its
+// commands; name the one at work by its thread.
+func TestARunsSubAgentsAreFoundThroughOnesTheServerUnloaded(t *testing.T) {
+	t.Parallel()
+	for _, release := range []string{"0.171.0", "0.180.0"} {
+		for _, works := range []bool{true, false} {
+			run, spawned := settleFixture(t, release, "v2-orphan")
+			standsAt(t, run, 79)
+			app := newFakeAppServer(t, "", 0)
+			app.held = map[string]heldThread{"run": {path: run}, "other": {}}
+			for id, sub := range spawned {
+				held := heldThread{parent: "run", path: sub.Path, agent: sub.agent}
+				switch held.agent {
+				case "/root/kid":
+					held.unloaded = true
+				case "/root/kid/deep":
+					held.parent, held.active = sub.Parent, works
+				}
+				app.held[id] = held
+			}
+			count, left, ended := "spawned 5 active 1 undelivered 1 steps 19",
+				[]heldWork{{ID: "/root/kid/deep", Kind: "subagent", Name: "kid/deep"}}, workActive
+			if !works {
+				count, left, ended = "spawned 5 active 0 undelivered 1 steps 19", []heldWork{}, workOver
+			}
+			f := settleFlags(t, app, run)
+			f.once, f.followUp = true, ""
+			if got, err := settleRun(t.Context(), f, quickPacing); err != nil || got != count {
+				t.Errorf("%s, at work %v: the run counts %q (%v), want %q", release, works, got, err, count)
+			}
+			if got, err := codexWork(t.Context(), openSettleSession(t, app), "run"); err != nil || !slices.Equal(got, left) {
+				t.Errorf("%s, at work %v: what still runs is %+v (%v), want %+v", release, works, got, err, left)
+			}
+			if got, err := endWork(t.Context(), openSettleSession(t, app), "run", quickPacing); err != nil || got != ended {
+				t.Errorf("%s, at work %v: ending its work says %q (%v), want %q", release, works, got, err, ended)
+			}
+		}
+	}
+}
+
+// A TURN'S END IS WAITED FOR WHERE ITS ROLLOUT LAGS THE SERVER: Codex says a turn is
+// over just before it writes so, and a sub-agent's thread rests before its first
+// starts, so a run read at once would hand over a result its own rollout is about to
+// hold, or say one could not be read. One that never comes is waited for no longer
+// than the pacing's bound. What stands in a sub-agent's before its own is a copy of its
+// caller's, a turn begun and stopped in it, which its first line tells apart, past the
+// instructions it holds, however long.
+//
+// Mutations, each red: read once; wait for no end of the run's own turn, of its
+// sub-agent's, or for no start of one; wait for ever; take the copy for its own, or read
+// no more of the first line than of the rest.
+func TestATurnsEndIsWaitedForWhereItsRolloutLags(t *testing.T) {
+	t.Parallel()
+	const above, answered = "The result of /root/kid is above.", "Sub-agent /root/kid answered:"
+	for name, c := range map[string]struct {
+		own        bool // the run's own rollout lags, not its sub-agent's
+		stood, has int  // the run's lines, and those the late one has at first, -1 for no file
+		comes      bool
+		brief      string
+	}{
+		"the run's own":        {own: true, stood: 36, has: 34, comes: true, brief: above},
+		"its sub-agent's":      {stood: 25, has: 33, comes: true, brief: answered},
+		"its first, unstarted": {stood: 25, has: 17, comes: true, brief: answered},
+		"its first, unwritten": {stood: 25, has: -1, comes: true, brief: answered},
+		"one that never comes": {stood: 25, has: 33, brief: "Sub-agent /root/kid ended, and what it answered could not be read."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, spawned := settleFixture(t, "0.180.0", "v2-atend")
+			standsAt(t, run, c.stood)
+			app := newFakeAppServer(t, "", 0)
+			app.held = map[string]heldThread{"run": {path: run}}
+			late := run
+			for id, sub := range spawned {
+				app.held[id] = heldThread{parent: "run", path: sub.Path, agent: sub.agent}
+				if !c.own {
+					late = sub.Path
+				}
+			}
+			write(t, late, strings.Replace(contents(t, late), `"payload":{`,
+				`"payload":{"base_instructions":"`+strings.Repeat("i", rolloutHead)+`",`, 1))
+			whole := late + ".whole"
+			write(t, whole, contents(t, late))
+			if c.has < 0 {
+				if err := os.Remove(late); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				standsAt(t, late, c.has)
+			}
+			f := settleFlags(t, app, run)
+			p := quickPacing
+			if c.comes {
+				p.restMost = time.Hour
+				go func() {
+					// READ A FEW TIMES as it lags, so the wait finds it and not the first look.
+					app.reads.await(func(r []string) bool { return len(r) >= 4 })
+					_ = os.Rename(whole, late)
+				}()
+			}
+			got, err := settleRun(t.Context(), f, p)
+			if err != nil || !strings.HasPrefix(got, "spawned 1 active 0 undelivered 1 ") {
+				t.Fatalf("the run counts %q (%v)", got, err)
+			}
+			if brief := contents(t, f.followUp); !strings.Contains(brief, c.brief) {
+				t.Errorf("its next turn is told %q, want %q", brief, c.brief)
+			}
+		})
+	}
+}
+
+// settleFlags is codex-settle's command line on app and the run's rollout, its thread
+// "run", in files of the case's own.
+func settleFlags(t *testing.T, app *fakeAppServer, rollout string) flags {
+	t.Helper()
+	dir := t.TempDir()
+	f := flags{socket: app.path, threadFile: filepath.Join(dir, "thread"), rollout: rollout,
+		handed: filepath.Join(dir, "handed"), followUp: filepath.Join(dir, "follow-up")}
+	writeThread(t, f.threadFile, "run")
+	return f
+}
+
+// contents is what the file at path holds, "" where there is none.
+func contents(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path) //nolint:gosec // the case's own file
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 // A SUB-AGENT WHOSE START IS UNREAD STILL OWES ITS RESULT: only a sub-agent
@@ -183,34 +435,12 @@ func TestASubAgentWhoseStartIsUnreadStillOwesItsResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	spawned := map[string]loadedThread{"child": {Parent: "run", Path: child}}
-	s, err := readSettled("run", run, 0, spawned)
+	s, err := readSettled("run", run, 0, spawned, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := len(s.undelivered()); got != 1 {
 		t.Errorf("a sub-agent with no start read and no result: %d undelivered, want 1", got)
-	}
-}
-
-// A FURTHER TURN'S DELIVERIES ARE THE THREADS IT TOOK OFF THE UNDELIVERED: the
-// file holds the threads last found undelivered, so those no longer among
-// them were delivered since, however many the turn added; the file then
-// holds the threads undelivered now. None held, none delivered.
-//
-// Mutation: count the threads undelivered now against the file's, or keep the
-// file's threads, and it reads a turn that delivered one as none, or one
-// again.
-func TestAFurtherTurnsDeliveriesAreTheThreadsItTookOff(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "undelivered")
-	for _, step := range []struct {
-		owed []string
-		want int
-	}{{[]string{"a", "b"}, 0}, {[]string{"b", "c"}, 1}, {[]string{"b", "c"}, 0}, {nil, 2}} {
-		got, err := lastOwed(path, step.owed)
-		if err != nil || got != step.want {
-			t.Errorf("with %q undelivered: %d delivered (%v), want %d", step.owed, got, err, step.want)
-		}
 	}
 }
 
@@ -223,21 +453,31 @@ func TestAnEndMidReadSaysHowManySubAgentsStillWorked(t *testing.T) {
 	t.Parallel()
 	app := newFakeAppServer(t, "", 0)
 	app.child, app.childOf, app.readsAnswered = "child", "run", 1
-	conn, err := dialSocket(context.Background(), app.path, quickPacing)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
+	a := openSettleSession(t, app)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	done := make(chan error, 1)
-	go func() {
-		_, _, err := settle(ctx, conn, "run", false, quickPacing)
-		done <- err
-	}()
+	go func() { done <- settle(ctx, a, "run", quickPacing) }()
 	app.reads.await(func(r []string) bool { return len(r) == 2 })
 	cancel()
 	if err := <-done; err == nil || !strings.Contains(err.Error(), "ended with 1 of them still working") {
 		t.Errorf("settle ended mid-read answered %v; want it to say one still worked", err)
 	}
+}
+
+// openSettleSession joins app as codex-settle does, until the case ends.
+func openSettleSession(t *testing.T, app *fakeAppServer) *appServer {
+	t.Helper()
+	conn, err := dialSocket(t.Context(), app.path, quickPacing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := openAppSession(t.Context(), conn, "", quickPacing, events{}, skillSet{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.close)
+	return a
 }
 
 // A RESULT IS MATCHED BY ITS TEXT AS A LINE HOLDS IT: a JSON string decoded,
@@ -288,9 +528,8 @@ func TestAResultIsMatchedByItsTextAsALineHoldsIt(t *testing.T) {
 // responses put the continued run at its cap.
 func TestASubAgentsResponsesCountOnlyUnderTheRunsOwnTurns(t *testing.T) {
 	t.Parallel()
-	const thread = "01a281b8-f647-78f1-97de-c6d662776848"
-	run, spawned := settleFixture(t, "capresume", thread)
-	s, err := readSettled(thread, run, 26, spawned)
+	run, spawned := settleFixture(t, "0.171.0", "capresume")
+	s, err := readSettled("run", run, 26, spawned, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +626,7 @@ func TestACompactionsSummaryIsNoStepOfTheRuns(t *testing.T) {
 		{thread: "run", lines: []string{settleResponse(), settleResponse(), tokens, compacted, compacted, settleResponse()}},
 		{thread: "child", parent: "run", lines: []string{sub, sub, tokens, compacted}},
 	})
-	s, err := readSettled("run", run, 0, spawned)
+	s, err := readSettled("run", run, 0, spawned, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +652,7 @@ func TestALongResultIsMatchedOnWhatTheHeadKeeps(t *testing.T) {
 			{thread: "run", lines: []string{settleNotified(t, "child", tc.carried), settleResponse()}},
 			{thread: "child", parent: "run", lines: []string{settleDone(t, long)}},
 		})
-		s, err := readSettled("run", run, 0, spawned)
+		s, err := readSettled("run", run, 0, spawned, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,7 +686,7 @@ func TestAResultASubAgentReadIsDeliveredAndTheReaderOwesItsOwn(t *testing.T) {
 				settleDone(t, "C")}},
 			{thread: "grandchild", parent: "child", lines: []string{settleDone(t, "G")}},
 		})
-		s, err := readSettled("run", run, 0, spawned)
+		s, err := readSettled("run", run, 0, spawned, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -473,7 +712,7 @@ func TestAResultAnyAncestorReadIsDelivered(t *testing.T) {
 		{thread: "b", parent: "a", lines: []string{settleDone(t, "B")}},
 		{thread: "c", parent: "b", lines: []string{settleDone(t, "C")}},
 	})
-	s, err := readSettled("run", run, 0, spawned)
+	s, err := readSettled("run", run, 0, spawned, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +766,7 @@ func TestAnEndIsDeliveredOnlyByADeliveryOfItsKind(t *testing.T) {
 			{thread: "run", lines: append(tc.run, settleResponse())},
 			{thread: "child", parent: "run", lines: tc.ends},
 		})
-		s, err := readSettled("run", run, 0, spawned)
+		s, err := readSettled("run", run, 0, spawned, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -174,7 +174,7 @@ func TestACodexRunIsReportedAsItsSubAgentSpendsTheLastStep(t *testing.T) {
 	}))
 	defer srv.Close()
 	f := flags{holdEnv: "CREWLET_HOLD_URL", tries: filepath.Join(dir, "tries"), say: filepath.Join(dir, "say"),
-		limit: 3, turns: 1, rollout: run}
+		limit: 3, turns: 1, rollout: run, handed: filepath.Join(dir, "handed")}
 	f.socket, f.threadFile = app.path, thread
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
@@ -190,6 +190,65 @@ func TestACodexRunIsReportedAsItsSubAgentSpendsTheLastStep(t *testing.T) {
 	}
 	if want := []int{1, 0}; !reflect.DeepEqual(told, want) {
 		t.Errorf("it reported %v left, want %v", told, want)
+	}
+}
+
+// A NOTE ENDS ON THE RESULTS ITS AGENT WAS NOT GIVEN, the engine's own words first: a
+// sub-agent it says has finished has its answer in the same message, kept as handed
+// over; one whose answers cannot be read goes alone, that said, and a later message
+// hands them over. A run whose rollout was not found is told its note.
+//
+// Mutations, each red: leave them out; hand over the one still at work; hold the note
+// back where they cannot be read.
+func TestANoteEndsOnTheResultsItsAgentWasNotGiven(t *testing.T) {
+	t.Parallel()
+	const note = "Work you started has finished: /root/kid. Read the result and go on with it.\n"
+	for name, c := range map[string]struct {
+		unread, unfound bool
+		want, errs      string
+	}{
+		"given":                 {want: note + "\n\n" + answeredBy("/root/kid", "answered", "kid-result")},
+		"unread":                {unread: true, want: note, errs: "results: "},
+		"its rollout not found": {unfound: true, want: note},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, spawned := settleFixture(t, "0.180.0", "v2-atend")
+			standsAt(t, run, 25)
+			app := newFakeAppServer(t, "", 0)
+			app.held = map[string]heldThread{"run": {path: run}, "busy": {parent: "run", agent: "/root/busy", active: true}}
+			for id, sub := range spawned {
+				app.held[id] = heldThread{parent: "run", path: sub.Path, agent: sub.agent}
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Crewlet-Engine", "1")
+				_ = json.NewEncoder(w).Encode(map[string]any{"do": "say", "say": note, "said": 1, "wait_seconds": 60})
+			}))
+			defer srv.Close()
+			f := settleFlags(t, app, run)
+			dir := t.TempDir()
+			f.holdEnv, f.tries, f.say = "CREWLET_HOLD_URL", filepath.Join(dir, "tries"), filepath.Join(dir, "say")
+			switch {
+			case c.unread:
+				f.handed = dir
+			case c.unfound:
+				f.rollout = ""
+			}
+			var stdout, stderr bytes.Buffer
+			if status := runCodexHold(t.Context(), f, nil, &stdout, &stderr, func(string) string { return srv.URL }); status != exitDone ||
+				stdout.String() != "say 1 1\n" {
+				t.Fatalf("it exited %d saying %q (%s)", status, &stdout, &stderr)
+			}
+			if got := boundaries.ReplaceAllString(contents(t, f.say), "untrusted"); got != c.want {
+				t.Errorf("the agent is told %q, want %q", got, c.want)
+			}
+			if got := stderr.String(); !strings.Contains(got, c.errs) || c.errs == "" && got != "" {
+				t.Errorf("it says %q of the results, want %q", got, c.errs)
+			}
+			if kept := contents(t, f.handed+map[bool]string{true: "/none"}[c.unread]); (kept != "") != (name == "given") {
+				t.Errorf("it kept %q as handed over", kept)
+			}
+		})
 	}
 }
 

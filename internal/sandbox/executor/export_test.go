@@ -540,12 +540,6 @@ func CounterKept(h Harness) bool {
 // CodexRolloutKinds is the rollout lines a Codex run's script appends.
 const CodexRolloutKinds = codexRolloutKinds
 
-// CodexSubagentsFollowUp is the brief of the turn a Codex run takes once its
-// sub-agents' threads are idle.
-func CodexSubagentsFollowUp(threads ...string) string {
-	return codexFollowUpHead + strings.Join(threads, " ") + codexFollowUpTail
-}
-
 // MuseTraceNeedle is how a Muse Code run's script picks its traces out.
 const MuseTraceNeedle = museTraceNeedle
 

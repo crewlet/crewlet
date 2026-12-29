@@ -417,12 +417,13 @@ type flags struct {
 	// muse-approved's: the plugin whose approval it takes from now into kept.
 	plugin string
 	// codex-settle's: read the run's sub-agents once rather than until none
-	// works, the lines of -rollout an earlier run wrote, and the file holding
-	// the threads it last found undelivered. once is codex-memories' too: look
-	// once rather than until the memory is written.
-	once        bool
-	after       int
-	undelivered string
+	// works, the lines of -rollout an earlier run wrote, the file keeping whose
+	// results the run's turns were handed, and the one for the brief of the turn that
+	// hands over more. after and handed are codex-hold's too, and once codex-memories':
+	// look once rather than until the memory is written.
+	once             bool
+	after            int
+	handed, followUp string
 	// codex-hold's, hermes-hold's and hold-stdio's: the variable holding the
 	// hold route, the record of its tries, where what the engine says is kept,
 	// the last of it the run's agent was given, the run's cap and the turns it
