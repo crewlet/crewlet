@@ -111,7 +111,7 @@ func (z ZeroFence) ClearForZero(ctx context.Context, cursor Position) error {
 		}
 		return &Unavailable{
 			Reason: ReasonFloorUnknown,
-			Detail: fmt.Sprintf("the ends of %s could not be read: %v — a log "+
+			Detail: fmt.Sprintf("%s could not be read: %v — a log "+
 				"that cannot be read is not one that has lost nothing, and "+
 				"publishing at zero on the guess is a lost update nothing "+
 				"recovers; it clears when the broker answers", cursor.Stream, err),
