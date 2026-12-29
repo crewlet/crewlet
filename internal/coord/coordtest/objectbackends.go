@@ -47,6 +47,7 @@ var objectBackendsCases = []fleetCase{{
 		moving.Extra = map[string]json.RawMessage{"later": json.RawMessage(`{"n":1}`)}
 		moving.Also[0].Extra = map[string]json.RawMessage{"later": json.RawMessage(`2`)}
 		next.Extra = map[string]json.RawMessage{"later": json.RawMessage(`[3]`)}
+		moving.In.Told, moving.Also[0].Told, next.Told = true, true, true
 		moved := h.filesIn(moving)
 		held, found, err := h.f.ObjectBackends(h.ctx)
 		if err != nil || !found || !reflect.DeepEqual(held, moved) {

@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,8 +44,12 @@ type ObjectBackends struct {
 // ObjectBackend is one of them.
 type ObjectBackend struct {
 	// Settings are which one it is, as a node's file has them under `store.objects`, in JSON and with no
-	// credential among them.
+	// credential among them: where Told, each is there as the ${NAME} that it is kept under.
 	Settings json.RawMessage `json:"settings"`
+
+	// Told is whether they are all that a node needs to open it, whatever its own file says: the whole fleet was
+	// told of it. Else a node's file named it, and only one whose file names the same can, by what that says.
+	Told bool `json:"told"`
 
 	// Extra is what a later build says of it that this one can't read.
 	Extra map[string]json.RawMessage `json:"-"`
@@ -91,6 +96,11 @@ func (b *ObjectBackend) UnmarshalJSON(data []byte) error {
 	*b = ObjectBackend(p)
 	b.Extra = extra
 	return nil
+}
+
+// Same reports whether b is reached just as o is.
+func (b ObjectBackend) Same(o ObjectBackend) bool {
+	return b.Told == o.Told && bytes.Equal(b.Settings, o.Settings)
 }
 
 // Named is each backend that the record names: In first, and Next last.
