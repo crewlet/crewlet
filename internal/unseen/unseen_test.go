@@ -136,3 +136,30 @@ func TestTheListOfPicturesIsUnicodes(t *testing.T) {
 		t.Errorf("the %d signs have the digest %s, want those of Unicode 17.0", signs, got)
 	}
 }
+
+// WHOEVER LOOKS FOR AN ADDRESS OR A SECRET FINDS ONE THAT ANY UNSEEN SIGN PARTS, also where a letter needs the
+// sign, and one that is parted by the signs around a number in Arabic, which do show.
+//
+// Mutation: leave the signs around a number, or those that are needed.
+func TestNoSignPartsWhatIsLookedFor(t *testing.T) {
+	t.Parallel()
+	around := 0
+	for c := range rune(unicode.MaxRune) {
+		text, want := "a"+string(c)+"b", "a"+string(c)+"b"
+		if unicode.Is(unicode.Prepended_Concatenation_Mark, c) {
+			around++
+			want = "ab"
+		} else if unseen.Is(c) {
+			want = "ab"
+		}
+		if got := unseen.WithoutAny(text); got != want {
+			t.Errorf("with U+%04X in it %+q is %+q", c, text, got)
+		}
+	}
+	if around == 0 {
+		t.Error("the premise: Unicode has signs that stand around a number")
+	}
+	if got := unseen.WithoutAny("می" + parts + "خ क्" + joins + "ष ❤" + drawn); got != "میخ क्ष ❤" {
+		t.Errorf("with those that are needed it is %+q", got)
+	}
+}

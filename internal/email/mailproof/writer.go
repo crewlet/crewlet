@@ -70,15 +70,12 @@ const (
 // another is the first address in texts that is not the writer's, wherever it is written
 // out: in a name, in a comment, before a group, in wide letters or in an encoded word. What
 // stands around it does not matter, since a person reads the one in "boss@example.org's
-// office" too, and neither does a sign in it that nobody sees.
+// office" too, and neither does a sign in it that nobody sees. All of those go, also where a letter
+// beside them needs one: an address has none, and to ask which are needed is most of the work on a
+// line that is full of them.
 func another(writer mailtext.Address, texts ...string) mailtext.Address {
 	for _, text := range texts {
-		text = strings.Map(func(r rune) rune {
-			if unseen.Is(r) {
-				return -1
-			}
-			return r
-		}, norm.NFKC.String(mailtext.Words(text)))
+		text = unseen.WithoutAny(norm.NFKC.String(mailtext.Words(text)))
 		for _, word := range written.FindAllString(text, -1) {
 			if strings.EqualFold(word, writer.String()) {
 				continue

@@ -542,6 +542,7 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 		"From: \"bo\u200bss@exam\u2060ple.o\u00adrg\" <ada@example.com>":            "boss@example.org", // characters without width
 		"From: \"bo\u200dss@exam\u200cple.o\ufe0frg\" <ada@example.com>":            "boss@example.org", // and those that a name can need
 		"From: \"\u06cc\u200c\u062e bo\u200css@example.org\" <ada@example.com>":     "boss@example.org", // as this one does ahead of it
+		"From: \"bo\u070fss\u0600@example.org\" <ada@example.com>":                  "boss@example.org", // and those around a number, one of them a hair's breadth
 		"From: \"mail boss@example.org or eve@example.net now.\" <ada@example.com>": "boss@example.org",
 		"From: \"write to boss@example.org!\" <ada@example.com>":                    "boss@example.org",
 		"From: \"{boss@example.org}\" <ada@example.com>":                            "boss@example.org",

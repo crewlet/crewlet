@@ -87,7 +87,7 @@ func TestASecretInSmallLettersIsFoundInAnyCase(t *testing.T) {
 
 // A SECRET IS LOOKED FOR IN EVERY FORM THAT THE WORDS HAVE, which are not quite what the agent wrote: a
 // subject has one blank where there were several signs that are none, a line ends in two signs on the
-// way, and nobody sees the sign that an alphabet needs.
+// way, and nobody sees the sign that an alphabet needs, or notices one around a number.
 func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 	t.Parallel()
 	const spaced, lines, word, persian = "abcd efgh ijkl mnop", "alpha-9931\r\nbravo-1177", "Zebra-Quartz!77", "میخواهم"
@@ -105,6 +105,7 @@ func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 		{lines, lines, false},
 		{"alpha-9931\nbravo-1177", lines, false},
 		{"Zebra-\u00adQuar\u2060tz!77", word, false},
+		{"Zebra-\u070fQuartz!77", word, false},
 		{"می\u200cخواهم", persian, false},
 	} {
 		// It leaves indeed.
@@ -116,7 +117,7 @@ func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 		if got = strings.ReplaceAll(got, "\n", "\r\n"); c.subject {
 			got = header.Get("Subject")
 		}
-		if got = strings.ReplaceAll(got, "\u200c", ""); !strings.Contains(got, c.secret) {
+		if got = strings.NewReplacer("\u200c", "", "\u070f", "").Replace(got); !strings.Contains(got, c.secret) {
 			t.Errorf("%q leaves as %q, without the secret", c.wrote, got)
 		}
 		faults := mailout.Faults(m.Subject+"\n"+text, nil, held)

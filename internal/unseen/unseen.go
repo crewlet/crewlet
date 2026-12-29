@@ -10,7 +10,8 @@
 // it, at places that Unicode names. A choice of the writer's is in those too, so [In] counts both
 // kinds, for whoever has to judge the text.
 //
-// A text that is handed on, or sent, has the needed ones alone ([WithoutNeedless]).
+// A text that is handed on, or sent, has the needed ones alone ([WithoutNeedless]). Whoever looks in
+// one for an address or a secret looks at it without any ([WithoutAny]).
 //
 // Whoever takes a name or a text in and whoever shows one go by this rule, so it has one
 // implementation (ADR-0008): a name that is whole in one place and broken in another would be two
@@ -73,6 +74,18 @@ func Letters(signs string) string {
 func WithoutNeedless(text string) string {
 	kept, _ := sift(text)
 	return kept
+}
+
+// WithoutAny is text without any of the signs that nobody sees, needed or not, and without those around
+// a number in Arabic, which are easily overlooked beside a letter of ASCII. No address and no key is
+// written with one, and a person reads one that they part as if it were whole.
+func WithoutAny(text string) string {
+	return strings.Map(func(c rune) rune {
+		if Is(c) || unicode.Is(unicode.Prepended_Concatenation_Mark, c) {
+			return -1
+		}
+		return c
+	}, text)
 }
 
 // sift takes the needless signs out of a text. WHAT LEAVES AND WHAT IS TOLD OF IT COME FROM HERE
