@@ -1290,6 +1290,52 @@ func TestARetiredRunLeavesOnceAWrittenStateNoLongerNamesIt(t *testing.T) {
 	}
 }
 
+// A READ BESIDE A MERGE IS ANSWERED FROM THE INDEX. A reader maps an index's
+// runs holding no lock, and the state a merge writes takes the runs it merged
+// off the disk: a run gone because the index moved on fails no read, which maps
+// the runs named now. Answered without the index, a commit's push goes unnamed
+// by a node that knows it.
+//
+// Mutation: answer a run's failure before asking whether the index moved
+// (Provenance) — the read finds the first run gone.
+func TestAReadBesideAMergeIsAnsweredFromTheIndex(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, onMemory)
+	repo := w.repo(t, 1)
+	w.push(t, repo, "refs/heads/main", nil)
+	var merge func()
+	c := w.open(t, cache.MappingWith(func(string) {
+		if due := merge; due != nil {
+			merge = nil
+			due()
+		}
+	}))
+	w.sync(t, c, repo)
+	var s cache.Synced
+	for range cache.ProvenanceMergeWidth {
+		w.push(t, repo, "refs/heads/main", nil)
+		s = w.sync(t, c, repo)
+	}
+	was := mustIndex(t, c, repo).Runs
+	if len(was) != cache.ProvenanceMergeWidth {
+		t.Fatalf("the index holds runs %v, want the deltas' %d small runs, their merge due", was,
+			cache.ProvenanceMergeWidth)
+	}
+	merge = func() {
+		backfill(t, c)
+		if now := mustIndex(t, c, repo).Runs; len(now) != 1 || statOK(t, filepath.Join(s.Dir, cache.RunRel(was[0]))) {
+			t.Fatalf("beside the read the backfill left the runs %v, want the %d merged into one and gone", now,
+				len(was))
+		}
+	}
+	if problems := indexAgainstLog(c, w.log, repo, s); len(problems) > 0 {
+		t.Errorf("a read as its runs were merged:\n\t%s", strings.Join(problems, "\n\t"))
+	}
+	if merge != nil {
+		t.Fatal("the read mapped no run: nothing was merged beside it")
+	}
+}
+
 // THE RUNS A NODE HOLDS MAPPED STAY UNDER ITS BOUND. Each mapped run counts
 // against the process's vm.max_map_count, past which every mapping fails, the
 // runtime's heap growth among them, fatally. So twenty copies of two runs

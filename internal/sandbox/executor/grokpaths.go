@@ -93,6 +93,10 @@ func (p Paths) GrokTakeConfigFresh() string { return p.WorkDir() + "/grok-take-f
 // takes nothing ([grokHooks]).
 func (p Paths) GrokThread() string { return p.WorkDir() + "/grok-thread" }
 
+// GrokSaid holds the last words of the main agent's latest turn before the engine ended
+// the run, a JSON string, kept by its Stop hook ([grokSaidLine]).
+func (p Paths) GrokSaid() string { return p.WorkDir() + "/grok-said" }
+
 // GrokHookIDs is the ids Grok Build gives the run's contract hooks (notes,
 // skill loads), one a line, as `~/.grok/disabled-hooks` names them
 // ([grokMergeConfig]), which the guard reads ([grokGuard]).

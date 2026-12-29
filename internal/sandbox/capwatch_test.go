@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 )
 
@@ -60,6 +61,71 @@ func TestARunPastItsTurnCapIsEndedWithinOneTickOfTheWatch(t *testing.T) {
 			if got := fired == 1 && row.Launch.EndedAtTurnCap && rig.queue.count() > published; got != tc.ended {
 				t.Fatalf("a count of %+v under a cap of 3: fired %d, recorded %v, published %d; want ended: %v",
 					tc.shown, fired, row.Launch.EndedAtTurnCap, rig.queue.count()-published, tc.ended)
+			}
+		})
+	}
+}
+
+// A RUN TOLD TO END IS NOT ENDED FOR WHAT ITS SUB-AGENTS ASK AS IT STOPS: its agent
+// answered within the cap, and one the watch ends has failed whatever it answered. Past
+// two requests for each sub-agent at work, what a read could not judge counted among
+// them, it is ended like any other, as is one with none at work, and one held on with a
+// step left. One that waits at its spent cap for a command is let the same two, for a
+// sub-agent a command of its own wakes. The row as it stands says so: the box was told
+// after the watch's listing.
+//
+// Mutations, each red: judge it as a run at work; pass it whatever it asks; pass one
+// whose shells alone ran, or that has a step left; end one that waits at its spent cap;
+// read the row the watch listed.
+func TestARunToldToEndIsLeftToItsStopPastItsCap(t *testing.T) {
+	t.Parallel()
+	spent := HoldReport{Work: []HeldWork{subWork, shellWork}}
+	for name, tc := range map[string]struct {
+		told  *HoldReport
+		keeps bool // its agent chose to wait for what runs
+		shown RequestCount
+		ended bool
+	}{
+		"two requests more":               {told: &spent, shown: RequestCount{Requests: 5}},
+		"three":                           {told: &spent, shown: RequestCount{Requests: 6}, ended: true},
+		"one, and a line that may be one": {told: &spent, shown: RequestCount{Requests: 4, Undecided: 1}},
+		"two, and a line that may be one": {told: &spent, shown: RequestCount{Requests: 5, Undecided: 1}, ended: true},
+		"its shells alone at work":        {told: &HoldReport{Work: []HeldWork{shellWork}}, shown: RequestCount{Requests: 4}, ended: true},
+		"held on":                         {told: &HoldReport{Work: []HeldWork{subWork}, StepsLeft: 1}, shown: RequestCount{Requests: 4}, ended: true},
+		"never asked":                     {shown: RequestCount{Requests: 4}, ended: true},
+		"waiting at its cap":              {told: &HoldReport{Work: []HeldWork{shellWork}}, keeps: true, shown: RequestCount{Requests: 5}},
+		"waiting with a step left":        {told: &HoldReport{Work: []HeldWork{shellWork}, StepsLeft: 1}, keeps: true, shown: RequestCount{Requests: 4}, ended: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newWaiterRig(t)
+			rig.launchCapped("t1", 3)
+			if fired := rig.tick(); fired != 0 {
+				t.Fatalf("the premise: the poll fired %d completions of a job still working", fired)
+			}
+			if tc.keeps {
+				if _, _, err := rig.pending.StepHold(t.Context(), "t1", rig.get("t1").LaunchID,
+					func(h RunHold, now coord.StoreNow[coord.InRuns]) RunHold {
+						return h.Choose(HoldKeepOpen, nil, 0, now)
+					}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.told != nil {
+				rig.reports("t1", *tc.told)
+			}
+			rig.runner.Show(tc.shown)
+			fired := rig.waiter.WatchTick(t.Context())
+			if got := fired == 1 && rig.get("t1").Launch.EndedAtTurnCap; got != tc.ended {
+				t.Fatalf("a count of %+v under a cap of 3: fired %d, recorded %v; want ended: %v", tc.shown, fired,
+					rig.get("t1").Launch.EndedAtTurnCap, tc.ended)
+			}
+			if tc.ended {
+				return
+			}
+			rig.runner.Show(RequestCount{Requests: 6})
+			if fired := rig.waiter.WatchTick(t.Context()); fired != 1 {
+				t.Errorf("with a third request the next tick fired %d, want 1: its end stopped the watch", fired)
 			}
 		})
 	}

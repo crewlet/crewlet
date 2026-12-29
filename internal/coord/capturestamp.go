@@ -78,10 +78,18 @@ type NodeRecords struct {
 	CaptureStamps []CaptureStampRecord
 	Admissions    []Admission
 	Removals      []NodeRemoval
+
+	// Unread is each node whose position row doesn't decode, with nothing but its id and the instant the store
+	// took that row: its node wrote none since, and an engine last ran there no later as far as the row can say.
+	Unread []NodePositions
 }
 
 // NodeRecordsRead is which of them a reader goes by. All of them together cross a slow
 // link in seconds, so it names no other. The zero value reads none.
 type NodeRecordsRead struct {
 	Positions, Clocks, CaptureStamps, Admissions, Removals bool
+
+	// Unread has a position row that doesn't decode named in [NodeRecords.Unread], where the read fails on it
+	// otherwise: for a reader that says what it does about such a node.
+	Unread bool
 }

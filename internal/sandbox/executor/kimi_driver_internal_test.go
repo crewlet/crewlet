@@ -137,19 +137,29 @@ type kimiProbe struct {
 	// the run starts.
 	grows   []map[string]string
 	records map[string]string
+	// busy runs in the nth `:wait` once its growth is in, and holds that answer until it
+	// returns, as 2.7.2 answers none while a turn is under way (kimiProbe.plays); onStop
+	// runs as the server is told to stop, onTurns as the turns are asked for, and onList
+	// and onAbort once a listing of the prompts is answered and a queued one withdrawn.
+	busy            func(n int)
+	onStop, onTurns func()
+	onList          func()
+	onAbort         func(id string)
 	// hold is the settings' hold, its unheardMs [holdUnheard] unless it
 	// names one, nil for a run that asks nothing; onPrompt, onSteer and
 	// onCancel run with each prompt's id, each steer's and each `:cancel`'s
 	// body before it is answered;
 	// holds is each note of the engine's posted, its id then its text. With
 	// queueHolds a note of the engine's is listed queued that many times,
-	// then its turn runs (kimiNoteTurn), recorded as `open <id>`.
+	// then its turn runs (kimiNoteTurn), recorded as `open <id>`; with
+	// queueNotes a person's note is, until it is withdrawn.
 	hold       map[string]any
 	onPrompt   func(id string)
 	onSteer    func(id string)
 	onCancel   func(body string)
 	holds      []string
 	queueHolds int
+	queueNotes bool
 	queued     string
 	listings   int
 }
@@ -174,8 +184,13 @@ func (p *kimiProbe) grow(text map[string]string) {
 			p.t.Error(err)
 			return
 		}
+		// WHOLE AT ONCE, as Kimi appends each line: a reader never finds a part of it.
 		held, _ := os.ReadFile(wire)
-		if err := os.WriteFile(wire, append(held, lines...), 0o600); err != nil {
+		err := os.WriteFile(wire+".next", append(held, lines...), 0o600)
+		if err == nil {
+			err = os.Rename(wire+".next", wire)
+		}
+		if err != nil {
 			p.t.Error(err)
 		}
 	}
@@ -300,6 +315,9 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok(map[string]any{"id": id, "manifest_path": p.manifest[id]})
 	case path == "/api/v1/sessions/session_probe/agents/main/turns":
 		p.record("turns")
+		if p.onTurns != nil {
+			p.onTurns()
+		}
 		p.mu.Lock()
 		turns := slices.Clone(p.turns)
 		for _, s := range slices.Concat(p.steers, p.posted) {
@@ -342,7 +360,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(prompt.ID, "crewlet-brief-") {
 			p.brief, p.reportAtBrief, p.prompt, p.disabled = prompt.Content[0].Text, string(report), prompt.ID, prompt.Disabled
 		}
-		if p.queueHolds > 0 && strings.HasPrefix(prompt.ID, "crewlet-hold-") {
+		if p.queueHolds > 0 && strings.HasPrefix(prompt.ID, "crewlet-hold-") || p.queueNotes && strings.HasPrefix(prompt.ID, "crewlet-note-") {
 			p.queued = prompt.ID
 		} else {
 			p.live = cmp.Or(p.liveID, prompt.ID)
@@ -387,7 +405,7 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		queued, opens := []any{}, ""
 		if p.queued != "" {
-			if p.listings++; p.listings < p.queueHolds {
+			if p.listings++; p.queueNotes || p.listings < p.queueHolds {
 				behind := "kimi-turn-note-queued"
 				if strings.HasPrefix(p.live, "task:") {
 					behind = "notification-turn-note-queued"
@@ -403,6 +421,9 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.grow(kimiNoteTurn(opens))
 		}
 		ok(map[string]any{"active": active, "queued": queued})
+		if p.onList != nil {
+			p.onList()
+		}
 	case strings.HasPrefix(path, "/api/v1/sessions/session_probe/prompts/") && strings.HasSuffix(path, ":abort"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/sessions/session_probe/prompts/"), ":abort")
 		p.record("abort " + id)
@@ -411,6 +432,9 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p.queued = ""
 		}
 		p.mu.Unlock()
+		if p.onAbort != nil {
+			p.onAbort(id)
+		}
 		var answer struct{ Data any }
 		_ = json.Unmarshal(kimiRecordedPrompts(p.t)["abort-queued"], &answer)
 		ok(answer.Data)
@@ -467,6 +491,9 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				p.idle <- struct{}{}
 			}
+			if p.busy != nil {
+				p.busy(n)
+			}
 			p.mu.Lock()
 			p.idled++
 			p.live, p.rested = "", activity == "idle"
@@ -512,6 +539,9 @@ func (p *kimiProbe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case path == "/api/v1/shutdown":
 		p.record("shutdown")
+		if p.onStop != nil {
+			p.onStop()
+		}
 		_ = os.WriteFile(p.down, nil, 0o600)
 		ok(map[string]any{})
 	default:
@@ -711,16 +741,16 @@ func TestWhatAKimiRunIsRefusedGoesWithEveryPrompt(t *testing.T) {
 }
 
 // A KIMI RUN IS HELD TO ITS TURN CAP ACROSS ALL ITS TURNS, A GOAL'S INCLUDED: the
-// driver counts the main agent's steps, every turn's together, and as the capped
-// one begins cancels its turn and says `crewlet.turn_cap` once. The request Kimi
-// makes after the cancel (aborted, 2.7.2) cancels nothing; a turn started since
-// does. No cancel takes the background: Kimi tells of a sub-agent one kills in a
-// turn of its own. Nor is a late note, or a late clone's hand, steered. The
-// frames are a real goal run's at a cap of 3, then a tool call's end.
+// driver counts the main agent's steps, every turn's together, lets the cap-th end
+// its turn, and cancels each turn a goal opens after it, saying `crewlet.turn_cap`
+// once. The request Kimi makes after the cancel (aborted, 2.7.2) cancels nothing.
+// No cancel takes the background: Kimi tells of a sub-agent one kills in a turn of
+// its own. Nor is a late note, or a late clone's hand, steered. The frames are a
+// real goal run's at a cap of 3, a further turn of its goal's, then a tool call's end.
 //
-// Mutation: count each turn's steps apart; cancel before or past the cap's step,
-// on every step past it, or the first turn past it alone, or the background too;
-// or steer a note or a hand past it — the case fails.
+// Mutation: count each turn's steps apart; cancel the cap-th request, on every step
+// past it, the first turn past it alone, or the background too; or steer a note or a
+// hand past it — the case fails.
 func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 	var events []string
 	for _, line := range strings.Split(string(kimiFixture(t, "2.7.2", "goal-capped.stream.jsonl")), "\n") {
@@ -728,28 +758,28 @@ func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 			events = append(events, line)
 		}
 	}
-	probe, dir := kimiHands(t, append(events, kimiToolEnded("main", "call_after")), "", "for `late` with root /w/late\n\nLATE")
-	probe.turnCap, probe.idleOnCancel = 3, true
+	const third, fourth, answered = `"turn_id":"t_a39fc75ed8ee","item":{"type":"user_message"`, `"turn_id":"t_4"`, `"turn.ended","turn":{"turn_id":"t_8a93fff9673a"`
+	events = append(events, kimiTurnEvents("t_4", time.Now(), `{"type":"user_message","item_id":"msg_goal","origin":{"kind":"goal"}}`, "", "interrupted")...)
+	events = append(append(events, kimiToolEnded("main", "call_after")), kimiAllRead("t_gate")...)
+	probe, dir := kimiHands(t, events, "", "for `late` with root /w/late\n\nLATE")
+	probe.turnCap, probe.idleWhenSent = 3, true
 	probe.late = []map[string]any{kimiNote(1, "inbox1", "## A note from ada\n\nTarget main.")}
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 && code != 1 {
 		t.Fatalf("the driver exited %d, want the run judged:\n%s%s", code, stdout, &probe.stderr)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, `"step_index":1,"status":"running","created_at":"2026-12-17T10:12:20.408Z"`) ||
-		!strings.Contains(out, `"outcome":"interrupted","started_at"`) {
-		t.Fatalf("the driver did not forward the capped request's start and the one after the cancel:\n%s", out)
+	if !strings.Contains(out, answered) || !strings.Contains(out, third) || !strings.Contains(out, fourth) {
+		t.Fatalf("the driver did not forward the capped request's turn and the two after it:\n%s", out)
 	}
 	capAt := strings.Index(out, `{"type":"crewlet.turn_cap","requests":3}`)
-	if capAt < 0 || strings.Count(out, `"crewlet.turn_cap"`) != 1 ||
-		capAt < strings.Index(out, `"created_at":"2026-12-17T10:12:20.408Z"`) {
-		t.Fatalf("stdout = %s, want one turn_cap of 3 requests, after the third request began", out)
+	if capAt < 0 || strings.Count(out, `"crewlet.turn_cap"`) != 1 || capAt < strings.Index(out, answered) || capAt > strings.Index(out, third) {
+		t.Fatalf("stdout = %s, want one turn_cap of 3 requests, between the end of the third's turn and the next turn's first item", out)
 	}
 	probe.mu.Lock()
 	defer probe.mu.Unlock()
-	past := strings.Count(out[capAt:], `"type":"turn.started"`)
-	if past == 0 || len(probe.cancels) != 1+past {
-		t.Errorf("%d cancels, want the capped turn's and one for each of the %d turns started since", len(probe.cancels), past)
+	if len(probe.cancels) != 2 {
+		t.Errorf("%d cancels, want one for each of the 2 turns opened at the cap", len(probe.cancels))
 	}
 	for _, body := range probe.cancels {
 		if body != `{"include_background":false}` {
@@ -765,13 +795,12 @@ func TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns(t *testing.T) {
 // A KIMI RUN'S CAP IS KIMI'S TO STOP WITHIN ONE TURN AND THE DRIVER'S ACROSS
 // TURNS, off real 2.7.2 runs: a single-turn run whose final answer is its
 // cap-th request (at caps of 1 and 3, the answer 4 s long) is never cancelled,
-// as Kimi's own cap stops that turn exactly; a goal run at a cap of 3, whose
-// cap-th request opens its second turn, is cancelled as it begins; and one at a
-// cap of 1, whose first turn Kimi's own cap ended, as the goal's next turn
-// starts, the cap already spent.
+// as Kimi's own cap stops that turn exactly; a goal run at a cap of 3, its
+// cap-th request its second turn's whole, is cancelled as its third starts; and
+// one at a cap of 1, whose first turn Kimi's own cap ended, as its next starts.
 //
-// Mutation: cancel at the cap-th request whatever its turn, or not as a turn
-// starts past the cap — a case fails.
+// Mutation: cancel at the cap-th request, or not as a turn starts past the cap —
+// a case fails.
 func TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns(t *testing.T) {
 	for _, c := range []struct {
 		run     string
@@ -805,6 +834,14 @@ func TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns(t *testing.T) 
 	}
 }
 
+// kimiAllRead is a frame naming a sub-agent, then one of that agent's, which the socket
+// sends only once the driver subscribed to it ([kimiProbe.subscribed]): so once the
+// driver has read every frame ahead of the two.
+func kimiAllRead(name string) []string {
+	return []string{`{"type":"item.started","turn_id":"` + name + `","item":{"type":"tool_call","item_id":"call_gate",` +
+		`"agent_refs":[{"agent_id":"` + name + `","role":"child"}]},"agent_id":"main"}`, `{"type":"context","agent_id":"` + name + `"}`}
+}
+
 // kimiMainFrames is the main agent's frames of a stream: what the session's
 // socket sent the driver of that agent's.
 func kimiMainFrames(stream []byte) []string {
@@ -836,7 +873,7 @@ func kimiRecordBehind(t *testing.T) (record, stream []byte) {
 // THEY ARE MADE: a sub-agent's step its record shows once the main agent's
 // last step has begun is read by the driver's own poll of the records, as no
 // step's start brings it, and a sub-agent's steps count off its socket, its
-// record not yet written; either takes the run to its cap, which is cancelled
+// record not yet written; either takes the run past its cap, which is cancelled
 // there. The record is written once the driver has read every frame before it
 // (a sub-agent's, sent once it is subscribed to).
 //
@@ -852,12 +889,9 @@ func TestAKimiRunCountsWhatOnlyARecordOrASubAgentShowsAsItWorks(t *testing.T) {
 		record  []byte
 		turnCap int
 	}{
-		{"a sub-agent's step its record alone shows", append(kimiMainFrames(compacted),
-			`{"type":"item.started","turn_id":"t_gate","item":{"type":"tool_call","item_id":"call_gate",`+
-				`"agent_refs":[{"agent_id":"agent-z","role":"child"}]},"agent_id":"main"}`,
-			`{"type":"context","agent_id":"agent-z"}`), []byte(subStep), 3},
+		{"a sub-agent's step its record alone shows", append(kimiMainFrames(compacted), kimiAllRead("agent-z")...), []byte(subStep), 2},
 		{"a sub-agent's steps its socket alone shows", append(slices.Clone(main),
-			kimiSubStep(1), kimiSubStep(2), kimiSubStep(3), kimiSubStep(4)), nil, 7},
+			kimiSubStep(1), kimiSubStep(2), kimiSubStep(3), kimiSubStep(4)), nil, 6},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			probe := &kimiProbe{t: t, idle: make(chan struct{}, 1), turnCap: c.turnCap, idleOnCancel: true, events: c.events}
@@ -873,7 +907,7 @@ func TestAKimiRunCountsWhatOnlyARecordOrASubAgentShowsAsItWorks(t *testing.T) {
 			}
 			probe.mu.Lock()
 			defer probe.mu.Unlock()
-			said := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.turnCap)
+			said := fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d}`, c.turnCap+1)
 			if !strings.Contains(stdout.String(), said) || len(probe.cancels) == 0 {
 				t.Errorf("stdout = %s after %d cancels, want %s and a cancel", stdout, len(probe.cancels), said)
 			}

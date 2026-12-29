@@ -101,11 +101,12 @@ function lastword(l,   i, c, t, body, esc) {
 
 // codexShells is the part of a Codex run's `finish` that adds the shells that
 // ended with the run ([codexShellsJudge]): the run's own rollout's from its
-// lines at the launch, and each of its sub-agents' ([codexSpawnedRollouts]).
+// lines at the launch, and each of its sub-agents' ([codexSpawnedRollouts]) from its
+// own ([codexOwn]), a copied call's end being in its caller's.
 func codexShells(paths Paths) string {
 	judge := fmt.Sprintf("awk -v max=%d -v event=%s %s", sandbox.MaxShellsNamed, codexShellsEvent,
 		shellword.Quote(codexShellsJudge))
 	return fmt.Sprintf(`[ -z "$r" ] || ! crplain "$r" || crpast "$before" "$r" | %[2]s
-%[1]s | while IFS= read -r sf; do %[2]s < "$sf"; done
+%[1]s | while IFS= read -r sf; do codexown "$sf" | %[2]s; done
 `, codexSpawnedRollouts(paths), judge)
 }
