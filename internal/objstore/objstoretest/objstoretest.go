@@ -18,8 +18,9 @@
 // definite answer, listed and deletable, rather than a failure. A backend that
 // lists a range of its names in order ([objstore.Ranged]) is held to that too,
 // and so is one that deletes many names in one request
-// ([objstore.BatchDeleter]), and one that reads for a reader the engine does
-// not pace apart from its own ([objstore.Served]); one that does not claim one
+// ([objstore.BatchDeleter]), one that reads for a reader the engine does not
+// pace apart from its own ([objstore.Served]), and one that keeps the marks of
+// collectors ([objstore.Marked]); one that does not claim one
 // is held to not offering it — an ordering nothing certified is one an audit
 // would read objects as lost by, a batch nothing certified one that could
 // delete a file somebody keeps, and a served read nothing certified one that
@@ -44,6 +45,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -103,6 +106,12 @@ type Options struct {
 	// the interface, so no download goes a way nothing certified.
 	Served bool
 
+	// Marked says the backend keeps the marks of collectors
+	// ([objstore.Marked]), which the suite then holds it to. Unset, the
+	// suite holds it to NOT implementing the interface, so no collector goes
+	// by marks nothing certified.
+	Marked bool
+
 	// Stalling builds a backend whose stall bound is short — a case's,
 	// never [objstore.Stall] — and answers it with that bound, the most its
 	// clean-up after a stall may add to the put's time, and a freeze that
@@ -153,6 +162,7 @@ func Run(t *testing.T, newBackend Factory, opts Options) {
 		{"a_served_read_answers_what_a_get_does", aServedReadAnswersWhatAGetDoes},
 		{"the_node_streams_its_served_reads_at_once_and_the_next_in_its_turn", theNodeStreamsItsServedReads},
 		{"the_clock_reads_no_earlier_than_what_it_dated", theClockReadsNoEarlierThanWhatItDated},
+		{"a_mark_is_found_until_it_is_taken_away", aMarkIsFoundUntilItIsTakenAway},
 	}
 	for _, c := range cases {
 		// IN PARALLEL: each case is handed a backend of its own from the
@@ -1096,5 +1106,78 @@ func theClockReadsNoEarlierThanWhatItDated(t *testing.T, b objstore.Backend, opt
 		if at.Truncate(time.Second).Before(stamp.Truncate(time.Second)) {
 			t.Errorf("Clock read %v after the backend dated %s %v: not the clock it dates on", at, what, stamp)
 		}
+	}
+}
+
+// A MARK IS FOUND UNTIL IT IS TAKEN AWAY ([objstore.Marked]), dated on the
+// backend's own clock. It is no object: none that is stored is among the marks,
+// and a mark that a listing hands on has a name that reads as no key, so no
+// collector takes it for a file.
+func aMarkIsFoundUntilItIsTakenAway(t *testing.T, b objstore.Backend, opts Options) {
+	m, ok := b.(objstore.Marked)
+	if !opts.Marked {
+		if ok {
+			t.Fatal("the backend keeps marks and the suite was not told to certify it: set Options.Marked")
+		}
+		return
+	}
+	if !ok {
+		t.Fatal("the suite was told the backend keeps marks, and it does not implement objstore.Marked")
+	}
+	marks := func() map[uuid.UUID]time.Time {
+		t.Helper()
+		left := map[uuid.UUID]time.Time{}
+		if err := m.Marks(t.Context(), func(is objstore.Mark) error {
+			if _, twice := left[is.ID]; twice {
+				t.Errorf("Marks handed %s on twice", is.ID)
+			}
+			left[is.ID] = is.Left
+			return nil
+		}); err != nil {
+			t.Fatalf("Marks: %v", err)
+		}
+		return left
+	}
+	file := objstore.KeyAt(time.Now()).Name()
+	put(t, b, file, []byte("a file"))
+	first, second := uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{first, second} {
+		if err := m.Mark(t.Context(), id); err != nil {
+			t.Fatalf("Mark: %v", err)
+		}
+	}
+	left := marks()
+	if len(left) != 2 || left[first].IsZero() || left[second].IsZero() {
+		t.Fatalf("with %s and %s left the marks are %v", first, second, left)
+	}
+	at, err := b.Clock(t.Context())
+	if err != nil {
+		t.Fatalf("Clock: %v", err)
+	}
+	for id, when := range left {
+		//fixedwait:stated the backend's own stamp against its own later reading, at its second
+		if at.Truncate(time.Second).Before(when.Truncate(time.Second)) {
+			t.Errorf("Clock read %v after the backend dated the mark %s %v: not the clock it dates on", at, id, when)
+		}
+	}
+	for name := range listed(t, b) {
+		if _, noKey := objstore.KeyOfName(name); noKey == nil && name != file {
+			t.Errorf("a listing hands a mark on as the object %s", name)
+		}
+	}
+	enough := errors.New("enough")
+	if err = m.Marks(t.Context(), func(objstore.Mark) error { return enough }); !errors.Is(err, enough) {
+		t.Errorf("Marks stopped by its visitor = %v, want the visitor's own error", err)
+	}
+	for range 2 { // The second time it is gone already.
+		if err = m.Unmark(t.Context(), first); err != nil {
+			t.Fatalf("Unmark: %v", err)
+		}
+	}
+	if left = marks(); len(left) != 1 || left[second].IsZero() {
+		t.Errorf("with %s taken away the marks are %v, want %s alone", first, left, second)
+	}
+	if _, err = get(t, b, file, 0, -1); err != nil {
+		t.Errorf("the object beside the marks: %v", err)
 	}
 }

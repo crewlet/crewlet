@@ -121,6 +121,7 @@ func TestOnlyAPersonPurges(t *testing.T) {
 		!strings.Contains(answer.Holds.BackupsBefore, "every backup taken before the purge commits") ||
 		!strings.Contains(answer.Holds.BackupsBefore, "nats object store every backup taken before the store deletes them") ||
 		!strings.Contains(answer.Holds.StoreUntil, "24 hours") ||
+		!strings.Contains(answer.Holds.StoreUntil, "another company may keep files in") ||
 		!strings.Contains(answer.Holds.StoreUntil, "versioned S3 bucket") {
 		t.Errorf("a person's purge answered %+v, want its request, its position, git-2 serving it, and what "+
 			"still holds the objects", answer)
