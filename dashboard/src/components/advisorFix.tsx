@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Callout, ChoiceList, Text } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
-import { ConfigRefused } from "./SaveRefused.tsx";
+import { ConfigRefused } from "./ConfigRefused.tsx";
 import { DiffView } from "~/components/DiffView.tsx";
 import { refusalWords } from "~/lib/ceilings.ts";
 import type { RefusalWords } from "~/lib/configRefusal.ts";

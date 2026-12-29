@@ -49,7 +49,7 @@ import {
 } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
 import { KeyedRefused } from "./Refused.tsx";
-import { FormRefused, useMarkedFields } from "./SaveRefused.tsx";
+import { FormRefused, useMarkedFields } from "./FormRefused.tsx";
 import { BanGlyph, KeyGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
 
 import { QueryState } from "~/components/common.tsx";

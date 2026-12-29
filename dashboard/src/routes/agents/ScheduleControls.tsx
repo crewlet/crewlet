@@ -34,7 +34,8 @@ import {
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import { Refused } from "~/components/Refused.tsx";
-import { ConfigRefused, FormRefused, useMarkedFields } from "~/components/SaveRefused.tsx";
+import { ConfigRefused } from "~/components/ConfigRefused.tsx";
+import { FormRefused, useMarkedFields } from "~/components/FormRefused.tsx";
 import {
   PauseGlyph,
   PencilGlyph,
