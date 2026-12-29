@@ -268,6 +268,9 @@ type allowed struct {
 	sent *atomic.Int64
 	busy *wait
 
+	// heard is what the run heard of the vendor, once it is over, and nil likewise.
+	heard *Heard
+
 	// unsaid finds what the question tells that is as good as a password for a while. The
 	// program reads it, and nothing that is logged of the run has it. Nil finds nothing.
 	unsaid *redact.Known
@@ -333,6 +336,9 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 			return &Unfinished{Err: err}
 		}
 		return err
+	}
+	if may.heard != nil {
+		*may.heard = Heard{Anything: calls.heard.Load(), Silent: calls.silence.first()}
 	}
 	return nil
 }

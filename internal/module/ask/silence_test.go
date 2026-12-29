@@ -46,6 +46,44 @@ func TestAVendorOutOfReachIsKnownByWhatTheProgramGaveUpWith(t *testing.T) {
 	}
 }
 
+// TestAnAnswerComesWithWhatWasHeardOfTheVendor holds that a program's answer says whether the
+// vendor said anything in its run, a no too, and what it left unanswered: a program may be
+// content with either. Mutation: count what the vendor accepted alone.
+func TestAnAnswerComesWithWhatWasHeardOfTheVendor(t *testing.T) {
+	for name, c := range map[string]struct {
+		asks             bool
+		status           int
+		cut              error // what ends the request without an answer
+		anything, silent bool
+	}{
+		"nothing asked": {},
+		"accepted":      {asks: true, status: http.StatusOK, anything: true},
+		"refused":       {asks: true, status: http.StatusForbidden, anything: true},
+		"no answer":     {asks: true, cut: io.ErrUnexpectedEOF, silent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.cut = c.cut
+			b.answer = func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(c.status)
+				fmt.Fprint(w, `{}`)
+			}
+			answer, err := b.company(t, nil, func(ctx context.Context, q asktest.Question) (any, error) {
+				if c.asks {
+					_, _ = q.Get(ctx, api+"/v1/limits", "company")
+				}
+				return CompanyAnswer{}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if heard := answer.Heard; heard.Anything != c.anything || (heard.Silent != nil) != c.silent {
+				t.Errorf("it heard %+v", heard)
+			}
+		})
+	}
+}
+
 // TestAVendorThatNeverAnswersIsNotASlowProgram holds that a run whose time ends while it waits
 // for the vendor tells that, and one that takes the time itself does not. Mutation: forget
 // the requests that are on their way.

@@ -1,6 +1,7 @@
 package setuptest
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -66,15 +67,18 @@ func LineProblem(text, end string) string {
 	return ""
 }
 
+// leads are the answers that may stand before a summary's one sentence.
+var leads = regexp.MustCompile(`^(Works|Nothing to test (yet|here))\. `)
+
 // VerdictProblem is why v is not a glanceable Test result, "" when it is: one
-// short summary sentence (after an optional "Works."), facts that are a term
+// short summary sentence (after one of [leads]), facts that are a term
 // and a value, warnings that each say what to do, and no credential that was
 // checked anywhere in it.
 func VerdictProblem(v setup.Verdict, secrets ...string) string {
 	if problem := LineProblem(v.Summary, "."); problem != "" {
 		return "the summary " + problem + ": " + v.Summary
 	}
-	if strings.Contains(strings.TrimPrefix(v.Summary, "Works. "), ". ") {
+	if strings.Contains(leads.ReplaceAllString(v.Summary, ""), ". ") {
 		return "the summary says more than one sentence: " + v.Summary
 	}
 	if n := Words(v.Summary); n > MaxSummaryWords {

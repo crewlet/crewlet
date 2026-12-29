@@ -50,8 +50,9 @@ const (
 	// that is not the vendor's API.
 	VerifyUnreachable VerifyOutcome = "unreachable"
 
-	// VerifyUnchecked is a credential that cannot be checked ahead without
-	// acting on it. See [Requirement.CheckNote].
+	// VerifyUnchecked is neither a yes nor a no: a credential that cannot be
+	// checked ahead without acting on it ([Requirement.CheckNote]), or a form
+	// that a module's program had nothing to ask the vendor about yet.
 	VerifyUnchecked VerifyOutcome = "unchecked"
 )
 
@@ -251,9 +252,9 @@ func Unreachable(summary string, details ...Detail) Verdict {
 	return verdict(VerifyUnreachable, summary, append(details, NothingStored))
 }
 
-// Unchecked is the verdict for a field that cannot be checked ahead.
-func Unchecked(summary string) Verdict {
-	return verdict(VerifyUnchecked, summary, nil)
+// Unchecked is the verdict for what no vendor was asked about.
+func Unchecked(summary string, details ...Detail) Verdict {
+	return verdict(VerifyUnchecked, summary, details)
 }
 
 // verdict sorts details into their kinds, in the order the probe gave them.

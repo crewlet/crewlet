@@ -307,10 +307,17 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 			"unreachable: The Acme Desk module could not say whether this works. | Stored: Nothing | said: its answer to \"company\" is not in the shape of one"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := program(func(context.Context, asktest.Question) (any, error) { return c.says, c.err })
+			p := program(func(ctx context.Context, q asktest.Question) (any, error) {
+				if _, err := q.Send(ctx, get(q, "/api/team")); err != nil {
+					return nil, err
+				}
+				return c.says, c.err
+			})
+			srv := httptest.NewServer(answers(http.StatusOK, `{}`))
+			defer srv.Close()
 			verdict, err := connected(t, programmed(t), "").Probe("", variables{}.read, connection.Means{Asker: p.asks})(t.Context(), setup.Check{
 				Field: "key", Value: func(field string) string {
-					return map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}[field]
+					return map[string]string{"url": srv.URL, "plan": "team", "key": "sk-typed"}[field]
 				}})
 			if err != nil {
 				t.Fatal(err)
@@ -318,6 +325,51 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 			setuptest.Said(t, "the test", verdict, "sk-typed")
 			got := shown(verdict)
 			if !strings.HasPrefix(got, c.want) {
+				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
+			}
+		})
+	}
+}
+
+// TestAFormTheVendorWasNotAskedAboutIsNeitherRightNorWrong holds that a test says "Works" only
+// where the vendor answered something: a program with nothing to ask yet says that all is well,
+// and so may one that got no answer. Mutation: take the program's word for the vendor's.
+func TestAFormTheVendorWasNotAskedAboutIsNeitherRightNorWrong(t *testing.T) {
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	head, rest, _ := strings.Cut(moduletest.Robots, "\nagent:\n")
+	_, auth, _ := strings.Cut(rest, "\nauth:\n")
+	auth, _, _ = strings.Cut(auth, "  agent:\n")
+	well := program(func(context.Context, asktest.Question) (any, error) { return ask.CompanyAnswer{}, nil })
+	for name, c := range map[string]struct {
+		definition, company string
+		p                   program
+		want                string
+	}{
+		"nobody is on": {programmed(t), "", well, "unchecked: Nothing to test yet. Crewlet asks Acme Desk once an agent is on."},
+		"somebody is on": {programmed(t), "integrations: {desk: {settings: {url: \"https://desk.example.com\", plan: team, key: k}}}\n" +
+			"roles: [{name: Bo}, {name: Ada, integrations: {desk: {enabled: true}}}]\n", well,
+			"unchecked: Nothing to test here. Crewlet asks Acme Desk for each agent that is on."},
+		"it is nobody's": {head + "\nauth:\n" + auth, "", well,
+			"unchecked: Nothing to test yet. Crewlet asks Acme Robots once something needs it."},
+		"what the program says of it": {programmed(t), "", func(context.Context, asktest.Question) (any, error) {
+			return ask.CompanyAnswer{Facts: []ask.Fact{{Label: "Team", Value: "Acme"}}}, nil
+		}, "unchecked: Nothing to test yet. Crewlet asks Acme Desk once an agent is on. | Team: Acme"},
+		"it was asked in vain": {programmed(t), "", func(ctx context.Context, q asktest.Question) (any, error) {
+			_, _ = q.Send(ctx, get(q, "/api/team"))
+			return ask.CompanyAnswer{}, nil
+		}, "unreachable: Acme Desk could not be reached: the connection was refused or timed out."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict, err := connected(t, c.definition, c.company).Probe("", variables{}.read, connection.Means{Asker: c.p.asks})(t.Context(), setup.Check{
+				Field: "key", Value: func(field string) string {
+					return map[string]string{"url": gone.URL, "plan": "team", "key": "sk-typed"}[field]
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			setuptest.Said(t, "the test", verdict, "sk-typed")
+			if got := shown(verdict); !strings.HasPrefix(got, c.want) {
 				t.Errorf("it says\n %s\nwant\n %s", got, c.want)
 			}
 		})
