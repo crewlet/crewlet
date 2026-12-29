@@ -500,6 +500,9 @@ func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
 		{"to Eve, who put as many on top of it", eve, eves, "maya", []string{"From: " + toms, "To: " + eves}, signed, onTop("Cc: " + all),
 			email.WordFine, Accepted, true, "", []email.State{email.StateAccepted}},
 
+		{"to Eve, with a program", eve, eves, "maya",
+			[]string{"From: " + toms, "To: " + eves, "Content-Disposition: attachment; filename=invoice.exe"}, signed, nil,
+			"", Program, true, "", []email.State{email.StateRefused}},
 		{"to Eve, stopped at postmaster", eve, eves, "postmaster", []string{"From: " + toms, "To: " + eves}, signed, nil,
 			email.WordSpam, Stopped, true, "", []email.State{email.StateRefused}},
 		{"to Eve, stopped at abuse", tom, "eve@customer.example", "abuse", []string{"From: " + toms, "To: " + eves}, signed, nil,
@@ -545,8 +548,10 @@ func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
 				t.Errorf("the book is told that nothing shows it was sent here: %v, want %v, and the doubt %q, want %q",
 					a.Stray, c.stray, a.Writer.Doubt, c.doubt)
 			}
-			if told, wants := w.checked[0].Postmaster, !c.stray && (c.at == "postmaster" || c.at == "abuse"); told != wants {
-				t.Errorf("the models are told that it was written to the postmaster: %v, want %v", told, wants)
+			for _, asked := range w.checked { // which none is about what a rule turns away
+				if wants := !c.stray && (c.at == "postmaster" || c.at == "abuse"); asked.Postmaster != wants {
+					t.Errorf("the models are told that it was written to the postmaster: %v, want %v", asked.Postmaster, wants)
+				}
 			}
 			var states []email.State
 			for _, m := range w.has() {

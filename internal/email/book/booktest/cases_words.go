@@ -544,6 +544,13 @@ func aStoppedStrayIsRefused(w *world) {
 	if s := w.take(says(own, email.WordSpam)); s.State != email.StateHeld || len(w.sentences(s.ID)) != 1 {
 		w.Errorf("what she wrote to postmaster is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
 	}
+	// It is one for every agent it was brought to.
+	w.take(says(w.stray(tom, "maya", "ben"), email.WordSpam))
+	w.accepted(w.take(fine(w.stray(tom, "maya", "ben"))))
+	strays := slices.DeleteFunc(w.list(email.Filter{Address: tom.Address}), func(m email.Message) bool { return !m.Stray })
+	if len(strays) != 4 {
+		w.Errorf("of two strays to two agents %d rows are one, want 4", len(strays))
+	}
 }
 
 // A COPY DECIDES NOTHING FOR WHAT ITS WRITER SENDS HERE HIMSELF. Whichever comes first, there is an email

@@ -418,6 +418,17 @@ func aStrayEndsWithoutAWord(w *world) {
 	}
 	w.answered(in)
 	w.is(in.ID, email.StateAnswered)
+
+	// But where another one is on its way it waits for that, and keeps its place.
+	in = w.accepted(w.take(fine(w.stray(eve, "maya"))))
+	stopped, other := w.written(w.draft(in)), w.another(in)
+	w.check(stopped, email.WordStop)
+	if m, u := w.message(in.ID), w.used("", book.CounterSent, "day"); m.AnswerBy.IsZero() || u.Held != 1 {
+		w.Errorf("with an answer on its way the stray is %q for %q, and %d places are held", m.State, m.Reason, u.Held)
+	}
+	w.check(other.ID, email.WordSend)
+	w.deliver(other.ID)
+	w.is(in.ID, email.StateAnswered)
 }
 
 // NOTHING THAT BECOMES OF A STRAY IS FOR WHAT ITS WRITER SENT HERE, nor for another stray. So it goes on
