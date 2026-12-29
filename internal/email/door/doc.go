@@ -152,11 +152,11 @@
 // the DNS servers that a proof waits for, and none of those emails counts in the book.
 //
 // Somebody with enough networks can still fill the strangers' part, and only the operator can shut him
-// out. So the door knows since when strangers have found no room, and from how many networks those came
-// who had it ([Door.Full]). By itself it ends the cheapest way to fill it, which is to connect and wait:
-// while strangers find no room, one hears goodbye who for ten seconds has neither begun an email nor sent
-// more of one. His server comes again, and no email is lost, since it was not taken yet. It is no way
-// to have others thrown out either: one network has ten connections, so it fills nothing alone, and
-// nobody goes who begins an email within ten seconds of the greeting, and goes on within ten of each
-// answer and of each piece of his text.
+// out. So the door knows since when strangers have found no room, and which networks have it
+// ([Door.Full]). By itself it ends the cheapest way to fill it, which is to connect and wait: while
+// strangers find no room, one hears goodbye who for ten seconds has neither begun an email nor sent more
+// of one. His server comes again, and no email is lost, since it was not taken yet. It is no way to have
+// others thrown out either: one network has ten connections, so it fills nothing alone, and nobody goes
+// who begins an email within ten seconds of the greeting, and goes on within ten of each answer and of
+// each piece of his text.
 package door

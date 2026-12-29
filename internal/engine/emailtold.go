@@ -33,6 +33,11 @@ const (
 	// takes no email. Some that come together have every place at the check for some seconds, and whoever
 	// is told to come again then gets in at the next try.
 	emailFullCounts = time.Minute
+
+	// namedNetworks is how many of the networks that fill a server are named, those with the most first, since they
+	// make the most room once they are shut out. More of them with their numbers don't fit into what a
+	// test may say ([coord.MaxMailSaidBytes]).
+	namedNetworks = 5
 )
 
 // emailTold is what this node remembers for that.
@@ -250,16 +255,28 @@ func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	})
 }
 
-// filledBy is what a server says at which strangers find no room: who has it, and what to do.
+// filledBy is what a server says at which strangers find no room: who has it, and what to do. THE NETWORKS ARE NAMED
+// HERE, since nothing else shows them to an operator: behind a load balancer this server's own connections all
+// come from that.
 func filledBy(full *door.Full) string {
 	where, what := "strangers find no room at this server's port", "connections"
 	if full.AtCheck {
 		where, what = "strangers' emails find no place at this server's check", "places"
 	}
-	return fmt.Sprintf("Since %s UTC %s: %s %d of its %d %s. Shut those networks out in its firewall, or wait until they are gone. Whoever "+
-		"comes from a network that one of your people, or a system or a site that you listed, has written from since its door opened still gets in.",
-		full.Since.UTC().Format("15:04 on 2 January"), where,
-		words.Count(full.Networks, "network that it doesn't know has", "networks that it doesn't know have"), full.Held, full.Most, what)
+	const known = "networks from which one of your people, or a system or a site that you listed, has written since its door opened"
+	since := fmt.Sprintf("Since %s UTC %s: ", full.Since.UTC().Format("15:04 on 2 January"), where)
+	if full.Held+full.Kept < full.Most {
+		return fmt.Sprintf("%s%d of its %d %s are taken by %s. That is more email at once than it can take, and nobody to be shut out: "+
+			"wait, or give another server the role `mail`.", since, full.Most-full.Held, full.Most, what, known)
+	}
+	from := make([]words.Said, len(full.From))
+	for i, n := range full.From {
+		from[i] = words.Said(fmt.Sprintf("%s (%d)", n.Network, n.Held))
+	}
+	return fmt.Sprintf("%s%s %d of its %d %s. These are %s. Shut out those that you expect no email from, in a firewall or at the load "+
+		"balancer that they come by, or wait until they are gone. The other %d are kept for %s.", since,
+		words.Count(len(from), "network that it doesn't know has", "networks that it doesn't know have"), full.Held, full.Most, what,
+		words.AndMore(from, namedNetworks), full.Most-full.Held, known)
 }
 
 // emailShutWhy is what keeps a server from taking email by its tests: what the first that says no found, or

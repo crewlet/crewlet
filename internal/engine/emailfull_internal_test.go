@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -86,7 +87,7 @@ func (s *crowdedServer) letsPass(d time.Duration) (first time.Duration, at strin
 }
 
 // OTHERS WHO HAVE THE WHOLE PORT ARE AN ALARM once strangers have found no room there for five minutes: how
-// many hold it, from how many networks and since when, and what to do. HOW THE PORT STANDS DECIDES THAT, and
+// many hold it, from which networks and since when, and what to do. HOW THE PORT STANDS DECIDES THAT, and
 // no visitor: neither does a place that is free for a moment end it, nor a stranger who begins an email.
 // It is over within three minutes after they have left. The server's status, by which the others go too,
 // has it a minute after it began, in the place of the test `room`.
@@ -122,7 +123,7 @@ func TestAPortThatOthersHoldIsAnAlarm(t *testing.T) {
 		}
 		for _, want := range []string{
 			began.UTC().Format("Since 15:04 on 2 January UTC"), "19 networks that it doesn't know have 180 of its 200 connections",
-			"Shut those networks out in its firewall", "wait",
+			"These are 94.1.1.0/24 (10), 94.1.2.0/24 (10), 94.1.3.0/24 (10), 94.1.4.0/24 (10), 94.1.5.0/24 (10) and 14 more.", "Shut out", "wait",
 		} {
 			if !strings.Contains(told, want) {
 				t.Errorf("an operator is told %q, without %q", told, want)
@@ -140,11 +141,11 @@ func TestAPortThatOthersHoldIsAnAlarm(t *testing.T) {
 }
 
 // FOUR MINUTES ARE NONE, however long it takes until they count as over, nor is anything while another server
-// takes email: whoever finds no room here goes there. The places at the check are held like the port, and a
-// disk without room is said first, since no firewall helps against that.
+// takes email: whoever finds no room here goes there. A disk without room is said first, since no firewall
+// helps against that.
 //
 // Mutations, each red: count the time in which there is room again, in the alarm or in the status; go by
-// this server alone; leave out the check; say who fills the server over the no of the disk.
+// this server alone; say who fills the server over the no of the disk.
 func TestAFullPortIsNoAlarmForFourMinutes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -179,9 +180,39 @@ func TestAFullPortIsNoAlarmForFourMinutes(t *testing.T) {
 		}
 		leave()
 	})
-	said := filledBy(&door.Full{AtCheck: true, Held: 8, Most: 12, Networks: 1})
-	if len(said) > coord.MaxMailSaidBytes || !strings.Contains(said, "at this server's check: 1 network that it doesn't know has 8 of its 12 places.") {
-		t.Errorf("where strangers have all places at the check the status says %q", said)
+}
+
+// A FULL SERVER NAMES WHOM ITS OPERATOR CAN SHUT OUT, at the port and at the check, as many as a test's words
+// have room for. Where the company's own have the room it names nobody, and says what helps then.
+//
+// Mutations, each red: leave out the check; name every network; tell an operator to shut out his own.
+func TestAFullServerNamesWhoCanBeShutOut(t *testing.T) {
+	t.Parallel()
+	from := make([]door.Holder, 90)
+	for i := range from {
+		from[i] = door.Holder{Network: netip.MustParsePrefix(fmt.Sprintf("2606:4700:%x::/48", 0x1000+i)), Held: 20}
+	}
+	for _, c := range []struct {
+		full door.Full
+		want []string
+	}{
+		{door.Full{Most: 200, Kept: 20, Held: 180, From: from}, []string{
+			"at this server's port: 90 networks that it doesn't know have 180 of its 200 connections. These are 2606:4700:1000::/48 (20), ",
+			" (20) and 85 more. Shut out ", "The other 20 are kept"}},
+		{door.Full{AtCheck: true, Most: 12, Kept: 4, Held: 8, From: from[:2]}, []string{
+			"at this server's check: 2 networks that it doesn't know have 8 of its 12 places. ", "Shut out ", "The other 4 are kept"}},
+		{door.Full{AtCheck: true, Most: 12, Kept: 4, Held: 1, From: from[:1]}, []string{
+			"11 of its 12 places are taken by networks from which one of your people, ", "nobody to be shut out", "the role `mail`"}},
+	} {
+		said := filledBy(&c.full)
+		if len(said) > coord.MaxMailSaidBytes {
+			t.Errorf("%d bytes don't fit into what a test says: %q", len(said), said)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(said, want) {
+				t.Errorf("where %+v have the room a server says %q, without %q", c.full, said, want)
+			}
+		}
 	}
 }
 

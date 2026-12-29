@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -254,12 +255,13 @@ func TestWhoIsKnownIsNoStrangerAnyMore(t *testing.T) {
 		_, told := waiting(t, d, "94.3.9.1")
 		fillUp(t, d, 179)
 		time.Sleep(time.Second)
-		if got := d.Full(); got == nil || got.Held != 180 || got.Networks != 19 {
+		if got := d.Full(); got == nil || got.Held != 180 || len(got.From) != 19 {
 			t.Fatalf("premise: strangers have their whole part, and the door says %+v", got)
 		}
 		d.know(ip("94.3.9.1"))
 		waiting(t, d, "94.3.1.1")
-		if got := d.Full(); got == nil || got.Held != 180 || got.Networks != 19 {
+		if got := d.Full(); got == nil || got.Held != 180 || !slices.Contains(got.From, Holder{ip("94.3.1.1").Near, 1}) ||
+			slices.Contains(got.From, Holder{ip("94.3.9.1").Near, 1}) {
 			t.Errorf("one of 180 strangers is known now and another one has come, and the door says %+v", got)
 		}
 		time.Sleep(time.Hour)
@@ -269,10 +271,11 @@ func TestWhoIsKnownIsNoStrangerAnyMore(t *testing.T) {
 	})
 }
 
-// TestTheDoorSaysWhoHasItsRoom: how much of it strangers had where they found none last, and from how many
-// networks they came, of which a customer's with a /48 is one. One that is known is not among them, and a
-// stranger who begins to bring an email changes nothing. THE PORT AND THE CHECK ARE ONE SHORTAGE: where the
-// one is full behind the other nothing begins anew, and the port is named first, which nobody gets past.
+// TestTheDoorSaysWhoHasItsRoom: how much of it strangers had where they found none last, and which networks they
+// came from, the one with the most first, of which a customer's with a /48 is one. One that is known is not
+// among them, and a stranger who begins to bring an email changes nothing. THE PORT AND THE CHECK ARE ONE
+// SHORTAGE: where the one is full behind the other nothing begins anew, and the port is named first, which
+// nobody gets past.
 func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -283,27 +286,31 @@ func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 		}
 		says := func(when string, want Full) {
 			t.Helper()
-			if got := d.Full(); got == nil || *got != want {
+			if got := d.Full(); !reflect.DeepEqual(got, &want) {
 				t.Errorf("%s the door says %+v, want %+v", when, got, want)
 			}
 		}
-		var places []*place
-		for i := range 4 {
-			for _, n := range []email.Network{ip(fmt.Sprintf("2606:4700:%x:1::1", i)), ip(fmt.Sprintf("2606:4700:%x:2::1", i))} {
-				p, _ := d.places.enter(n)
-				places = append(places, p)
-			}
-		}
 		since := time.Now()
+		check := Full{Since: since, For: 10 * time.Minute, AtCheck: true, Most: 12, Kept: 4, Held: 8}
+		var places []*place
+		for _, from := range []string{"94.5.1.1", "2606:4700:2:1::1", "2606:4700:1:1::1", "2606:4700:1:1::2", "2606:4700:1:2::1", "94.5.2.1", "94.5.2.2", "94.5.3.1"} {
+			p, _ := d.places.enter(ip(from))
+			places = append(places, p)
+		}
+		for i, prefix := range []string{"2606:4700:1::/48", "94.5.2.0/24", "94.5.1.0/24", "94.5.3.0/24", "2606:4700:2::/48"} {
+			check.From = append(check.From, Holder{netip.MustParsePrefix(prefix), []int{3, 2, 1, 1, 1}[i]})
+		}
 		time.Sleep(10 * time.Minute)
-		check := Full{Since: since, For: 10 * time.Minute, AtCheck: true, Held: 8, Most: 12, Networks: 4}
 		says("while strangers have all places at the check", check)
 
 		d.know(ip("93.184.216.14"))
 		waiting(t, d, "93.184.216.14")
 		talks := fillUp(t, d, 180)
 		w.hears(talks[0].Mail(t.Context(), smtptalk.Envelope{}), Open)
-		port := Full{Since: since, For: 10 * time.Minute, Held: 180, Most: 200, Networks: 18}
+		port := Full{Since: since, For: 10 * time.Minute, Most: 200, Kept: 20, Held: 180}
+		for i := range 18 {
+			port.From = append(port.From, Holder{ip(fmt.Sprintf("94.2.%d.1", i)).Wide, 10})
+		}
 		says("once they have all connections too", port)
 		talks[0].End()
 		says("while the port has room again", check)
@@ -323,6 +330,27 @@ func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 		time.Sleep(time.Second)
 		if got := d.Full(); got != nil {
 			t.Errorf("once there is room again everywhere the door says %+v", got)
+		}
+	})
+}
+
+// TestKnownNetworksCanFillADoorToo, since they have the strangers' part as well while no stranger needs it. Strangers
+// find no room then either, and whoever is asked who has it sees that no stranger does.
+func TestKnownNetworksCanFillADoorToo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newWorld(t).door()
+		since := time.Now()
+		d.places.enter(ip("94.1.1.1"))
+		for i := range 6 {
+			n := ip(fmt.Sprintf("94.6.%d.1", i))
+			d.know(n)
+			d.places.enter(n)
+			d.places.enter(n)
+		}
+		want := Full{Since: since, AtCheck: true, Most: 12, Kept: 4, Held: 1, From: []Holder{{ip("94.1.1.1").Wide, 1}}}
+		if got := d.Full(); !reflect.DeepEqual(got, &want) {
+			t.Errorf("with eleven places of twelve taken by networks that are known the door says %+v, want %+v", got, want)
 		}
 	})
 }

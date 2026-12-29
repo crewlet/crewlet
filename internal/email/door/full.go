@@ -3,13 +3,14 @@ package door
 import (
 	"cmp"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
 
 // WHEN STRANGERS FIND NO ROOM. Who fills this server is the operator's to find out and to shut out,
-// so the door knows for how long it has been full and from how many networks ([Door.Full]). By
-// itself it ends the cheapest way to fill it, which is to connect and wait.
+// so the door knows for how long it has been full and which networks have it ([Door.Full]). By itself
+// it ends the cheapest way to fill it, which is to connect and wait.
 
 const (
 	// quietTime is how long a stranger may ask the door nothing, or send nothing of a text, while others
@@ -87,25 +88,27 @@ func (s *shortage) full() *Full {
 
 // moved is called by whoever let somebody in or out, or got to know him, and holds c.mu.
 func (c *crowd) moved() {
-	var who *Full
-	if c.isShort() {
-		who = &Full{AtCheck: c.atCheck, Most: c.most}
-		who.Held, who.Networks = c.strangers()
-	}
-	c.short.note(c.atCheck, who)
+	c.short.note(c.atCheck, c.who())
 	c.giveWay()
 }
 
-// strangers is how many of them are in, and from how many networks. A /48 of IPv6 is one, since one
-// customer can have it whole.
-func (c *crowd) strangers() (in, networks int) {
-	from := map[netip.Prefix]bool{}
+// who is who has the room, nil while strangers find some.
+func (c *crowd) who() *Full {
+	if !c.isShort() {
+		return nil
+	}
+	held := map[netip.Prefix]int{}
 	for p := range c.held {
 		if p.strange {
-			from[p.network.Wide] = true
+			held[p.network.Wide]++
 		}
 	}
-	return c.strange, len(from)
+	full := &Full{AtCheck: c.atCheck, Most: c.most, Kept: c.kept, Held: c.strange}
+	for network, many := range held {
+		full.From = append(full.From, Holder{network, many})
+	}
+	slices.SortFunc(full.From, func(a, b Holder) int { return cmp.Or(b.Held-a.Held, a.Network.Compare(b.Network)) })
+	return full
 }
 
 // giveWay has everybody told goodbye who has said nothing for quietTime, as long as strangers find no
@@ -172,8 +175,19 @@ type Full struct {
 	For   time.Duration
 	// AtCheck is whether it was at the check that they found none last, and not at the port.
 	AtCheck bool
-	// Held is how many of all Most strangers had there then, and Networks from how many networks they came.
-	Held, Most, Networks int
+	// Most is how many may be in there, Kept how many of those are kept for networks that are known, and Held
+	// how many strangers had. WHERE THAT IS LESS THAN ALL THE OTHERS, networks that are known had the rest:
+	// it is more at once than this server takes, and nobody is to be shut out.
+	Most, Kept, Held int
+	// From are the strangers' networks, that which had the most first. A /48 of IPv6 is one, since one customer
+	// can have it whole.
+	From []Holder
+}
+
+// Holder is a network, and how much of the room it had.
+type Holder struct {
+	Network netip.Prefix
+	Held    int
 }
 
 // Full is since when strangers have found no room here, at the port or at the check, and nil while they
