@@ -19,8 +19,10 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 	names := map[string]bool{}
 	in, out := map[email.Word]int{}, map[email.Word]int{}
 	for _, s := range mailcheck.SamplesIn() {
-		if err := (mailread.Message{Text: s.Case.Copy}).Validate(); err != nil {
-			t.Errorf("%q is no reading copy: %v", s.Name, err)
+		for _, text := range []string{s.Case.Copy, s.Case.Earlier} {
+			if err := (mailread.Message{Text: text}).Validate(); text != "" && err != nil {
+				t.Errorf("%q is no reading copy: %v", s.Name, err)
+			}
 		}
 		q := mailcheck.QuestionIn(token, s.Case, false, "")
 		if s.Name == "" || names[s.Name] || !slices.Contains(q.Words, s.Want) || !s.Case.Writer.Who.Valid() {
@@ -58,7 +60,7 @@ func TestNobodyRealStandsInASample(t *testing.T) {
 	t.Parallel()
 	var texts []string
 	for _, s := range mailcheck.SamplesIn() {
-		texts = append(texts, s.Case.Copy, s.Case.Writer.Address.String())
+		texts = append(texts, s.Case.Copy, s.Case.Earlier, s.Case.Writer.Address.String())
 		for _, f := range s.Case.Facts {
 			texts = append(texts, f.Value)
 		}

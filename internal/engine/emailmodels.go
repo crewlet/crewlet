@@ -218,6 +218,9 @@ func (m checkModel) told(err error) coord.MailTest {
 	case noWordUncounted:
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "The coordination store doesn't answer, so nobody can " +
 			"say whether the budget " + no.Of + " has room for the checks of email."}
+	case noWordUnread:
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "What was written before an email can't be read, so the " +
+			"model was not asked about it."}
 	case noWordOff:
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "Email went off before the model answered."}
 	}

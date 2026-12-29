@@ -83,6 +83,8 @@ Fixed rules come first, those against spam among them. Then a model reads every 
 
 **An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well. The company's own people, and the systems and sites it listed, are stopped only where both say attack.
 
+The models read it with what its writer wrote before in the same conversation: the newest 32 KB of the last 50 emails that were let in. So an order that comes in two harmless halves shows as one. Only the new email is judged. If another one of theirs is let in there meanwhile, the other server is told to bring this one again, and it is read with both.
+
 **An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads all of it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, a piece of each text and then the places where the numbers, links and names of the email stand, with how many texts are missing. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, each number in digits and each link that stands in nothing the agent read, and signs that no mail program shows. What never leaves:
 
 - a password, a key, or whatever else opens something
@@ -116,6 +118,8 @@ One check has 90 seconds, with both its looks and its time in line. A member of 
 - is at its usage limit, is not signed in, or has no program on that server;
 - breaks off;
 - has nothing left to spend, or nobody can read what is left.
+
+An email that comes in waits too while nobody can read what was written before it in its conversation. No model is asked about it then.
 
 The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason.
 

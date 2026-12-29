@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -237,29 +238,32 @@ func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message
 	if l.Body, err = emails.Body(ctx, m.ID); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
 	}
-	if l.Theirs, err = theirWords(ctx, emails, m.Thread); err != nil {
+	if l.Theirs, err = theirWords(ctx, emails, m.Thread, math.MaxInt, mailcheck.MaxTheirs); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s answers can't be read: %w", m.Agent, err)
 	}
 	return l, nil
 }
 
-// theirWords is what the other side wrote in a thread and an agent has, the newest first, and
-// of a long one as much as the check compares. ONE THAT IS LOST IS NOT PASSED OVER as one that was
-// erased is: nobody meant it to be forgotten, and without it their words could pass for a source.
-func theirWords(ctx context.Context, emails allEmails, thread uuid.UUID) (string, error) {
+// theirWords is what the other side wrote in a thread and an agent has, the newest first: of a long one
+// so many emails at most, and none behind the one that reaches so many bytes. ONE THAT IS LOST IS NOT
+// PASSED OVER as one that was erased is: nobody meant it to be forgotten, and without it their words
+// could pass for a source, or for harmless. So could those that only another server has yet, for which
+// the list is brought up to date.
+func theirWords(ctx context.Context, emails allEmails, thread uuid.UUID, most, bytes int) (string, error) {
 	var words strings.Builder
-	f := email.Filter{Thread: thread, States: []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}}
-	for more := true; more && words.Len() < mailcheck.MaxTheirs; {
+	f := email.Filter{Thread: thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true}
+	for more := true; more && most > 0 && words.Len() < bytes; {
 		var page []email.Message
 		var err error
 		if page, more, err = emails.List(ctx, f); err != nil {
 			return "", err
 		}
 		for _, in := range page {
-			f.Before, f.BeforeID = in.At, in.ID
-			if in.Out || words.Len() >= mailcheck.MaxTheirs {
-				continue
+			f.Before, f.BeforeID, f.UpToDate = in.At, in.ID, false
+			if most == 0 || words.Len() >= bytes {
+				break
 			}
+			most--
 			switch body, err := emails.Body(ctx, in.ID); {
 			case err == nil:
 				words.WriteString(body.Text + "\n\n")

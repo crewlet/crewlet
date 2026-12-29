@@ -25,6 +25,14 @@
 // the email has it word for word. Whatever else a model writes is one more text that
 // nobody checked, written by something that has just read a stranger's.
 //
+// # An order can come in two emails
+//
+// A line that is harmless alone can finish an order that an earlier email began. So In shows above an
+// email what its writer wrote before in the conversation, the newest first and [MaxEarlier] of it at
+// most. IT IS THERE TO READ THE EMAIL BY, AND NOT TO BE JUDGED: the word is about the new one, and so is
+// the quote, or whoever once wrote something that a model wavers about would be stopped with all that he
+// writes afterwards. What was refused or held is none of it, since no agent has that.
+//
 // # Whose words stand where
 //
 // What the engine knows stands outside the fence, and what somebody else wrote inside it
