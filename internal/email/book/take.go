@@ -995,7 +995,8 @@ func (t *arriving) perDay() (email.Room, error) {
 		return later(LimitWriter, midnight.End), nil
 	}
 	if t.a.Stray { // whose day has no parts, since whoever sends one on chooses whose it is
-		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, strays), Since: midnight.Start})
+		var all []Row
+		all, err = t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, strays), Since: midnight.Start})
 		if err != nil || !full(all, fromUnknownDomain, func(Row) bool { return true }) {
 			return roomy, err
 		}
