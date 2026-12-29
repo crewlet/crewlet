@@ -146,7 +146,7 @@
 // ([Room]), under the room's lock so puts at once never share the last of it:
 // refused as a [*Full] past it, since a store need not hold a quota of its
 // own. What is used is counted from the rows that name objects
-// ([StoredBytes]), never by listing the store, plus what reservations hold.
+// ([Stored]), never by listing the store, plus what reservations hold.
 // Bytes a reservation already holds, and rewrites of what the rows already
 // name, go through [Store.Unlimited].
 //

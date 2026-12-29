@@ -45,6 +45,10 @@ func (s *source) Named(context.Context, []objstore.Key, statelog.Position) (map[
 	return nil, false, errors.New("the migration never asks what the rows say of a key")
 }
 
+func (s *source) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, errors.New("the migration never asks what a reader goes on without")
+}
+
 // Required is the audit's walk: every object a Required row of the source
 // names, which a move that walked it in place of [source.Moved] would copy
 // alone.
@@ -58,8 +62,10 @@ func (s *source) Moved(statelog.Position) []objstore.Walk {
 	return []objstore.Walk{&walk{s: s, pass: objstore.PassMove}}
 }
 
-// StoredBytes counts nothing: no case here is about the storage limit.
-func (s *source) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+// Stored counts nothing: no case here is about the storage limit.
+func (s *source) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // walk is one of a [source]'s walks: every reference its pass reads on its
 // first page, in key order — read when the walk is asked, as an estate's is —

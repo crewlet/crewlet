@@ -42,6 +42,10 @@ func (*migrationSource) Named(context.Context, []objstore.Key, statelog.Position
 	return nil, false, errors.New("unused")
 }
 
+func (*migrationSource) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, errors.New("unused")
+}
+
 // Required is the audit's walk, which a migration never takes: a pass that
 // took it would copy nothing.
 func (*migrationSource) Required(statelog.Position) []objstore.Walk { return nil }
@@ -54,8 +58,10 @@ func (s *migrationSource) Moved(statelog.Position) []objstore.Walk {
 	return []objstore.Walk{&migrationWalk{refs: s.refs}}
 }
 
-// StoredBytes counts nothing: a migration never asks it.
-func (*migrationSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+// Stored counts nothing: a migration never asks it.
+func (*migrationSource) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // migrationWalk is a [migrationSource]'s one walk.
 type migrationWalk struct {
