@@ -50,7 +50,7 @@ An email is from the address that SPF or DKIM proves. The name beside it proves 
 - `To` or `Cc` names the agent, or the first of several, who alone is woken. Where a signature covers one of the two lines, the other doesn't count, nor does an unsigned `Cc` without a `To`: anybody could have added it.
 - A signature covers its date, which is at most a week old and at most a day ahead.
 
-They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known, but for the [systems and sites](#systems-and-sign-ups) that you listed.
 
 So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, and where it came through a forwarding address such as `help@example.com`. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service signs no `To`, as at Microsoft 365. So list none there that you wouldn't trust with that.
 
@@ -94,7 +94,7 @@ What is only odd turns nobody away. The checks are told of it: hidden text, a li
 
 ### How much at once
 
-One mail server takes 200 connections at once. A network (256 addresses of IPv4, a /64 of IPv6) has at most 10 of them, and opens 30 at once and then one every two seconds. A /48 of IPv6, which one customer can have whole, counts as two networks.
+One mail server takes 200 connections at once. A network (256 addresses of IPv4, a /64 of IPv6) has at most 10 of them open at a time, and may open 30 one after another and then one every two seconds. A /48 of IPv6, which one customer can have whole, counts as two networks.
 
 The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
 

@@ -1823,7 +1823,7 @@ units:
             llm: default                # optional — named LLM provider
             token_budget: {day: 200000} # optional — this seat's own ceilings per window
             handle: tl                   # optional — custom handle (default: auto-slugified)
-            email: tl@company.com       # optional — agent email
+            email: tl@company.com       # optional — the address its commits name
             manages: [eng-a, eng-b]     # optional — hierarchy links, by seat
                                         #   HANDLE or unit key
             responsibilities:           # optional
