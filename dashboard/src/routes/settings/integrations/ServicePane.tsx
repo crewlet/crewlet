@@ -212,8 +212,8 @@ function GitletOff({ service }: { service: BuiltInService }) {
     <div className="int-service-off">
       <Callout variant="neutral" title="Crewlet hosts none of your company's code">
         The company document leaves {service.name} off, so its repositories live elsewhere, if
-        anywhere. Your agents reach another code host through its integration, with{" "}
-        {service.name} on or off.
+        anywhere. Your agents reach another code host through its integration, with {service.name}{" "}
+        on or off.
       </Callout>
       <Gives service={service} would />
       <p className="t-caption">
