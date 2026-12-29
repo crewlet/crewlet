@@ -140,6 +140,13 @@ func (t *emailTold) gotPast(what string) {
 	t.past = what
 }
 
+// pastLock is what got past the lock and no trial has shown since that it holds, "" for nothing.
+func (t *emailTold) pastLock() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.past
+}
+
 // notTaken notes whether a server takes the company's email, and is for how long none does.
 func (t *emailTold) notTaken(taken bool) time.Duration {
 	t.mu.Lock()
@@ -172,14 +179,7 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		told.notTaken(true)
 		return
 	}
-	// WHERE THE NAME DOESN'T LEAD a server is asked nothing of its lock while its door is shut, so no trial
-	// would ever end what stood there.
-	if emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo {
-		told.gotPast("")
-	}
-	told.mu.Lock()
-	out.EmailLockOpen = told.past
-	told.mu.Unlock()
+	out.EmailLockOpen = told.pastLock()
 	since, others := e.emailNotTaken(ctx)
 	switch {
 	case !e.mailServer():
@@ -258,8 +258,8 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 		}
 		is.take, is.work = is.take || TakesEmail(r.Mail), is.work || r.Mail.Works
 		hears := emailAnswer(r.Mail.Tests, emailAddressTest).Answer
-		its, err := netip.ParseAddr(r.Mail.Address)
-		if r.Mail.State != coord.MailOff && (hears == coord.MailYes || err == nil && slices.Contains(leads, its)) {
+		its, unknown := netip.ParseAddr(r.Mail.Address)
+		if r.Mail.State != coord.MailOff && (hears == coord.MailYes || unknown == nil && slices.Contains(leads, its)) {
 			is.meant, is.meantWorks, sure = append(is.meant, node), is.meantWorks || r.Mail.Works, sure || hears != coord.MailNo
 		}
 	}
