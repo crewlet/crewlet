@@ -163,3 +163,38 @@ func TestStartedMeasuredStampsWhatStartedStampsAndSaysWhetherAMeasureBoundIt(t *
 		}
 	}
 }
+
+// A COUNTER'S NUMBER IS NEVER GIVEN OUT TWICE, NOR OUT OF A CLOCK NOBODY
+// MEASURED: a node whose clock runs years ahead gives the fleet's time, and one
+// that can't tell counts up by one. Mutation: read an unmeasured node's own
+// clock, and one end puts the number years out of every later one's reach.
+func TestACountersNumberIsTheFleetsTimeOrOneMore(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	const years = 10 * 365 * 24 * time.Hour
+	now := func() time.Time { return at }
+	ahead := func(within time.Duration, ok bool) Clock {
+		return New(func() time.Time { return at.Add(years) },
+			func() (time.Duration, time.Duration, bool) { return years, within, ok })
+	}
+	fleet := uint64(at.UnixMilli())
+	for _, tc := range []struct {
+		name       string
+		clock      Clock
+		last, want uint64
+	}{
+		{"nothing given out yet", New(now, nil), 0, fleet},
+		{"a count from before", New(now, nil), 7, fleet},
+		{"given out in this millisecond", New(now, nil), fleet, fleet + 1},
+		{"above the fleet's time already", New(now, nil), fleet + 5000, fleet + 5001},
+		{"years ahead, measured", ahead(time.Second, true), 7, fleet},
+		{"a measure past a window's cap", ahead(time.Minute, true).WithinAtMost(WindowClockErr), 7, fleet},
+		{"years ahead, unmeasured", ahead(time.Second, false), 7, 8},
+		{"a measure past the assumed skew", ahead(objstore.AssumedClockSkew+time.Second, true), 7, 8},
+		{"a clock before 1970", New(func() time.Time { return time.Unix(-9, 0) }, nil), 7, 8},
+	} {
+		if got := tc.clock.NumberPast(tc.last); got != tc.want {
+			t.Errorf("%s: the number past %d is %d, want %d", tc.name, tc.last, got, tc.want)
+		}
+	}
+}
