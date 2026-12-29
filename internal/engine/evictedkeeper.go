@@ -70,7 +70,7 @@ func (e *Engine) evictedElsewhere(ctx context.Context) []string {
 // evictedHere is whom the log has evicted by this node's own rows, the last one first, and read false
 // where those couldn't be read.
 func (e *Engine) evictedHere(ctx context.Context) (nodes []string, read bool) {
-	tombs, read := logTombstones(ctx, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0)
+	tombs, read := logTombstones(ctx, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0, nil)
 	slices.SortFunc(tombs, func(a, b statelog.Tombstone) int {
 		return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.NodeID, b.NodeID))
 	})
@@ -81,9 +81,12 @@ func (e *Engine) evictedHere(ctx context.Context) (nodes []string, read bool) {
 }
 
 // answersEvicted is that for a node that holds no rows ([estate.ExecutorHalf]). Rows that couldn't be read
-// are a refusal, which another data node may do better than, never nobody.
+// are a refusal, which another data node may do better than, never nobody. IN HALF THE ASKER'S TIME, as a
+// question about seats is answered ([Engine.estateBackend]), so that a refusal still leaves some to ask that one.
 func (e *Engine) answersEvicted(ctx context.Context) ([]string, error) {
-	nodes, read := e.evictedHere(ctx)
+	reading, cancel := halfOf(ctx)
+	defer cancel()
+	nodes, read := e.evictedHere(reading)
 	if !read {
 		return nil, &statelog.Refused{Code: statelog.RefuseStoreUnreadable, Level: statelog.ReadStale,
 			Detail: "this node could not read whom the executor log has evicted"}

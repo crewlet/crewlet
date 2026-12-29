@@ -71,8 +71,8 @@ type Report struct {
 	// here; an empty list, never null. The CLI's exit code derives from it.
 	Alarms []Alarm `json:"alarms"`
 
-	// Unjudged is the per-entry instances this evaluation could not judge
-	// ([Unjudged]), which the node's tracker keeps standing.
+	// Unjudged is the instances this evaluation could not judge ([Unjudged],
+	// [ReportInputs.unheard]), which the node's tracker keeps standing.
 	Unjudged []AlarmRef `json:"-"`
 
 	// SetAside is the old blocks of stream copies that this node's embedded broker took
@@ -164,6 +164,11 @@ type DomainReport struct {
 	// rows hold, how far each node's rows reach on it, for choosing the one node
 	// every such log is re-anchored on ([RowsReach]); absent otherwise.
 	LostRecords []RowsReach `json:"lost_records,omitempty"`
+
+	// LeftOut is the records that this node left out because they build on what
+	// a reanchor gave up, by the generation that was opened after they were
+	// written and the newest first ([ReasonRowLost]); absent where there are none.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
 
 	// Prose is the sentence a blocked trim leads with: the answer to the
 	// question this command is run for.
@@ -669,6 +674,9 @@ type DomainInputs struct {
 	DeferredAge    time.Duration
 	DeferredRecord string
 
+	// LeftOut is [DomainReport.LeftOut].
+	LeftOut []LeftOut
+
 	// Refused is this log's run of refused reads ([Reading.Refused]).
 	Refused RefusedRun
 
@@ -792,7 +800,7 @@ func NewReport(in ReportInputs) Report {
 	rep.Nodes = nonNil(in.nodes())
 	rep.Snapshots = nonNil(in.snapshots())
 	rep.Alarms = nonNil(in.alarms(rep.Domains))
-	rep.Unjudged = Unjudged(in.Reading)
+	rep.Unjudged = append(Unjudged(in.Reading), in.unheard()...)
 	// The level comes from this node's own lag, not the fleet's: an
 	// unreadable peer row says nothing about whether THIS answer can claim
 	// an age.
@@ -867,6 +875,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 		NotReady:            d.NotReady,
 		WritesRefused:       d.WritesRefused,
 		LostRecords:         in.lostRecords(d),
+		LeftOut:             d.LeftOut,
 		EvictionsUnreadable: d.EvictionsUnreadable,
 		BackupAt:            d.BackupAt.UTC(),
 		// Never null, though a domain with no conclusion has no terms
@@ -1258,6 +1267,22 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 	slices.SortStableFunc(out, func(a, b Alarm) int {
 		return tableIndex(a.Kind) - tableIndex(b.Kind)
 	})
+	return out
+}
+
+// unheard is what stood on a log whose stream nobody could read, by the kinds that are judged from
+// it: a log without a leader is no emptier than it was, nor is its trim any further.
+func (in ReportInputs) unheard() (out []AlarmRef) {
+	for _, d := range in.Domains {
+		if d.StreamReadable {
+			continue
+		}
+		for _, rule := range table {
+			if rule.ofStream {
+				out = append(out, AlarmRef{Kind: rule.kind, Domain: d.Domain})
+			}
+		}
+	}
 	return out
 }
 

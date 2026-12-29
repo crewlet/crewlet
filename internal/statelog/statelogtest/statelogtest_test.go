@@ -88,6 +88,7 @@ func control() statelogtest.Candidate {
 		Applier:       controlApplier{},
 		Record:        controlRecord{},
 		Kinds:         []string{"widget"},
+		Lost:          statelogtest.NothingLost("widget"),
 		Rows:          rowsOver(controlDomain{}),
 		Write:         controlWrite(func(s statelog.Stamp) statelog.Stamp { return s }),
 		EncodeGate:    encodeControlGate,

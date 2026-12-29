@@ -25,6 +25,8 @@ func TestTheAtlasDomainIsACertifiedDomain(t *testing.T) {
 			Applier: atlasdomain.NewApplier(),
 			Record:  atlasdomain.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: the tables ship in the replicated estate's own
 			// migration (0163).
 			Encode:        encodeSuiteRecord,

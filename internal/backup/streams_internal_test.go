@@ -111,6 +111,47 @@ func TestAConsumerEndingUnderASnapshotIsTakenAgain(t *testing.T) {
 	}
 }
 
+// A SNAPSHOT CROSSES THE CONNECTION ONCE, though its client listens on its shared inbox as well:
+// a backup taken over a link pays for every byte.
+//
+// Mutation: receive the chunks on an inbox under the client's shared one.
+func TestASnapshotCrossesItsConnectionOnce(t *testing.T) {
+	t.Parallel()
+	nc, js := embeddedBroker(t)
+	ctx := t.Context()
+	const stream = "CREWLET_AGENT"
+	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{
+		Name: stream, Subjects: []string{"crewlet.agent.>"}, Storage: jetstream.FileStorage,
+	}); err != nil {
+		t.Fatalf("create stream: %v", err)
+	}
+	// Random bytes, which the server's compressor makes no smaller.
+	held := make([]byte, 512<<10)
+	if _, err := rand.Read(held); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := js.Publish(ctx, "crewlet.agent.a", held); err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+	}
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, streamDirName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := nc.Stats().InBytes
+	artifact, err := snapshotOnce(ctx, nc, jsapi.Embedded(), soloTiming, stream, &disk{dir: root})
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if err := nc.Flush(); err != nil { // All that was on its way has come in.
+		t.Fatal(err)
+	}
+	if came := nc.Stats().InBytes - before; came > uint64(artifact.Bytes)*3/2 {
+		t.Errorf("a snapshot of %d bytes brought %d over its connection, want each byte once", artifact.Bytes, came)
+	}
+}
+
 // seedConsumersPastTheCompressor gives stream more consumer state than the
 // server's snapshot compressor can buffer before it must write to a reader
 // that is not reading — a block per CPU in flight, one being written and one
@@ -145,7 +186,7 @@ func loseTheRace(ctx context.Context, t *testing.T, nc *nats.Conn, js jetstream.
 	api jsapi.API, stream, consumer, root string,
 ) error {
 	t.Helper()
-	inbox := nc.NewRespInbox()
+	inbox := nc.NewInbox()
 	sub, err := nc.SubscribeSync(inbox)
 	if err != nil {
 		t.Fatal(err)
