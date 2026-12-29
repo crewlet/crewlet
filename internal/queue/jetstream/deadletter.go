@@ -15,7 +15,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
@@ -284,24 +283,12 @@ func (q *Queue) DropDeadLetter(ctx context.Context, subject string, seq uint64) 
 	if err != nil || gone {
 		return err
 	}
-	st, err := jsprovision.ReadWith(ctx, q.provisioning(), func(ctx context.Context) (jetstream.Stream, error) {
-		return q.js.Stream(ctx, letters.stream)
-	}, nil)
-	if err != nil {
+	// A peer may have dropped it since, which is what this call asked for
+	// ([jsapi.Leader.Delete]).
+	if err := letters.leader.Delete(ctx, seq); err != nil {
 		return fmt.Errorf("drop dead letter %d on %s: %w", seq, subject, q.brokerFailed(ctx, err))
 	}
-	deleteErr := st.DeleteMsg(ctx, seq)
-	if deleteErr == nil {
-		return nil
-	}
-	// The broker refuses to delete a message already gone: a peer may have
-	// dropped it first, the outcome this call asked for. Asked again rather
-	// than read off the refusal, which the client folds into one sentinel with
-	// every other, and of the leader's copy, the one that refused.
-	if gone, err = letters.gone(ctx, q, subject, seq); err == nil && gone {
-		return nil
-	}
-	return fmt.Errorf("drop dead letter %d on %s: %w", seq, subject, q.brokerFailed(ctx, deleteErr))
+	return nil
 }
 
 // letterStream is the dead-letter stream as one verb reads it: its name, a

@@ -586,6 +586,71 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 	})
 }
 
+// A SWAP THAT COMES WHILE A BEAT JUDGES ROWS HAS ITS TURN NEXT: it waits for the judgement under way alone. The beat's others
+// share the lock with that one, but not past a swap that waits, or one after another they could hold it up for good. They
+// leave their rows, and the beat after the swap finds the new ones.
+//
+// Mutation: judge adopted rows without the lock.
+func TestASwapGoesBeforeABeatsNextJudgement(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	n.back.Fleet = readBetween{n.back.Fleet}
+	e, back, q := n.start(t), n.back, n.q
+	presentAsDataNode(t, e, e.id)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s, ctx := e.core.Load().log, t.Context()
+	quietHeartbeat(s)
+	running, at, last := pushBelowTheFloor(t, e, q)
+	rows := filepath.Join(t.TempDir(), "crewlet-replicated.db")
+	copyAdvancedTo(t, back, running, at, last, rows)
+	keyed := running.runner.KeyedTo()
+	standUpDonor(t, e, q, rows, statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: last}, keyed)
+	other := s.running()[slices.IndexFunc(s.running(), func(r *runningLog) bool { return r != running && r.domain.ClaimsIdentity() })]
+
+	s.publishing.Lock() // as the beat that judges does
+	beatEnds := sync.OnceFunc(s.publishing.Unlock)
+	defer beatEnds()
+	had := coord.StoodIn{StreamCreatedAt: keyed, Generation: at.Generation, Seq: last + 1000, StoredAt: keyed.Add(time.Millisecond)}
+	s.setStoodIn(running.domain.Name(), had)
+	s.setOwnRead(running.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: had})
+	s.replacesRows()
+	judging, goesOn, judged, done := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	held := sync.OnceFunc(func() { close(judging); <-goesOn })
+	go func() {
+		defer close(judged)
+		s.judgesReadAgain(onRead(ctx, held), running)
+	}()
+	<-judging
+	go func() { done <- e.rejoin(s.run, s) }()
+	waitUntil(t, 20*time.Second, "the swap to wait for the judgement", func() bool {
+		if s.recovering.TryRLock() {
+			s.recovering.RUnlock()
+			return false
+		}
+		return true
+	})
+	s.judgesReadAgain(ctx, other)
+	left := other.unjudged.Load()
+	close(goesOn)
+	<-judged
+	if err := <-done; err != nil {
+		t.Fatalf("rejoin: %v", err)
+	}
+	if !left {
+		t.Errorf("the beat judges %s while a swap waits", other.domain.Name())
+	}
+	for _, on := range []*runningLog{running, other} {
+		if !on.unjudged.Load() {
+			t.Errorf("the rows that the swap put in place count as judged on %s", on.domain.Name())
+		}
+	}
+	s.publish(ctx)
+	if lost := running.runner.LostRead(); lost == nil || lost.Read.Seq != had.Seq || running.unjudged.Load() || other.unjudged.Load() {
+		t.Errorf("the beat after the swap asks about %+v and leaves rows to judge: %v and %v, want the record at %d and none left", lost,
+			running.unjudged.Load(), other.unjudged.Load(), had.Seq)
+	}
+}
+
 // A NODE THAT STOPS BEFORE A BEAT HAS JUDGED ADOPTED ROWS still says in its own database what it had read itself, not where
 // the donor stands, and its next start asks about that. The donor's newest record is stored later, so written down it would
 // win over what the register says as well. Nor does a snapshot say it, whose manifest the start reads too.

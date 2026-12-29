@@ -207,6 +207,73 @@ test("the form is rendered from the requirement list", () => {
   expect(screen.getByText(/Accept Pager deliveries/)).toBeDefined();
 });
 
+// A VALUE IN THE WRONG FORM IS MARKED AS ITS FIELD IS LEFT, in the module's own
+// words, and typing over it takes the mark off. Mutation: judge at the save alone.
+test("a value in the wrong form is marked once its field is left, and can still be saved", async () => {
+  const id = req({
+    field: "org",
+    label: "Organization ID",
+    kind: "text",
+    config_path: "modules.cloud.settings.org",
+    format: "three small letters",
+    pattern: "(?:[a-z]){3,3}",
+  });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [id] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const box = screen.getByLabelText(/Organization ID/);
+  const wrong = "Organization ID has to be three small letters.";
+  fireEvent.change(box, { target: { value: "acme" } });
+  expect(screen.queryByText(wrong)).toBeNull();
+  fireEvent.blur(box);
+  expect(screen.getByText(wrong)).toBeTruthy();
+  fireEvent.change(box, { target: { value: "acm" } });
+  expect(screen.queryByText(wrong)).toBeNull();
+  fireEvent.blur(box);
+  expect(screen.queryByText(wrong)).toBeNull();
+  // THE ENGINE ALONE REFUSES: with the mark there, the value is sent.
+  const spy = stubFetch(() => engineJson({ code: "invalid_input", message: "No." }, 400));
+  fireEvent.change(box, { target: { value: "acme" } });
+  fireEvent.blur(box);
+  expect(screen.getByText(wrong)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
+  await eventually(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
+});
+
+// A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
+// Save. Mutation: put the mark among the errors that a save left.
+test("a value in the wrong form is not counted among the answers not filled in", () => {
+  const org = req({
+    field: "org",
+    label: "Organization ID",
+    config_path: "modules.cloud.settings.org",
+    format: "three small letters",
+    pattern: "(?:[a-z]){3,3}",
+  });
+  const region = req({ field: "region", label: "Region", config_path: "modules.cloud.region" });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [org, region] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Organization ID/), { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
+  const box = screen.getByLabelText(/Organization ID/);
+  fireEvent.change(box, { target: { value: "acme" } });
+  fireEvent.blur(box);
+  expect(screen.getByText("Organization ID has to be three small letters.")).toBeTruthy();
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
+});
+
 // A MINTABLE SECRET HAS NO INPUT. Asking a person to invent a shared token is
 // asking them to invent a password.
 test("a mintable secret is not on the form at all", () => {

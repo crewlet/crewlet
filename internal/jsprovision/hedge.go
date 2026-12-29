@@ -38,11 +38,6 @@ func ReadWith[T any](ctx context.Context, t Timing, one func(context.Context) (T
 	return ReadBoundedWith(ctx, t, t.Lookup, one, again)
 }
 
-// Read is [ReadWith] at the production cadences, which no topology changes.
-func Read[T any](ctx context.Context, one func(context.Context) (T, error), again func(asks int)) (T, error) {
-	return ReadWith(ctx, Clustered(false).Timing(), one, again)
-}
-
 // ReadBoundedWith is [ReadWith] for a read that was ONE request until hedged: a
 // caller with no deadline of its own is held to bound, that request's client
 // DefaultTimeout (jetstream.JetStreamOptions), before the read begins and never
@@ -144,6 +139,18 @@ func MakeOwn[T any](ctx context.Context, t Timing, one func(ctx context.Context,
 	return first.made, nil
 }
 
+// StillAsked is a request refused for want of a leader ([Leaderless]) that isn't over: Err is the
+// refusal, and Next asks on for what else answers it, until the context it was asked on ends. A
+// member can refuse in error, before the leader answers (internal/jsapi's ServeEveryAnswer), so
+// [hedge] asks again as after any refusal and listens to this one too.
+type StillAsked[T any] struct {
+	Err  error
+	Next func() (T, error)
+}
+
+func (s *StillAsked[T]) Error() string { return s.Err.Error() }
+func (s *StillAsked[T]) Unwrap() error { return s.Err }
+
 // hedge asks one metadata read ([ReadWith]) until something answers it,
 // keeping every request sent OUTSTANDING while it sends the next. A request is
 // never abandoned: an unanswered request is either dropped or answered LATE, and this side
@@ -226,8 +233,15 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 		asks++
 		ask := asks
 		running.Go(func() {
-			v, err := one(requests)
-			replies <- reply{ask: ask, v: v, err: err}
+			for next := one; next != nil; {
+				v, err := next(requests)
+				next = nil
+				var out *StillAsked[T]
+				if errors.As(err, &out) {
+					err, next = out.Err, func(context.Context) (T, error) { return out.Next() }
+				}
+				replies <- reply{ask: ask, v: v, err: err}
+			}
 		})
 		if t.Behind != nil {
 			endBehind()
@@ -290,14 +304,20 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 	term := time.NewTimer(t.ReadTerm)
 	defer term.Stop()
 	// reAsk is armed once the newest request is presumed lost, and sends
-	// the next.
+	// the next after rest.
 	var reAsk <-chan time.Time
-	lost := func() {
+	lost := func(rest time.Duration) {
 		if again != nil {
 			again(asks)
 		}
-		reAsk = time.After(t.ReAsk)
+		reAsk = time.After(rest)
 	}
+	// refused is the rest after a member's refusal, doubling from t.ReAsk up to
+	// the term a reply is given. ONE CAN COME BESIDE THE LEADER'S ANSWER
+	// ([StillAsked]), so asked again every second a large message would cross
+	// once more a second while the first is on its way. An ordinary read's
+	// term is no longer than t.ReAsk, so it waits an election out as ever.
+	refused := t.ReAsk
 	send()
 	for {
 		select {
@@ -305,11 +325,12 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			if Leaderless(r.err) {
 				// AN ELECTION, not an answer about the object: the
 				// newest request is lost now, as a silent one is, and
-				// the next goes a [ReAsk] later.
+				// the next goes after a rest.
 				leaderless = r.err
 				if r.ask == asks && reAsk == nil {
 					term.Stop()
-					lost()
+					lost(refused)
+					refused = max(t.ReAsk, min(2*refused, termOf()))
 				}
 				continue
 			}
@@ -334,7 +355,7 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			// changes nothing: the newest is still in its term.
 			if r.ask == asks && reAsk == nil {
 				term.Stop()
-				lost()
+				lost(t.ReAsk)
 			}
 		case <-built:
 			if reAsk != nil {
@@ -351,17 +372,17 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			// decoded by the caller, never in one: a busy node takes longer over it.
 			if err == nil && reAsk == nil {
 				term.Stop()
-				lost()
+				lost(t.ReAsk)
 			}
 		case <-term.C:
-			lost()
+			lost(t.ReAsk)
 		case <-reAsk:
 			reAsk = nil
 			if overdue(ctx) {
-				// THE DEADLINE PASSED DURING THE PAUSE, and ctx
-				// cannot say so until the runtime runs the timer
-				// that ends it: a request sent now is asked past
-				// the bound its caller set ([overdue]). Nothing
+				// THE CALLER LEFT, OR ITS DEADLINE PASSED, during the
+				// pause, and ctx cannot say the latter until the
+				// runtime runs the timer that ends it: a request sent
+				// now is one nobody waits for ([overdue]). Nothing
 				// more is asked, and ctx's ending, which is due,
 				// ends the read below — or an answer to a request
 				// already out comes first, and is taken.
