@@ -750,17 +750,23 @@ func (n *native) shutdown(ctx context.Context) {
 	n.done.Wait()
 }
 
-// NativeStarted reports whether this node has brought its native halves up (met
-// its first company): its own on a data node, the halves it reaches through a
-// data node ([remoteNative]) otherwise.
-//
-// MONOTONIC: false until published and never false again, so a caller reading
-// this FIRST and a half's accessor AFTER cannot mistake "not up yet" for "not
-// configured". The API's live sources rely on that: a half not up answers 503,
-// one the company does not run answers as an absent route.
+// NativeStarted reports whether this node's native halves are up: its own on a data
+// node, the halves it reaches through a data node ([remoteNative]) otherwise. False
+// until its first company and never false again. NOT whether it serves a company: a
+// first apply starts them before it publishes ([Engine.ServesCompany]).
 func (e *Engine) NativeStarted() bool {
 	return e.native.Load() != nil || e.remote.Load() != nil
 }
+
+// ServesCompany reports whether this node serves a company: its native halves are up
+// AND a company is published.
+//
+// READ FIRST, and a service's accessor AFTER: it goes from no to yes once, so a
+// service absent after a yes is one the company does not use, and one asked for before
+// it is not there yet. NativeStarted is no such answer: a first company's halves start
+// before its tools and its inbound edge, which can take as long as a tool server
+// does, and until the publish no company says which services it uses.
+func (e *Engine) ServesCompany() bool { return e.NativeStarted() && e.Company() != nil }
 
 // usesWorklet, usesDoclet and usesChatlet are whether c keeps its tasks, its pages and
 // its chat in the engine's own service.

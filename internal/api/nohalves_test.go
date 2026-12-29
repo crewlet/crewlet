@@ -16,7 +16,7 @@ import (
 // A node with no company answers every question and tool over the company's
 // own halves `no_active_revision` with ONE sentence
 // ([httpjson.NativeHalvesNotUp]), each half reaching it through
-// `nativeAbsent(started, half)` in native.go. So the sentence must name every half
+// `nativeAbsent(serves, half)` in native.go. So the sentence must name every half
 // that arm is called with: one it omits is told about the others (a Chatlet
 // verb was told the tracker and knowledge base were not running). Read from the
 // source, so a fourth half is held the day its first call lands. And IN A

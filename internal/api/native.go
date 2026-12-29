@@ -30,9 +30,9 @@ import (
 // org chart are CORE, up from boot, wired once. A half is UP, NOT UP YET (no
 // company met: the engine's 503, a waiting client is served) or NOT THIS
 // COMPANY'S (it doesn't use it: the question says it is off, the route is absent,
-// since no wait brings it). [engine.Engine.NativeStarted] is read FIRST and the
-// half AFTER: the first is monotonic, so a half absent after "started" is
-// absent by configuration, never merely unpublished.
+// since no wait brings it). [engine.Engine.ServesCompany] is read FIRST and the
+// half AFTER: the first goes from no to yes once, so a half absent after a yes is
+// one the company does not use, never one that is still to come.
 
 // errNoCompanyYet is a native question asked of a node that has not been handed
 // a company yet. It is [queries.ErrUnavailable] — a question this node
@@ -115,8 +115,8 @@ func (n NativeReads) Into(s *queries.Sources) {
 // the node has met no company yet, or its company does not use it, which the answer says
 // in so many words ([queries.Off]), so nobody takes a service that is off for one that is
 // broken. Never a restart: every node holds or reaches all three.
-func nativeAbsent(started bool, half string) error {
-	if !started {
+func nativeAbsent(serves bool, half string) error {
+	if !serves {
 		return errNoCompanyYet
 	}
 	return &queries.Off{Detail: httpjson.ServiceOff(half)}
@@ -130,11 +130,11 @@ type liveWork struct{ engine *engine.Engine }
 var _ queries.WorkReader = liveWork{}
 
 func (l liveWork) reader() (estate.Work, error) {
-	started := l.engine.NativeStarted()
+	serves := l.engine.ServesCompany()
 	if r, ok := engine.OperatorWork(l.engine); ok {
 		return r, nil
 	}
-	return estate.Work{}, nativeAbsent(started, "Worklet")
+	return estate.Work{}, nativeAbsent(serves, "Worklet")
 }
 
 // Kept answers whether this node serves the tracker half, by the same
@@ -402,11 +402,11 @@ var (
 )
 
 func (l livePages) reader() (estate.Pages, error) {
-	started := l.engine.NativeStarted()
+	serves := l.engine.ServesCompany()
 	if r, ok := engine.OperatorPages(l.engine); ok {
 		return r, nil
 	}
-	return estate.Pages{}, nativeAbsent(started, "Doclet")
+	return estate.Pages{}, nativeAbsent(serves, "Doclet")
 }
 
 // Kept answers whether this node serves the knowledge half, by the same
@@ -480,10 +480,10 @@ type liveBacklinks struct{ engine *engine.Engine }
 
 func (l liveBacklinks) LinkedFrom(ctx context.Context, pageID string) (
 	search.Backlinks, error) {
-	started := l.engine.NativeStarted()
+	serves := l.engine.ServesCompany()
 	p, ok := engine.OperatorPages(l.engine)
 	if !ok {
-		return search.Backlinks{}, nativeAbsent(started, "Doclet")
+		return search.Backlinks{}, nativeAbsent(serves, "Doclet")
 	}
 	return p.LinkedFrom(ctx, pageID)
 }
@@ -500,10 +500,10 @@ type liveWorkSearch struct{ engine *engine.Engine }
 
 func (l liveWorkSearch) Search(ctx context.Context, q worklet.SearchQuery) (
 	worklet.SearchAnswer, error) {
-	started := l.engine.NativeStarted()
+	serves := l.engine.ServesCompany()
 	s := engine.WorkSearcher(l.engine)
 	if s == nil {
-		return worklet.SearchAnswer{}, nativeAbsent(started, "Worklet")
+		return worklet.SearchAnswer{}, nativeAbsent(serves, "Worklet")
 	}
 	return s.Search(ctx, q)
 }
@@ -513,11 +513,11 @@ func (l liveWorkSearch) Search(ctx context.Context, q worklet.SearchQuery) (
 type liveChat struct{ engine *engine.Engine }
 
 func (l liveChat) reader() (estate.Chat, error) {
-	started := l.engine.NativeStarted()
+	serves := l.engine.ServesCompany()
 	if r, ok := engine.OperatorChat(l.engine); ok {
 		return r, nil
 	}
-	return estate.Chat{}, nativeAbsent(started, "Chatlet")
+	return estate.Chat{}, nativeAbsent(serves, "Chatlet")
 }
 
 // Kept answers whether this node serves chat, as [liveWork.Kept] answers the
@@ -608,10 +608,10 @@ type liveChatSearch struct{ engine *engine.Engine }
 
 func (l liveChatSearch) Search(ctx context.Context, q estate.ChatQuery) (
 	estate.ChatSearchAnswer, error) {
-	started := l.engine.NativeStarted()
+	serves := l.engine.ServesCompany()
 	s, ok := engine.OperatorChatSearch(l.engine)
 	if !ok {
-		return estate.ChatSearchAnswer{}, nativeAbsent(started, "Chatlet")
+		return estate.ChatSearchAnswer{}, nativeAbsent(serves, "Chatlet")
 	}
 	return s.Search(ctx, q)
 }
@@ -633,9 +633,8 @@ func (l liveFiles) Files(ctx context.Context, q worklet.FileQuery) (worklet.File
 // catalogue from for every call, as the call finds them, and false where this
 // node has not been handed a company yet ([operator.Options.Halves]).
 //
-// [engine.Engine.NativeStarted] FIRST, and the halves after: it is monotonic,
-// so a half read as absent after it said "started" is one this company does
-// not run rather than one not published yet — see the file comment.
+// [engine.Engine.ServesCompany] FIRST, and the halves after, so a half read as
+// absent is one this company does not use: see the file comment.
 //
 // THE KNOWLEDGE SEARCH IS WHATEVER BACKEND THE COMPANY RUNS NOW, Doclet or not:
 // ranked search over the company's own wiki is exactly as useful to an
@@ -643,7 +642,7 @@ func (l liveFiles) Files(ctx context.Context, q worklet.FileQuery) (worklet.File
 // per call too, and present exactly where the engine has a searcher.
 func NativeOperatorHalves(e *engine.Engine) func() (operator.Halves, bool) {
 	return func() (operator.Halves, bool) {
-		if !e.NativeStarted() {
+		if !e.ServesCompany() {
 			return operator.Halves{}, false
 		}
 		var halves operator.Halves

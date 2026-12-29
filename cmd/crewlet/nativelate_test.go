@@ -1,23 +1,37 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/api/artifactsapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // A COMPANY APPLIED AFTER BOOT IS SERVED WHOLE: every native surface the API
@@ -120,6 +134,133 @@ func TestNativeSurfacesServeACompanyAppliedAfterBoot(t *testing.T) {
 		t.Errorf("POST /operator/act/%s = %d %s, want %d %s from the tool's own "+
 			"transport for the company applied after boot", builtin.CreateWorkItemTool,
 			status, body, http.StatusUnsupportedMediaType, httpjson.CodeUnsupportedMediaType)
+	}
+}
+
+// A NODE THAT IS STILL TAKING UP ITS FIRST COMPANY SAYS THAT IT HAS NONE YET, never that
+// a service is off. The native halves start before the company's tools, so for as long as a
+// tool server takes to answer, the node runs all three services and serves no company that
+// uses them: "Worklet is off in this company" would tell whoever has just created one to go
+// and turn on what is on, and a client not to wait. Held there by a tool server that does
+// not answer, and asked over both transports and through every surface that writes.
+//
+// Mutation: ask [engine.Engine.NativeStarted] in place of ServesCompany in any one of them.
+func TestANodeTakingUpItsFirstCompanyIsNotOneWithEveryServiceOff(t *testing.T) {
+	t.Parallel()
+	n := bootUnconfigured(t, "a-test-token-long-enough-for-tier-a")
+	asked, answer := make(chan struct{}), make(chan struct{})
+	arrived, let := sync.OnceFunc(func() { close(asked) }), sync.OnceFunc(func() { close(answer) })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived()
+		select {
+		case <-answer:
+		case <-r.Context().Done():
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(let)
+
+	// CHATLET'S OWN QUESTIONS ARE A SEATED PERSON'S, whom no company seats yet, so its
+	// source is asked by one of the test's, as the node wires it.
+	const rooms = "rooms_kept_here"
+	sources := api.NativeSources(n.e)
+	chat, ok := sources.Chat.(queries.Keeper)
+	if !ok {
+		t.Fatal("the node's chat source does not say whether it is kept here")
+	}
+	n.surface.app.Queries().Register(rooms, queries.Everybody(),
+		func(context.Context, queries.Params) (any, error) { return struct{}{}, chat.Kept() })
+	questions := []string{"work_items", "pages", rooms}
+
+	n.reconcile()
+	epoch := n.put(companyYAML + "mcp_servers:\n  - {name: slow, transport: http, url: " +
+		strconv.Quote(server.URL) + ", startup_timeout_seconds: 3600}\n")
+	if err := n.await("the company's tool server was never asked", func(context.Context) (bool, string) {
+		select {
+		case <-asked:
+			return true, ""
+		default:
+			return false, "no request"
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !n.e.NativeStarted() || n.e.Company() != nil {
+		t.Fatalf("the premise: the halves are up (%v) and no company is served (%v)",
+			n.e.NativeStarted(), n.e.Company() == nil)
+	}
+
+	for _, question := range questions {
+		if status, body := n.get(t, "/query/"+question); status != http.StatusServiceUnavailable ||
+			!strings.Contains(body, string(httpjson.CodeNoActiveRevision)) {
+			t.Errorf("GET /query/%s = %d %s, want 503 %s", question, status, body, httpjson.CodeNoActiveRevision)
+		}
+		if said := n.overSocket(t, question); said["error"] != "unavailable" ||
+			said["refusal"] != string(httpjson.CodeNoActiveRevision) {
+			t.Errorf("%s over the socket = %v, want unavailable for %s", question, said, httpjson.CodeNoActiveRevision)
+		}
+	}
+	for _, path := range []string{"/worklet/items/no-such/purge?confirm=X", "/chatlet/channels/c1/erase"} {
+		if status, body := n.send(t, http.MethodPost, path); status != http.StatusServiceUnavailable ||
+			!strings.Contains(body, string(httpjson.CodeNoActiveRevision)) {
+			t.Errorf("POST %s = %d %s, want 503 %s", path, status, body, httpjson.CodeNoActiveRevision)
+		}
+	}
+	for source, ask := range map[string]func() error{
+		"the links to a page": func() error { _, err := sources.Backlinks.LinkedFrom(t.Context(), "p"); return err },
+		"the search of tasks": func() error {
+			_, err := sources.WorkSearch.Search(t.Context(), worklet.SearchQuery{Text: "launch"})
+			return err
+		},
+		"the search of messages": func() error {
+			_, err := sources.ChatSearch.Search(t.Context(), estate.ChatQuery{})
+			return err
+		},
+	} {
+		if err := ask(); !errors.Is(err, stream.ErrNoCompany) {
+			t.Errorf("%s answers %v, want %v", source, err, stream.ErrNoCompany)
+		}
+	}
+	if _, up := api.NativeOperatorHalves(n.e)(); up {
+		t.Error("the operator's tools are served as a company's that uses no service")
+	}
+	if _, err := companyWorklet(n.e); !errors.Is(err, artifactsapi.ErrWorkletNotUp) {
+		t.Errorf("a link to a work item is told %v, want %v", err, artifactsapi.ErrWorkletNotUp)
+	}
+
+	let()
+	if err := n.settle(epoch); err != nil {
+		t.Fatalf("the company: %v", err)
+	}
+	for _, question := range questions {
+		if status, body := n.get(t, "/query/"+question); status != http.StatusOK {
+			t.Errorf("GET /query/%s once the company is served = %d %s", question, status, body)
+		}
+	}
+}
+
+// overSocket asks question over the live channel as the operator, answering its frame.
+func (n *unconfiguredNode) overSocket(t *testing.T, question string) map[string]any {
+	t.Helper()
+	conn, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(n.base, "http")+"/ws/stream",
+		&websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + n.token}}})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+	conn.SetReadLimit(8 << 20)
+	if err := wsjson.Write(t.Context(), conn, map[string]any{"kind": "query", "id": 1, "what": question}); err != nil {
+		t.Fatalf("ask %s: %v", question, err)
+	}
+	for {
+		var frame map[string]any
+		if err := wsjson.Read(t.Context(), conn, &frame); err != nil {
+			t.Fatalf("%s was never answered: %v", question, err)
+		}
+		if frame["kind"] == "result" || frame["kind"] == "error" {
+			return frame
+		}
 	}
 }
 
