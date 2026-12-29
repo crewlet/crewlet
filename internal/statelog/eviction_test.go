@@ -347,24 +347,36 @@ func TestANodeHasAllOfALogThatItCanStillReadOnFrom(t *testing.T) {
 	bound := statelog.ReadmissionBound{Domain: "tracker", Generation: 2, Floor: 9_000, First: 8_800, StreamCreatedAt: made}
 	purged := statelog.ReadmissionBound{Domain: "tracker", Generation: 2, First: 500, StreamCreatedAt: made}
 	whole := statelog.ReadmissionBound{Domain: "tracker", Generation: 2, First: 1, StreamCreatedAt: made}
+	stood := func(generation uint32, seq uint64, on time.Time) coord.StoodIn {
+		return coord.StoodIn{StreamCreatedAt: on, Generation: generation, Seq: seq, StoredAt: made}
+	}
 	for name, tc := range map[string]struct {
 		at      *coord.DomainPosition // nil where its row doesn't name the log
 		bound   statelog.ReadmissionBound
 		has     bool
 		unknown bool
 	}{
-		"it read up to the floor":              {at: &coord.DomainPosition{Generation: 2, Seq: 8_999, StreamCreatedAt: made}, bound: bound, has: true},
-		"one record short of it":               {at: &coord.DomainPosition{Generation: 2, Seq: 8_998, StreamCreatedAt: made}, bound: bound},
-		"it read up to the first there is":     {at: &coord.DomainPosition{Generation: 2, Seq: 499, StreamCreatedAt: made}, bound: purged, has: true},
-		"one record short of that":             {at: &coord.DomainPosition{Generation: 2, Seq: 498, StreamCreatedAt: made}, bound: purged},
-		"it read nothing, and nothing is gone": {at: &coord.DomainPosition{Generation: 2, StreamCreatedAt: made}, bound: whole, has: true},
-		"in an earlier generation":             {at: &coord.DomainPosition{Generation: 1, Seq: 99_999, StreamCreatedAt: made}, bound: bound},
-		"on a stream that is gone":             {at: &coord.DomainPosition{Generation: 2, Seq: 99_999, StreamCreatedAt: made.Add(-time.Hour)}, bound: bound},
-		"with rows that went their own way":    {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: bound},
-		"the same, of a log that lost nothing": {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: whole},
-		"in a later generation than here":      {at: &coord.DomainPosition{Generation: 3, Seq: 1, StreamCreatedAt: made}, bound: bound, unknown: true},
-		"it doesn't run the log":               {bound: bound},
-		"nor one that has everything still":    {bound: whole, has: true},
+		"it read up to the floor":                         {at: &coord.DomainPosition{Generation: 2, Seq: 8_999, StreamCreatedAt: made}, bound: bound, has: true},
+		"one record short of it":                          {at: &coord.DomainPosition{Generation: 2, Seq: 8_998, StreamCreatedAt: made}, bound: bound},
+		"it read up to the first there is":                {at: &coord.DomainPosition{Generation: 2, Seq: 499, StreamCreatedAt: made}, bound: purged, has: true},
+		"one record short of that":                        {at: &coord.DomainPosition{Generation: 2, Seq: 498, StreamCreatedAt: made}, bound: purged},
+		"it read nothing, and nothing is gone":            {at: &coord.DomainPosition{Generation: 2, StreamCreatedAt: made}, bound: whole, has: true},
+		"in an earlier generation":                        {at: &coord.DomainPosition{Generation: 1, Seq: 99_999, StreamCreatedAt: made}, bound: bound},
+		"on a stream that is gone":                        {at: &coord.DomainPosition{Generation: 2, Seq: 99_999, StreamCreatedAt: made.Add(-time.Hour)}, bound: bound},
+		"with rows that went their own way":               {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: bound},
+		"the same, of a log that lost nothing":            {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: whole},
+		"in a later generation than here":                 {at: &coord.DomainPosition{Generation: 3, Seq: 1, StreamCreatedAt: made}, bound: bound, unknown: true},
+		"it asks what became of more":                     {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Asks: new(true)}, bound: bound},
+		"the same, of a log that lost nothing by a trim":  {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Asks: new(true)}, bound: whole},
+		"it reads on up to where it had read":             {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_900, made), Asks: new(false)}, bound: bound, has: true},
+		"it had read further, and doesn't say if it asks": {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_501, made)}, bound: bound},
+		"the same, in a later generation":                 {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(3, 9_100, made)}, bound: bound},
+		"the same, of a log that is gone":                 {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_100, made.Add(-time.Hour))}, bound: bound},
+		"it had read what its rows hold":                  {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_500, made)}, bound: bound, has: true},
+		"it had read the record that opened its rows": {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, Stood: stood(2, 9_600, made),
+			OpenerSeq: 9_600, OpenerStoredAt: made}, bound: bound, has: true},
+		"it doesn't run the log":            {bound: bound},
+		"nor one that has everything still": {bound: whole, has: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
