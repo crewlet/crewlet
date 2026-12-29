@@ -190,7 +190,7 @@ func TestAConversationThatShowsNothingIsNotThere(t *testing.T) {
 // look up its emails is shown neither that there is one nor what it says, and the agent itself isn't in
 // its other work either. In the turn that it started the agent reads it.
 //
-// Mutation: list a site's conversation, or read one by its name.
+// Mutation: list a site's conversation, read one by its name, or have a run that read one say `email`.
 func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
 	t.Parallel()
 	m := newMails(t)
@@ -205,8 +205,12 @@ func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
 			t.Errorf("%s, to read what a site sent answers %+v", name, res)
 		}
 	}
-	if res := m.call(m.turnOf(sent), builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
+	own := m.turnOf(sent)
+	if res := m.call(own, builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
 		t.Errorf("in the turn that it started, what a site sent is read as %+v", res)
+	}
+	if got := m.rows.of(own.RunID); got != executorkeep.EmailOfSite {
+		t.Errorf("having read it there, the run says that it holds %q, want what a site sent", got)
 	}
 
 	// NOR DOES ITS PAST SHOW IT, not even to a later turn of the same conversation.
@@ -217,13 +221,21 @@ func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
 		m.pastHides(turn, sent, past)
 	}
 
-	s, deps := &shelf{}, gated(fullDeps(t)) // in one conversation with what somebody else wrote
+	s, rows, deps := &shelf{}, &heldRows{}, gated(fullDeps(t)) // in one conversation with what somebody else wrote
 	code := s.puts(email.Message{Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoSite)}, "Your code is 491 022.")
-	s.puts(email.Message{Thread: code.Thread, Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoOutsider)}, "Hello.")
-	deps.Email = emailDepsOver(s)
-	res := callFor(t, registered(t, deps, builtin.ReadEmailTool), m.workOf("x"), map[string]any{"conversation": code.Thread.String()})
+	hello := s.puts(email.Message{Thread: code.Thread, Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoOutsider)}, "Hello.")
+	deps.Email, deps.Emails = emailDepsOver(s), emailPastOver(rows)
+	reads := registered(t, deps, builtin.ReadEmailTool)
+	res := callFor(t, reads, m.workOf("x"), map[string]any{"conversation": code.Thread.String()})
 	if got := readAnswerOf(t, res); len(got.Emails) != 1 || got.Emails[0].Address != "ben@client.example" {
 		t.Errorf("of a conversation with what a site sent the agent reads %+v, want the other email alone", got)
+	}
+	both := m.turnOf(hello)
+	if res = callFor(t, reads, both, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
+		t.Errorf("in the turn that the other email started, their conversation is read as %+v, want both", res)
+	}
+	if got := rows.of(both.RunID); got != executorkeep.EmailOfSite {
+		t.Errorf("having read both, the run says that it holds %q, want what a site sent", got)
 	}
 }
 

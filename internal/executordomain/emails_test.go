@@ -53,8 +53,8 @@ func (n *writeNode) endedHolding(turn, conversation string, emails executorkeep.
 // a session it doesn't show is answered in the very words of a turn nobody has; and no row that it does show
 // names one, as the turn that carries its conversation on. The turn itself is shown what it holds, a site's too.
 //
-// Mutation: leave a row out after its page was read, drop the sight from a statement, from headsOf or takenOf, or
-// show what a site sent to a turn that sees every conversation, and a case goes red.
+// Mutation: leave a row out after its page was read, drop the sight from a statement or from headsOf, or show what
+// a site sent to a turn that sees every conversation, and a case goes red.
 func TestAPastTurnThatHoldsEmailIsShownToWhoeverMaySeeThatEmail(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "n1")
@@ -306,8 +306,8 @@ func TestAConversationGoesOnWithTheTurnsItsNextOneMaySee(t *testing.T) {
 // kept of a turn whose row a later one took still says it, or reading an email once and being absorbed would be a
 // way to show it to everybody.
 //
-// Mutation: write a record's word over the row's, leave the conversation out of a row, or don't keep the word with
-// the end that is taken, and a case goes red.
+// Mutation: write a record's word over the row's, leave the conversation out of a row, don't keep the word with the
+// end that is taken, or drop the sight from takenOf, and a case goes red.
 func TestWhatATurnHoldsOfEmailsStaysOnItsRow(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "n1")
