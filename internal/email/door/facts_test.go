@@ -101,7 +101,6 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 	const eves, toms, another = "eve@evil.example", "tom@customer.example", "bounces+17@customer.example"
 	const maya = "maya@" + domain
 	tom, now := address(toms), time.Now()
-	hundred := slices.Repeat(to("somebody@customer.example"), mailread.MaxRecipients)
 	for _, c := range []struct {
 		what     string
 		returns  string
@@ -122,7 +121,6 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		{"to Eve", eves, nil, to(eves), nil, now, []string{notToUs}},
 		{"to Eve, who wrote Maya over it", eves, []mailproof.Line{mailproof.LineTo}, to(maya), nil, now, []string{openTo}},
 		{"to Eve, who put Maya on a Cc line of her own", eves, []mailproof.Line{mailproof.LineCc}, to(eves), to(maya), now, []string{openTo}},
-		{"to a hundred, behind whom an agent may stand", eves, nil, hundred, nil, now, nil},
 		{"old", eves, nil, to(maya), nil, now.Add(-lately - time.Hour), []string{oldDate}},
 		{"with a new date that Eve wrote", eves, []mailproof.Line{mailproof.LineDate}, to(maya), nil, now, []string{openDate}},
 		{"without a date", eves, nil, to(maya), nil, time.Time{}, []string{openDate}},
@@ -147,6 +145,12 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: the check is told %q, want %q", c.what, got, c.want)
 		}
+	}
+	// OF MORE THAN CAN BE READ one may be an agent, so that To and Cc name nobody here is no fact.
+	letter := mailproof.Result{Writer: tom, Proven: mailproof.Yes, Signatures: []mailproof.Proof{holds(tom.Domain())}}
+	if got := facts(letter, false, "mail.customer.example", mailread.Message{Header: mailread.Header{To: to(eves), More: true, Date: now}},
+		[]string{"example.com"}, email.Party{Who: email.WhoOutsider, Address: tom}); len(got) != 0 {
+		t.Errorf("of an email to more than can be read the check is told %+v", got)
 	}
 	// WHERE NOBODY SIGNED ANYTHING no signature leaves anything open.
 	unsigned := mailproof.Result{Writer: tom, Proven: mailproof.Yes, SPF: holds(tom.Domain())}

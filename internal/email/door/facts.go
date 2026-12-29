@@ -93,7 +93,7 @@ func facts(p mailproof.Result, fromOwn bool, helo string, m mailread.Message, ow
 	case to && !open(mailproof.LineTo) || cc && !open(mailproof.LineCc):
 	case to || cc:
 		say(openTo, "")
-	case len(m.Header.To)+len(m.Header.Cc) < mailread.MaxRecipients: // or some more may be named
+	case !m.Header.More: // or one of the others may be
 		say(notToUs, "")
 	}
 	switch date := m.Header.Date; {
