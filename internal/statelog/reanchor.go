@@ -274,10 +274,9 @@ type ReanchorInputs struct {
 	// Others is every other node's row, one that stands evicted included.
 	Others []RegisterRow
 
-	// AfterEviction is what the refusal that sends to evict ReanchoredPeers gives up ([AfterEviction]), JoinsAfter that these rows
-	// go on in what those had opened then, and EachWay the running nodes whose rows would give up what the log holds ([EachWay]).
+	// AfterEviction is what the refusal that sends to evict ReanchoredPeers gives up ([OnceEvicted]), and EachWay the nodes whose
+	// rows would give up what the log holds ([EachWay]).
 	AfterEviction VoidedBy
-	JoinsAfter    bool
 	EachWay       map[string]VoidedBy
 
 	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
@@ -1541,13 +1540,18 @@ func (in ReanchorInputs) heldFurther() error {
 		holds = append(holds, own)
 		keep, takes = "TO KEEP WHAT THEY HOLD", "it then takes those rows, which gives up what only its own hold"
 	}
+	to := furthestOf(givenOf(ahead))
+	if gives, some := in.EachWay[to]; some {
+		keep = "TO KEEP WHAT THEY HOLD"
+		takes += fmt.Sprintf(". Going on there gives up %s", gives.said())
+	}
 	return refuseReanchor("this node's database was replaced, or its reanchor stopped, and its rows reach %d in generation "+
 		"%d. "+putBack+". %s, so those rows may hold what this node would go on without. %s, "+
 		"evict this node (`crewlet retention evict %s -confirm %s`), re-anchor on %s, and readmit this node there: "+
 		"%s. If a peer named here is gone for good, evict it on a node this log takes an eviction "+
 		"from and re-run. If no such node is left, re-run with the force flag. Either gives up what only that peer's rows "+
 		"hold", in.reach(), in.Generation, strings.Join(holds, ". Besides, "), keep, in.Node, in.Node,
-		furthestOf(givenOf(ahead)), takes)
+		to, takes)
 }
 
 // surpassed is the refusal of a reanchor here while a peer's rows hold history that the log and these

@@ -680,11 +680,6 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "the last record of %s, which bounds what a peer "+
 			"with no position row can hold, couldn't be read", stream)
 	}
-	if in.JoinsAfter, err = statelog.JoinsAfter(ctx, running.domain, running.spec, enc, running.standing(),
-		c.log.estate().Reader(), in, facts); err != nil {
-		return statelog.ReanchorInputs{}, reanchorUnread(err, "where this node's rows go on once the peers that re-anchored %s "+
-			"are evicted couldn't be read", stream)
-	}
 	if floorPast && evicted[floor.By] {
 		in.AbandonStood(floor.Generation, openers, evicted)
 	}
@@ -976,6 +971,18 @@ func (e *Engine) reanchorInputsWithin(ctx context.Context, running *runningLog,
 	return in, countedAll, err
 }
 
+// onceEvicted is what evicting nodes gives up of what running's log holds ([statelog.OnceEvicted]). Where that can't be read the
+// refusal says that it isn't counted: a number is no reason to withhold the way on.
+func (e *Engine) onceEvicted(ctx context.Context, running *runningLog, enc statelog.GenerationEncoder, nodes []string) statelog.VoidedBy {
+	then := running.evicting(slices.Concat(running.evicts, nodes))
+	after, err := e.reanchorInputs(ctx, then)
+	if err != nil {
+		log.WarnContext(ctx, "retention_reanchor_uncounted", "stream", running.spec.Name, "nodes", nodes, "error", err.Error())
+		return statelog.VoidedBy{Uncounted: true}
+	}
+	return statelog.OnceEvicted(ctx, then.domain, then.spec, enc, then.standing(), after, then.gonePeer(e.core.Load().log))
+}
+
 // restoredTail fills in what a RESTORED or a REPEATED reanchor of an identity-claiming
 // domain would discard: this node's own record opening the next generation, when an
 // earlier attempt already appended it ([statelog.ReanchorInputs.Opened]), and
@@ -1000,11 +1007,11 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	which, _, _ := in.Case()
 	stream := running.spec.Name
 	// FIRST, since a refusal says it before anybody evicts, and a status can run out of time.
-	if in.AfterEviction, err = statelog.AfterEviction(ctx, running.domain, running.spec, enc, running.standing(), *in,
-		running.gonePeer(c.log)); err == nil {
-		in.EachWay, err = statelog.EachWay(ctx, running.domain, running.spec, enc, running.standing(), *in, running.gonePeer(c.log))
+	if len(in.ReanchoredPeers) > 0 {
+		in.AfterEviction = e.onceEvicted(ctx, running, enc, in.ReanchoredPeers)
 	}
-	if err != nil {
+	if in.EachWay, err = statelog.EachWay(ctx, running.domain, running.spec, enc, running.standing(), *in,
+		running.gonePeer(c.log)); err != nil {
 		return reanchorUnread(err, "what %s holds that a reanchor here or on another node would give up couldn't be read", stream)
 	}
 	if in.Regained, in.Relost, err = statelog.Regained(ctx, running.domain, running.spec, enc, running.standing(), *in); err != nil {

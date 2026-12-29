@@ -342,6 +342,17 @@ func (in ReanchorInputs) apart() error {
 		return refusal
 	}
 	if keep := in.furthest(others); keep != "" {
+		if gives, some := in.EachWay[keep]; some { // THE OPERATOR CHOOSES, and hears what each way costs before taking one
+			it, takes := "it", "takes"
+			if len(others) > 1 {
+				it, takes = "them", "take"
+			}
+			return refuseReanchor("%s. Each way loses something, and which is for you to choose. Going on with the rows of %s "+
+				"gives up %s: run the verb on %s for that. Its answer says whether this node is evicted first and readmitted "+
+				"afterwards. Going on from this node gives up what only the rows of %s hold: stop %s and re-run here. The answer "+
+				"then names that, and the flag that gives it up. Then start %s again, which %s this node's snapshot. %s", none,
+				words.And([]string{keep}), gives.said(), words.And([]string{keep}), words.And(others), it, it, takes, stale)
+		}
 		return refuseReanchor("%s. %s holds more than this node, so go on with those rows: run the verb on %s. Its answer "+
 			"says whether this node is evicted first and readmitted afterwards. This node then takes its snapshot. %s", none,
 			words.And([]string{keep}), words.And([]string{keep}), stale)
@@ -455,6 +466,19 @@ func (in ReanchorInputs) Passes() []string {
 	if !in.ClaimsIdentity {
 		return nil // every node re-anchors its own copy of such a log
 	}
+	past := in.pastAnyway()
+	for _, peer := range in.Followed.holding() {
+		if !in.chosen(peer.Node) { // THE OPERATOR CHOOSES between its rows and these, though it runs
+			past = append(past, peer.Node)
+		}
+	}
+	slices.Sort(past)
+	return slices.Compact(past)
+}
+
+// pastAnyway is [ReanchorInputs.Passes] but for who only holds records that the question names: they stand past these rows, on this
+// log or another, hold a tail of their own that the log lost, or what a trim took.
+func (in ReanchorInputs) pastAnyway() []string {
 	past := slices.Clone(in.ReanchoredPeers)
 	for _, peer := range in.FurtherOnDeleted {
 		past = append(past, peer.Node)
@@ -462,20 +486,23 @@ func (in ReanchorInputs) Passes() []string {
 	for _, other := range in.Elsewhere {
 		past = append(past, other.Peer)
 	}
-	for _, peer := range slices.Concat(givenOf(in.further()), in.fuller()) {
+	for _, peer := range slices.Concat(givenOf(in.further()), in.untrimmed()) {
 		past = append(past, peer.Node)
 	}
+	past = append(past, in.readTheTrimmed()...)
 	slices.Sort(past)
-	return slices.DeleteFunc(slices.Compact(past), func(node string) bool {
-		_, either := in.EachWay[node] // THE OPERATOR CHOOSES between its rows and these, though it runs
-		return node == "" || node == in.Node || either
-	})
+	return slices.DeleteFunc(slices.Compact(past), func(node string) bool { return node == "" || node == in.Node })
+}
+
+// untrimmed is the peers whose rows read what a trim took before these did.
+func (in ReanchorInputs) untrimmed() []GivenUp {
+	return slices.DeleteFunc(slices.Clone(in.OnLog), func(g GivenUp) bool { return !in.below() || !in.beyond(g) })
 }
 
 // fuller is the peers whose rows hold what these lack though nothing of theirs lies past these: what a trim took before these
 // read it, or what a reanchor was opened over that these don't know, IN WHICHEVER GENERATION THEY STAND ([Followed.holding]).
 func (in ReanchorInputs) fuller() []GivenUp {
-	fuller := slices.DeleteFunc(slices.Clone(in.OnLog), func(g GivenUp) bool { return !in.below() || !in.beyond(g) })
+	fuller := in.untrimmed()
 	for _, g := range in.Followed.holding() {
 		of := func(other GivenUp) bool { return other.Node == g.Node }
 		if !slices.ContainsFunc(slices.Concat(givenOf(in.further()), fuller, in.Passed), of) &&

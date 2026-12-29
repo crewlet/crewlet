@@ -87,6 +87,9 @@ func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 // answer instead: the log holds no word of node, or one the rows settled, or the domain keeps
 // no eviction gate.
 func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bool, err error) {
+	if s.gated && s.gates.evicting(node) {
+		return true, true, nil
+	}
 	word, found, err := s.word(ctx, node)
 	return word.evicts, found, err
 }

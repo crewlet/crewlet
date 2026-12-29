@@ -33,7 +33,7 @@ func (v VoidedBy) none() bool { n, _ := v.all(); return n == 0 && !v.Uncounted }
 func (v VoidedBy) said() string {
 	n, newest := v.all()
 	if n == 0 {
-		return "some of what later generations of the log hold, which isn't counted yet"
+		return "some of what the log holds, which isn't counted yet"
 	}
 	count := words.Count(n, "record", "records")
 	if v.AtLeast || v.Uncounted {
@@ -42,44 +42,50 @@ func (v VoidedBy) said() string {
 	return fmt.Sprintf("%s that the log holds, by %s in later generations, up to record %d", count, words.And(v.writers()), newest.Seq)
 }
 
-// AfterEviction is what going on from in's rows makes void once the peers past them are evicted, which their refusal sends the
-// operator to do: AN EVICTION IS THE CONSENT TO THAT, so it's counted before. Nothing where these rows then go on in what those
-// had opened ([ReanchorInputs.JoinsAfter]).
-func AfterEviction(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
-	in ReanchorInputs, gone PeerGone) (VoidedBy, error) {
-
-	if !in.ClaimsIdentity || len(in.ReanchoredPeers) == 0 || in.JoinsAfter {
-		return VoidedBy{}, nil
-	}
-	after := in
-	after.ReanchoredPeers = nil
-	after.Abandon(in.PassedAt)
-	void, err := skippedPast(ctx, d, spec, enc, log, after, gone)
-	return VoidedBy{SkippedRecords: void, Uncounted: err != nil}, err
+// Evicting is log as it answers once nodes are evicted after everything on it. What an eviction will cost is read and counted over
+// it AS THE VERB ITSELF DOES AFTERWARDS: a second rule that guesses what that will do is wrong wherever it guesses otherwise.
+func Evicting(log StandingLog, nodes []string) StandingLog {
+	return evictingLog{StandingLog: log, nodes: nodes}
 }
 
-// JoinsAfter is whether the rows of in go on in what the peers past them had opened, once those are evicted: they lose nothing
-// there then, so nothing of it becomes void.
-func JoinsAfter(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog, db ReadEstate,
-	in ReanchorInputs, facts FollowFacts) (bool, error) {
-
-	if in.Followed != nil || len(in.ReanchoredPeers) == 0 {
-		return false, nil
-	}
-	gone := facts.Gone
-	facts.Gone = func(ctx context.Context, node string) (bool, error) {
-		if slices.Contains(in.ReanchoredPeers, node) {
-			return true, nil
-		}
-		return gone(ctx, node)
-	}
-	f, err := FollowOf(ctx, d, spec, enc, log, db, in, facts)
-	return f != nil, err
+type evictingLog struct {
+	StandingLog
+	nodes []string
 }
 
-// EachWay is, for each node that runs and holds some of what these rows go on without, what ITS rows would make void of what the
-// log holds: it never stood in the generation that these go on over, and lacks something that this was opened over, so it goes
-// past it. Neither way keeps everything then, and only the operator can choose. A node that isn't in it loses nothing by its own.
+// evicting is whether node is taken as evicted there.
+func (g gateReader) evicting(node string) bool {
+	log, ok := g.log.(evictingLog)
+	return ok && slices.Contains(log.nodes, node)
+}
+
+// OnceEvicted is what goes void of what the log holds once the peers past these rows are evicted, which their refusal sends the
+// operator to do: AN EVICTION IS THE CONSENT TO THAT, so it's counted before. after is the facts as they are then ([Evicting]).
+// ALL THE WAY until this node serves: rows that go on in an open generation first give up what's newer with the run after that.
+func OnceEvicted(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+	after ReanchorInputs, gone PeerGone) VoidedBy {
+
+	if len(after.ReanchoredPeers) > 0 {
+		return after.AfterEviction // of whom the next answer names, and with them
+	}
+	if after.Unheld != nil {
+		return VoidedBy{Uncounted: true} // the verb asks about those by the newest, and counts none
+	}
+	void := VoidedBy{SkippedRecords: after.Skipped}
+	if f := after.Followed; f == nil || f.Another || after.opensOver() {
+		return void
+	}
+	if v, skips := after.skipsOver(after.Next(), true); skips {
+		v.Gone = gone
+		counted, err := countVoid(ctx, d, spec, enc, log, v)
+		void = VoidedBy{SkippedRecords: void.with(counted), Uncounted: err != nil}
+	}
+	return void
+}
+
+// EachWay is, for each node whose rows hold some of what these go on without, what ITS rows would make void of what the log holds:
+// it never stood in the generation that these go on over, and lacks something that this was opened over, so it goes past it.
+// Neither way keeps everything then. A node that isn't in it loses nothing by its own.
 func EachWay(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog, in ReanchorInputs,
 	gone PeerGone) (map[string]VoidedBy, error) {
 
@@ -87,29 +93,45 @@ func EachWay(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncod
 	if in.Followed == nil {
 		return out, nil
 	}
-	for _, r := range in.Followed.Held {
-		for _, h := range r.Holders {
-			if _, done := out[h.Node]; done || !h.Runs || h.Evicted || in.keepsAll(h.Node) || h.stood(in) {
-				continue
-			}
-			v := RepeatVoids{Opens: in.Next(), After: max(in.FirstSeq, 1) - 1, Last: in.LastSeq, Node: h.Node, Gone: gone}
-			if SameRecord(h.Held.StreamCreatedAt, in.StreamCreatedAt) {
-				v.From, v.After = h.Held.Generation, max(v.After, h.Held.Seq)
-			}
-			if in.FirstSeq > 1 {
-				v.Trimmed = in.Trim.took
-			}
-			counted, err := countVoid(ctx, d, spec, enc, log, v)
-			void := VoidedBy{SkippedRecords: counted, Uncounted: err != nil}
-			if void.none() || slices.Contains(void.writers(), h.Node) {
-				continue // or it wrote there, and goes on over that as these do
-			}
-			if out[h.Node] = void; err != nil {
-				return out, err
-			}
+	further := in.further()
+	for _, row := range in.Others {
+		if row.Evicted || row.Unread || row.Rowless || in.keepsAll(row.Node) || row.stood(in) ||
+			!slices.ContainsFunc(in.Followed.Held, func(r LostRecord) bool { return r.heldBy(row.Node) }) &&
+				!slices.ContainsFunc(further, func(p AheadPeer) bool { return p.Node == row.Node }) {
+			continue
+		}
+		v := RepeatVoids{Opens: in.Next(), After: max(in.FirstSeq, 1) - 1, Last: in.LastSeq, Node: row.Node, Gone: gone}
+		if SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) {
+			v.From, v.After = row.Held.Generation, max(v.After, row.Held.Seq)
+		}
+		if in.FirstSeq > 1 {
+			v.Trimmed = in.Trim.took
+		}
+		counted, err := countVoid(ctx, d, spec, enc, log, v)
+		void := VoidedBy{SkippedRecords: counted, Uncounted: err != nil}
+		if void.none() || slices.Contains(void.writers(), row.Node) {
+			continue // or it wrote there, and goes on over that as these do
+		}
+		if slices.ContainsFunc(further, func(p AheadPeer) bool { return p.Node == row.Node }) {
+			void = VoidedBy{Uncounted: true} // ONLY ITS ROWS SAY WHERE THEY PART from the log, and all after that goes
+		}
+		if out[row.Node] = void; err != nil {
+			return out, err
 		}
 	}
 	return out, nil
+}
+
+// runs is whether node is seen running, by its row.
+func (in ReanchorInputs) runs(node string) bool {
+	return slices.ContainsFunc(in.Others, func(row RegisterRow) bool { return row.Node == node && row.Runs })
+}
+
+// chosen is whether the force flag may go past node though it runs: each way gives something up, and the question NAMES
+// EVERYTHING that goes with node's rows. Not where they hold more than the records it names ([ReanchorInputs.pastAnyway]).
+func (in ReanchorInputs) chosen(node string) bool {
+	_, either := in.EachWay[node]
+	return either && in.runs(node) && !slices.Contains(in.pastAnyway(), node)
 }
 
 // keepsAll is whether node holds everything that the log's newest generation was opened over and the log lost.
@@ -130,15 +152,23 @@ func (in ReanchorInputs) eachWaySaid() string {
 	}
 	var said []string
 	for _, node := range slices.Sorted(maps.Keys(in.EachWay)) {
+		if !in.runs(node) {
+			continue
+		}
+		there := fmt.Sprintf("Going on there gives up %s: run the verb on %s for that", in.EachWay[node].said(), words.And([]string{node}))
+		if !in.chosen(node) {
+			said = append(said, fmt.Sprintf("%s runs, and its rows hold more than what is named here, so no flag goes past it. %s",
+				words.And([]string{node}), there))
+			continue
+		}
 		var held HeldRecords
 		for _, r := range in.Followed.Held {
 			if r.heldBy(node) {
 				held = append(held, r.Held)
 			}
 		}
-		said = append(said, fmt.Sprintf("%s runs, and each way loses something. Going on here gives up %s, which its rows hold. "+
-			"Going on there gives up %s: run the verb on %s for that", words.And([]string{node}), held, in.EachWay[node].said(),
-			words.And([]string{node})))
+		said = append(said, fmt.Sprintf("%s runs, and each way loses something. Going on here gives up %s, which its rows hold. %s",
+			words.And([]string{node}), held, there))
 	}
 	return strings.Join(said, ". ")
 }
@@ -193,7 +223,7 @@ func (in ReanchorInputs) evictedRuns(refusal error) error {
 		run, its = "are evicted and may still run", "their"
 	}
 	return joined(refusal, fmt.Sprintf("%s holds %s by %s in generations that this reanchor skips, up to %s. %s %s, so %s rows can "+
-		"still keep them: stop this node, readmit %s and re-anchor there instead. Or re-run with the discard flag, which gives "+
+		"still keep them: readmit %s here, then stop this node and re-anchor there instead. Or re-run with the discard flag, which gives "+
 		"them up for good", in.Stream, words.Count(in.Skipped.Evicted, "record", "records"), words.And(in.Skipped.EvictedWriters),
 		*in.Skipped.NewestEvicted, words.And(runs), run, its, words.And(runs)))
 }

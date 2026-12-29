@@ -290,7 +290,7 @@ func (f *Followed) held(in ReanchorInputs) string {
 	}
 	var said []string
 	var nobody HeldRecords
-	away, out, runs, unread := []string{}, []string{}, []string{}, []string{} // of everybody named
+	away, out, back, runs, unread := []string{}, []string{}, []string{}, []string{}, []string{} // of everybody named
 	names := func(to *[]string, node string) {
 		if !slices.Contains(*to, node) {
 			*to = append(*to, node)
@@ -303,6 +303,8 @@ func (f *Followed) held(in ReanchorInputs) string {
 			case h.Unread:
 				names(&unread, h.Node)
 				continue
+			case h.Evicted && h.Runs:
+				names(&back, h.Node)
 			case h.Evicted:
 				names(&out, h.Node)
 			case h.Runs:
@@ -325,8 +327,12 @@ func (f *Followed) held(in ReanchorInputs) string {
 		said = append(said, fmt.Sprintf("No other node is known to hold %s.", nobody))
 	}
 	if f.gone() != nil {
-		said = append(said, f.seenThere(func(node string) {
-			if !slices.Contains(out, node) && !slices.Contains(runs, node) {
+		said = append(said, f.seenThere(in.readTheTrimmed(), func(node string) {
+			switch {
+			case slices.Contains(slices.Concat(out, back, runs), node):
+			case in.runs(node):
+				names(&runs, node)
+			default:
 				names(&away, node)
 			}
 		}))
@@ -337,13 +343,41 @@ func (f *Followed) held(in ReanchorInputs) string {
 	if way := in.eachWaySaid(); way != "" {
 		said = append(said, way+".")
 	}
+	if len(back) > 0 {
+		said = append(said, fmt.Sprintf("Evicted and running: %s. To keep what its rows hold, readmit it here (`crewlet retention "+
+			"readmit <node> -confirm <node>`) and re-run.", words.And(back)))
+	}
 	return strings.Join(append(said, comeBack(away, out)...), " ")
 }
 
-// seenThere says who may hold what a trim took of f, which no record names any more, and tells each to named.
-func (f *Followed) seenThere(named func(node string)) string {
-	for _, node := range f.Holders {
+// readTheTrimmed is who counts and had read as far as what a trim took of the generation these rows go on over, though it was never
+// seen in that one.
+func (in ReanchorInputs) readTheTrimmed() (nodes []string) {
+	if in.Followed == nil || in.Followed.gone() == nil {
+		return nil
+	}
+	from := in.Followed.gone().From
+	for _, row := range in.Others {
+		if !row.Evicted && !row.Unread && !row.Rowless && SameRecord(row.Held.StreamCreatedAt, in.StreamCreatedAt) &&
+			row.Held.Seq >= from && !slices.Contains(in.Followed.Holders, row.Node) {
+			nodes = append(nodes, row.Node)
+		}
+	}
+	return nodes
+}
+
+// seenThere says who may hold what a trim took of f, which no record names any more, and tells each to named. read is who was never
+// seen there and had read that far.
+func (f *Followed) seenThere(read []string, named func(node string)) string {
+	for _, node := range slices.Concat(f.Holders, read) {
 		named(node)
+	}
+	if len(read) > 0 {
+		had := fmt.Sprintf("%s had read as far as what the trim removed, so may still hold some of it.", words.And(read))
+		if len(f.Holders) == 0 {
+			return had
+		}
+		return f.seenThere(nil, func(string) {}) + " " + had
 	}
 	switch len(f.Holders) {
 	case 0:
