@@ -164,7 +164,7 @@ func (s *stateLog) ownSnapshotFits(ctx context.Context, running *runningLog, tak
 			"-stream %s`), and this node takes that node's next snapshot. If that isn't possible: %s", stream, words.And(further), stream, on)
 	case len(register.hidden(s.nodeID)) > 0:
 		on = fmt.Sprintf("Whether another data node read as far can't be told: %s. If none did: %s",
-			statelog.RowsUnread(register.hidden(s.nodeID)), on)
+			statelog.SayRowsUnread(register.hidden(s.nodeID)), on)
 	}
 	return nil, &statelog.Telling{Say: why + ". " + on, Err: err}
 }
