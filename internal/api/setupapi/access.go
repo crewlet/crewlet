@@ -379,6 +379,9 @@ func (s *Service) accessSave(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.accessStays(w, r, q) {
+		return
+	}
 	draft, ok := readAccessDraft(w, r)
 	if !ok {
 		return
@@ -552,6 +555,11 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
 			"detail": "no agent seat " + handle + " on " + string(kind),
 		})
+		return
+	}
+	// WHAT TAKES AWAY IS DONE ALL THE SAME: an account removed by hand, for which the
+	// credential is gone with the integration, and all about an agent that left.
+	if action != seataccess.ActionRemove && !seat.Departed && !s.accessStays(w, r, q) {
 		return
 	}
 	held := seat.Lanes[lane]
