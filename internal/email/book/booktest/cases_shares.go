@@ -24,6 +24,8 @@ var shareCases = []suiteCase{
 	{"ADomainsDayIsOneHoweverItsEmailsAreProven", aDomainsDayIsOne},
 	{"WhatACompanyListedTakesNothingFromItsFirm", listedAtTheFirm},
 	{"AnAnswerMakesKnownWhoeverGotIt", anAnswerMakesKnownWhoeverGotIt},
+	{"WhoeverPaysNoLongerIsHeard", whoeverPaysNoLongerIsHeard},
+	{"WhoeverIsShutOutByMistakeIsHeardAgain", shutOutByMistake},
 	{"OneMailboxAtGmailIsOneWriter", oneMailboxAtGmailIsOneWriter},
 	{"AServiceThatHandsOutAddressesCountsWhole", aServiceThatHandsOutAddresses},
 	{"OneDomainWakesAnAgentThreeAtATime", oneDomainWakesThreeAtATime},
@@ -363,6 +365,72 @@ func anAnswerMakesKnownWhoeverGotIt(w *world) {
 	w.taken(ada, "maya")
 	isShut(false, "new@firm.example")
 	isShut(true, "bob@firm.example")
+}
+
+// stoppedAt has one email of each of names at a domain stopped, and everybody new there shut out by it.
+func (w *world) stoppedAt(domain string, names ...string) {
+	w.Helper()
+	for _, name := range names {
+		if s := w.take(says(w.mail(outsider(name+"@"+domain), "maya"), email.WordSpam)); s.State != email.StateRefused {
+			w.Fatalf("an email that both models stop is %s", words(s))
+		}
+	}
+	w.shutAt(domain, true, append(names, "new")...)
+}
+
+// shutAt wants each of names at a domain to be shut out, or to be heard.
+func (w *world) shutAt(domain string, want bool, names ...string) {
+	w.Helper()
+	for _, name := range names {
+		if r := w.look(w.mail(outsider(name+"@"+domain), "maya")).Room; want != (r.Limit == book.LimitShutOut) || !want && r.May != email.MayYes {
+			w.Errorf("%s@%s: %+v, want shut out %v", name, domain, r, want)
+		}
+	}
+}
+
+// THE EMAILS THAT SHUT SOMEBODY OUT ARE COUNTED FOR WHO HE IS NOW, whoever's was the third. One whom an agent has
+// answered since pays for nobody else there, and once one of the company's people has written from there nobody
+// does.
+//
+// Mutation: have the note on his own email hold against him, whomever it was for.
+func whoeverPaysNoLongerIsHeard(w *world) {
+	for i, order := range [][]string{{"n1", "n2", "bob"}, {"bob", "n1", "n2"}} {
+		firm, other := fmt.Sprintf("firm%d.example", i), fmt.Sprintf("other%d.example", i)
+		before := w.taken(outsider("bob@"+firm), "maya")
+		until := w.time().Add(book.ShutOutFor)
+		w.stoppedAt(firm, order...)
+		w.answered(before)
+		w.shutAt(firm, false, "bob")
+		w.shutAt(firm, true, "n1", "new")
+		// Nor do they pay for him: what he writes now keeps nobody else out longer.
+		w.pass(time.Hour)
+		w.take(says(w.mail(outsider("bob@"+firm), "maya"), email.WordSpam))
+		if r := w.look(w.mail(outsider("new@"+firm), "maya")).Room; !r.Until.Equal(until) {
+			w.Errorf("since one who was answered has an email stopped, a new one is shut out until %s, want %s", r.Until, until)
+		}
+
+		w.stoppedAt(other, order...)
+		ada := person("ada")
+		ada.Address = address("ada@" + other)
+		w.taken(ada, "maya")
+		w.shutAt(other, false, "bob", "n1", "new")
+	}
+}
+
+// WHOEVER IS SHUT OUT BY MISTAKE HAS A WAY BACK: he writes to postmaster, which is open to everybody, and is heard
+// again everywhere once an agent has answered him there. The others at his domain are not.
+func shutOutByMistake(w *world) {
+	for i, order := range [][]string{{"n1", "n2", "bob"}, {"bob", "n1", "n2"}} {
+		domain := fmt.Sprintf("firm%d.example", i)
+		w.stoppedAt(domain, order...)
+		says := w.mail(outsider("bob@"+domain), "maya")
+		says.Postmaster = true
+		in := w.accepted(w.take(fine(says)))
+		w.shutAt(domain, true, "bob") // since nobody has answered him yet
+		w.answered(in)
+		w.shutAt(domain, false, "bob")
+		w.shutAt(domain, true, "n1", "n2", "new")
+	}
 }
 
 // GMAIL TAKES NO NOTICE OF THE DOTS IN A NAME, nor of which of its two domains stands behind it. So

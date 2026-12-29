@@ -432,7 +432,7 @@ An email that its server brings again on the same day counts once, also where th
 - **From then on a larger `email.budget` raises it**: `received.day`, and `sent.day` where that is less. Nothing raises the ten for new writers.
 - **It goes by the figures for a day.** Of a budget that has one for the week or the month alone, one firm can use up all that outsiders have, so write one for the `day` beside it.
 
-**Whoever writes what the checks stop is shut out.** After three different emails in 30 days that the checks stopped, a writer is refused for seven days. Writers at one domain whom no agent has answered yet are counted together for that, and refused together, unless one of the company's people, a system or a site it listed is there. Nobody else pays for them, and it never happens to the company's own people, or to a system or a site it listed.
+**Whoever writes what the checks stop is shut out.** After three different emails in 30 days that the checks stopped, a writer is refused for seven days. Writers at one domain whom no agent has answered yet are counted together for that, and refused together, unless one of the company's people, a system or a site it listed is there. Nobody else pays for them, and it never happens to the company's own people, or to a system or a site it listed. It is counted anew for each email that comes. So one of them whom an agent has answered by then, as at `postmaster`, is heard again, unless three of the stopped emails were their own.
 
 **A signature holds on every copy**, and anybody can send one on. So what no server of the writer's domain brought never counts against what one of them brings: no stranger can use up a writer's day with copies of their emails, or have a whole domain refused. Nor does what such a server may have sent on count against what the writer was [seen to send here](#who-wrote) themselves. A [stray](#who-wrote) counts against strays alone: after three stopped ones of one writer more of those are refused, and nothing that the writer sent here. Where a domain's SPF entry doesn't list its own servers, nobody can tell a copy of an email to the company from the email itself, and both count alike.
 
@@ -478,7 +478,7 @@ Where the room is all taken, an email that is still coming in from the network w
 
 ## What is kept
 
-Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; the seat and the account of whoever asked for one that answers nobody, and the apps they could use; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; whether it is a [stray](#who-wrote); which emails belong together; and the signs that a refusal ended in.
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; the seat and the account of whoever asked for one that answers nobody, and the apps they could use; what the checks said of it, and whether it may shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; whether it is a [stray](#who-wrote); which emails belong together; and the signs that a refusal ended in.
 
 **What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of one that an agent wrote, the finished email, what the agent was asked to do, what it had said to whoever asked, what they had forwarded, and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
 
@@ -493,9 +493,11 @@ The log is there with email off too, and holds next to nothing then. It takes at
 | What | Kept for |
 |---|---|
 | An email that came in, and one that an agent wrote, also where the other mail server didn't take it | 365 days |
-| One that came in and reached no agent: it was refused, held or not taken, or it is an automatic reply or a notice of failure | 30 days |
-| An answer that never went out: a check or a change of the settings stopped it, the fixed sentence was faster, or its agent said that none is needed | 30 days |
+| One that came in and reached no agent: it was refused, held or not taken, or it is an automatic reply or a notice of failure | 37 days |
+| An answer that never went out: a check or a change of the settings stopped it, the fixed sentence was faster, or its agent said that none is needed | 37 days |
 | The emails of an agent that left the company | 24 hours after it left |
+
+The 37 days are the 30 within which three stopped emails [shut their writer out](#limits-that-always-hold) and the seven for which they do.
 
 The engine deletes them by itself, by the hour, also while email is off. The row goes on every data node at once, and a server that was behind can't bring it back. The file goes with the object store's next [collection](object-store.md#collection-and-audit), once it is a day old. The email's records stay on the log, sealed, until the log is [trimmed](../guides/retention.md), and a backup [keeps what it held](../guides/backup.md#a-purge-and-the-backups-before-it).
 

@@ -2066,7 +2066,7 @@ var table = []rule{
 			"where that is less. On an S3-compatible " +
 			"bucket without that limit the room is 10 GiB, and a limit sets it (see docs/concepts/email.md). " +
 			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
-			"nobody after thirty days. `crewlet email list -largest` shows which emails take the most, and " +
+			"nobody after 37 days. `crewlet email list -largest` shows which emails take the most, and " +
 			"`crewlet email erase` gives room back at once.",
 	},
 	{

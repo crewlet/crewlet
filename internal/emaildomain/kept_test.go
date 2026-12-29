@@ -116,7 +116,7 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	agents("once the agent has gone")
 }
 
-// WHAT REACHED NOBODY GOES AFTER THIRTY DAYS, and everything else after a year. Somebody has said it
+// WHAT REACHED NOBODY GOES AFTER 37 DAYS, and everything else after a year. Somebody has said it
 // of every state and of every kind that an email may have, so a new one is red here. An automatic
 // reply and a notice of failure are of the first sort, since a stranger causes a thousand a day at no
 // cost. One that was brought again since it was found stays: it came only now.
@@ -124,7 +124,7 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 // Mutation: leave a state or a kind out of what Log.Over asks for, or give it to it; have each
 // question of Log.Over find as many as all of them may; or leave the date, the state or the kind out
 // of Log.Purge.
-func TestWhatReachedNobodyGoesAfterThirtyDays(t *testing.T) {
+func TestWhatReachedNobodyGoesSooner(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
 	states := map[email.State]bool{ // whether one that stands so has reached nobody
@@ -178,7 +178,7 @@ func TestWhatReachedNobodyGoesAfterThirtyDays(t *testing.T) {
 	found := over(later, 100, true)
 	for _, id := range all {
 		if got, want := slices.Contains(found, id), slices.Contains(nobody, id); got != want {
-			t.Errorf("one that is %s goes after thirty days: %v, want %v", stands[id], got, want)
+			t.Errorf("one that is %s goes after 37 days: %v, want %v", stands[id], got, want)
 		}
 	}
 	if len(found) != len(nobody) || !slices.Equal(over(later, 100, false), all) || len(over(monday, 100, true)) != 0 {

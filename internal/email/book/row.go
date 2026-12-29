@@ -38,8 +38,8 @@ type Row struct {
 	// whatever was let in before it was asked about, or a burst of them would use up their writer's
 	// day. Nothing is found by it.
 	Once string
-	// Shuts is what this email shut out for [ShutOutFor], as the last of too many that
-	// the check stopped.
+	// Shuts is whom this email may shut out for [ShutOutFor], as the last of too many that the
+	// check stopped. It is the sign to count those again for whoever writes next.
 	Shuts Shut
 	// Handed is when its agent first had an email that came in, and Told whether the agent of
 	// one that is to have other words was told so.
@@ -161,10 +161,10 @@ func idKey(id uuid.UUID) string {
 	return id.String()
 }
 
-// Shut is what a stopped email shut out.
+// Shut is whom a stopped email may shut out.
 type Shut string
 
-// What one can shut out.
+// Whom one can shut out.
 const (
 	ShutsNobody Shut = ""
 	// ShutsWriter is its writer, whom a plus tag does not make another.

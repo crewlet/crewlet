@@ -25,10 +25,10 @@ const (
 	// whoever wrote may come back to it, and somebody ask what an agent told them.
 	KeptFor = 365 * 24 * time.Hour
 
-	// UnreachedKeptFor is how long one is kept that reached nobody ([Unreached]): thirty days,
-	// in which its writer may ask why, and an administrator see what the checks stop. Kept for
-	// less, three of them would not shut their writer out. A stranger causes a thousand a day of
-	// some of them at no cost, so they don't stay a year.
+	// UnreachedKeptFor is how long one is kept that reached nobody ([Unreached]): 37 days, in
+	// which its writer may ask why, and an administrator see what the checks stop. Kept for less,
+	// the first of three would be gone while they still shut their writer out. A stranger causes
+	// a thousand a day of some of them at no cost, so they don't stay a year.
 	UnreachedKeptFor = book.StoppedKept
 )
 

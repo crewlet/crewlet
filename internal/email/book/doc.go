@@ -137,6 +137,11 @@
 // domains that sign. One counts against nothing that its writer sent here himself, so three that are
 // stopped shut out more strays in the same name, and nothing else.
 //
+// WHOM THREE STOPPED EMAILS SHUT OUT IS COUNTED ANEW FOR EACH ONE THAT COMES, out of those that speak against
+// its writer as he stands by now. The last of the three only has a note that it is time to count. If the note
+// were the answer, the order of the three would decide whom they are held against, and for a week nobody could
+// take it back: not an agent that answers him at postmaster, not a colleague who writes from his domain.
+//
 // # Threads
 //
 // A thread belongs to one agent and to one address as one kind of writer, since the agent's

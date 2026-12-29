@@ -64,7 +64,7 @@ func takenEmail(t *testing.T, b *emaildomain.Book, a email.Arrival, state email.
 }
 
 // AN EMAIL GOES WHEN ITS TIME IS OVER, ALSO WHERE EMAIL IS OFF: a year after it came, and one
-// that reached nobody after thirty days. Whoever turned email off has not said that strangers'
+// that reached nobody after 37 days. Whoever turned email off has not said that strangers'
 // letters may stay for ever.
 //
 // Mutation: ask for the switch in Engine.emailTrash, keep one of the two for the other's time,
@@ -92,14 +92,14 @@ func TestKeepingTimesRunWhileEmailIsOff(t *testing.T) {
 			continue
 		}
 		// Its server brought it again after it was listed, and this time it was taken.
-		if err := trash.PurgeTrashed(t.Context(), kept.String(), now.Add(32*24*time.Hour), ""); !errors.Is(err, trashreap.ErrNotEligible) {
+		if err := trash.PurgeTrashed(t.Context(), kept.String(), now.Add(39*24*time.Hour), ""); !errors.Is(err, trashreap.ErrNotEligible) {
 			t.Errorf("one that an agent has by now: %v, want that it is not to go", err)
 		}
 	}
-	reap(29, "email-stopped", trashreap.SourceReport{})
-	reap(32, "email-stopped", trashreap.SourceReport{Purged: 1})
+	reap(36, "email-stopped", trashreap.SourceReport{})
+	reap(39, "email-stopped", trashreap.SourceReport{Purged: 1})
 	if left := states(t, b, email.Filter{}); len(left) != 1 || left[gone] != "" || left[kept] != email.StateAccepted {
-		t.Errorf("after 32 days there are %v, want the one that was taken alone", left)
+		t.Errorf("after 39 days there are %v, want the one that was taken alone", left)
 	}
 	reap(364, "email", trashreap.SourceReport{})
 	reap(367, "email", trashreap.SourceReport{Purged: 1})

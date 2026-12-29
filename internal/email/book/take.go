@@ -1076,76 +1076,114 @@ func (t *arriving) speaks(r Row) bool {
 	return (t.a.Stray || !r.Stray) && howSure(r.SPF, r.Own) >= howSure(t.a.SPF, t.a.Own)
 }
 
-// stop notes on an email that the check stopped whether it shuts its writer out: whether it
-// is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the
-// same words sent three times were judged once. A new writer counts with all new ones at his domain,
-// where that is so ([arriving.paysForDomain]), and they are shut out together. Nobody of the
-// company's own and no listed system is ever shut out.
+// stop notes on an email that the check stopped whom it may shut out, as the last of too many different ones:
+// everybody new at its writer's domain where he pays for it ([arriving.paysForDomain]), or him alone. THE NOTE IS
+// ONLY THE SIGN TO COUNT AGAIN for whoever comes next ([arriving.shutOut]). So it doesn't ask how sure each of them
+// is to be his, or their order would decide. A stray shuts nobody else out. Nobody of the company's own and no
+// listed system is ever shut out.
 func (t *arriving) stop(r *Row) error {
 	if r.Shuts != ShutsNobody || t.a.Writer.Who != email.WhoOutsider {
 		return nil
 	}
-	p, shuts := Pick{Column: ColumnWriter, Key: r.Keys.Writer}, ShutsWriter
-	together, err := t.paysForDomain()
+	isLast := func(p Pick, counts func(o Row) bool) (bool, error) {
+		p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
+		rows, err := t.pick(p)
+		if err != nil {
+			return false, err
+		}
+		return different(append(rows, *r), func(o Row) bool { return t.l.fresh(o.Asked, stoppedWithin) && counts(o) }) >= stoppedEmails, nil
+	}
+	pays, err := t.paysForDomain()
 	if err != nil {
 		return err
 	}
-	if together = together && !t.a.Stray; together { // which shuts nobody else out
-		p, shuts = Pick{Column: ColumnDomain, Key: r.Keys.Domain}, ShutsDomain
-	}
-	p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
-	rows, err := t.pick(p)
-	if err != nil {
-		return err
-	}
-	different := map[string]bool{t.wordKey.itself(): true}
-	for _, o := range rows {
-		if together && !o.New { // he was answered before he wrote it, and pays for it alone
-			continue
+	if pays && !t.a.Stray {
+		if pays, err = isLast(Pick{Column: ColumnDomain, Key: r.Keys.Domain}, wasNew); err != nil {
+			return err
 		}
-		if stops(o.Word) && t.speaks(o) && t.l.fresh(o.Asked, stoppedWithin) {
-			different[asking(o.Keys.Word).itself()] = true
+		if pays {
+			r.Shuts = ShutsDomain
+			return nil
 		}
 	}
-	if len(different) >= stoppedEmails {
-		r.Shuts = shuts
+	his, err := isLast(Pick{Column: ColumnWriter, Key: r.Keys.Writer}, func(Row) bool { return true })
+	if his {
+		r.Shuts = ShutsWriter
 	}
-	return nil
+	return err
 }
 
-// shutOut is a no where the writer is shut out. Not for an email to postmaster: a domain
-// has to take those (RFC 5321 section 4.5.1), and nobody can say there that he was shut
-// out by mistake if that is shut too.
+// different is how many different emails of rows the check stopped, of those that counts names. THEY ARE AS
+// MANY AS THE MODELS WERE ASKED ABOUT: the same words sent three times were judged once.
+func different(rows []Row, counts func(r Row) bool) int {
+	asked := map[string]bool{}
+	for _, r := range rows {
+		if stops(r.Word) && counts(r) {
+			asked[asking(r.Keys.Word).itself()] = true
+		}
+	}
+	return len(asked)
+}
+
+// wasNew leaves out who had been answered when he wrote r: he pays for it alone.
+func wasNew(r Row) bool { return r.New }
+
+// shutOut is a no where the writer is shut out: three different emails that speak against this very one were
+// stopped within 30 days, the last of them in the seven until now. They are his own, or those of all new ones at
+// his domain if he pays for it now. So whoever was answered since, or has a domain that is known by now, is
+// heard, and what copies brought about never holds against what he is seen to send ([arriving.speaks]). Not for
+// an email to postmaster: a domain has to take those (RFC 5321 section 4.5.1), and nobody can say there that he
+// was shut out by mistake if that is shut too.
 func (t *arriving) shutOut() (email.Room, error) {
 	if t.a.Postmaster {
 		return roomy, nil
 	}
-	since := t.l.Now.Add(-ShutOutFor)
-	rows, err := t.pick(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer)), Since: since, States: stoppedStates})
+	his, err := t.shutBy(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer))},
+		func(r Row) bool { return r.Shuts != ShutsNobody }, t.speaks)
+	domain, together := t.domain()
+	if err != nil || !t.isNew || !together {
+		return his, err
+	}
+	theirs, err := t.shutBy(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain)},
+		func(r Row) bool { return r.Shuts == ShutsDomain }, func(r Row) bool { return wasNew(r) && t.speaks(r) })
 	if err != nil {
 		return email.Room{}, err
 	}
-	if domain, together := t.domain(); t.isNew && together {
-		theirs, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain), Since: since, States: stoppedStates})
-		if err != nil {
-			return email.Room{}, err
-		}
-		theirs = slices.DeleteFunc(theirs, func(r Row) bool { return r.Shuts != ShutsDomain })
-		if len(theirs) > 0 { // which is seldom, and whether he pays for them is looked for in all that the domain ever sent
-			pays, err := t.paysForDomain()
-			if err != nil {
-				return email.Room{}, err
-			}
-			if pays {
-				rows = append(rows, theirs...)
-			}
+	if theirs.May == email.MayYes { // as a rule, and whether he pays is looked for in all that the domain ever sent
+		return his, nil
+	}
+	pays, err := t.paysForDomain()
+	if err != nil {
+		return email.Room{}, err
+	}
+	if !pays {
+		return his, nil
+	}
+	return worst(his, theirs), nil
+}
+
+// shutBy is a no for as long as three different emails shut somebody out, of those that p asks for and counts
+// names. It counts them only where one of the last seven days has the note, which is seldom.
+func (t *arriving) shutBy(p Pick, noted, counts func(r Row) bool) (email.Room, error) {
+	p.States, p.Since = stoppedStates, t.l.Now.Add(-ShutOutFor)
+	rows, err := t.pick(p)
+	if err != nil {
+		return email.Room{}, err
+	}
+	if !slices.ContainsFunc(rows, noted) {
+		return roomy, nil
+	}
+	p.Since = t.l.Now.Add(-StoppedKept)
+	if rows, err = t.pick(p); err != nil {
+		return email.Room{}, err
+	}
+	rows = slices.DeleteFunc(rows, func(r Row) bool { return !stops(r.Word) || !counts(r) })
+	slices.SortFunc(rows, func(a, b Row) int { return b.Asked.Compare(a.Asked) }) // the last one first
+	for i, last := range rows {
+		within := func(r Row) bool { return r.Asked.After(last.Asked.Add(-stoppedWithin)) }
+		if t.l.fresh(last.Asked, ShutOutFor) && different(rows[i:], within) >= stoppedEmails {
+			return email.Room{May: email.MayNo, Limit: LimitShutOut, Until: last.Asked.Add(ShutOutFor)}, nil
 		}
 	}
-	room := roomy
-	for _, r := range rows {
-		if r.Shuts != ShutsNobody && t.speaks(r) && t.l.fresh(r.Asked, ShutOutFor) {
-			room = worst(room, email.Room{May: email.MayNo, Limit: LimitShutOut, Until: r.Asked.Add(ShutOutFor)})
-		}
-	}
-	return room, nil
+	return roomy, nil
 }
