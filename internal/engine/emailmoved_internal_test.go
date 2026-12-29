@@ -150,13 +150,13 @@ func (m *movedName) silence(when string) {
 // left that the name leads to. Where all is well neither says a word, though they hear of the move one after the
 // other, the second one is started anew later, and emails wait there for each other at a slow receiver. An email
 // that an agent writes then leaves once, from the second one. Where that one works on none the first one says that
-// it waits, and where to look.
+// it waits, and where to look. Its log says all the time why it sends nothing.
 //
 // Mutations, each red: count an open door that the name has left; ask where it leads once an hour; tell at once
 // that a server sends nothing since the name left it; tell it beside the one that the name leads to, or leave out
 // only its address there; count what is to be sent beside a server that sends it, keep since when it waits there,
 // or count it nowhere; name the old address in what is said of it; forget how the others stood as soon as they
-// can't be read.
+// can't be read; keep silent in the log as well.
 func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 	t.Parallel()
 	const notTaken, notSent = "node-b: email_not_taken", "node-a: email_not_sent"
@@ -242,6 +242,9 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 				}
 				if n, counts := m.servers[0].waiting()[emailDeliveries]; counts != is.waits {
 					t.Errorf("node-a counts what is to be sent: %t (%v), want that only while node-b sends none", counts, n)
+				}
+				if logged := m.servers[0].failing(); !strings.Contains(logged, left) {
+					t.Errorf("the log says of node-a %q, want why it sends nothing", logged)
 				}
 
 				if is.lacks != "" {
