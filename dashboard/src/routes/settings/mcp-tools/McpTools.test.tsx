@@ -25,7 +25,7 @@ import {
   MCP_NOW,
   mcpData,
   withOAuth,
-} from "~/test/mcpServers.ts";
+} from "./testkit.ts";
 import { McpTools, savedLanding } from "./McpTools.tsx";
 
 let current: McpData;
