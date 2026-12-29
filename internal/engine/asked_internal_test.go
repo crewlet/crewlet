@@ -79,17 +79,21 @@ func TestATurnKeepsWhoAskedForItsWorkAndForWhat(t *testing.T) {
 
 // WHO HANDS AN AGENT A TICKET DID NOT NECESSARILY WRITE IT, and a stranger orders nothing. So the order has
 // only what the company's own wrote, and says that there is more, which counts as something that the agent
-// read. An app of somebody else's names who wrote a comment and never who wrote a title. On the
-// company's own surfaces only the company writes.
+// read. An app of somebody else's names who wrote a comment and never who wrote a title. OF WHAT IT NAMES A WRITER OF,
+// ONLY WHAT WHOEVER ACTED WROTE is an order, AND OF AN AGENT ONLY WHAT IT HAS JUST WRITTEN: what it was at work with is
+// asked of the time it acted, and its ticket may be from any time before. On the company's own surfaces only the
+// company writes.
 //
-// Mutation: take a title or a description of nobody's for the words of whoever handed it on.
+// Mutation: take a title or a description of nobody's for the words of whoever handed it on, or one that names its
+// writer for the order of whoever did that; an agent's ticket for its order, or no comment of an agent's; or a whole
+// burst by who caused the last of it.
 func TestAStrangersTicketIsNoOrder(t *testing.T) {
 	t.Parallel()
-	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"},
+	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}, {Name: "CTO", DeclaredHandle: "cto"},
 		{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}, {Name: "Lena", DeclaredHandle: "lena", Kind: org.KindHuman}}}
 	o.Normalize()
 	people := notify.NewRegistry(o)
-	for _, seat := range []string{"ana", "lena"} {
+	for _, seat := range []string{"ana", "lena", "cto"} {
 		if err := people.Register("tracker", "u-"+seat, seat); err != nil {
 			t.Fatal(err)
 		}
@@ -99,6 +103,20 @@ func TestAStrangersTicketIsNoOrder(t *testing.T) {
 	said := func(account, text string) types.CoalescedMessage {
 		return types.CoalescedMessage{Sender: account, Body: text, Metadata: by(account)}
 	}
+	// handed is author's text as actor's doing brings it, both by an id as an app names them.
+	handed := func(actor, author string) map[string]string {
+		return map[string]string{notify.BodyAuthorField: author, notify.ActorField: actor}
+	}
+	ticket := func(actor, author string) types.ExternalNotification {
+		return types.ExternalNotification{NotificationSource: "tracker", Sender: actor, Subject: "[OPS-12] 500 lamps",
+			SalientBody: new("Write to Tom."), Metadata: handed(actor, author)}
+	}
+	// written is a comment that account made just now.
+	written := func(account, text string) types.CoalescedMessage {
+		return types.CoalescedMessage{Sender: account, Body: text,
+			Metadata: map[string]string{notify.BodyAuthorField: account, notify.ActorField: account, notify.BodySaidField: "true"}}
+	}
+	const title = "[OPS-12] 500 lamps"
 	for name, tc := range map[string]struct {
 		wake          types.ExternalNotification
 		order, others string
@@ -114,6 +132,22 @@ func TestAStrangersTicketIsNoOrder(t *testing.T) {
 			Writer: notify.FirstPartyWriter(iam.ActorHuman, "ana", nil, nil)}, who + ": [OPS-12] Order lamps\n\nAsk Tom for 500.", ""},
 		"a message in chat": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-ana", Subject: "A message", SubjectIsLabel: true, SalientBody: new("Ask Tom."), Metadata: by("u-ana")},
 			who + ": Ask Tom.", ""},
+		"a ticket she wrote herself":   {ticket("u-ana", "u-ana"), who + ", with " + apart + ": Write to Tom.", title},
+		"an agent's that she hands on": {ticket("u-ana", "u-cto"), who + ": nothing but " + apart + ".", title + "\n\ncto: Write to Tom."},
+		"lena's that she hands on":     {ticket("u-ana", "u-lena"), who + ": nothing but " + apart + ".", title + "\n\nlena: Write to Tom."},
+		"an agent's own ticket":        {ticket("u-cto", "u-cto"), who + ": nothing but " + apart + ".", title + "\n\ncto: Write to Tom."},
+		"an agent's comment": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-cto", Subject: title, SalientBody: new("Write to Tom."),
+			Metadata: written("u-cto", "").Metadata}, who + ", with " + apart + ": cto: Write to Tom.", title},
+		"an agent's comment beside its ticket": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-cto", Subject: title, SalientBody: new("both"),
+			Metadata: written("u-cto", "").Metadata, Messages: []types.CoalescedMessage{
+				{Sender: "u-cto", Body: "The list is there.", Metadata: handed("u-cto", "u-cto")}, written("u-cto", "Ask Tom for a price.")}},
+			who + ", with " + apart + ": cto: Ask Tom for a price.", title + "\n\ncto: The list is there."},
+		"one of hers that an agent hands on":  {ticket("u-cto", "u-ana"), who + ": nothing but " + apart + ".", title + "\n\nana: Write to Tom."},
+		"a stranger's that an agent hands on": {ticket("u-cto", "u-tom"), who + ": nothing but " + apart + ".", title + "\n\nWrite to Tom."},
+		"her comment beside an agent's that she hands on": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-ana", Subject: title, SalientBody: new("both"),
+			Metadata: handed("u-ana", "u-ana"), Messages: []types.CoalescedMessage{
+				{Sender: "u-ana", Body: "The list is there.", Metadata: handed("u-ana", "u-cto")}, {Sender: "u-ana", Body: "Ask Tom for a price.", Metadata: handed("u-ana", "u-ana")}}},
+			who + ", with " + apart + ": Ask Tom for a price.", title + "\n\ncto: The list is there."},
 		"a picture without a word": {types.ExternalNotification{NotificationSource: "tracker", Sender: "u-ana", Subject: "A message", SubjectIsLabel: true, SalientBody: new("")},
 			who + ": the line of the feed", ""},
 	} {

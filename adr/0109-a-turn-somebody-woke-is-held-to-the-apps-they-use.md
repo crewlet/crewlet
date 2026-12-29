@@ -166,6 +166,7 @@
   - `internal/emailwake.TestTheNewsOfAFirstEmailWorksForWhoeverAskedForIt`
   - `internal/engine.TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt`
   - `internal/engine.TestTheTurnOfAFirstEmailsNewsAsksForWhoeverWantedIt`
+  - `internal/engine.TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
 - **Tag-status:** unreleased
@@ -765,13 +766,24 @@ in the notice of every later change, whoever makes that one. A notice says it of
 the colleague wrote or did is still their order.
 
 **In an app of somebody else's the engine looks it up.** A notice from there names the agent that
-wrote and no work. As it is delivered, the engine asks which runs that agent had that may have written
-it, begun by then and not stopped before, and the turn takes the words of any of them
-(`notify.Options.WordsBetween`): which of several runs wrote, no app says. Who wrote is the one account
-that the notice names, never the name beside it, which anybody gives themselves there
-(`notify.CausedBy`). Where it cannot be told, because no run of then is known, the read failed or two
-runs had two outsiders' words, the turn starts and says so (`types.WordsUntold`), and writes to nobody
-first.
+wrote and no work. As it is delivered, the engine asks which runs that agent had when it may have been
+written, begun by then and not stopped before, and the turn takes the words of any of them
+(`notify.Options.WordsBetween`): which of several runs wrote, no app says. A comment or a message was
+written shortly before the instant that the app gives. Any other event may have come after it, since an
+app can date one by a change before it, as it does a ticket that is moved, so that one is asked about
+from there to its arrival. Where the app gives no instant, it is any time in the days in which it may
+still deliver (`notify.Sequenced.Written`). Who wrote is the one account that the notice names, never the
+name beside it, which anybody gives themselves there (`notify.CausedBy`). Where it cannot be told, because
+the notice names nobody, no run of then is known, the read failed or two runs had two outsiders' words,
+the turn starts and says so (`types.WordsUntold`), and writes to nobody first.
+
+**What that says holds for what the one who acted wrote, and for nothing else there.** A ticket's text
+may have been changed by anybody since it was opened, so a module's file names no writer for it in a later
+notice ([`whole`](../docs/reference/module-format.md#events)), and one that it names all the same counts
+only where they are who acted. Only what whoever acted wrote is an order (`notify.SalientMessage.ByActor`).
+Of an agent that is a comment or a message alone (`notify.SalientMessage.Said`): what is asked is which work
+it had as it acted, and its ticket may be older. What another of the company's agents said earlier in a chat
+there is no order either, since the app doesn't say whom it wrote for (`notify.Message.WorkingForUntold`).
 
 **A run with such words is still known once it is over**, since a notice may come after the run's record
 is gone. Its ending keeps, before that, whose words they were and between when the run may have written

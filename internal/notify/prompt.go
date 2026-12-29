@@ -17,7 +17,7 @@ import (
 //
 // Eight questions, each asked by a different part of the spine (Build,
 // Provenance, SubjectIsLabel, Addressed, PartitionKey, ConversationIdentity,
-// WakesActor, DigestBody), so one interface rather than eight registries that
+// WakesActor, DigestNote), so one interface rather than eight registries that
 // could drift about what a source is. Each method's doc
 // names who asks and why its conservative answer is what it is.
 //
@@ -118,18 +118,6 @@ type Prompt interface {
 	// as `unblocked` and no other copy, yet the type is `status` on all, so a
 	// type-only answer is no for every copy.
 	WakesActor(n Inbound) bool
-
-	// DigestBody is the per-source supersede rule for one constituent of a
-	// merged trigger.
-	//
-	// Some third-party apps re-emit their whole current state on every
-	// event (a tracker sending the full issue description each time a
-	// field changes), so rendering N copies of it buries the one line
-	// that actually changed. Such a source returns "" for those event
-	// types and the digest line collapses to its lead; only the latest
-	// state, rendered in full below the digest, matters. A source whose
-	// every event IS a message keeps them all.
-	DigestBody(eventType, body string) string
 
 	// DigestNote is what the ENGINE says of one earlier constituent of a merged
 	// trigger beside its sender, on one line: what holds for that one alone, so

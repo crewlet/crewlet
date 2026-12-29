@@ -31,12 +31,14 @@ func (e *Engine) askedOf(req Request, turn *turnctx.Turn, heard prefetch.Heard) 
 // wokeBy is what evs, which woke turn, say, by who wrote it: each message by its label
 // ([notify.SalientMessages]), under the name of a colleague who isn't the one that asked.
 //
-// A TITLE IS THE COMPANY'S ON A SURFACE OF THE ENGINE'S ALONE. A vendor's app doesn't say who wrote one, and a
-// stranger's ticket is handed on with it. Where evs say nothing the turn has its feed line, the engine's.
+// A TITLE IS THE COMPANY'S ON A SURFACE OF THE ENGINE'S ALONE: a vendor's app doesn't say who wrote one. A TEXT IS AN
+// ORDER THERE ONLY WHERE WHOEVER CAUSED THE NOTICE WROTE IT, AND AN AGENT'S ONLY WHERE IT HAS JUST DONE SO
+// ([notify.SalientMessage]): a ticket that is handed on may be anybody's, or an agent's from work with an outsider's
+// words, and what is looked up is the work of whoever acted, as they did ([types.ExternalNotification.SentFor]).
 //
 // WHAT AN AGENT WROTE AT WORK THAT CAME WITH AN OUTSIDER'S WORDS IS NO ORDER (ADR-0109), whoever's change woke
 // the turn: its message, the title it gave, the reason of the wait it set. A colleague who assigns such an
-// item orders what they wrote themselves.
+// item orders what they wrote themselves. Where evs say nothing the turn has its feed line.
 func wokeBy(evs []*events.Event, prompts notify.Prompts, parties notify.Parties, turn *turnctx.Turn) builtin.Woke {
 	var ours, others []string
 	for _, ev := range evs {
@@ -63,7 +65,7 @@ func wokeBy(evs []*events.Event, prompts notify.Prompts, parties notify.Parties,
 			switch by := m.Label.Authors; {
 			case m.Label.Trust == provenance.TrustExternal, m.Label.Trust == provenance.TrustPage:
 				others = append(others, m.Text)
-			case came && !peopleWrote(by):
+			case came && !peopleWrote(by), n.Writer == nil && !m.Said && (!m.ByActor || !peopleWrote(by)):
 				others = append(others, seatLead(by, "")+m.Text)
 			default:
 				ours = append(ours, seatLead(by, turn.Requester)+m.Text)
