@@ -38,9 +38,8 @@ type Pass struct {
 	HeadersOnly bool
 	// Term is how long the leader is given to make the consumer.
 	Term time.Duration
-	// UpTo is the stream's last sequence as its leader stated it before the pass ([Index]):
-	// a consumer that has less behind it has something to deliver yet, whatever it says
-	// ([deliveries]).
+	// UpTo is the stream's last sequence as its leader stated it before the pass ([Index]): a
+	// heartbeat from short of it is not the pass's end yet ([deliveries]).
 	UpTo uint64
 	// Prove has the copy read show that it reaches UpTo, for a caller whose stream's leader
 	// has not heard from every member ([Index.Settled]): one that led before may still answer

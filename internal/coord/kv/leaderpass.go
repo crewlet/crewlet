@@ -31,9 +31,7 @@ func (b settledBucket) passUnder(ctx context.Context, keys []string, headers boo
 		return nil, err
 	}
 	pre, latest := bucketSubjects(b), map[string]jetstream.KeyValueEntry{}
-	pass := b.passOf(keys, headers)
-	pass.UpTo, pass.Prove = index.Last, !index.Settled
-	err = leader.Newest(ctx, pass, func(d jsapi.Delivery) {
+	err = leader.Newest(ctx, b.passOf(keys, headers, index), func(d jsapi.Delivery) {
 		key := strings.TrimPrefix(d.Subject, pre)
 		latest[key] = leaderEntry{bucket: b.Bucket(), key: key, value: d.Data, revision: d.Sequence,
 			created: d.Time, op: operationOfHeader(d.Header), header: d.Header}
@@ -43,11 +41,14 @@ func (b settledBucket) passUnder(ctx context.Context, keys []string, headers boo
 
 // passOf is the pass over keys. Its consumer is waited for as one its maker alone reads is
 // ([jsprovision.OwnTerm]), and its next word as long as the largest value under keys may be
-// crossing: a pass of headers too, which shares its connection with other reads.
-func (b settledBucket) passOf(keys []string, headers bool) jsapi.Pass {
+// crossing: a pass of headers too, which shares its connection with other reads. It goes as far
+// as index's last revision whoever the leader has heard from, and has its copy show that it does
+// only where a member is away, since that takes a heartbeat more.
+func (b settledBucket) passOf(keys []string, headers bool, index jsapi.Index) jsapi.Pass {
 	filters := make([]string, len(keys))
 	for i, key := range keys {
 		filters[i] = bucketSubjects(b) + key
 	}
-	return jsapi.Pass{Filters: filters, HeadersOnly: headers, Term: b.timing.OwnTerm, Quiet: b.quietUnder(keys)}
+	return jsapi.Pass{Filters: filters, HeadersOnly: headers, Term: b.timing.OwnTerm, UpTo: index.Last,
+		Prove: !index.Settled, Quiet: b.quietUnder(keys)}
 }

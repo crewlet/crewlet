@@ -703,7 +703,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				}
 			}
 		}
-		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true).Quiet; got != quiet {
+		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true, jsapi.Index{}).Quiet; got != quiet {
 			t.Errorf("a pass of the runs' standing %s is taken for lost after %v without a word, want %v",
 				reach, got, quiet)
 		}
