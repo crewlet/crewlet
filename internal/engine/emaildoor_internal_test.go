@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/walled"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A COMPANY WITHOUT EMAIL MISSES NO MAIL SERVER, and one with it does: the fleet's check for a
@@ -396,12 +397,12 @@ func TestAnEmailThatBreaksItsProcessIsRefusedForGood(t *testing.T) {
 	}
 }
 
-// EACH TEST DOES WHAT THE PAGE SAYS OF IT, in the order it stands there: how often it is asked, and what
-// its no does to a door that is open. An administrator goes by the page, and nobody hears of a no that
-// shuts nothing any more. A server that the name doesn't lead to is asked for two of them alone, and the
-// status that every node reads has room for all.
+// EACH TEST DOES WHAT THE PAGE SAYS OF IT, in the order it stands there: how often it is asked, what its no
+// does to a door that is open, and whether it keeps one shut. An administrator goes by the page, and nobody
+// hears of a no that shuts nothing any more. A server that the name doesn't lead to is asked for two of them
+// alone, and the status that every node reads has room for all.
 //
-// Mutations, each red: take `shuts`, `safe`, `sends`, `straight` or `always` from any of Engine.emailTests, or
+// Mutations, each red: take `shuts`, `safe`, `sends`, `out`, `straight` or `always` from any of Engine.emailTests, or
 // give it to another one; leave one out of what keeps email out behind an open door, or put another in; ask
 // one more of a server that nobody meant.
 func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
@@ -422,7 +423,7 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 	// These two are asked each minute as well, and keep for an hour by themselves what they found outside.
 	keep := []string{"out_25", emailBoxesTest}
 	asked, no := "", ""
-	var elsewhere []string
+	var elsewhere, out []string
 	for i, test := range tests {
 		cells := strings.Split(strings.Trim(rows[i], "| "), " | ")
 		if len(cells) != 4 || cells[0] != "`"+test.name+"`" {
@@ -453,9 +454,15 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 		if e.emailTestDue(test) {
 			elsewhere = append(elsewhere, test.name)
 		}
+		if test.out {
+			out = append(out, "`"+test.name+"`")
+		}
 	}
 	if !slices.Equal(elsewhere, []string{emailAddressTest, emailBoxesTest}) {
 		t.Errorf("a server that the name doesn't lead to is asked %q", elsewhere)
+	}
+	if want := "but for the three about the way out: " + words.And(out) + " decide about sending alone."; !strings.Contains(string(page), want) {
+		t.Errorf("a door opens without a yes of %s alone, and the page doesn't say %q", out, want)
 	}
 }
 
