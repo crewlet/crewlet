@@ -11,9 +11,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emailwake"
@@ -21,9 +23,9 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -320,8 +322,6 @@ func TestWhatAToolHoldsIsOnTheRunsRow(t *testing.T) {
 	if _, err := past.Holds(t.Context(), "gone", hersThread); !errors.Is(err, sandbox.ErrRunGone) {
 		t.Errorf("a run with no row answers %v", err)
 	}
-}
-
 
 	r.launch(t, "reading", "", "claude-code", "x", "")
 	if _, err := past.Holds(t.Context(), "reading", hersThread); err != nil {
@@ -374,12 +374,15 @@ func TestARunHoldsWhatTheSummaryOfALostSessionHeld(t *testing.T) {
 	if got := read.holds(); got != hersThread {
 		t.Errorf("handed the summary of a turn that it isn't told of, a run holds %q, want %q", got, hersThread)
 	}
+}
+
 // EVERY RECORD OF HOW A TURN ENDED SAYS WHAT IT HELD OF EMAILS, the ones that no phase of it publishes too: that a
 // person stopped it, that it panicked, that its wake is given up. Why, in any of them, can say an email's words again.
 // WHAT ITS CONVERSATION BROUGHT IT no wake says, so its frame returns that; a panic leaves the wakes' alone, and a run
-// that another frame ends has it on its row.
+// that another frame ends has it on its row. So does the record of a wake that it took on, beside what that wake
+// holds, and of a person's hold of its browser, whose note and titles are words too: it holds some where the row is gone.
 //
-// Mutations, each red: leave the mark off any of the three records, go by the wakes alone, or return without it.
+// Mutations, each red: leave the mark off any of these records, go by the wakes alone, or return without it.
 func TestEveryRecordOfHowATurnEndedSaysWhatItHeldOfEmails(t *testing.T) {
 	t.Parallel()
 	fire := events.New(types.TaskAssigned{TaskID: "task-1", FollowUp: &types.FollowUpFire{ID: uuid.NewString(), Seat: "swe",
@@ -455,5 +458,30 @@ func TestEveryRecordOfHowATurnEndedSaysWhatItHeldOfEmails(t *testing.T) {
 	}
 	if breaches := p.published(); len(breaches) != 1 || breaches[0].Emails != hisThread {
 		t.Errorf("of the resume that panicked %+v is on the record", breaches)
+	}
+	if end := runTurnEnd(run, executorkeep.Ending{}); end.Emails != hisThread {
+		t.Errorf("off its row a turn ends holding %q, want %q", end.Emails, hisThread)
+	}
+
+	p = &pub{}
+	if err := (&runSteers{pub: p}).publishJoined(t.Context(), identityOfRun(run), steer.Wake{ID: "w-1", Emails: hersThread},
+		"job-1", types.JoinDelivered, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, found := range []bool{true, false} {
+		book := browserHolds{records: traceRecords{run: run, found: found}, pub: p}
+		if err := book.Published(t.Context(), control.Held{Turn: "t-9", Seat: "swe", Launch: uuid.New()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	of := []string{"a wake that it took on", "a hold of its browser", "a hold with its row gone"}
+	wants := []executorkeep.EmailHeld{executorkeep.EmailOfMany, hisThread, executorkeep.EmailOfMany}
+	for i, ev := range p.published() {
+		if ev.Emails != wants[i] {
+			t.Errorf("the record of %s says that its turn held %q, want %q", of[i], ev.Emails, wants[i])
+		}
+	}
+	if got := len(p.published()); got != len(wants) {
+		t.Errorf("%d records were written, want %d", got, len(wants))
 	}
 }

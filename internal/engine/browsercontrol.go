@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -73,8 +74,8 @@ func (b browserHolds) Published(ctx context.Context, h control.Held) error {
 		}
 	}
 	ident := identityOfRun(run)
-	if !found {
-		ident.turn.TurnID, ident.turn.AgentHandle = h.Turn, h.Seat
+	if !found { // so nobody can tell what its turn held, and the note and the tabs' titles go as if it held some
+		ident.turn.TurnID, ident.turn.AgentHandle, ident.emails = h.Turn, h.Seat, executorkeep.EmailOfMany
 	}
 	t := h.Tenure
 	held := types.AgentTurnBrowserHeld{Agent: ident.turn.Agent, AgentHandle: ident.turn.AgentHandle,
