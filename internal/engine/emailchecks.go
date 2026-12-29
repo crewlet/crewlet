@@ -254,7 +254,7 @@ func askCheck(ctx context.Context, d decisionDeps, q mailcheck.Question) (mailch
 	got, err := decide(ctx, d, closedDecision[email.Word]{
 		title: "a check of email", phase: "email_check", decisionForm: checkForm,
 		answers: q.Words, system: q.System, user: q.User})
-	return mailcheck.Answer{Look: email.Look{Entry: got.entry, Model: got.model, Word: got.answer}, Quote: got.words}, err
+	return mailcheck.Answer{Look: email.Look{Entry: got.entry, Word: got.answer}, Quote: got.words}, err
 }
 
 // EmailCheckRun is one entry that a check can be asked on: its key, a helper's run of it

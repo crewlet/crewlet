@@ -38,7 +38,7 @@ func (m *model) ask(_ context.Context, q mailcheck.Question) (mailcheck.Answer, 
 func says(words ...email.Word) *model {
 	m := &model{}
 	for _, w := range words {
-		m.answers = append(m.answers, mailcheck.Answer{Look: email.Look{Entry: "entry", Model: "model", Word: w}})
+		m.answers = append(m.answers, mailcheck.Answer{Look: email.Look{Entry: "entry", Word: w}})
 	}
 	return m
 }
@@ -97,8 +97,8 @@ func TestNoErrorIsAYes(t *testing.T) {
 			t.Errorf("%s: the looks are %+v, want one for each question and no word in the last", name, looks)
 		}
 		for _, look := range looks {
-			if look.Entry != "entry" || look.Model != "model" || look.Prompt != mailcheck.VersionIn {
-				t.Errorf("%s: the look is %+v and doesn't say who answered what", name, look)
+			if look.Entry != "entry" {
+				t.Errorf("%s: the look is %+v and doesn't say who answered", name, look)
 			}
 		}
 	}

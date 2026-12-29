@@ -286,8 +286,8 @@ type Fact struct {
 
 // Look is what one model did that was shown an email.
 type Look struct {
-	// Entry and Model are who was asked, and Prompt the version of the question.
-	Entry, Model, Prompt string
+	// Entry is who was asked.
+	Entry string
 	// Word is its answer. One without is a model that works and gave none, or one that Broke:
 	// its program broke off, or its time ran out, which says nothing of the email.
 	Word  Word

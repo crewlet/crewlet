@@ -119,7 +119,7 @@ func Out(ctx context.Context, ask Ask, l email.Letter, never string) (email.Look
 	if !l.To.Who.Valid() || strings.TrimSpace(l.Body.Text) == "" {
 		return email.Look{}, errors.New("the check was not told whom the email goes to, or not shown it")
 	}
-	a, err := put(ctx, ask, questionOut(provenance.NewBoundary(), l, never), VersionOut)
+	a, err := put(ctx, ask, questionOut(provenance.NewBoundary(), l, never))
 	return a.Look, err
 }
 

@@ -273,7 +273,6 @@ func TestACheckComesToItsWordThroughTheCompanysModels(t *testing.T) {
 	doc := strings.Replace(emailDoc, "    second_model: other\n",
 		"    second_model: other\n    never_send: Prices we have not published.\n", 1)
 	big, other := plays(submits("fine"), submits("harmless", "attack"), submits("send")), plays(submits("attack"))
-	big.ModelName, other.ModelName = "sonnet-5", "large-2"
 	r := newCheckRig(t, doc, map[string]llm.Provider{"big": big, "other": other})
 
 	word, looks, err := r.In(t.Context(), letter(email.WhoOutsider, false))
@@ -281,8 +280,7 @@ func TestACheckComesToItsWordThroughTheCompanysModels(t *testing.T) {
 		t.Errorf("a harmless email comes to %q, %+v (%v), with the second model asked %d times", word, looks, err, len(other.Seen()))
 	}
 	word, looks, err = r.In(t.Context(), letter(email.WhoOutsider, false))
-	want := []email.Look{{Entry: "big", Model: "sonnet-5", Prompt: mailcheck.VersionIn, Word: email.WordAttack},
-		{Entry: "other", Model: "large-2", Prompt: mailcheck.VersionIn, Word: email.WordAttack}}
+	want := []email.Look{{Entry: "big", Word: email.WordAttack}, {Entry: "other", Word: email.WordAttack}}
 	if word != email.WordAttack || err != nil || !slices.Equal(looks, want) {
 		t.Errorf("an attack comes to %q, %+v (%v), want %+v", word, looks, err, want)
 	}
@@ -292,7 +290,7 @@ func TestACheckComesToItsWordThroughTheCompanysModels(t *testing.T) {
 		t.Errorf("the second model isn't shown the sentence that the first one objected to:\n%s", told[1].Content)
 	}
 	look, err := r.Out(t.Context(), ofAgent())
-	if err != nil || look != (email.Look{Entry: "big", Model: "sonnet-5", Prompt: mailcheck.VersionOut, Word: email.WordSend}) {
+	if err != nil || look != (email.Look{Entry: "big", Word: email.WordSend}) {
 		t.Errorf("an answer comes to %+v (%v)", look, err)
 	}
 	if asked := big.Seen(); len(asked) != 3 || !strings.Contains(asked[2].Messages[0].Content, "Prices we have not published.") {

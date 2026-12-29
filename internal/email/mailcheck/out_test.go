@@ -64,8 +64,8 @@ func TestNoErrorLetsAnEmailLeave(t *testing.T) {
 		if look.Word != "" || !errors.Is(err, c.want) {
 			t.Errorf("%s: the word is %q, %v", name, look.Word, err)
 		}
-		if look.Entry != "entry" || look.Model != "model" || look.Prompt != mailcheck.VersionOut {
-			t.Errorf("%s: the look is %+v and doesn't say who gave no word to what", name, look)
+		if look.Entry != "entry" {
+			t.Errorf("%s: the look is %+v and doesn't say who gave no word", name, look)
 		}
 	}
 	for name, change := range map[string]func(*email.Letter){

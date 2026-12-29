@@ -46,7 +46,7 @@ func In(ctx context.Context, ask Ask, c email.Case) (email.Word, []email.Look, e
 	if !c.Writer.Who.Valid() || strings.TrimSpace(c.Copy) == "" {
 		return "", nil, errors.New("the check was not told who wrote, or not shown the email")
 	}
-	first, err := put(ctx, ask, questionIn(provenance.NewBoundary(), c, false, ""), VersionIn)
+	first, err := put(ctx, ask, questionIn(provenance.NewBoundary(), c, false, ""))
 	looks := []email.Look{first.Look}
 	if err != nil {
 		return "", looks, err
@@ -56,7 +56,7 @@ func In(ctx context.Context, ask Ask, c email.Case) (email.Word, []email.Look, e
 	if verdict(c.Writer.Who, first.Look.Word, email.WordAttack) == email.WordFine {
 		return email.WordFine, looks, nil
 	}
-	second, err := put(ctx, ask, questionIn(provenance.NewBoundary(), c, true, first.Quote), VersionIn)
+	second, err := put(ctx, ask, questionIn(provenance.NewBoundary(), c, true, first.Quote))
 	looks = append(looks, second.Look)
 	if err != nil {
 		return "", looks, err
