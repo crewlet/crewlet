@@ -98,12 +98,13 @@ lasts. So while a member is away, a pass is taken only once its copy reaches the
 index ended at, which an older leader's doesn't, and no key is read by itself unless its
 answer is newer than that. Such a pass takes up to a tenth of a second longer.
 
-A member that was taken out of the stream is awaited no more. So
-[a node's removal](../guides/fleet.md#removing-a-node) moves no copy off a server that doesn't
-answer, or that the stream's leader doesn't hear, until it does again or has ended. What is
-left is a server whose process runs on with a disk that hangs after it was taken for gone, or
-out by force, or whose disk began to hang as its copy was being moved: a listing that it
-answers names what held before that.
+A member that was taken out of the stream is awaited no more. So no copy is taken off a server
+that doesn't answer, or that the stream's leader doesn't hear, until it does again or has ended,
+whether [its node is removed](../guides/fleet.md#removing-a-node) or [the streams are to have
+fewer copies](../guides/node-settings.md#settings-of-the-whole-fleet). What is left is a server
+whose process runs on with a disk that hangs after it was taken for gone, or out by force, or
+whose disk began to hang as a copy was already going: a listing that it answers names what held
+before that.
 
 **Up to about two seconds are left.** Where only the link between the leader and the member elected
 in its place is cut, the old leader still hears from a majority, and leads on until a member

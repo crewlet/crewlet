@@ -61,8 +61,9 @@ type FleetStream struct {
 	On, Leave, Behind, Away []string
 	Lacks                   uint64
 	// Unheard are those of On, by raft peer id, that its leader hasn't heard from lately, or not since it was elected
-	// ([jsapi.Heard]), whether or not they run. One whose copy is still being made is none of them.
-	Unheard []string
+	// ([jsapi.Heard]), whether or not they run. Joins are those that are to have a copy and are none of its group yet, which
+	// it needn't have heard from.
+	Unheard, Joins []string
 	// Age is how long it keeps what it holds, 0 for as long as it is wanted.
 	Age time.Duration
 	// Last is the newest message it has held, Bytes what one copy takes, and MaxBytes the most that one may, 0 for
@@ -149,7 +150,10 @@ func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
 	s.On, s.Placed = []string{raftpeer.IDOf(info.Cluster.Leader)}, 1+len(info.Cluster.Replicas)
 	for _, member := range info.Cluster.Replicas {
 		s.On = append(s.On, member.Peer)
-		if !member.Pending && !jsapi.Heard(member.Active, member.Current) {
+		switch {
+		case member.Pending:
+			s.Joins = append(s.Joins, member.Peer)
+		case !jsapi.Heard(member.Active, member.Current):
 			s.Unheard = append(s.Unheard, member.Peer)
 		}
 		switch {
@@ -175,7 +179,8 @@ func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
 			if slices.Contains(s.On, member.Peer) {
 				continue
 			}
-			if s.On = append(s.On, member.Peer); member.Offline {
+			s.On, s.Joins = append(s.On, member.Peer), append(s.Joins, member.Peer)
+			if member.Offline {
 				s.Away = append(s.Away, member.Name)
 			} else {
 				s.Behind = append(s.Behind, member.Name)

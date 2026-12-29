@@ -816,12 +816,12 @@ func cantKeep(why map[string]string, asked string) string {
 }
 
 // hinders is why stream can't have to of s yet by what the broker's servers hold, "" where nothing keeps it from that. Where none
-// of them says, copies that were only asked for are taken back all the same.
+// of them says, copies that were only asked for are taken back all the same, by the word of the stream's leader that it hears each server.
 func (f *fleetSettingsDuty) hinders(s fleetSetting, stream seenStream, to int64) string {
 	switch {
 	case f.unsaid == nil:
 		return s.hinders(f.said, stream.FleetStream, to)
-	case s.byCopy && to <= s.asks(stream) && !givesUp(stream.FleetStream, int(to)):
+	case s.byCopy && to <= s.asks(stream) && !givesUp(stream.FleetStream, int(to)) && len(stream.Unheard) == 0:
 		return ""
 	}
 	return unheard(f.unsaid)

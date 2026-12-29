@@ -353,9 +353,10 @@ func TestACopyBeingMadeIsNoneYet(t *testing.T) {
 }
 
 // WHOM A STREAM'S LEADER DOESN'T HEAR IS TOLD, whether or not that member runs: one that it heard long ago, or not since it was elected. One
-// that is only behind is heard, and one whose copy is still being made has never been in the stream.
+// that is only behind is heard, and one whose copy is still being made has never been in the stream, which is told as well.
 //
-// Mutations: name whoever is behind, or away, in their place; name one that is still to join; go by how long ago it was alone.
+// Mutations: name whoever is behind, or away, in their place; name one that is still to join, or say nothing of that; go by how long ago
+// it was alone.
 func TestAMemberThatItsLeaderDoesNotHearIsNamed(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -378,10 +379,16 @@ func TestAMemberThatItsLeaderDoesNotHearIsNamed(t *testing.T) {
 		if !tc.heard {
 			want = []string{tc.member.Peer}
 		}
-		if got := fleetStreamOf(&jetstream.StreamInfo{Config: jetstream.StreamConfig{Name: "CREWLET_DLQ", Replicas: 3},
-			Cluster: &jetstream.ClusterInfo{Leader: "a", Replicas: []*jetstream.PeerInfo{other, &tc.member}}}).Unheard; !slices.Equal(got, want) {
-			t.Errorf("%s: its leader doesn't hear %q, want %q", name, got, want)
+		is := fleetStreamOf(&jetstream.StreamInfo{Config: jetstream.StreamConfig{Name: "CREWLET_DLQ", Replicas: 3},
+			Cluster: &jetstream.ClusterInfo{Leader: "a", Replicas: []*jetstream.PeerInfo{other, &tc.member}}})
+		if !slices.Equal(is.Unheard, want) || slices.Contains(is.Joins, tc.member.Peer) != tc.member.Pending || len(is.Joins) > 1 {
+			t.Errorf("%s: its leader doesn't hear %q, and %q are still to join, want %q", name, is.Unheard, is.Joins, want)
 		}
+	}
+	is := fleetStreamOf(&jetstream.StreamInfo{Config: jetstream.StreamConfig{Name: "CREWLET_DLQ", Replicas: 3}, Cluster: &jetstream.ClusterInfo{Leader: "a",
+		Desired: &jetstream.DesiredClusterInfo{Replicas: []*jetstream.DesiredPeerInfo{{Name: "a", Peer: raftpeer.IDOf("a")}, {Name: "d", Peer: raftpeer.IDOf("d")}}}}})
+	if want := []string{raftpeer.IDOf("d")}; !slices.Equal(is.Joins, want) || len(is.Unheard) > 0 {
+		t.Errorf("one that it was only just decided for: %q are still to join, and its leader doesn't hear %q, want %q and nobody", is.Joins, is.Unheard, want)
 	}
 }
 

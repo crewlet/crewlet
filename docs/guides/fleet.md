@@ -1036,6 +1036,8 @@ it, since it could go on answering from that: the removal waits until the node a
 and the server that leads the stream hears it. Once its process has ended, the removal goes on
 by itself, as for a node that is down. After a few minutes without a word the others take it
 for that anyway, so end it before. A disk that fails, rather than hangs, keeps no copy back.
+Where the removal names something else too, such as data that no other node has, it waits for that
+once the process has ended: start the node again, or remove it without that.
 
 **What only its own file holds goes with a data node.** Its event store holds the events
 that it published and those it keeps in custody for a node without `data`, and the

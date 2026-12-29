@@ -180,7 +180,7 @@ func finishes(node, waits string) map[string]coord.NodeAway {
 // whatever it has since, or as one that judged that itself; ask what the others need as it is asked for alone; let either loss go past the
 // other, past a role that nobody was told of, or past what one that runs has; have one that is out start again as it is; have one that went by
 // itself wait; pass what it had read that no log holds, or go past that by the word for its roles; take one whose engine can't run for one that runs, or say nothing as that starts once more; know roles only while it takes work;
-// move a copy off a server that may hang, or keep one that failed or that nobody else could take; say nothing of that, or of one that stopped.
+// move a copy off a server that may hang, or keep one that failed or that nobody else could take; say nothing of that, or let it hide what else is needed.
 func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
@@ -350,6 +350,12 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 			want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf}},
 		"the same, and another can go": {fleet: seenFleet{streams: []jetstream.FleetStream{twoOn("node-a", goes, goes), small}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, copies: 2, deed: removalMoves, streams: []string{"SMALL"}, peer: raftpeer.IDOf(goes)}},
+		"the same, and it had read more than the logs hold": {fleet: seenFleet{more: oneLog, streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf + "; " + read +
+				": re-anchor that log on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
+		"the same, and nobody else has all of the data": {fleet: seenFleet{lacks: map[string][]string{"kb": {"node-a", "node-b"}},
+			streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf + "; " + alone}},
 		"the same, and its engine says nothing": {fleet: seenFleet{hangs: []string{goes}, streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}},
 			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1, waits: hangs}},
 		"the same, and it says nothing at all": {fleet: seenFleet{silent: []string{goes}, unseen: []string{goes},

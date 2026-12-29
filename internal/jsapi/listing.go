@@ -332,9 +332,9 @@ type Index struct {
 	// goes on answering as one, for as long as that lasts.
 	//
 	// It can't see a member taken OUT of the group while it hangs, which no answer names any
-	// more. So a node's removal moves no copy off a server that the leader doesn't hear, or that
+	// more. So the engine takes no copy off a server that the leader doesn't hear, or that
 	// doesn't answer. What is left is one that was taken for gone, or out by force, while its
-	// process ran on, and one whose disk began to hang as its copy was being moved.
+	// process ran on, and one whose disk began to hang as a copy was already going.
 	Settled bool
 }
 

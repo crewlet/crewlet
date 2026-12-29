@@ -147,13 +147,13 @@ func givesUp(s jetstream.FleetStream, copies int) bool {
 
 // hinders is why s can't be kept in so many copies yet, "" where it can.
 func (b *brokerMembers) hinders(s jetstream.FleetStream, copies int) string {
-	if refuses := b.refuses(s, copies < s.Copies && !givesUp(s, copies), ""); b == nil || refuses != "" {
-		return refuses
+	switch {
+	case b == nil:
+		return ""
+	case copies < s.Copies:
+		return b.keeps(s, "", !givesUp(s, copies))
 	}
-	if givesUp(s, copies) {
-		return b.unsure(s, "")
-	}
-	return b.roomless(s, copies)
+	return cmp.Or(b.refuses(s, false, ""), b.roomless(s, copies))
 }
 
 // refuses is which server would refuse a change of s, whatever it is, and why, "" for none. Where the change only takes back copies
@@ -416,24 +416,40 @@ func (b *brokerMembers) takers(s jetstream.FleetStream) int {
 
 // holdsBack is why the copy of s that the server with the id keeps can't move to another yet, "" where it can.
 func (b *brokerMembers) holdsBack(s jetstream.FleetStream, id string) string {
-	return cmp.Or(b.refuses(s, false, id), b.unsure(s, id), b.roomFor(s, 1))
+	return cmp.Or(b.keeps(s, id, false), b.roomFor(s, 1))
 }
 
-// hangs is what is to be done before the copy of s that the server with the id keeps can move, since that may hang, "" for nothing.
+// keeps is why s can't give a copy up yet, "" where it can: that of the server with the id goes, or one of the broker's choice where that
+// is "". takenBack is whether it only takes back copies that were asked for. WHOEVER MOVES A COPY OR LOWERS THEIR NUMBER ASKS THIS. A copy
+// that is taken anew goes by a stricter rule of its own (internal/shortcopy).
+func (b *brokerMembers) keeps(s jetstream.FleetStream, goes string, takenBack bool) string {
+	why := cmp.Or(b.hangs(s, goes), b.refuses(s, takenBack, goes))
+	if why != "" || takenBack {
+		return why
+	}
+	return b.unsure(s, goes)
+}
+
+// hangs is what is to be done before s gives that copy up, since a server that it may be taken off may hang, "" for nothing.
 //
 // ONE THAT LED THE STREAM AND WHOSE DISK HANGS NEVER LEARNS THAT ANOTHER WAS ELECTED, nor that it was taken out: it would go on answering
 // as the leader, and the others' answers name it no more then. So its copy stays while the leader doesn't hear it
 // ([jetstream.FleetStream.Unheard]), or it doesn't answer, as in the moment before the others elect one. A DISK THAT FAILED IS ANOTHER
 // MATTER: such a server says that it no longer writes the copy, or has none open, and its part in the stream's group has ended.
-func (b *brokerMembers) hangs(s jetstream.FleetStream, id string) string {
-	node, _, lacks := b.copyOn(s, id)
-	end := "; if " + node + " hangs, end it on its machine"
-	switch {
-	case lacks == copyStopped, lacks == copyClosed:
-	case slices.Contains(s.Unheard, id):
-		return "the server that leads it doesn't hear " + node + end
-	case lacks == copyUnsaid:
-		return node + " doesn't answer" + end
+func (b *brokerMembers) hangs(s jetstream.FleetStream, goes string) string {
+	for _, id := range s.On {
+		if goes != "" && id != goes || slices.Contains(s.Joins, id) { // One that joins has nothing yet that it could answer from.
+			continue
+		}
+		node, _, lacks := b.copyOn(s, id)
+		end := "; if " + node + " hangs, end it on its machine"
+		switch {
+		case lacks == copyAway, lacks == copyStopped, lacks == copyClosed:
+		case slices.Contains(s.Unheard, id):
+			return "the server that leads it doesn't hear " + node + end
+		case lacks == copyUnsaid:
+			return node + " doesn't answer" + end
+		}
 	}
 	return ""
 }

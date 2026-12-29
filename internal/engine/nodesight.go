@@ -545,7 +545,7 @@ func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]b
 			out.step = coord.RemovalMoves
 		}
 	}
-	alone, known := n.dataAlone(went)
+	first := n.comesFirst(went)
 	switch {
 	case down != nil && is.Step == coord.RemovalLeaves && down.Waits == "": // It judged that itself, and nothing holds it any more.
 	case len(never) > 0:
@@ -554,19 +554,11 @@ func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]b
 	case len(at.ready) > 0:
 		out.deed, out.streams, out.peer = removalMoves, at.ready, n.peer // Of what lands on it while it finishes its work too.
 	case !n.heard():
-		out.waits = n.unheard(at)
+		out.waits = andFirst(n.unheard(at), first)
 	case at.waits != "":
-		out.waits = at.waits
-	case alone != "":
-		if out.waits = alone; known {
-			out.waits += " yet: another has to be given it first, by one of its own version"
-			if asking := n.asking(went); len(asking) > 0 {
-				out.waits = fmt.Sprintf("%s yet: %s had read more of a log than that holds, so re-anchor that log there first, as `crewlet "+
-					"retention status` there says", alone, words.And(asking))
-			}
-		}
-	case n.answersFirst() != "":
-		out.waits = n.answersFirst()
+		out.waits = andFirst(at.waits, first)
+	case first != "":
+		out.waits = first
 	case roles != nil:
 		out.waits, out.unless = roles.Why()+": give another one that first, or remove "+n.id+" without it", coord.LosesRoles
 	case down != nil && told == removalOrder(is, NodeStop):
@@ -575,6 +567,32 @@ func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]b
 		out.deed, out.step = removalStops, coord.RemovalStops
 	}
 	return out
+}
+
+// comesFirst is what has to come before the node goes, which runs, beside its copies: somebody's answer, or all of the data to another. ""
+// for nothing.
+func (n *nodeSight) comesFirst(went map[string]bool) string {
+	alone, known := n.dataAlone(went)
+	switch {
+	case alone == "":
+		return n.answersFirst()
+	case !known:
+		return alone
+	}
+	if asking := n.asking(went); len(asking) > 0 {
+		return fmt.Sprintf("%s yet: %s had read more of a log than that holds, so re-anchor that log there first, as `crewlet "+
+			"retention status` there says", alone, words.And(asking))
+	}
+	return alone + " yet: another has to be given it first, by one of its own version"
+}
+
+// andFirst is why with what else has to come first. NEITHER HIDES THE OTHER: why may be to end a node that hangs, after which nobody can answer
+// on it, or be given what it has.
+func andFirst(why, first string) string {
+	if why == "" || first == "" {
+		return why
+	}
+	return why + "; " + first
 }
 
 // returns is that for one which somebody has back: what stands in for it starts it, and once it has caught up it is counted again.
