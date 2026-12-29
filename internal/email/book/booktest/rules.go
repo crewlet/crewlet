@@ -106,19 +106,28 @@ func (h *history) watch() {
 }
 
 // everyLimitHolds is what is true of the numbers after each step: no budget is passed, a quarter of
-// each is left by outsiders and half by new writers, what went out is what was counted, and nobody has
-// more emails taken in a day than he may write.
+// each is left by outsiders and half by new writers, what went out and what the files take is what was
+// counted, and nobody has more emails taken in a day than he may write.
 func (h *history) everyLimitHolds(all []email.Message) {
 	used, err := h.book.Used(h.Context())
 	h.mine(err, "used")
-	limits := map[string]int{}
+	limits, files := map[string]int{}, map[string]int{}
 	for _, u := range used {
 		limits[u.Agent+" "+u.Period+" "+u.Counter] = u.Ceiling
+	}
+	for _, m := range all {
+		files[book.CounterBytes] += int(m.Size)
+		if m.Party.Who == email.WhoOutsider && m.Kind != email.KindFirst {
+			files[ofOutsiders(book.CounterBytes)] += int(m.Size)
+		}
 	}
 	for _, u := range used {
 		whole := book.Whole(u.Counter)
 		limit, quarters := limits[u.Agent+" "+u.Period+" "+whole], map[string]int{whole: 4, ofOutsiders(whole): 3, ofNew(whole): 2}[u.Counter]
 		switch {
+		case u.Counter == ofNew(book.CounterBytes): // and no email says whether its writer was new
+		case whole == book.CounterBytes && u.Used != files[u.Counter]:
+			h.breaks("the files that are there take %d bytes, and %d count as %s", files[u.Counter], u.Used, u.Counter)
 		case whole == book.CounterBytes:
 		case 4*(u.Used+u.Held) >= quarters*limit+4: // a part of one is a whole one
 			h.breaks("of %d emails %s a day %d are used up and %d held as %s", limit, whole, u.Used, u.Held, u.Counter)
