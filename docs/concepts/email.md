@@ -351,7 +351,7 @@ Each mail server takes on whatever is due. What one had in hand as it broke down
 | The other mail server | What happens |
 |---|---|
 | takes the email | it has arrived, unless it [comes back](#an-email-that-comes-back) |
-| says no for good | the agent is told. If the address doesn't exist, nobody writes to it again |
+| says no for good | the agent is told. If the address doesn't exist, no agent writes there first any more |
 | says later, or can't be reached | it is tried again after 5, 15 and 30 minutes, 1 and 2 hours, and then every 3 hours. After 44 tries, which take five days if nothing holds them up, the agent is told |
 | breaks off before it answers the last bytes | it may have the email. That is sent once more, unless it [comes back](#an-email-that-comes-back) first, and never a third time. If nobody takes the second copy, the agent is told that one may have arrived, and why no other goes: nobody answered again, the mail server said no, or it said later for five days |
 
@@ -365,7 +365,7 @@ A mail server that took an email may find out later that it can't deliver it, an
 
 | The notice's codes say | The agent hears |
 |---|---|
-| there is no such address | that. If it is the very address the agent wrote to, nobody writes there again |
+| there is no such address | that. If it is the very address the agent wrote to, no agent writes there first any more |
 | the inbox is full | that |
 | a rule against spam, or another rule of theirs (`5.7.…`) | that, and not to send the same again in other words |
 | anything else, or nothing | that it came back and nobody said why |
@@ -567,7 +567,7 @@ You are told first how many emails that is, whose, and from when to when, and no
 - what an agent took from an email into its memory, a page, a task, a chat or a file. You delete it there;
 - emails to and from others that quote it or name the same person. Each goes by its own address or date;
 - the sealed file and the sealed records of an email, which go as those of [any email that is deleted](#for-how-long);
-- that an address wants no email, or doesn't exist. Crewlet keeps that as a hash which nobody can read back, so that no agent writes there again. What was used up of a budget stays used up too.
+- that an address wants no email, or doesn't exist. Crewlet keeps that as a hash which nobody can read back, so that no agent writes there first any more. What was used up of a budget stays used up too.
 
 `tom+news@customer.example` is another address than `tom@customer.example`, so a person who used both has two to erase.
 

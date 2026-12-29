@@ -197,7 +197,7 @@ func applyChange(ctx context.Context, tx *sql.Tx, at statelog.Position, maxVaria
 	written += n
 	if n, err = store.InsertRows(ctx, tx, maxVariables, putBlocks, `(?, ?)`, putBlockOver, len(c.Blocks),
 		func(i int) []any { return []any{c.Blocks[i].AddressKey, c.Blocks[i].Why} }); err != nil {
-		return 0, fmt.Errorf("emaildomain: write whom nobody writes to at %s: %w", at, err)
+		return 0, fmt.Errorf("emaildomain: write whom nobody writes to first at %s: %w", at, err)
 	}
 	written += n
 	// ONE AT A TIME: a list of ids in one statement is looked for in every row there is.

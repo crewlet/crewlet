@@ -206,7 +206,7 @@ func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Res
 
 // itself is what a try comes to where a domain that has no MX record can't be reached, by the
 // addresses it has of IPv4. IT IS GONE ONLY WHERE NOTHING IS THERE, no address of IPv6 either,
-// since nobody writes to an address again whose domain is gone.
+// since no agent writes first any more to an address whose domain is gone.
 func (r *Road) itself(ctx context.Context, domain string, addresses []netip.Addr) (result smtptalk.Result, known bool) {
 	if len(addresses) > 0 {
 		return noWay, true

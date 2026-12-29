@@ -682,7 +682,7 @@ func TestNothingIsSmuggledOutEither(t *testing.T) {
 }
 
 // TestOnlyACodeThatSaysSoMakesAnAddressGone, at a step that is about the recipient, since a
-// caller never writes there again.
+// caller never writes there first again.
 func TestOnlyACodeThatSaysSoMakesAnAddressGone(t *testing.T) {
 	for _, test := range []struct {
 		result Result

@@ -170,7 +170,7 @@ const blockedRow = `SELECT why FROM email_blocked WHERE address_key = ?`
 func (v *view) Blocked(address string) (why string, err error) {
 	err = v.tx.QueryRowContext(v.ctx, blockedRow, address).Scan(&why)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("emaildomain: read whom nobody writes to: %w", err)
+		return "", fmt.Errorf("emaildomain: read whom nobody writes to first: %w", err)
 	}
 	return why, nil
 }
