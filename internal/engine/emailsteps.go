@@ -376,10 +376,6 @@ func (e *Engine) emailRoad() emailRoad {
 	return emailWayOut{engine: e, straight: straight}
 }
 
-// errEmailKeyUnread is a node that can't sign an email yet.
-var errEmailKeyUnread = errors.New("This server hasn't read the key yet that agents' emails are signed with. " + //nolint:staticcheck // a sentence for people, beside those of the tests
-	"It asks again by itself, and its log says what fails.")
-
 // emailSendingShut is why this server may send no email now, for people to read, and nil where
 // it may.
 func (e *Engine) emailSendingShut() error {
@@ -405,9 +401,6 @@ func (e *Engine) emailForbidden() error {
 	}
 	if held := e.emailSendingHeld(emailNamesTest, emailOutTest); held != nil {
 		return errors.New(held.Said)
-	}
-	if e.emailKey() == nil {
-		return errEmailKeyUnread
 	}
 	return nil
 }
@@ -543,7 +536,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 func (e *Engine) signedEmail(ctx context.Context, emails allEmails, m email.Message) ([]byte, error) {
 	key := e.emailKey()
 	if key == nil {
-		return nil, errEmailKeyUnread
+		return nil, errors.New(emailKeyless.Said)
 	}
 	house, domain := emailHouse(e.Company()), m.Return.Domain()
 	var message []byte

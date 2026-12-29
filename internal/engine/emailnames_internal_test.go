@@ -411,7 +411,6 @@ func TestTheLastBytesAskNotForTheNextWay(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
-		e.email.signing.key = signingKey()
 		all := []string{emailNamesTest, emailAddressTest, "dns", "reverse_name", emailOutTest}
 		e.email.tests = testsCalled(t, e, all...)
 		for _, no := range [][]string{nil, {emailNamesTest}, {emailOutTest}, {emailNamesTest, emailOutTest},

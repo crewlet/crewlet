@@ -1834,22 +1834,20 @@ func TestWhatChangesWhileAServerReadsCounts(t *testing.T) {
 	t.Parallel()
 	for name, meanwhile := range map[string]func(w *wayOut){
 		"the server is told to end": func(w *wayOut) { w.servers[0].e.leaveEmail() },
-		"its address changes": func(w *wayOut) {
-			w.address.says(coord.MailNo)
-			w.servers[0].e.askEmailTest(w.Context(), w.servers[0].e.email.tests[1])
-		},
+		"its address changes":       func(w *wayOut) { w.addressFits(false) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				w := wayOutOf(t)
-				s := w.starts("node-a", func(e *Engine) { e.email.signing.key = nil })
+				w := wayOutOf(t, "node-a")
+				s := w.servers[0]
+				w.addressFits(false)
 				in := s.takes(email.WhoOutsider, "maya")
 				w.turns()
 				w.changes.since()
 				goesOn, reads := make(chan struct{}), 0
 				w.changes.readsAs(func(context.Context, string) error { reads++; <-goesOn; return nil })
-				signs(s.e)
+				w.addressFits(true)
 				w.sleeps(emailEvery)
 				meanwhile(w)
 				synctest.Wait()
@@ -1887,34 +1885,55 @@ func TestWhatChangesWhileAServerReadsCounts(t *testing.T) {
 }
 
 // A SERVER THAT HASN'T READ THE KEY SENDS NOTHING, since what is not signed is taken for spam,
-// and claims nothing, since the first claim counts an email as sent. An operator hears why, and
-// once the key is read all of it leaves.
+// and claims nothing, since the first claim counts an email as sent. Its test `dns` can't tell
+// before that whether the entries fit, so no delivery begins, and one that begins all the same
+// ends before its claim. An operator hears why, and once the key is read all of it leaves.
 //
-// Mutation: ask for the key after the claim, or send without one.
+// Mutations, each red: have that test say yes without a key, ask for the key after the claim, or
+// send without one.
 func TestAServerWithoutTheKeySendsNothing(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		w := wayOutOf(t)
-		s := w.starts("node-a", func(e *Engine) { e.email.signing.key = nil })
-		_, words := w.toDana("client-1.example")
-		w.sleeps(32 * time.Minute)
-		if got := endsOf(w.changes.since()); got != "checking" || w.outside.has(words) != 0 {
-			t.Errorf("without the key steps ended on emails that were %q and it arrived %d times, want the check alone", got, w.outside.has(words))
-		}
-		if _, detail := s.reads(); !strings.Contains(detail, "1 email(s)") || !strings.Contains(detail, errEmailKeyUnread.Error()) {
-			t.Errorf("an operator hears %q", detail)
-		}
-		func() {
-			s.e.email.signing.mu.Lock()
-			defer s.e.email.signing.mu.Unlock()
-			s.e.email.signing.key = signingKey()
-		}()
-		w.sleeps(2 * emailEvery)
-		if n := w.outside.has(words); n != 1 {
-			t.Errorf("minutes after the key was read it arrived %d times", n)
-		}
-		w.holds()
-	})
+	for name, tells := range map[string]bool{"as its test says": true, "though its tests say yes": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := wayOutOf(t)
+				s := w.starts("node-a", func(e *Engine) {
+					if tells {
+						o := aWorld(mailOne)
+						o.asks(e).email.signing.key = signingKey()
+						o.enter(entriesOf(t, e)...)
+						tests := e.email.tests
+						e.email.tests = nil // so that the next line gets a server's own
+						dns := testsCalled(t, e, "dns")[0]
+						e.email.tests, e.email.workers = append(tests, dns), append(e.email.workers, e.emailAsker(dns))
+					}
+					e.email.signing.key = nil
+				})
+				_, words := w.toDana("client-1.example")
+				w.sleeps(32 * time.Minute)
+				if may := s.e.emailMayLeave(); may == tells {
+					t.Errorf("without the key an email may leave by what the server's tests say: %t", may)
+				}
+				if got := endsOf(w.changes.since()); got != "checking" || w.outside.has(words) != 0 {
+					t.Errorf("without the key steps ended on emails that were %q and it arrived %d times, want the check alone", got, w.outside.has(words))
+				}
+				if _, detail := s.reads(); !strings.Contains(detail, "1 email(s)") || !strings.Contains(detail, emailKeyless.Said) {
+					t.Errorf("an operator hears %q", detail)
+				}
+				func() {
+					s.e.email.signing.mu.Lock()
+					defer s.e.email.signing.mu.Unlock()
+					s.e.email.signing.key = signingKey()
+				}()
+				w.sleeps(2 * emailEvery)
+				if n := w.outside.has(words); n != 1 {
+					t.Errorf("minutes after the key was read it arrived %d times", n)
+				}
+				w.holds()
+			})
+		})
+	}
 }
 
 // A WORD OLDER THAN A DAY IS ASKED AGAIN, since what was right yesterday may be wrong today, and
@@ -2542,11 +2561,14 @@ func steps(ctx, work context.Context, e *Engine, b allEmails, road emailRoad, m 
 	return e.deliverEmail(ctx, work, b, road, e.now(), m)
 }
 
-// signs gives e the key, which its lanes find when they look again: within a minute.
-func signs(e *Engine) {
-	e.email.signing.mu.Lock()
-	defer e.email.signing.mu.Unlock()
-	e.email.signing.key = signingKey()
+// addressFits has every server find its address in order from now on, or not, so that what agents write
+// leaves it or stays. NO LANE IS TOLD: each finds it when it looks again, within a minute.
+func (w *wayOut) addressFits(fits bool) {
+	answer := map[bool]coord.MailAnswer{true: coord.MailYes, false: coord.MailNo}[fits]
+	w.address.says(answer)
+	for _, s := range w.servers {
+		s.e.foundEmailTest(w.Context(), emailAddressTest, coord.MailTest{Answer: answer, Said: "as told"})
+	}
 }
 
 // mayLeave has what e's emails leave by count as found in order, and a DNS server as one that answers, as the
@@ -2572,8 +2594,9 @@ func mayLeave(e *Engine) {
 func TestWhoeverWasSlowerWithACheckTakesNoDelivery(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := wayOutOf(t)
-		s := w.starts("node-a", func(e *Engine) { e.email.signing.key = nil }) // So that it delivers nothing by itself.
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		w.addressFits(false) // So that it delivers nothing by itself.
 		in := s.takes(email.WhoOutsider, "maya")
 		w.turns()
 		id := slices.Collect(maps.Keys(w.wrote))[0]
@@ -2583,9 +2606,7 @@ func TestWhoeverWasSlowerWithACheckTakesNoDelivery(t *testing.T) {
 		}
 		seen.State = email.StateChecking
 		for _, may := range []bool{false, true} {
-			if may {
-				signs(s.e)
-			}
+			w.addressFits(may)
 			if err := steps(t.Context(), t.Context(), s.e, s.e.email.book, s.e.email.road, seen); !errors.Is(err, email.ErrLost) {
 				t.Errorf("a server that saw the email before its check, and may send %t: %v", may, err)
 			}
@@ -2652,15 +2673,15 @@ func (b claimsAsEmailEnds) Claim(ctx context.Context, seen email.Message, by str
 func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := wayOutOf(t)
-		s := w.starts("node-a", func(e *Engine) { e.email.signing.key = nil })
+		w := wayOutOf(t, "node-a")
+		w.addressFits(false)
+		s := w.servers[0]
 		id, words := w.toDana("client-1.example")
 		seen, e := s.message(id), s.e
 		if seen.State != email.StateWaiting || seen.Tries != 0 {
 			t.Fatalf("the email is %q after %d tries", seen.State, seen.Tries)
 		}
 		e.stopEmail() // So that no lane is faster than the test.
-		signs(e)
 		mayLeave(e)
 		ctx, off := context.WithCancel(t.Context())
 		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); !errors.Is(err, context.Canceled) {
