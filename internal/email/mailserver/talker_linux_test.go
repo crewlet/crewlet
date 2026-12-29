@@ -245,7 +245,7 @@ func TestWhomTheDoorTurnsAwayCostsNoProcess(t *testing.T) {
 // door just took hears that first: whoever is cut off there would bring it twice. Then nothing
 // is left of any.
 func TestAStopTellsEveryTalkToComeAgain(t *testing.T) {
-	const stopping = "421 4.3.2 This server is stopping, try again later"
+	const stopping = "421 4.3.2 This server has to end the connection, try again later"
 	r := recorder(t)
 	s := opened(t, Options{Metrics: r, Folder: t.TempDir()})
 	mail := []string{"EHLO out.example.com", "MAIL FROM:<ada@example.com>", "RCPT TO:<ann@example.org>", "DATA"}

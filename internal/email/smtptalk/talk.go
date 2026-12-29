@@ -117,7 +117,7 @@ func (t *talk) broke(ctx context.Context, err error) error {
 	case errors.Is(context.Cause(ctx), errLong):
 		return t.bye("4.4.2", "This connection is too old, open a new one")
 	case ctx.Err() != nil:
-		return t.bye("4.3.2", "This server is stopping, try again later")
+		return t.bye("4.3.2", "This server has to end the connection, try again later")
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return t.bye("4.4.2", "You took too long")
 	case errors.Is(err, bufio.ErrBufferFull):

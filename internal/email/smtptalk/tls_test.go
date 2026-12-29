@@ -318,7 +318,7 @@ func TestAnAnswerInTheMiddleOfAnEncryptedCommand(t *testing.T) {
 // TestAnEncryptedTalkEndsWithAWordToo: a wait that was cut short leaves TLS able to say
 // why, whether the server stops or the client took too long.
 func TestAnEncryptedTalkEndsWithAWordToo(t *testing.T) {
-	for want, stops := range map[string]bool{"421 4.3.2 This server is stopping": true, "421 4.4.2 You took too long": false} {
+	for want, stops := range map[string]bool{"421 4.3.2 This server has to end the connection": true, "421 4.4.2 You took too long": false} {
 		t.Run(want, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				client, stop, done := encryptedTalk(t, &record{})
