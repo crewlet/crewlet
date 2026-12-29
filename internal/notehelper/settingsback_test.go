@@ -919,7 +919,7 @@ func TestWhatStoodAtAPathBeforeASaveIsKept(t *testing.T) {
 // launch's own record that does not read still stops it.
 //
 // Mutations, each red: hold it to the slip; go one step back alone; have none to hold it to where the slip's record is gone; take a launch's
-// for a slip; take the first such slip, not the nearest before.
+// for a slip; take the first such slip, not the nearest before; say of one put right since that the file is given back.
 func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
 	const own, slip, other = "a = 1\nc = 1\n", "a = 1\nc = 1\nb = [\n", "a = 1\nc = 1\nb = {\n"
 	const ours = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
@@ -946,7 +946,7 @@ func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
 				over = at + over + "/"
 				records[over+"path"], records[over+"text"], records[over+"launched"], records[over+"from"] = path+"\n", s.text, s.launched, s.from
 				if s.seen != "" {
-					records[over+settingsSeen] = s.seen
+					records[over+settingsSeen], records[over+settingsAfter] = s.seen, ""
 				}
 			}
 			for name, text := range records {
@@ -956,7 +956,8 @@ func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
 			code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir, "-base", base, "-kept", base,
 				"-none", base + settingsNone, "-now", base + ".now", "-out", dir + "/out", "-file", dir + "/config.toml", "-say", "config.toml"}, nil, nil, nil, &stderr)
 			if out := readSettings(dir + "/out"); (code == exitSettingsHeld) != (c.out == "-") || code == exitError || out != c.out ||
-				strings.Contains(stderr.String(), "a record of what a run's launch wrote there") != (c.out == "-") {
+				strings.Contains(stderr.String(), "a record of what a run's launch wrote there") != (c.out == "-") ||
+				strings.Contains(stderr.String(), "given back") != strings.HasPrefix(c.saves[last].text, slip) {
 				t.Errorf("settings-back = %d, -out %q, want %q, saying %q", code, out, c.out, stderr.String())
 			}
 		})

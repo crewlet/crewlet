@@ -334,7 +334,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	var heard []overText        // the texts that tell something
 	var whole homesettings.Text // the file before a text of it that told nothing, which said[told] says
 	told := -1
-	for _, over := range saves {
+	for i, over := range saves {
 		if over.file {
 			over.texts = homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
 			change, why, changeErr := settingsChange(run, over.texts, f.file, f.say, f.half)
@@ -391,6 +391,10 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		}
 		if changeErr != nil {
 			return exitError, nil, changeErr
+		}
+		if why != "" && !run.Reads(over.texts.Now) && slices.ContainsFunc(saves[i+1:], func(p overText) bool { return p.path == over.path }) {
+			// PUT RIGHT SINCE, by a save that counts.
+			why = keptBeside(over.path, run, over.texts, fmt.Sprintf("an earlier file saved over the link at %s does not read as settings, so nothing of it counts", over.path))
 		}
 		if why != "" {
 			said, stood = append(said, why), exitSettingsStood

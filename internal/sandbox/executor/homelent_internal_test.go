@@ -1134,8 +1134,9 @@ func TestASlipSavedOverALinkStopsNoEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const own, ours = "a = 1\nb = 1\nc = 1\n", "a = 1\nb = 5\nc = 5\nmodel = \"m\"\n"
+	const own, ours = "a = 1\nb = 1\nc = 1\ne = 1\n", "a = 1\nb = 5\nc = 5\ne = 1\nmodel = \"m\"\n"
 	const table = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%d123456789abcdef.c2VhdA\"\n"
+	const changed = "a = 1\nb = 7\nmodel = \"m\"\n" // b another, c, which the launch had written, and e, which it had not, taken out
 	const launchs = "a record of what a run's launch wrote there"
 	for name, c := range map[string]struct {
 		saves  []string // each saved, "@" for what the launches left there, and an end after it; one with "d = " doesn't read
@@ -1147,7 +1148,8 @@ func TestASlipSavedOverALinkStopsNoEnd(t *testing.T) {
 		"two, one after the other":    {[]string{"d = [\n@", "d = {\n@"}, "z = 1\n@", "z = 1\n" + own, false},
 		"one twice, a save between":   {[]string{"d = [\n@", "y = 1\n@", "d = [\n@"}, "z = 1\n@", "z = 1\n" + own, false},
 		"nothing changed besides":     {[]string{"d = [\n@"}, "@", own, false},
-		"what a launch wrote changed": {[]string{"d = [\n@"}, "a = 1\nb = 7\nmodel = \"m\"\n" + fmt.Sprintf(table, 1), "a = 1\nb = 7\n", false},
+		"what a launch wrote changed": {[]string{"d = [\n@"}, changed + fmt.Sprintf(table, 1), "a = 1\nb = 7\nc = 1\n", false},
+		"the same with no slip":       {nil, changed + fmt.Sprintf(table, 0), "a = 1\nb = 7\nc = 1\n", false},
 		"a launch's record broken":    {[]string{"d = [\n@"}, "z = 1\n@", "z = 1\n" + own, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1194,7 +1196,7 @@ func TestASlipSavedOverALinkStopsNoEnd(t *testing.T) {
 					putAt(t, record, was)
 				}
 				code, said := h.runs(last)
-				if to, _ := os.Readlink(h.live); code != 0 || to != "../dotfiles/config.toml" || linesOf(readAt(h.target)) != linesOf(c.want) || strings.Contains(said, launchs) {
+				if to, _ := os.Readlink(h.live); code != 0 || to != "../dotfiles/config.toml" || linesOf(readAt(h.target)) != linesOf(c.want) || strings.Contains(said, launchs) || strings.Contains(said, "given back") {
 					t.Errorf("the last end exited %d, the path leading to %q, the file reading %q, want %q; said %q", code, to, readAt(h.target), c.want, said)
 				}
 				if again, more := h.runs(last); again != 0 || linesOf(readAt(h.target)) != linesOf(c.want) || strings.Contains(more, launchs) {
