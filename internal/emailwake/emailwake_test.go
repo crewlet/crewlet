@@ -647,7 +647,7 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 			book.ReasonUnfit, book.ReasonLeft, book.ReasonUnread, book.ReasonDomain, "450 later"},
 		email.StateDropped: {book.ReasonDomain},
 	}
-	next := map[string]string{book.ReasonStopped: "do not write the same again", book.ReasonGone: "nobody writes to this address again."}
+	next := map[string]string{book.ReasonStopped: "do not write the same again", book.ReasonGone: "no agent writes to this address first any more."}
 	for _, faultless := range []string{book.ReasonSilent, book.ReasonBroken, book.ReasonLeft, book.ReasonUnread} {
 		next[faultless] = "write a new one if it is still needed."
 	}

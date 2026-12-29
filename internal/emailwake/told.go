@@ -106,9 +106,9 @@ var fates = map[email.State]fate{
 // nobodyThere is what to do about an address that does not exist.
 func nobodyThere(kind email.Kind) string {
 	if kind == email.KindAnswer {
-		return "nobody writes to this address again. If the work needs it, find another way to reach them."
+		return "no agent writes to this address first any more. If the work needs it, find another way to reach them."
 	}
-	return "nobody writes to this address again. Look for the right one, and write there with `to`. If you find " +
+	return "no agent writes to this address first any more. Look for the right one, and write there with `to`. If you find " +
 		"none, tell whoever asked for it."
 }
 
