@@ -130,12 +130,12 @@ func (s *stateLog) lookForLostEmail(ctx context.Context, running *runningLog, ro
 // rather than refused until then: a server's first email after its start would be sent away.
 func (s *stateLog) lookBeforeWriting() {
 	running := s.Domain(emaildomain.Domain{}.Name())
-	if running == nil || s.lostEmail.refusal() != emailUnasked {
+	if running == nil || !errors.Is(s.lostEmail.refusal(), emailUnasked) {
 		return
 	}
 	s.lostEmail.looking.Lock()
 	defer s.lostEmail.looking.Unlock()
-	if s.lostEmail.refusal() != emailUnasked {
+	if !errors.Is(s.lostEmail.refusal(), emailUnasked) {
 		return // the heartbeat has looked meanwhile
 	}
 	// AS LONG AS A READ WAITS for the broker, since a write waits for this.
@@ -404,7 +404,7 @@ func (i emailIdentity) Truncated() error {
 func (s *stateLog) writesRefused(running *runningLog) error {
 	err := running.runner.Truncated()
 	if err == nil && s.fleet != nil && running.domain.Name() == (emaildomain.Domain{}).Name() {
-		if refused := s.lostEmail.refusal(); refused != emailUnasked {
+		if refused := s.lostEmail.refusal(); !errors.Is(refused, emailUnasked) {
 			return refused
 		}
 	}

@@ -382,7 +382,7 @@ func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 		t.Helper()
 		e, back := bootNode(t, node, cfg)
 		waitUntil(t, 20*time.Second, node.Node.ID+"'s first heartbeat", func() bool {
-			return e.core.Load().log.lostEmail.refusal() != emailUnasked
+			return !errors.Is(e.core.Load().log.lostEmail.refusal(), emailUnasked)
 		})
 		b := benchOf(t, e) // once that heartbeat has said where the node stands
 		return b, func() { b.letGo(); stopNode(e, back) }
@@ -405,7 +405,7 @@ func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 
 	// THE BROKER COMES BACK, node-b says once what it had read, and is gone.
 	restoreBroker(t, copied, &first, &second)
-	b, stopB = boot(&second)
+	_, stopB = boot(&second)
 	stopB()
 	a, stopA = boot(&first)
 	if a.takes(3) {
