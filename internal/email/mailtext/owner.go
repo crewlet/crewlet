@@ -6,13 +6,16 @@ import (
 )
 
 // Owner is the domain that stands for everybody at domain: the one that somebody registered,
-// or the name that one customer has below a domain that a service shares out ([IsShared]). domain
-// is in lower case, as [Address.Domain] is.
+// or the name that one customer has below a domain that a service shares out ([IsShared]), which
+// may lie deeper than what the service registered. domain is in lower case, as [Address.Domain] is.
 func Owner(domain string) string {
 	own := Registered(domain)
-	for IsShared(own) && own != domain {
-		below := strings.TrimSuffix(domain, "."+own)
-		own = below[strings.LastIndexByte(below, '.')+1:] + "." + own
+	for name := domain; name != own; {
+		_, above, _ := strings.Cut(name, ".")
+		if IsShared(above) {
+			return name
+		}
+		name = above
 	}
 	return own
 }
@@ -35,8 +38,10 @@ var sharedNames = []string{
 	"fastmail.com", "fastmail.fm", // www.fastmail.com/help/articles/360060591053
 	"hush.com",                                    // Hushmail: www.hushmail.com/faq
 	"plus.com", "force9.co.uk", "free-online.net", // www.plus.net/help/email-guides/how-to-use-plusnet-email
-	"bizml.ru",       // Mail.ru: workspace.vk.ru/docs/saas/get-started/register-bizml-domain
-	"comcastbiz.net", // forums.businesshelp.comcast.com, which gives none to new customers
+	"bizml.ru",                      // Mail.ru: workspace.vk.ru/docs/saas/get-started/register-bizml-domain
+	"comcastbiz.net",                // forums.businesshelp.comcast.com, which gives none to new customers
+	"e.telefonica.net",              // Movistar: comunidad.movistar.es/kb/correo_movistar, article 3904521
+	"biz.au.com", "biz.ezweb.ne.jp", // www.au.com/mobile/service/mail/attention/specification/ip-address
 }
 
 // IsWithin is whether domain is of, or a name below it. Both are in lower case.
