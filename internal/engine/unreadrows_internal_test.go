@@ -16,6 +16,7 @@ import (
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -558,5 +559,116 @@ func TestANodeAPeerReanchoredPastGetsANewSnapshotBesideAnUnreadRow(t *testing.T)
 				t.Errorf("the peer keeps %d snapshots (%v), want %d", len(kept), err, statelog.SnapshotsKept)
 			}
 		})
+	}
+}
+
+// A ROW OF THIS NODE'S OWN THAT CAN'T BE READ ASKS NOTHING WHERE A DATABASE OF ITS REMEMBERS, not of a log either that it never read
+// and that got its first records while it was down.
+//
+// Mutation: let that row ask whatever the databases say.
+func TestANodesOwnUnreadRowAsksNothingBesideADatabaseThatRemembers(t *testing.T) {
+	t.Parallel()
+	p := startsOnARecord(t)
+	never := p.e.core.Load().log.Domain(doclet.Domain{}.Name())
+	if at := never.runner.Committed(); at.Seq != 0 {
+		t.Fatalf("the premise: the node never read the pages' log: %+v", at)
+	}
+	p.e.Stop(context.Background())
+	body, err := doclet.EncodeBarrier(statelog.Envelope{Kind: statelog.BarrierKind,
+		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := never.log.Append(t.Context(), never.spec.SubjectPrefix+"."+statelog.BarrierKind, "", nil, never.signer.Seal(body)); err != nil {
+		t.Fatal(err)
+	}
+	unreadRow(t, p.back, p.e.id, false)
+	p.starts()
+	asksNothing(t, p.e)
+	waitApplied(t, p.e.core.Load().log.Domain(doclet.Domain{}.Name()))
+	servesEveryLog(t, "the node", p.e)
+}
+
+// A REFUSAL GOES BY WHAT AN UNREADABLE ROW LAST SAID ONLY WHERE NOTHING THAT READS SAYS THE SAME, no other row and no record of who
+// opened that generation.
+//
+// Mutation: go by the row that can't be read whatever else shows that generation.
+func TestARefusalGoesByAnUnreadRowOnlyWhereNothingElseSaysSo(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[1])
+	for _, node := range []string{"node-c", "node-x"} {
+		p.says(node, true)
+	}
+	p.beats()
+	unreadRow(t, p.back, "node-x", false)
+	p.beats()
+	if words := p.refuses("beside node-c's row that reads", true); strings.Contains(words, "can't be read now") {
+		t.Errorf("beside node-c's row, which reads and says the same, the refusal says %q", words)
+	}
+	p.says("node-c", false)
+	p.beats()
+	if words := p.refuses("by node-x's row alone", true); !strings.Contains(words, "node-x's row in the positions register said at") {
+		t.Errorf("by node-x's row alone the refusal says %q, want what it goes by", words)
+	}
+	opensNext(t, p.e.core.Load().log.Domain(worklet.Domain{}.Name()))
+	p.beats()
+	if words := p.refuses("once the log shows who opened it", true); strings.Contains(words, "can't be read now") {
+		t.Errorf("beside the record that opened that generation the refusal says %q", words)
+	}
+}
+
+// A CLOCK IS READ OFF ROWS THAT READ: an unreadable one's last word was written a while ago, and says nothing of its node's clock now.
+//
+// Mutation: measure by the last word of such a row too.
+func TestTheFleetsClockLeavesOutARowThatCantBeRead(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[1])
+	clock := p.e.core.Load().log.clock
+	row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC().Add(3 * time.Hour), AckWithin: time.Millisecond,
+		Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): p.level}}
+	if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	p.beats()
+	if off, _, ok := clock.Offset(); !ok || off.Abs() < time.Hour {
+		t.Fatalf("the premise: beside a clock three hours ahead this node measures %v (%v)", off, ok)
+	}
+	unreadRow(t, p.back, "node-x", false)
+	p.beats()
+	if off, _, ok := clock.Offset(); ok && off.Abs() > time.Minute {
+		t.Errorf("once that row can't be read this node still measures %v by it", off)
+	}
+}
+
+// A ROW THAT CAN'T BE READ IS SAID ONCE, and once more when it reads again: every beat meets it, six times a minute, for as long as its
+// node is away.
+//
+// Mutation: say it on every beat.
+func TestARowThatCantBeReadIsSaidOnceUntilItReads(t *testing.T) {
+	logs := captureLogs(t)
+	p := startsBesideAPeer(t, rowRefusals[1])
+	said := func(when string, unread, reads int) {
+		t.Helper()
+		got := map[any]int{}
+		for _, record := range logs.records(t) {
+			if record["peer"] == "node-x" {
+				got[record["msg"]]++
+			}
+		}
+		if got["statelog_peer_row_unreadable"] != unread || got["statelog_peer_row_readable"] != reads {
+			t.Errorf("%s the log holds %v of node-x, want it unreadable %d times and readable %d times", when, got, unread, reads)
+		}
+	}
+	for round := 1; round <= 2; round++ {
+		unreadRow(t, p.back, "node-x", false)
+		for range 3 {
+			p.beats()
+		}
+		said("three beats beside the row", round, round-1)
+		p.says("node-x", false)
+		for range 2 {
+			p.beats()
+		}
+		said("once it reads", round, round)
 	}
 }
