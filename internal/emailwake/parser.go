@@ -36,6 +36,7 @@ const (
 	seatField     = "email_seat"
 	accountField  = "email_account"
 	proofField    = "email_proof"
+	doubtField    = "email_doubt"
 	originalField = "email_original"
 	taskField     = "email_task"
 	unreadField   = "email_unread"
@@ -151,7 +152,7 @@ func (r Request) metadata() map[string]string {
 	}
 	for key, value := range map[string]string{
 		whyField: string(r.Why), addressField: r.Address, nameField: r.Name, seatField: r.Seat,
-		accountField: r.Account, proofField: r.Proof, originalField: r.Original, taskField: r.Task,
+		accountField: r.Account, proofField: r.Proof, doubtField: string(r.Doubt), originalField: r.Original, taskField: r.Task,
 		begunSubjectField: r.Begun.Subject, begunTextField: r.Begun.Text, begunOrderField: r.Begun.Order,
 	} {
 		if value != "" {

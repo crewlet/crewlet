@@ -92,6 +92,8 @@ type Request struct {
 	Name    string    `json:"name,omitempty" untrusted:"name"`
 	Seat    string    `json:"seat,omitempty"`
 	Proof   string    `json:"proof,omitempty"`
+	// Doubt is why an outsider with a colleague's address is one ([email.Party.Doubt]).
+	Doubt email.Doubt `json:"doubt,omitempty"`
 	// Account is whose the seat of a person was as the wake was asked for. By the time its
 	// turn starts they can have left, and the seat can be somebody else's.
 	Account string `json:"account,omitempty"`
@@ -142,14 +144,14 @@ func BegunWith(m email.Message, body email.Body, itself bool) Begun {
 func Of(m email.Message, text, original string) Request {
 	r := Request{
 		Agent: m.Agent, Email: m.ID, Thread: m.Thread, State: m.State, At: m.At, AnswerBy: m.AnswerBy,
-		Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat, Proof: m.Party.Proof,
+		Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat, Proof: m.Party.Proof, Doubt: m.Party.Doubt,
 		Text: text, Original: original,
 	}
 	if m.Out {
 		r.Rewrites, r.Why, r.Answer = m.Rewrites, whyOf(m), m.Kind == email.KindAnswer
 		// Its party is whom it went to. Nothing they said is in it, nothing was proven, and
 		// nobody sent an original.
-		r.Name, r.Proof, r.Original = "", "", ""
+		r.Name, r.Proof, r.Doubt, r.Original = "", "", "", ""
 	} else {
 		r.State = email.StateAccepted
 	}
