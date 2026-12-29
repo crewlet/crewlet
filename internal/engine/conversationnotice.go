@@ -33,12 +33,11 @@ func (n conversationNotice) NotContinued(ctx context.Context, run sandbox.Pendin
 	if _, _, ok := chatlet.ConversationPlace(run.ConversationKey); !ok {
 		return
 	}
-	rooms, ok := n.engine.chatHalves()
+	rooms, ok := n.engine.chatUsedOrNot()
 	if !ok {
 		log.WarnContext(ctx, "conversation_notice_unsaid", "turn_id", run.TurnID,
-			"detail", "this node hands out no chat writer (it publishes nothing, or its company's chat "+
-				"is not Chatlet), so the turn's conversation is not told that its run did not "+
-				"continue a session; the turn's page says so")
+			"detail", "this node writes nothing now, so the turn's conversation is not told that its run "+
+				"did not continue a session; the turn's page says so")
 		return
 	}
 	// MINTED AS THE TURN'S OTHER OPERATIONS ARE, rebased past the ledger's

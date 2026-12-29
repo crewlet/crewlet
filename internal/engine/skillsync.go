@@ -63,7 +63,7 @@ func (e *Engine) skillSource(c *Company) skillsync.Source {
 	}
 	switch backend {
 	case config.KnowledgeDoclet:
-		run := e.nativeHalves()
+		run := e.halvesAtStart()
 		switch {
 		case !run.wiki:
 			src.Unreadable = "Doclet is not running on this node: it starts " +
