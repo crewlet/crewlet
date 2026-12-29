@@ -713,7 +713,14 @@ test.each([
 
 // A REFUSAL FOR A PASS AT WORK IS OVER WITH THAT PASS: it stood on beside what
 // the pass had found. Mutation: keep the words until the next press.
-test("what a pass at work refused is taken away once a later check stands", async () => {
+test.each([
+  [
+    "another pass",
+    () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
+    /a pass is running/,
+  ],
+  ["its own, no longer waited for", () => new Response("", { status: 504 }), /answered 504/],
+])("what Check now says of %s goes once a later check stands", async (_whose, check, said) => {
   const checkedAt = (at: string): IntegrationsAnswer => ({
     ...answer,
     integrations: answer.integrations.map((row) =>
@@ -724,13 +731,13 @@ test("what a pass at work refused is taken away once a later check stands", asyn
   });
   const read = checkedAt("2026-06-01T10:00:00Z");
   mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, {
-    check: () => engineJson({ error: "pass_in_flight", detail: "a pass is running" }, 409),
+    check,
     integrations: read,
   });
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
-  expect(await screen.findByText("a pass is running")).toBeTruthy();
+  expect(await screen.findByText(said)).toBeTruthy();
   read.integrations = checkedAt("2026-06-01T10:01:00Z").integrations;
-  await waitFor(() => expect(screen.queryByText("a pass is running")).toBeNull(), {
+  await waitFor(() => expect(screen.queryByText(said)).toBeNull(), {
     timeout: 10_000,
   });
 }, 15_000);

@@ -310,7 +310,7 @@ export interface Model {
 
 export interface CheckRefusal {
   words: string;
-  /** Another pass holds the integration, so the words are over once it is. */
+  /** A look at the app is under way, so the words are over once it has ended. */
   running: boolean;
 }
 
@@ -808,8 +808,10 @@ export function useIntegrations(): Model {
         watch();
         return null;
       } catch (err) {
-        const running = err instanceof RestError && err.code === "pass_in_flight";
-        // THE PASS AT WORK ENDS SOON, and the page is to show what it found.
+        // ANOTHER PASS AT WORK, or this one, which goes on where its answer is
+        // no longer waited for. The page is to show what it finds.
+        const running =
+          err instanceof RestError && (err.code === "pass_in_flight" || err.unanswered);
         if (running) watch();
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
         const words =
