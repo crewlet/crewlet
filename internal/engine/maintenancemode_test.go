@@ -13,9 +13,10 @@ import (
 // A NODE IN A MAINTENANCE MODE IS PRESENT AND RUNS NOTHING THAT WRITES.
 //
 // It keeps its presence lease, whose broker field is the only record a broker
-// member holding no data leaves for the capacity participant set. It claims no
-// seat however many sweeps run, no surface is handed its writers, and its
-// reads are still served.
+// member holding no data leaves for the capacity participant set, and says
+// beside it what it is, but for models, of which it runs none: whoever moves the
+// files waits for each node that runs. It claims no seat however many sweeps
+// run, no surface is handed its writers, and its reads are still served.
 //
 // The normal-mode node beside it is built identically and does all of it, so
 // each absence is evidence rather than a fixture that could never produce one.
@@ -50,6 +51,18 @@ func TestAMaintenanceModeNodeIsPresentAndRunsNothingThatWrites(t *testing.T) {
 				t.Fatalf("a %s node holds no presence lease (live: %d): a broker "+
 					"member that holds no data would be invisible to the capacity "+
 					"window's participant set", mode, len(leases))
+			}
+			var says coord.NodeStatusRecord
+			waitFor(t, "the node to say what it is", func() bool {
+				all, err := e.Backends().Fleet.NodeStatusRecords(t.Context(), coord.NodeStatusRead{Models: true, Files: true})
+				if err != nil || len(all) != 1 {
+					return false
+				}
+				says = all[0]
+				return true
+			})
+			if says.Files == nil || says.Infra.ObjectsBackend != "nats" || (len(says.Models) > 0) != mode.Publishes() {
+				t.Errorf("a %s node says %+v of itself", mode, says)
 			}
 			if e.Tracker() == nil {
 				t.Fatal("no tracker read side: the native runtime never ran, so the " +

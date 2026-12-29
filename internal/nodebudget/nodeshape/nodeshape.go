@@ -59,10 +59,11 @@ const StateLogs = 14
 const BoxReadsHeld = queue.ConcurrentAnswers
 
 // Node is what the memory lines of a node of profile, booted by boot on cores,
-// are computed from, its page cache sized by its memory. The runs its company
-// makes on its host ([nodebudget.Node.Runs]) are the caller's to add.
-func Node(profile placement.NodeProfile, boot *config.Bootstrap, cores int) nodebudget.Node {
-	n := nodebudget.Node{Work: Work(profile, boot), Conns: connections(boot, cores), PageCacheSized: true}
+// with the company's files in files, are computed from, its page cache sized by its
+// memory. The runs its company makes on its host ([nodebudget.Node.Runs]) are the
+// caller's to add.
+func Node(profile placement.NodeProfile, boot *config.Bootstrap, files []config.StoreObjects, cores int) nodebudget.Node {
+	n := nodebudget.Node{Work: Work(profile, boot, files), Conns: connections(boot, cores), PageCacheSized: true}
 	turns := node.TurnsAtOnce(boot.Node.MaxConcurrent)
 	n.LiveAdvancesAtMost, n.LiveAdvancesAtMostBy = executor.LiveAdvancesAtMost(turns, cores)
 	n.RestoresAtMost, n.RestoresAtMostBy = sandbox.RestoresAtMost(turns, cores)
@@ -74,21 +75,28 @@ func Node(profile placement.NodeProfile, boot *config.Bootstrap, cores int) node
 // ([executor.NodeWork], whose package doc says why they are declared there):
 // a node running seats hosts their boxes, collecting at its turns
 // (node.max_concurrent) and reading them for its peers at [BoxReadsHeld], and
-// seals and restores them where its objects are in a bucket; one serving
-// ingress answers people's transcript reads. Every node's object store holds
-// its backend's buffers ([ObjectBuffers]), and a node copying its backups to a bucket
+// seals and restores them where one of files is a bucket; one serving
+// ingress answers people's transcript reads. Every node holds the buffers of
+// each of files ([ObjectBuffers]), and a node copying its backups to a bucket
 // holds that client's beside them ([BackupBuffers]).
-func Work(profile placement.NodeProfile, boot *config.Bootstrap) executor.NodeWork {
-	w := executor.NodeWork{PersonReads: profile.RunsIngress(),
-		ObjectBuffers: ObjectBuffers(boot.Store.Objects) + BackupBuffers(boot)}
+//
+// files IS EACH STORE THAT THE COMPANY'S FILES MAY BE IN, several while they are
+// moved from one to another, and not only the one that boot names.
+func Work(profile placement.NodeProfile, boot *config.Bootstrap, files []config.StoreObjects) executor.NodeWork {
+	w := executor.NodeWork{PersonReads: profile.RunsIngress(), ObjectBuffers: BackupBuffers(boot)}
+	bucket := false
+	for _, store := range files {
+		w.ObjectBuffers += ObjectBuffers(store)
+		bucket = bucket || store.BackendOrDefault() == config.ObjectBackendS3
+	}
 	if profile.RunsSeats() {
 		w.Boxes, w.Turns, w.PeerReads = true, node.TurnsAtOnce(boot.Node.MaxConcurrent), BoxReadsHeld
-		w.Archives = boot.Store.Objects.BackendOrDefault() == config.ObjectBackendS3
+		w.Archives = bucket
 	}
 	return w
 }
 
-// ObjectBuffers is the most the object store store.objects names holds in
+// ObjectBuffers is the most the object store that objects names holds in
 // transfer buffers at once, on every node, which opens it.
 func ObjectBuffers(objects config.StoreObjects) int64 {
 	if objects.BackendOrDefault() == config.ObjectBackendS3 {

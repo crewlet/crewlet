@@ -147,8 +147,9 @@ type PlatformMails interface {
 	// ListPlatformMail returns every queued mail, ordered by key.
 	ListPlatformMail(ctx context.Context) ([]PlatformMail, error)
 
-	// CountPlatformMail counts the queued mail without reading any of it,
-	// so a writer holding the queue to its bound moves no sealed body.
+	// CountPlatformMail counts the queued mail by what is stated beside it,
+	// so a writer holding the queue to its bound moves a sealed body only
+	// where the store had to read that mail by itself.
 	CountPlatformMail(ctx context.Context) (int, error)
 
 	// QueuePlatformMail writes m where its key holds no record, and reports

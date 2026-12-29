@@ -40,35 +40,50 @@ func TestTheExecutorsPoolsANodeKeepsFollowItsRoles(t *testing.T) {
 	} {
 		boot := &config.Bootstrap{}
 		boot.Node.Roles, boot.Node.MaxConcurrent = tc.roles, tc.maxConcurrent
-		if got := Work(boot.Profile("node-a"), boot); got != tc.want {
+		if got := Work(boot.Profile("node-a"), boot, itsOwn(boot)); got != tc.want {
 			t.Errorf("roles %v, node.max_concurrent %d: the node runs %+v of the executor's pools, want %+v",
 				tc.roles, tc.maxConcurrent, got, tc.want)
 		}
 	}
 }
 
-// EVERY NODE COUNTS ITS OBJECT STORE'S BUFFERS, its backend's own figure:
-// the s3 backend's part buffers on a node whose files are in a bucket, the
-// broker's put buffers and window elsewhere, whatever its roles.
+// itsOwn is the one store that boot names.
+func itsOwn(boot *config.Bootstrap) []config.StoreObjects {
+	return []config.StoreObjects{boot.Store.Objects}
+}
+
+// EVERY NODE COUNTS THE BUFFERS OF EACH STORE THAT THE COMPANY'S FILES MAY BE IN,
+// whatever its roles and its own file: a bucket's part buffers, and the broker's put
+// buffers and window. A node running seats keeps memory for sealing and restoring
+// boxes once one of them is a bucket.
 //
-// Mutations, each red: count none, count the s3 figure on the broker's
-// backend, or the broker's on a bucket.
-func TestEveryNodeCountsItsObjectStoresBuffers(t *testing.T) {
+// Mutations, each red: count none, or the first alone; count the s3 figure on the
+// broker's backend, or the broker's on a bucket; go by what the node's file names; seal
+// boxes only where files go into a bucket first.
+func TestEveryNodeCountsTheBuffersOfEachStoreItsFilesMayBeIn(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		backend config.ObjectBackend
-		want    int64
+	nats, bucket := config.StoreObjects{Backend: config.ObjectBackendNATS}, config.StoreObjects{Backend: config.ObjectBackendS3}
+	for name, tc := range map[string]struct {
+		files []config.StoreObjects
+		want  int64
+		seals bool
 	}{
-		{"", natsobj.BufferBytes},
-		{config.ObjectBackendNATS, natsobj.BufferBytes},
-		{config.ObjectBackendS3, s3obj.BufferBytes},
+		"nothing named":              {[]config.StoreObjects{{}}, natsobj.BufferBytes, false},
+		"the broker":                 {[]config.StoreObjects{nats}, natsobj.BufferBytes, false},
+		"a bucket":                   {[]config.StoreObjects{bucket}, s3obj.BufferBytes, true},
+		"from the broker to one":     {[]config.StoreObjects{bucket, nats}, s3obj.BufferBytes + natsobj.BufferBytes, true},
+		"from a bucket to the first": {[]config.StoreObjects{nats, bucket}, s3obj.BufferBytes + natsobj.BufferBytes, true},
+		"from a bucket to another":   {[]config.StoreObjects{bucket, bucket}, 2 * s3obj.BufferBytes, true},
 	} {
 		for _, roles := range [][]string{{"gitlet"}, {"data", "ingress"}, {"seats"}} {
 			boot := &config.Bootstrap{}
-			boot.Node.Roles, boot.Store.Objects.Backend = roles, tc.backend
-			if got := Work(boot.Profile("node-a"), boot).ObjectBuffers; got != tc.want || got == 0 {
-				t.Errorf("roles %v on the %q backend count %d bytes of object buffers, want %d", roles,
-					tc.backend, got, tc.want)
+			boot.Node.Roles, boot.Store.Objects.Backend = roles, config.ObjectBackendS3
+			got := Work(boot.Profile("node-a"), boot, tc.files)
+			if got.ObjectBuffers != tc.want || got.ObjectBuffers == 0 {
+				t.Errorf("%s: roles %v count %d bytes of object buffers, want %d", name, roles, got.ObjectBuffers, tc.want)
+			}
+			if want := tc.seals && got.Boxes; got.Archives != want {
+				t.Errorf("%s: roles %v seal boxes: %v, want %v", name, roles, got.Archives, want)
 			}
 		}
 	}
@@ -94,7 +109,7 @@ func TestANodeCountsTheCopiesItMakesOfItsBackups(t *testing.T) {
 	} {
 		boot := &config.Bootstrap{Backup: tc.backup}
 		boot.Node.Roles = tc.roles
-		if got := Work(boot.Profile("node-a"), boot).ObjectBuffers; got != natsobj.BufferBytes+tc.want {
+		if got := Work(boot.Profile("node-a"), boot, itsOwn(boot)).ObjectBuffers; got != natsobj.BufferBytes+tc.want {
 			t.Errorf("%s: %d bytes beside the object store's, want %d", name, got-natsobj.BufferBytes, tc.want)
 		}
 	}
@@ -110,7 +125,7 @@ func TestALimitOnItsBoxesMovesNoLineOfANode(t *testing.T) {
 	lines := func(limit config.NodeBoxes) nodebudget.Lines {
 		boot := &config.Bootstrap{}
 		boot.Node.Boxes = limit
-		n := Node(boot.Profile("node-a"), boot, 4)
+		n := Node(boot.Profile("node-a"), boot, itsOwn(boot), 4)
 		n.Runs = claudeDirect
 		return n.WithSets(32*gibi, 4, 0)
 	}
@@ -141,7 +156,7 @@ func TestANodesConnectionsFollowItsRolesAndCores(t *testing.T) {
 		boot := &config.Bootstrap{}
 		boot.Node.Roles, boot.Store.MaxOpenConns = tc.roles, tc.set
 		want := store.Options{MaxOpenConns: tc.readers}.NodeConnections(tc.logs)
-		if got := Node(boot.Profile("node-a"), boot, tc.cores).Conns; got != want {
+		if got := Node(boot.Profile("node-a"), boot, itsOwn(boot), tc.cores).Conns; got != want {
 			t.Errorf("roles %v on %d cores, store.max_open_conns %d: %d connections, want %d", tc.roles, tc.cores,
 				tc.set, got, want)
 		}

@@ -107,10 +107,11 @@ func (s fleetSetting) overfull(stream seenStream, to int64) bool {
 func (s *FleetSettings) judgeSize(ctx context.Context, now streamsNow, of fleetSetting, name, domain string, to int64) (
 	out foreseen, _ error) {
 
-	if in := s.e.boot.Store.Objects.BackendOrDefault(); name == natsobj.Stream && in != config.ObjectBackendNATS {
+	onBroker := func(o config.StoreObjects) bool { return o.BackendOrDefault() == config.ObjectBackendNATS }
+	if name == natsobj.Stream && !slices.ContainsFunc(s.e.backends.filesIn(s.e.boot.Store.Objects), onBroker) {
 		return out, &SettingsInvalid{Problems: config.Problems(&config.Fault{Path: config.Path{"store", "objects", "nats_max_bytes"},
 			Kind: config.ErrConflict, Detail: fmt.Sprintf("is the size of the files' bucket on the broker, and store.objects.backend "+
-				"is %q, whose files aren't there", in)})}
+				"is %q, whose files aren't there", s.e.backends.Over(s.e.boot).Store.Objects.BackendOrDefault())})}
 	}
 	out.warns = s.fits(ctx, now, of, name, to)
 	// What a log takes in is measured where it is applied, on every node with the data role.
