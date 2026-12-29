@@ -89,6 +89,10 @@
 // comes ([Returned]), only where a copy of that one may have arrived, and once. No address is
 // given up but the one that the notice names.
 //
+// WHOEVER HAS WRITTEN IN THE THREAD THAT AN AGENT BEGAN HAS ITS EMAIL. So no notice ends that one any
+// more, nor does their server's no to a second copy. Its news is for whoever asked for the email, and
+// starts a turn in the session that holds what the receiver wrote: the receiver is not to bring it about.
+//
 // # New writers
 //
 // AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can

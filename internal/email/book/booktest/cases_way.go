@@ -48,6 +48,7 @@ var wayCases = []suiteCase{
 	{"AnEmailThatComesBackSaysWhy", anEmailThatComesBackSaysWhy},
 	{"ANoticeEndsOnlyWhatMayHaveArrived", aNoticeEndsOnlyWhatMayHaveArrived},
 	{"ANoticeCanBeFasterThanTheWordThatItWasTaken", aNoticeCanBeFaster},
+	{"WhoeverWroteInItsThreadHasTheEmailThatBeganIt", whoeverWroteInItsThreadHasIt},
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
 }
@@ -1100,6 +1101,60 @@ func aNoticeCanBeFaster(w *world) {
 	w.end(id, by, email.Outcome{State: email.StateDelivered})
 	if s := w.take(again(notice)); s.State != email.StateClosed || w.message(id).Reason != book.ReasonFull {
 		w.Errorf("brought again it is %s, and the email %s", words(s), w.message(id).State)
+	}
+}
+
+// WHOEVER HAS WRITTEN IN THE THREAD THAT AN AGENT BEGAN HAS ITS EMAIL, whatever a mail server says of a
+// copy: it didn't come back, its agent is told nothing, and the address stays one to write to. Anybody can
+// send a notice, and its news is for whoever asked for the email, in the session where the receiver's words
+// stand. An automatic reply is no word of theirs.
+func whoeverWroteInItsThreadHasIt(w *world) {
+	arrived := func(id uuid.UUID, what string) {
+		w.Helper()
+		if m := w.message(id); m.State != email.StateDelivered || m.Reason != "" || w.isDue(id) {
+			w.Errorf("%s: the email is %q for %q, and its agent hears of it: %v", what, m.State, m.Reason, w.isDue(id))
+		}
+	}
+	for _, to := range []email.Party{tom, person("dana")} {
+		id := w.written(w.unasked("maya", to))
+		w.check(id, email.WordSend)
+		w.deliver(id)
+		w.pass(time.Minute)
+		first := w.message(id)
+		away := answers(w.mail(to, "maya"), first)
+		away.Kind = email.KindAutomatic
+		w.take(away)
+		in := w.accepted(w.take(fine(answers(w.mail(to, "maya"), first))))
+		s := w.take(w.notice(id, email.Notice{Why: mailtext.NoSuchAddress, To: to.Address}))
+		if line := w.message(s.ID); in.Thread != id || s.State != email.StateClosed || line.Kind != email.KindReturned || line.Thread != id {
+			w.Fatalf("theirs is in thread %s, and the notice is %s, a %q in thread %s", in.Thread, words(s), line.Kind, line.Thread)
+		}
+		arrived(id, "a notice after they had written")
+		w.written(w.unasked("ben", to))
+	}
+
+	// Their server took the first copy without a word, and says no to the second.
+	id := w.written(w.unasked("maya", eve))
+	w.check(id, email.WordSend)
+	_, by := w.claim(id)
+	w.must(w.book.Ahead(w.Context(), id, by), "ahead")
+	w.end(id, by, email.Outcome{Unsure: true})
+	w.pass(5 * time.Minute)
+	w.accepted(w.take(fine(answers(w.mail(eve, "maya"), w.message(id)))))
+	_, by = w.claim(id)
+	w.end(id, by, email.Outcome{State: email.StateUndelivered, Dead: true, Reason: "550 no such user"})
+	arrived(id, "a no to the second copy after they had written")
+	w.written(w.unasked("ben", eve))
+
+	id = w.written(w.unasked("maya", outsider("away@far.example")))
+	w.check(id, email.WordSend)
+	w.deliver(id)
+	away := answers(w.mail(outsider("away@far.example"), "maya"), w.message(id))
+	away.Kind = email.KindAutomatic
+	w.take(away)
+	w.take(w.notice(id, email.Notice{Why: mailtext.InboxFull}))
+	if w.is(id, email.StateUndelivered); !w.isDue(id) {
+		w.Error("nobody has written, and its agent hears nothing of one that came back")
 	}
 }
 

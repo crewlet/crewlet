@@ -715,7 +715,11 @@ func (t *arriving) early() bool {
 func (t *arriving) cameBack() (email.Standing, error) {
 	for _, agent := range t.agents {
 		r := t.about[agent]
-		if r.State != email.StateDelivered && r.State != email.StateUnsure {
+		has, err := t.theyHave(r)
+		if err != nil {
+			return email.Standing{}, err
+		}
+		if has || r.State != email.StateDelivered && r.State != email.StateUnsure {
 			continue
 		}
 		if r.Reason = t.why(r); r.Reason == ReasonGone {
