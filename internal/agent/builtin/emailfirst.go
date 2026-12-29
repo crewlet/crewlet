@@ -134,9 +134,41 @@ func (t mailTalk) begun() (email.Message, bool) {
 	return t.emails[i], true
 }
 
+// isTheirs is whether a turn of the conversation, which has an email, works for whoever is on its other
+// side: one that their email started, and what was planned there. ONE THAT HEARS OF AN EMAIL WHICH THE
+// AGENT WROTE FIRST WORKS FOR WHOEVER ASKED FOR THAT (internal/emailwake), and that can be somebody else.
+func (t mailTalk) isTheirs(turn *turnctx.Turn) bool {
+	switch as, side := t.worksAs(turn), t.emails[0].Party; as.Kind {
+	case types.ActsAsOutsider:
+		return true
+	case types.ActsAsSeat:
+		return as.Seat == side.Seat
+	default:
+		return side.Who.Program()
+	}
+}
+
+// worksAs is whom a turn of the conversation works for.
+func (t mailTalk) worksAs(turn *turnctx.Turn) types.ActsAs {
+	return types.ActingAs(t.agent, turn.Requester, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
+}
+
+// aboutBegun is the email that the agent began the conversation with, where a turn is about that one: it
+// was to hear what became of it, or it was planned for whoever had asked for it.
+func (t mailTalk) aboutBegun(turn *turnctx.Turn) (email.Message, bool) {
+	ours, isOurs := t.begun()
+	switch {
+	case !isOurs:
+		return email.Message{}, false
+	case slices.ContainsFunc(t.told, func(m email.Message) bool { return m.ID == ours.ID }):
+		return ours, true
+	}
+	return ours, !turn.Asked.Planned.IsZero() && t.worksAs(turn).Same(types.ActingAs(t.agent, "", "", nil, ours.For))
+}
+
 // whom is the email of a call without its text: whom it goes to, or why there is none. IN A TURN
-// ABOUT AN EMAIL `to` SAYS NOTHING NEW, unless it is a colleague's and they want somebody else
-// written to.
+// ABOUT AN EMAIL `to` SAYS NOTHING NEW, unless it is the company's own work and somebody else is to
+// be written to.
 func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[string]any) (mailing, *tools.Result) {
 	const tool = SendEmailTool
 	no := func(r tools.Result) (mailing, *tools.Result) { return mailing{}, &r }
@@ -158,13 +190,19 @@ func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[strin
 		return mailing{}, refusal
 	}
 	is := func(p email.Party) bool { return to.IsZero() || p.Address.Key() == to.Key() }
-	read := talk.hasRead(turn)
-	in, answers := talk.toAnswer(turn)
-	ours, isOurs := talk.begun()
-	switch {
-	case len(talk.emails) == 0:
+	if len(talk.emails) == 0 {
 		res, _ := jsonResult(emailDeleted)
 		return no(res)
+	}
+	read := talk.hasRead(turn)
+	in, answers := talk.toAnswer(turn)
+	switch ours, isOurs := talk.begun(); {
+	case !talk.isTheirs(turn) && slices.ContainsFunc(talk.emails, func(m email.Message) bool {
+		return !m.Out && shownToAgent(m) && is(m.Party)
+	}):
+		// WHAT THIS TURN KNOWS IS FOR WHOEVER ASKED, and an answer for whoever wrote.
+		return no(refused(tools.RefusalConflict, tool+": nothing was sent. They have written to you since, and an email of theirs "+
+			"starts a turn of its own. Answer it there."))
 	case answers && in.Party.Who.Program() && is(in.Party):
 		return no(refused(tools.RefusalForbidden, tool+": nothing was sent. A system or a site that the company listed sent this "+
 			"email, and nobody reads an answer to it."))
@@ -179,9 +217,10 @@ func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[strin
 	}):
 		return no(refused(tools.RefusalConflict, sentence(tool+": nothing was sent. You haven't read the email that you would answer.",
 			ifOffers(ctx, ReadEmailTool, "Read the conversation with "+ReadEmailTool+" first."))))
-	case isOurs && is(ours.Party):
-		return t.oncemore(ctx, talk, ours, args)
-	case to.IsZero():
+	case to.IsZero() || isOurs && is(ours.Party):
+		if _, about := talk.aboutBegun(turn); about {
+			return t.oncemore(ctx, turn, talk, ours, args)
+		}
 		return no(refused(tools.RefusalConflict, tool+": nothing was sent. There is no email here any more that you could answer."))
 	}
 	return t.first(ctx, turn, talk, to, args)
@@ -208,9 +247,14 @@ func (t *sendEmail) answer(ctx context.Context, talk mailTalk, in, ours email.Me
 }
 
 // oncemore is another email to whom the agent began this conversation with, who has not written
-// since. WHOEVER ASKED FOR THE FIRST ONE ASKED FOR THIS ONE, so the order is the same. The turn works
-// for the other side by now, whose words nobody has heard, and this address is all it can write to.
-func (t *sendEmail) oncemore(ctx context.Context, talk mailTalk, ours email.Message, args map[string]any) (mailing, *tools.Result) {
+// since. WHOEVER ASKED FOR THE FIRST ONE ASKED FOR THIS ONE, so the order is the same, and they have
+// to be somebody still for whom an email is begun.
+func (t *sendEmail) oncemore(ctx context.Context, turn *turnctx.Turn, talk mailTalk, ours email.Message, args map[string]any) (
+	mailing, *tools.Result) {
+
+	if refusal := t.deps.mayBegin(ctx, turn, talk); refusal != nil {
+		return mailing{}, refusal
+	}
 	body, err := t.body(ctx, ours.ID)
 	if err != nil {
 		no := nodeFailure(ctx, SendEmailTool, err, "Could not read what you wrote before", "Nothing was sent.")
@@ -233,7 +277,7 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 
 	const tool = SendEmailTool
 	no := func(r tools.Result) (mailing, *tools.Result) { return mailing{}, &r }
-	if refusal := t.deps.mayBegin(ctx, turn); refusal != nil {
+	if refusal := t.deps.mayBegin(ctx, turn, talk); refusal != nil {
 		return mailing{}, refusal
 	}
 	m := mailing{talk: talk, subject: givenSubject(args)}
@@ -277,12 +321,13 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 func givenSubject(args map[string]any) string { return mailtext.OneLine(argString(args, "subject")) }
 
 // mayBegin is nil where the work of a turn may write to somebody who has not written, and why not
-// otherwise. It may for one of the company's people, an agent, a schedule, and of its own accord.
-// NEVER FOR AN OUTSIDER, whom every hand-on carries ([types.WorkingFor]), and never where an email
-// of a listed system or a site started it: that works for nobody, and its words are no order.
+// otherwise. It may for one of the company's people, an agent, a schedule, and of its own accord,
+// which it is still where it hears of an email that it wrote so. NEVER FOR AN OUTSIDER, whom every
+// hand-on carries ([types.WorkingFor]), and never where an email of a listed system or a site started
+// it: that works for nobody, and its words are no order.
 //
 // ASKED HERE AND NOT OF [authz.Ceiling.Unbounded], which holds for an outsider's turn too.
-func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn) *tools.Result {
+func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn, talk mailTalk) *tools.Result {
 	const nothing = SendEmailTool + ": nothing was sent. "
 	no := func(why string) *tools.Result {
 		r := refused(tools.RefusalForbidden, nothing+why)
@@ -299,7 +344,8 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn) *tools.Resu
 		return no("This work is for somebody outside the company, so its emails go to them alone. If somebody else has to hear " +
 			"of it, tell the colleague who looks after that where they work, and they can ask you for the email.")
 	case authz.CeilingNone:
-		if _, _, isMail := mailThread(turn); isMail {
+		_, isOurs := talk.begun()
+		if _, _, isMail := mailThread(turn); isMail && !isOurs {
 			return no("An email of a system or a site started this turn, and that is nobody's order to write to somebody. Tell the " +
 				"colleague who looks after it where they work, and they can ask you for the email.")
 		}
@@ -318,9 +364,24 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn) *tools.Resu
 		"has to ask for the email.")
 }
 
+// worksFor is whom an email is written for that a turn begins, within what they hold here, as all that
+// it hands on is ([workingForOf]). Where the turn works for nobody that is the agent, by its own seat:
+// an email that names nobody is told as a stranger's.
+func (d EmailDeps) worksFor(ctx context.Context, turn *turnctx.Turn) (*types.WorkingFor, error) {
+	ceiling, err := ceilingOf(ctx, turn, turn.Handle(), d.Requesters)
+	if err != nil {
+		return nil, err
+	}
+	if by := workingForOf(ceiling); by != nil {
+		return by, nil
+	}
+	return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: turn.Handle()}, nil
+}
+
 // orderIn is who asked for an email that a turn begins, and for what, and empty where that is
 // deleted. A TURN THAT HEARS WHAT BECAME OF AN EMAIL OF THE AGENT'S OWN HAS THE AGENT'S WORDS FOR
-// ITS ASK. What it goes by is that email's own order, or the email that it answered.
+// ITS ASK. What it goes by is that email's own order, or the email that it answered, and so does
+// what it planned for later.
 func (t *sendEmail) orderIn(ctx context.Context, turn *turnctx.Turn, talk mailTalk) (ordered, error) {
 	if len(talk.told) > 0 {
 		told := talk.told[0] // each has a turn to itself
@@ -334,9 +395,17 @@ func (t *sendEmail) orderIn(ctx context.Context, turn *turnctx.Turn, talk mailTa
 	asked, planned := ordered{TurnAsked: turn.Asked}, turn.Asked.Planned
 	switch {
 	case types.InEmail(turn.ConversationKey):
-		asked, err = t.orderByEmail(ctx, turn, talk, func(m email.Message) bool {
-			return slices.Contains(talk.woke, m.ID) || !planned.IsZero() && !m.At.After(planned)
-		})
+		asked = ordered{}
+		if talk.isTheirs(turn) {
+			asked, err = t.orderByEmail(ctx, turn, talk, func(m email.Message) bool {
+				return slices.Contains(talk.woke, m.ID) || !planned.IsZero() && !m.At.After(planned)
+			})
+		}
+		if ours, about := talk.aboutBegun(turn); about && err == nil && asked.Order == "" {
+			var body email.Body
+			body, err = t.body(ctx, ours.ID)
+			asked = orderedOf(body)
+		}
 	case asked.Order == "":
 		err = errors.New("builtin: the turn began without a word of who asked for it")
 	}

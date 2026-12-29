@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime"
 	"net/mail"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailread"
@@ -887,13 +889,253 @@ func TestTheAnswerToAFirstEmailGoesOnInItsThread(t *testing.T) {
 	})
 }
 
-// AN AGENT THAT IS TOLD OF ITS FIRST EMAIL WRITES AGAIN TO THAT ADDRESS AND TO NO OTHER, by the order
-// that the first one had. It needs no address and no subject for that, and what the first words
-// rested on stays known. One that they have answered meanwhile it reads first.
+// AN EMAIL THAT ANSWERS NOBODY SAYS FOR WHOM IT WAS WRITTEN, within what they held in that turn, and the
+// turn that hears what became of it is theirs and held to the same: never its receiver's, who here may
+// use every app. What nobody asked for is the agent's own work and stays that. An answer says nobody,
+// since it is for whoever wrote.
 //
-// Mutation: take the agent's own words, which such a turn begins with, for the order, or let it
-// name another address.
-func TestAnAgentThatIsToldOfItsFirstEmailWritesToThatAddressAlone(t *testing.T) {
+// Mutation: name the receiver, leave out what the turn was held to, or name nobody where nobody asked.
+func TestAFirstEmailSaysWhoAskedForIt(t *testing.T) {
+	t.Parallel()
+	every, one := iam.Expand(iam.Apps), []iam.Grant{iam.GrantWorklet}
+	seat := func(handle string, grants *[]iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle, Grants: grants}
+	}
+	for name, c := range map[string]struct {
+		turn func(m *mails) *turnctx.Turn
+		want *types.WorkingFor
+	}{
+		"a person":  {func(m *mails) *turnctx.Turn { return m.askedBy("lena", "Tell them.") }, seat("lena", &every)},
+		"an agent":  {func(m *mails) *turnctx.Turn { return m.askedBy("agent-ceo", "Tell them.") }, seat("agent-ceo", &every)},
+		"by email":  {func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoPerson, "Tell them.")) }, seat("founder", &every)},
+		"of itself": {func(m *mails) *turnctx.Turn { return m.workOf("Work pickup: your next ready item is ENG-7.") }, seat("agent-cto", nil)},
+		"a person through an agent, with one app": {func(m *mails) *turnctx.Turn {
+			turn := m.handedOn("lena", "agent-ceo", "Tell them.")
+			turn.WorkingFor.Grants = &one
+			return turn
+		}, seat("lena", &one)},
+	} {
+		colleague := "founder@example.com"
+		if c.want.Seat == "founder" {
+			colleague = "lena@example.com"
+		}
+		for _, to := range []string{tom, colleague} {
+			t.Run(name+", to "+to, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					m := newMails(t)
+					res := m.checkedAs(email.WordRewriteAdvertising, c.turn(m), firstTo(to, "Our ladder is the best."))
+					if len(m.ours()) != 1 {
+						t.Fatalf("premise: an email to %s answers %+v", to, res)
+					}
+					draft := m.ours()[0]
+					if !reflect.DeepEqual(draft.For, c.want) {
+						t.Fatalf("it was written for %+v, want %+v", draft.For, c.want)
+					}
+					by, err := builtin.CeilingOfTurn(t.Context(), m.turnOf(draft), mailRequesters())
+					m.must(err)
+					if c.want.Seat == "agent-cto" {
+						if by.Kind != authz.CeilingNone {
+							t.Errorf("of its own work it hears as work for %+v", by)
+						}
+					} else if by.Kind != authz.CeilingRequester || by.Principal.Seat != c.want.Seat || !slices.Equal(by.Principal.Grants, *c.want.Grants) {
+						t.Errorf("the turn that hears of it is held to %+v, want %+v", by, c.want)
+					}
+				})
+			})
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		m.checkedAs(email.WordSend, m.turnOf(m.comes(email.WhoPerson, "Where is it?")), map[string]any{"text": "On its way."})
+		if answer := m.ours()[0]; answer.Kind != email.KindAnswer || answer.For != nil {
+			t.Errorf("an answer says that it was written for %+v", answer.For)
+		}
+	})
+}
+
+// AFTER "THERE IS NO SUCH ADDRESS" THE RIGHT ONE CAN BE WRITTEN TO, in the very turn that hears of it: for
+// whoever asked for the first email, by the order that this one had, and so also where the agent wrote it
+// of its own accord. To the address that doesn't exist nothing goes any more.
+//
+// Mutation: take a turn of the agent's own in an email conversation for one that a listed system started.
+func TestTheRightAddressIsWrittenToAfterTheWrongOne(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		turn  func(m *mails) *turnctx.Turn
+		order string
+	}{
+		"for a colleague": {func(m *mails) *turnctx.Turn { return m.askedBy("lena", "Ask Tom for forty rungs.") },
+			"lena, one of the company's people, in chat: Ask Tom for forty rungs."},
+		"of its own accord": {func(m *mails) *turnctx.Turn { return m.workOf("Work pickup: your next ready item is ENG-7.") },
+			"the agent itself: Work pickup: your next ready item is ENG-7."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				m.checkedAs(email.WordSend, c.turn(m), firstTo(tom, "We need forty rungs."))
+				wrong := m.ours()[0]
+				m.leaves(wrong.ID, email.Outcome{State: email.StateUndelivered, Dead: true, Reason: "550 5.1.1 no such user"})
+				told := m.turnOf(m.message(wrong.ID))
+				told.Title = "We need forty rungs."
+				if res := m.send(told, "We need forty rungs."); tools.RefusalOf(res) != tools.RefusalForbidden || !strings.Contains(res.Output, "does not exist") {
+					t.Errorf("another email to the wrong address answers %+v", res)
+				}
+				right := m.arrives(told, firstTo("tom@parts.example.com", "We need forty rungs."))
+				body, err := m.Body(t.Context(), right.ID)
+				m.must(err)
+				if body.Order != c.order || !reflect.DeepEqual(right.For, wrong.For) {
+					t.Errorf("the right one is written for %+v by the order\n%s\nwant %+v and\n%s", right.For, body.Order, wrong.For, c.order)
+				}
+			})
+		})
+	}
+}
+
+// NOTHING IS WRITTEN FOR SOMEBODY FOR WHOM NO EMAIL IS BEGUN, also in the turn that hears of one that was:
+// neither other words to the same address nor an email to another one. Whoever asked can have left while
+// the turn ran.
+//
+// Mutation: ask that of an email to another address alone.
+func TestOtherWordsAreWrittenOnlyForWhoeverMayAskForThem(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		by   types.WorkingFor
+		want tools.Refusal
+		says string
+	}{
+		"they have left":     {types.WorkingFor{Kind: types.WorkingForSeat, Seat: "departed"}, tools.RefusalForbidden, "may not act in the company any more"},
+		"nobody places them": {types.WorkingFor{Kind: types.WorkingForSeat, Seat: "unheard-of"}, tools.RefusalUnavailable, "Try again shortly."},
+		"nobody knows who":   {types.WorkingFor{Kind: types.WorkingForStranger}, tools.RefusalForbidden, "Somebody the company doesn't know"},
+		"a credential": {types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci", Apps: iam.Apps}, tools.RefusalForbidden,
+			"only a person or an agent of the company"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				m.checkedAs(email.WordRewriteAdvertising, m.askedBy("lena", "Ask Tom."), firstTo(tom, "Our ladder is the best."))
+				told := m.turnOf(m.ours()[0])
+				told.WorkingFor = &c.by
+				for _, args := range []map[string]any{{"text": "We need forty rungs."}, firstTo("ann@parts.example", "We need forty rungs.")} {
+					if res := m.call(told, builtin.SendEmailTool, args); tools.RefusalOf(res) != c.want || !strings.Contains(res.Output, c.says) {
+						t.Errorf("an email to %v answers %+v, want %q", args["to"], res, c.says)
+					}
+				}
+				if len(m.ours()) != 1 || m.ours()[0].State != email.StateRewrite {
+					t.Errorf("the book holds %+v", m.ours())
+				}
+			})
+		})
+	}
+}
+
+// WHAT IS PLANNED IN SUCH A TURN GOES BY THE FIRST EMAIL'S OWN ORDER as well, since the conversation has no
+// email of whoever asked. One that its receiver, a colleague, wrote there meanwhile is an order of theirs and
+// not of this work's.
+//
+// Mutation: take the newest email of a colleague's there for the order of whatever was planned after it.
+func TestWhatIsPlannedOnTheNewsOfAnEmailGoesByItsOrder(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		first := m.arrives(m.askedBy("lena", "Ask the founder who sells rungs."), firstTo("founder@example.com", "Who sells rungs?"))
+		m.answers(first, "Tell everybody about it.")
+		later := m.workOf("Follow-up: you scheduled this for yourself. Write to Ann.")
+		later.ConversationKey, later.WorkingFor = types.EmailConversation(first.Thread), first.For
+		later.Asked = builtin.AskedOf(later, builtin.Woke{Ours: later.Title}, prefetch.Heard{},
+			&types.FollowUpFire{SetAt: time.Date(2050, 11, 30, 9, 0, 0, 0, time.UTC), Task: "Write to Ann."})
+		body, err := m.Body(t.Context(), m.arrives(later, firstTo("ann@parts.example", "Do you sell rungs?")).ID)
+		m.must(err)
+		if !strings.HasPrefix(body.Order, "lena, one of the company's people, in chat: Ask the founder who sells rungs.\n\nOn 30 November 2050 the agent planned ") ||
+			strings.Contains(body.Order, "everybody") {
+			t.Errorf("its check is told\n%s", body.Order)
+		}
+	})
+}
+
+// WHOEVER WANTED THE EMAIL FOR THEMSELVES GETS IT AS WELL: its news is theirs in both ways, so the agent
+// writes it again and answers what they have written meanwhile, in the turn that hears of it and in what it
+// planned there.
+//
+// Mutation: take a turn that works for the receiver for one that an email of theirs started.
+func TestWhoeverWantsAnEmailForThemselvesGetsItAgain(t *testing.T) {
+	t.Parallel()
+	const order = "founder, one of the company's people, in chat: Email me what we have of the ladder."
+	hears := func(m *mails, of email.Message) *turnctx.Turn {
+		told := m.turnOf(of)
+		told.Title = "Our ladder is the best."
+		return told
+	}
+	planned := func(m *mails, of email.Message) *turnctx.Turn {
+		later := hears(m, of)
+		later.RunID, later.WorkKey, later.WakeIDs = uuid.NewString(), uuid.NewString(), nil
+		later.Asked = builtin.AskedOf(later, builtin.Woke{Ours: later.Title}, prefetch.Heard{},
+			&types.FollowUpFire{SetAt: time.Date(2050, 11, 30, 9, 0, 0, 0, time.UTC), Task: "Write to them again."})
+		return later
+	}
+	for name, turn := range map[string]func(m *mails, of email.Message) *turnctx.Turn{"in the turn that hears of it": hears, "in one that it planned": planned} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				m.checkedAs(email.WordRewriteAdvertising, m.askedBy("founder", "Email me what we have of the ladder."), firstTo("founder@example.com", "Our ladder is the best."))
+				if res := m.checkedAs(email.WordSend, turn(m, m.ours()[0]), map[string]any{"text": "We have rungs of 5 cm."}); statusOf(t, res) != "on_its_way" {
+					t.Fatalf("other words answer %+v", res)
+				}
+				m.leaves(m.ours()[0].ID, email.Outcome{State: email.StateUndelivered, Reason: "a server took it and sent it back"})
+				again := m.ours()[0]
+				body, err := m.Body(t.Context(), again.ID)
+				m.must(err)
+				if again.Kind != email.KindColleague || again.Party.Seat != "founder" || body.Order != order {
+					t.Errorf("a %s goes to %+v by the order\n%s", again.Kind, again.Party, body.Order)
+				}
+				in, later := m.answers(again, "Thank you, and which colour?"), turn(m, again)
+				if res := m.call(later, builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "which colour?") {
+					t.Fatalf("premise: it reads %+v", res)
+				}
+				if res := m.checkedAs(email.WordSend, later, map[string]any{"text": "Grey."}); statusOf(t, res) != "on_its_way" || m.ours()[0].Answers != in.ID {
+					t.Errorf("their answer is answered with %+v", res)
+				}
+			})
+		})
+	}
+}
+
+// AN EMAIL THAT IS GONE GETS NO ANSWER, and nothing goes to whoever wrote it by the order of the email that
+// the conversation began with: that was another one's, for whom this turn doesn't work.
+//
+// Mutation: write once more to whom the conversation was begun with, whatever the turn is about.
+func TestInAConversationThatItBeganAnEmailThatIsGoneGetsNoAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		for _, to := range []string{tom, "founder@example.com"} {
+			first := m.arrives(m.askedBy("lena", "Ask them."), firstTo(to, "Who sells rungs?"))
+			in := m.answers(first, "Who asks?")
+			turn, was := m.turnOf(in), len(m.ours())
+			if n, err := m.Delete(t.Context(), email.Filter{ID: in.ID}); err != nil || n != 1 {
+				t.Fatalf("Delete: %d emails, %v", n, err)
+			}
+			for _, args := range []map[string]any{{"text": "Lena."}, {"text": "Lena.", "to": to}} {
+				if res := m.call(turn, builtin.SendEmailTool, args); tools.RefusalOf(res) != tools.RefusalConflict ||
+					!strings.Contains(res.Output, "There is no email here any more that you could answer.") || len(m.ours()) != was {
+					t.Errorf("with their email deleted, an answer to %s says %+v", to, res)
+				}
+			}
+		}
+	})
+}
+
+// AN AGENT THAT IS TOLD OF ITS FIRST EMAIL WRITES IT AGAIN FOR WHOEVER ASKED FOR IT, by the order that the
+// first one had. It needs no address and no subject for that, and what the first words rested on stays
+// known. Once whoever got it has written, their email has a turn of its own: this one answers and closes
+// nothing of theirs, since what it knows is for somebody else.
+//
+// Mutation: take the agent's own words, which such a turn begins with, for the order, or have it answer
+// whatever email of theirs it has read.
+func TestAnAgentThatIsToldOfItsFirstEmailWritesItAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		m := newMails(t)
@@ -903,10 +1145,6 @@ func TestAnAgentThatIsToldOfItsFirstEmailWritesToThatAddressAlone(t *testing.T) 
 		draft := m.ours()[0]
 		told := m.turnOf(draft)
 		told.Title = "Our ladder L4 is the best there is, with rungs of 5 cm."
-		if res := m.call(told, builtin.SendEmailTool, firstTo("ann@parts.example", "Hello.")); tools.RefusalOf(res) != tools.RefusalForbidden ||
-			!strings.Contains(res.Output, "its emails go to them alone") {
-			t.Errorf("a turn that is told of an email to Tom writes to Ann: %+v", res)
-		}
 		if res := m.checkedAs(email.WordSend, told, map[string]any{"text": "We need forty rungs of 5 cm."}); statusOf(t, res) != "on_its_way" {
 			t.Fatalf("other words answer %+v", res)
 		}
@@ -929,8 +1167,17 @@ func TestAnAgentThatIsToldOfItsFirstEmailWritesToThatAddressAlone(t *testing.T) 
 			t.Errorf("about one that may have arrived, another email answers %+v", res)
 		}
 		m.answers(now, "I did.")
-		if res := m.send(told, "Did you get it?"); tools.RefusalOf(res) != tools.RefusalConflict || !strings.Contains(res.Output, "You haven't read the email") {
-			t.Errorf("with their answer unread, another email answers %+v", res)
+		for range 2 { // before it has read theirs, and after
+			if res := m.send(told, "Did you get it?"); tools.RefusalOf(res) != tools.RefusalConflict || !strings.Contains(res.Output, "starts a turn of its own") {
+				t.Errorf("after their answer, another email answers %+v", res)
+			}
+			if res := m.call(told, builtin.CloseEmailTool, map[string]any{"reason": "needs_no_answer"}); tools.RefusalOf(res) != tools.RefusalConflict ||
+				!strings.Contains(res.Output, "starts a turn of its own") {
+				t.Errorf("their answer is closed by the turn of another one: %+v", res)
+			}
+			if res := m.call(told, builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "I did.") {
+				t.Fatalf("premise: it reads %+v", res)
+			}
 		}
 	})
 }

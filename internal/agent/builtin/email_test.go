@@ -407,23 +407,22 @@ func (m *mails) leaves(id uuid.UUID, o email.Outcome) {
 	m.must(m.End(m.Context(), id, "the delivery", o))
 }
 
-// turnOf is a turn of agent-cto's that these emails of one conversation started, as the
-// engine makes one. One of its own is there because of what became of it.
+// turnOf is a turn of agent-cto's that these emails of one conversation started, for whom their wakes
+// say. One of its own is there because of what became of it.
 func (m *mails) turnOf(by ...email.Message) *turnctx.Turn {
 	m.Helper()
 	turn := turnFor(m.T, "agent-cto")
 	turn.Seen = turnctx.NewSeen()
 	turn.ConversationKey = types.EmailConversation(by[0].Thread)
-	switch {
-	case by[0].Party.Who == email.WhoOutsider:
-		turn.WorkingFor = types.OutsiderOf(by[0].Thread)
-	case by[0].Party.Who == email.WhoPerson && by[0].Out:
-		turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: by[0].Party.Seat}
-	case by[0].Party.Who == email.WhoPerson:
-		turn.Requester = by[0].Party.Seat
-	}
 	for _, e := range by {
-		turn.WakeIDs = append(turn.WakeIDs, emailwake.WakeID(emailwake.Of(e, "", "")).String())
+		r := emailwake.Of(e, "", "")
+		r.Account = "the one in " + e.Party.Seat
+		w, err := emailwake.Encode(r)
+		m.must(err)
+		wakes, err := emailwake.Parser{}.Parse(m.Context(), w, nil)
+		m.must(err)
+		turn.WakeIDs = append(turn.WakeIDs, wakes[0].WakeID.String())
+		turn.Requester, turn.WorkingFor = wakes[0].Writer.Seat, wakes[0].Writer.WorkingFor
 	}
 	return turn
 }

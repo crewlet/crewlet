@@ -480,6 +480,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	emails.puts(ofSite, words)
 	mailed := *turn
 	mailed.ConversationKey, mailed.WakeIDs = types.EmailConversation(came.Thread), []string{came.ID.String()}
+	mailed.WorkingFor = types.OutsiderOf(came.Thread)
 
 	deps := builtin.Deps{
 		Sessions:   kept.deps(),

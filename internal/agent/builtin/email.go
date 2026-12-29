@@ -362,6 +362,9 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
+		if draft.For, err = t.deps.worksFor(ctx, turn); err != nil {
+			return nodeFailure(ctx, tool, err, "Could not tell whom this turn works for", "Nothing was sent."), nil
+		}
 	}
 	stands, err := t.deps.Book.Write(ctx, draft)
 	switch {
@@ -709,6 +712,9 @@ func (t *closeEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 	switch {
 	case len(talk.emails) == 0:
 		return jsonResult(emailDeleted)
+	case !talk.isTheirs(turn):
+		return refused(tools.RefusalConflict, tool+": nothing was changed. This turn is about an email that you wrote first, and "+
+			"nobody has to answer that. An email of theirs starts a turn of its own. Close it there."), nil
 	case !ok:
 		return refused(tools.RefusalConflict, sentence(tool+": nothing was changed. You haven't read the email that you would close.",
 			ifOffers(ctx, ReadEmailTool, "Read the conversation with "+ReadEmailTool+" first."))), nil

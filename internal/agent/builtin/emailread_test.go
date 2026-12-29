@@ -74,6 +74,9 @@ func readsOver(t *testing.T, s *shelf, woke email.Message) (call func(from strin
 	t.Helper()
 	deps := gated(fullDeps(t))
 	deps.Email = emailDepsOver(s)
+	if woke.Out {
+		woke.State = email.StateUnsure // as its agent heard of it: of one that is on its way it hears nothing
+	}
 	tool, turn := registered(t, deps, builtin.ReadEmailTool), (&mails{T: t}).turnOf(woke)
 	return func(from string) tools.Result {
 		args := map[string]any{}
