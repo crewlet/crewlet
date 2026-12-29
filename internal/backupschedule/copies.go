@@ -49,6 +49,10 @@ type CopierOptions struct {
 	Where string
 	Open  func(ctx context.Context) (Offsite, error)
 
+	// Apart is asked before each copy, and before older ones go: an error is why the
+	// company's own files could be among them, and nothing is copied or removed then.
+	Apart func() error
+
 	// Keep is which of the copies there stay.
 	Keep Keep
 
@@ -103,8 +107,8 @@ type Copier struct {
 // NewCopier builds the copier of a node starting now.
 func NewCopier(opts CopierOptions) (*Copier, error) {
 	switch {
-	case opts.Schedule == nil, opts.Open == nil, opts.Now == nil, opts.Log == nil:
-		return nil, errors.New("backupschedule: CopierOptions.Schedule, Open, Now and Log are required")
+	case opts.Schedule == nil, opts.Open == nil, opts.Apart == nil, opts.Now == nil, opts.Log == nil:
+		return nil, errors.New("backupschedule: CopierOptions.Schedule, Open, Apart, Now and Log are required")
 	case opts.Where == "":
 		return nil, errors.New("backupschedule: CopierOptions.Where is required")
 	case opts.Keep.Last < 1 || opts.Keep.Daily < 0:
@@ -260,6 +264,9 @@ func (c *Copier) owed(ctx context.Context) held {
 // copy puts b in the bucket and lets go of the older ones there.
 func (c *Copier) copy(ctx context.Context, b held) error {
 	defer c.opts.Schedule.hold(b.dir)()
+	if err := c.opts.Apart(); err != nil {
+		return err
+	}
 	area, err := c.reach(ctx)
 	if err != nil {
 		return err
@@ -295,6 +302,10 @@ func (c *Copier) copy(ctx context.Context, b held) error {
 			backup.Copy{Name: name, Finished: true})
 		c.opts.Log.InfoContext(ctx, "backup_copied", "dir", b.dir, "to", c.opts.Where, "files", sent.Files,
 			"bytes", sent.Bytes, "took", c.opts.Now().Sub(began).String())
+	}
+	// ONCE MORE, since one is on its way for as long as the link takes.
+	if err := c.opts.Apart(); err != nil {
+		return err
 	}
 	// FROM HERE FOR A NEWER ONE, where a slow link let some be taken meanwhile.
 	c.memory.Since = time.Time{}
