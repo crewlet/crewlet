@@ -93,7 +93,7 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	return out, nil
 }
 
-// said is who of the rows that can't be read last said where it stands, and when.
+// said is who of the rows that can't be read said where it stands, and when.
 func (r registerRows) said(node string) statelog.PeerSaid {
 	if i := slices.IndexFunc(r.last, func(row coord.NodePositions) bool { return row.NodeID == node }); i >= 0 {
 		return statelog.PeerSaid{Peer: node, At: r.last[i].At}
@@ -135,6 +135,8 @@ func (s *stateLog) shownRow(node string) (row coord.NodePositions, kept bool) {
 
 // keepShown keeps what the rows of peers show of running's log, BEFORE THIS NODE REFUSES IT OVER THEM, and only where that
 // isn't what it keeps already. Never a condition: unwritten, the refusal stands all the same.
+//
+// WHEN THE ROW SAID SO IS WRITTEN AGAIN AS THE ROW GOES BAD, not with every beat that finds it saying the same.
 func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register registerRows, peers []string) {
 	name, stream := running.domain.Name(), running.spec.Name
 	s.rowsRead.Lock()
@@ -143,7 +145,8 @@ func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register 
 	for _, row := range register.judged() {
 		if slices.Contains(peers, row.NodeID) {
 			p := statelog.ShownBy(stream, row.NodeID, row.Domains[name], row.At)
-			if was, kept := s.shown[shownOn{stream, row.NodeID}]; !kept || !was.Same(p) {
+			if was, kept := s.shown[shownOn{stream, row.NodeID}]; !kept || !was.Same(p) ||
+				slices.Contains(register.unread, row.NodeID) && p.Said.After(was.Said) {
 				fresh = append(fresh, p)
 			}
 		}

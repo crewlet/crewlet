@@ -9,8 +9,8 @@
 -- # The shape
 --
 -- One row per log and peer, written while this node refuses the log over that peer and not otherwise: where the peer
--- stood by its row, whether it said that the log diverged from its rows, and when it said so. It goes once the peer's
--- row says otherwise, the peer is evicted, or this node's own rows are in a later generation.
+-- stood by its row, whether it said that the log diverged from its rows, and an instant at which it said so. It goes
+-- once the peer's row says otherwise, the peer is evicted, or this node's own rows are in a later generation.
 --
 -- READ FOR A ROW THAT IS THERE AND CAN'T BE READ, at a start: one that reads counts alone, whatever is kept here.
 --

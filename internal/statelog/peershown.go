@@ -15,7 +15,8 @@ type PeerShown struct {
 	Stream, Peer string
 
 	// At is where the peer stood by its row ([coord.DomainPosition.Judged]), by its log, generation, sequence and stored
-	// instant and whether the log diverged from its rows, and Said when the row said so.
+	// instant and whether the log diverged from its rows, and Said an instant at which the row said so: the newest this node
+	// read where it ran as the row went bad.
 	At   coord.DomainPosition
 	Said time.Time
 }
@@ -110,7 +111,7 @@ func ForgetPeersShown(ctx context.Context, db NodeEstate, shown []PeerShown) err
 	return nil
 }
 
-// PeerSaid names a peer whose row can't be read now, and when it last said what this node goes by. Zero where a row that
+// PeerSaid names a peer whose row can't be read now, and when it said what this node goes by. Zero where a row that
 // reads, or the log, says it.
 type PeerSaid struct {
 	Peer string
@@ -122,6 +123,6 @@ func (s PeerSaid) goesBy() string {
 	if s.Peer == "" {
 		return ""
 	}
-	return fmt.Sprintf(" (this goes by what %s's row in the positions register last said, at %s; that row can't be read now)",
+	return fmt.Sprintf(" (this goes by what %s's row in the positions register said at %s; that row can't be read now)",
 		s.Peer, s.At.UTC().Format(time.RFC3339))
 }

@@ -166,11 +166,17 @@ func (p *besidePeer) beats() { p.e.core.Load().log.publishPositions(p.t.Context(
 // says writes node's row on the tracker's log, ahead or level, and answers when it says so.
 func (p *besidePeer) says(node string, ahead bool) time.Time {
 	p.t.Helper()
+	return p.saysAt(node, ahead, time.Now().UTC())
+}
+
+// saysAt is says, with when.
+func (p *besidePeer) saysAt(node string, ahead bool, when time.Time) time.Time {
+	p.t.Helper()
 	at := p.level
 	if ahead {
 		p.refusal.ahead(&at)
 	}
-	row := coord.NodePositions{NodeID: node, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): at}}
+	row := coord.NodePositions{NodeID: node, At: when, Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): at}}
 	if err := p.back.Fleet.PutPositions(p.t.Context(), row); err != nil {
 		p.t.Fatal(err)
 	}
@@ -214,7 +220,7 @@ func eachRefusal(t *testing.T, f func(t *testing.T, p *besidePeer)) {
 	}
 }
 
-// A REFUSAL OUTLIVES A RESTART BESIDE THE ROW IT RESTS ON, unreadable by then, and says that it goes by what that row last said, and
+// A REFUSAL OUTLIVES A RESTART BESIDE THE ROW IT RESTS ON, unreadable by then, and says that it goes by what that row said, and
 // when. It ends once the row says otherwise, or its node is evicted, and nothing of it is kept.
 //
 // Mutations: keep nothing; don't read it at a start; keep it once the row says otherwise; leave out of the refusal what it goes by.
@@ -230,7 +236,7 @@ func TestARefusalOverAPeersRowOutlivesARestartBesideItUnreadable(t *testing.T) {
 		unreadRow(t, p.back, "node-x", true)
 		for _, when := range []string{"started again beside that row unreadable,", "and once more,"} {
 			p.starts()
-			words, by := p.refuses(when, true), "node-x's row in the positions register last said, at "+at.Format(time.RFC3339)
+			words, by := p.refuses(when, true), "node-x's row in the positions register said at "+at.Format(time.RFC3339)
 			if !strings.Contains(words, by) || !strings.Contains(words, "can't be read now") {
 				t.Errorf("%s the refusal says %q, want %q in it", when, words, by)
 			}
@@ -252,6 +258,50 @@ func TestARefusalOverAPeersRowOutlivesARestartBesideItUnreadable(t *testing.T) {
 		if err := p.refusal.of(p.e.core.Load().log.Domain(worklet.Domain{}.Name()).runner); errors.Is(err, statelog.ErrLogTruncated) {
 			t.Errorf("started again after the eviction the node still refuses its writes: %v", err)
 		}
+	})
+}
+
+// A REFUSAL NAMES NO INSTANT AT WHICH THE ROW DIDN'T SAY SO, and over a restart it names the newest the node read, if it ran as the
+// row went bad. A beat that finds the row saying the same writes nothing.
+//
+// Mutations: never write the instant again; write it with every beat.
+func TestARefusalSaysWhenTheRowItRestsOnSaidSo(t *testing.T) {
+	t.Parallel()
+	eachRefusal(t, func(t *testing.T, p *besidePeer) {
+		first := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
+		last := first.Add(time.Hour)
+		names := func(when string, at time.Time) {
+			t.Helper()
+			if words := p.refuses(when, true); !strings.Contains(words, "in the positions register said at "+at.Format(time.RFC3339)+";") {
+				t.Errorf("%s the refusal says %q, want it to name %s", when, words, at.Format(time.RFC3339))
+			}
+		}
+		saysTwice := func() {
+			t.Helper()
+			for _, at := range []time.Time{first, last} {
+				p.saysAt("node-x", true, at)
+				p.beats()
+			}
+			kept, err := statelog.PeersShown(t.Context(), p.e.core.Load().log.db)
+			if err != nil || len(kept) != 1 || !kept[0].Said.Equal(first) {
+				t.Fatalf("once the row said the same again the node keeps %+v (%v), want what it kept at %s", kept, err, first)
+			}
+		}
+		saysTwice()
+		unreadRow(t, p.back, "node-x", true)
+		p.beats()
+		names("as the row goes bad", last)
+		p.starts()
+		names("started again", last)
+
+		p.says("node-x", false)
+		p.beats()
+		p.keeps("once the row says otherwise")
+		saysTwice()
+		p.e.Stop(context.Background())
+		unreadRow(t, p.back, "node-x", true)
+		p.starts()
+		names("started once the row went bad while it was down", first)
 	})
 }
 
