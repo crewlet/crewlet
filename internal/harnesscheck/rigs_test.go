@@ -103,6 +103,11 @@ type rig struct {
 	// the run held to no cap and its web allowed ([fact.offersEveryOther]).
 	asPerson string
 	refused  []string
+	// refusal is how a harness with no switch for those, which offers a run each all the
+	// same, answers a call of one that the run's hook refused, and barred what a call of
+	// each takes ([fact.refusesEach]).
+	refusal string
+	barred  map[string]map[string]any
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -328,6 +333,15 @@ var rigs = map[string]rig{
 		auth:        harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		env:         map[string]string{"GOOGLE_GEMINI_BASE_URL": "{URL}"},
 		handsUnseen: true,
+		asPerson:    `agy --settings '{"modelProvider":"gemini"}' -p`,
+		refused:     []string{"ask_question", "run_workflow", "swarm"},
+		refusal:     "tool call denied by pre-tool hook",
+		barred: map[string]map[string]any{
+			"ask_question": {"questions": []any{map[string]any{"question": "Which?", "options": []any{"one", "other"}}}},
+			"run_workflow": {"Script": "print(1)", "Description": "the check's", "WaitMsBeforeAsync": 1000},
+			"swarm":        {"action": "status"}},
+		leavesAgent: &handing{tool: "invoke_subagent", brief: "Prompt",
+			args: map[string]any{"TypeName": "self", "Role": leftName}},
 	},
 }
 

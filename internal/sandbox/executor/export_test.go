@@ -844,31 +844,14 @@ func OverScript(p Paths, harness, over string) string {
 		`echo "code $code over ${over:-no}"` + "\n"
 }
 
-// AgyOverAnswer is what a request past an Antigravity CLI run's end gets, and
-// AgyHookTimeout the seconds agy waits on the hook that gives it.
-const (
-	AgyOverAnswer  = agyOverAnswer
-	AgyHookTimeout = agyHookTimeout
-)
-
-// AgyOver is the parts of an Antigravity CLI run's script that end it over its
-// shells alone: the condition as its second look has it, the commands its agent's
-// rest and its next request run around take, the answer a request past the end
-// gets, and a script that runs harness under them and prints what was stopped.
-func AgyOver(p Paths, take, harness string) (over, rests, asks, answer, script string) {
-	over, stop := agyOver(p)
-	watch, after := overWatch(p, over, stop)
-	return over, agyRests(p, take), agyAsks(p, ""), agyOverAnswer, endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" +
-		agyLeft + agyShells + launchWatched(harness, watch, p) + after +
-		`echo "code $code over ${over:-no}"; ` + agySaysOver(p) + "\n"
-}
-
-// AgyRest is the parts of an Antigravity CLI run's script that say whether it is
-// over: the functions its condition calls, the condition, and the commands its
-// agent's rest, around take, and its next request run.
-func AgyRest(p Paths, take string) (functions, over, rests, asks string) {
-	over, _ = agyOver(p)
-	return agyLeft + agyShells, over, agyRests(p, take), agyAsks(p, "")
+// AgyEnds is a script that runs harness and ends it as an Antigravity CLI run's does, its
+// commands with it, once ready holds and the run's helper calls it over, and prints what the
+// watch made of it.
+func AgyEnds(p Paths, harness, ready string) string {
+	functions, over, stop := agyOver(p)
+	watch, after := overWatch(p, ready+" && "+over, stop)
+	return endPrologue(p, sandbox.JobStopGrace) + endHarness("") + "k=no\n" + functions + launchWatched(harness, watch, p) + after +
+		agyEnds(p) + `echo "code $code over ${over:-no}"` + "\n"
 }
 
 // ShellsStopped is the shells stream says the end of a run of h stopped.

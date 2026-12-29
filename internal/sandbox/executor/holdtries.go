@@ -43,7 +43,7 @@ func (p Paths) HoldTries() string { return p.WorkDir() + "/hold-tries" }
 // earlier job's tries would be read as this one's.
 func (p Paths) holdFiles() []string {
 	return []string{p.HoldURL(), p.HoldURLFresh(), p.HoldTries(), p.HoldTries() + ".next", p.HoldSaid(), p.HoldSaid() + holdTurnsSuffix,
-		p.HoldBeat(), p.HoldEnded(), p.HoldAsking(), p.AgyTranscriptStart()}
+		p.HoldBeat(), p.HoldEnded(), p.HoldAsking()}
 }
 
 // holdTurnsSuffix names what a Stop hook keeps of its run's turns, beside

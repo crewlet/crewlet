@@ -520,10 +520,8 @@ func TestWorkKeepsItsIDAcrossLooks(t *testing.T) {
 			}
 		}, first: []heldWork{museSub, museLoop}, after: []heldWork{museLoop}},
 		{name: "agy", look: func(t *testing.T) (hookLook, func()) {
-			transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
-			lines := strings.SplitAfter(readFixture(t, "agy/1.5.30/hold-transcript.jsonl"), "\n")
-			write(t, transcript, strings.Join(lines[:7], ""))
-			return newAgyWatch(transcript, false, "").look, func() { write(t, transcript, strings.Join(lines[:8], "")) }
+			b := newAgyBox(t)
+			return b.watch(t).look, func() { b.steps(t, 8) }
 		}, first: []heldWork{agy("2", beat), agy("3", "sleep 2; echo SHORT"),
 			agy("4", `trap '' TERM; echo "quoted"; while :; do date +%s >> $HOME/beat; sleep 1; done`)},
 			after: []heldWork{agy("2", beat),
@@ -566,12 +564,12 @@ func TestACommandsCredentialNeverLeavesInAName(t *testing.T) {
 	token := "ghp_" + strings.Repeat("A1b2C3d4E5", 4)[:36]
 	command := `curl -H "Authorization: token ` + token + `" https://api.example.com/repos` + "\nsleep 100000" +
 		strings.Repeat(" x", holdNameBytes)
-	transcript := filepath.Join(t.TempDir(), "transcript.jsonl")
-	step, _ := json.Marshal(map[string]any{"step_index": 2, "source": "MODEL", "status": "RUNNING",
+	b := newAgyBox(t)
+	step, _ := json.Marshal(map[string]any{"step_index": 2, "source": "MODEL", "type": agyStepped, "status": agyRunning,
 		"content": "Tool is running as a background task with task id: c0ffee00-0000-4000-8000-000000000001/task-2\n" +
 			"Task Description: " + command + "\nTask logs are available at: file:///box/task-2.log"})
-	write(t, transcript, string(step)+"\n")
-	work, err := newAgyWatch(transcript, false, "").look(t.Context())
+	write(t, b.kept.transcript(), string(step)+"\n")
+	work, err := b.watch(t).look(t.Context())
 	if err != nil || len(work) != 1 {
 		t.Fatalf("the look is %+v (%v), want the one command", work, err)
 	}
