@@ -68,7 +68,7 @@ import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
 import { UsedFor } from "./UsedFor.tsx";
-import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
+import { accessHold, disconnectHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
 function PrimaryAction({
@@ -234,14 +234,18 @@ export function AppPane({
   const data = access.data;
   const readOnly = useOperatorManaged(data);
   const held = accessHold(model.managed, model.admin, readOnly);
-  const setupFor = useMemo(() => agentSetupFor(tool, held, readOnly), [tool, held, readOnly]);
+  const formHeld = held ?? disconnectHold(data);
+  const setupFor = useMemo(
+    () => agentSetupFor(tool, formHeld, readOnly),
+    [tool, formHeld, readOnly],
+  );
   // ONE AGENT'S FORM AT A MODULE stands in the table's place, once the answer
   // that says who may change it is read.
   const askedAgent = data && isAgentForm(route.query.get("edit")) ? arrive?.seat : undefined;
   const agentForm = useMemo(() => {
-    const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
+    const section = askedAgent && agentSection(tool, askedAgent, formHeld, readOnly);
     return section ? [section] : undefined;
-  }, [askedAgent, tool, held, readOnly]);
+  }, [askedAgent, tool, formHeld, readOnly]);
   // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
   const billed = useMemo(
     () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
