@@ -140,7 +140,7 @@ func (s Settings) derive(at time.Time) *builder {
 	models(b, c)
 	toolServers(b, c)
 	if c.Code.Backend == config.CodeGitlet {
-		b.account("code.backend", atlas.VendorGitlet, "", "", "Gitlet", true,
+		b.account("code.backend", atlas.VendorGitlet, "", "", "Gitlet",
 			atlas.CapabilityCodeHosting, atlas.CapabilityCI)
 	}
 	return b
@@ -150,11 +150,10 @@ func (s Settings) derive(at time.Time) *builder {
 // integration kind has a row: an integration the engine connects is an
 // account the company holds, or for SSH the servers it declares.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
-	integration.KindJira:        jira,
-	integration.KindConfluence:  confluence,
-	integration.KindGoogleCloud: googleCloud,
-	integration.KindSSH:         sshHosts,
-	integration.KindAtlassian:   atlassian,
+	integration.KindJira:       jira,
+	integration.KindConfluence: confluence,
+	integration.KindSSH:        sshHosts,
+	integration.KindAtlassian:  atlassian,
 }
 
 var errNoHost = errors.New("not an address with a host")
@@ -162,7 +161,7 @@ var errNoHost = errors.New("not an address with a host")
 // account claims the company's account at vendor: keyed by name, the most
 // specific identifier the settings carry, or by the vendor alone where they
 // carry none; id is the vendor's own account id, where the settings carry one.
-func (b *builder) account(where string, vendor atlas.Vendor, name, id, label string, on bool,
+func (b *builder) account(where string, vendor atlas.Vendor, name, id, label string,
 	capabilities ...atlas.Capability) (atlas.Ref, bool) {
 	key := string(vendor)
 	if name = strings.TrimSpace(name); name != "" && !b.reference(where, name) {
@@ -177,7 +176,7 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 	}
 	b.says(where, r, atlas.FactName, label)
 	b.says(where, r, atlas.FactVendor, string(vendor))
-	b.says(where, r, atlas.FactIntegration, onOff(on))
+	b.says(where, r, atlas.FactIntegration, "on")
 	b.says(where, r, atlas.FactAccountRef, id)
 	for _, capability := range capabilities {
 		b.says(where, r, atlas.FactCapability, string(capability))
@@ -188,7 +187,7 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 // connection claims the account a connection to an installed module is.
 func (b *builder) connection(of connected) {
 	a := of.account
-	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, true, a.Does...)
+	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, a.Does...)
 }
 
 // VendorTitles is how people call each vendor the engine does not know, by its
@@ -230,7 +229,7 @@ func atlassianSite(b *builder, where, site, cloudID, label string, capability at
 	if host == "" {
 		host = strings.ToLower(strings.TrimSpace(cloudID))
 	}
-	if r, ok := b.account(where, atlas.VendorAtlassian, host, cloudID, label, true, capability); ok {
+	if r, ok := b.account(where, atlas.VendorAtlassian, host, cloudID, label, capability); ok {
 		b.says(where, r, atlas.FactSite, site)
 	}
 }
@@ -255,19 +254,9 @@ func confluence(b *builder, c *config.Company) {
 
 func atlassian(b *builder, c *config.Company) {
 	if a := c.Integrations.Atlassian; a != nil {
-		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian", true,
+		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian",
 			atlas.CapabilityIdentity)
 	}
-}
-
-func googleCloud(b *builder, c *config.Company) {
-	g := c.Integrations.GoogleCloud
-	if g == nil {
-		return
-	}
-	project, _ := g.Identity()
-	b.account("integrations.google_cloud.provisioning.identity_project", atlas.VendorGoogleCloud, project, project,
-		"Google Cloud", g.Enabled, atlas.CapabilityCompute)
 }
 
 func sshHosts(b *builder, c *config.Company) {

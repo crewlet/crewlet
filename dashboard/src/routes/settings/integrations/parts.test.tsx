@@ -64,7 +64,7 @@ test("a choice reads in words and an identifier in monospace", () => {
 /** An app as listed: the hidden toggle, and the same question for each of these accounts. */
 function asksForEach(accounts: string[]): SetupToolState {
   return {
-    key: "google_cloud",
+    key: "atlassian",
     configured: false,
     enabled: true,
     satisfied: false,
@@ -72,13 +72,13 @@ function asksForEach(accounts: string[]): SetupToolState {
     requirements: [
       req({
         field: "enabled",
-        label: "Connect Google Cloud",
+        label: "Connect Atlassian",
         kind: "toggle",
         hidden: true,
         required: true,
         present: false,
         default: "true",
-        config_path: "integrations.google_cloud.enabled",
+        config_path: "integrations.atlassian.enabled",
       }),
       ...accounts.map((id) =>
         req({
@@ -88,20 +88,20 @@ function asksForEach(accounts: string[]): SetupToolState {
           connect: true,
           required: true,
           present: false,
-          config_path: `integrations.google_cloud.accounts.${id}.client_id`,
+          config_path: `integrations.atlassian.accounts.${id}.client_id`,
         }),
       ),
     ],
   };
 }
 
-function googleCloudTool(state: SetupToolState): Tool {
+function atlassianTool(state: SetupToolState): Tool {
   return deriveTool(
-    CATALOG.find((e) => e.key === "google_cloud")!,
+    CATALOG.find((e) => e.key === "atlassian")!,
     {
       rows: new Map(),
       rollups: undefined,
-      setup: new Map([["google_cloud", state]]),
+      setup: new Map([["atlassian", state]]),
       guarded: false,
       trafficKnown: true,
       seatOf: () => undefined,
@@ -115,7 +115,7 @@ function googleCloudTool(state: SetupToolState): Tool {
 // account's fields one by one, and Have ready reads Client ID twice.
 test("Have ready says each question once, however many accounts it is asked for", () => {
   for (const accounts of [["main"], ["main", "eu"]]) {
-    render(<BeforeYouStart tool={googleCloudTool(asksForEach(accounts))} />);
+    render(<BeforeYouStart tool={atlassianTool(asksForEach(accounts))} />);
     const ready = screen.getByRole("region", { name: "What you need" });
     const items = within(ready).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual(["Client ID"]);

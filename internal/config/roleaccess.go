@@ -31,7 +31,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return []string{"jira", "confluence", "google_cloud", "ssh"}
+	return []string{"jira", "confluence", "ssh"}
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -47,10 +47,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	case "confluence":
 		if in.Confluence != nil {
 			return "spaces", in.Confluence.Spaces
-		}
-	case "google_cloud":
-		if in.GoogleCloud != nil {
-			return "projects", in.GoogleCloud.Projects
 		}
 	case "ssh":
 		if in.SSH != nil {
@@ -72,9 +68,8 @@ func SeatScopeRequired(lane string) bool {
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
-// Google Cloud's, whose roles are granted per project and so on none without
-// one, and SSH's, whose certificates name one principal per host.
-var scopeRequiredLanes = []string{"google_cloud", "ssh"}
+// SSH's, whose certificates name one principal per host.
+var scopeRequiredLanes = []string{"ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
 // where required says the lane needs one.
@@ -136,10 +131,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 	case "confluence":
 		if in.Confluence != nil {
 			return &in.Confluence.Enabled
-		}
-	case "google_cloud":
-		if in.GoogleCloud != nil {
-			return &in.GoogleCloud.Enabled
 		}
 	case "ssh":
 		if in.SSH != nil {

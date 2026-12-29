@@ -455,8 +455,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
 			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "28.7s" {
-		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.7s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "28.9s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.9s: "+
 			"restate it", got, strings.Join(parts, ", "))
 	}
 }

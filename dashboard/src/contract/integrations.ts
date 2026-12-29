@@ -127,6 +127,8 @@ export interface ReconcileStatus {
   outcome?: string;
   attempts?: number;
   last_error?: string;
+  /** `last_error` in a person's words, where the engine knows what it comes to. */
+  last_problem?: string;
   /**
    * What the last failed disconnect pass was held by: `vendor` (the
    * third-party app's half) or `settings` (the company's settings refused the
@@ -238,7 +240,6 @@ export interface IntegrationRow {
  */
 export const INTEGRATION_TOOLS = {
   atlassian: ["atlassian", "confluence", "jira", "forge"],
-  google_cloud: ["google_cloud"],
   ssh: ["ssh"],
 } as const;
 
@@ -249,7 +250,6 @@ export const INTEGRATION_TOOLS = {
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
   atlassian: "Atlassian",
-  google_cloud: "Google Cloud",
   ssh: "SSH",
 };
 

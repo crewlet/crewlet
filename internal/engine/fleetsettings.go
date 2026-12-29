@@ -16,9 +16,12 @@ import (
 
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -206,6 +209,9 @@ func (s seenStream) left(now time.Time) bool {
 	return !s.marked.IsZero() && now.Sub(s.marked) >= fleetSettingsQuiet
 }
 
+// short reports whether it asks for more copies than it has servers, with none on its way to it: one that it had is gone for good.
+func (s seenStream) short() bool { return !s.Moving && s.Placed < s.Copies }
+
 // closed is the servers that are to have a copy of it and haven't opened one, though none is being made.
 func (s seenStream) closed() (servers []string) {
 	if s.Moving || s.Filling() {
@@ -259,16 +265,21 @@ type fleetSettingsDuty struct {
 	claimed time.Time         // when it last asked, by this machine's clock
 	records coord.FleetSettingsRecords
 	streams streamSettings
-	// ask is what the broker's servers say of their stores ([FleetBroker.members]).
-	ask  func(ctx context.Context, streams []jetstream.FleetStream, copies int) (*brokerMembers, error)
-	node string
-	now  func() time.Time // the fleet's time
+	// ask is what the broker's servers say of their stores ([FleetBroker.members]), rests who of the nodes that run goes by more
+	// copies of each stream than so many ([FleetSettings.restsOnCopies]), and audit puts a change of the settings on record.
+	ask   func(ctx context.Context, streams []jetstream.FleetStream, copies int) (*brokerMembers, error)
+	rests func(ctx context.Context, copies int) (*CopiesRestedOn, []string, error)
+	audit func(ctx context.Context, change types.FleetSettingsChanged)
+	node  string
+	now   func() time.Time // the fleet's time
 
 	// seen is every stream there is, by name, nil while this node doesn't hold the duty. said is what the servers
 	// answered at this look, and unsaid why they couldn't be asked: neither where no copy is to be made or given up.
 	seen   map[string]seenStream
 	said   *brokerMembers
 	unsaid error
+	// resting is who keeps the streams from asking for as few copies as they have servers ([fleetSettingsDuty.fits]), nil for nobody.
+	resting *CopiesRestedOn
 
 	raises *fleetSettingsRaises
 
@@ -338,7 +349,11 @@ func (e *Engine) startFleetSettings(ctx context.Context) {
 		return
 	}
 	f := &fleetSettingsDuty{claim: e.workerDuty(fleetSettingsDutyName, fleetSettingsDutyTTL), records: e.backends.Fleet,
-		streams: streams, ask: e.FleetBroker().members, node: e.id, now: func() time.Time { return coord.CutAt(e.FleetTime()) },
+		streams: streams, ask: e.FleetBroker().members, rests: e.FleetSettings().restsOnCopies,
+		audit: func(ctx context.Context, change types.FleetSettingsChanged) {
+			operator.Audit(ctx, e.backends.Queue, types.NewFleetSettingsChanged(change))
+		},
+		node: e.id, now: func() time.Time { return coord.CutAt(e.FleetTime()) },
 		raises: &e.fleetSettingsRaised, heard: make(chan struct{}, 1)}
 	said := ""
 	f.loop = startLoop(ctx, f.wait, func(ctx context.Context) time.Duration {
@@ -394,12 +409,20 @@ func (f *fleetSettingsDuty) hear(ctx context.Context) (current bool) {
 	}
 	for u := range updates {
 		current = current || u.Current
-		select {
-		case f.heard <- struct{}{}:
-		default:
-		}
+		f.wake()
 	}
 	return current
+}
+
+// wake has it look now. Nil-safe.
+func (f *fleetSettingsDuty) wake() {
+	if f == nil {
+		return
+	}
+	select {
+	case f.heard <- struct{}{}:
+	default:
+	}
 }
 
 // look takes one look, and answers when the next is due.
@@ -438,12 +461,12 @@ func (f *fleetSettingsDuty) holds(ctx context.Context) (bool, error) {
 	return f.claim(ctx)
 }
 
-// fleetWanted is what the fleet is to have: the version of its record, what that gives, and the same as a file that gives
-// nothing else would have it.
+// fleetWanted is what the fleet is to have: its record, what that gives, and the same as a file that gives nothing else
+// would have it.
 type fleetWanted struct {
-	version uint64
-	given   config.FleetSettings
-	over    *config.Bootstrap
+	record coord.FleetSettings
+	given  config.FleetSettings
+	over   *config.Bootstrap
 }
 
 // wanted reads it.
@@ -452,7 +475,7 @@ func (f *fleetSettingsDuty) wanted(ctx context.Context) (fleetWanted, error) {
 	if err != nil {
 		return fleetWanted{}, fmt.Errorf("read what the fleet is to have: %w", err)
 	}
-	out := fleetWanted{version: set.Version}
+	out := fleetWanted{record: set}
 	if out.given, err = config.ReadFleetSettings(set.Settings); err != nil {
 		return out, err
 	}
@@ -468,7 +491,7 @@ func (f *fleetSettingsDuty) bring(ctx context.Context, want fleetWanted, was coo
 	asks, cancel := context.WithTimeout(ctx, fleetSettingsPass-fleetSettingsKeep)
 	defer cancel()
 	now, onItsWay := f.now(), false
-	is := coord.FleetSettingsState{Of: want.version, Settings: map[string]coord.FleetSettingState{}, Node: f.node, At: now,
+	is := coord.FleetSettingsState{Of: want.record.Version, Settings: map[string]coord.FleetSettingState{}, Node: f.node, At: now,
 		Version: was.Version}
 	streams, err := f.streams.FleetStreams(asks)
 	if err != nil {
@@ -478,8 +501,14 @@ func (f *fleetSettingsDuty) bring(ctx context.Context, want fleetWanted, was coo
 	}
 	f.hearStores(asks, streams, want.over)
 	f.take(streams)
+	wrote, failed := f.remembers(asks, want)
+	if wrote {
+		return true, was, nil
+	}
 	uncounted := f.counts(asks)
-	var failed error
+	if uncounted == nil {
+		uncounted = f.fits(asks, want.over.Stream.Replicas)
+	}
 	for _, s := range fleetSettingTable() {
 		to := s.gives(want.over)
 		at := f.stands(s, to)
@@ -496,7 +525,7 @@ func (f *fleetSettingsDuty) bring(ctx context.Context, want fleetWanted, was coo
 		if to > 0 && at.Done < at.Streams {
 			at.Waits = coord.FitText(waits, coord.MaxFleetSettingWaitsBytes)
 			at.Since = before.Since
-			if was.Of != want.version || at.Done > before.Done || before.Since.IsZero() || f.latest(s).Sub(before.Since) >= fleetSettingsQuiet {
+			if was.Of != want.record.Version || at.Done > before.Done || before.Since.IsZero() || f.latest(s).Sub(before.Since) >= fleetSettingsQuiet {
 				at.Since = now
 			}
 		}
@@ -532,7 +561,7 @@ func unlistedSettings(want fleetWanted, was coord.FleetSettingsState, now time.T
 		switch asked := s.gives(want.over) > 0; {
 		case !asked:
 			at.Since, at.Waits = time.Time{}, ""
-		case was.Of != want.version:
+		case was.Of != want.record.Version:
 			at.Streams, at.Done, at.Since = max(at.Streams, 1), 0, now
 			fallthrough
 		case at.Done < at.Streams:
@@ -546,7 +575,7 @@ func unlistedSettings(want fleetWanted, was coord.FleetSettingsState, now time.T
 // hearStores asks the broker's servers what each holds, where the fleet is to have anything or a copy is being made: A SERVER
 // MAY REFUSE A CHANGE THAT THE STREAM'S LEADER HAS, and one that was away when it came may do so once it is back.
 func (f *fleetSettingsDuty) hearStores(ctx context.Context, streams []jetstream.FleetStream, want *config.Bootstrap) {
-	f.said, f.unsaid = nil, nil
+	f.said, f.unsaid, f.resting = nil, nil, nil
 	if slices.ContainsFunc(fleetSettingTable(), func(s fleetSetting) bool { return s.gives(want) > 0 }) ||
 		slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool { return s.Moving || s.Filling() }) {
 		f.said, f.unsaid = f.ask(ctx, streams, want.Stream.Replicas)
@@ -579,19 +608,96 @@ func (f *fleetSettingsDuty) take(streams []jetstream.FleetStream) {
 	}
 }
 
+// fleetSettingsAuthor is who set the fleet to what its streams had ([fleetSettingsDuty.remembers]), by the name that people read.
+var fleetSettingsAuthor = iam.Actor{Name: "Crewlet", Kind: iam.ActorSystem}
+
+// remembers sets the fleet to as many copies as its streams had, where one of them has lost a server for good and nobody ever said how
+// many there are to be, and reports whether the next look has another record to go by.
+//
+// WHAT NOBODY SETS STAYS AS IT IS, and the streams are about to ask for less ([fleetSettingsDuty.fits]): nothing else would say then what
+// they are to come back to.
+func (f *fleetSettingsDuty) remembers(ctx context.Context, want fleetWanted) (bool, error) {
+	had, short := 0, false
+	for _, stream := range f.seen {
+		had, short = max(had, stream.Copies), short || stream.short()
+	}
+	if !short || want.over.Stream.Replicas > 0 {
+		return false, nil
+	}
+	change, err := want.given.Change(map[string]any{"stream": map[string]any{"replicas": had}})
+	if err != nil {
+		return false, err
+	}
+	set := want.record
+	if set.Settings, err = change.Is.Text(); err != nil {
+		return false, err
+	}
+	set.By, set.ByKind, set.OperatorID, set.At = fleetSettingsAuthor.Name, fleetSettingsAuthor.Kind, "", f.now()
+	_, ok, err := f.records.SetFleetSettings(ctx, set)
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("set the fleet to the %d copies that its streams had: %w", had, err)
+	case ok:
+		log.WarnContext(ctx, "fleet_copies_remembered", "setting", fleetCopies, "is", had,
+			"detail", "a server is gone for good, and the streams go on with as many copies as there are others until there is one more")
+		f.audit(ctx, types.FleetSettingsChanged{ActorName: set.By, ActorKind: string(set.ByKind), Outcome: types.AuditApplied,
+			Settings: []types.FleetSettingMove{{Name: fleetCopies, After: strconv.Itoa(had)}}})
+	}
+	return true, nil
+}
+
 // counts has each stream count for as many copies as hold all of it by now ([jsprovision.WholeCopies]), whoever asked for
 // them, and whether or not anybody still does.
 func (f *fleetSettingsDuty) counts(ctx context.Context) error {
+	full := func(s seenStream) int { return min(s.full, s.Copies) }
+	return f.settle(ctx, func(s seenStream) bool { return full(s) > s.Sure }, func(ctx context.Context, s *seenStream) error {
+		if err := f.streams.SetStreamSure(ctx, s.Name, full(*s), s.left(f.now())); err != nil {
+			return err
+		}
+		s.Sure, s.nearer, s.came = full(*s), f.now(), true
+		return nil
+	})
+}
+
+// fits has each stream ask for no more copies than it has servers, once the fleet is set to a number that it comes back to.
+//
+// ONE THAT ASKS FOR MORE TAKES NO NEW READER: the broker keeps what a reader has read in as many copies, and refuses it. So it would be
+// after a server is gone for good, until the broker counts another one, which takes five minutes at least and may be never. NOTHING IS
+// LOST BY IT: the same servers have the stream, and as many of them have to confirm a write. A node that goes by more copies
+// ([CopiesRestedOn]) couldn't start again, though, so the streams stay as they are for it.
+func (f *fleetSettingsDuty) fits(ctx context.Context, set int) (err error) {
+	fewest := math.MaxInt
+	for _, stream := range f.seen {
+		if stream.short() {
+			fewest = min(fewest, stream.Placed)
+		}
+	}
+	if set == 0 || fewest == math.MaxInt {
+		return nil
+	}
+	if f.resting, _, err = f.rests(ctx, fewest); err != nil || f.resting != nil {
+		return err
+	}
+	return f.settle(ctx, seenStream.short, func(ctx context.Context, s *seenStream) error {
+		if err := f.streams.SetStreamCopies(ctx, s.Name, s.Placed, s.left(f.now())); err != nil {
+			return err
+		}
+		log.InfoContext(ctx, "fleet_stream_fitted", "stream", s.Name, "was", s.Copies, "is", s.Placed)
+		s.Copies, s.Sure, s.Moving, s.nearer = s.Placed, min(s.Sure, s.Placed), true, f.now()
+		return nil
+	})
+}
+
+// settle has write change each stream that is due, which then says what the stream has. One that the broker refuses to change is passed
+// over, and the first write that nobody answered ends it: the next one would wait as long.
+func (f *fleetSettingsDuty) settle(ctx context.Context, due func(seenStream) bool, write func(context.Context, *seenStream) error) error {
 	for _, name := range slices.Sorted(maps.Keys(f.seen)) {
 		stream := f.seen[name]
-		full := min(stream.full, stream.Copies)
-		if stream.Unread != nil || full <= stream.Sure || f.said.refuses(stream.FleetStream, false, "") != "" {
+		if stream.Unread != nil || !due(stream) || f.said.refuses(stream.FleetStream, false, "") != "" {
 			continue
 		}
-		err := f.within(ctx, func(ctx context.Context) error { return f.streams.SetStreamSure(ctx, name, full, stream.left(f.now())) })
-		switch {
+		switch err := f.within(ctx, func(ctx context.Context) error { return write(ctx, &stream) }); {
 		case err == nil:
-			stream.Sure, stream.nearer, stream.came = full, f.now(), true
 			f.seen[name] = stream
 		case errors.Is(err, jetstream.ErrNotFull) || errors.Is(err, jetstream.ErrCopyTakenAnew) || brokerRefuses(err) != "":
 		default:
@@ -854,6 +960,9 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) (waits string, ho
 	unplaced := ""
 	if len(short) > 0 {
 		unplaced = "the broker has found no server for every copy of " + words.AndMore(short, 1)
+		if f.resting != nil {
+			unplaced += ", and " + f.resting.need()
+		}
 	}
 	waits = cmp.Or(first(copyBehind), unplaced, first(copyUnsaid), cantKeep(refused, s.said(to)), unheard(f.unsaid), first(copyApart))
 	if waits != "" || len(full) == 0 {

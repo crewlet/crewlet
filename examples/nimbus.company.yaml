@@ -418,14 +418,12 @@ scheduling:
 # talks as the human seat they hold, so the founder below needs no contact
 # identity to be reached: she is ``@jane-founder``.
 #
-# ONE AXIS, as the tracker and the knowledge base below are: ``vendor``
-# (a connected module that is a chat) REPLACES Chatlet rather than joining
-# it, and a company naming ``chatlet`` beside one is refused — with two
-# live chat homes a person replies where the agents are not reading.
+# ONE AXIS, as the tracker and the knowledge base below are: the name of a
+# connection here REPLACES Chatlet.  An app connected and not named stays
+# beside it, where an agent answers whoever names it.
 #
-# An unset ``backend`` DERIVES the same answer from the absence of a vendor
-# chat block; it is written out because this is the reference example and a
-# reader should see the choice rather than infer it.
+# An unset ``backend`` is the same answer; it is written out because this is the
+# reference example and a reader should see the choice rather than infer it.
 #
 # Each unit's room is the ``channel`` it names in the org chart below: the
 # engine creates and staffs it — every seat in the unit's subtree and its

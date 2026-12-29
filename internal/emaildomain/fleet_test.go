@@ -28,7 +28,7 @@ func arrival(t testing.TB, i int) email.Arrival {
 	seat := fmt.Sprintf("person-%d", i)
 	text := fmt.Sprintf("Text %d", i)
 	return email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoPerson, Seat: seat, Name: seat,
-		Address: address(t, seat+"@example.com"), Proof: "dkim"}, Copy: text}, With: "prompt 1", SPF: true,
+		Address: address(t, seat+"@example.com"), Proof: "dkim"}, Copy: text}, With: "prompt 1", SPF: true, Own: true,
 		Kind: email.KindMail, Subject: "Subject", MessageID: fmt.Sprintf("%d@mail.example", i), Date: monday,
 		To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}

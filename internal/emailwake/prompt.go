@@ -58,6 +58,9 @@ func (Prompt) DigestBody(_, body string) string { return body }
 func (Prompt) DigestNote(m map[string]string) string {
 	t := telling{Inbound: notify.Inbound{Metadata: m}, who: email.Who(m[whoField])}
 	note := "from " + t.from()
+	if t.isDoubted() {
+		note += ", a colleague's address, though nothing shows that they sent it to you now" + t.because()
+	}
 	if by := t.waits(); by != "" {
 		note += "; they wait for an answer until " + by
 	}
@@ -150,6 +153,10 @@ func (t *telling) from() string {
 	return from
 }
 
+// isDoubted is whether an outsider has the address of a colleague, and because why they are one.
+func (t *telling) isDoubted() bool { return t.Metadata[doubtField] != "" }
+func (t *telling) because() string { return email.Doubt(t.Metadata[doubtField]).Because() }
+
 // waits is until when whoever wrote waits for an answer, and nothing where nobody does.
 func (t *telling) waits() string {
 	if t.who.Program() {
@@ -169,6 +176,12 @@ func (t *telling) ofOneThatCame() {
 		t.say("**Email.** An email came for you from the site ", t.quoted(seatField), ", at the address that `",
 			toolname.SignUpEmail, "` gave you for it.")
 	default:
+		if t.isDoubted() {
+			t.say("**Email.** An email came for you from the address of one of the company's own people. NOTHING SHOWS THAT "+
+				"THEY SENT IT TO YOU NOW", t.because(), ". So it counts as an email from outside. If they need more than somebody "+
+				"outside gets, tell them to ask you in chat.")
+			break
+		}
 		t.say("**Email.** Somebody outside the company wrote you an email.")
 	}
 	if t.Metadata[threadField] != t.Metadata[emailField] {

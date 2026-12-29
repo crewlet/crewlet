@@ -241,6 +241,14 @@ export function fieldKind(r: SetupRequirement): ValueFieldKind {
   return valueKind(r.kind as Exclude<SetupRequirementKind, "consent" | "redirect">);
 }
 
+/**
+ * What an empty box shows of the value the app writes. AN ADDRESS WITHOUT ITS
+ * SCHEME, which the kit's box draws in front of it and would say twice.
+ */
+export function exampleIn(r: SetupRequirement): string | undefined {
+  return fieldKind(r) === "url" ? r.example?.replace(/^https:\/\//i, "") : r.example;
+}
+
 /** The root font size in px, which the layout's rem split is read in. */
 function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -534,6 +542,7 @@ export function SetupForm({
   stepsOpen,
   onStepsOpen,
   rotate,
+  rotateAt,
   to,
   onClose,
   onDone,
@@ -569,6 +578,8 @@ export function SetupForm({
    * the toast says the credentials were rotated.
    */
   rotate?: string;
+  /** Where the settings hold the key to replace, where the reason names one: its field is brought in view. */
+  rotateAt?: string | undefined;
   /**
    * What the connection being made is to, where its name doesn't say it: until it
    * is made, the engine is told on every request.
@@ -850,14 +861,22 @@ export function SetupForm({
   }
   const [busy, setBusy] = useState(false);
   // The disclosure is closed until somebody opens it, or until a submission
-  // is refused for a field inside it.
-  const [moreOpen, setMoreOpen] = useState(false);
+  // is refused for a field inside it, unless the key to replace is there.
+  const [moreOpen, setMoreOpen] = useState(
+    () => rotateAt !== undefined && folded.some(({ r }) => r.config_path === rotateAt),
+  );
   const onMoreToggle = (e: React.SyntheticEvent<HTMLDetailsElement>) => {
     setMoreOpen(e.currentTarget.open);
   };
   const [error, setError] = useState("");
   // WHAT THE APP SAID about the value in each credential box, by value key.
   const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | "checking">>({});
+  // AN ANSWER IS BROUGHT IN VIEW WITH THE BUTTONS under it, which it moves down.
+  const [tested, setTested] = useState(0);
+  const footRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tested > 0) footRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [tested]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // Whether the banner counts the unanswered fields a submit marked. See [bannerText].
   const [counting, setCounting] = useState(false);
@@ -1000,10 +1019,10 @@ export function SetupForm({
         return next;
       });
     }
-    // A VERDICT IS ABOUT THE VALUES IT CHECKED: typing over one makes it a
-    // verdict about something no longer in the box, whether this field's own
-    // or a check this field is part of.
-    const stale = [key, ...checksMadeWith(section, r.field)];
+    // A VERDICT IS ABOUT THE VALUES IT CHECKED, and a check is sent all that is typed
+    // in its section: typing over any of it makes the verdict one about something
+    // no longer in the box.
+    const stale = (ownBy.get(sectionKey(section)) ?? []).map((o) => valueKey(section, o));
     setVerdicts((was) => {
       if (!stale.some((k) => k in was)) return was;
       const next = { ...was };
@@ -1087,6 +1106,18 @@ export function SetupForm({
       fields[hit.key] = text ? asSentence(text) : NEEDED;
     }
     return { fields, rest: rest.join("\n") };
+  }
+
+  /**
+   * Put a refusal under the field it is about, and open the fold that field is in. False
+   * where the form shows no such field.
+   */
+  function underItsField({ path, said }: { path: string; said: string }): boolean {
+    const at = onForm().find(({ r }) => r.config_path === path);
+    if (!at) return false;
+    setFieldErrors((was) => ({ ...was, [at.key]: said }));
+    if (!at.r.connect) setMoreOpen(true);
+    return true;
   }
 
   /**
@@ -1288,23 +1319,16 @@ export function SetupForm({
       // input.
       const located = fieldRefusal(err);
       if (located) {
-        const { path, said } = located;
-        const found = sections
-          .flatMap((section) => (ownBy.get(sectionKey(section)) ?? []).map((r) => ({ section, r })))
-          .find(({ r }) => r.config_path === path);
-        const target = found?.r;
-        if (found && target) {
-          // A GENERATED CREDENTIAL HAS NO FIELD TO SIT UNDER, and it is
-          // exactly the one the engine refuses this way, because the
-          // operator never sees the slot it will not overwrite. Beside a
-          // field that is not rendered, the refusal was invisible.
-          if (!editable(found.section, target)) {
-            setError(said);
-            return;
-          }
-          setFieldErrors({ [valueKey(found.section, target)]: said });
-          // An error inside the disclosure is an error nobody can see.
-          if (!target.connect) setMoreOpen(true);
+        if (underItsField(located)) return;
+        // A GENERATED CREDENTIAL HAS NO FIELD TO SIT UNDER, and it is
+        // exactly the one the engine refuses this way, because the
+        // operator never sees the slot it will not overwrite. Beside a
+        // field that is not rendered, the refusal was invisible.
+        const owned = sections.some((section) =>
+          (ownBy.get(sectionKey(section)) ?? []).some((r) => r.config_path === located.path),
+        );
+        if (owned) {
+          setError(located.said);
           return;
         }
       }
@@ -1334,6 +1358,7 @@ export function SetupForm({
   }
 
   const banner = bannerText();
+  const checks = onForm().filter(({ r }) => r.checkable);
   return (
     // IN PLACE, in the tool's own pane: the directory stays beside it, and the
     // header above it already names the tool, so the form's heading names
@@ -1498,25 +1523,48 @@ export function SetupForm({
           )}
         </div>
       </AsideLayout>
-      <div className="int-setup-actions">
-        <Button
-          variant="ghost"
-          onClick={onClose}
-          disabledReason={busy ? waiting.reason : undefined}
-        >
-          Cancel
-        </Button>
-        <Button variant="primary" type="submit" disabled={busy}>
-          {busy
-            ? connecting && !alone
-              ? "Connecting"
-              : "Saving"
-            : connecting
-              ? alone
-                ? "Save and turn on"
-                : "Connect"
-              : "Save"}
-        </Button>
+      <div ref={footRef} className="int-setup-foot">
+        {checks.map(({ section, key }) => {
+          const verdict = verdicts[key];
+          return verdict === undefined || verdict === "checking" ? null : (
+            <div key={key} className="int-setup-tested">
+              {checks.length > 1 && <h4 className="t-label">{section.name}</h4>}
+              <VerdictResult verdict={verdict} />
+            </div>
+          );
+        })}
+        <div className="int-setup-actions">
+          {checks.length > 0 && (
+            <div className="int-setup-test">
+              <TestControl
+                checks={checks.map(({ section, r }) => ({
+                  label: checkLabel(r),
+                  blocked: checkBlocked(r, missingFor(section, r)),
+                  run: () => void check(section, r),
+                }))}
+                testing={checks.some(({ key }) => verdicts[key] === "checking")}
+              />
+            </div>
+          )}
+          <Button
+            variant="ghost"
+            onClick={onClose}
+            disabledReason={busy ? waiting.reason : undefined}
+          >
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" disabled={busy}>
+            {busy
+              ? connecting && !alone
+                ? "Connecting"
+                : "Saving"
+              : connecting
+                ? alone
+                  ? "Save and turn on"
+                  : "Connect"
+                : "Save"}
+          </Button>
+        </div>
       </div>
     </form>
   );
@@ -1569,7 +1617,7 @@ export function SetupForm({
 
   /** What a place in a section's words is filled with: what the box holds, else the field's default. */
   function placed(section: SetupSection, field: string, settled?: string): string {
-    const held = values[refKey(section, field)] || defaultOf(section, field);
+    const held = addressed(section, field) || defaultOf(section, field);
     return settled === undefined ? held : settledBy(siblingOf(section, field), held, settled);
   }
 
@@ -1583,6 +1631,15 @@ export function SetupForm({
     if (settled !== undefined) return placed(section, field, settled);
     const typed = (values[refKey(section, field)] ?? "").trim();
     return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
+  }
+
+  /** A section's words with their places filled in. */
+  function wordsIn(section: SetupSection, text: string): string {
+    return fillTemplate(
+      text,
+      (field, settled) => placed(section, field, settled),
+      (field) => siblingOf(section, field),
+    );
   }
 
   /** A vendor link's address in a section, once each place has a value; "" until then. */
@@ -1606,11 +1663,7 @@ export function SetupForm({
 
   function stepFill(text: string): string {
     const owner = stepSection(text);
-    if (!owner) return text;
-    return fillTemplate(
-      text,
-      (field, settled) => addressed(owner, field, settled) || defaultOf(owner, field),
-    );
+    return owner ? wordsIn(owner, text) : text;
   }
 
   /** A section's fields in order. */
@@ -1628,10 +1681,14 @@ export function SetupForm({
 
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
-    const fill = (text: string) =>
-      fillTemplate(text, (field, settled) => placed(section, field, settled));
     const shown = publicView(r);
-    const help = <FieldHelp r={r} fill={fill} resolveUrl={(url) => urlIn(section, url)} />;
+    const help = (
+      <FieldHelp
+        r={r}
+        fill={(text) => wordsIn(section, text)}
+        resolveUrl={(url) => urlIn(section, url)}
+      />
+    );
     return (
       <div
         key={key}
@@ -1673,7 +1730,7 @@ export function SetupForm({
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].
-              placeholder={onlyHeld(r) ? HELD : r.example}
+              placeholder={onlyHeld(r) ? HELD : exampleIn(r)}
               references={r.sealed_only ? [] : secretNames}
               onReferencesNeeded={refreshSecrets}
               // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
@@ -1717,15 +1774,12 @@ export function SetupForm({
             />,
           )
         ) : null}
-        {r.checkable && editable(section, r) && (
-          <KeyCheck
-            verdict={verdicts[key]}
-            onTest={() => void check(section, r)}
-            keeps={r.kind === "secret" && r.present === true && (values[key] ?? "").trim() === ""}
-            label={checkLabel(r)}
-            blocked={checkBlocked(r, missingFor(section, r))}
-          />
-        )}
+        {r.checkable &&
+          editable(section, r) &&
+          onlyHeld(r) &&
+          (values[key] ?? "").trim() === "" && (
+            <span className="t-caption">A key is stored. Leave this empty to keep it.</span>
+          )}
       </div>
     );
   }
@@ -1799,17 +1853,6 @@ export function SetupForm({
   }
 
   /**
-   * The keys of the checks in this section made with `field` beside the
-   * credential they are about (see `check_with`), whose verdict a change to
-   * `field` makes stale.
-   */
-  function checksMadeWith(section: SetupSection, field: string): string[] {
-    return (ownBy.get(sectionKey(section)) ?? [])
-      .filter((other) => other.checkable && other.check_with?.includes(field))
-      .map((other) => valueKey(section, other));
-  }
-
-  /**
    * The labels of the fields a check of `r` still needs, in form order: the
    * credential itself and every field it is checked with.
    *
@@ -1877,6 +1920,13 @@ export function SetupForm({
       // what to do where the engine says. An answer it did not write says who
       // answered ([RestError.unanswered]).
       const turned = err instanceof RestError && !err.unanswered ? err : null;
+      // A VALUE REFUSED FOR ITS SHAPE is marked where a save marks it, so that the
+      // same sentence does not stand twice once both were pressed.
+      const located = turned && fieldRefusal(turned);
+      if (located && underItsField(located)) {
+        setVerdicts(({ [key]: _, ...others }) => others);
+        return;
+      }
       const action = turned?.detail ? turned.hint : undefined;
       setVerdicts((was) => ({
         ...was,
@@ -1889,55 +1939,45 @@ export function SetupForm({
         },
       }));
     }
+    setTested((n) => n + 1);
   }
 }
 
 /**
- * A Test control, named for what it checks ([checkLabel]), and what the app
- * said about the values in the boxes.
+ * The Test control among the form's own buttons, named for what it checks
+ * ([checkLabel]). What the app said about the values in the boxes stands above it
+ * ([VerdictResult]).
+ *
+ * ONE CONTROL FOR THE WHOLE FORM, where a person has everything typed: beside
+ * the field a check is told of, it was folded away with one the form asks last.
+ * A form over several surfaces checks each of them that has what it needs.
  *
  * A TEST OF THE BOX, NEVER OF THE STORE: an empty box over a held key has
- * nothing to send, so the control waits for a value (`blocked`), and says the
- * held one stays when nothing is typed (`keeps`).
- *
- * ONE CONTROL FOR VALUES CHECKED TOGETHER: it waits for every field the check
- * is made with, and the one result it shows is about all of them, in the
- * engine's words, which name the part that failed.
+ * nothing to send, so the control waits for a value (`blocked`).
  */
-function KeyCheck({
-  verdict,
-  onTest,
-  keeps,
-  label,
-  blocked,
+function TestControl({
+  checks,
+  testing,
 }: {
-  verdict: SetupVerdict | "checking" | undefined;
-  onTest: () => void;
-  keeps: boolean;
-  /** What the control checks ([checkLabel]). */
-  label: string;
-  /** Why it cannot run yet ([checkBlocked]), undefined once it can. */
-  blocked: string | undefined;
+  checks: {
+    /** What it checks ([checkLabel]). */
+    label: string;
+    /** Why it cannot run yet ([checkBlocked]), undefined once it can. */
+    blocked: string | undefined;
+    run: () => void;
+  }[];
+  testing: boolean;
 }) {
+  const ready = checks.filter((c) => c.blocked === undefined);
   return (
-    <div className="int-key-check">
-      <Button
-        size="small"
-        variant="secondary"
-        disabledReason={blocked}
-        disabled={verdict === "checking"}
-        onClick={() => {
-          if (blocked === undefined) onTest();
-        }}
-      >
-        {verdict === "checking" ? "Testing" : label}
-      </Button>
-      {verdict !== undefined && verdict !== "checking" ? (
-        <VerdictResult verdict={verdict} />
-      ) : keeps ? (
-        <span className="t-caption">A key is stored. Leave this empty to keep it.</span>
-      ) : null}
-    </div>
+    <Button
+      variant="secondary"
+      disabledReason={ready.length === 0 ? checks[0]?.blocked : undefined}
+      disabled={testing}
+      onClick={() => ready.forEach((c) => c.run())}
+    >
+      {testing ? "Testing" : checks.length > 1 ? "Test" : checks[0]?.label}
+    </Button>
   );
 }
 

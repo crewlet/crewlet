@@ -111,7 +111,7 @@ test("an integration whose client last signed in elsewhere says so under the add
 });
 
 test("an integration whose client lists the address now, or a reader not told notices, reads none", async () => {
-  mount("google_cloud");
+  mount("acme_cloud");
   await afterMicrotasks();
   expect(screen.queryByText("Redirect URI out of date")).toBeNull();
   cleanup();

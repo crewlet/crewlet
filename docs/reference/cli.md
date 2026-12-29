@@ -21,7 +21,8 @@ subcommand below is served by it.
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
 | `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. Nor does it where another node serves the log as it is and this one had read more: `-discard` then gives that up here. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
+| `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -1036,7 +1037,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints who made it by the store's list, and **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1058,6 +1059,8 @@ crewlet module pack DIR [-o FILE]
 ```
 
 Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has them, `module.wasm` and its products' files, `products/NAME.yaml`; anything else in the folder is left out. The same files always make the same package.
+
+It writes nothing where the engine would refuse the module, and names all that is wrong at once: each file that is missing, each fault of `module.yaml` with its line, and a program that no node could run. Otherwise it prints what a company is asked before it installs the module: the hosts, the secrets, and what agents will be able to do. It needs no running engine.
 
 ### `crewlet module push`
 
@@ -1089,7 +1092,7 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. One that doesn't is asked again for up to a minute. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 
@@ -2086,7 +2089,7 @@ crewlet: nothing was done yet: run this again with -confirm node-c
 | `-confirm <node>` | The node id again: remove it |
 | `-now` | Don't wait for the work it runs: its turns and what its agents run in boxes there are ended, and run again elsewhere |
 | `-without-roles` | Remove it although no other node has a role that the company needs, and do without each that was named |
-| `-without-copies` | Remove one that is down although nothing else may have a copy of something, which is lost for good then. Of a node that runs nothing is lost: others are given it first |
+| `-without-copies` | Remove one that is down although nothing else may have a copy of something, or it had read records that a state log doesn't hold, which are lost for good then. Of a node that runs nothing is given up: others are given its copies first, and it answers for those records before it goes |
 | `-wait` | Go on until it is removed (`remove`) or counts again (`readmit`), printing how far it is whenever that changes |
 
 The fleet goes on with a removal whether or not anybody waits. Asked once more for a node that is on its way out, the command says how far it is, and has it hurry, or go without what you name, where you confirm that. With `-wait` it fails where the removal has waited for the same thing for half an hour, where somebody takes it back, and where the node you ask is the one that goes: `-api` names another. `removals` lists every node that was removed until it is had back.
@@ -2272,7 +2275,7 @@ With email on in the settings, the last two parts say [whether anybody gets in](
 
 An `on`, `off`, `stop` or `resume` the node gave no answer to may have been done: `status` says.
 
-**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, how far the email got, and why, and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
+**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, why an email from a colleague's address counts as [an outsider's](../concepts/email.md#who-wrote), how far the email got, and why, and of one that waits to leave when the next try is at the earliest. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
 
 **`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
 
@@ -2371,7 +2374,7 @@ crewlet chatlet channels|read|post|search|erase|prune|retention
 
 The company's own chat from a shell: the
 [`chat.backend: chatlet`](../concepts/chatlet.md) axis. On a company whose chat is
-a vendor's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) refuses the writes the same way; a node without the `ingress` role serves no chat route.
+a connection's or `none`, chat's routes and tools are never registered, so every verb is refused and names `chat.backend`. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) refuses the writes the same way; a node without the `ingress` role serves no chat route.
 
 **Every verb talks to a running node**, as `crewlet budgets` and
 [`crewlet worklet purge`](#crewlet-worklet-purge) do: rooms and messages are the state log's, so a write is a record the broker arbitrates and every data node applies, and on the default topology that broker is in the engine's process with no listener. Opening the store instead hits a locked database or writes rows the log never carried.
@@ -2518,7 +2521,7 @@ room's depends on what the room had, which the command does not read.
 ## `crewlet retention`
 
 ```
-crewlet retention status|snapshots|ack|evict|readmit|reanchor|verify
+crewlet retention status|snapshots|ack|evict|readmit|reanchor|adopt-snapshot|verify
     [<config.yaml>] [-api URL]
 ```
 
@@ -2535,7 +2538,8 @@ engine, which binds no socket. The exception is `verify --restore`, which reads 
 
 A domain this node **refuses** leads with the
 refusal's own sentence, and for a `wrong_stream` the finding behind it
-(`recreated`, `ahead_of_log`, `log_diverged`, `generation_passed`):
+(`recreated`, `ahead_of_log`, `log_diverged`, `read_before`,
+`generation_passed`):
 
 ```
 NOT READY pages: wrong_stream (recreated): pages's rows are keyed to the stream created at … and the broker's CREWLET_PAGES_LOG was created at …
@@ -2618,7 +2622,8 @@ each of them a line too where there are several.
 Its own verb because the repository is per
 node: *which of my machines can donate, and how old is what they hold*. A node with no artefact still gets a row carrying the reason:
 `sole_node`, `lagging`, `unhydrated`, `deferred`, `insufficient_space`,
-`ahead_of_log`, `log_diverged`, `generation_passed`, `recreated` or `failed`. A
+`ahead_of_log`, `log_diverged`, `read_before`, `generation_passed`,
+`recreated` or `failed`. A
 node holding a current artefact carries no reason (`recent` is the
 skip a healthy node takes, never published).
 
@@ -2664,6 +2669,7 @@ its own line with its
 ```
 $ crewlet retention evict node-4 -confirm node-4
 evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
+  What node-4 had read is known by its report of 2026-09-23T12:01:40Z. Whatever it read after that and the logs don't hold is given up too.
   tracker: applied at CREWLET_TRACKER_LOG 918280002
   pages: applied at CREWLET_PAGES_LOG 4410
   iam: applied at CREWLET_IAM_LOG 58311
@@ -2699,6 +2705,9 @@ eviction takes effect: **the node stays counted for about a minute**, so a live
 one has read its own tombstone before the trim passes it.
 The node you ran it on writes every log itself (every data node holds the
 whole estate).
+Under a log that doesn't hold a record the node had read, a line names that
+record: it is [given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
+The line below the operation says as of when it is known what the node had read, or that it isn't.
 
 The gesture is **judged once, before any log is written**. A node that still
 runs or comes back is refused with `409 eviction_refused`, since eviction would
@@ -2707,7 +2716,8 @@ a live presence lease, or is
 [away](../guides/fleet.md#restarting-or-draining-a-node) and wasn't stopped.
 [Stop it](#crewlet-fleet-stop) and wait for its `LIVE` column in `crewlet retention
 status` to read `stopped`, or `no` for one its machine stopped (it says what a
-node that is away does, and `?` where nobody could tell), or pass
+node that is away does, `removed` of one taken out of the fleet, and `?` where nobody
+could tell), or pass
 `-force` for one that won't stop or isn't coming back; the refusal
 prints both. A node
 that can't read which nodes are live or away answers `503 eviction_unjudged`;
@@ -2819,6 +2829,26 @@ pin the eviction had lifted, so the trim stops
 advancing. The node's writes were never the danger; its own fence refuses any write
 that assumes a history it does not hold.
 
+### `crewlet retention adopt-snapshot`
+
+```
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG -confirm 2031-04-02T03:00:00.418226517Z
+```
+
+For a node that
+[had read more of a log](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+than its rows and the log hold now, and whose own newest snapshot holds some of
+that. Without `-confirm` it prints how far the snapshot reads, which logs are
+read again from there and which wait for a reanchor afterwards, then the command
+to run, and changes nothing. With it, the snapshot is put back whole, over the
+rows of every log.
+
+It refuses where the node isn't asking about that log, where the snapshot holds
+nothing more, and where another log would lose records by it, naming that log.
+It re-anchors nothing: until you run the `reanchor` commands it prints, the node
+goes on refusing those logs.
+
 ### `crewlet retention reanchor`
 
 ```
@@ -2834,7 +2864,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The six cases are where the log is followed **from**:
+The eight cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2873,7 +2903,7 @@ The six cases are where the log is followed **from**:
   [just what an evicted peer's had](../guides/retention.md#going-on-in-an-evicted-peers-generation)
   when that one opened it, or this node had stood there itself. Where the rows end
   up as every node's there, the verb opens no new generation: it follows the log in
-  the open one, from where the log and the rows still agree. Where they hold more, it opens the next one over that. Where the
+  the open one, from where the log and the rows still agree. Where they hold more, or end short of what this node had read there, it opens the next one over that. Where the
   replaced database held records that the log and these rows both lack, it names
   them and every other log that asks the same, and refuses unless you pass
   `-force`, which opens the next generation. In an evicted peer's generation, it
@@ -2887,6 +2917,18 @@ The six cases are where the log is followed **from**:
   where the log still holds a record that this node wrote in it. It
   [asks for `-discard` as well](../guides/retention.md#after-this-nodes-database-was-replaced)
   where nothing says whether that generation still counted;
+- **lost**: the rows and the log agree, but this node
+  [had read more](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+  than both hold, or nobody can say whether it had. It is followed from this
+  node's own checkpoint, in the next generation. The verb names the newest record
+  that is gone and refuses unless you pass `-discard`, and names the node's own
+  snapshot first where that holds more;
+- **served**: as *lost*, while another node serves the log as it is, from rows that
+  end within it. Nothing is re-anchored and no other node has to take a snapshot:
+  `-discard` gives up what this node had read, and it goes on from its own
+  checkpoint in the generation that is open. So a node
+  [whose rows were moved aside](../guides/retention.md#after-a-nodes-rows-were-moved-aside)
+  asks once;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
@@ -2942,6 +2984,13 @@ flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-g
 and holds what this one lacks. The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
+
+It refuses too where a peer
+[had read more than its rows hold now](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read),
+and neither the log nor this node's rows are shown to hold that. It names the
+peer, the record and how far the peer's newest snapshot reads: put that one back
+first if it reaches further. `-force` goes on without it, also while that peer
+runs, since it answers nothing from that log.
 
 It also refuses while a peer has already re-anchored **another** of those logs,
 and says what to do instead: the other nodes adopt one node's database whole,
@@ -3276,7 +3325,7 @@ expect:
   steps:                          # steps of the active plan once the turn ends, as the person reads it
     - {id: revoke-old, state: done, run: already, held: false}  # its state, its run's outcome, a hold for a press
     - {id: tell-team, gone: true} #   or gone from the plan
-  links: [google_cloud:console/run]  # vendor pages linked, each kind:root[/path prefix]
+  links: [atlassian:home]            # vendor pages linked, each kind:root[/path prefix]
   plan:                           # one plan card holding all of these, as the engine bound them
     kinds: [outside, change]      # step kinds in this order (others may come between)
     min_steps: 2                  # its fewest steps

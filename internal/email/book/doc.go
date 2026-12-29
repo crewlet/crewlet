@@ -107,6 +107,11 @@
 // session goes on by it. Naming an email of a thread is not enough to join it: whoever was
 // forwarded one has its id too.
 //
+// An email of one of the company's people that comes in twice, sent by them and sent on by
+// somebody, is one of theirs and one of an outsider's ([email.Party.Doubt]). Where theirs is
+// first the copy is the same email again. Where the copy is first theirs is another one, with a
+// thread and an answer of its own: twice is better than an order that nobody works on.
+//
 // # Clocks
 //
 // All times are of one clock, the store's ([Limits].Now), and that one can run ahead. NO

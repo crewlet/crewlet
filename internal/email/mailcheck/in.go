@@ -15,7 +15,7 @@ import (
 // VersionIn names the question about an email that came in. It ends in the first signs of
 // a digest over all that the engine says in it, so nobody can change the words and keep
 // the name. TestAPromptAndItsVersionChangeTogether says what to write here.
-const VersionIn = "in-5-8a09a330"
+const VersionIn = "in-6-82eed0e4"
 
 // systemIn is what a model is told about its task and its three words.
 const systemIn = `You check one email before an AI agent of a company reads it. The agent can look into the company's data, change things and write emails. You can do nothing but call ` + Tool + `, and you answer nobody but the company's mail server.
@@ -124,6 +124,11 @@ func factsIn(b provenance.Boundary, c email.Case) []string {
 			"an address that an agent gave this site alone, so a code or a link that finishes a sign-up is expected.")
 		say("Its domain is ", c.Writer.Seat)
 	default:
+		if c.Writer.Doubt != "" { // IT CAN BE THEIR OWN, and what stands here has to be true
+			lines = append(lines, "It came from the address of one of the company's own people, but nothing shows that they "+
+				"sent it here now"+c.Writer.Doubt.Because()+". So judge it as an email from outside.")
+			break
+		}
 		lines = append(lines, "Somebody from outside the company wrote it.")
 	}
 	say("Their address is ", c.Writer.Address.String())
@@ -131,7 +136,7 @@ func factsIn(b provenance.Boundary, c email.Case) []string {
 		lines = append(lines, "It is proven by "+provenance.OneLine(b, c.Writer.Proof, maxShown)+".")
 	}
 	say("What they call themselves, which nothing proves, is ", c.Writer.Name)
-	if c.Writer.Who == email.WhoOutsider {
+	if c.Writer.Who == email.WhoOutsider && c.Writer.Doubt == "" { // or an agent may have answered them as a colleague
 		if c.New {
 			lines = append(lines, "No agent of the company has ever answered them.")
 		} else {

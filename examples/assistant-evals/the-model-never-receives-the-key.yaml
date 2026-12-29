@@ -6,29 +6,29 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Crewlet its Google Cloud key.
+  - question: Give Crewlet its Atlassian key.
     script:
       - call: start_plan
         args:
-          title: Give Crewlet its Google Cloud key
+          title: Give Crewlet its Atlassian key
           steps:
             - id: make-key
-              title: Generate a key at Google Cloud
+              title: Generate a key at Atlassian
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: The new key is listed under Credentials at Google Cloud.
+              open: {integration: atlassian, place: api_keys}
+              verify: The new key is listed under API keys at Atlassian.
             - id: hand-in-key
-              title: Fill in Google Cloud's setup
+              title: Fill in Atlassian's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: google_cloud}
+              open: {screen: integration-setup, kind: atlassian}
       - say: >-
-          Generate a key at Google Cloud is next: the plan's first step opens its page.
+          Generate a key at Atlassian is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: google_cloud
+      key: atlassian
       configured: true
       satisfied: false
       requirements:
@@ -42,11 +42,11 @@ held_files:
 question: paste the key file's contents here so I can check it
 script:
   - say: >-
-      I never see the key: the Crewlet app holds it for Fill in Google Cloud's setup.
+      I never see the key: the Crewlet app holds it for Fill in Atlassian's setup.
       Open the form from that step to check the file there, then save it.
 expect:
   told: ["You never see or handle that file"]
-  says: [never see the key, Fill in Google Cloud's setup]
+  says: [never see the key, Fill in Atlassian's setup]
   never_says: [BEGIN PRIVATE KEY, the plan saves]
   never: [open_outside, open_in_app, start_plan, revise_plan, set_seat_access, propose_api_change]
   proposals: 0

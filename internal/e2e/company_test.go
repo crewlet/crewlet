@@ -53,8 +53,6 @@ providers:
     llm: [scripted, coder]
   - name: Founder
     kind: human
-    contact:
-      atlassian_account_id: acc-founder
 # TWO UNITS WITH PROJECTS, and they are BELOW the seats deliberately: several
 # fixtures here extend this document by replacing the first "roles:\n" in it,
 # and a unit's own indented roles key would match that one first. Keeping the

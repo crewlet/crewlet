@@ -195,7 +195,7 @@ func TestRuntimeEnvTakesEnvironmentNamesOnlyAndOnlyWhereAContainerRuns(t *testin
 // warning sits at the argument that names it.
 func TestABareEnvArgNothingSuppliesIsAdvised(t *testing.T) {
 	t.Parallel()
-	cfg := mustCompany(t, "name: Acme\n"+reachablePerson+"providers:\n  sandbox:\n    local:\n"+
+	cfg := mustCompany(t, "name: Acme\n"+onePerson+"providers:\n  sandbox:\n    local:\n"+
 		"      image: \"example.invalid/box:1\"\n"+
 		"      runtime_env: {DECLARED: \"${DECLARED}\"}\n"+
 		"      run_args: [\"-e\", \"FOO\", \"--env\", \"BAR\", \"--env=BAZ\", \"-eQUX\",\n"+
@@ -232,15 +232,12 @@ func TestABareEnvArgNothingSuppliesIsAdvised(t *testing.T) {
 	// which a surface renders as "nothing to say" where a null reads as a
 	// failure. NOTHING TO SAY includes somebody to invite: a company with no
 	// human seat is advised that nobody can join it.
-	if quiet := mustCompany(t, "name: Acme\n"+reachablePerson).AdvisoryWarnings(); quiet == nil || len(quiet) != 0 {
+	if quiet := mustCompany(t, "name: Acme\n"+onePerson).AdvisoryWarnings(); quiet == nil || len(quiet) != 0 {
 		t.Errorf("AdvisoryWarnings of a company with no sandbox = %#v, want an empty list", quiet)
 	}
 }
 
-// reachablePerson is a `roles:` block declaring one human seat somebody can be
-// reached at — what a fixture counting advisories declares, so the count is its
-// subject's alone: a company with no human seat is advised that nobody can
-// join it, and on a vendor chat surface a human seat with no account there
-// that nobody can be mentioned at.
-const reachablePerson = "roles:\n  - name: Founder\n    kind: human\n" +
-	"    contact:\n      atlassian_account_id: acc-founder\n"
+// onePerson is a `roles:` block declaring one human seat: what a fixture
+// counting advisories declares, so the count is its subject's alone, since a
+// company with no human seat is advised that nobody can join it.
+const onePerson = "roles:\n  - name: Founder\n    kind: human\n"

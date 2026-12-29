@@ -2,9 +2,10 @@
  * The fleet's broker, its object store and the nodes that take no work, as the
  * engine bounds them: the kinds a node's broker can be and the disagreements
  * named between the two records of its membership, how long a removal may take,
- * why a node is away and how far it has got, the states of the object store's
- * report, and what its audit finds of a file; what a node keeps on its
- * machine's volumes, and how far back its history is read at once.
+ * why a node is away and how far it has got, how far one is that somebody
+ * removed, the states of the object store's report, and what its audit finds
+ * of a file; what a node keeps on its machine's volumes, and how far back its
+ * history is read at once.
  *
  * Each is a COPY of something the engine owns, because this is a separate
  * build that cannot import a Go identifier — held to the engine's in both
@@ -130,6 +131,71 @@ export interface AwayNode {
   overdue: boolean;
   /** What its next start can cost, for whoever stops or starts it: a sentence's words with no end. */
   warning?: string;
+}
+
+/**
+ * How far a node's removal is, `coord.RemovalSteps`, in order: other nodes are given what
+ * only it would take with it, it finishes its work and goes down, the others are told to
+ * count on it no more, and it is out. And the one of a node that somebody has back, until
+ * it counts again.
+ */
+export const REMOVAL_STEPS = ["moving", "stopping", "leaving", "out", "returning"] as const;
+
+/**
+ * What a removal can be told to go without, `coord.RemovalLosses`, each by its field below and the
+ * request's own parameter: a role that no other node has, of a node that runs, and what nothing
+ * else has a copy of, with one that is down and won't start again.
+ */
+export const REMOVAL_LOSSES = ["without_roles", "without_copies"] as const;
+
+/**
+ * How long a request about a node's removal may take before the dialog gives up on it: past
+ * `engine.NodeRemovalWait`, by the margin that [NODE_ORDER_TIMEOUT_MS] has and for its reason.
+ */
+export const NODE_REMOVAL_TIMEOUT_MS = 30_000;
+
+/** A node that somebody removed, or has back, `engine.NodeRemovalView`. */
+export interface NodeRemoval {
+  node: string;
+  /** One of [REMOVAL_STEPS], a string so that a newer node's is still shown. */
+  step: string;
+  /** Who asked for it, or has hurried it or had it go without something since. */
+  by: string;
+  by_kind: string;
+  operator_id?: string;
+  /** When it was asked for. */
+  at: string;
+  /** Its work isn't waited for. */
+  now: boolean;
+  /** Which of [REMOVAL_LOSSES] there was, and is given up. */
+  without_roles: boolean;
+  without_copies: boolean;
+  /** It went, and stays down until somebody has it back, whatever starts it. */
+  stays_out: boolean;
+  /** How many copies of the broker's streams others are still to be given. */
+  copies: number;
+  /** When it last came any further. */
+  since: string;
+  /** What it waits for since, in a sentence's words with no end. */
+  waits?: string;
+  /** Which of [REMOVAL_LOSSES] has it go past that, where one does. */
+  unless?: string;
+  /** Another node, whose removal comes first. */
+  behind?: string;
+}
+
+/** What asking for a removal is answered with, or for a check of it, `engine.NodeRemovalSaid`. */
+export interface NodeRemovalSaid {
+  /** As it stands, or for a check as it would be. */
+  removal: NodeRemoval;
+  /** It was under way already, and nothing below is said of it but what it goes without. */
+  again: boolean;
+  /** The node's engine runs, and finishes its work before it goes. */
+  runs: boolean;
+  /** What the copies hold that others are to be given. */
+  bytes: number;
+  /** What to know beforehand, a sentence each. */
+  warnings: string[];
 }
 
 /**

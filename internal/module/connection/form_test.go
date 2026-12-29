@@ -279,6 +279,16 @@ func TestTheFormHasOneTest(t *testing.T) {
 			map[string][]string{"key": {"url", "plan"}},
 			map[string]string{"audit_key": "It is tested with the API key."},
 		},
+		"a secret that may be left out": {
+			desk(t, key, "    key: {kind: secret, label: API key, optional: true}\n", audit, "", `, X-Audit-Key: "{company.audit_key}"`, ""),
+			map[string][]string{"url": nil},
+			map[string]string{"key": "It is tested with the address."},
+		},
+		"a second one that may be": {
+			strings.Replace(moduletest.Desk, audit, "    audit_key: {kind: secret, label: Audit key, optional: true}\n", 1),
+			map[string][]string{"key": {"url"}},
+			map[string]string{"audit_key": "It is tested with the API key."},
+		},
 		"answers that may be left out": {
 			desk(t, "    get: \"{company.url}/api/team\"\n",
 				"    get: \"{company.url}/api/team\"\n    query: {country: \"{company.country}\", quiet: \"{company.quiet}\"}\n"),
@@ -323,7 +333,7 @@ func TestTheFormHasOneTest(t *testing.T) {
 func TestTheStepsAreFilledByTheForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, "integrations:\n  desk: {settings: {url: \"https://desk.example.com\"}}\n")
-	guide := c.Guide()
+	guide := c.Guide(nil)
 	if guide.Summary != "A support desk nobody runs." || len(guide.Prepare) != 1 || len(c.Announce("", nil)) != 1 {
 		t.Fatalf("the form begins with %+v and ends with %+v", guide, c.Announce("", nil))
 	}

@@ -760,6 +760,14 @@ agent:
 	if len(s.asked) != 0 {
 		t.Errorf("the desk was asked %d times", len(s.asked))
 	}
+	// NOR DOES THE PAGE PROMISE to forget what it signs in with, as it turns off: that is the
+	// company's, and stays.
+	for _, op := range []seataccess.Op{seataccess.OpDisable, seataccess.OpRemove} {
+		if steps := in.Vendor.Steps(seataccess.SeatRef{Handle: "ada", Name: "Ada"}, "desk", op, seataccess.Desired{},
+			seataccess.Observed{Exists: true, Enabled: true}); len(steps) != 0 {
+			t.Errorf("%s has the steps %+v, want none", op, steps)
+		}
+	}
 }
 
 // ONLY WHAT IS CONNECTED HAS AGENTS: a module that is merely installed signs

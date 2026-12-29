@@ -37,11 +37,15 @@ type fleetSight struct {
 	// counted and evicted are by how many of the state logs each is counted and evicted, once whoever sees to a removal asked for that
 	// ([Engine.countedByLogs]).
 	counted, evicted map[string]int
+	// needs is in how many copies each node that runs has to have the streams kept.
+	needs copiesNeeded
 	// servers are the broker's, nil where it is one node's alone or somebody else's. streams are what it keeps, and data who has all of
 	// each state log, once anybody asked for what one of the nodes has ([Engine.copiesOn]).
 	servers *brokerMembers
 	streams []jetstream.FleetStream
 	data    []logHolders
+	// more is what those nodes had read that the logs don't hold, by id, read with data.
+	more map[string]readMore
 }
 
 // fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
@@ -51,6 +55,9 @@ func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
 	var err error
 	if out.where, err = e.whereAll(ctx); err != nil {
 		return nil, err
+	}
+	if out.needs, err = e.copiesNeeded(ctx, out.where); err != nil {
+		return nil, fmt.Errorf("engine: read what the nodes say of themselves: %w", err)
 	}
 	// A NODE WITHOUT THE COMPANY'S DATA says nothing of it, and is known by its other records.
 	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true})
@@ -92,7 +99,8 @@ type copyMover interface {
 	MoveCopy(ctx context.Context, name, peer string) error
 }
 
-// copiesOn has fleet hold what turns on what the nodes with the ids have: who else has all of the company's data, and the broker's streams as
+// copiesOn has fleet hold what turns on what the nodes with the ids have: who else has all of the company's data, what they had read that the
+// logs don't hold, and the broker's streams as
 // they are now, with what each server says of them until it is told whether what those nodes keep is anywhere else. A STATE LOG THAT NOBODY
 // CAN READ keeps nothing else from being known, so that is asked for at the same time.
 func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string) error {
@@ -111,6 +119,7 @@ func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string)
 	}
 	if keep {
 		data.Go(func() { fleet.data = e.holdersOfData(ctx, fleet.rows) })
+		data.Go(func() { fleet.more = e.readMoreOf(ctx, fleet.rows, ids) })
 	}
 	broker, is := e.backends.Queue.(copyMover)
 	if !is || len(peers) == 0 {
@@ -350,7 +359,55 @@ func (n *nodeSight) lost(went map[string]bool, itself bool, shown int) (what []w
 	if alone, _ := n.dataAlone(went); alone != "" {
 		what = append(what, words.Said(alone))
 	}
+	if more := n.more[n.id].clause(shown); more != "" {
+		what = append(what, words.Said(more))
+	}
 	return what
+}
+
+// answersFirst is what somebody has to answer on the node, which runs, before it goes: what becomes of more that it had read than the logs
+// hold. "" for nothing. NOBODY ELSE CAN BE GIVEN THAT, so it isn't waited for as a copy is: a re-anchor there settles it, or the word that it
+// may be lost, once the node is down.
+func (n *nodeSight) answersFirst() string {
+	more := n.more[n.id]
+	why := more.clause(lossesOnRecord)
+	if logs := len(more.logs) + len(more.asks); logs > 0 {
+		why += ": re-anchor " + oneOf(logs, "that log", "those logs") + " on it, as `crewlet retention status` there says, or stop it " +
+			"and remove it without that"
+	}
+	return why
+}
+
+// asking is the nodes that run and stay, and serve nothing of a log until somebody answers what becomes of more that they had read.
+func (n *nodeSight) asking(went map[string]bool) (nodes []words.Said) {
+	for _, row := range n.rows {
+		asks := func(at coord.DomainPosition) bool { return at.Asks != nil && *at.Asks }
+		if !went[row.NodeID] && n.where.nodes[row.NodeID].liveData() && slices.ContainsFunc(slices.Collect(maps.Values(row.Domains)), asks) {
+			nodes = append(nodes, words.Said(row.NodeID))
+		}
+	}
+	slices.Sort(nodes)
+	return nodes
+}
+
+// unseenTo is the nodes that would see to it that this one, which is down, is gone, where every one of them asks: such a node leaves that to
+// another ([Engine.declinesRemovals]), and none is left. None where one of them doesn't ask.
+func (n *nodeSight) unseenTo(went map[string]bool) (nodes []words.Said) {
+	if n.heard() {
+		return nil
+	}
+	asking := n.asking(went)
+	for _, p := range n.besides(went) {
+		switch {
+		case !p.RunsWorkers() || !p.HoldsData():
+		case !slices.Contains(asking, words.Said(p.ID)):
+			return nil
+		default:
+			nodes = append(nodes, words.Said(p.ID))
+		}
+	}
+	slices.Sort(nodes)
+	return nodes
 }
 
 // dataAlone is that no other node which runs and stays has all of the company's data where this one does, "" where another has, and whether
@@ -495,7 +552,13 @@ func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]b
 	case alone != "":
 		if out.waits = alone; known {
 			out.waits += " yet: another has to be given it first, by one of its own version"
+			if asking := n.asking(went); len(asking) > 0 {
+				out.waits = fmt.Sprintf("%s yet: %s had read more of a log than that holds, so re-anchor that log there first, as `crewlet "+
+					"retention status` there says", alone, words.And(asking))
+			}
 		}
+	case n.answersFirst() != "":
+		out.waits = n.answersFirst()
 	case roles != nil:
 		out.waits, out.unless = roles.Why()+": give another one that first, or remove "+n.id+" without it", coord.LosesRoles
 	case down != nil && told == removalOrder(is, NodeStop):

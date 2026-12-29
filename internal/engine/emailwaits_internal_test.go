@@ -347,7 +347,7 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	for i := range 8 {
 		id, text := fmt.Sprintf("%d@client.example", i), fmt.Sprintf("Question %d.", i)
 		got, err := b.Take(t.Context(), email.Arrival{Case: email.Case{Writer: dana, Copy: text},
-			With: "prompt 1", SPF: true, Kind: email.KindMail, Subject: "Plan A", MessageID: id, Refers: slices.Clone(ids),
+			With: "prompt 1", SPF: true, Own: true, Kind: email.KindMail, Subject: "Plan A", MessageID: id, Refers: slices.Clone(ids),
 			To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
 			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
 		if err != nil || got.State != email.StateAccepted {

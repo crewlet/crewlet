@@ -120,6 +120,7 @@ func aWordNeverCoversAnotherText(w *world) {
 		"another proof":             func(a *email.Arrival) { a.Writer.Proof = "dkim" },
 		"another kind of writer":    func(a *email.Arrival) { a.Writer.Who = email.WhoPerson },
 		"another seat":              func(a *email.Arrival) { a.Writer.Seat = "tom" },
+		"a colleague's address":     func(a *email.Arrival) { a.Writer.Doubt = email.DoubtReturn },
 		"another fact":              func(a *email.Arrival) { a.Facts = []email.Fact{{Name: "links", Value: "two"}} },
 		"a fact more":               func(a *email.Arrival) { a.Facts = append(slices.Clone(a.Facts), email.Fact{Name: "hidden text"}) },
 		"no facts":                  func(a *email.Arrival) { a.Facts = nil },
@@ -139,7 +140,7 @@ func aWordNeverCoversAnotherText(w *world) {
 	// What a second try changes, or the answer to another email of his: whether he is new is
 	// shown to a model too, but it is no other question.
 	same := again(base)
-	same.SPF, same.New, same.Refers = false, true, []string{"another@mail.example"}
+	same.SPF, same.Own, same.New, same.Refers = false, false, true, []string{"another@mail.example"}
 	if s := w.look(same); s.Word != email.WordFine {
 		w.Errorf("a second try over another server is asked anew: %s", words(s))
 	}

@@ -123,6 +123,11 @@ func TestAServerAsksWhetherItMayJoin(t *testing.T) {
 	}
 	two := func(g js.MetaGroup) bool { return len(g.Peers) == 2 && !g.Counts(peer) }
 	awaitGroup(t, c.Servers[0], two)
+	// The one that went may have led the records: choosing another leader can take the others longer than a start asks for.
+	eventually(t, time.Minute, "the records being read again", func() bool {
+		_, err := api.Stream(t.Context(), records)
+		return err == nil
+	})
 
 	errOut := errors.New("it was taken out")
 	asked, stays := 0, js.MetaGroup{}

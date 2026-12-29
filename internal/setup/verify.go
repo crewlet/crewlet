@@ -40,6 +40,10 @@ const (
 	// VerifyWorks is the vendor accepting the credential.
 	VerifyWorks VerifyOutcome = "works"
 
+	// VerifyPartly is the vendor accepting it, and something it was given for
+	// not working all the same: a second key it refused, a right it lacks.
+	VerifyPartly VerifyOutcome = "partly"
+
 	// VerifyRefused is the vendor answering and refusing it. Only the
 	// vendor's own refusal is this: a refusal is a claim, and a timeout or
 	// an outage reported as one sends a person to rotate a key that works.
@@ -57,7 +61,7 @@ const (
 
 // VerifyOutcomes is every outcome, in the order a reader meets them.
 var VerifyOutcomes = []VerifyOutcome{
-	VerifyWorks, VerifyRefused, VerifyUnreachable, VerifyUnchecked,
+	VerifyWorks, VerifyPartly, VerifyRefused, VerifyUnreachable, VerifyUnchecked,
 }
 
 // Valid reports whether o is an outcome this build knows.
@@ -86,6 +90,10 @@ type Verdict struct {
 
 	// Warnings are what a person has to act on, each with its action.
 	Warnings []Warning `json:"warnings,omitempty"`
+
+	// Said is what a program or a network said of the failure, word for word,
+	// where Summary says it in a person's. A form folds it away.
+	Said string `json:"said,omitempty" untrusted:"fence"`
 }
 
 // Fact is one thing a check read, as a label and its value.
@@ -112,7 +120,8 @@ type Warning struct {
 	Action string `json:"action"`
 }
 
-// Detail is what a verdict says after its Summary: a [Fact] or a [Warning].
+// Detail is what a verdict says after its Summary: a [Fact], a [Warning] or what
+// was [Said].
 type Detail interface {
 	addTo(v *Verdict)
 }
@@ -134,6 +143,11 @@ func (w Warning) addTo(v *Verdict) {
 		v.Warnings = append(v.Warnings, w)
 	}
 }
+
+// Said is a failure's own words ([Verdict.Said]).
+type Said string
+
+func (s Said) addTo(v *Verdict) { v.Said = strings.TrimSpace(string(s)) }
 
 // NothingStored is the fact every unreachable verdict ends on: a check stores
 // nothing, and a person reading that the vendor did not answer is owed that.
@@ -189,10 +203,6 @@ type Check struct {
 	// host rule names (Isolated Cloud), from it. Every client this engine
 	// builds for those products is handed the same declaration.
 	Declared atlassianhost.Deployment
-
-	// Company is the company's name, carried for Google Cloud's probe: the
-	// federation token it signs names an issuer and a subject made from it.
-	Company string
 }
 
 // Secret is the credential under check, for a probe that must keep it out
@@ -243,6 +253,12 @@ func NotCheckable(app, field string) error {
 // Works is the verdict for an accepted credential.
 func Works(summary string, details ...Detail) Verdict {
 	return verdict(VerifyWorks, summary, details)
+}
+
+// Partly is the verdict for an accepted credential beside something that does not
+// work, each named by a warning.
+func Partly(summary string, details ...Detail) Verdict {
+	return verdict(VerifyPartly, summary, details)
 }
 
 // Refused is the verdict for a credential the vendor answered and refused
@@ -422,12 +438,6 @@ func Sayable(reason string, secrets ...string) string {
 // or an empty fact where it gave none fit to repeat ([Sayable]).
 func SaidBy(app, reason string, secrets ...string) Fact {
 	return Fact{Label: app + " said", Value: strings.TrimRight(Sayable(reason, secrets...), ".")}
-}
-
-// ErrorOf is an error's text as a verdict's fact, for a failure no vendor
-// sentence describes.
-func ErrorOf(err error) Fact {
-	return Fact{Label: "Error", Value: strings.TrimRight(strings.TrimSpace(err.Error()), ".")}
 }
 
 func statusText(status int) string {

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
@@ -53,6 +54,8 @@ func TestMain(m *testing.M) {
 	// A DIRECT BOX'S JOB runs under this binary as its supervisor, and a node's
 	// readiness starts one to see that it can.
 	jobsupervisor.DispatchIfSupervisor()
+	// A MODULE'S PROGRAM is compiled by this binary as a node's worker, where a case packs one.
+	modulehost.DispatchIfWorker()
 	// THE CASES THAT RE-EXECUTE THIS BINARY: as the node they stop by a
 	// signal, as the process a second interrupt kills, as the engine holding a
 	// store's lock ([holdTheStore]), and as an operator's command run beside a

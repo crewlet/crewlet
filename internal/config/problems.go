@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -866,8 +867,8 @@ var peoplelessAdvice = says("Nobody can join this company",
 // unreachableWarnings is every human seat with no account on the vendor's chat
 // this company talks on: nothing addressed there reaches them.
 //
-// ONLY ON A VENDOR SURFACE (`chat.backend: vendor`): on the engine's chat a
-// person reads rooms on the dashboard as their seat, and `none` has no surface.
+// ONLY WHERE THE COMPANY'S CHAT IS A CONNECTION: on the engine's own a person
+// reads rooms on the dashboard as their seat, and `none` has no surface.
 // Said everywhere, it falsely told every Chatlet founder their people were
 // unreachable. JUDGED AGAINST THAT ONE CHAT ([Company.VendorChat]), not the whole
 // contact block: an account at a code host says nothing about a mention in chat.
@@ -876,21 +877,23 @@ var peoplelessAdvice = says("Nobody can join this company",
 // Located AT the seat's `contact`. The HANDLE IS QUOTED: a reader that
 // sentence-cases an opening word wrote `founder` as "Founder".
 func (c *Company) unreachableWarnings() []Warning {
-	chat, on := c.onVendorChat()
-	if !on || chat.contactKey == "" {
+	chat, on := c.VendorChat()
+	app := c.peopleApps()[chat.Name]
+	if !on || app.Mention == nil {
 		return nil
 	}
+	contactKey := org.AccountKey(cmp.Or(app.AccountAt, chat.Name))
 	var out []Warning
 	for role, path := range c.EachRole() {
 		// A ${VAR} counts: it is an account the operator has committed to.
-		if role.Kind != org.KindHuman || role.Contact.Has(chat.contactKey) {
+		if role.Kind != org.KindHuman || role.Contact.Has(contactKey) {
 			continue
 		}
 		handle := role.IdentityKey()
 		w := unreachableAdvice.raise(at(path, "contact"), fmt.Sprintf("the human seat %q has no "+
 			"account on %s, so chat messages to it there reach nobody. Add a `%s` to "+
 			"its `contact`, or leave it if they only use the dashboard",
-			handle, chat.Title, chat.contactKey))
+			handle, chat.Title, contactKey))
 		w.Seat, w.Item = handle, chat.Title
 		out = append(out, w)
 	}

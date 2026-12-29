@@ -144,6 +144,8 @@ webhook:
       link: issue.url
       text: comment.body
       writer: comment.user.id
+      comment: {part: "{comment.file}:{comment.line}", unnamed: {comment.on_a_line: true}}
+      facts: {State: issue.state}
       work: {id: issue.id, key: "{project.key}-{issue.number}", project: project.key}
       answer: {with: comment, args: {issue: issue.id}}
     - when: {type: issue, action: [opened, edited], issue.state: {not: closed}, issue.draft: {present: false}}
@@ -152,7 +154,7 @@ webhook:
         - {account: "issue.assignees[].id", except: "was.assignees[].id", because: You were assigned, waits: true}
         - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
         - {project: project.key, because: It is in your unit's project, otherwise: true}
-      by: actor.id
+      by: {account: actor.id, name: actor.name}
       about: "{project.key}#{issue.number}"
       title: issue.title
       text: issue.body

@@ -66,7 +66,10 @@ func (t *Talk) read(ctx context.Context, file *os.File, a *email.Arrival) (mailr
 		}
 		a.Digest = [32]byte(sum.Sum(nil))
 	}
-	a.To = inOrder(t.to, m.Header)
+	t.to = inOrder(t.to, m.Header)
+	for _, r := range t.to {
+		a.To = append(a.To, r.target)
+	}
 	a.MessageID, a.Date, a.Refers, a.Subject, a.Copy = m.Header.MessageID, m.Header.Date, refers(m.Header), m.Header.Subject, m.Text
 	ofItsDay(a)
 	return m, v
@@ -223,7 +226,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.refuse(ctx, a, v)
 	}
 	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
-	a.SPF = isFromOwn(proof)
+	a.SPF = proof.SPF.Proves() == mailproof.Yes
 	own, err := d.asks.Company.Own(ctx)
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)
@@ -235,9 +238,12 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.SPF = a.SPF && o != FromHere
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof); err != nil {
+	sent := doubt(proof, t.from, t.to[0].address, m.Header)
+	a.Own = a.SPF && sent == ""
+	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof, sent); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
+	fromOwn := isFromOwn(proof, a.Writer)
 	isProgram := a.Writer.Who.Program() // which nobody lists but for its notices
 	if to.Private() && !isProgram {
 		return verdict{Outcome: Dropped}
@@ -259,15 +265,17 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.Kind, a.Subject, a.Writer.Name, a.Original, a.Size = email.KindAutomatic, "", "", nil, 0
 		return d.take(ctx, a, Automatic)
 	}
-	a.Facts = facts(proof, t.helo, m, own, isProgram)
+	a.Facts = facts(proof, fromOwn, t.helo, m, own, isProgram)
 	// Whoever sends a signed email on could give it another ID or date each time, where it is not
 	// signed, and it would be a new email each time. So it is not known by that. An answer still
 	// names the ID, as the last of those that it goes on from.
-	if a.MessageID != "" && slices.Contains(proof.Unproven, mailproof.LineMessageID) {
-		a.Refers, a.MessageID = append(a.Refers, a.MessageID), ""
-	}
-	if slices.Contains(proof.Unproven, mailproof.LineDate) {
-		a.Date = time.Time{}
+	if !fromOwn {
+		if a.MessageID != "" && slices.Contains(proof.Unproven, mailproof.LineMessageID) {
+			a.Refers, a.MessageID = append(a.Refers, a.MessageID), ""
+		}
+		if slices.Contains(proof.Unproven, mailproof.LineDate) {
+			a.Date = time.Time{}
+		}
 	}
 	ofItsDay(&a)
 
@@ -306,7 +314,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	v := d.take(ctx, a, Accepted)
-	if v.Outcome == Accepted && !a.New && a.SPF { // or a stranger sends on what somebody known wrote
+	if v.Outcome == Accepted && !a.New && fromOwn { // or a stranger sends on what somebody known wrote
 		d.places.know(t.network)
 	}
 	return v

@@ -211,11 +211,12 @@ func TestASignUpAddressTakesItsSiteAlone(t *testing.T) {
 		"a system that nobody lists either": {email.Target{Agent: "maya", System: "Old"}, from(t, "x@billing.example.net"), email.Party{Who: email.WhoOutsider}},
 	} {
 		c.want.Address, c.want.Name, c.want.Proof = c.p.Writer, c.p.Name, provenBy(c.p)
-		if got, err := who.Writer(t.Context(), c.to, c.p); err != nil || got != c.want {
+		// A program's emails go back to an address of its own, which speaks against nobody here.
+		if got, err := who.Writer(t.Context(), c.to, c.p, email.DoubtReturn); err != nil || got != c.want {
 			t.Errorf("%s: whoever wrote is %+v (%v), want %+v", name, got, err, c.want)
 		}
 	}
-	if got, err := who.Writer(t.Context(), tool, unsure); err == nil {
+	if got, err := who.Writer(t.Context(), tool, unsure, ""); err == nil {
 		t.Errorf("where the proof can't be told the site is %+v, want that it comes again", got)
 	}
 
@@ -227,10 +228,10 @@ func TestASignUpAddressTakesItsSiteAlone(t *testing.T) {
 	// WHAT THIS SERVER DOESN'T LIST another one can know already, until it has the newest settings.
 	activate(t, e.backends.Fleet, "rev-2")
 	old := email.Target{Agent: "maya", Site: "new.example.com"}
-	if got, err := who.Writer(t.Context(), old, from(t, "x@new.example.com")); err == nil {
+	if got, err := who.Writer(t.Context(), old, from(t, "x@new.example.com"), ""); err == nil {
 		t.Errorf("a server that is behind takes a site it doesn't know for %+v, want that it can't tell", got)
 	}
-	if got, err := who.Writer(t.Context(), tool, from(t, "x@tool.example.com")); err != nil || got.Who != email.WhoSite {
+	if got, err := who.Writer(t.Context(), tool, from(t, "x@tool.example.com"), ""); err != nil || got.Who != email.WhoSite {
 		t.Errorf("a server that is behind takes a site it knows for %+v (%v)", got, err)
 	}
 }
@@ -261,12 +262,12 @@ func (s *mailLoop) writes(to string, p mailproof.Result, text string) uuid.UUID 
 	if err != nil {
 		s.Fatalf("%s is nobody's: %v", to, err)
 	}
-	writer, err := who.Writer(s.Context(), target, p)
+	writer, err := who.Writer(s.Context(), target, p, "")
 	if err != nil || !writer.Who.Program() {
 		s.Fatalf("whoever wrote to %s is %+v: %v", to, writer, err)
 	}
 	s.taken++
-	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: writer, Copy: text}, With: "prompt 1", SPF: true,
+	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: writer, Copy: text}, With: "prompt 1", SPF: true, Own: true,
 		Kind: email.KindMail, MessageID: uuid.NewString() + "@client.example", To: []email.Target{target},
 		Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine,
 		Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})

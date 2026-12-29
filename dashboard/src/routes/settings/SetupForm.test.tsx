@@ -23,7 +23,15 @@ import { cleanup, fireEvent, render as rtlRender, screen, within } from "@testin
 // pass while writing its confirmation into a hook nothing is listening to.
 import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { afterEach, expect, test, vi } from "vitest";
-import { HELD, SetupForm, fieldsFor, gateOpen, neededField, shownField } from "./SetupForm.tsx";
+import {
+  HELD,
+  SetupForm,
+  exampleIn,
+  fieldsFor,
+  gateOpen,
+  neededField,
+  shownField,
+} from "./SetupForm.tsx";
 import { fillTemplate, vendorLink } from "./places.ts";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually, settled } from "~/test/settle.ts";
@@ -1343,6 +1351,7 @@ test("fillTemplate fills a placeholder from what the form holds", () => {
   const said = fillTemplate(
     'A monitor tagged "{handle_tag}:<seat handle>" wakes that seat.',
     () => "owner",
+    () => undefined,
   );
   expect(said).toBe('A monitor tagged "owner:<seat handle>" wakes that seat.');
 });
@@ -1350,19 +1359,36 @@ test("fillTemplate fills a placeholder from what the form holds", () => {
 // A blank optional field is not an absent setting: the engine reads the
 // default, so that is what the sentence has to quote.
 test("fillTemplate falls back to the default a blank field is read as", () => {
-  expect(fillTemplate("tag {handle_tag}", () => "crewlet")).toBe("tag crewlet");
+  expect(
+    fillTemplate(
+      "tag {handle_tag}",
+      () => "crewlet",
+      () => req({ field: "handle_tag", example: "acme" }),
+    ),
+  ).toBe("tag crewlet");
 });
 
-// Visibly unresolved rather than silently wrong: a template naming a field
-// with neither a value nor a default is an authoring mistake.
-test("fillTemplate leaves a placeholder nothing answers alone", () => {
-  expect(fillTemplate("tag {nothing}", () => "")).toBe("tag {nothing}");
+// A SENTENCE NAMES WHAT IS STILL TO COME, never the place it leaves for it: the example the
+// empty box shows, or what the field is called. Mutation: leave the place as it is written.
+test("a field nobody has answered is said by its example, or by its name", () => {
+  const fields = [
+    req({ field: "prefix", label: "Username prefix", example: "acme" }),
+    req({ field: "group", label: "Top-level group" }),
+    req({ field: "id", label: "ID of the team" }),
+  ];
+  expect(
+    fillTemplate(
+      "{prefix}-ada in {group}, by {id}; {nothing}",
+      () => "",
+      (field) => fields.find((r) => r.field === field),
+    ),
+  ).toBe("acme-ada in the top-level group, by the ID of the team; {nothing}");
 });
 
 test("a place takes a digit in its name, and what a choice settles", () => {
   const resolve = (field: string, settled?: string) =>
     ({ key2: "k", "region.files": "eu-files" })[settled ? `${field}.${settled}` : field] ?? "";
-  expect(fillTemplate("{key2} at {region.files}, {region.other}", resolve)).toBe(
+  expect(fillTemplate("{key2} at {region.files}, {region.other}", resolve, () => undefined)).toBe(
     "k at eu-files, {region.other}",
   );
   expect(vendorLink("https://example.com/{region.files}/{key2}", resolve)).toBe(
@@ -1371,8 +1397,22 @@ test("a place takes a digit in its name, and what a choice settles", () => {
   expect(vendorLink("https://example.com/{region.other}", resolve)).toBe("");
 });
 
+// THE KIT'S BOX DRAWS THE SCHEME ITSELF, so an example that brings it read
+// "https://https://". Mutation: show the example as the module wrote it.
+test("an address's example is shown without the scheme its box draws", () => {
+  const url = req({ field: "url", kind: "url", example: "https://acme.example.com" });
+  expect(exampleIn(url)).toBe("acme.example.com");
+  expect(exampleIn({ ...url, kind: "text" })).toBe("https://acme.example.com");
+});
+
 test("fillTemplate passes text with no placeholder through unchanged", () => {
-  expect(fillTemplate("plain words", () => "x")).toBe("plain words");
+  expect(
+    fillTemplate(
+      "plain words",
+      () => "x",
+      () => undefined,
+    ),
+  ).toBe("plain words");
 });
 
 // A `{field}` reference follows the FIELD IT NAMES, across surfaces. Jira's
@@ -2662,6 +2702,34 @@ test("a check the engine turns away says why and claims no verdict", async () =>
   expect(screen.getByText("Store it first, or type the value itself.")).toBeTruthy();
 });
 
+// A VALUE REFUSED FOR ITS SHAPE IS MARKED UNDER ITS FIELD, by a Test as by a save, so that
+// pressing both does not say it twice. Mutation: draw the Test's as its result.
+test("a value the engine won't take is marked at its field once, whichever button was pressed", async () => {
+  const detail = "API key has to be 32 characters.";
+  stubFetch((_path, init) =>
+    String(init?.method ?? "GET").toUpperCase() === "GET"
+      ? new Response("[]", { status: 200 })
+      : engineJson(
+          { error: "invalid_input", detail, field: "api_key", path: "integrations.pager.api_key" },
+          400,
+        ),
+  );
+  renderCheckable();
+  const box = screen.getByLabelText("API key");
+  expect((await screen.findByText(detail)).closest(".int-setup-tested")).toBeNull();
+  expect(box.getAttribute("aria-invalid")).toBe("true");
+  expect(document.querySelector(".int-setup-tested .crewlet-status")).toBeNull();
+
+  fireEvent.change(box, { target: { value: "dd-key-2" } });
+  expect(screen.queryByText(detail)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Pager site"), { target: { value: "us.example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  await screen.findByText(detail);
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await settled();
+  expect(screen.getAllByText(detail)).toHaveLength(1);
+});
+
 // A CHECK SOMETHING IN FRONT OF THE ENGINE ANSWERED did not run either, and
 // says who answered ([RestError.unanswered]), never the gateway's sentence as
 // the engine's or its hint as what to do. Mutation: word it from the body
@@ -2862,7 +2930,7 @@ test("a tool's caution is a warning above the first field, said once", () => {
   ).toBeTruthy();
 });
 
-/** A tool whose form carries Setup steps: three of them, a link and two grants. */
+/** A tool whose form carries Setup steps: three of them, with a link and a UI name. */
 function stepsTool(configured: boolean, finished = configured): SetupToolState {
   return {
     ...tool,
@@ -2882,8 +2950,7 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
       },
       {
         id: "step-2",
-        text: [{ text: "Attach one policy to it, with:" }],
-        grants: ["IAMApplicationManager", "ProjectReadOnly"],
+        text: [{ text: "Attach the policy " }, { ui: ["ProjectReadOnly"] }, { text: " to it." }],
         done: false,
       },
       { id: "step-3", text: [{ text: "Paste the keys here and test them." }], done: false },
@@ -2925,12 +2992,12 @@ function stepTexts(within_: HTMLElement): (string | null)[] {
 
 const STEP_TEXTS = [
   "Create an application on your IAM applications page (opens in a new tab).",
-  "Attach one policy to it, with:IAMApplicationManagerProjectReadOnly",
+  "Attach the policy ProjectReadOnly to it.",
   "Paste the keys here and test them.",
 ];
 
 // OPEN WHILE CONNECTING, beside the form in its own landmark, numbered with
-// links and grants, taking no focus. Mutation: default it to put away.
+// links and UI names, taking no focus. Mutation: default it to put away.
 test("the Setup steps stand open beside a form that is connecting", () => {
   render(stepsForm(false));
   const aside = screen.getByRole("complementary", { name: "Setup steps" });
@@ -3164,7 +3231,7 @@ function renderCheckable() {
 
 /** The term and detail of every pair a result draws, in order. */
 function pairs(): string[][] {
-  return Array.from(document.querySelectorAll(".int-key-check dl > div")).map((pair) => [
+  return Array.from(document.querySelectorAll(".int-setup-tested dl > div")).map((pair) => [
     pair.querySelector("dt")?.textContent ?? "",
     pair.querySelector("dd")?.textContent ?? "",
   ]);
@@ -3238,7 +3305,7 @@ test("a fact's value is plain text, never marked up", async () => {
   });
   renderCheckable();
   await screen.findByText("Acme refused it.");
-  const list = document.querySelector(".int-key-check dl") as HTMLElement;
+  const list = document.querySelector(".int-setup-tested dl") as HTMLElement;
   expect(list.querySelector("a, code")).toBeNull();
   expect(pairs()).toEqual([
     ["Acts as", "provisioner@heron-identity.iam.gserviceaccount.com"],
@@ -3284,18 +3351,104 @@ test("a result with no facts or warnings draws only its status", async () => {
   expect(document.querySelector(".int-verdict")).toBeNull();
 });
 
-// A LONG RESULT NEVER MOVES THE CONTROL: the status sits beside the button and
-// everything else on a line below them. Mutation: nest the body in the status's
-// box and the block becomes the button's flex sibling on the first line.
-test("a result's facts and warnings stand on their own line below the control", async () => {
+// THE TEST STANDS WITH THE FORM'S BUTTONS and its result right above them, also where the
+// field it is told of is folded away. Mutation: draw the control under its field, and it is
+// inside the closed fold.
+test("the test of a folded field stands with the form's buttons, its result above them", async () => {
   stubCheck(keyWorks);
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...checkable,
+            requirements: checkable.requirements.map((r) => ({
+              ...r,
+              connect: r.field === "site",
+              required: r.field === "site",
+            })),
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Test key" });
+  const box = screen.getByLabelText(/^API key/);
+  expect(box.closest("details")?.open).toBe(false);
+  expect(button.closest("details")).toBeNull();
+  const actions = button.closest(".int-setup-actions") as HTMLElement;
+  expect(within(actions).getByRole("button", { name: "Cancel" })).toBeTruthy();
+
+  fireEvent.change(box, { target: { value: "dd-key-1" } });
+  fireEvent.click(button);
+  const said = await screen.findByText(keyWorks.summary);
+  expect(said.closest(".int-setup-tested")?.nextElementSibling).toBe(actions);
+});
+
+// WHAT WORKS IN PART IS NOT GREEN: a key that is taken beside one that is refused read as
+// "Works" in the tone of one that does. Mutation: give it the tone of what works.
+test("a test that finds one key refused is a warning, not a success", async () => {
+  stubCheck({
+    outcome: "partly",
+    summary: "Not everything works.",
+    warnings: [{ title: "Pager refused the read key.", action: "Create a new one." }],
+  });
   renderCheckable();
-  await screen.findByText(keyWorks.summary);
-  const check = document.querySelector(".int-key-check") as HTMLElement;
-  expect(Array.from(check.children).map((c) => c.className.split(" ")[0])).toEqual([
-    "crewlet-btn",
-    "int-verdict-status",
-    "int-verdict",
+  const status = (await screen.findByText("Not everything works.")).closest(".crewlet-status");
+  expect(status?.querySelector(".crewlet-status-dot--warning")).toBeTruthy();
+  expect(status?.querySelector(".crewlet-status-dot--success")).toBeNull();
+  expect(screen.getByText("Pager refused the read key.")).toBeTruthy();
+});
+
+// WHAT WAS SAID WORD FOR WORD IS FOLDED, since the answer says what it comes to. Mutation:
+// draw it as one more fact.
+test("a failure's own words wait behind a disclosure", async () => {
+  const said = 'Get "https://pager.example.com/v1/me": dial tcp: connection refused';
+  stubCheck({ outcome: "unreachable", summary: "Pager could not be reached.", said });
+  renderCheckable();
+  await screen.findByText("Pager could not be reached.");
+  const words = screen.getByText(said);
+  expect(words.closest("[hidden]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(words.closest("[hidden]")).toBeNull();
+});
+
+// A TOOL OF SEVERAL SURFACES HAS ONE TEST, which checks each that has what it needs and says
+// whose answer is whose. Mutation: draw one control for each.
+test("one test checks every surface of a tool that has what it needs", async () => {
+  const { checks } = stubCheck({ outcome: "works", summary: "Works." });
+  const surface = (key: string, name: string) => ({
+    name,
+    tool: {
+      ...checkable,
+      key,
+      requirements: checkable.requirements.map((r) => ({ ...r, label: `${name} ${r.label}` })),
+    },
+  });
+  render(
+    <SetupForm
+      sections={[surface("pager", "Pager"), surface("rota", "Rota"), surface("wall", "Wall")]}
+      title="Acme"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  for (const name of ["Pager", "Rota"]) {
+    fireEvent.change(screen.getByLabelText(`${name} API key`), { target: { value: "k" } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+  expect(await screen.findAllByText("Works.")).toHaveLength(2);
+  expect(checks.map((c) => c.path)).toEqual([
+    "/setup/integrations/pager/verify",
+    "/setup/integrations/rota/verify",
+  ]);
+  expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)).toEqual([
+    "Pager",
+    "Rota",
   ]);
 });
 
@@ -3358,10 +3511,9 @@ function reasonOf(button: HTMLElement): string {
     .trim();
 }
 
-// ONE TEST FOR KEYS CHECKED TOGETHER, after the last of them, and none beside
-// the API key. Mutation: draw a control per checkable field and ignore
+// ONE TEST FOR KEYS CHECKED TOGETHER, after all of them. Mutation: draw a control per checkable field and ignore
 // check_with, and the control is named "Test key" and this goes red.
-test("keys checked together share one test, placed after the application key", () => {
+test("keys checked together share one test, placed after them", () => {
   stubCheck({ outcome: "works", summary: "unused" });
   renderTogether();
   const buttons = screen.getAllByRole("button", { name: /^Test key/ });
@@ -3419,7 +3571,7 @@ test("the shared test checks both keys in one request and shows one result", asy
       },
     },
   ]);
-  expect(document.querySelectorAll(".int-key-check .crewlet-status")).toHaveLength(1);
+  expect(document.querySelectorAll(".int-setup-tested .crewlet-status")).toHaveLength(1);
 });
 
 // A FAILURE NAMES THE KEY THAT FAILED, in the engine's words and the danger
@@ -3443,7 +3595,7 @@ test("a failed shared test names the failing key", async () => {
 });
 
 // A RESULT ABOUT BOTH KEYS IS STALE WHEN EITHER CHANGES, the API key's box
-// included, though the result is drawn under the application key. Mutation:
+// included, though the check is told of the application key. Mutation:
 // clear only the edited field's own result and the API key edit leaves it.
 test("editing either key clears the shared result", async () => {
   const detail = "Pager refused the API key.";
@@ -3465,7 +3617,49 @@ test("editing either key clears the shared result", async () => {
   expect(screen.queryByText(detail)).toBeNull();
 });
 
-// A HELD KEY STAYS WHEN ITS BOX IS LEFT EMPTY, said under the test control
+// A CHECK IS SENT ALL THAT IS TYPED, so its result goes with any of it, a field it can do
+// without too. Mutation: clear only the results of a check that waits for the field.
+test("editing an optional field clears the result of the check it was sent with", async () => {
+  stubCheck({
+    outcome: "partly",
+    summary: "Not everything works.",
+    warnings: [{ action: "Look." }],
+  });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...checkable,
+            requirements: [
+              ...checkable.requirements,
+              req({
+                field: "read_key",
+                label: "Read key",
+                kind: "secret",
+                required: false,
+                connect: true,
+              }),
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const optional = screen.getByLabelText(/^Read key/);
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "k" } });
+  fireEvent.change(optional, { target: { value: "dead" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  await screen.findByText("Not everything works.");
+  fireEvent.change(optional, { target: { value: "good" } });
+  expect(screen.queryByText("Not everything works.")).toBeNull();
+});
+
+// A HELD KEY STAYS WHEN ITS BOX IS LEFT EMPTY, said under the box
 // until something is typed. Mutation: drop the caption's condition on the
 // box being empty and it stays beside a typed key.
 test("an empty box over a held key says the stored key stays", () => {

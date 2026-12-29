@@ -42,6 +42,13 @@ const Interval = 15 * time.Second
 // ([Worker.MarkStale] says why), but the failure must stay survivable.
 const WakeSettle = 750 * time.Millisecond
 
+// AtOnce is how many surfaces the loop visits at one time.
+//
+// ONE APP THAT DOES NOT ANSWER HOLDS ITS OWN PLACE, for as long as its pass may take
+// (setup.PassDeadline), and no other's look. Four of the eight program runs a node has at
+// once (internal/module/host), so that the passes leave the agents' messages and tools theirs.
+const AtOnce = 4
+
 // Reconciler is one surface's convergence step.
 //
 // Level triggered: asked what the world looks like now, since an event can be
@@ -259,7 +266,15 @@ type Registration struct {
 	// does for a surface this build has itself. Empty is a module that can't be read
 	// now, and its row keeps the address it has.
 	Ingress Ingress
+
+	// RestsOn is the surface this one comes after and is never visited beside, "" for
+	// none: what a module's product rests on, whose guard its visit takes too, and
+	// Atlassian for Jira and Confluence, which sign in as the accounts it makes.
+	RestsOn Kind
 }
+
+// row is the surface whose row r is visited in ([Worker.sweep]).
+func (r Registration) row() Kind { return cmp.Or(r.RestsOn, r.kind()) }
 
 // ingress is who keeps the address of kind, the surface r is for.
 func (r Registration) ingress(kind Kind) Ingress {
@@ -400,9 +415,21 @@ type Worker struct {
 	// whatever its cadence says. See [Worker.MarkStale].
 	stale atomic.Bool
 
-	// owed holds the surfaces whose sweep found another writer at work, looked at
-	// on the next tick whatever their cadence. See [Worker.takeOwed].
+	// owed holds the surfaces a sweep was to look at and did not: another writer
+	// was at work there, or this worker still was. The next one looks at them
+	// whatever their cadence. See [Worker.takeOwed].
 	owed sync.Map
+
+	// places bounds the rows at work ([AtOnce]), visits counts them, and visiting
+	// holds what each one rests on and its surfaces, so no sweep begins a visit
+	// beside them.
+	places   chan struct{}
+	visits   sync.WaitGroup
+	visiting sync.Map
+
+	// claiming has one claim of the duty made at a time: two would race to renew
+	// one lease, and the later could read as the duty lost.
+	claiming sync.Mutex
 
 	// shed remembers that the last tick was declined on posture, so the
 	// refusal is logged on the TRANSITION rather than every fifteen seconds
@@ -518,7 +545,7 @@ func New(opts Options) (*Worker, error) {
 		endpoint: opts.Endpoint,
 		settled:  opts.SettledInterval,
 		interval: interval, settle: settle, now: now, spread: spread,
-		wake: make(chan struct{}, 1),
+		wake: make(chan struct{}, 1), places: make(chan struct{}, AtOnce),
 	}, nil
 }
 
@@ -540,7 +567,7 @@ func (w *Worker) Start(ctx context.Context) {
 	go w.run(ctx, w.stopped)
 }
 
-// Stop ends the loop, waiting for a tick already in flight.
+// Stop ends the loop, waiting for the visits at work.
 func (w *Worker) Stop() {
 	w.mu.Lock()
 	stop, stopped := w.stop, w.stopped
@@ -555,6 +582,7 @@ func (w *Worker) Stop() {
 
 func (w *Worker) run(ctx context.Context, done chan struct{}) {
 	defer close(done)
+	defer w.visits.Wait()
 	log.InfoContext(ctx, "integration_reconciler_started",
 		"interval", w.interval, "surfaces", len(w.surfaces))
 
@@ -563,7 +591,7 @@ func (w *Worker) run(ctx context.Context, done chan struct{}) {
 	// is not fatal for the same reason the control plane's first tick is
 	// not: a node that cannot reach the coordination store still runs the
 	// company it booted with.
-	w.Tick(ctx)
+	w.sweep(ctx)
 
 	ticker := time.NewTicker(w.interval)
 	defer ticker.Stop()
@@ -573,7 +601,7 @@ func (w *Worker) run(ctx context.Context, done chan struct{}) {
 			log.InfoContext(ctx, "integration_reconciler_stopping")
 			return
 		case <-ticker.C:
-			w.Tick(ctx)
+			w.sweep(ctx)
 		case <-w.wake:
 			// A CONFIG APPLY. The cadence is for asking a third-party app
 			// again; this is the answer changing here, so it does not
@@ -582,7 +610,7 @@ func (w *Worker) run(ctx context.Context, done chan struct{}) {
 				log.InfoContext(ctx, "integration_reconciler_stopping")
 				return
 			}
-			w.Tick(ctx)
+			w.sweep(ctx)
 		}
 	}
 }
@@ -610,12 +638,26 @@ func (w *Worker) settleWake(ctx context.Context) bool {
 	}
 }
 
-// Tick runs one pass over whatever is due.
-//
-// Exported so the loop can be driven directly by a test and by an operator's
-// explicit "reconcile now", without either having to wait out an interval or
-// start a goroutine.
+// Tick runs one sweep and waits for its visits, for a caller that drives the loop
+// itself.
 func (w *Worker) Tick(ctx context.Context) {
+	w.sweep(ctx)
+	w.visits.Wait()
+}
+
+// look is a visit a sweep makes: forced, whatever the surface's cadence says.
+type look struct {
+	reg    Registration
+	forced bool
+}
+
+// sweep begins a visit at every surface that is due, [AtOnce] of them at a time.
+//
+// THE NEXT SWEEP DOES NOT WAIT FOR THE SLOWEST VISIT, which an app that does not answer
+// draws out to minutes: a saved setting would show nowhere meanwhile, and no lapse be taken.
+// It passes over a surface still being visited and looks at every other. Only with every
+// place taken does it wait, for the first of them to be free.
+func (w *Worker) sweep(ctx context.Context) {
 	// POSTURE FIRST, BEFORE THE CLAIM. A node whose configuration the fleet
 	// has already replaced must not converge a third-party app to it — see
 	// [AdmitsFunc]. Asked ahead of the duty deliberately: declining without
@@ -636,7 +678,7 @@ func (w *Worker) Tick(ctx context.Context) {
 	}
 
 	if w.claim != nil {
-		held, err := w.claim(ctx)
+		held, err := w.claimDuty(ctx)
 		if err != nil {
 			// UNKNOWN IS NOT LOST. A coordination store that could not
 			// answer must not be read as "the duty is mine": that is
@@ -671,10 +713,12 @@ func (w *Worker) Tick(ctx context.Context) {
 		// longer the current one.
 		w.unconfigured.Clear()
 	}
+	// WHAT RESTS ON ONE SURFACE IS ONE ROW: visited one after another in one place, that
+	// surface first. No two of them may be at work together (setup.Runner.Hold), so in
+	// places of their own they would turn each other away until the next sweep.
+	var rows [][]look
+	rowOf := map[Kind]int{}
 	for _, reg := range w.registered(states) {
-		if ctx.Err() != nil {
-			return
-		}
 		kind := reg.kind()
 		state, known := states[kind]
 		if !known {
@@ -699,28 +743,87 @@ func (w *Worker) Tick(ctx context.Context) {
 		// A SURFACE THE COMPANY DOES NOT HAVE IS NOT ASKED AGAIN until
 		// the document that would give it one changes. Its pass is the
 		// only thing that can say so, and saying so forgets the row that
-		// would otherwise pace it — see [Worker.unconfigured].
-		if !stale {
+		// would otherwise pace it — see [Worker.unconfigured]. A look owed for
+		// a document that changed is made: the answer may be the old one's.
+		if !forced {
 			if _, absent := w.unconfigured.Load(kind); absent {
 				continue
 			}
 		}
-		// STILL OURS? The duty was claimed once, before this loop, and its
-		// TTL is derived from the deadline one pass may take — while the
-		// loop below makes network calls to every configured surface in
-		// turn. A sweep across eight vendors outlives that TTL easily, and
-		// a duty that lapsed mid-tick is a second node already sweeping the
-		// surfaces this one has not reached.
-		//
-		// RE-CLAIMED HERE, past the not-due check, so the cost lands only
-		// on a tick with work to do: a claim is one round trip on a
-		// connection the process already holds, and a tick that reconciles
-		// nothing makes none. For the same owner it doubles as the renew,
-		// so the holder keeps the duty by using it.
-		if !w.stillHoldsDuty(ctx) {
+		if _, at := w.visiting.Load(reg.row()); at {
+			if forced {
+				w.owed.Store(kind, struct{}{})
+			}
+			continue
+		}
+		i, begun := rowOf[reg.row()]
+		if !begun {
+			i = len(rows)
+			rowOf[reg.row()], rows = i, append(rows, nil)
+		}
+		if kind == reg.row() {
+			rows[i] = slices.Insert(rows[i], 0, look{reg, forced})
+			continue
+		}
+		rows[i] = append(rows[i], look{reg, forced})
+	}
+	for i, looks := range rows {
+		if !w.begin(ctx, looks) {
+			w.owe(slices.Concat(rows[i:]...))
 			return
 		}
-		w.visit(ctx, reg, forced, now)
+	}
+}
+
+// begin has looks, a row's, made one after another beside the rows at work, once there is a
+// place for them, and reports whether the sweep may go on.
+//
+// THE DUTY IS CLAIMED AGAIN BEFORE EACH, since its TTL covers one pass and a wait for a
+// place may take as long: one that lapsed is a second node already sweeping the surfaces
+// this one has not reached. For the same owner a claim is the renewal too, and a sweep with
+// nothing due makes none.
+func (w *Worker) begin(ctx context.Context, looks []look) bool {
+	select {
+	case w.places <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	if ctx.Err() != nil || !w.stillHoldsDuty(ctx) {
+		<-w.places
+		return false
+	}
+	at := []Kind{looks[0].reg.row()}
+	for _, l := range looks { // each one's own too: a save may take it off the row
+		at = append(at, l.reg.kind())
+	}
+	for _, kind := range at {
+		w.visiting.Store(kind, struct{}{})
+	}
+	w.visits.Go(func() {
+		defer func() {
+			for _, kind := range at {
+				w.visiting.Delete(kind)
+			}
+			<-w.places
+		}()
+		for i, l := range looks {
+			if i > 0 && (ctx.Err() != nil || !w.stillHoldsDuty(ctx)) {
+				w.owe(looks[i:])
+				return
+			}
+			w.visit(ctx, l.reg, l.forced)
+		}
+	})
+	return true
+}
+
+// owe keeps the forced of looks for the next sweep: what asked for them was spent when this
+// one took them up.
+func (w *Worker) owe(looks []look) {
+	for _, l := range looks {
+		if l.forced {
+			w.owed.Store(l.reg.kind(), struct{}{})
+		}
 	}
 }
 
@@ -750,13 +853,14 @@ func (w *Worker) registered(states map[Kind]State) []Registration {
 //
 // Everything that decides the work happens INSIDE the guard: the row is
 // re-read and routed (converge, tear down, nothing) from THAT row, not the
-// snapshot [Worker.Tick] filtered on. Folding into an earlier row overwrites
+// snapshot [Worker.sweep] filtered on. Folding into an earlier row overwrites
 // an operator's disconnect; routing on it hands a disconnect landing between
 // load and guard a CONVERGE pass, which finds the block still present and
 // reports the surface healthy. The due check is repeated too: a dashboard
-// pass meanwhile has moved NextAttemptAt, sparing the app a repeated ask.
-func (w *Worker) visit(ctx context.Context, reg Registration, forced bool, now time.Time) {
-	kind := reg.kind()
+// pass meanwhile has moved NextAttemptAt, sparing the app a repeated ask. And the clock
+// is read here: a sweep's own reading may be a wait for a place old.
+func (w *Worker) visit(ctx context.Context, reg Registration, forced bool) {
+	kind, now := reg.kind(), w.now().UTC()
 	bounded, release, held, err := w.hold(ctx, kind)
 	switch {
 	case err != nil:
@@ -825,6 +929,13 @@ func (w *Worker) hold(ctx context.Context, kind Kind) (
 	return w.guard(ctx, kind)
 }
 
+// claimDuty claims the singleton, one claim at a time ([Worker.claiming]).
+func (w *Worker) claimDuty(ctx context.Context) (bool, error) {
+	w.claiming.Lock()
+	defer w.claiming.Unlock()
+	return w.claim(ctx)
+}
+
 // stillHoldsDuty re-claims the singleton before a unit of work.
 //
 // UNKNOWN STOPS THE SWEEP, exactly as it stops the tick that began it: a
@@ -835,7 +946,7 @@ func (w *Worker) stillHoldsDuty(ctx context.Context) bool {
 	if w.claim == nil {
 		return true
 	}
-	held, err := w.claim(ctx)
+	held, err := w.claimDuty(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "integration_duty_unknown", "error", err,
 			"detail", "stopping this sweep rather than risking a second node "+
@@ -852,8 +963,8 @@ func (w *Worker) stillHoldsDuty(ctx context.Context) bool {
 // spreadWait scatters a wait by up to a tenth of itself, so surfaces that
 // settled together do not stay together.
 //
-// Surfaces are stamped from one clock reading with one settled interval, so
-// integrations converging on the same tick stay due together for ever: a
+// Surfaces visited in one sweep are stamped within moments of each other with one
+// settled interval, so without it they stay due together for ever: a
 // burst of every vendor's API at once instead of a trickle.
 //
 // A TENTH, and only downward, because the interval is also a promise:

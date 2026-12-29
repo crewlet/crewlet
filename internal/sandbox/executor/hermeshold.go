@@ -38,13 +38,14 @@ func hermesEndsHold(req sandbox.RunRequest, paths Paths) string {
 
 // hermesClient is the client a run's script launches for its brief
 // ([hermesLaunch]), and for a held run the script's `hermesrun` around it
-// ([hermesHeldRun]).
-func hermesClient(req sandbox.RunRequest, paths Paths) (define, launch string) {
+// ([hermesHeldRun]); last is what the script runs once the gateway is gone, for
+// what a turn of Hermes's own did until then ([hermesTurnOrder]).
+func hermesClient(req sandbox.RunRequest, paths Paths) (define, launch, last string) {
 	first := hermesLaunch(req, paths, paths.HermesBrief(), `"$@"`, ">")
 	if req.Hold == "" {
-		return "", first
+		return "", first, ""
 	}
-	return hermesHeldRun(req, paths, first), `hermesrun "$@"`
+	return hermesHeldRun(req, paths, first), `hermesrun "$@"`, "owned\n"
 }
 
 // hermesHeldRun defines `hermesrun`, a held run's harness under the end protocol
@@ -70,7 +71,7 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 	// open names the prompt a client is about to give.
 	open := func(file string) string { return fmt.Sprintf(`printf '%%s' %s > %s`, q(file), prompt) }
 	b.WriteString(hermesTurnOrder(paths))
-	line(`hermesrun() { cp= bp= rp= sn=0; trap 'end "$bp"; end "$cp" again; [ -z "$rp" ] || { true 3<> "$np"; drained; }; owned; exit 143' TERM`)
+	line(`hermesrun() { cp= bp= rp= sn=0; trap 'end "$bp"; end "$cp" again; [ -z "$rp" ] || { true 3<> "$np"; drained; }; exit 143' TERM`)
 	line(`np=%s; rm -f %s %s %s %s %s`, pipe, q(paths.HermesHeld()), own, count, word, q(paths.HermesEnding()))
 	line(`%s; %s & cp=$!; wait "$cp"; c=$?; cp=`, open(paths.HermesBrief()), first)
 	line(`[ "$c" != 0 ] || [ -s %s ] || echo 'crewlet: the runner'"'"'s Hermes plugin did not say what the agent left running, so it ends with the run' >&2`,
@@ -94,7 +95,7 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 		q(paths.HermesEnding()), alive, holdLostStatus, holdLostEvent)
 	line(`printf '{"type":"%%s"}\n' "$lost"; break`)
 	line(`done`)
-	line(`owned; rm -f %s "$np"`, prompt)
+	line(`rm -f %s "$np"`, prompt)
 	line(`sed -n 's/.*"untold": "\([^"][^"]*\)".*/crewlet: \1/p' %s >&2 2> /dev/null`, q(paths.HermesHeld()))
 	line(`exit "$c"; }`)
 	return b.String()
@@ -102,16 +103,18 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 
 // hermesTurnOrder defines what puts EVERY TURN IN THE STREAM IN THE ORDER IT
 // OPENED, one of Hermes's own too. `owned` adds what the plugin wrote of those
-// (count, how many of its lines) as the run rests. One can open as a note's
-// client starts, whose turn then waits for it, so `noted` keeps the client's
-// first lines back until its agent speaks (its first line is the session's, said
-// as it connects): what opened before is over by then, and goes in first.
+// (count, how many of its lines) as the run rests, and at last once the gateway
+// is gone, which goes on with such a turn until then. NO SIGNAL COMES BETWEEN
+// the adding and the count, or what adds next would add the lines again.
+// One can open as a note's client starts, whose turn then waits for it, so
+// `noted` keeps the client's first lines back until its agent speaks (its first
+// line is the session's): what opened before is over by then, and goes in first.
 // `drained` waits for `noted`, only so long, since whatever the client started
 // may hold the pipe. A request to end opens the pipe itself: a client that never
 // did would keep `noted` waiting on it.
 func hermesTurnOrder(paths Paths) string {
 	own, count := shellword.Quote(paths.HermesOwn()), shellword.Quote(paths.HermesOwnAdded())
-	return fmt.Sprintf(`owned() { %s; sed -n "$((od + 1)),${on}p" %s; echo "$on" > %s; }
+	return fmt.Sprintf(`owned() { %s; ( trap '' TERM INT HUP; sed -n "$((od + 1)),${on}p" %s; echo "$on" > %s ); }
 `, hermesNewLines(own, count), own, count) +
 		fmt.Sprintf(`noted() { IFS= read -r n1; IFS= read -r n2; owned; printf '{"type":"%s","said":%%s}\n' "$hn"; `+
 			`for nl in "$n1" "$n2"; do [ -z "$nl" ] || printf '%%s\n' "$nl"; done; exec cat; }

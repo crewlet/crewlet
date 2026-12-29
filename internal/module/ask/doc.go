@@ -5,8 +5,8 @@
 //
 // What an integration of the engine's answers in Go, a program answers in JSON, in
 // the same terms: the agents' accounts, one step of a change to one, a check, a part
-// of the atlas, a thread of the company's chat, its tracker's projects, its wiki's
-// pages, a tool's call. So the engine keeps all it decides for either kind, and code
+// of the atlas, a thread of its chat, its tracker's projects, its wiki's pages, a
+// tool's call. So the engine keeps all it decides for either kind, and code
 // that is written for the one kind moves to the other nearly as it stands. Why the
 // program decides and the engine acts, and what else was tried, is ADR-3846.
 //

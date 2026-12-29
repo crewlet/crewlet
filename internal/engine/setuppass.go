@@ -31,15 +31,33 @@ import (
 
 // setupPasses are the third-party apps this build can provision over the API.
 //
-// The per-agent identities of Google Cloud and SSH are the access sync's alone.
+// The agents' own SSH access is the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
-		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&atlassianPass{engine: e},
 	}
+}
+
+// ownSurfaces is what the loop looks at of this build's own: each one's pass, paired with
+// the seam that removes the surface.
+func (e *Engine) ownSurfaces() []integration.Registration {
+	drop := e.disconnectors()
+	out := make([]integration.Registration, 0, len(integration.Kinds))
+	for _, pass := range e.setupPasses() {
+		reg := integration.Registration{
+			Reconciler:   &passConverger{pass: pass, engine: e},
+			Disconnector: drop[pass.Kind()],
+		}
+		switch pass.Kind() {
+		case integration.KindJira, integration.KindConfluence:
+			reg.RestsOn = integration.KindAtlassian // its pass makes the accounts they sign in as
+		}
+		out = append(out, reg)
+	}
+	return out
 }
 
 // atlassianPass creates one Atlassian service account per agent. It is its

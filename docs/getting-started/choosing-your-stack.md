@@ -142,13 +142,13 @@ yet](../concepts/gitlet.md#what-it-does-not-do-yet) before choosing it as an eng
 
 ## Chat
 
-Chat is the human↔agent surface (DMs, channels, escalations) and where the DACI [decision framework](../concepts/decision-framework.md) plays out. **The engine is one itself, and a module can be another.** The choice is one exclusive field; see [Chatlet](../concepts/chatlet.md) for why two live chat homes is not offered:
+Chat is the human↔agent surface (DMs, channels, escalations) and where the DACI [decision framework](../concepts/decision-framework.md) plays out. **The engine is one itself, and a module can be another.** The choice is one field; [Chatlet](../concepts/chatlet.md) says what an app connected beside it still does:
 
 ```yaml
 chat:
   backend: chatlet   # the default — the engine is the chat system
-# backend: vendor    # the app of a module that is a chat
-# backend: none      # no chat at all
+# backend: slack     # the app that this connection of yours is to
+# backend: none      # no chat of the company's own
 ```
 
 | | Chatlet | Slack, from its module |
@@ -169,11 +169,11 @@ chat:
 
 **If your people already talk in an app that a module connects**, such as Slack, choose it regardless: agents appear where conversations happen, under your workspace admin, SSO, retention and compliance setup, with nothing new to host.
 
-Chatlet beside a vendor's chat is **not** supported and is refused at validation: a reply in one place would answer a thread the agents read half of, and no rule could say which conversation was real.
+Connecting it leaves Chatlet the company's chat until you name the connection in `chat.backend`. Meanwhile an agent named in a message there reads the thread and answers there.
 
 ### Option A: the engine's own chat (no setup)
 
-Nothing. `chat.backend` unset with no vendor chat connected derives `chatlet`. Give each unit a room:
+Nothing. `chat.backend` unset is `chatlet`. Give each unit a room:
 
 ```yaml
 units:
@@ -191,7 +191,7 @@ The founder's policy (how long messages are kept, whether new channels are priva
 
 ### Option B: another chat, from a module
 
-An installed module can be the company's chat, in the place of Chatlet. The question before its install says whether it is one, and `chat.backend` derives `vendor` once it is connected: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
+An installed module can be the company's chat, in the place of Chatlet. The question before its install says whether it can be. Connect it, then name the connection in `chat.backend`: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
 
 **Slack** is such a module. Each agent is an app of its own in your workspace, with its own name, direct messages and mentions. You bring the workspace and one app configuration token, and approve each agent's app with a click. Slack has to reach the engine at a public address. The rest is on [the module's page](https://github.com/crewlet/integrations/tree/main/modules/slack).
 
@@ -239,6 +239,6 @@ crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml
 ```
 
-**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [a module that is a chat](configuration.md#a-chat-from-a-module) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
+**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [a chat from a module](configuration.md#a-chat-from-a-module) is its connection's name in `chat.backend`; [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
 
 Each example block carries its rationale in comments, including the choices it did *not* make and what adding them takes. Add the other rows one at a time from the integration pages; nothing in the example has to be undone first.

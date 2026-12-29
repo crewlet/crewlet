@@ -9,21 +9,19 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// accessCompany is kind's access query over a company with the SRE on it
-// (Google Cloud at Operator, or Jira) and the CTO on nothing, under a case's integrations.
+// accessCompany is kind's access query over a company with the SRE on Jira
+// and the CTO on nothing, under a case's integrations. Those name its revision too:
+// no two documents share one, and the engine keeps what a connection offers by it,
+// so cases on one revision are answered from each other's.
 func accessCompany(t *testing.T, kind integration.Kind, integrations string) setupapi.AccessQuery {
 	t.Helper()
-	block := `"google_cloud": {"enabled": true, "level": "operator", "projects": ["acme-web"]}`
-	if kind == integration.KindAtlassian {
-		block = `"jira": {"enabled": true, "project_role": "10101"}`
-	}
 	cfg, err := config.ParseCompany([]byte(`{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": ` + integrations + `,
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {` + block + `}},
+     "integrations": {"jira": {"enabled": true, "project_role": "10101"}}},
     {"name": "CTO", "handle": "cto", "llm": "zulu"}
   ]
 }`))
@@ -34,22 +32,21 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
-	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: "rev-1"}
+	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: integrations}
 }
 
 // handedInJira is Jira connected with nothing for the engine to provision by, so
 // its accounts are managed outside Crewlet.
 const handedInJira = `{"jira": {"url": "https://jira.example.com", "token": "${JIRA_TOKEN}", "webhook_secret": "${JIRA_HOOK}"}}`
 
-// provisionedCloud is Google Cloud connected and provisioned by the engine, its
-// federation key named but unset, so its vendor cannot be read.
-const provisionedCloud = `{"google_cloud": {"enabled": true, "provisioning": {
-  "identity_project": "acme-crewlet-id", "provider": "` + gcpProvider + `",
-  "federation_key": "${GOOGLE_CLOUD_FEDERATION_KEY}"}}}`
+// provisionedJira is Jira on an Atlassian organization whose accounts the engine makes,
+// its key named but unset, so its vendor cannot be read.
+const provisionedJira = `{"atlassian": {"deployment": "cloud", "org_id": "o-1", "api_key": "${ATLASSIAN_ORG_KEY}"},
+  "jira": {"url": "https://acme.atlassian.net", "token": "${JIRA_TOKEN}", "webhook_secret": "${JIRA_HOOK}"}}`
 
 // A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (H3).
 //
-// Google Cloud provisioned: the CTO's turn-on is planned. Managed outside:
+// Atlassian provisioned: the CTO's turn-on is planned. Managed outside:
 // no plan and no step-up. Mutation: plan regardless of the mode, and a case here
 // fails.
 func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
@@ -58,9 +55,6 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 	api := e.SeatAccessAPI(nil)
 	turnOn := func(lane seataccess.Lane, level string) seataccess.Draft {
 		on := seataccess.Desired{Enabled: true, Level: level}
-		if lane == seataccess.LaneGoogleCloud {
-			on.Scope = []string{"acme-web"}
-		}
 		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{"cto": {lane: on}}}
 	}
 	steps := func(p seataccess.PlanAnswer) int {
@@ -76,7 +70,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 		integrations    string
 		planned, stepUp bool
 	}{
-		"provisioned":             {seataccess.LaneGoogleCloud, "operator", provisionedCloud, true, true},
+		"provisioned":             {seataccess.LaneJira, "10101", provisionedJira, true, true},
 		"managed outside Crewlet": {seataccess.LaneJira, "10101", handedInJira, false, false},
 	} {
 		q := accessCompany(t, tc.lane.Kind(), tc.integrations)
@@ -110,7 +104,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
-// Google Cloud's federation key is unset, so its vendor cannot be opened: the lane offers no
+// The Atlassian organization's key is unset, so its vendor cannot be opened: the lane offers no
 // levels (a turn-on asks a step-up) and nothing is cached. One managed
 // outside Crewlet needs no vendor, so its offer is whole and kept. Mutation:
 // cache what failed, and the first case fails.
@@ -123,14 +117,14 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 		_, ok := e.offers.byKey[string(kind)+"\x00"+revision]
 		return ok
 	}
-	q := accessCompany(t, integration.KindGoogleCloud, provisionedCloud)
+	q := accessCompany(t, integration.KindAtlassian, provisionedJira)
 	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed")
-	if len(offers) != 1 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
-		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "operator", Scope: []string{"acme-web"}}) {
-		t.Errorf("an unreadable Google Cloud offers %+v, want no levels, so a turn-on asks a "+
+	if len(offers) != 2 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
+		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "10101"}) {
+		t.Errorf("an unreadable Atlassian offers %+v, want no levels, so a turn-on asks a "+
 			"step-up", offers)
 	}
-	if cached(integration.KindGoogleCloud, "rev-failed") {
+	if cached(integration.KindAtlassian, "rev-failed") {
 		t.Error("an offer that could not be read was cached")
 	}
 	q = accessCompany(t, integration.KindAtlassian, handedInJira)

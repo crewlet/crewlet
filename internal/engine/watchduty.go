@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"sync"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -319,14 +317,11 @@ func (v *watchEvaluator) Evaluate(ctx context.Context, s check.Spec, baseline *c
 		Hosts: r.Bounds.Hosts, Now: v.now}, baseline)
 }
 
-// watchRateLimited reports a vendor holding the engine to its rate: a
-// module's vendor asking to wait, or a 429 from a vendor
-// whose client keeps the status.
+// watchRateLimited reports a vendor holding the engine to its rate: a module's
+// vendor asking to wait.
 func watchRateLimited(err error) bool {
-	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Busy {
-		return true
-	}
-	return googleauth.Status(err) == http.StatusTooManyRequests
+	no, ok := errors.AsType[*call.Error](err)
+	return ok && no.Outcome == module.Busy
 }
 
 // ---- watch_work_item's side --------------------------------------------- //

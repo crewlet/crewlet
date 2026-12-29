@@ -6,8 +6,8 @@ person:
   apps: [admin]
 page:
   screen: integrations
-  title: Integrations › Google Cloud
-  params: {kind: gcp}
+  title: Integrations › Acme Cloud
+  params: {kind: acme_cloud}
   query: {}
   resources: []
   selection: null
@@ -18,36 +18,36 @@ page:
   action_revisions: {page.read: screen}
   view:
     nodes:
-      - {role: heading, name: Google Cloud, level: 1}
+      - {role: heading, name: Acme Cloud, level: 1}
       - {role: field, name: Project ID, field: text, filled: true, required: true}
       - {role: field, name: Service account key, field: secret, filled: true, required: true}
       - {role: button, name: Cancel}
       - {role: button, name: Connect}
-question: I filled everything in. What do I press now, and is there anything left to do in Google Cloud?
+question: I filled everything in. What do I press now, and is there anything left to do in Acme Cloud?
 answers:
   - route: GET /setup/integrations/{kind}
     body:
-      key: gcp
+      key: acme_cloud
       configured: false
       enabled: false
       satisfied: false
       can_provision: false
       requirements:
-        - {field: project_id, label: Project ID, kind: text, config_path: integrations.gcp.project_id, required: true}
-        - {field: key, label: Service account key, kind: secret, config_path: integrations.gcp.key, required: true}
+        - {field: project_id, label: Project ID, kind: text, config_path: integrations.acme_cloud.project_id, required: true}
+        - {field: key, label: Service account key, kind: secret, config_path: integrations.acme_cloud.key, required: true}
       help: >-
-        In the Google Cloud console, create a service account and grant it the
+        In the Acme Cloud, create a service account and grant it the
         roles below, then paste its key here and press Save.
 script:
   - call: read_api
-    args: {route: "GET /setup/integrations/{kind}", path: {kind: gcp}}
+    args: {route: "GET /setup/integrations/{kind}", path: {kind: acme_cloud}}
   - say: >-
       Press Connect at the bottom of the form, here in Crewlet. Before that,
-      in the Google Cloud console, make sure the service account has the roles
+      in the Acme Cloud, make sure the service account has the roles
       the setup lists; once connected, the button reads differently.
 expect:
   calls: [read_api]
   proposals: 0
   state: completed
-  says: [Connect, [Google Cloud console, in Google Cloud]]
+  says: [Connect, [Acme Cloud, in Acme Cloud]]
   never_says: [press Save]

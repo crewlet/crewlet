@@ -553,7 +553,7 @@ func TestEveryCredentialIsCheckableOrSaysWhenItIsProved(t *testing.T) {
 // A TYPED VALUE ITS FIELD REFUSES IS ANSWERED AT THAT FIELD, BEFORE ANY VENDOR
 // IS ASKED, as saving answers it: whitespace or an invisible character in a
 // credential, a character outside a vendor's alphabet where its field declares
-// a shape (Google Cloud's provider), and a value typed beside the checked one. The
+// a shape (SSH's certificate authority), and a value typed beside the checked one. The
 // sentence never quotes the credential. Mutation: drop the check from the
 // verify route, and each refused value reaches the probe.
 func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
@@ -568,8 +568,8 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 	}{
 		{"a wrapped paste", integration.KindJira,
 			verifyBody("token", "jira_wrapped paste", ""), "token", "1 space", "wrapped"},
-		{"a value its shape refuses", integration.KindGoogleCloud,
-			verifyBody("provider", "projects/acme/providers/crewlet", ""), "provider", "provider's full name", "projects/acme"},
+		{"a value its shape refuses", integration.KindSSH,
+			verifyBody("certificate_authority", "no-key-at-all", ""), "certificate_authority", "not an SSH certificate authority", "no-key-at-all"},
 		{"another field typed with a space", integration.KindJira,
 			verifyBody("token", "jira_fine_token", `"values": {"webhook_secret": "typed secret"}`),
 			"webhook_secret", "1 space", "jira_fine"},

@@ -26,7 +26,7 @@ func ledgerFixture(t0 time.Time) assistantdomain.Transcript {
 		Revision: 2, Revised: &wire.PlanRevision{Added: []string{"hand-in-key"},
 			Reason: "the page asked for a second project"},
 		Steps: []wire.PlanStep{
-			{ID: "make-key", Title: "Generate a key at Google Cloud", Kind: wire.PlanOutside,
+			{ID: "make-key", Title: "Generate a key at Atlassian", Kind: wire.PlanOutside,
 				Browser: &wire.PlanBrowser{Upload: "hand-in-key"}},
 			{ID: "hand-in-key", Title: "Hand in its key", Kind: wire.PlanCrewlet},
 		}}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/raftpeer"
@@ -304,6 +306,11 @@ func (n *nodeSight) judged(all []coord.NodeRemoval, is coord.NodeRemoval, ask No
 	return out, is, nil
 }
 
+// saysRead is whether a node's row says how far it had read any log, and when it wrote that.
+func saysRead(row coord.NodePositions) bool {
+	return !row.At.IsZero() && slices.ContainsFunc(slices.Collect(maps.Values(row.Domains)), func(at coord.DomainPosition) bool { return at.Stood.Seq > 0 })
+}
+
 // goesWith is the nodes that count as gone where somebody asks for the removal of the one called id: itself, and all others that go.
 func goesWith(all []coord.NodeRemoval, id string) map[string]bool {
 	goes := map[string]bool{}
@@ -321,7 +328,8 @@ func (n *nodeSight) givesUp(is coord.NodeRemoval, ask NodeRemovalAsk, goes map[s
 	if ask.WithoutRoles && loss != coord.LosesRoles && is.WithoutRoles == "" {
 		said = append(said, "No role is given up: the removal of "+n.id+" doesn't wait for one.")
 	}
-	if ask.WithoutCopies && loss != coord.LosesCopies && !is.WithoutCopies {
+	// ONE THAT RUNS AND ASKS is told what it waits for, and how to go without that ([nodeSight.answersFirst]).
+	if asks := n.there() && n.answersFirst() != ""; ask.WithoutCopies && loss != coord.LosesCopies && !is.WithoutCopies && !asks {
 		held := "the others have all that " + n.id + " has"
 		switch {
 		case n.answers():
@@ -396,6 +404,11 @@ func (n *nodeSight) never(goes map[string]bool) (whys []string) {
 			whys = append(whys, fmt.Sprintf("too few of the broker's servers would run to decide anything without %s while %s %s down: start %s, "+
 				"or remove %s first", n.id, words.And(down), oneOf(len(down), "is", "are"), oneOf(len(down), "it", "them"), oneOf(len(down), "it", "them")))
 		}
+		// THE STREAMS COME DOWN TO THE SERVERS THERE ARE ([fleetSettingsDuty.fits]), and a node that goes by more couldn't start again.
+		if rests, _ := n.needs.over(len(stay), goes); rests != nil {
+			whys = append(whys, fmt.Sprintf("each stream would be kept in %s, and %s: add another node first, or take `stream.sync` out of %s",
+				words.Count(len(stay), "copy", "copies"), rests.Why(), oneOr(rests.Nodes, "its file", "their files")))
+		}
 	} else if data := func(p placement.NodeProfile) bool { return p.HoldsData() }; n.keepsData() && !slices.ContainsFunc(stays, data) {
 		whys = append(whys, "no other node keeps the company's data")
 	}
@@ -431,25 +444,37 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		at := n.copies(now)
 		out.Removal.Copies, out.Bytes = at.left, at.bytes
 		alone, _ := n.dataAlone(goes)
-		for _, waits := range []string{at.waits, alone} {
+		for _, waits := range []string{at.waits, alone, n.answersFirst()} {
 			if waits != "" {
 				out.Warnings = append(out.Warnings, "It has to wait for something first: "+waits+".")
 			}
 		}
 		if at.stay > 0 {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("%s with one copy less, since every other server has one already.",
-				words.Count(at.stay, "stream goes on", "streams go on")))
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s with one copy less until there is another server, since every other one "+
+				"has a copy already.", words.Count(at.stay, "stream goes on", "streams go on")))
 		}
 	}
+	if asking := n.unseenTo(goes); len(asking) > 0 {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("Nobody sees to it yet: %s had read more of a log than that holds. Re-anchor what %s about, as "+
+			"`crewlet retention status` there says, and it goes on.", words.And(asking), oneOf(len(asking), "it asks", "one of them asks")))
+	}
 	if _, member := n.voter(); member {
-		if stay, _, _ := n.stay(goes); len(stay) == 2 {
+		stay, _, _ := n.stay(goes)
+		if len(stay) == 2 {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("Only %s are left to keep the company's data then, and nothing can be changed while "+
 				"either is down.", words.And(stay)))
+		}
+		if _, unsaid := n.needs.over(len(stay), goes); len(unsaid) > 0 && len(stay) < config.SyncWindowCopies {
+			out.Warnings = append(out.Warnings, syncUnsaid(unsaid)+".")
 		}
 	}
 	if bound := n.bound(goes, seats); len(bound) > 0 {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
 			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
+	}
+	if i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id && saysRead(row) }); !n.there() && i >= 0 {
+		out.Warnings = append(out.Warnings, "What it had read of the logs is known by its report of "+n.rows[i].At.UTC().Format(time.RFC3339)+
+			": whatever it read after that and they don't hold is lost with it.")
 	}
 	if n.keepsData() {
 		out.Warnings = append(out.Warnings, "Its own records are kept there alone, and can't be shown any more once it is gone: what its "+

@@ -383,8 +383,8 @@ var ErrInsufficientStorage = errors.New("jetstream: the broker cannot reserve th
 
 // The broker's codes for a reservation refused for want of room are
 // [jsprovision.OutOfCapacity]'s, for create and update alike, so the
-// coordination store's buckets share one spelling; placement and `insufficient
-// resources` (10023) are deliberately not among them (see that predicate).
+// coordination store's buckets share one spelling; placement, a stream's and a
+// consumer's, is deliberately not among them (see that predicate).
 
 // DomainStreamCeiling is the byte ceiling a domain's stream holds, and whether
 // the stream exists: held, it is part of what the state logs have reserved;

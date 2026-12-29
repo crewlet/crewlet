@@ -37,35 +37,30 @@ var oddities = map[mailread.SignKind]string{
 	mailread.SignBrokenLine:    "a header line that can't be read",
 }
 
-// What is said of an email that a signature alone proves. IT HOLDS ON A COPY THAT ANYBODY SENDS
-// ON, to whomever he likes and whenever, and what gives that away is on lines that it may not be
-// over. Many an honest one is like that too, so none of these is a no.
+// What is said of an email that its writer's own server didn't bring for him. A SIGNATURE HOLDS ON
+// A COPY THAT ANYBODY SENDS ON, to whomever he likes and whenever, and what gives that away is on
+// lines that it may not be over. Many an honest one is like that too, so none of these is a no.
 const (
 	// openText: whoever has such an email can show of the words that were signed what he
 	// likes, of an answer to him only what it quotes of his.
 	openText = "a signature that leaves open how the text is divided and encoded, so whoever sent it on could choose which words show"
 	openTo   = "a signature that leaves open to whom it was written, so whoever sent it on could write the company there"
 	openDate = "a signature that leaves open when it was written, so it may be an old email that somebody sent on"
-	oldDate  = "a signature from more than two weeks ago, so it may be an old email that somebody sent on"
-	notToUs  = "To and Cc name nobody at the company"
+
+	// These two are said whoever brings it: no server does that is honest and that late.
+	oldDate = "a date from more than a week ago, so it may be an old email that somebody sent on"
+	notToUs = "To and Cc name nobody at the company"
 )
 
-// longAgo is how old an email is that nobody has only just written. Other servers try for five
-// days to bring one (RFC 5321, section 4.5.4.1), and no more than that is a matter of days.
-const longAgo = 14 * 24 * time.Hour
-
-// isFromOwn is whether SPF proves the writer: a server that his own domain lists brought the
-// email. Otherwise a signature alone does.
-func isFromOwn(p mailproof.Result) bool { return p.SPF.Proves() == mailproof.Yes }
-
-// facts are what is odd about an email, in the engine's words and with an example of the
-// email's own. None decides anything here: they are for the check. A listed writer is one whose
-// domain the company named itself, so it passes for nobody, however much it looks like its own.
+// facts are what is odd about an email, in the engine's words and with an example of the email's
+// own. None decides anything here: they are for the check. fromOwn is [isFromOwn], and own are the
+// company's domains. A listed writer passes for nobody, however much its domain looks like one of
+// those: the company named it itself.
 //
 // THEY SAY THE SAME WHEN THE EMAIL IS BROUGHT AGAIN, or its word would be none about it any
-// more. So of the server that brings it there is only whether it has a name and whether SPF
-// proves the writer by it, and of the time only whether the email is from long ago.
-func facts(p mailproof.Result, helo string, m mailread.Message, own []string, isListed bool) []email.Fact {
+// more. So of the server that brings it there is only whether it has a name and whether it is the
+// writer's own, and of the time only whether the email is from the last week.
+func facts(p mailproof.Result, fromOwn bool, helo string, m mailread.Message, own []string, isListed bool) []email.Fact {
 	var list []email.Fact
 	say := func(name, value string) { list = append(list, email.Fact{Name: name, Value: value}) }
 	if !isListed && resembles(p.Writer.Domain(), own) {
@@ -83,7 +78,8 @@ func facts(p mailproof.Result, helo string, m mailread.Message, own []string, is
 			say(other.name, other.address.String())
 		}
 	}
-	open := func(line mailproof.Line) bool { return slices.Contains(p.Unproven, line) }
+	copied := !fromOwn && p.Signed() == mailproof.Yes // or it may be
+	open := func(line mailproof.Line) bool { return copied && slices.Contains(p.Unproven, line) }
 	us := func(list []mailread.Recipient) bool {
 		return slices.ContainsFunc(list, func(r mailread.Recipient) bool { return within(r.Address.Domain(), own) })
 	}
@@ -91,14 +87,13 @@ func facts(p mailproof.Result, helo string, m mailread.Message, own []string, is
 	case to && !open(mailproof.LineTo) || cc && !open(mailproof.LineCc):
 	case to || cc:
 		say(openTo, "")
-	case len(m.Header.To)+len(m.Header.Cc) < mailread.MaxRecipients: // or some more may be named
+	case !m.Header.More: // or one of the others may be
 		say(notToUs, "")
 	}
 	switch date := m.Header.Date; {
-	case isFromOwn(p):
-	case date.IsZero() || open(mailproof.LineDate):
+	case copied && date.IsZero() || open(mailproof.LineDate):
 		say(openDate, "")
-	case time.Since(date) > longAgo:
+	case !date.IsZero() && time.Since(date) > lately:
 		say(oldDate, "")
 	}
 	if open(mailproof.LineContentType) || open(mailproof.LineContentTransferEncoding) {

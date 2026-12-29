@@ -77,8 +77,6 @@ roles:
     llm: zulu
   - name: Founder
     kind: human
-    contact:
-      atlassian_account_id: acc-founder
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)

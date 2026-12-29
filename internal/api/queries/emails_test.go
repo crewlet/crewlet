@@ -468,6 +468,32 @@ func TestARowOfAListIsTheEmailItself(t *testing.T) {
 	}
 }
 
+// AN ADMINISTRATOR SEES WHY AN EMAIL FROM A COLLEAGUE'S ADDRESS COUNTS AS AN OUTSIDER'S, in a sentence
+// for each reason, and in half of it for one of a newer build's. What the agent wrote there needs no reason.
+//
+// Mutation: leave the reason out, or say it of an email that the agent wrote.
+func TestWhyAColleagueCountsAsAnOutsiderIsSaid(t *testing.T) {
+	t.Parallel()
+	const begins = "This is the address of one of your people. The email counts as an outsider's, for nothing shows that they sent it to the agent then"
+	seen := map[string]bool{}
+	for _, doubt := range append(slices.Clone(email.Doubts), "of_a_newer_build", "") {
+		m := email.Message{Kind: email.KindMail, State: email.StateHanded, Party: email.Party{Who: email.WhoOutsider, Address: tom.Address, Doubt: doubt}}
+		want := ""
+		if doubt != "" {
+			want = begins + doubt.Because() + "."
+		}
+		got := queries.NewEmailRow(m).Party.Doubt
+		if got != want || seen[got] || strings.Contains(got, "newer_build") {
+			t.Errorf("the reason %q is told as %q", doubt, got)
+		}
+		seen[got] = true
+		m.Out, m.Kind = true, email.KindAnswer
+		if got := queries.NewEmailRow(m).Party.Doubt; got != "" {
+			t.Errorf("of an email to them it is told %q", got)
+		}
+	}
+}
+
 // failingFile is a book whose files can't be read.
 type failingFile struct {
 	*booktest.Shelf

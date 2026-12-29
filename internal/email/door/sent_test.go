@@ -1,0 +1,99 @@
+package door
+
+import (
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/mailread"
+)
+
+// TestOnlyWhatIsSentHereNowIsSentHereNow takes from an email that Dana sent to Maya a minute ago one
+// thing after another that says so. A signature holds on every copy of it, and SPF says no more
+// than which server brought one.
+//
+// Mutations, each red: leave out any part of the rule.
+func TestOnlyWhatIsSentHereNowIsSentHereNow(t *testing.T) {
+	t.Parallel()
+	const dana, maya, ben, eve = "dana@example.com", "maya@" + domain, "ben@" + domain, "eve@evil.example"
+	now := time.Now()
+	const date, inTo, inCc = mailproof.LineDate, mailproof.LineTo, mailproof.LineCc
+	open := func(lines ...mailproof.Line) []mailproof.Line { return lines }
+	to := func(list ...string) (line []mailread.Recipient) {
+		for _, a := range list {
+			line = append(line, mailread.Recipient{Address: address(a)})
+		}
+		return line
+	}
+	for _, c := range []struct {
+		what     string
+		returns  string
+		to, cc   []mailread.Recipient
+		more     bool // there are others on those lines
+		date     time.Time
+		unproven []mailproof.Line
+		want     email.Doubt
+	}{
+		{"as she sent it", dana, to(maya), nil, false, now, nil, ""},
+		{"with other lines that nobody signed", dana, to(maya), nil, false, now, open(mailproof.LineContentType, mailproof.LineMessageID), ""},
+
+		{"her address in capitals", "Dana@Example.COM", to(maya), nil, false, now, nil, ""},
+		{"with her company's tag in front", "prvs=0123abcdef=dana@example.com", to(maya), nil, false, now, nil, ""},
+		{"with such a tag in capitals", "PRVS=0123ABCDEF=Dana@example.com", to(maya), nil, false, now, nil, ""},
+		{"with such a tag and another's name", "prvs=0123abcdef=omar@example.com", to(maya), nil, false, now, nil, email.DoubtReturn},
+		{"with half such a tag", "prvs=dana@example.com", to(maya), nil, false, now, nil, email.DoubtReturn},
+		{"another mailbox at her company", "help@example.com", to(maya), nil, false, now, nil, email.DoubtReturn},
+		{"her name at another domain", "dana@mail.example.com", to(maya), nil, false, now, nil, email.DoubtReturn},
+		{"an address of hers with a tag behind", "dana+maya=agents.example.com@example.com", to(maya), nil, false, now, nil, email.DoubtReturn},
+		{"no return address", "", to(maya), nil, false, now, nil, email.DoubtReturn},
+
+		{"with Maya on Cc", dana, to(ben), to(maya), false, now, nil, ""},
+		{"with Maya in capitals", dana, to("Maya@Agents.Example.Com"), nil, false, now, nil, ""},
+		{"to more than can be read, Maya among those who can", dana, to(maya), nil, true, now, nil, ""},
+		{"to more than can be read", dana, to(ben), nil, true, now, nil, email.DoubtUnread},
+		{"to another agent", dana, to(ben), nil, false, now, nil, email.DoubtReceiver},
+		{"to nobody", dana, nil, nil, false, now, nil, email.DoubtReceiver},
+
+		// By a service that signs neither line, as Microsoft 365, and one that signs To alone, as iCloud.
+		{"on To, where neither is signed", dana, to(maya), to(ben), false, now, open(inCc, inTo), ""},
+		{"on Cc, where neither is signed", dana, to(ben), to(maya), false, now, open(inCc, inTo), ""},
+		{"on a To line that isn't signed, without a Cc line", dana, to(maya), nil, false, now, open(inTo), ""},
+		{"on a To line that is signed, beside a Cc line that isn't", dana, to(maya), to(ben), false, now, open(inCc), ""},
+		{"on a Cc line put on top of what she wrote to somebody else", dana, to(eve), to(maya), false, now, open(inCc), email.DoubtUnsigned},
+		{"on a Cc line put on top of what she wrote to nobody that it names", dana, nil, to(maya), false, now, open(inCc), email.DoubtUnsigned},
+		{"on another To line, beside a Cc line that is signed", dana, to(maya), to(eve), false, now, open(inTo), email.DoubtUnsigned},
+
+		{"nearly a week ago", dana, to(maya), nil, false, now.Add(-7*24*time.Hour + time.Hour), nil, ""},
+		{"over a week ago", dana, to(maya), nil, false, now.Add(-7*24*time.Hour - time.Hour), nil, email.DoubtDate},
+		{"by a clock that runs ahead", dana, to(maya), nil, false, now.Add(23 * time.Hour), nil, ""},
+		{"in a day and an hour", dana, to(maya), nil, false, now.Add(25 * time.Hour), nil, email.DoubtDate},
+		{"without a date", dana, to(maya), nil, false, time.Time{}, nil, email.DoubtDate},
+		{"with a date that nobody signed", dana, to(maya), nil, false, now, open(date), email.DoubtDate},
+	} {
+		proof := mailproof.Result{Writer: address(dana), Unproven: c.unproven}
+		if got := doubt(proof, address(c.returns), address(maya), mailread.Header{To: c.to, Cc: c.cc, More: c.more, Date: c.date}); got != c.want {
+			t.Errorf("%s: what speaks against it is %q, want %q", c.what, got, c.want)
+		}
+	}
+}
+
+// TestTheirOwnServerBringsItForThem: a server that the writer's domain lists, whatever the return
+// address is, since many an honest one is made for that email alone. Only what is a colleague's can
+// be sent on under another one, which is the doubt then.
+func TestTheirOwnServerBringsItForThem(t *testing.T) {
+	t.Parallel()
+	listed := holds("example.com")
+	unlisted := mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.Yes}
+	for _, c := range []struct {
+		spf   mailproof.Proof
+		doubt email.Doubt
+		want  bool
+	}{
+		{listed, "", true}, {listed, email.DoubtReceiver, true}, {listed, email.DoubtReturn, false}, {unlisted, "", false}, {unlisted, email.DoubtProof, false},
+	} {
+		if got := isFromOwn(mailproof.Result{Writer: address("dana@example.com"), SPF: c.spf}, email.Party{Doubt: c.doubt}); got != c.want {
+			t.Errorf("with %+v and the doubt %q her own server brought it for her: %v", c.spf, c.doubt, got)
+		}
+	}
+}

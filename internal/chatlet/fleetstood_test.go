@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -114,9 +115,9 @@ func TestAnEvictedPeersGenerationIsPassedUnaskedWhereNothingSaysTheNodeStoodTher
 }
 
 // A REGISTER THAT CAN'T BE READ is not one that says b never stood there: nothing is dropped, and nothing
-// claims that the database was replaced.
+// claims that the database was replaced. A node that did stand there knows it by itself, and says so.
 //
-// Mutation: take an unread row for one that says nothing.
+// Mutations: take an unread row for one that says nothing; forget with the register what the node knows itself.
 func TestAnEvictedPeersGenerationIsNotPassedOnAnUnreadRegister(t *testing.T) {
 	t.Parallel()
 	for _, stood := range []bool{true, false} {
@@ -126,9 +127,9 @@ func TestAnEvictedPeersGenerationIsNotPassedOnAnUnreadRegister(t *testing.T) {
 			w := b.w
 			w.unread = true
 			_, err := b.reanchorsAs(false, false, false)
-			if err == nil || !strings.Contains(err.Error(), "couldn't be read") ||
-				strings.Contains(err.Error(), "this node's database was replaced since") {
-				w.fails("b is told %v, want that the register couldn't be read", err)
+			replaced := err != nil && strings.Contains(err.Error(), "this node's database was replaced since")
+			if err == nil || replaced != stood || !stood && !strings.Contains(err.Error(), "couldn't be read") {
+				w.fails("b is told %v, want its database replaced %v, or else that the register couldn't be read", err, stood)
 			}
 			if _, err = b.reanchorsAs(true, false, false); err != nil {
 				w.fails("b with the force flag: %v", err)
@@ -166,7 +167,7 @@ func TestANodeThatWroteNothingInItsGenerationStoodThere(t *testing.T) {
 	a.staysOutUnasked("discard flag")
 	stood := func(gen uint32) {
 		t.Helper()
-		if at, err := statelog.StoodIn(t.Context(), a.estate, chatlet.Domain{}.Stream().Name); err != nil || at.Generation != gen {
+		if at, err := statelog.StoodIn(t.Context(), a.estate, chatlet.Domain{}); err != nil || at.Generation != gen {
 			w.fails("a's rows say that it stood in %d (%v), want %d", at.Generation, err, gen)
 		}
 	}
@@ -250,6 +251,129 @@ func TestWhatAReplacedDatabaseHadReadIsAskedAbout(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// WHAT IS GIVEN UP IS ASKED ABOUT ONCE, also where the generation in which it was read stands open: a goes on in a new
+// one over that, with what the log still holds of it. Gone on in as it stands, it would give a's next records numbers
+// that it had read others at, and what a had read there would stand past its rows, so the same question came again.
+//
+// Mutation: go on in the open generation without what was given up.
+func TestWhatWasReadInAnOpenGenerationIsGivenUpOnce(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	a.opensRoom(1)
+	a.opensRoom(2)
+	a.sync()
+	kept := a.copied() // the very rows that generation 1 is opened over, so nothing else is lost
+	w.again(1)
+	a.goesOn(false)
+	for z := 3; z <= 5; z++ {
+		a.opensRoom(z)
+	}
+	a.sync()
+	w.again(3) // which holds the record that opened generation 1, and room-3
+	a.replaced(kept)
+	a.staysOutUnasked("this node's database was replaced", "up to record 5 of generation 1", "discard flag")
+	plan, err := a.reanchorsAs(true, false, true)
+	if err != nil || plan.ReadBefore == nil || plan.ReadBefore.Seq != 5 || !plan.Opens || plan.HoldsMore || plan.From != 1 || plan.Generation != 2 {
+		w.fails("a goes on with %+v (%v), want generation 2 opened over 1, and record 5 of that named as given up", plan, err)
+	}
+	a.sync()
+	a.hasRooms("room-1", "room-2", "room-3")
+	if stood := w.register["a"].stood; !a.up() || stood.Generation != 2 {
+		w.fails("a is up %v and its row says that it stood in %d, want 2, or it asks again", a.up(), stood.Generation)
+	}
+	if a.opensAgain() {
+		w.fails("the same command opens another generation")
+	}
+}
+
+// ONE ANSWER ENDS IT FOR THE FLEET, however many of its nodes lost their databases. The others come into the generation it
+// opens by themselves, keep every room they held and are asked nothing. Where one stands in the open generation, nobody
+// opens another past it: this node takes its rows first, and then says what only it had read. As long as that one's row
+// doesn't say whether it asks something itself, it may serve the log, so only the force flag goes past it.
+//
+// Mutations: go on in the open generation without what was given up; ask again of a node that took the answered rows;
+// ask apart about a peer that had read the same.
+func TestOneAnswerEndsWhatReplacedDatabasesHadRead(t *testing.T) {
+	t.Parallel()
+	for lost := 2; lost <= 3; lost++ {
+		t.Run(fmt.Sprintf("%d of 3 lost theirs", lost), func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, up := w.nodes[0], map[string]bool{"a": true, "b": true, "c": true}
+			w.runs = up
+			beats := func() {
+				for range 2 {
+					for _, m := range w.nodes {
+						m.beat(true, up)
+					}
+				}
+			}
+			a.opensRoom(1)
+			beats()
+			a.opensRoom(2)
+			a.sync()
+			kept := a.copied()
+			w.again(1)
+			a.goesOn(false) // which opens generation 1, and keeps room-2
+			a.opensRoom(3)
+			beats()
+			a.opensRoom(4)
+			a.opensRoom(5)
+			for _, m := range w.nodes[:lost] {
+				m.sync()
+			}
+			w.restored(3)
+			for i, m := range w.nodes {
+				if m.build(); i < lost {
+					m.replaced(kept)
+				}
+				m.sync()
+			}
+			held := map[string][]string{}
+			if lost < 3 {
+				if _, err := a.reanchorsAs(false, false, true); !errors.Is(err, statelog.ErrReanchorRefused) {
+					w.fails("a goes past nodes that stand in the open generation (%v), want its rows taken from them", err)
+				}
+				beats()
+			}
+			for _, m := range w.nodes {
+				if held[m.id] = m.rooms(); lost < 3 && (!m.up() || m.stands().gen != 1 || len(held[m.id]) != 3) {
+					w.fails("%s is up %v at %+v with %v, want it in generation 1 with rooms 1 to 3", m.id, m.up(), m.stands(), held[m.id])
+				}
+			}
+			unsaid := lost < 3
+			if unsaid {
+				_, err := a.reanchorsAs(false, false, true)
+				if !errors.Is(err, statelog.ErrReanchorRefused) {
+					w.fails("a goes past c, which may serve the log (%v), want it refused", err)
+				}
+				a.says(err.Error(), `"c" runs, and its row doesn't say whether it asks`, "(upgrade it)", "force flag")
+			}
+			_, err := a.reanchorsAs(unsaid, false, false)
+			if !errors.Is(err, statelog.ErrReanchorRefused) {
+				w.fails("a goes on unasked (%v), want it refused", err)
+			}
+			a.says(err.Error(), "this node's database was replaced", "up to record 5 of generation 1", "discard flag")
+			plan, err := a.reanchorsAs(unsaid, false, true)
+			if err != nil || plan.Generation != 2 || plan.ReadBefore == nil || plan.ReadBefore.Seq != 5 {
+				w.fails("a goes on with %+v (%v), want generation 2 opened without record 5", plan, err)
+			}
+			beats()
+			for _, m := range w.nodes {
+				if !m.up() || m.stands().gen != 2 || w.register[m.id].stood.Generation != 2 {
+					w.fails("%s is up %v at %+v, want it in generation 2 by itself", m.id, m.up(), m.stands())
+				}
+				m.hasRooms(held[m.id]...)
+				m.staysOutUnasked("nothing to re-anchor")
+				if m.opensAgain() {
+					w.fails("%s is asked again, and opens another generation", m.id)
+				}
+			}
+		})
 	}
 }
 

@@ -89,11 +89,7 @@ type Access interface {
 	RecordGrants(ctx context.Context, kind integration.Kind, by iam.Actor, changes []seataccess.GrantChange)
 }
 
-// ErrAgentOff refuses an identity for an agent that is not on at the
-// integration.
-var ErrAgentOff = errors.New("setupapi: this agent is not on there")
-
-// ErrNoSuchAccessSeat refuses an identity for a handle that is no agent seat
+// ErrNoSuchAccessSeat refuses a trip for a handle that is no agent seat
 // of the company.
 var ErrNoSuchAccessSeat = errors.New("setupapi: no such agent seat")
 
@@ -123,6 +119,10 @@ type AccessSync struct {
 	// Handles are the seats the sync is for: the seats a save changed, or
 	// the one seat a person acted on. Empty is every seat of the kind.
 	Handles []string
+
+	// Company is the sync of a save that changed the company's own answers at a
+	// module: it syncs no seat, and is Then alone.
+	Company bool
 
 	// AfterSave is the sync a save starts: taken once this node runs the
 	// revision the save wrote, rather than at once, since the sync reads the
@@ -519,7 +519,7 @@ func accessSavePolicy() authz.Policy {
 // address names no integration that manages an account per agent: what the
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
-	"account per agent (atlassian for Jira and Confluence, google_cloud, " +
+	"account per agent (atlassian for Jira and Confluence, " +
 	"ssh, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
@@ -663,13 +663,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 		})
 		return
 	}
-	kept, err := seataccess.KeptAccess(lane, held.Desired, held.Observed)
-	if err != nil {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-			"detail": seat.Handle + ": " + err.Error(),
-		})
-		return
-	}
+	kept := seataccess.KeptAccess(lane, held.Desired, held.Observed)
 	if seataccess.AsksStepUp(offerOf(q.Company, current, lane), held.Desired, kept) &&
 		!authz.Admit(w, r, s.guard, authz.Policy{Action: authz.ActionSetupAccessRaise}) {
 		return

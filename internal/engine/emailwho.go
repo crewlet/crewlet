@@ -169,11 +169,13 @@ func (w *emailWho) carriedMost(ctx context.Context) (int, error) {
 
 // Writer is who the proven writer of an email is to the company. ONE OF ITS PEOPLE IS
 // SOMEBODY ACTIVE WHO HAS EXACTLY THIS ADDRESS and a seat, and only where both proofs hold,
-// since others can bring one of them about. Everybody else is an outsider, however well known.
+// since others can bring one of them about, and where nothing speaks against it that they sent it
+// there now, since both hold on a copy too that somebody sends on. Everybody else is an outsider,
+// however well known, and one with the address of a colleague has the reason.
 //
 // AT A PRIVATE ADDRESS IT IS THE ONE THAT THE ADDRESS WAS GIVEN TO, or an outsider: nobody else
 // has any business there, one of the company's own people neither.
-func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Result) (email.Party, error) {
+func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Result, doubt email.Doubt) (email.Party, error) {
 	if to.Private() {
 		return w.listedWriter(ctx, to, p)
 	}
@@ -185,24 +187,27 @@ func (w *emailWho) Writer(ctx context.Context, to email.Target, p mailproof.Resu
 	if seat == "" {
 		return party, nil
 	}
-	switch p.Both {
-	case mailproof.Yes:
+	switch {
+	case doubt != "": // first, since no proof takes it away and nobody has to wait for one
+		party.Doubt = doubt
+	case p.Both == mailproof.Yes:
 		party.Who, party.Seat = email.WhoPerson, seat
-	case mailproof.Unknown:
+	case p.Both == mailproof.Unknown:
 		return email.Party{}, errors.New("engine: the address is that of one of the company's people, " +
 			"and one of the two proofs can't be told now")
+	default:
+		party.Doubt = email.DoubtProof
 	}
 	return party, nil
 }
 
 // provenBy names what proves the writer, and nothing where nothing does.
 func provenBy(p mailproof.Result) string {
-	proves := func(proof mailproof.Proof) bool { return proof.Proves() == mailproof.Yes }
 	var by []words.Said
-	if proves(p.SPF) {
+	if p.SPF.Proves() == mailproof.Yes {
 		by = append(by, "SPF")
 	}
-	if slices.ContainsFunc(p.Signatures, proves) {
+	if p.Signed() == mailproof.Yes {
 		by = append(by, "DKIM")
 	}
 	if len(by) == 0 {

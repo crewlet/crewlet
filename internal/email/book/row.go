@@ -31,6 +31,8 @@ type Row struct {
 
 	// New is an email whose writer no agent had answered when it came.
 	New bool
+	// Own is one that the writer himself was seen to send here then ([email.Arrival.Own]).
+	Own bool
 	// Shuts is what this email shut out for [ShutOutFor], as the last of too many that
 	// the check stopped.
 	Shuts Shut

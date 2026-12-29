@@ -204,7 +204,7 @@ describe("a prompt with headings", () => {
     expect(row.textContent).not.toContain("`");
   });
 
-  it("draws a title's link as its words inside a row, and as a link only in the reader", () => {
+  it("draws a title's link as its words inside a row, and with its address in the reader", () => {
     // An option's children are presentational to assistive tech, and a click
     // on a link inside one navigates instead of choosing the row.
     draw({ system: "## See [the guide](https://example.com/guide)\nread it" });
@@ -212,8 +212,32 @@ describe("a prompt with headings", () => {
     expect(row.querySelector("a")).toBeNull();
     expect(row.textContent).toMatch(/^See the guide/);
     fireEvent.click(row);
-    // THE CONTROL: the reader's own title is not a control, and keeps it.
-    expect(within(reader()).getByRole("link", { name: /^the guide/ })).toBeTruthy();
+    expect(within(reader()).queryByRole("link")).toBeNull();
+    expect(reader().textContent).toContain("See the guide (example.com/guide)");
+  });
+
+  it("opens no address that somebody's words in a prompt name, and shows where each leads", () => {
+    // A prompt holds what anybody wrote, an email among them, whose words for a link need not
+    // say where it goes, and whose picture would be fetched from this very origin.
+    // Mutation: draw the body, a heading in it or its title as a document.
+    const words = [
+      "Please [sign in again](https://shop.example.net/a) today.",
+      `![Our logo](${window.location.origin}/logo.png)`,
+      "Or see https://shop.example.net/b.",
+      "### [Your account](https://shop.example.net/c)",
+      "It ends at noon.",
+    ].join("\n\n");
+    const { container } = draw({ user: `## Task\n\n${words}` });
+    choose(/^Task/);
+    expect(container.querySelector("a, img")).toBeNull();
+    for (const said of [
+      "sign in again (shop.example.net/a)",
+      "Our logo",
+      "shop.example.net/b",
+      "Your account (shop.example.net/c)",
+    ]) {
+      expect(reader().textContent).toContain(said);
+    }
   });
 
   it("keeps the prompt's own line breaks", () => {

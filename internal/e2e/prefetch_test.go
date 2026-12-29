@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -135,18 +136,18 @@ roles:
 }
 
 // wakeWithPointer publishes a trigger that only NAMES what changed, from the
-// founder, by the Atlassian account the company document gives her seat, so the
-// turn is worked for somebody the company knows (a vendor's sender it cannot
-// place is a stranger, for whom an agent uses no app: ADR-0109).
+// founder, as the company's own chat names her, so the turn is worked for
+// somebody the company knows (a vendor's sender it cannot place is a stranger,
+// for whom an agent uses no app: ADR-0109).
 func wakeWithPointer(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "PR !42 got a comment"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "jira", SourceEventType: "message",
-		Sender: "Jane Doe", Subject: "Add the rate limiter",
+		NotificationSource: chatlet.Source, SourceEventType: "message",
+		Sender: "Jane Doe", Writer: byFounder(), Subject: "Add the rate limiter",
 		Body: body, SalientBody: &body,
 		Metadata: map[string]string{
-			notify.ActorField:       "acc-founder",
+			notify.ActorField:       janeSeat,
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
 	}, events.TraceContext{})

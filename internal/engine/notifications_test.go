@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // The registry is DERIVED from one org, so an apply must build a new one: a
@@ -17,7 +18,7 @@ import (
 // apply added stays unreachable with nothing failing.
 func TestThePartyRegistryFollowsTheAppliedCompany(t *testing.T) {
 	t.Parallel()
-	e := newEngine(t, engine.Options{})
+	e := newEngine(t, engine.Options{Company: moduletest.CompanyAtDesk(t, founderAtDesk("u-founder"))})
 
 	reg := e.Registry()
 	if reg == nil {
@@ -29,8 +30,8 @@ func TestThePartyRegistryFollowsTheAppliedCompany(t *testing.T) {
 		}
 	}
 	// A human seat's declared contact ids resolve to the seat, not a stranger.
-	if p, ok := reg.ByExternalID("jira", "acc-founder"); !ok || p.Handle != "founder" {
-		t.Fatalf("the founder's Atlassian account resolved to %+v", p)
+	if p, ok := reg.ByExternalID("desk", "u-founder"); !ok || p.Handle != "founder" {
+		t.Fatalf("the founder's account at the desk resolved to %+v", p)
 	}
 	if p, _ := reg.ByHandle("founder"); !p.Human {
 		t.Fatal("the founder is not marked human")

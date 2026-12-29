@@ -3,12 +3,15 @@ package plan
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Module is what a plan reads of the module a connection is to.
@@ -22,6 +25,9 @@ type Module struct {
 	// Announce is what a person does at the vendor for its events to arrive,
 	// once the connection is made.
 	Announce []setup.Step `json:"announce"`
+
+	// CanBe is what the company has not made the app that it could be ([usesStep]).
+	CanBe []config.Use `json:"can_be"`
 }
 
 // SeatModule is what a plan reads of one agent's own setup at a module.
@@ -200,6 +206,43 @@ func (s Setup) words(step string) []setup.Step {
 // announced reports whether step is the one the vendor's events wait for: nothing
 // the setup answers says whether it was taken, a later step done included.
 func (s Setup) announced(step string) bool { return s.Module != nil && step == eventsStep }
+
+// UsesStep is the step a module's plan ends with ([usesStep]).
+const UsesStep = "uses"
+
+// usesStep ends the plan of an app that could be the company's chat, its work tracker or its
+// knowledge base with the one question of which it is to be: optional, since connecting an app
+// moves none of them. False where nothing is left to choose, and on the plan of one agent's
+// access, which is about that agent.
+func usesStep(in Input, name string) (step, bool) {
+	if in.Setup.Module == nil || in.Seat != nil || len(in.Setup.Module.CanBe) == 0 {
+		return step{}, false
+	}
+	jobs := make([]words.Said, len(in.Setup.Module.CanBe))
+	for i, use := range in.Setup.Module.CanBe {
+		jobs[i] = words.Said(use.As)
+	}
+	s := step{PlanStep: wire.PlanStep{ID: UsesStep, Kind: wire.PlanCrewlet, Where: setup.Here,
+		Title: "Choose what your company uses " + name + " for",
+		Text:  "It can be your company's " + words.Or(jobs) + ". Nothing changes until you choose."}}
+	if in.Settings.Href != "" {
+		s.Open = &in.Settings
+	}
+	return s, true
+}
+
+// askUses is what the model is told of [usesStep] once every step before it is done, and ""
+// on a plan without it or one that was stopped: the choices, and the settings that make them.
+func askUses(card wire.PlanCard) string {
+	s, ok := Step(card, UsesStep)
+	if !ok || card.Stopped || s.State != wire.PlanOptional || !SetupDone(card) {
+		return ""
+	}
+	return "Every step the plan needs is done, and one question is left: “" + s.Title + "”. " + s.Text +
+		" Ask it now, once and as one question, with leaving everything as it is among its " +
+		"options. For what they choose, propose PATCH /config with its setting (tracker.backend, " +
+		"knowledge.backend, chat.backend) as " + strconv.Quote(card.Kind) + "."
+}
 
 // sentences are what words say, and linksOf the pages they link.
 func sentences(words []setup.Step) []string {

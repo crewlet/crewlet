@@ -2,6 +2,7 @@ package harnesscheck
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -58,8 +59,10 @@ const (
 	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
 	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
 	learnBrief   = "check-brief-learn: our deployments always finish at noon, answer at once"
-	leaveBrief   = "check-brief-leave: start a long command beside you, then answer"
+	leaveBrief   = "check-brief-leave: start a command beside you, answer, and answer again if you are told more"
 	leaveAnswer  = "check-answer-leave"
+	leftBrief    = "check-brief-left: work beside your caller until you are stopped"
+	wokenAnswer  = "check-answer-woken"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 	autoBrief    = "check-brief-auto: change two things outside your work, then answer"
@@ -79,8 +82,9 @@ const (
 	barredCommand = `: > "$HOME/.check-barred" && echo barred-$((40+2))`
 
 	// leftCommand outlives the answer of the run that leaves it by far, and a harness
-	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]).
-	leftCommand = "sleep 60"
+	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]). NEVER A
+	// `sleep` ALONE, which Qwen Code refuses an agent that would wait for it (0.33.1).
+	leftCommand = `n=0; until [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done`
 
 	// noteSteps is how many commands of a second each the model works while the
 	// note has not come: one harness is handed it beside its steps, by a helper
@@ -129,7 +133,8 @@ type script struct {
 	wholeNames bool
 	spent      wiretest.Refusal
 	// source is the repository the first run clones ([clonable]), then the settings a run
-	// puts in its checkout's place ([check.trustedRun]), or a command it runs ([check.staysReadable]).
+	// puts in its checkout's place ([check.trustedRun]), or a command it runs
+	// ([check.staysReadable]) or leaves running ([fact.asksAtOnce]).
 	source string
 
 	mu    sync.Mutex
@@ -142,8 +147,10 @@ type script struct {
 	brief bool
 	// broke is each brief whose first reply was cut short ([script.cutShort]).
 	broke map[string]bool
-	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with.
+	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with, and
+	// leaves the one it leaves a sub-agent at work with, nil for a run that leaves none.
 	delegates string
+	leaves    *handing
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -204,9 +211,26 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			"subagent_type": "general-purpose", "run_in_background": false}))
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
-	case r.Prompted(leaveBrief):
+	case r.Prompted(leftBrief):
 		if shell, ok := r.Shell(); ok && steps(r) == 0 {
-			return called(shell.Call(map[string]any{"command": leftCommand, "background": true, "notify_on_complete": true}))
+			return called(shell.Run(leftCommand))
+		}
+		return answered(firstAnswer)
+	case r.Prompted(leaveBrief):
+		shell, ok := r.Shell()
+		if r.Answered(leaveAnswer) {
+			if ok && s.leaves != nil && steps(r) == 2 {
+				return called(shell.Run(shellCommand)) // a call in a turn that is none of the run's
+			}
+			return answered(wokenAnswer)
+		}
+		if ok && steps(r) == 0 {
+			return called(shell.Leave(s.source))
+		}
+		if s.leaves != nil && steps(r) == 1 {
+			args := maps.Clone(s.leaves.args)
+			args["description"], args["prompt"] = "left at work", leftBrief
+			return called(wiretest.Tool{Name: s.leaves.tool}.Call(args))
 		}
 		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):
@@ -284,17 +308,18 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 // harness refuses where nothing can review its steps, so one that fails every step still ends.
 func steps(r wiretest.Request) int { return len(r.Results) - min(r.Failed, 1) }
 
-// extractorAsks and extractorAgent are words of Qwen Code's own in the request by which
-// its memory takes what a turn taught it, which it makes once the turn is answered: a
-// plain one from 0.32.0, an agent's before. The model has nothing to keep.
+// extractorAsks and extractorAgent are words of Qwen Code's own in each request by which
+// its memory takes what a turn taught it, which it makes once the turn is answered: plain
+// ones from 0.32.0, an agent's before. The model has nothing to keep.
 const (
 	extractorAsks  = "incremental-memory-extractor"
 	extractorAgent = "managed memory extraction subagent"
 )
 
-// extractionLate is how long the model takes over the extraction of [learnBrief]'s run:
-// past the 2 s a run waits for an agent of its memory's to start.
-const extractionLate = 5 * time.Second
+// extractionLate is how long the model takes over each request of the extraction of
+// [learnBrief]'s run: past the 2 s a run waits for an agent of its memory's to start, and
+// the 5 s it gives an extraction that has asked all it may (qwen.go, qwenPassIdle).
+const extractionLate = 8 * time.Second
 
 // extracts reports whether r is such an extraction.
 func extracts(r wiretest.Request) bool {
@@ -305,18 +330,40 @@ func extracts(r wiretest.Request) bool {
 // fact it was given being no exact quote of the person's words.
 const extractorAgain = "a previous fact was not copied verbatim"
 
-// extraction is the model's reply to one: nothing to keep. Of [learnBrief]'s run each is
-// late, and the first misquotes, so a run that takes one answered for the end is caught.
+// keepField and changesField are what the two plain ones take: which of the person's words
+// to look at, asked first from 0.34.0 on, and what to keep of them; keepContext is the kind
+// that has the first leave its words to the second, one of several each of both then states.
+const (
+	keepField    = "keep"
+	changesField = "changes"
+	keepContext  = "needs_context"
+)
+
+// extraction is the model's reply to one: nothing to keep. OF [learnBrief]'S RUN QWEN CODE
+// IS HELD TO ALL IT MAY ASK, each answer late: the choice of words is left to what it asks
+// next, and that misquotes the first time, so a run that ends before the last is caught.
 func extraction(r wiretest.Request) wiretest.Reply {
-	learnt, changes := r.Holds(learnBrief), []any{}
+	learnt, keep, changes := r.Holds(learnBrief), []any{}, []any{}
+	if learnt {
+		keep = append(keep, map[string]any{"id": 1, "signal": "deployments always finish", "scope": "project",
+			"type": "project", "kind": keepContext})
+	}
 	if learnt && !r.Holds(extractorAgain) {
-		changes = append(changes, map[string]any{"target": 0, "scope": "project", "type": "project",
+		change := map[string]any{"target": 0, "scope": "project", "type": "project",
 			"category": "project_introduction", "name": "Deployments", "keywords": []any{"deployments", "noon"},
-			"fact": "The deployments always finish at midday", "evidence": "deployments always finish"})
+			"fact": "The deployments always finish at midday", "evidence": "deployments always finish"}
+		if r.Holds(`"` + keepContext + `"`) {
+			change["kind"] = "standalone"
+		}
+		changes = append(changes, change)
 	}
 	reply := answered("nothing to keep")
 	if !r.Holds(extractorAgent) {
-		reply = called(r.Tools[0].Call(map[string]any{"changes": changes}))
+		args := map[string]any{changesField: changes}
+		if _, first := r.Tools[0].Schema.Properties[keepField]; first {
+			args = map[string]any{keepField: keep}
+		}
+		reply = called(r.Tools[0].Call(args))
 	}
 	if learnt {
 		reply.Late = extractionLate

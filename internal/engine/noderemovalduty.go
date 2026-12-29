@@ -66,6 +66,9 @@ type nodeRemovalsDuty struct {
 	declined dutyDecline
 	giveBack func(context.Context) (bool, error)
 
+	// tells is told of each change of a removal: what a server leaves of the streams' copies is another duty's to see to.
+	tells func()
+
 	records coord.NodeRemovals
 	hands   removalHands
 	node    string // this one
@@ -87,7 +90,8 @@ func (e *Engine) startNodeRemovals(ctx context.Context) {
 		return
 	}
 	e.nodeRemovals = &nodeRemovalsDuty{claim: e.workerDuty(nodeRemovalsDutyName, nodeRemovalsDutyTTL), records: e.backends.Fleet,
-		declines: e.declinesRemovals, giveBack: e.workerGiveBack(nodeRemovalsDutyName), hands: removalByEngine{e}, node: e.id, clock: e.FleetTime}
+		declines: e.declinesRemovals, giveBack: e.workerGiveBack(nodeRemovalsDutyName), tells: e.fleetSettings.wake, hands: removalByEngine{e},
+		node: e.id, clock: e.FleetTime}
 	e.nodeRemovals.start(ctx)
 }
 
@@ -167,6 +171,9 @@ func (d *nodeRemovalsDuty) hear(ctx context.Context) (current bool) {
 		select {
 		case d.heard <- struct{}{}:
 		default:
+		}
+		if d.tells != nil {
+			d.tells()
 		}
 	}
 	return current

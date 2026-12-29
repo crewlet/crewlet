@@ -361,19 +361,31 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 	return needs
 }
 
-// tested is where agent's form has its Test, or the company's, of the settings
-// checked that its check is made with: beside the last secret, since a person has
+// tested is what agent's form has its Test of, or the company's, of the settings
+// checked that its check is made with: the last secret, since a person has
 // everything typed by then. A secret a choice brings up is not always asked, so it
 // has one only where every secret is such, and then each choice's last does. A
-// check made with no secret is tested beside a setting by the same rule, and one
+// check made with no secret is tested with a setting by the same rule, and one
 // that would use up a value nobody saved is tested nowhere.
+//
+// WHAT MAY BE LEFT OUT COMES LAST: a Test waits for its own field, and one that is told of
+// an optional field could not be made before that is filled in too.
 func (c *Connection) tested(agent string, checked []*module.Setting) []*module.Setting {
 	if party, _ := c.party(agent); c.Module.UsesUp(party.Check) {
 		return nil
 	}
-	of := slices.DeleteFunc(slices.Clone(checked), func(s *module.Setting) bool { return s.Kind != module.SettingSecret })
-	if len(of) == 0 {
-		of = checked
+	needed := slices.DeleteFunc(slices.Clone(checked), func(s *module.Setting) bool {
+		return s.Optional || s.Kind == module.SettingToggle
+	})
+	secrets := func(of []*module.Setting) []*module.Setting {
+		return slices.DeleteFunc(slices.Clone(of), func(s *module.Setting) bool { return s.Kind != module.SettingSecret })
+	}
+	of := checked
+	for _, better := range [][]*module.Setting{secrets(needed), needed, secrets(checked)} {
+		if len(better) > 0 {
+			of = better
+			break
+		}
 	}
 	var out []*module.Setting
 	for _, s := range slices.Backward(of) {
@@ -442,7 +454,7 @@ func (c *Connection) signs(place string) bool {
 // Guide is the module's introduction and what a person does before the company's form: at the
 // vendor, and for a product first the setup of what it rests on, without which nothing of
 // this works.
-func (c *Connection) Guide() setup.Guide {
+func (c *Connection) Guide(read Lookup) setup.Guide {
 	g := setup.Guide{Summary: c.Module.Summary}
 	if c.Base != nil {
 		title := c.Base.Module.Title
@@ -450,7 +462,7 @@ func (c *Connection) Guide() setup.Guide {
 			Needs: integration.Kind(c.Base.Name),
 			Text:  vendortext.Plain(c.Module.Title + " works with what " + title + " is set up with.")}}
 	}
-	g.Prepare = append(g.Prepare, c.Steps("", nil)...)
+	g.Prepare = append(g.Prepare, c.Steps("", read)...)
 	return g
 }
 
@@ -507,6 +519,21 @@ func (c *Connection) Proven(read Lookup) []string {
 	return out
 }
 
+// Receives reports whether anybody's events could arrive yet: at the company's address, or
+// at that of an agent with an account there. Before that nobody lacks a secret to prove one.
+func (c *Connection) Receives() bool {
+	hook := c.Module.Webhook
+	if hook == nil || hook.Has(module.AddressCompany) {
+		return hook != nil
+	}
+	for handle := range c.agents() {
+		if c.HasOwn(handle) {
+			return true
+		}
+	}
+	return false
+}
+
 // Ingress is who keeps those addresses current at the vendor: the module's program, where
 // it sees to each of them at every pass, or a person. Nobody else moves one that a person
 // pasted, or that came with an agent's account and is registered by nobody since.
@@ -541,13 +568,13 @@ func steps(id string, texts []vendortext.Text, wording func(vendortext.Text) ven
 // wording is what the definition's texts say on agent's form, or on the
 // company's. What the form itself asks stays there as `{name}`, which it fills
 // as it is typed, with what a choice stands for (`{name.further}`) beside each of
-// its choices. The rest an agent's texts may name is known by now, or is not
-// answered yet and called what the company's form calls it.
+// its choices. The rest that a text may name is known by now, as what a product rests
+// on is, or is not answered yet and called what its own form calls it.
 func (c *Connection) wording(agent string, read Lookup) func(vendortext.Text) vendortext.Text {
 	value := func(place string, link bool) (string, bool) {
 		half, name, _ := strings.Cut(place, ".")
 		setting, _ := c.Module.Find(place)
-		if agent == "" || half == "agent" && setting != nil {
+		if agent == "" && half != "base" || half == "agent" && setting != nil {
 			return "{" + name + "}", true
 		}
 		if said, of := c.Module.LevelWords(name, c.agents()[agent].want.Level); of && half == "agent" {
@@ -564,7 +591,11 @@ func (c *Connection) wording(agent string, read Lookup) func(vendortext.Text) ve
 		case setting == nil:
 			return "", false
 		}
-		return "the company's " + (setup.Requirement{Field: setting.Name, Label: setting.Label}).Noun(), true
+		noun := (setup.Requirement{Field: setting.Name, Label: setting.Label}).Noun()
+		if half == "base" {
+			return "the " + noun + " of " + c.Base.Module.Title, true
+		}
+		return "the company's " + noun, true
 	}
 	return func(text vendortext.Text) vendortext.Text { return module.Words(text, value) }
 }

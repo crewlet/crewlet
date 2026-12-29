@@ -41,9 +41,12 @@ webhook:
       tells: {change: {address: change.url, state: closed}}
     - when: {type: comment}
       did: Somebody commented
-      for: {mention: text, as: "@{account}"}
+      for: {mention: text, as: "@{account}", waits: true}
       by: writer
       about: change.id
+      title: change.title
+      text: text
+      comment: {part: ["{file}:{line}", file], unnamed: {on_a_line: true}}
     - when: {type: check, result: failed}
       did: A check of what you pushed has failed
       do: Find out why, and correct the cause.
