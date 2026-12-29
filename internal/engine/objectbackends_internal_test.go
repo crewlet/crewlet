@@ -4,12 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/objstore/memobj"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
+	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
 )
 
 // recordedStore is the identity of the store that new files go into, as the fleet's record has it.
@@ -30,6 +39,49 @@ func recordedStore(t *testing.T, fleet coord.ObjectStores) string {
 func bucketNamed(name string) config.StoreObjects {
 	return config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
 		Endpoint: "http://127.0.0.1:1", Region: "us-east-1", Bucket: name, PathStyle: true}}
+}
+
+// aStore is an object store that a case's node opens, and what the fleet's record says of it.
+type aStore struct {
+	is config.StoreObjects
+	objstore.Backend
+}
+
+// filesIn has a node's files where fleet's record says, or in first where it says nothing yet. The node opens first and others,
+// whatever its own settings are.
+func filesIn(t *testing.T, fleet coord.ObjectStores, first aStore, others ...aStore) *objwhereabouts.Whereabouts {
+	t.Helper()
+	held, err := agreeObjects(t.Context(), fleet, first.is)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := objwhereabouts.Open(t.Context(), objwhereabouts.Config{Records: fleet, Name: objectStoreNamed,
+		Open: func(_ context.Context, entry coord.ObjectBackend) (objstore.Backend, error) {
+			name, err := objectStoreNamed(entry)
+			for _, s := range append(others, first) {
+				if err == nil && s.is.Identity() == name {
+					return s.Backend, nil
+				}
+			}
+			return nil, fmt.Errorf("the case has no store %q: %w", name, err)
+		}}, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// filesMoveTo has fleet's record name to as where new files go, and waits until e goes by that.
+func filesMoveTo(t *testing.T, e *Engine, fleet coord.ObjectStores, to config.StoreObjects) {
+	t.Helper()
+	kept := e.backends.Objects.Kept()
+	if err := pointObjects(t.Context(), fleet, kept.In.Name, to); err != nil {
+		t.Errorf("point the record at %s: %v", to.Identity(), err)
+		return
+	}
+	if moved, err := e.backends.Objects.Moved(t.Context(), kept); err != nil || !moved || e.backends.objectsIn() != to.Identity() {
+		t.Errorf("the node goes by %s after the record names %s: (%v, %v)", e.backends.objectsIn(), to.Identity(), moved, err)
+	}
 }
 
 // outrun has somebody else write the record right before each of the next writes of it: the times that are left.
@@ -142,47 +194,121 @@ func TestTheRecordIsPointedAtAnotherStoreOnlyFromTheOneItNames(t *testing.T) {
 }
 
 // A NODE THAT CAN'T TELL WHERE THE FILES ARE DOESN'T START: a later build may have named a store in words this one
-// doesn't know, or be moving the files, which this build takes no part in. Either way its uploads could go where
-// nobody looks.
+// doesn't know, and an upload of this node would go where nobody looks.
 //
-// Mutations: read a store's settings past what this build knows; open the one store of several.
-func TestANodeThatCantFollowWhereTheFilesAreDoesntStart(t *testing.T) {
+// Mutation: read a store's settings past what this build knows.
+func TestANodeThatCantReadWhereTheFilesAreDoesntStart(t *testing.T) {
 	t.Parallel()
-	nats, err := objectBackendOf(config.StoreObjects{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := objectBackendOf(bucketNamed("b"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range map[string]struct {
-		held coord.ObjectBackends
-		says string
-	}{
-		"a setting of a later build": {says: "can't read",
-			held: coord.ObjectBackends{In: coord.ObjectBackend{Settings: json.RawMessage(`{"backend":"nats","later":1}`)}}},
-		"a store of a later build": {says: "can't read",
-			held: coord.ObjectBackends{In: coord.ObjectBackend{Settings: json.RawMessage(`{"backend":"tape"}`)}}},
-		"files on their way": {says: "being moved",
-			held: coord.ObjectBackends{In: nats, Also: []coord.ObjectBackend{other}}},
-		"files about to go": {says: "being moved",
-			held: coord.ObjectBackends{In: nats, Next: &other}},
+	for name, settings := range map[string]string{
+		"a setting of a later build": `{"backend":"nats","later":1}`,
+		"a store of a later build":   `{"backend":"tape"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fleet := coordmemory.NewFleet()
-			if _, ok, setErr := fleet.SetObjectBackends(t.Context(), tc.held); setErr != nil || !ok {
-				t.Fatalf("SetObjectBackends = (%v, %v)", ok, setErr)
+			if _, ok, err := fleet.SetObjectBackends(t.Context(), coord.ObjectBackends{
+				In: coord.ObjectBackend{Settings: json.RawMessage(settings)}}); err != nil || !ok {
+				t.Fatalf("SetObjectBackends = (%v, %v)", ok, err)
 			}
 			boot, out := config.DefaultBootstrap(), &Backends{Fleet: fleet}
-			openErr := openObjects(t.Context(), &boot, out, nil, nil)
-			if openErr == nil || !strings.Contains(openErr.Error(), tc.says) {
-				t.Errorf("the node's start answers %v, want it refused: %q", openErr, tc.says)
+			err := openObjects(t.Context(), &boot, out, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), "can't read") {
+				t.Errorf("the node's start answers %v, want it refused", err)
 			}
-			if out.Objects != nil || out.objectsIdentity != "" {
-				t.Errorf("a refused node opened its object store anyway (%T, %q)", out.Objects, out.objectsIdentity)
+			if out.Objects != nil {
+				t.Errorf("a refused node goes by %+v anyway", out.Objects.Kept())
 			}
 		})
+	}
+}
+
+// A RUNNING NODE FOLLOWS THE RECORD, as the final pass of a move writes it: it stores nothing more where the files were, which
+// nobody looks through again, and says what it would need to store them where they are. It goes on once they are back.
+//
+// Mutations: read the record as the node starts alone; open what the node's own file names, whatever the record does.
+func TestARunningNodeStoresNothingWhereTheFilesNoLongerAre(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	boot, fleet := config.DefaultBootstrap(), coordmemory.NewFleet()
+	boot.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{Endpoint: srv.URL,
+		Region: "us-east-1", Bucket: srv.Bucket(), PathStyle: true, AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}}
+	e := &Engine{backends: &Backends{Fleet: fleet}}
+	if err := openObjects(t.Context(), &boot, e.backends, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.startObjects(t.Context(), filepath.Join(t.TempDir(), "crewlet.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.stopFollowingObjects)
+	put := func() error {
+		_, err := e.Objects().Put(t.Context(), strings.NewReader("a file"), 1<<10, objstore.PutMeta{})
+		return err
+	}
+	if err := put(); err != nil || e.DirectUploadStatus() != "available" {
+		t.Fatalf("the premise: a put into the node's own store = %v, and direct uploads are %s", err, e.DirectUploadStatus())
+	}
+	before, next := srv.Keys(), bucketNamed("next")
+
+	filesMoveTo(t, e, fleet, next)
+	var mismatch *ObjectStoreMismatchError
+	if err := put(); !errors.As(err, &mismatch) || mismatch.Fleet != next.Identity() {
+		t.Errorf("a put once the files are in %s = %v, want it refused for that", next.Identity(), err)
+	}
+	if after := srv.Keys(); !slices.Equal(after, before) {
+		t.Errorf("the store that the files left holds %v by now, want what it had: %v", after, before)
+	}
+	if is := e.DirectUploadStatus(); !strings.HasPrefix(is, "unavailable") || !strings.Contains(is, next.Identity()) {
+		t.Errorf("the node says of direct uploads that they are %q, want why it can't reach %s", is, next.Identity())
+	}
+
+	filesMoveTo(t, e, fleet, boot.Store.Objects)
+	if err := put(); err != nil {
+		t.Errorf("a put once the files are back: %v", err)
+	}
+}
+
+// THE BACKUP TAKES THE BROKER'S SNAPSHOT FOR THE FILES' COPY only where each of them is in the broker's own bucket, and
+// learns of one that went elsewhere while it was taken.
+//
+// Mutations: go by where new files go alone; say that nothing moved.
+func TestABackupKnowsWhetherTheBrokerHasEveryFile(t *testing.T) {
+	t.Parallel()
+	fleet, bucket := coordmemory.NewFleet(), bucketNamed("next")
+	e := &Engine{backends: &Backends{Fleet: fleet,
+		Objects: filesIn(t, fleet, aStore{Backend: memobj.New()}, aStore{bucket, memobj.New()})}}
+	if err := e.startObjects(t.Context(), filepath.Join(t.TempDir(), "crewlet.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.stopFollowingObjects)
+	stream, still := e.objectsRide()
+	if stream != natsobj.Stream {
+		t.Fatalf("with every file on the broker they are said to ride %q, want %s", stream, natsobj.Stream)
+	}
+	if err := still(t.Context()); err != nil {
+		t.Errorf("nothing moved, and the backup is told %v", err)
+	}
+
+	// THE FILES ARE ON THEIR WAY BACK: new ones go to the broker, and some of the others are still in the bucket.
+	held, _, err := fleet.ObjectBackends(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := objectBackendOf(bucket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.Also = []coord.ObjectBackend{other}
+	if _, ok, err := fleet.SetObjectBackends(t.Context(), held); err != nil || !ok {
+		t.Fatalf("SetObjectBackends = (%v, %v)", ok, err)
+	}
+	if err := still(t.Context()); !errors.Is(err, backup.ErrObjectsMoved) {
+		t.Errorf("the record changed, and the backup is told %v, want that the files began to move", err)
+	}
+	if stream, _ = e.objectsRide(); stream != "" {
+		t.Errorf("with files in a bucket too they are said to ride %q, want none", stream)
+	}
+	filesMoveTo(t, e, fleet, bucket)
+	if stream, _ = e.objectsRide(); stream != "" {
+		t.Errorf("with the files in a bucket they are said to ride %q, want none", stream)
 	}
 }

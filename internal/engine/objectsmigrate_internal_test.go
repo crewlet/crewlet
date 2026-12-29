@@ -105,8 +105,8 @@ func migrationNode(t *testing.T, mode statelog.MaintenanceMode) (*Engine, *coord
 	// THE LEASES TOO, which a final pass reads to know who the fleet counts
 	// before it asks what this build cannot see ([Engine.unseen]).
 	e := &Engine{id: "data-a", mode: mode,
-		backends: &Backends{Fleet: fleet, Coord: coordmemory.New(), objectsIdentity: "nats",
-			Objects: memobj.New()},
+		backends: &Backends{Fleet: fleet, Coord: coordmemory.New(),
+			Objects: filesIn(t, fleet, aStore{Backend: memobj.New()})},
 		objects: &objectStore{store: store}}
 	return e, fleet, src, objects, srv
 }
@@ -399,9 +399,9 @@ func TestAFinalPassMovesTheDatabasesThatWait(t *testing.T) {
 	t.Parallel()
 	e, fleet, src, objects, srv := migrationNode(t, statelog.ModeMaintenance)
 	keys := []objstore.Key{waitingDatabase(t, e, fleet, "ada")}
-	e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() {
+	e.backends.Objects = filesIn(t, fleet, aStore{Backend: sealingBackend{Backend: memobj.New(), seal: func() {
 		keys = append(keys, waitingDatabase(t, e, fleet, "bo"))
-	}}
+	}}})
 	report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
 	final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
 	if err != nil || !final.Moved || !final.Sealed || final.Pass.Waiting.Copied != 2 {
@@ -429,7 +429,7 @@ func TestAFinalPassThatCannotReadWhatWaitsMovesNothing(t *testing.T) {
 		if !sealed {
 			silence()
 		}
-		e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: silence}
+		e.backends.Objects = filesIn(t, fleet, aStore{Backend: sealingBackend{Backend: memobj.New(), seal: silence}})
 		report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
 		final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
 		if !errors.Is(err, coord.ErrUnavailable) || final.Moved || final.Sealed != sealed {
@@ -503,11 +503,11 @@ func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
 				begin()
 			}
 			sealed := false
-			e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() {
+			e.backends.Objects = filesIn(t, fleet, aStore{Backend: sealingBackend{Backend: memobj.New(), seal: func() {
 				if sealed = true; tc.sealing {
 					begin()
 				}
-			}}
+			}}})
 			report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
 			final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
 			if !tc.refused {
@@ -535,7 +535,7 @@ func TestAPassRefusedForAnUnreadRecordSaysWhatEndsIt(t *testing.T) {
 	t.Parallel()
 	e, fleet, src, objects, _ := migrationNode(t, statelog.ModeMaintenance)
 	e.backends.Fleet = damagedQueue{fleet}
-	e.backends.Objects = sealingBackend{Backend: memobj.New(), seal: func() { t.Error("it sealed the store") }}
+	e.backends.Objects = filesIn(t, fleet, aStore{Backend: sealingBackend{Backend: memobj.New(), seal: func() { t.Error("it sealed the store") }}})
 	report := ObjectMigrationReport{From: "nats", To: objects.Identity(), Final: true}
 	final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
 	if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "harness_pending.ada.damaged") ||

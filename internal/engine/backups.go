@@ -305,12 +305,8 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		Register: e.backends.Fleet,
 		// The resolved id, never the raw node.id field: it keys this node's
 		// trim hold and its announced backup point.
-		NodeID: e.Node().ID(),
-		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject,
-			// WHICH ONE IS SETTLED AT THE NODE'S START, so they all are in it still once a backup is taken.
-			Stream: func() (string, func(context.Context) error) {
-				return e.ObjectsStream(), func(context.Context) error { return nil }
-			}},
+		NodeID:  e.Node().ID(),
+		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject, Stream: e.objectsRide},
 		Keyring: records,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),

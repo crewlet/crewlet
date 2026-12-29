@@ -34,3 +34,9 @@ func (u unopened) Pending(context.Context, func(objstore.Pending) error) error {
 func (u unopened) Abandon(context.Context, objstore.Pending) error { return u.err() }
 
 func (u unopened) Clock(context.Context) (time.Time, error) { return time.Time{}, u.err() }
+
+func (u unopened) DirectUpload() (bool, string) { return false, u.err().Error() }
+
+func (u unopened) PresignPut(context.Context, string, objstore.PresignRequest) (objstore.Presigned, error) {
+	return objstore.Presigned{}, u.err()
+}
