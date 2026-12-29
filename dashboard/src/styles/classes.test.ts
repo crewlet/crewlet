@@ -559,6 +559,16 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
+    name: "crewlet-modal__footer",
+    why: "uilet's Modal writes it on a dialog's foot, which a prompt draws without a band. The place for what its press came to ends where the buttons begin, and styles/screens.css puts the foot over it there, or the place cuts the ring of the focused button.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__lead",
+    why: "uilet's Modal writes it on a sheet's subtitle, which it draws as the first line of the body at the body's own inset. A flush body has none, so styles/screens.css gives the line one there.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
     name: "crewlet-fact-list__row",
     why: "uilet's FactList writes it on each row, and shares the row by content with a value that can shrink to a word, so in the node editor a long value squeezed its label into a narrow wrapped column. styles/screens.css lets the row wrap, so a long value takes the next line. Another rule about OUR composition of the package's component.",
     pkg: "@crewlethq/ui/styles.css",
