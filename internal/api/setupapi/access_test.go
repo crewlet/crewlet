@@ -247,7 +247,7 @@ func newAccessSurface(t *testing.T) *surface {
 //
 // The answer names the revision it was read at, in its body and as its entity
 // tag, which is what a save sends back as If-Match. A kind that manages no
-// account per agent is refused by name, and Jira is pointed at Atlassian.
+// account per agent is refused by name.
 func TestTheAgentsTabReadsAtTheFleetsRevision(t *testing.T) {
 	t.Parallel()
 	s := newAccessSurface(t)
@@ -268,9 +268,7 @@ func TestTheAgentsTabReadsAtTheFleetsRevision(t *testing.T) {
 		t.Errorf("seats = %+v, want the two agents and not the person", answer.Seats)
 	}
 	for path, want := range map[string]httpjson.Code{
-		"/setup/integrations/jira/access":   httpjson.CodeNoSeatAccess,
-		"/setup/integrations/nope/access":   httpjson.CodeNoSeatAccess,
-		"/setup/integrations/linear/access": httpjson.CodeNoSeatAccess,
+		"/setup/integrations/nope/access": httpjson.CodeNoSeatAccess,
 	} {
 		res := s.do(t, http.MethodGet, path, "", nil)
 		if res.Code != http.StatusNotFound || decode(t, res)["error"] != string(want) {
@@ -433,7 +431,7 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	for body, want := range map[string]httpjson.Code{
 		`{"seats": {"owner": {"robots": {"enabled": true}}}}`:                         httpjson.CodeNoSuchSeat,
 		`{"seats": {"nobody": {"robots": {"enabled": true}}}}`:                        httpjson.CodeNoSuchSeat,
-		`{"seats": {"cto": {"jira": {"enabled": true}}}}`:                             httpjson.CodeNoSeatAccess,
+		`{"seats": {"cto": {"nope": {"enabled": true}}}}`:                             httpjson.CodeNoSeatAccess,
 		`{"seats": {"cto": {"robots": {"enabled": true, "level": "root"}}}}`:          httpjson.CodeAccessNotOffered,
 		`{"seats": {"cto": {"robots": {"enabled": true, "variable": "ROBOTS_KEY"}}}}`: httpjson.CodeInvalidBody,
 		`{"seats": {"cto": {"robots": {"enabled": true}}}, "sink": "${ROBOTS_KEY}"}`:  httpjson.CodeInvalidBody,
@@ -623,7 +621,7 @@ func TestTheSeatActions(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"seats/cto/robots/explode", "seats/cto/jira/retry"} {
+	for _, path := range []string{"seats/cto/robots/explode", "seats/cto/nope/retry"} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/"+path, "", nil)
 		if res.Code != http.StatusNotFound {
 			t.Errorf("POST %s = %d, want 404", path, res.Code)
@@ -717,23 +715,5 @@ func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 		"", nil)
 	if res.Code != http.StatusOK {
 		t.Errorf("a rotation on the operator's document = %d %s, want it run", res.Code, res.Body)
-	}
-}
-
-// A CREDENTIAL HANDED IN FROM OUTSIDE CREWLET IS NOT ROTATED HERE: the engine
-// binds it and never writes it, so the refusal says where it is rotated.
-func TestAnExternalCredentialIsNotRotated(t *testing.T) {
-	t.Parallel()
-	s := newAccessSurface(t)
-	s.access.options = []seataccess.Options{{Lane: robots,
-		Managed: seataccess.ManagedExternal}}
-	res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/rotate",
-		"", nil)
-	if res.Code != http.StatusConflict ||
-		decode(t, res)["error"] != string(httpjson.CodeCredentialExternal) {
-		t.Errorf("rotating a handed-in credential = %d %s", res.Code, res.Body)
-	}
-	if len(s.access.syncs) != 0 {
-		t.Error("a refused rotation reached the sync")
 	}
 }

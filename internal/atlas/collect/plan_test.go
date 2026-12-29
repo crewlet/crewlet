@@ -336,7 +336,7 @@ func TestAVoiceDeniesOnlyWhatItSaidExists(t *testing.T) {
 func TestAnOptionalPartNothingWasReadFromIsNoFinding(t *testing.T) {
 	t.Parallel()
 	m := must(t)
-	account := atlas.MustRef(atlas.KindAccount, "atlassian/acme.atlassian.net")
+	account := atlas.MustRef(atlas.KindAccount, "desk/acme.example.com")
 	worker := atlas.MustRef(atlas.KindWorkload, "desk/workers/edge-api")
 	ofWorkers := func(c atlas.Claim) bool {
 		return c.Subject == worker || (c.Subject == account && c.Facet.Kind == atlas.FacetFact)

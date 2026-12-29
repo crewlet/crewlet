@@ -349,7 +349,7 @@ func (e ExternalNotification) IntegrationEventType() string { return e.SourceEve
 // Actor is the person who sent it.
 //
 // The event carries no role, so without this the chain would report the actor
-// of an inbound Jira comment as "notification_service.jira" — a machine name
+// of an inbound comment as "notification_service.desk" — a machine name
 // sitting in a column of human ones, directly beside the branded badge already
 // built from the same string. Empty when the integration named no sender, which
 // defers to the rest of the chain rather than replacing a value with nothing.

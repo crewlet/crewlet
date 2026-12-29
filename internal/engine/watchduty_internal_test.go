@@ -52,9 +52,9 @@ func TestTheWatchDutyIsHeldOnlyWhereTheFlowDutyWouldBeWhilePickupRuns(t *testing
 		t.Fatalf("a worker node with no live projection held the duty %v (%v), the lease is %q",
 			held, err, holder())
 	}
-	var off, jira config.Company
+	var off, elsewhere config.Company
 	off.Scheduling.WorkPickup.Enabled = org.Off()
-	jira.Tracker.Backend = config.TrackerJira
+	elsewhere.Tracker.Backend = "desk"
 	for _, step := range []struct {
 		what    string
 		company config.Company
@@ -64,7 +64,7 @@ func TestTheWatchDutyIsHeldOnlyWhereTheFlowDutyWouldBeWhilePickupRuns(t *testing
 		{"a live node serving the API, pickup on", config.Company{}, true, "owner-i"},
 		{"the same node once pickup is off", off, true, ""},
 		{"the same node, pickup on again", config.Company{}, true, "owner-i"},
-		{"the same node once the tracker is Jira", jira, true, ""},
+		{"the same node once the tracker is an app's", elsewhere, true, ""},
 		{"the same node, Worklet again", config.Company{}, true, "owner-i"},
 		{"the same node once its projection is not live", config.Company{}, false, ""},
 	} {

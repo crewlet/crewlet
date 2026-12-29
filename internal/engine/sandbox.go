@@ -586,13 +586,13 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 				out.tools = append(out.tools, key)
 			}
 		case l.fact:
-			facts.hold(key, missing, false, "", false)
+			facts.hold(key, missing, false, "")
 			out.facted = append(out.facted, l.path)
 		default:
 			if !namesAny(l.value, mine) {
 				out.absent[key] = l.optional
 			}
-			if gap.hold(key, missing, l.optional, l.where, false) {
+			if gap.hold(key, missing, l.optional, l.where) {
 				out.keys = append(out.keys, l.path)
 			}
 		}
@@ -635,7 +635,7 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 				}
 				continue
 			}
-			if gap.hold(path, []string{unresolved}, slices.Contains(step.OptionalKeys, path), where, false) {
+			if gap.hold(path, []string{unresolved}, slices.Contains(step.OptionalKeys, path), where) {
 				out.files = append(out.files, step.Name+":"+path)
 			}
 		}
@@ -654,7 +654,7 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 			continue
 		}
 		if len(fill.Missing) > 0 {
-			if gap.hold(d.Env, fill.Missing, false, "", false) {
+			if gap.hold(d.Env, fill.Missing, false, "") {
 				out.keys = append(out.keys, "integrations."+string(d.Kind)+"."+d.Env)
 			}
 			continue
@@ -683,7 +683,7 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 			continue
 		}
 		if len(fill.Missing) > 0 {
-			facts.hold(d.Env, fill.Missing, false, "", false)
+			facts.hold(d.Env, fill.Missing, false, "")
 			out.facted = append(out.facted, "integrations."+string(d.Kind))
 			continue
 		}
@@ -719,7 +719,7 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 			out.signsGitIn(c, seat, d.Kind, d.File.Path, d.File.Git, resolver.LookupOK)
 		}
 		if len(fill.Missing) > 0 {
-			facts.hold(d.File.Path, fill.Missing, false, "", false)
+			facts.hold(d.File.Path, fill.Missing, false, "")
 			out.facted = append(out.facted, "integrations."+string(d.Kind))
 			continue
 		}

@@ -915,15 +915,14 @@ func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 // TakeOpenings is [takeOpenings].
 func TakeOpenings(report map[string]any) map[string]any { return takeOpenings(report) }
 
-// HoldHome holds live at held in box as a run's launch does ([holdHomeShell]).
-func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, holdHomeShell(live, held, PathsFor(box).Box), "holding "+live)
+// HoldCopilotSettings holds Copilot's settings in box as a run's launch does ([holdHome]).
+func HoldCopilotSettings(ctx context.Context, box sandbox.Sandbox) error {
+	return holdHome(ctx, box, PathsFor(box).copilotSettings())
 }
 
-// PutBackHome puts live back from held in box as a run's end does
-// ([putBackHome]).
-func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box), "putting back "+live)
+// PutBackCopilotSettings puts them back as a run's end does ([homeSettings.putBack]).
+func PutBackCopilotSettings(ctx context.Context, box sandbox.Sandbox) error {
+	return execOK(ctx, box, PathsFor(box).copilotSettings().putBack(), "putting Copilot's settings back")
 }
 
 // AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
@@ -974,7 +973,7 @@ func MuseOwnHookScript(p Paths) string { return museOwnHook(p) }
 // by the hold every launch makes: runs in its place, written before the run's last sign of life.
 func KilledHold(t *testing.T, p Paths, live, held, runs string) {
 	t.Helper()
-	if out, err := exec.CommandContext(t.Context(), "sh", "-c", holdHomeShell(live, held, p.Box)).CombinedOutput(); err != nil { //nolint:gosec // the test's own paths
+	if out, err := exec.CommandContext(t.Context(), "sh", "-c", holdHomeShell(live, held, p.Box, "")).CombinedOutput(); err != nil { //nolint:gosec // the test's own paths
 		t.Fatalf("the killed run's hold: %v (%s)", err, out)
 	}
 	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {

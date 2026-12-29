@@ -160,6 +160,13 @@ func windowServiceIn(t *testing.T, api jsapi.API, db *store.DB, nc *nats.Conn,
 	})
 }
 
+// rides is what the engine answers a backup where every object is in stream and stays there.
+func rides(stream string) func() (string, func(context.Context) error) {
+	return func() (string, func(context.Context) error) {
+		return stream, func(context.Context) error { return nil }
+	}
+}
+
 // noManifest fails the test if dir holds a manifest.
 func noManifest(t *testing.T, dir string) {
 	t.Helper()
@@ -282,7 +289,7 @@ func TestABackupCarriesAnObjectNamedAfterItsCopy(t *testing.T) {
 		b := rest[0]
 		appendFile(t, nc, "ENG", "new.md", &b)
 		dir := filepath.Join(t.TempDir(), "in-stream")
-		manifest, err := windowService(t, db, nc, &backup.Objects{Stream: "OBJ_crewlet_files",
+		manifest, err := windowService(t, db, nc, &backup.Objects{Stream: rides("OBJ_crewlet_files"),
 			Stat: files.Stat,
 			Open: func(context.Context, objstore.Object) (io.ReadCloser, error) {
 				t.Error("an object was read although the stream snapshot carries it")
@@ -336,7 +343,7 @@ func TestABackupCarriesAnObjectNamedAfterItsCopy(t *testing.T) {
 				return files.Open(ctx, o)
 			}}
 			if stream {
-				objs = &backup.Objects{Stream: "OBJ_crewlet_files",
+				objs = &backup.Objects{Stream: rides("OBJ_crewlet_files"),
 					Stat: func(ctx context.Context, k objstore.Key) (objstore.Info, error) {
 						reads.Add(1)
 						return files.Stat(ctx, k)
@@ -445,7 +452,7 @@ func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
 	trackerLog(t, nc)
 	appendBarriers(t, nc, 2)
 	seedBucket(t, nc, "x", "k", "v")
-	manifest, err := windowService(t, db, nc, &backup.Objects{Stream: "A_OBJECTS",
+	manifest, err := windowService(t, db, nc, &backup.Objects{Stream: rides("A_OBJECTS"),
 		Stat: func(context.Context, objstore.Key) (objstore.Info, error) {
 			return objstore.Info{}, errors.New("not expected")
 		}}).Take(t.Context(), filepath.Join(t.TempDir(), "ordered"))
@@ -459,6 +466,39 @@ func TestTheObjectStreamIsSnapshottedAfterEveryOtherStream(t *testing.T) {
 	want := []string{trackerLogStream, "KV_x", "A_OBJECTS"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("snapshotted %v, want %v — every other stream sorted, the object stream last", names, want)
+	}
+}
+
+// A BACKUP THAT THE FILES MOVED UNDER IS NONE. It began while every file was in one stream, and one uploaded since may be
+// elsewhere: a snapshotted log names it, and the backup has it nowhere. It asks which stream once, as it begins, and
+// whether they are all still there once that one is snapshotted.
+//
+// Mutations: take it for a backup all the same; ask before the stream's snapshot.
+func TestABackupThatTheFilesMovedUnderIsRefused(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	nc := embeddedNATS(t)
+	seedStream(t, nc, "OBJ_crewlet_files", "objects.>", 2)
+	trackerLog(t, nc)
+	appendBarriers(t, nc, 2)
+	dir, asked := filepath.Join(t.TempDir(), "moved"), 0
+	objs := &backup.Objects{Stat: func(context.Context, objstore.Key) (objstore.Info, error) {
+		return objstore.Info{}, errors.New("not expected")
+	}, Stream: func() (string, func(context.Context) error) {
+		asked++
+		return "OBJ_crewlet_files", func(context.Context) error {
+			if _, err := os.Stat(filepath.Join(dir, "streams", "OBJ_crewlet_files.snapshot")); err != nil {
+				t.Errorf("it asked whether the files are still in a stream that it has yet to snapshot: %v", err)
+			}
+			return backup.ErrObjectsMoved
+		}
+	}}
+	if _, err := windowService(t, db, nc, objs).Take(t.Context(), dir); !errors.Is(err, backup.ErrObjectsMoved) {
+		t.Fatalf("Take = %v, want it refused because the files moved", err)
+	}
+	noManifest(t, dir)
+	if asked != 1 {
+		t.Errorf("it asked %d times which stream the files are in, want once: every part of a backup goes by one answer", asked)
 	}
 }
 

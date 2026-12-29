@@ -18,70 +18,29 @@ import (
 // connecting the tool does, read once above its fields.
 const maxIntroWords = 28
 
-// cautioned is every tool whose form warns of its credential's risk, and the
-// risk: a warning is added here on purpose, or not at all.
-var cautioned = map[integration.Kind]string{
-	integration.KindAtlassian: "a scoped organization key cannot create the agents' accounts",
-}
-
-// dataCenterDoc is the seeded company on Atlassian Data Center, whose forms
-// ask different questions and so carry different words.
-const dataCenterDoc = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"atlassian": {"deployment": "data_center"}},
-  "roles": [
-    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"},
-    {"name": "CTO", "handle": "cto", "llm": "zulu"}
-  ]
-}`
-
-// EVERY VENDOR'S WORDS KEEP ONE SET OF RULES, read off the live listing for
-// every tool on both Atlassian deployments, so a wall of text cannot return
-// one vendor at a time (the rules are listed in the PR and in each check).
-func TestEveryVendorsCopyKeepsTheRules(t *testing.T) {
-	t.Parallel()
-	for name, document := range map[string]string{"cloud": companyDoc, "data center": dataCenterDoc} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := newSurface(t)
-			s.seedDocument(t, document)
-			res := s.do(t, http.MethodGet, "/setup/integrations", "", nil)
-			if res.Code != http.StatusOK {
-				t.Fatalf("status = %d: %s", res.Code, res.Body)
-			}
-			var listing struct {
-				Tools []setupapi.ToolState `json:"tools"`
-			}
-			if err := json.Unmarshal(res.Body.Bytes(), &listing); err != nil {
-				t.Fatal(err)
-			}
-			byKind := map[integration.Kind]setupapi.ToolState{}
-			for _, tool := range listing.Tools {
-				byKind[tool.Kind] = tool
-			}
-			for _, tool := range integration.Tools {
-				checkTool(t, tool, byKind)
-			}
-		})
-	}
-}
-
-// AND THE CAUTION IS WHERE THE RISK IS: a tool cautioned names keeps its
-// warning, so the list cannot outlive the copy it describes.
-func TestACautionedToolWarns(t *testing.T) {
+// THE WORDS OF AN INTEGRATION OF THE ENGINE'S OWN KEEP ONE SET OF RULES, read
+// off the live listing, so a wall of text cannot return one at a time (the
+// rules are in each check). A module's words are held by its own checks.
+func TestEveryIntegrationsCopyKeepsTheRules(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	for kind, risk := range cautioned {
-		res := s.do(t, http.MethodGet, "/setup/integrations/"+string(kind), "", nil)
-		var state setupapi.ToolState
-		if err := json.Unmarshal(res.Body.Bytes(), &state); err != nil {
-			t.Fatal(err)
-		}
-		if state.Caution == nil {
-			t.Errorf("%s carries no caution, and its credential's risk is that %s", kind, risk)
-		}
+	res := s.do(t, http.MethodGet, "/setup/integrations", "", nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", res.Code, res.Body)
+	}
+	var listing struct {
+		Tools []setupapi.ToolState `json:"tools"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &listing); err != nil {
+		t.Fatal(err)
+	}
+	byKind := map[integration.Kind]setupapi.ToolState{}
+	for _, tool := range listing.Tools {
+		byKind[tool.Kind] = tool
+	}
+	for _, tool := range integration.Tools {
+		checkTool(t, tool, byKind)
 	}
 }
 
@@ -91,7 +50,6 @@ func checkTool(t *testing.T, tool integration.Tool, byKind map[integration.Kind]
 	fields := map[string]setup.Requirement{}
 	var lists [][]setup.Requirement
 	var guides []setup.Guide
-	var cautioner integration.Kind
 	for _, surface := range tool.Surfaces {
 		state, ok := byKind[integration.Kind(surface.Key)]
 		if !ok {
@@ -101,14 +59,8 @@ func checkTool(t *testing.T, tool integration.Tool, byKind map[integration.Kind]
 		for _, seat := range state.Seats {
 			lists = append(lists, seat.Requirements)
 		}
-		if state.NeedsOperator != nil {
-			lists = append(lists, []setup.Requirement{*state.NeedsOperator})
-		}
 		if !emptyGuide(state.Guide) {
 			guides = append(guides, state.Guide)
-		}
-		if state.Caution != nil {
-			cautioner = state.Kind
 		}
 	}
 	if len(lists) == 0 {
@@ -137,9 +89,6 @@ func checkTool(t *testing.T, tool integration.Tool, byKind map[integration.Kind]
 		}
 	default:
 		t.Errorf("%s: %d surfaces carry a guide, and one form opens on one", tool.Key, len(guides))
-	}
-	if _, ok := cautioned[cautioner]; cautioner != "" && !ok {
-		t.Errorf("%s warns of a risk cautioned does not name: decide it there, with the risk", cautioner)
 	}
 	for _, list := range lists {
 		for _, r := range list {
@@ -172,10 +121,10 @@ func samePage(t *testing.T, label string, text vendortext.Text, pages map[string
 var stepID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 func emptyGuide(g setup.Guide) bool {
-	return g.Summary == "" && len(g.Prepare) == 0 && g.Caution == nil
+	return g.Summary == "" && len(g.Prepare) == 0
 }
 
-// checkGuide holds a tool's intro, steps and caution to the rules.
+// checkGuide holds a tool's intro and steps to the rules.
 func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setup.Requirement) {
 	t.Helper()
 	line(t, tool+" intro", g.Summary, ".")
@@ -209,12 +158,6 @@ func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setu
 	if placed != 0 && placed != len(g.Prepare) {
 		t.Errorf("%s: %d of %d steps carry a title and a place, and a guide gives them on every step or none",
 			tool, placed, len(g.Prepare))
-	}
-	if c := g.Caution; c != nil {
-		if c.Title == "" || strings.HasSuffix(c.Title, ".") || strings.ContainsAny(c.Title, "\n\u2014") {
-			t.Errorf("%s: the caution's title %q is not a heading", tool, c.Title)
-		}
-		line(t, tool+" caution", c.Body, ".")
 	}
 }
 

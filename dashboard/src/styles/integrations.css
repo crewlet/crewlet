@@ -399,8 +399,7 @@ a.int-feed-what:hover {
 
 /* ONE ROW PER THING A TOOL IS MADE OF, surfaces and seats alike, separated
    by a rule rather than by whitespace: stacked as loose lines of prose, a tool
-   with three surfaces read as one paragraph with no edges, and nothing said
-   where Jira stopped and Confluence began. */
+   with three surfaces read as one paragraph with no edges. */
 .int-rows {
   list-style: none;
   margin: 0;

@@ -38,7 +38,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		// handed an environment of its own reads nowhere else.
 		Env:       e.LookupSecret,
 		Knowledge: knowledgeSearch(e, c),
-		GrantHeld: e.grantHeld,
 		Events:    e.telemetry(),
 	}
 	// THE REGISTRY, NOT ITS CONTENT: load_tool_skill is registered whenever
@@ -247,16 +246,14 @@ func (e *Engine) tuneBatching(c *Company) {
 // knowledge base at all.
 //
 // The GATE reads the company's config; the SEARCHER is resolved per call.
-// This runs before an apply reconciles the knowledge base
-// ([Engine.reconcileConfluence]), so a searcher captured here is the PREVIOUS
-// epoch's — old lead map, pre-rotation credential — and a stale-credential
-// search returns an empty result exactly like a real one.
+// This runs before an apply wires the knowledge base ([Engine.wireModuleWiki]),
+// so a searcher captured here is the PREVIOUS epoch's, with its agents and its
+// pre-rotation credential.
 func knowledgeSearch(e *Engine, c *Company) builtin.KnowledgeSearcher {
 	if c.Config.KnowledgeBackendFor() == config.KnowledgeNone {
 		// A NIL INTERFACE, not a live adapter over a nil searcher: a seat is
 		// never offered a search its company cannot serve. Gated on THE
-		// BACKEND, not an `integrations.confluence` block, which a company
-		// on Doclet does not have.
+		// BACKEND, not a connection, which a company on Doclet does not have.
 		return nil
 	}
 	return liveKnowledge{engine: e}

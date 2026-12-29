@@ -265,8 +265,10 @@ type claudeToolInput struct {
 type claudeEvents struct {
 	transcript transcriptLines
 
-	// ended is whether a `result` line was read ([claudeEvents.Ended]).
-	ended bool
+	// ended is whether a `result` line was read ([claudeEvents.Ended]), resulted
+	// whether the newest line is one, and idled whether it is one of a turn that asked
+	// its model nothing, after another's ([claudeEvents.atEnd]).
+	ended, resulted, idled bool
 
 	// calls is each pending call by its id, so its result, in this read or a
 	// later one, names it ([activityline]). A call is forgotten when its result
@@ -507,6 +509,7 @@ func (d *claudeEvents) state(models map[string]claudeModelUsage) {
 }
 
 func (d *claudeEvents) Line(line []byte) {
+	d.resulted, d.idled = false, false
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return
@@ -625,7 +628,6 @@ func (d *claudeEvents) Line(line []byte) {
 			return nil
 		})
 	case "result":
-		d.ended, d.idle, d.since = true, true, false
 		// A run that succeeded ends on its final text, already carried as the
 		// assistant's last message, so its text is decoded only where it did
 		// not, to say how, as [ClaudeCode.Parse] reads the same line.
@@ -633,6 +635,9 @@ func (d *claudeEvents) Line(line []byte) {
 		text := wire.Result
 		wire.Result = nil
 		result := wire.result()
+		d.idled = d.ended && !result.IsError && string(wire.NumTurns) == "0" && string(text) == `""`
+		d.resulted = !d.idled
+		d.ended, d.idle, d.since = true, true, false
 		if !result.succeeded() {
 			result.Result = looseString(text)
 			d.transcript.add(activityline.Words(activityline.TagError,
@@ -740,6 +745,10 @@ func (d *claudeEvents) Entries(end bool) []string { return d.transcript.take(end
 // Ended implements [Decoder]: a `result` line, which Claude Code prints as its
 // run ends.
 func (d *claudeEvents) Ended() bool { return d.ended }
+
+// atEnd implements [endPasser], as the run's script passes over the same line
+// ([claudeResults]).
+func (d *claudeEvents) atEnd() (ended, passed bool) { return d.resulted, d.idled }
 
 // Requests implements [Decoder]: the run's agent steps, the assistant
 // messages the stream named, by id, every thread's, a subagent's included;

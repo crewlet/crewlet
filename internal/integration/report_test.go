@@ -8,8 +8,8 @@ import "testing"
 // situations a surface is in, and that value is stored, shared with peers and
 // documented. An operator scanning a list wants a narrower answer, so the
 // phases collapse. Pinned because the collapse is a decision, not a
-// formatting rule: a later edit that made `activating` read "connected", or
-// that split "setting up" back into two, would change what the screen claims.
+// formatting rule: a later edit that made `activating` read "connected" would
+// change what the screen claims.
 func TestEveryPhaseHasAConciseLabel(t *testing.T) {
 	// The words every screen renders, so one company reads the same status
 	// wherever it is shown.
@@ -17,8 +17,7 @@ func TestEveryPhaseHasAConciseLabel(t *testing.T) {
 		PhaseDisconnecting: "Disconnecting",
 		PhaseUnconfigured:  "Failed",
 		PhaseAwaitingAdmin: "Action needed",
-		PhaseProvisioning:  "Setting up agents",
-		PhaseActivating:    "Waiting for the provider",
+		PhaseActivating:    "Trying again",
 		PhaseDegraded:      "Action required",
 		PhaseReady:         "Connected",
 	}

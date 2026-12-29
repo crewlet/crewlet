@@ -120,7 +120,7 @@ const (
 // the same source with fresh functions, and must not re-walk or empty
 // anything for it.
 type Source struct {
-	// Backend names the knowledge backend ("confluence", "native").
+	// Backend names the knowledge backend: "native", or a connection's name.
 	Backend string
 
 	// Container is the skills container's key. Empty turns tool skills
@@ -128,8 +128,8 @@ type Source struct {
 	// container to the empty string.
 	Container string
 
-	// Location tells two instances of one backend apart (a Confluence
-	// base URL). Empty for a backend there is only ever one of.
+	// Location tells two instances of one backend apart (a wiki's
+	// address). Empty for a backend there is only ever one of.
 	Location string
 
 	// Walk reads every page in the container, and must fail rather than
@@ -448,7 +448,7 @@ func (s *Syncer) SetSource(src Source) {
 // can say something moved in its container but not which page.
 //
 // A REFRESH FROM ANOTHER BACKEND IS IGNORED. Doclet's pages applier runs
-// for the life of the node, so a company that moved its skills to Confluence
+// for the life of the node, so a company that moved its skills to another wiki
 // by an apply still has an applier reporting Doclet skill pages, and a
 // Doclet commit is no reason to walk a different wiki. Coalesced: however
 // many arrive before the loop runs, it walks once.

@@ -5,7 +5,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
-	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -16,7 +15,7 @@ import (
 //
 //  1. TRIGGER: the wake names it — a Worklet wake, a pickup (ADR-0112), a
 //     follow-up (ADR-0212), a wake on a change implementing one (ADR-0097), a
-//     vendor's issue webhook, a connected app's event about one.
+//     connected app's event about one.
 //  2. CALLED_BY: a seat a meet's call started inherits the caller's item.
 //  3. RESUME: the parked executor's row recorded it.
 //  4. SOLE_WRITE: its writes committed to exactly one, which only its end can
@@ -33,17 +32,16 @@ type workItemNamer interface {
 }
 
 // workItemNamers are the sources of the engine's own whose wakes can name an item,
-// by source: a fixed set rather than this node's routed prompts, because a wake
-// was routed by whichever node took the webhook, and an integration disconnected
-// since does not change which issue it was about. A connected app's wakes name
-// theirs in one way ([notify.ModuleWorkItem]), for the same reason read without
-// asking for the connection.
+// by source. A connected app's wakes name theirs in one way
+// ([notify.ModuleWorkItem]), read without asking for the connection: a wake was
+// routed by whichever node took the delivery, and one disconnected since does not
+// change which issue it was about.
 var workItemNamers = func() map[string]workItemNamer {
 	namers := map[string]workItemNamer{}
 	for _, source := range []interface {
 		workItemNamer
 		Source() string
-	}{worklet.Prompt{}, gitlet.Prompt{}, jira.Prompt{}} {
+	}{worklet.Prompt{}, gitlet.Prompt{}} {
 		namers[source.Source()] = source
 	}
 	return namers

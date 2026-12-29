@@ -540,7 +540,7 @@ a roll:
   build admits a newer run's box by its colleague's ceiling and ignores the carrier until it
   upgrades ([ADR-0093](0093-a-box-reaches-git-with-its-runs-credential.md)'s amendment).
 
-**The edges.** A vendor's surface (Jira, Confluence, an installed module's app) carries no requester:
+**The edges.** A vendor's surface (a connected app's) carries no requester:
 the agent writes through the vendor's MCP server and the wake comes back by webhook with no field of
 the engine's, so the turn it wakes works for the writing seat. Whether that seat was at work with an
 outsider's words the engine looks up ([the last

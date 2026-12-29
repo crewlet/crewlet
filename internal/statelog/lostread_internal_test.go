@@ -252,12 +252,50 @@ func TestWhatWasGivenUpAsksNoMore(t *testing.T) {
 func TestTheRefusalNamesTheWayOnWhereOthersServeTheLog(t *testing.T) {
 	t.Parallel()
 	read := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4, ServedBy: []string{"node-b", "node-c"}}
-	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE"), Way: takenBack("PROBE", read.ServedBy)}
+	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE"), Way: takenBack("PROBE", read.ServedBy, false)}
 	for name, said := range map[string]string{"the refusal": read.err("PROBE").Error(), "the alarm": halt.said()} {
 		way, back := strings.Index(said, "`-discard`"), strings.Index(said, "put it back")
 		if way < 0 || back < way || !strings.Contains(said, `"node-b" and "node-c" serve the log`) ||
 			!strings.Contains(said, "gives up for good") {
 			t.Errorf("%s says %q, want who serves the log, then the flag and what it gives up", name, said)
+		}
+	}
+}
+
+// AN EVICTED NODE that still asks is told what works there. Beside a node that serves the log its reanchor does, but from a
+// database it had before only once it is readmitted, since that opens a generation. While nobody serves it only another eviction does, or a
+// readmission; and no eviction gives up what has no name.
+//
+// Mutations: name the ways of a node that counts; have it evicted once more where its own reanchor answers, or for a witness
+// that can't be read.
+func TestAnEvictedNodesQuestionNamesWhatWorksThere(t *testing.T) {
+	t.Parallel()
+	const again, back = "`crewlet retention evict node-b -confirm node-b -force`", "`crewlet retention readmit node-b -confirm node-b`"
+	alone := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4, Evicted: "node-b"}
+	served, unread := alone, LostRead{By: WitnessSnapshot, Unread: "cut short", Evicted: "node-b"}
+	served.ServedBy = []string{"node-a"}
+	alarm := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: alone.said("PROBE"), Way: alone.way("PROBE")}
+	for name, tc := range map[string]struct {
+		said                    string
+		evicts, readmits, flags bool
+	}{
+		"the refusal":            {alone.err("PROBE").Error(), true, true, false},
+		"the alarm":              {alarm.said(), true, true, false},
+		"unread":                 {unread.err("PROBE").Error(), false, true, false},
+		"while node-a serves it": {served.err("PROBE").Error(), false, false, true},
+	} {
+		if !strings.Contains(tc.said, "`crewlet retention reanchor -stream PROBE`") ||
+			strings.Contains(tc.said, again) != tc.evicts || strings.Contains(tc.said, back) != tc.readmits ||
+			strings.Contains(tc.said, "`-discard`") != tc.flags {
+			t.Errorf("%s: want an eviction named %v, a readmission %v, the flag %v: %s", name, tc.evicts, tc.readmits, tc.flags, tc.said)
+		}
+		if strings.Contains(tc.said, "readmit this node first") != tc.flags {
+			t.Errorf("%s: want the readmission before an older database named %v: %s", name, tc.flags, tc.said)
+		}
+		for _, dead := range []string{"replaced database", "put it back"} {
+			if strings.Contains(tc.said, dead) {
+				t.Errorf("%s names %q, which doesn't work on an evicted node: %s", name, dead, tc.said)
+			}
 		}
 	}
 }

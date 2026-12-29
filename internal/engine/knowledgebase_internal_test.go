@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/knowledge/publish"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -19,19 +18,16 @@ import (
 // Mutations: take the wiki by the settings alone; keep the one of the last revision.
 func TestPagesArePublishedWhereTheCompanysAre(t *testing.T) {
 	t.Parallel()
-	const conf = "integrations: {confluence: {url: \"https://wiki.example.com\", token: t, webhook_secret: \"${S}\"}}\nknowledge: {backend: confluence}\n"
 	agents := strings.Replace(moduletest.Shelf, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n", 1)
 	for name, c := range map[string]struct {
 		document, file, backend, title, closed string
 		wired                                  bool
 	}{
-		"in Doclet":                      {"", moduletest.Shelf, "doclet", "Doclet", "write each file with write_page", true},
-		"nowhere":                        {"knowledge: {backend: none}\n", moduletest.Shelf, "none", "", "has no knowledge base", true},
-		"in a module's app":              {itsWiki, moduletest.Shelf, "desk", "Acme Shelf", "", true},
-		"in one that isn't ready":        {itsWiki, moduletest.Shelf, "desk", "Acme Shelf", "The connection desk isn't ready", false},
-		"in one with the agents' alone":  {itsWiki, agents, "desk", "Acme Shelf", "signs in as the agents alone", true},
-		"in a Confluence that isn't yet": {conf, moduletest.Shelf, "confluence", "Confluence", "Confluence isn't ready", false},
-		"in Confluence":                  {conf, moduletest.Shelf, "confluence", "Confluence", "", true},
+		"in Doclet":                     {"", moduletest.Shelf, "doclet", "Doclet", "write each file with write_page", true},
+		"nowhere":                       {"knowledge: {backend: none}\n", moduletest.Shelf, "none", "", "has no knowledge base", true},
+		"in a module's app":             {itsWiki, moduletest.Shelf, "desk", "Acme Shelf", "", true},
+		"in one that isn't ready":       {itsWiki, moduletest.Shelf, "desk", "Acme Shelf", "The connection desk isn't ready", false},
+		"in one with the agents' alone": {itsWiki, agents, "desk", "Acme Shelf", "signs in as the agents alone", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -41,9 +37,6 @@ func TestPagesArePublishedWhereTheCompanysAre(t *testing.T) {
 			e.epoch.current.Store(company)
 			if c.wired {
 				e.wireModuleWiki(t.Context(), company)
-				if c.document == conf {
-					e.notify.confluence = confluenceParts{pages: &confluence.Client{}, skillsSpace: "TS"}
-				}
 			}
 			got := e.KnowledgeBase()
 			if got.Backend != c.backend || got.Title != c.title || (got.Wiki != nil) != (c.closed == "") {

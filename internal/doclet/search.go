@@ -15,10 +15,10 @@ import (
 
 // Searcher answers the company's knowledge search over its own pages.
 //
-// It implements [knowledge.Searcher], a drop-in for Confluence. An empty read
-// scope means the whole company, unlike Confluence, where it means what the
-// ASKING SEAT's own account can read (the shared org token would otherwise let
-// a seat read what its account never could). Doclet has no second account:
+// It implements [knowledge.Searcher]. An empty read scope means the whole
+// company, unlike a connection's wiki, where it means what the ASKING SEAT's
+// own account can read (the company's shared account would otherwise let a
+// seat read what its own never could). Doclet has no second account:
 // the engine IS the boundary, so [knowledge.Permitted] is not consulted.
 //
 // Best effort, as the seam requires: a failure is an empty result and a log
@@ -122,7 +122,7 @@ func (s *Searcher) Backend() string { return Backend }
 //
 // TRUE WHENEVER THERE IS AN INDEX, because on this backend every seat can
 // read every page: there is no per-seat credential to be missing, which is
-// the condition that makes Confluence's gate answer false. Its only job is
+// the condition that makes a connection's gate answer false. Its only job is
 // telling a search that is a guaranteed no-op so before it runs, and here
 // that is only "no index at all".
 func (s *Searcher) CanSearch(*org.Role, *org.Organization) bool { return s.index != nil }

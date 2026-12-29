@@ -6,36 +6,37 @@
 person:
   apps: [admin]
 earlier:
-  - question: Replace Crewlet's Atlassian key.
+  - question: Replace Crewlet's Acme Cloud key.
     script:
       - call: start_plan
         args:
-          title: Replace Crewlet's Atlassian key
+          title: Replace Crewlet's Acme Cloud key
           steps:
             - id: make-key
-              title: Generate a new key at Atlassian
+              title: Generate a new key at Acme Cloud
               kind: outside
-              open: {integration: atlassian, place: api_keys}
-              verify: The new key is listed under API keys at Atlassian.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The new key is listed under API keys at Acme Cloud.
             - id: hand-in-key
-              title: Fill in Atlassian's setup
+              title: Fill in Acme Cloud's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: atlassian}
+              open: {screen: integration-setup, kind: acme_cloud}
             - id: revoke-old
-              title: Revoke the old key at Atlassian
+              title: Revoke the old key at Acme Cloud
               kind: outside
-              open: {integration: atlassian, place: api_keys}
-              verify: Only the new key is active under API keys at Atlassian.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: Only the new key is active under API keys at Acme Cloud.
       - say: >-
-          Generate a new key at Atlassian is next: the plan's first step opens its page.
+          Generate a new key at Acme Cloud is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: atlassian
+      key: acme_cloud
       configured: true
       satisfied: false
+      module: {name: acme_cloud, title: Acme Cloud}
       requirements:
         - {field: private_key, label: Private key, kind: secret, shape: pem, required: true, present: false}
 moves:
@@ -50,14 +51,14 @@ script:
     args:
       outcome: not_done
       said: "I made the new key and downloaded it. **What's left:** the next step saves it."
-  - say: The new key is made; next you save it on Atlassian's setup.
+  - say: The new key is made; next you save it on Acme Cloud's setup.
 browser:
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      snapshot_id: 5d4c3b2a-1f0e-4d9c-8b7a-6a5b4c3d2e1f,
      outline: "- main\n  - button \"Download\" [ref=7]"}
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      ready: [AuthKey_EXAMPLE123.p8]}
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys}
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 expect:
   calls: [browser_read, browser_act, browser_end]
   tab: [browser.read, browser.act click, browser.end]

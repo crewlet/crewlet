@@ -378,7 +378,6 @@ statelog.RowEnd.by
 statelog.RowEnd.from
 types.Asked.order
 types.Asked.proposed
-types.WorkBackend jira
 types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id

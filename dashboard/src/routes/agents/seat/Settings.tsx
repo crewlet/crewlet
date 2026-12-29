@@ -63,23 +63,6 @@ export function credentialState(value: string | undefined): string {
   }
 }
 
-/**
- * What each contact identity is called, as a person names it — `contact`'s
- * keys are the config's own (`internal/org/role.go`), and printed with their
- * underscores swapped for spaces they read "atlassian account id".
- */
-const CONTACT_LABELS: Readonly<Record<string, string>> = {
-  atlassian_account_id: "Atlassian account id",
-};
-
-/** A contact key's label: the table's, or the key in sentence case for one a newer engine added. */
-export function contactLabel(key: string): string {
-  const known = CONTACT_LABELS[key];
-  if (known) return known;
-  const words = key.replace(/_/g, " ");
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
-}
-
 export function Settings({
   seat,
   agent,
@@ -119,15 +102,10 @@ export function Settings({
   );
   // NOT CREDENTIALS: a person's account elsewhere is a public handle there, so the
   // literal is the value.
-  const contacts: Property[] = [
-    ...Object.entries(role?.contact ?? {}).flatMap(([k, v]) =>
-      typeof v === "string" ? [{ label: contactLabel(k), value: <ConfigValue value={v} /> }] : [],
-    ),
-    ...heldAccounts(config.doc, installed, role?.contact).map((a) => ({
-      label: a.label,
-      value: <ConfigValue value={a.value} />,
-    })),
-  ];
+  const contacts: Property[] = heldAccounts(config.doc, installed, role?.contact).map((a) => ({
+    label: a.label,
+    value: <ConfigValue value={a.value} />,
+  }));
   const identity: Property[] = [
     {
       label: "Handle",

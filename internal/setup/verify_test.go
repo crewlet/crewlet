@@ -198,7 +198,7 @@ func TestAnExpiryIsAFactWithAWarningWhenItIsNear(t *testing.T) {
 
 // A PROBE CHECKING SEVERAL CREDENTIALS holds a reason against every one of
 // them, not only the field under check.
-func TestSayableHoldsAReasonAgainstEveryCredential(t *testing.T) {
+func TestAReasonIsHeldAgainstEveryCredential(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ reason, want string }{
 		{"key fake-a is unknown", ""},
@@ -207,30 +207,8 @@ func TestSayableHoldsAReasonAgainstEveryCredential(t *testing.T) {
 		{strings.Repeat("word ", 60), ""},
 		{"  Forbidden\n ", "Forbidden"},
 	} {
-		if got := setup.Sayable(c.reason, "fake-a", " fake-b ", "fake/c&d", ""); got != c.want {
-			t.Errorf("Sayable(%q) = %q, want %q", c.reason, got, c.want)
-		}
-	}
-}
-
-// THE VENDOR'S OWN SHAPE NAMES ITS MESSAGE, and a JSON body naming none of the
-// keys is left out rather than shown as an object under a button.
-func TestReasonInReadsTheVendorsMessage(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		detail string
-		keys   []string
-		want   string
-	}{
-		{`{"message":"Bad credentials","documentation_url":"https://x"}`, []string{"message"}, "Bad credentials"},
-		{`{"errorMessages":["You are not authenticated."],"errors":{}}`, []string{"errorMessages"}, "You are not authenticated."},
-		{`{"error":"invalid_token","error_description":"Token was revoked."}`,
-			[]string{"message", "error_description"}, "Token was revoked."},
-		{`{"code":401}`, []string{"message"}, ""},
-		{"Unauthorized", []string{"message"}, "Unauthorized"},
-	} {
-		if got := setup.ReasonIn(c.detail, c.keys...); got != c.want {
-			t.Errorf("ReasonIn(%s) = %q, want %q", c.detail, got, c.want)
+		if got := setup.SaidBy("Acme", c.reason, "fake-a", " fake-b ", "fake/c&d", "").Value; got != c.want {
+			t.Errorf("SaidBy(%q) = %q, want %q", c.reason, got, c.want)
 		}
 	}
 }
@@ -252,30 +230,5 @@ func TestUnusableCarriesItsSentenceAndItsClass(t *testing.T) {
 	}
 	if errors.Is(setup.NotCheckable("Acme", "secret"), setup.ErrUnusableInput) {
 		t.Error("a wiring fault reads as the request's fault")
-	}
-}
-
-// A CHECK'S PARTS ARE SAID IN ORDER UP TO THE ONE THAT FAILED: each before it
-// passed, it failed, and none after it ran, so nothing is claimed of a part
-// that never ran. Mutation: list every part, or mark the failed one Passed,
-// and this fails.
-func TestPartsAreSaidUpToTheOneThatFailed(t *testing.T) {
-	t.Parallel()
-	parts := []string{"Sign-in", "Read", "Grants"}
-	facts := func(details []setup.Detail) []setup.Fact {
-		return setup.Refused("x", details...).Facts
-	}
-	for _, tc := range []struct {
-		failed int
-		want   []setup.Fact
-	}{
-		{0, []setup.Fact{{Label: "Sign-in", Value: setup.PartFailed}}},
-		{1, []setup.Fact{{Label: "Sign-in", Value: setup.PartPassed}, {Label: "Read", Value: setup.PartFailed}}},
-		{-1, []setup.Fact{{Label: "Sign-in", Value: setup.PartPassed}, {Label: "Read", Value: setup.PartPassed},
-			{Label: "Grants", Value: setup.PartPassed}}},
-	} {
-		if got := facts(setup.Parts(parts, tc.failed)); !slices.Equal(got, tc.want) {
-			t.Errorf("failed at %d: %+v, want %+v", tc.failed, got, tc.want)
-		}
 	}
 }
