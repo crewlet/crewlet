@@ -304,6 +304,7 @@ func (s *emailServer) holding(tests []emailTest, way emailLeavesBy) *coord.MailT
 // node says, also of a company without email ([coord.MailStatus]).
 func (e *Engine) mailStatus() *coord.MailStatus {
 	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff, Address: e.emailSendsFrom()}
+	full := e.emailFull() // before the lock below, which is taken under the port's own
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -313,9 +314,16 @@ func (e *Engine) mailStatus() *coord.MailStatus {
 	// AN OPEN DOOR COMES FIRST: only behind one does a step of an email run here ([emailNeedsOpen]).
 	out.Sends = s.state == coord.MailOpen && s.holding(e.emailTests(), leavesBy(e.Company())) == nil
 	for _, t := range e.emailTests() {
-		if f, asked := s.found[t.name]; asked {
-			out.Tests = append(out.Tests, f.MailTest)
+		f, asked := s.found[t.name]
+		if !asked {
+			continue
 		}
+		// WHO FILLS THIS SERVER STANDS WHERE `room` DOES, and as it is now: what a test found stands until
+		// it is asked again, and nobody is turned away any more by those who left meanwhile.
+		if t.name == emailRoomTest && f.Answer != coord.MailNo && full != nil && time.Since(full.Since) >= emailFullCounts {
+			f.Answer, f.Said = coord.MailNo, filledBy(full)
+		}
+		out.Tests = append(out.Tests, f.MailTest)
 	}
 	return out
 }
