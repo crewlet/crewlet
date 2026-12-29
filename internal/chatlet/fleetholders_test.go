@@ -466,7 +466,7 @@ func TestEachHolderIsNamedWithItsOwnRecords(t *testing.T) {
 
 // WHAT AN EVICTION GIVES UP IS COUNTED BEFORE IT: a peer that wrote on is gone for good, and the node that was only behind
 // evicts it, as the refusal says to. The eviction is the word for giving up what that peer wrote, so the refusal says how
-// much of it the log holds, up to which record.
+// much of it the log holds, up to which record: two rooms and the record that opened its generation.
 //
 // Mutation: name the eviction alone.
 func TestWhatAnEvictionGivesUpIsCountedBeforeIt(t *testing.T) {
@@ -483,7 +483,7 @@ func TestWhatAnEvictionGivesUpIsCountedBeforeIt(t *testing.T) {
 	b.sync()
 	w.onlyRuns("b")
 	_, _, last, _ := w.log.Span(t.Context())
-	b.says(b.asksUnflagged(), "retention evict a", `2 records that the log holds, by "a"`, fmt.Sprintf("up to record %d", last))
+	b.says(b.asksUnflagged(), "retention evict a", `3 records that the log holds, by "a"`, fmt.Sprintf("up to record %d", last))
 	b.takes("a", false)
 	b.goesOn(false)
 }
