@@ -368,7 +368,7 @@ func (r *record) lookAtOthers(c *comparison, own map[string]streamCopy, asked, n
 					r.proves(p, r.self, v, now)
 				}
 				if c.seen[p] {
-					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, mine))
+					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, said.copies[stream], mine))
 				}
 				if d.since.IsZero() {
 					d.since = now

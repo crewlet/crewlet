@@ -132,10 +132,12 @@ type lack struct {
 	Missing  uint64 `json:"missing"`
 	Messages uint64 `json:"messages"`
 	Last     uint64 `json:"last"`
+	// Own is the last one that the copy had itself.
+	Own uint64 `json:"own,omitempty"`
 }
 
-func lackOf(v verdict, fullest streamCopy) lack {
-	return lack{Missing: v.missing, Messages: fullest.msgs, Last: fullest.last}
+func lackOf(v verdict, c, fullest streamCopy) lack {
+	return lack{Missing: v.missing, Messages: fullest.msgs, Last: fullest.last, Own: c.last}
 }
 
 // left is how many of them the copy is still missing at least, now that the fullest one is this,

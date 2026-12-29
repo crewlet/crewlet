@@ -121,7 +121,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 		"of another group":                   {now, with(held("c", 1012, 1, 1012), func(c *streamCopy) { c.group = "S-2" }), 246, copyLacking, 246},
 	} {
 		last := recordOf("a")
-		last.weighed(pair{"S", idOf("c")}, copyLacking, lack{c.lacked, 1000, 1000})
+		last.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: c.lacked, Messages: 1000, Last: 1000})
 		r, p := recordOf("a"), pair{"S", idOf("c")}
 		r.learn("S", last.rosterOf("S", ids("a", "b", "c")))
 		r.own, r.before = copies(c.own, false), copies(before, false)
@@ -133,7 +133,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 	// What the stream dropped since may be what it lacked, all but the few that others make up for.
 	for dropped, want := range map[uint64]fullness{0: copyWhole, 235: copyWhole, 236: copyLacking, 400: copyLacking} {
 		r, p := recordOf("a"), pair{"S", idOf("c")}
-		r.weighed(p, copyLacking, lack{246, 1000, 1000})
+		r.weighed(p, copyLacking, lack{Missing: 246, Messages: 1000, Last: 1000})
 		upTo := func(member string, last uint64) streamCopy { return held(member, last-dropped, dropped+1, last) }
 		r.own, r.before = copies(upTo("a", 1520), false), copies(upTo("a", 1500), false)
 		if r.weigh(copies(upTo("c", 1510), false), r.before, noon); r.full["S"][p.member] != want {
@@ -144,7 +144,7 @@ func TestACopyIsWholeAgainOnceItHasMadeUpForWhatItLacked(t *testing.T) {
 	for written, want := range map[uint64]fullness{0: copyWhole, 68: copyWhole, 69: copyLacking} {
 		r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), held("c", 266+written, 1, 266+written), noon)
 		r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
-		r.weighed(pair{"S", idOf("c")}, copyLacking, lack{69, 266, 266})
+		r.weighed(pair{"S", idOf("c")}, copyLacking, lack{Missing: 69, Messages: 266, Last: 266})
 		weighAll(r, own, noon)
 		if got := r.full["S"][idOf("c")]; got != want {
 			t.Errorf("with b as the fullest and %d written since: %q, want %q", written, got, want)
@@ -181,7 +181,7 @@ func TestACopyThatStandsStillEndsNoFinding(t *testing.T) {
 		"filled, and the one here stood still since": {stopped(now), before, []streamCopy{filled}, copyWhole, 0},
 	} {
 		r, p := recordOf("a"), pair{"S", idOf("c")}
-		r.weighed(p, copyLacking, lack{246, 1000, 1000})
+		r.weighed(p, copyLacking, lack{Missing: 246, Messages: 1000, Last: 1000})
 		for _, theirs := range c.theirs {
 			next := recordOf("a")
 			next.learn("S", r.rosterOf("S", ids("a", "b", "c")))

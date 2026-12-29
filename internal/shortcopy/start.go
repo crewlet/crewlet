@@ -358,6 +358,8 @@ type raftLog struct {
 	Term       uint64 `json:"term"`
 	PTerm      uint64 `json:"pterm"`
 	PIndex     uint64 `json:"pindex"`
+	Committed  uint64 `json:"committed"`
+	Applied    uint64 `json:"applied"`
 	CatchingUp bool   `json:"catching_up"`
 }
 
@@ -365,15 +367,15 @@ type raftLog struct {
 // log failed is closed for a moment before.
 func (l raftLog) runs() bool { return l.State != "" && l.State != server.Closed.String() }
 
-// askLog asks whom about group, and logIn reads the answer to that: the group's name, and what the
-// server from says of it. False is an answer to another question, or one that says nothing.
-func askLog(system *nats.Conn, whom, inbox, group string) error {
-	return askServer(system, logsAsked, whom, inbox+logSaid+group,
+// askLog asks whom about group, and logIn reads the answer to that, whose subject has the group's name behind said: the
+// name, and what the server from says of it. False is an answer to another question, or one that says nothing.
+func askLog(system *nats.Conn, whom, reply, group string) error {
+	return askServer(system, logsAsked, whom, reply+group,
 		server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: group})
 }
 
-func logIn(m *nats.Msg) (from server.ServerInfo, group string, log raftLog, ok bool) {
-	_, group, is := strings.Cut(m.Subject, logSaid)
+func logIn(m *nats.Msg, said string) (from server.ServerInfo, group string, log raftLog, ok bool) {
+	_, group, is := strings.Cut(m.Subject, said)
 	var resp struct {
 		Server *server.ServerInfo            `json:"server"`
 		Data   map[string]map[string]raftLog `json:"data"`
@@ -462,7 +464,7 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 }
 
 func (a answers) take(m *nats.Msg) {
-	if from, group, log, ok := logIn(m); ok {
+	if from, group, log, ok := logIn(m, logSaid); ok {
 		a.logged(idOf(from.Name), group, log)
 		return
 	}
@@ -587,7 +589,7 @@ func (k known) judge(self peerID, before, now answers) found {
 	for _, m := range leader.members {
 		n := noted{Name: now.names[m], Copy: copies[m].fullness(judge(copies[m], leader), copyUnseen)}
 		if n.Copy == copyLacking {
-			n.Lack = lackOf(judge(copies[m], leader), leader)
+			n.Lack = lackOf(judge(copies[m], leader), copies[m], leader)
 		}
 		f.members[m] = n
 	}

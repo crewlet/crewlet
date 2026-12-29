@@ -5,39 +5,33 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 )
 
 const (
 	// closeFor is how long a look at a mailbox's copy in doubt goes on ([record.inDoubt]), closeEvery how often it
-	// asks meanwhile, and wholeIn how many askings that could tell there may be to each that showed the copy whole.
+	// asks meanwhile, and levelIn how many askings that could tell there may be to each that showed nothing missing, or
+	// the copy is short.
 	//
-	// ONE ASKING TELLS NOTHING WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
-	// after. Measured with three members, by looks of ten seconds: at copies that lacked 4 letters, with answers that came at
-	// once, 1 of 421 showed them whole at 27 % of the askings that could tell, and no other at more than 23 %. At whole copies
-	// 2 of 292 were below a quarter, one at 17 % and one at none of the two that could tell. ONE IN FOUR LIES BETWEEN THEM,
-	// AND BOTH MISTAKES STAY POSSIBLE: so a short copy goes by two in a row, and a whole one is looked at again. A second is
-	// too short: at 474 letters whole ones showed none for up to 3.
+	// ONE ASKING SHOWS NO LOSS WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
+	// after. Measured with three members, by looks of ten seconds: 2 of 292 at whole copies were below a quarter, and 1 of
+	// 421 at copies that lacked 4 letters above it. A second is too short: at 474 letters whole ones showed none for up to 3.
+	// SO THE SHARE ONLY EVER CALLS A COPY SHORT. Whole it is by one asking, where the two copies met ([streamCopy.meets]).
 	closeFor   = 10 * time.Second
 	closeEvery = 250 * time.Millisecond
-	wholeIn    = 4
-
-	// wholeStill is how many askings more that showed it short such a look has to bear and still find the copy whole, or it
-	// can't tell. SLOW ANSWERS ARE FEW, for one question at a time is on its way: of some 14 in ten seconds, each 0.9 s late,
-	// four or five can tell, and where 1 of 4 showed it whole twice a short copy was let go (measured). By the answers that
-	// were recorded then, 244 looks that overlap call no short copy whole with six more, and 37 of 40 a whole one. TO WAIT
-	// FOR THIRTY ANSWERS INSTEAD let 6 of 42 looks call a short one whole, and with the six it only has whole copies wait
-	// longer. Where answers come at once 4 of 175 looks can't tell for the six, and another one follows.
-	wholeStill = 6
+	levelIn    = 4
 
 	// closeGap is after how long without an answer such a look is given up, and the question put again: twelve times
 	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms.
 	closeGap = 3 * time.Second
 )
 
-// closeLook is such a look: how many askings showed the copy whole, and how many short.
+// closeLook is such a look: how many askings showed nothing missing, and how many the copy short.
 type closeLook struct {
 	began, latest time.Time
-	whole, short  int
+	level, short  int
 	missing       uint64
 }
 
@@ -52,8 +46,9 @@ func (r *record) inDoubt(of versus, c streamCopy) bool {
 	return c.dropsOnAcks && c.writes != writingStopped && r.doubted(of)
 }
 
-// looksCloser takes v, what one asking said of a copy beside another, and answers what they all say once that has
-// gone on for long enough. While it [record.rests] none begins.
+// looksCloser takes v, what one asking said of a copy beside another, and answers what they all say: that it is whole as
+// soon as the two met, and else, once that has gone on for long enough, that it is short or can't be told. While it
+// [record.rests] none begins.
 func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, over bool) {
 	l, goesOn := r.closer[of]
 	if !goesOn || now.Sub(l.latest) > closeGap {
@@ -64,8 +59,12 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 	}
 	l.latest = now
 	switch {
-	case v.sure():
-		l.whole++
+	case v.sure() && r.vouches(of, now):
+		delete(r.closer, of)
+		r.rest[of] = now.Add(staysFor) // The next one is so late that the two prove it.
+		return verdict{compared: true, readers: v.readers}, true
+	case v.level:
+		l.level++
 	case v.missing > 0:
 		l.short, l.missing = l.short+1, max(l.missing, v.missing)
 	}
@@ -74,28 +73,19 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		return verdict{}, false
 	}
 	delete(r.closer, of)
-	all.compared = true
-	switch told := l.whole + l.short; {
-	case l.whole*wholeIn < told:
-		all.missing, all.settles = l.missing, true
-	case l.whole*wholeIn < told+wholeStill:
-		all.open = true
+	r.rest[of] = now.Add(r.restsFor(of, now))
+	if l.level*levelIn < l.level+l.short {
+		return verdict{compared: true, missing: l.missing, settles: true}, true
 	}
-	r.rest[of] = now.Add(r.restsFor(of, all, now))
-	return all, true
+	return verdict{compared: true, open: true}, true
 }
 
-// restsFor is how long after a look that said v, over at now, the next one at the same copy begins. After one that
-// found it whole that is so late that the two prove it ([staysFor]).
-//
-// ELSE A MINUTE, for a copy may stay short for days, and each look costs what forty regular ones do. BUT NONE WHILE
+// restsFor is how long after a look that is over at now, and didn't find the copy whole, the next one at it begins: A
+// MINUTE, for a copy may stay short for days, and each look costs what forty regular ones do. BUT NONE WHILE
 // EITHER MEMBER HAS JUST COME BACK FROM A CRASH: a whole copy may seem short for the first seconds, until the letters
 // that nobody waits for are dropped there too, and the rest would double how long the others wait for it.
-func (r *record) restsFor(of versus, v verdict, now time.Time) time.Duration {
-	switch {
-	case v.whole():
-		return staysFor - closeFor
-	case r.settling(of.member, now) || r.settling(of.against, now):
+func (r *record) restsFor(of versus, now time.Time) time.Duration {
+	if r.settling(of.member, now) || r.settling(of.against, now) {
 		return 0
 	}
 	return lookEvery
@@ -113,21 +103,20 @@ func (r *record) looking(now time.Time) bool {
 // looksAt is whether a look goes on at now that member's answers are for.
 func (r *record) looksAt(member peerID, now time.Time) bool {
 	return r.looking(now) && slices.ContainsFunc(slices.Collect(maps.Keys(r.closer)), func(of versus) bool {
-		return of.member == member || of.member == r.self && of.against == member
+		return of.member == member || of.against == member
 	})
 }
 
 // open is what a look now may tell of stream beside member, which holds a copy too: whether that one stays whole
 // (theirs), and whether this member's does (mine).
 func (r *record) open(stream string, member peerID, now time.Time) (theirs, mine bool) {
-	fullest, _ := r.fullest(stream)
 	looks := func(of versus, unproven bool) bool {
 		_, goesOn := r.closer[of]
 		return goesOn || unproven && !r.rests(of, now)
 	}
 	p, own := pair{stream, member}, versus{pair{stream, r.self}, member}
-	theirs = looks(versus{p, fullest}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && r.told(p) == copyLacking)
-	return theirs, looks(own, r.settling(r.self, now) && !r.proofs[own].stands())
+	theirs = looks(versus{p, r.witness(stream, member, now)}, r.settling(member, now) && r.told(p) != copyWhole || r.mailbox(p) && r.told(p) == copyLacking)
+	return theirs, looks(own, (r.settling(r.self, now) || r.mendsBeside(own)) && !r.proofs[own].stands())
 }
 
 // proving is whether member is there to be asked now for such a look, and none goes on that asks it.
@@ -144,12 +133,14 @@ func (r *record) proving(member peerID, now time.Time) bool {
 }
 
 // itself takes a look at this member's own copy of stream, mine, beside another member's, where its server
-// started after a crash: what a clean stop leaves goes by those ([record.proven]).
+// started after a crash: what a clean stop leaves goes by those ([record.proven]). And of a mailbox where it was short, and
+// may not be any more.
 func (r *record) itself(stream string, mine, before, other streamCopy, now time.Time) {
-	if !r.runs[r.self].crashed {
+	of := versus{pair{stream, r.self}, other.member}
+	if !r.runs[r.self].crashed && !r.mendsBeside(of) {
 		return
 	}
-	of, v := versus{pair{stream, r.self}, other.member}, compare(mine, before, other)
+	v := compare(mine, before, other)
 	if v.compared && r.inDoubt(of, mine) {
 		var over bool
 		if v, over = r.looksCloser(of, v, now); !over {
@@ -206,37 +197,118 @@ func (w *Watch) keepsLooking(ctx context.Context) {
 type question struct {
 	at  time.Time
 	own map[string]streamCopy
+	// groups is the raft groups whose logs it was asked about before its counts and once more after them, and readers
+	// whether it was asked who reads its streams.
+	groups  []string
+	readers bool
+	// from, theirs and to are what it said so far, in this order: a server answers as it was asked.
+	from, to map[string]raftLog
+	theirs   map[string]streamCopy
 }
 
 // asksCloser asks each member of which wants says so for its counts, to tell whether a copy is whole. ONE AT A TIME:
-// what comes back is held against this member's copies as they were before it was asked, however slow the way is.
+// what comes back is held against this member's copies as they were before it was asked, however slow the way is. WHO READS
+// A STREAM is asked once a look, for a server lists every consumer it has.
 //
 // THE ANSWERS COUNT FOR THAT ALONE. A lead, a reader and a refill go by the regular looks: each look finds some whole
 // copies of a mailbox in use short, and gives the leads of its consumers away, so more of them would do that more often.
 func (w *Watch) asksCloser(wants func(r *record, member peerID, now time.Time) bool) {
-	now, servers := time.Now(), map[peerID]string{}
+	now, servers, questions, groups, anew := time.Now(), map[peerID]string{}, map[peerID]question{}, []string{}, false
 	w.mu.Lock()
-	for member, said := range w.record.said {
-		if q, asked := w.record.closerAsked[member]; (!asked || now.Sub(q.at) > closeGap) && !said.off && wants(w.record, member, now) {
-			servers[member], w.record.closerAsked[member] = said.server, question{at: now}
+	r := w.record
+	for member, said := range r.said {
+		if q, asked := r.closerAsked[member]; (!asked || now.Sub(q.at) > closeGap) && !said.off && wants(r, member, now) {
+			is := question{at: now, groups: r.asksPlaces(member, now), from: map[string]raftLog{}, to: map[string]raftLog{}}
+			is.readers = len(is.groups) > 0 && (now.Sub(r.readers[member].at) >= closeFor || now.Sub(r.readers[r.self].at) >= closeFor)
+			servers[member], questions[member], r.closerAsked[member] = said.server, is, is
+			groups, anew = append(groups, is.groups...), anew || is.readers
 		}
 	}
 	w.mu.Unlock()
 	if len(servers) == 0 {
 		return
 	}
-	own, err := w.ownCopies()
+	slices.Sort(groups)
+	own, err := w.ownPlaced(slices.Compact(groups), anew)
 	w.mu.Lock()
-	for member := range servers {
-		w.record.closerAsked[member] = question{at: now, own: own}
+	for member, is := range questions {
+		is.own = own
+		r.closerAsked[member] = is
 	}
 	w.mu.Unlock()
 	if err != nil {
 		return // It is asked again as after an answer that got lost.
 	}
-	for _, id := range servers {
-		w.unasked(askServer(w.system, countsAsked, id, w.answers+closerSaid, askedCloser))
+	for member, id := range servers {
+		w.unasked(askPlaced(w.system, id, w.answers, questions[member]))
 	}
+}
+
+// askPlaced asks whom for its counts, and before and after them where the logs of q's groups stand. IN THIS ORDER, as
+// [askWrites] and [askCounts] are.
+func askPlaced(system *nats.Conn, whom, inbox string, q question) error {
+	places := func() error {
+		for _, group := range q.groups {
+			if err := askLog(system, whom, inbox+placeSaid, group); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := places(); err != nil {
+		return err
+	}
+	counts := askedCloser
+	counts.Consumer, counts.Config = q.readers, q.readers
+	if err := askServer(system, countsAsked, whom, inbox+closerSaid, counts); err != nil {
+		return err
+	}
+	return places()
+}
+
+// counted takes the counts among a member's answers.
+func (w *Watch) counted(resp server.ServerAPIJszResponse) {
+	member := idOf(resp.Server.Name)
+	theirs, told := copiesIn(resp.Data, resp.Server.Name)
+	w.mu.Lock()
+	r := w.record
+	maps.Copy(r.names, told)
+	r.stores[member] = storeOf(resp.Data)
+	q, asked := r.closerAsked[member]
+	if !asked || resp.Data.Disabled || r.said[member].server != resp.Server.ID {
+		w.mu.Unlock()
+		return
+	}
+	if q.readers {
+		r.readers[member] = readers{time.Now(), readersIn(resp.Data)}
+	}
+	q.theirs = theirs
+	r.closerAsked[member] = q
+	w.mu.Unlock()
+	w.judgesCloser(member)
+}
+
+// judgesCloser has [Watch.answeredCloser] judge what member said, once that is all there.
+func (w *Watch) judgesCloser(member peerID) {
+	w.mu.Lock()
+	q, asked := w.record.closerAsked[member]
+	complete := asked && q.theirs != nil && len(q.to) == len(q.groups)
+	w.mu.Unlock()
+	if !complete {
+		return
+	}
+	own, err := w.ownPlaced(q.groups, false)
+	if err != nil {
+		return
+	}
+	w.mu.Lock()
+	if is, still := w.record.closerAsked[member]; still && is.at.Equal(q.at) {
+		places(q.theirs, q.from, q.to)
+		w.record.reads(member, q.theirs)
+		w.answeredCloser(member, own, q.theirs, time.Now())
+	}
+	w.mu.Unlock()
+	w.remember()
 }
 
 // answeredCloser takes member's answer to that, of the streams whose copies there or here are in question. THE REST IS
@@ -253,6 +325,12 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 			continue
 		}
 		c.writes, c.keepsFor, c.dropsOnAcks, c.copies, c.lowered = was.writes, was.keepsFor, was.dropsOnAcks, was.copies, was.lowered
+		if c.place != (place{}) {
+			if r.counted[member] == nil {
+				r.counted[member] = map[string]streamCopy{}
+			}
+			r.counted[member][stream] = c
+		}
 		if other, mine := r.open(stream, member, now); other {
 			looked[stream] = c
 		} else if mine {
