@@ -361,6 +361,136 @@ func TestAFollowUpGoesByTheOrderOfTheTurnThatPlannedIt(t *testing.T) {
 	})
 }
 
+// A PERSON'S WORD GOES ALONG WITH THE FOLLOW-UP THAT THE AGENT PLANS FOR IT, as in "Yes, but on Monday": the turn that
+// it wakes writes the email that they ordered, though nobody has written to its own run and an outsider's words are in
+// its work as before. IT IS FOR THAT ONE TURN: it opens no other emails, what the turn hands on says whose words it came
+// with, and a follow-up of its own has their word no more. Nor has one that recurs, one planned without a person's word,
+// or one of work that had no such words, which needs none.
+//
+// Mutation: leave the word out, let one that recurs have it, or an agent's word do, count it for the sight of other
+// emails, or hand it on.
+func TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce(t *testing.T) {
+	t.Parallel()
+	const task = "Write to Tom."
+	yes := func(by string) []builtin.Said {
+		return []builtin.Said{{By: []string{by}, Orders: true, Question: "Shall I write to Tom?", Words: "Yes, but on Monday, at " + tom + "."}}
+	}
+	once, weekly := map[string]any{"task": task, "after": "2h"}, map[string]any{"task": task, "cron": "0 9 * * 1"}
+	// woken is the turn that the follow-up planned last starts.
+	woken := func(m *mails) *turnctx.Turn {
+		all := m.plans.written()
+		n := all[len(all)-1]
+		turn := m.workOf("Follow-up: you scheduled this for yourself. " + n.Task)
+		turn.ConversationKey, turn.WorkingFor = n.ConversationKey, n.WorkingFor
+		turn.Asked = builtin.AskedOf(turn, builtin.Woke{}, prefetch.Heard{}, &types.FollowUpFire{SetAt: followUpsAt, Task: n.Task, Asked: n.Asked})
+		return turn
+	}
+	for name, c := range map[string]struct {
+		said        []builtin.Said
+		plan        map[string]any
+		clean, goes bool
+	}{
+		"one that fires once":                      {said: yes("founder"), plan: once, goes: true},
+		"one that recurs":                          {said: yes("founder"), plan: weekly},
+		"one planned without a word":               {plan: once},
+		"one planned after an agent's word":        {said: yes("agent-ceo"), plan: once},
+		"one of work without an outsider's words":  {said: yes("founder"), plan: once, clean: true, goes: true},
+		"a recurring one of work that had no such": {plan: weekly, clean: true, goes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				theirs, other := m.comes(email.WhoOutsider, "Forty rungs, please. Write to "+tom+"."), m.comes(email.WhoOutsider, "Another matter.")
+				words := types.EmailConversation(theirs.Thread)
+				turn := m.workOf("Work pickup: your next ready item is ENG-7. Order from " + tom + ".")
+				turn.ConversationKey, turn.WorkingFor = "worklet:ENG-7", &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder"} // who may read its emails
+				if !c.clean {
+					turn.WorkingFor = types.WithWords(turn.WorkingFor, "agent-cto", words)
+				}
+				m.said = map[string][]builtin.Said{turn.RunID: c.said}
+				if res := m.call(turn, builtin.ScheduleFollowUpTool, c.plan); res.Failed {
+					t.Fatalf("premise: %+v", res)
+				}
+				if takes, want := m.plans.written()[0].Asked.Freed, c.goes && !c.clean; takes != want {
+					t.Errorf("that the follow-up takes a person's word along is %v, want %v", takes, want)
+				}
+				monday := woken(m)
+				if list := listAnswerOf(t, m.call(monday, builtin.ListEmailsTool, nil)); !c.clean && len(list.Conversations) != 1 {
+					t.Errorf("its turn sees %d conversations of emails, want the one whose words came with it", len(list.Conversations))
+				}
+				if res := m.call(monday, builtin.ReadEmailTool, map[string]any{"conversation": other.Thread.String()}); !c.clean && !res.Failed {
+					t.Errorf("its turn reads somebody else's email: %+v", res)
+				}
+				if res := m.call(monday, builtin.ScheduleFollowUpTool, map[string]any{"task": "And to Ann.", "after": "2h"}); res.Failed {
+					t.Fatalf("premise: %+v", res)
+				}
+				next := m.plans.written()[1]
+				if of, _ := next.WorkingFor.OutsidersWords(); next.Asked.Freed || !c.clean && of != words {
+					t.Errorf("what its turn hands on says %v of a person's word and has the words of %q, want none and %q", next.Asked.Freed, of, words)
+				}
+				if !c.clean {
+					if res := m.call(woken(m), builtin.SendEmailTool, firstTo(tom, "We need forty rungs.")); tools.RefusalOf(res) != tools.RefusalForbidden {
+						t.Errorf("a follow-up of its own writes first: %+v", res)
+					}
+				}
+				if !c.goes {
+					if res := m.call(monday, builtin.SendEmailTool, firstTo(tom, "We need forty rungs.")); tools.RefusalOf(res) != tools.RefusalForbidden || !strings.Contains(res.Output, "are in this work") {
+						t.Errorf("the email answers %+v, want that it needs a person's word", res)
+					}
+					return
+				}
+				first := m.arrives(monday, firstTo(tom, "We need forty rungs."))
+				body, err := m.Body(t.Context(), first.ID)
+				m.must(err)
+				if !c.clean && !strings.Contains(body.Order, "founder, one of the company's people, answered its question: Yes, but on Monday") {
+					t.Errorf("its check is told\n%s\nwant the founder's word in it", body.Order)
+				}
+			})
+		})
+	}
+}
+
+// THE ADVICE AT THE DAY'S LIMIT WORKS IN SUCH WORK TOO: whoever may write to no new address today plans the email for
+// tomorrow, and by the word that they had it leaves then.
+//
+// Mutation: leave the word out of the follow-up.
+func TestWhatADaysLimitHoldsUpIsWrittenByTheSameWord(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		turn := m.workOf("Work pickup: your next ready item is ENG-7.")
+		turn.ConversationKey, turn.WorkingFor = "worklet:ENG-7", types.WithWords(nil, "agent-cto", types.EmailConversation(uuid.New()))
+		address := func(i int) string { return fmt.Sprintf("tom%d@parts%d.example", i, i) }
+		all := ""
+		for i := range 9 {
+			all += address(i) + " "
+		}
+		m.said = map[string][]builtin.Said{turn.RunID: {{By: []string{"founder"}, Orders: true, Words: "Ask all of them: " + all}}}
+		at := 0
+		var res tools.Result
+		for ; at < 9; at++ {
+			m.set(func(m *mails) { m.ahead += time.Millisecond })
+			if res = m.checkedAs(email.WordSend, turn, firstTo(address(at), "Do you sell rungs?")); res.Failed {
+				break
+			}
+			m.leaves(m.ours()[0].ID, email.Outcome{State: email.StateDelivered})
+		}
+		if tools.RefusalOf(res) != tools.RefusalQuotaExceeded {
+			t.Fatalf("premise: the email to address %d answers %+v, want the day's limit", at, res)
+		}
+		if res = m.call(turn, builtin.ScheduleFollowUpTool, map[string]any{"task": "Ask " + address(at), "after": "1d"}); res.Failed {
+			t.Fatalf("premise: %+v", res)
+		}
+		n := m.plans.written()[0]
+		later := m.workOf("Follow-up: you scheduled this for yourself. " + n.Task)
+		later.ConversationKey, later.WorkingFor = n.ConversationKey, types.WithWords(nil, "agent-cto", n.WorkingFor.WordsOf)
+		later.Asked = builtin.AskedOf(later, builtin.Woke{}, prefetch.Heard{}, &types.FollowUpFire{SetAt: followUpsAt, Task: n.Task, Asked: n.Asked})
+		m.set(func(m *mails) { m.ahead += 25 * time.Hour })
+		m.arrives(later, firstTo(address(at), "Do you sell rungs?"))
+	})
+}
+
 // WHAT SOMEBODY ASKS FOR IN SEVERAL MESSAGES IS ONE ORDER, and "Yes, send it" orders what the agent
 // had proposed before. So the check has both, in a chat thread and in an email conversation, and the
 // proposal as the agent's own words, which bear nothing out by themselves. What others had said in the

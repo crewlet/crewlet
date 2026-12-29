@@ -334,7 +334,8 @@ func givenSubject(args map[string]any) string { return mailtext.OneLine(argStrin
 // hand-on carries ([types.WorkingFor]), and never where an email of a listed system or a site started
 // it: that works for nobody, and its words are no order. AND WHERE AN OUTSIDER'S WORDS CAME WITH THE
 // WORK ([types.WorkingFor.WordsOf]) only once one of the company's people has written to this run
-// themselves ([SaidSince.free]), which is then the order. One that goes again had that word already.
+// themselves ([SaidSince.free]), which is then the order. One that goes again had that word already, and
+// a follow-up may have brought it ([types.Asked.Freed]). NEITHER OPENS OTHER EMAILS ([EmailSightOf]).
 //
 // ASKED HERE AND NOT OF [authz.Ceiling.Unbounded], which holds for an outsider's turn too.
 func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn, talk mailTalk, again bool) *tools.Result {
@@ -351,7 +352,7 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn, talk mailTa
 	}
 	// apart is why a turn whose work came with an outsider's words begins none, and nil for any other.
 	apart := func() *tools.Result {
-		if again {
+		if again || turn.Asked.Freed {
 			return nil
 		}
 		free, err := d.Past.Said.free(ctx, turn, ceiling)

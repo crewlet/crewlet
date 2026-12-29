@@ -213,6 +213,13 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalInvalid, faults, fmt.Sprintf("%s: %s. Change it and call "+
 			"again. Nothing was scheduled.", tool, followUpFaults(faults))), nil
 	}
+	// A PERSON'S WORD TO THIS RUN GOES ALONG with one that fires once, as "Yes, but on Monday" asks. It was for
+	// one email, and a recurrence goes on for weeks.
+	if ceiling.WordsOf != "" && n.Cron == "" {
+		if n.Asked.Freed, err = t.said.free(ctx, turn, ceiling); err != nil {
+			return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was scheduled."), nil
+		}
+	}
 	// ITS TASK MAY SAY WHAT AN EMAIL SAID, so it says what this run holds of them.
 	if n.Emails, err = t.past.held(ctx, turn); err != nil {
 		return refusedBy(tools.RefusalUnavailable, err, tool+": what this turn holds of your emails, which the "+

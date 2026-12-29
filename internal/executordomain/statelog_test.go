@@ -458,6 +458,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
 			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody,
 				WordsOf: types.EmailConversation(uuid.NewSHA1(uuid.Nil, []byte("carrying")))}}
+	case "FollowUpSet.Asked.Freed":
+		// A FOLLOW-UP THAT TAKES A PERSON'S WORD ALONG: an older build retains the record
+		// rather than hold a row that is one word short of every other node's.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
+			Asked: types.Asked{Order: "jane, in chat: Yes, tomorrow.", Freed: true}}
 	case "FollowUpSet.Emails":
 		// A FOLLOW-UP PLANNED OUT OF AN EMAIL: an older build retains the record rather
 		// than show its task to a turn that may not see the email.
