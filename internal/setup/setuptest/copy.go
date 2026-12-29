@@ -71,17 +71,22 @@ func LineProblem(text, end string) string {
 var leads = regexp.MustCompile(`^(Works|Nothing to test (yet|here))\. `)
 
 // VerdictProblem is why v is not a glanceable Test result, "" when it is: one
-// short summary sentence (after one of [leads]), facts that are a term
+// short summary sentence (after one of [leads], and before
+// [setup.NothingSaved]), facts that are a term
 // and a value, warnings that each say what to do, and no credential that was
 // checked anywhere in it.
 func VerdictProblem(v setup.Verdict, secrets ...string) string {
 	if problem := LineProblem(v.Summary, "."); problem != "" {
 		return "the summary " + problem + ": " + v.Summary
 	}
-	if strings.Contains(leads.ReplaceAllString(v.Summary, ""), ". ") {
+	answer := v.Summary
+	if v.Outcome == setup.VerifyUnreachable {
+		answer = strings.TrimSuffix(answer, setup.NothingSaved)
+	}
+	if strings.Contains(leads.ReplaceAllString(answer, ""), ". ") {
 		return "the summary says more than one sentence: " + v.Summary
 	}
-	if n := Words(v.Summary); n > MaxSummaryWords {
+	if n := Words(answer); n > MaxSummaryWords {
 		return "the summary runs to " + strconv.Itoa(n) + " words: " + v.Summary
 	}
 	said := []string{v.Summary, v.Said}

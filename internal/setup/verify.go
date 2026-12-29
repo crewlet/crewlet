@@ -146,9 +146,10 @@ type Said string
 
 func (s Said) addTo(v *Verdict) { v.Said = strings.TrimSpace(string(s)) }
 
-// NothingStored is the fact every unreachable verdict ends on: a check stores
-// nothing, and a person reading that the vendor did not answer is owed that.
-var NothingStored = Fact{Label: "Stored", Value: "Nothing"}
+// NothingSaved is what every unreachable verdict's summary ends on: a check stores
+// nothing, and a person reading that the vendor did not answer is owed that, and
+// what to do.
+const NothingSaved = " Nothing was saved. Try again."
 
 // Expiry is a credential's expiry as a verdict says it: the date or "Never",
 // and a warning inside the window every reconcile pass warns in
@@ -247,9 +248,9 @@ func Refused(summary string, details ...Detail) Verdict {
 }
 
 // Unreachable is the verdict for a vendor that gave no answer about the
-// credential, its facts ending on [NothingStored].
+// credential, its summary ending on [NothingSaved].
 func Unreachable(summary string, details ...Detail) Verdict {
-	return verdict(VerifyUnreachable, summary, append(details, NothingStored))
+	return verdict(VerifyUnreachable, strings.TrimSpace(summary)+NothingSaved, details)
 }
 
 // Unchecked is the verdict for what no vendor was asked about.
@@ -277,11 +278,15 @@ const maxReasonRunes = 200
 
 // Unanswered is the verdict for a vendor that gave no answer, app its name and err
 // what the transport reported.
-func Unanswered(app string, err error) Verdict {
+func Unanswered(app string, err error) Verdict { return Unreachable(Silence(app, err)) }
+
+// Silence is a sentence about a vendor that gave a check no answer, app its name
+// and err what the transport reported.
+func Silence(app string, err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return Unreachable(fmt.Sprintf("%s did not answer within %s.", app, statelog.Spoken(VerifyBudget)))
+		return fmt.Sprintf("%s did not answer within %s.", app, statelog.Spoken(VerifyBudget))
 	}
-	return Unreachable(fmt.Sprintf("%s could not be reached: %s.", app, connectionCause(err)))
+	return fmt.Sprintf("%s could not be reached: %s.", app, connectionCause(err))
 }
 
 // sayable is a vendor's reason fit to repeat in a verdict, or "": its

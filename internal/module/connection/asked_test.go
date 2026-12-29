@@ -302,9 +302,9 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 		"a refusal without a remedy": {ask.CompanyAnswer{Refused: &ask.Refused{Said: "The key is of another account."}}, nil,
 			"refused: Acme Desk does not work with this. | ! The key is of another account. Check each answer against Acme Desk."},
 		"a fault": {nil, errors.New("the desk is closed"),
-			"unreachable: The Acme Desk module could not say whether this works. | Stored: Nothing | said: the desk is closed"},
+			"unreachable: The Acme Desk module could not say whether this works. Nothing was saved. Try again. | said: the desk is closed"},
 		"an answer that is none": {map[string]any{"well": true}, nil,
-			"unreachable: The Acme Desk module could not say whether this works. | Stored: Nothing | said: its answer to \"company\" is not in the shape of one"},
+			"unreachable: The Acme Desk module could not say whether this works. Nothing was saved. Try again. | said: its answer to \"company\" is not in the shape of one"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := program(func(ctx context.Context, q asktest.Question) (any, error) {
@@ -437,7 +437,7 @@ func TestAVendorOutOfReachIsToldInAPersonsWords(t *testing.T) {
 		Field: "key", Value: func(field string) string {
 			return map[string]string{"url": gone.URL, "plan": "team", "key": "sk-typed"}[field]
 		}})
-	if err != nil || verdict.Outcome != setup.VerifyUnreachable || verdict.Summary != want || !strings.HasPrefix(verdict.Said, "reading the team: GET "+gone.URL) {
+	if err != nil || verdict.Outcome != setup.VerifyUnreachable || verdict.Summary != want+setup.NothingSaved || !strings.HasPrefix(verdict.Said, "reading the team: GET "+gone.URL) {
 		t.Errorf("the Test says %+v, %v", verdict, err)
 	}
 	setuptest.Said(t, "the Test", verdict, "sk-typed")

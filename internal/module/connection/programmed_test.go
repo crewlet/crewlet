@@ -1238,9 +1238,9 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			want: "refused: Acme Robots does not work with this. | ! It is a person's. Paste a robot's."},
 		"none of them": {err: &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's."},
 			want: "refused: Acme Robots does not work with this. | ! The key is read-only. Paste an owner's."},
-		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: It answered 500."},
-		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: the integration's program said nothing about its account"},
-		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: no such host"},
+		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: It answered 500."},
+		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: the integration's program said nothing about its account"},
+		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: no such host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

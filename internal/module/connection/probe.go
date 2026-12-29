@@ -300,7 +300,7 @@ func (c *Connection) plainly(err error) error {
 	case errors.Is(no.Err, context.DeadlineExceeded):
 		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err}
 	}
-	return &integration.Plain{Says: c.outOfReach(no, "").Summary, Err: err}
+	return &integration.Plain{Says: setup.Silence(c.Module.Title, no.Err), Err: err}
 }
 
 // why is how a finding tells that a run came to nothing: that the vendor is out of reach, or

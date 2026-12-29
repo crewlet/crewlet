@@ -330,7 +330,9 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 	if err != nil {
 		return err
 	}
-	calls := &calls{asker: a, do: do, may: may, with: question.base().with, known: known}
+	base := question.base()
+	calls := &calls{asker: a, do: do, may: may, with: base.with, known: known}
+	calls.silence.ending = func() bool { return !a.now().Before(base.stops()) }
 	if err := a.run(ctx, do, calls, asked, answer); err != nil {
 		if calls.wrote.Load() {
 			return &Unfinished{Err: err}
@@ -348,17 +350,26 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 func (a *Asker) Ready(ctx context.Context) error { return a.Runner.Prepare(ctx, a.Program) }
 
 func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMessage, answer answers) error {
+	within := calls.may.within
+	if ends, bounded := ctx.Deadline(); bounded {
+		within = min(within, time.Until(ends).Round(time.Second))
+	}
 	bounded, cancel := context.WithTimeout(ctx, calls.may.within)
 	defer cancel()
-	calls.silence.over = bounded.Done()
+	calls.silence.ended = bounded.Done()
 	said, err := a.Runner.Run(bounded, a.Program, asked, calls)
 	switch {
 	case host.Unready(err):
 		return err // It has not been asked, and this node says why.
-	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
-		slow := a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
+	case errors.Is(err, context.DeadlineExceeded):
+		// Its time is over, by its own bound or by its asker's.
+		slow := a.fault(host.TooSlow, "it had no answer to %q after %s", do, within)
+		slow.Err = context.DeadlineExceeded
 		if no := calls.silence.atEnd(); no != nil {
 			return &Unreached{Err: slow, No: no}
+		}
+		if ctx.Err() != nil {
+			return err
 		}
 		return slow
 	case err != nil:
@@ -387,7 +398,11 @@ func (a *Asker) heard(ctx context.Context, do Do, calls *calls, err error) error
 	why := may.quiet(run.Why)
 	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", why, "said", may.quiet(run.Said))
 	fault := a.fault(run.Reason, "%s", Said(why))
-	if no := calls.silence.behind(run.Why); no != nil {
+	no := calls.silence.behind(run.Why)
+	if no == nil && run.Reason == host.Failed && !errors.Is(ctx.Err(), context.Canceled) && calls.silence.over() {
+		no = calls.silence.atEnd()
+	}
+	if no != nil {
 		return &Unreached{Err: fault, No: no}
 	}
 	return fault
@@ -428,6 +443,13 @@ type Question struct {
 	// with stands for all of Company and Base as they are, each secret by its own text,
 	// and for nothing outside of this process.
 	with uint64
+}
+
+// stops is when a program stops waiting for what it asked, to have time left for its answer:
+// a tenth of its time before that is over, and five seconds at the most. The SDK ends its
+// handler's context then.
+func (q Question) stops() time.Time {
+	return q.Until.Add(-min(q.Until.Sub(q.Now)/10, 5*time.Second))
 }
 
 // Module is which one is asked.
