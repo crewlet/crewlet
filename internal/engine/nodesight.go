@@ -385,6 +385,26 @@ func (n *nodeSight) asking(went map[string]bool) (nodes []words.Said) {
 	return nodes
 }
 
+// unseenTo is the nodes that would see to it that this one, which is down, is gone, where every one of them asks: such a node leaves that to
+// another ([Engine.declinesRemovals]), and none is left. None where one of them doesn't ask.
+func (n *nodeSight) unseenTo(went map[string]bool) (nodes []words.Said) {
+	if n.heard() {
+		return nil
+	}
+	asking := n.asking(went)
+	for _, p := range n.besides(went) {
+		switch {
+		case !p.RunsWorkers() || !p.HoldsData():
+		case !slices.Contains(asking, words.Said(p.ID)):
+			return nil
+		default:
+			nodes = append(nodes, words.Said(p.ID))
+		}
+	}
+	slices.Sort(nodes)
+	return nodes
+}
+
 // dataAlone is that no other node which runs and stays has all of the company's data where this one does, "" where another has, and whether
 // that is known, or only can't be told. WHAT A NODE LACKS OF A LOG that was trimmed it can't read on from there: it has to be given another
 // one's data as a whole, and only a node with all of it can.

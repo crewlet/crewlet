@@ -682,6 +682,16 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 			gives: []coord.RemovalLoss{coord.LosesCopies}, up: coord.LosesCopies, down: true, warns: []string{
 				"node-c is down, and it had read KB up to record 90 of generation 1, which the log doesn't hold.", "Whatever only node-c has is lost for good then.",
 				"What it had read of the logs is known by its report of 2031-04-02T03:00:00Z: whatever it read after that and they don't hold is lost with it.", steps}},
+		"one that is down, while whoever sees to it asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b", "node-d"}},
+			down: true, warns: []string{"Nobody sees to it yet: node-a, node-b and node-d had read more of a log than that holds. Re-anchor what one of them " +
+				"asks about, as `crewlet retention status` there says, and it goes on.", steps}},
+		"the same, where one of them sees to it": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"},
+			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}, "node-d": {placement.RoleData}}}, down: true,
+			warns: []string{"Nobody sees to it yet: node-a had read more of a log than that holds. Re-anchor what it asks about, as `crewlet retention status` " +
+				"there says, and it goes on.", steps}},
+		"one that is down, while one of the others asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"}},
+			down: true, warns: []string{steps}},
+		"one that runs, while the others ask":        {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
 		"one that runs says itself what it had read": {fleet: seenFleet{data: four, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, warns: []string{steps}},
 		"one that is down with the only copy": {fleet: seenFleet{data: four, silent: []string{goes}, streams: []jetstream.FleetStream{keptOn("A", 10, goes)}},
 			whys: []string{`node-c is down, and nothing else has a copy of A.`}, unless: coord.LosesCopies},

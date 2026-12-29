@@ -441,6 +441,10 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 				words.Count(at.stay, "stream goes on", "streams go on")))
 		}
 	}
+	if asking := n.unseenTo(goes); len(asking) > 0 {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("Nobody sees to it yet: %s had read more of a log than that holds. Re-anchor what %s about, as "+
+			"`crewlet retention status` there says, and it goes on.", words.And(asking), oneOf(len(asking), "it asks", "one of them asks")))
+	}
 	if _, member := n.voter(); member {
 		if stay, _, _ := n.stay(goes); len(stay) == 2 {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("Only %s are left to keep the company's data then, and nothing can be changed while "+
