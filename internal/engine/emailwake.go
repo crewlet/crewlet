@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -340,17 +341,20 @@ func (e *Engine) emailAgentsAway(context.Context, []emailBegun) (email.Ripe, err
 }
 
 // emailTextAwaited is how long this server waits for an email that it can't read, before its agent is
-// told of it without the text, and before whoever has waited for a day gets the fixed sentence instead.
-// A store that is away is back within the hour as a rule, and what is lost or damaged stays so.
-// Nobody has measured it.
+// told of it without the text, before whoever has waited for a day gets the fixed sentence instead, and
+// before a later one of its conversation is checked without it. A store that is away is back within the
+// hour as a rule, and what is lost or damaged stays so. Nobody has measured it.
 const emailTextAwaited = time.Hour
 
-// emailUnread is when this server first failed to read an email, and when it did last. NOT SINCE THE
-// EMAIL IS DUE: that of an agent that was paused is due for days at the first try. It outlives the loop,
-// or each stop of that would begin the time anew.
+// emailUnread is what this server failed to read. It outlives the loop, or each stop of that would begin
+// the time anew.
 type emailUnread struct {
-	mu     sync.Mutex
+	mu sync.Mutex
+	// failed is when it first failed to read an email for a step on it, and when it did last. NOT SINCE THE
+	// EMAIL IS DUE: that of an agent that was paused is due for days at the first try.
 	failed map[uuid.UUID]emailFailing
+	// lost is since when the file of an email is gone or damaged that the check of a later one asks for.
+	lost map[uuid.UUID]time.Time
 }
 
 type emailFailing struct{ first, last time.Time }
@@ -371,6 +375,31 @@ func (u *emailUnread) awaited(id uuid.UUID, now time.Time) bool {
 	f.last = now
 	u.failed[id] = f
 	return now.Sub(f.first) < emailTextAwaited
+}
+
+// givenUp is whether the check of a later email goes on without this one, err being what came of reading it
+// just now. ITS HOUR RUNS FROM THE FIRST FAILURE until it can be read again or is erased, however far apart the
+// tries are: another mail server may come back only every few hours. A store that is away says nothing of it.
+// One that nobody asks for again stays noted until this server ends, which is a few bytes.
+func (u *emailUnread) givenUp(id uuid.UUID, err error, now time.Time) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	switch {
+	case err == nil, errors.Is(err, email.ErrLost):
+		delete(u.lost, id)
+		return false
+	case !errors.Is(err, emaildomain.ErrUnreadable):
+		return false
+	}
+	since, known := u.lost[id]
+	if !known {
+		if u.lost == nil {
+			u.lost = map[uuid.UUID]time.Time{}
+		}
+		since = now
+		u.lost[id] = since
+	}
+	return now.Sub(since) >= emailTextAwaited
 }
 
 // tellOfEmail wakes an agent with an email: one that came for it, or one of its own that it

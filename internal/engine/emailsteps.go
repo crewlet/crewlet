@@ -159,16 +159,18 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 // FOR A DAY WAITS AN HOUR MORE AND NO LONGER, whatever fails, since the fixed sentence needs no file and
 // nobody's account. Where that couldn't leave either no such hour begins: one outage can shut the way out
 // and keep an email from being read. What nobody waits for so long has a day from since, or from when it
-// was due, and only a file that is lost ends it.
+// was due, and only a file that is lost ends it. That of an email before the one that m answers never does,
+// since the check goes on without it ([Engine.theirWords]).
 func (e *Engine) unreadForGood(ctx context.Context, emails allEmails, since time.Time, m email.Message, err error) (bool, error) {
 	if m.Due.After(since) {
 		since = m.Due
 	}
+	earlier := errors.Is(err, errEarlierAwaited)
 	switch {
-	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
+	case errors.Is(err, emaildomain.ErrUnreadable) && !earlier && e.now().Sub(since) >= emailUnreadFor:
 		return true, nil
 	case m.Kind == email.KindSentence, errors.Is(err, email.ErrLost), !e.emailMayLeave(),
-		e.email.unread.awaited(m.ID, e.now()):
+		e.email.unread.awaited(m.ID, e.now()), earlier:
 		return false, nil
 	}
 	waiting, _, err := emails.List(ctx, email.Filter{Thread: m.Thread, States: []email.State{email.StateAccepted, email.StateHanded}})
@@ -261,18 +263,19 @@ func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message
 	if l.Body, err = emails.Body(ctx, m.ID); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
 	}
-	if l.Theirs, err = theirThread(ctx, emails, m.Thread); err != nil {
+	if l.Theirs, err = e.theirThread(ctx, emails, m); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s answers can't be read: %w", m.Agent, err)
 	}
 	return l, nil
 }
 
-// theirThread is what the other side wrote in a thread and an agent has, the newest first, as much of it as the
-// check compares. Without one that only another server has yet, their words could pass for a source, so the list
-// is brought up to date first.
-func theirThread(ctx context.Context, emails allEmails, thread uuid.UUID) (string, error) {
+// theirThread is what the other side wrote in the thread of m and an agent has, the newest first, as much of it
+// as the check compares. Without one that only another server has yet, their words could pass for a source, so
+// the list is brought up to date first. Of what m answers the check can't do without a word.
+func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Message) (string, error) {
 	var words strings.Builder
-	f := email.Filter{Thread: thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true}
+	var awaited error
+	f := email.Filter{Thread: m.Thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true}
 	for more := true; more && words.Len() < mailcheck.MaxTheirs; {
 		page, further, err := emails.List(ctx, f)
 		if err != nil {
@@ -283,29 +286,49 @@ func theirThread(ctx context.Context, emails allEmails, thread uuid.UUID) (strin
 			those = append(those, email.Earlier{ID: in.ID, Name: in.Party.Name})
 			f.Before, f.BeforeID, f.UpToDate = in.At, in.ID, false
 		}
-		if err = theirWords(ctx, emails, &words, those, mailcheck.MaxTheirs); err != nil {
+		err = e.theirWords(ctx, emails, &words, those, mailcheck.MaxTheirs, m.Answers)
+		switch {
+		case errors.Is(err, errEarlierAwaited): // Whatever stands further back may be lost too.
+			awaited = err
+		case err != nil:
 			return "", err
 		}
 		more = further && len(page) > 0
 	}
-	return words.String(), nil
+	return words.String(), awaited
 }
 
+// errEarlierAwaited is an email that stands before the one to check, and whose file may come back. It is all that
+// the log says of one that is lost, so it says what follows.
+var errEarlierAwaited = errors.New("an earlier email of the conversation is lost, and the check goes on without it after an hour")
+
 // theirWords adds to words what those emails say, each below the name that its writer gave in it, and none
-// behind the one that makes them so many bytes. ONE THAT IS GONE IS NOT PASSED OVER, since a server that is
-// behind says so of one that it hasn't got yet. Whoever asks again finds one that was erased no more.
-func theirWords(ctx context.Context, emails allEmails, words *strings.Builder, those []email.Earlier, bytes int) error {
+// behind the one that makes them so many bytes. ONE WHOSE FILE IS GONE OR DAMAGED HAS AN HOUR TO COME BACK, then
+// the check goes on without it and is told so, unless it is needed. The rest is read meanwhile, so that the
+// hours of all that are lost run at once. ONE THAT IS NOT IN THE BOOK IS NEVER PASSED OVER, since a server that
+// is behind says so of one that it hasn't got yet. Whoever asks again finds one that was erased no more.
+func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *strings.Builder, those []email.Earlier, bytes int,
+	needed ...uuid.UUID) error {
+
+	var awaited error
 	for _, m := range those {
 		if words.Len() >= bytes {
 			break
 		}
 		body, err := emails.Body(ctx, m.ID)
-		if err != nil {
+		givenUp := e.email.unread.givenUp(m.ID, err, e.now())
+		switch {
+		case err == nil:
+			words.WriteString(mailcheck.Before(m.Name, body.Text))
+		case slices.Contains(needed, m.ID), !errors.Is(err, emaildomain.ErrUnreadable):
 			return err
+		case givenUp:
+			words.WriteString(mailcheck.Lost(m.Name))
+		default:
+			awaited = fmt.Errorf("%w: email %s: %w", errEarlierAwaited, m.ID, err)
 		}
-		words.WriteString(mailcheck.Before(m.Name, body.Text))
 	}
-	return nil
+	return awaited
 }
 
 // emailRoad takes an email out of here once: to the receiver's own mail server ([mailout.Road]), or
