@@ -1350,6 +1350,15 @@ func (in ReanchorInputs) beginning() *GoneRecords {
 	return &GoneRecords{From: 1, To: in.FirstSeq - 1}
 }
 
+// WithoutBeginning is the records that a trim took off a log built again before these rows could read them: a reanchor
+// goes on without what they wrote, and asks for the force flag only as it is confirmed ([ReanchorInputs.lostBeginning]).
+func (in ReanchorInputs) WithoutBeginning() *GoneRecords {
+	if which, _, err := in.Case(); err != nil || which != ReanchorRecreated || !in.ClaimsIdentity {
+		return nil //nolint:nilerr // Case's refusal is reported by Case
+	}
+	return in.beginning()
+}
+
 // Discarding is the refusal a reanchor of these facts makes unless the operator
 // accepts discarding what it names ([ReanchorGuard.Discard]), and nil when it
 // discards nothing: the restored case over a log holding records these rows do
