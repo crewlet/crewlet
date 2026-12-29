@@ -18,7 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// accessRoutes answers Meta Ads Manager's Agents tab as the engine does: the SRE on at
+// accessRoutes answers Google Cloud's Agents tab as the engine does: the SRE on at
 // Operate and the QA engineer off, under a strong tag, and a check
 // that plans one step per changed lane and asks for a step-up on a raise to
 // Administer.
@@ -27,7 +27,7 @@ type accessRoutes struct {
 	mu   sync.Mutex
 	sent []exec.Request
 	// twins adds a second agent called QA Engineer and a second level called
-	// Operate; unread answers Meta Ads Manager's levels as not read.
+	// Operate; unread answers Google Cloud's levels as not read.
 	twins, unread bool
 }
 
@@ -36,28 +36,28 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 	a.sent = append(a.sent, r)
 	a.mu.Unlock()
 	switch {
-	case r.Method == http.MethodGet && r.Path == "/setup/integrations/meta_ads/access":
-		answer := seataccess.Answer{Kind: "meta_ads", Revision: "rev-4",
-			Options: []seataccess.Options{{Lane: seataccess.LaneMetaAds, Live: true,
+	case r.Method == http.MethodGet && r.Path == "/setup/integrations/google_cloud/access":
+		answer := seataccess.Answer{Kind: "google_cloud", Revision: "rev-4",
+			Options: []seataccess.Options{{Lane: seataccess.LaneGoogleCloud, Live: true,
 				Levels: []seataccess.Level{{ID: "read", Name: "Read"},
 					{ID: "operate", Name: "Operate"},
 					{ID: "administer", Name: "Administer", Administers: true}}}},
 			Seats: []seataccess.SeatAnswer{
 				{Handle: "sre", Name: "SRE", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneMetaAds: {Desired: seataccess.Desired{Enabled: true,
+					seataccess.LaneGoogleCloud: {Desired: seataccess.Desired{Enabled: true,
 						Level: "operate"}}}},
 				{Handle: "qa", Name: "QA Engineer", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneMetaAds: {}}},
+					seataccess.LaneGoogleCloud: {}}},
 			}}
 		if a.twins {
 			answer.Seats = append(answer.Seats, seataccess.SeatAnswer{Handle: "qa-2",
 				Name: "QA Engineer", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneMetaAds: {}}})
+					seataccess.LaneGoogleCloud: {}}})
 			answer.Options[0].Levels = append(answer.Options[0].Levels,
 				seataccess.Level{ID: "operate-2", Name: "Operate"})
 		}
 		if a.unread {
-			answer.Options[0] = seataccess.Options{Lane: seataccess.LaneMetaAds}
+			answer.Options[0] = seataccess.Options{Lane: seataccess.LaneGoogleCloud}
 		}
 		raw, _ := json.Marshal(answer)
 		return exec.Response{Status: http.StatusOK, Header: http.Header{"Etag": {`"rev-4"`}},
@@ -75,7 +75,7 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 	if err := json.Unmarshal(r.Body, &draft); err != nil {
 		a.t.Errorf("the check's body is not a draft: %v", err)
 	}
-	plan := seataccess.PlanAnswer{Kind: "meta_ads", Revision: "rev-4"}
+	plan := seataccess.PlanAnswer{Kind: "google_cloud", Revision: "rev-4"}
 	for handle, lanes := range draft.Seats {
 		for lane, d := range lanes {
 			raise := d.Level == "administer"
@@ -92,9 +92,9 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 
 // AN AGENT'S ACCESS IS CHANGED AS ITS AGENTS TAB CHANGES IT.
 //
-// "Give the SRE Administer on Meta Ads Manager" names the level as it does. The
+// "Give the SRE Administer on Google Cloud" names the level as it does. The
 // change is the seat's lane as read with only the role moved, sent where the
-// tab saves (PUT /setup/integrations/meta_ads/access) under the tag it was read
+// tab saves (PUT /setup/integrations/google_cloud/access) under the tag it was read
 // at; the card shows the level from Operate to Administer by name, the
 // step the engine will take, and that it is a raise to an administration role,
 // with its step-up. Mutation: send the role's name instead of its id, or bind
@@ -103,21 +103,21 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 	t.Parallel()
 	routes := &accessRoutes{t: t}
 	p, err := mustTool(t, "set_seat_access").Preview(t.Context(), routes.read, wednesday,
-		map[string]any{"handle": "SRE", "integration": "meta_ads",
+		map[string]any{"handle": "SRE", "integration": "google_cloud",
 			"access": "Administer"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Request.Method != http.MethodPut ||
-		p.Request.Path != "/setup/integrations/meta_ads/access" {
+		p.Request.Path != "/setup/integrations/google_cloud/access" {
 		t.Fatalf("the change is sent as %s %s", p.Request.Method, p.Request.Path)
 	}
 	var draft seataccess.Draft
 	if err := json.Unmarshal(p.Request.Body, &draft); err != nil {
 		t.Fatal(err)
 	}
-	if got := draft.Seats["sre"][seataccess.LaneMetaAds]; !got.Enabled || got.Level != "administer" {
-		t.Errorf("the draft is %+v, want the SRE on at Meta Ads Manager's Administer", got)
+	if got := draft.Seats["sre"][seataccess.LaneGoogleCloud]; !got.Enabled || got.Level != "administer" {
+		t.Errorf("the draft is %+v, want the SRE on at Google Cloud's Administer", got)
 	}
 	got := rows(p)
 	if row := got["level"]; row.From.Text() != "Operate" ||
@@ -138,10 +138,10 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 	}
 	r, err := proposal.ParseRevision(p.SourceRevision)
 	if err != nil || r.Kind != proposal.RevisionEntity ||
-		r.ID != "/setup/integrations/meta_ads/access" || r.Version != "rev-4" {
+		r.ID != "/setup/integrations/google_cloud/access" || r.Version != "rev-4" {
 		t.Errorf("the change is bound to %q", p.SourceRevision)
 	}
-	if !p.StepUp || p.Target != "SRE on Meta Ads Manager" {
+	if !p.StepUp || p.Target != "SRE on Google Cloud" {
 		t.Errorf("the card is %+v", p)
 	}
 	if strings.Contains(string(p.Request.Body), "${") {
@@ -151,16 +151,16 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 
 // THE CALL NAMES ONLY WHAT THE TAB OFFERS.
 //
-// A role Meta Ads Manager does not list is refused with the ones it does; an agent the
+// A role Google Cloud does not list is refused with the ones it does; an agent the
 // tab does not list is refused with the ones it does; and a change that
 // changes nothing is refused rather than drawn as a card.
 func TestASeatAccessCallNamesOnlyWhatTheTabOffers(t *testing.T) {
 	t.Parallel()
 	for name, args := range map[string]map[string]any{
-		"no such role":  {"handle": "sre", "integration": "meta_ads", "access": "Root"},
-		"no such agent": {"handle": "nobody", "integration": "meta_ads", "enabled": true},
-		"no change":     {"handle": "sre", "integration": "meta_ads", "access": "operate"},
-		"no levels":     {"handle": "sre", "integration": "meta_ads", "permissions": map[string]any{"contents": "read"}},
+		"no such role":  {"handle": "sre", "integration": "google_cloud", "access": "Root"},
+		"no such agent": {"handle": "nobody", "integration": "google_cloud", "enabled": true},
+		"no change":     {"handle": "sre", "integration": "google_cloud", "access": "operate"},
+		"no levels":     {"handle": "sre", "integration": "google_cloud", "permissions": map[string]any{"contents": "read"}},
 	} {
 		routes := &accessRoutes{t: t}
 		_, err := mustTool(t, "set_seat_access").Preview(t.Context(), routes.read, wednesday,
@@ -176,7 +176,7 @@ func TestASeatAccessCallNamesOnlyWhatTheTabOffers(t *testing.T) {
 // Two agents are called QA Engineer and two levels Operate: a
 // call naming either by that name is refused, naming the handles or the ids
 // to choose by, and one naming the handle or the id goes ahead. A role list
-// Meta Ads Manager did not answer for is refused as not read, not as a vendor with no
+// Google Cloud did not answer for is refused as not read, not as a vendor with no
 // roles. Mutation: take the first match, and a case here changes the wrong
 // agent or role.
 func TestASharedNameIsNeverGuessedAt(t *testing.T) {
@@ -190,9 +190,9 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 		args map[string]any
 		says string
 	}{
-		"two agents": {map[string]any{"handle": "QA Engineer", "integration": "meta_ads",
+		"two agents": {map[string]any{"handle": "QA Engineer", "integration": "google_cloud",
 			"enabled": true}, "qa, qa-2"},
-		"two roles": {map[string]any{"handle": "qa", "integration": "meta_ads",
+		"two roles": {map[string]any{"handle": "qa", "integration": "google_cloud",
 			"access": "Operate"}, `"operate" or "operate-2"`},
 	} {
 		err := preview(&accessRoutes{t: t, twins: true}, tc.args)
@@ -201,11 +201,11 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 		}
 	}
 	if err := preview(&accessRoutes{t: t, twins: true}, map[string]any{"handle": "qa-2",
-		"integration": "meta_ads", "access": "operate-2"}); err != nil {
+		"integration": "google_cloud", "access": "operate-2"}); err != nil {
 		t.Errorf("by handle and id: %v", err)
 	}
 	err := preview(&accessRoutes{t: t, unread: true}, map[string]any{"handle": "qa",
-		"integration": "meta_ads", "access": "Operate"})
+		"integration": "google_cloud", "access": "Operate"})
 	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "did not answer") {
 		t.Errorf("an unread role list: err = %v, want it refused as not read", err)
 	}

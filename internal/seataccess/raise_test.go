@@ -108,21 +108,22 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 	at := func(level string) *config.Company {
 		on := true
 		return &config.Company{
-			Integrations: config.Integrations{MetaAds: &config.MetaAds{Enabled: true}},
+			Integrations: config.Integrations{GoogleCloud: &config.GoogleCloud{Enabled: true,
+				Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}}},
 			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				MetaAds: &config.RoleMetaAds{Enabled: &on, Level: level, AdAccounts: []string{"act_1234"}}}}},
+				GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Level: level, Projects: []string{"acme-prod"}}}}},
 		}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		return seataccess.UnreadOffers(nil, kind, false)
 	}
-	for _, to := range []string{"operate", "read"} {
-		if got := seataccess.RaisesBetween(at("administer"), at(to), unread); len(got) != 0 {
+	for _, to := range []string{config.GoogleCloudLevelOperator, config.GoogleCloudLevelViewer} {
+		if got := seataccess.RaisesBetween(at(config.GoogleCloudLevelAdminister), at(to), unread); len(got) != 0 {
 			t.Errorf("Administer to %s = %+v, want no raise", to, got)
 		}
 	}
-	if got := seataccess.RaisesBetween(at("read"), at("operate"), unread); len(got) != 1 {
-		t.Errorf("Read to Operate = %+v, want one raise", got)
+	if got := seataccess.RaisesBetween(at(config.GoogleCloudLevelViewer), at(config.GoogleCloudLevelOperator), unread); len(got) != 1 {
+		t.Errorf("Viewer to Operator = %+v, want one raise", got)
 	}
 }
 

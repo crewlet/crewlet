@@ -66,7 +66,7 @@ func fullForOrdinaryWrites(t *testing.T, e *Engine, identity []*runningLog, minB
 // resize gives a running log a ceiling of bytes, as the fleet's duty does.
 func resize(t *testing.T, e *Engine, running *runningLog, bytes uint64) {
 	t.Helper()
-	if err := e.backends.Queue.(*jetstream.Queue).SetStreamSize(t.Context(), running.spec.Name, bytes); err != nil {
+	if err := e.backends.Queue.(*jetstream.Queue).SetStreamSize(t.Context(), running.spec.Name, bytes, false); err != nil {
 		t.Fatalf("give %s %d bytes: %v", running.spec.Name, bytes, err)
 	}
 }

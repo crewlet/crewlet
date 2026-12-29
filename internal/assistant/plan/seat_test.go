@@ -13,25 +13,24 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/ssh"
 )
 
-// seated is Meta Ads Manager's setup, turned on and signed in, with the goal SRE at
+// seated is Google Cloud's setup, turned on and signed in, with the goal SRE at
 // Operate: what the person asked for, read as the engine reads SRE's row with read.
 func seated(read plan.SeatRead) plan.Input {
-	in := ads(true)
+	in := cloudSetup(true)
 	in.State = assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"sign_in": {Outcome: wire.PlanCheckDone, Said: "Somebody has signed in."}}}
 	in.Agent = func(handle, name string) wire.Link {
-		return wire.Link{Label: name, Screen: "integration-agent", Href: "#/company/integrations/meta_ads/agents/" + handle}
+		return wire.Link{Label: name, Screen: "integration-agent", Href: "#/company/integrations/google_cloud/agents/" + handle}
 	}
-	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "meta_ads", LaneName: "Meta Ads Manager",
+	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_cloud", LaneName: "Google Cloud",
 		Level: "operate", LevelName: "Operate"}
-	read.Integration = "Meta Ads Manager"
-	read.Listed = []string{"act_1001", "act_1002"}
+	read.Integration = "Google Cloud"
+	read.Listed = []string{"acme-api", "acme-web"}
 	read.Levelled, read.Scoped, read.ScopeRequired = true, true, true
 	in.SeatRead = read
 	return in
@@ -39,14 +38,14 @@ func seated(read plan.SeatRead) plan.Input {
 
 // A SETUP PLAN CARRIES THE PERSON'S SEAT GOAL TO THE END: with SRE named at
 // Operate, the step for every agent gives way to SRE's own, both required: SRE
-// turned on at Operate on the accounts the connection lists, a change proposed
+// turned on at Operate on the projects the connection lists, a change proposed
 // through the Agents tab's own save, and SRE's row read until it works. Each
 // moves only with what the engine reads, and the plan's goal holds only once the
 // row works. Mutation: keep the step for every agent, or let the goal hold while
 // the row is Refused or the agent is off, and this fails.
 func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
 	t.Parallel()
-	const before = "guide-connect-google-cloud-first=done enabled=done sign_in=done "
+	const before = "guide-connect-atlassian-first=done enabled=done sign_in=done "
 	const invite = " guide-invite-each-agents-account=optional admin_sign_in=optional "
 	card := plan.Build(seated(plan.SeatRead{}))
 	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
@@ -58,16 +57,16 @@ func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
 	on, _ := plan.Step(card, plan.SeatStepsOf(*card.Seat).On)
 	if on.Kind != wire.PlanChangeStep || on.Change.Tool != plan.SeatTool || on.Change.Args["handle"] != "sre" ||
 		on.Change.Args["access"] != "operate" || !slices.Equal(on.Change.Args["scope"].([]string),
-		[]string{"act_1001", "act_1002"}) || on.Title != "Turn SRE on at Operate" {
-		t.Errorf("the turn-on step = %+v, want SRE at Operate on every listed account", on)
+		[]string{"acme-api", "acme-web"}) || on.Title != "Turn SRE on at Operate" {
+		t.Errorf("the turn-on step = %+v, want SRE at Operate on every listed project", on)
 	}
-	if card.Goal == nil || card.Goal.Met || card.Goal.Blocks != "SRE is not turned on at Meta Ads Manager yet." ||
-		card.Title != "Set up Meta Ads Manager for SRE" {
+	if card.Goal == nil || card.Goal.Met || card.Goal.Blocks != "SRE is not turned on at Google Cloud yet." ||
+		card.Title != "Set up Google Cloud for SRE" {
 		t.Errorf("the goal = %+v title %q, want SRE's not met yet", card.Goal, card.Title)
 	}
 
-	read := plan.SeatRead{Enabled: true, Level: "operate", Scope: []string{"act_1001", "act_1002"},
-		Status: "refused", StatusLabel: "Refused", Reason: "SRE's system user is not added to act_1001 yet."}
+	read := plan.SeatRead{Enabled: true, Level: "operate", Scope: []string{"acme-api", "acme-web"},
+		Status: "refused", StatusLabel: "Refused", Reason: "SRE's service account is not added to acme-api yet."}
 	card = plan.Build(seated(read))
 	if got, want := states(card), before+"seat-on=done"+invite+"seat-ready=next"; got != want {
 		t.Fatalf("steps once SRE is on = %s, want %s", got, want)
@@ -126,10 +125,9 @@ func guides() []plan.Input {
 	seat := seated(plan.SeatRead{})
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
-		ads(false), seated(plan.SeatRead{}), seat, levelSeat(plan.SeatRead{}), loungeSeat(plan.SeatRead{}),
+		cloudSetup(false), seated(plan.SeatRead{}), seat, levelSeat(plan.SeatRead{}), loungeSeat(plan.SeatRead{}),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
-		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
 	}
 }
@@ -192,9 +190,9 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 // levelSeat is a setup with SRE's goal at Operate, its lane read as one that a
 // level alone grants and that narrows nobody.
 func levelSeat(read plan.SeatRead) plan.Input {
-	in := ads(false)
-	read.Levelled, read.Integration = true, "Meta Ads Manager"
-	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "meta_ads", LaneName: "Meta Ads Manager",
+	in := cloudSetup(false)
+	read.Levelled, read.Integration = true, "Google Cloud"
+	in.Seat = &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_cloud", LaneName: "Google Cloud",
 		Level: "operate", LevelName: "Operate"}
 	in.SeatRead = read
 	return in
@@ -226,7 +224,7 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 		args  map[string]any
 	}{
 		{"a levelled lane", levelSeat, "Turn SRE on at Operate",
-			map[string]any{"handle": "sre", "integration": "meta_ads", "enabled": true, "access": "operate"}},
+			map[string]any{"handle": "sre", "integration": "google_cloud", "enabled": true, "access": "operate"}},
 		{"an on-or-off lane", loungeSeat, "Turn SRE on",
 			map[string]any{"handle": "sre", "integration": "lounge", "enabled": true}},
 	} {
@@ -258,7 +256,7 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 // recorded; the revision names the old steps dropped, with the proposal it
 // withdraws, and forgetting them leaves nothing of them on the plan. A step
 // carries a proposal only while its change is the one it was prepared for,
-// so one prepared before the connection listed other accounts is not the step's.
+// so one prepared before the connection listed other projects is not the step's.
 // An old proposal already applied leaves the new step to be read from what
 // is set up now. Mutation: key the ids by role alone, or bind a proposal
 // without its change key, and this fails.
@@ -295,9 +293,9 @@ func TestASeatGoalsStepsInheritNothingFromAnotherGoal(t *testing.T) {
 		name string
 		seat wire.PlanSeat
 	}{
-		{"another level", wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "meta_ads", LaneName: "Meta Ads Manager",
+		{"another level", wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_cloud", LaneName: "Google Cloud",
 			Level: "read", LevelName: "Read"}},
-		{"another agent", wire.PlanSeat{Handle: "qa", Name: "QA", Lane: "meta_ads", LaneName: "Meta Ads Manager",
+		{"another agent", wire.PlanSeat{Handle: "qa", Name: "QA", Lane: "google_cloud", LaneName: "Google Cloud",
 			Level: "administer", LevelName: "Administer"}},
 	} {
 		in := seated(plan.SeatRead{})
@@ -331,16 +329,16 @@ func TestASeatGoalsStepsInheritNothingFromAnotherGoal(t *testing.T) {
 	// THE CHANGE MOVED UNDER THE SAME STEP: the proposal is not the step's.
 	moved := seated(plan.SeatRead{})
 	moved.Seat.Level, moved.Seat.LevelName = "administer", "Administer"
-	moved.SeatRead.Listed = []string{"act_1001"}
+	moved.SeatRead.Listed = []string{"acme-api"}
 	moved.State, moved.Proposals = state, proposals
 	if on, _ := plan.Step(plan.Build(moved), was.On); on.Change.ProposalID != nil {
-		t.Errorf("a step whose accounts moved since its proposal carries it: %+v", on.Change)
+		t.Errorf("a step whose projects moved since its proposal carries it: %+v", on.Change)
 	}
 
 	// THE OLD GOAL'S CHANGE ALREADY APPLIED: SRE reads at Administer, so the
 	// step for Read is read from that, not watched as the old change's.
 	applied := seated(plan.SeatRead{Enabled: true, Level: "administer", Status: "in_sync",
-		StatusLabel: "In sync", Scope: []string{"act_1001", "act_1002"},
+		StatusLabel: "In sync", Scope: []string{"acme-api", "acme-web"},
 	})
 	applied.Seat.Level, applied.Seat.LevelName = "read", "Read"
 	applied.State = state
@@ -352,25 +350,25 @@ func TestASeatGoalsStepsInheritNothingFromAnotherGoal(t *testing.T) {
 			on.State, on.Change)
 	}
 	if ready, _ := plan.Step(card, plan.SeatStepsOf(*card.Seat).Ready); ready.State == wire.PlanDone ||
-		card.Goal.Met || card.Goal.Blocks != "SRE works on Meta Ads Manager at another level than Read yet." {
+		card.Goal.Met || card.Goal.Blocks != "SRE works on Google Cloud at another level than Read yet." {
 		t.Errorf("a row in sync at Administer = ready %s goal %+v, want SRE at Read's goal unmet", ready.State,
 			card.Goal)
 	}
 }
 
-// AN AGENT'S ACCOUNTS ARE A SET: the connection listing the same accounts in another
+// AN AGENT'S PROJECTS ARE A SET: the connection listing the same projects in another
 // order is the same change, so the proposal prepared for it stays the turn-on
-// step's, and the change names the accounts in one order whatever the vendor's.
-// Mutation: hand the turn-on step the accounts in the vendor's order, and this
+// step's, and the change names the projects in one order whatever the vendor's.
+// Mutation: hand the turn-on step the projects in the vendor's order, and this
 // fails.
-func TestAConnectionListingTheSameAccountsInAnotherOrderKeepsTheSeatsProposal(t *testing.T) {
+func TestAConnectionListingTheSameProjectsInAnotherOrderKeepsTheSeatsProposal(t *testing.T) {
 	t.Parallel()
-	listed := func(accounts ...string) plan.Input {
+	listed := func(projects ...string) plan.Input {
 		in := seated(plan.SeatRead{})
-		in.SeatRead.Listed = accounts
+		in.SeatRead.Listed = projects
 		return in
 	}
-	first := listed("act_1002", "act_1001")
+	first := listed("acme-web", "acme-api")
 	ids := plan.SeatStepsOf(*first.Seat)
 	on, _ := plan.Step(plan.Build(first), ids.On)
 	pending := uuid.New()
@@ -379,14 +377,14 @@ func TestAConnectionListingTheSameAccountsInAnotherOrderKeepsTheSeatsProposal(t 
 	state.PreparedFor = map[string]string{ids.On: plan.ChangeKey(*on.Change)}
 	proposals := map[uuid.UUID]wire.ProposalState{pending: wire.ProposalProposed}
 
-	again := listed("act_1001", "act_1002")
+	again := listed("acme-api", "acme-web")
 	again.State, again.Proposals = state, proposals
 	now, _ := plan.Step(plan.Build(again), ids.On)
 	if now.Change.ProposalID == nil || *now.Change.ProposalID != pending {
-		t.Errorf("the accounts listed in another order unbind the prepared proposal: the step carries %+v", now.Change)
+		t.Errorf("the projects listed in another order unbind the prepared proposal: the step carries %+v", now.Change)
 	}
-	if got, want := now.Change.Args["scope"], []string{"act_1001", "act_1002"}; !slices.Equal(
+	if got, want := now.Change.Args["scope"], []string{"acme-api", "acme-web"}; !slices.Equal(
 		got.([]string), want) || !slices.Equal(on.Change.Args["scope"].([]string), want) {
-		t.Errorf("the change gives the accounts as %v, then %v, want %v both times", on.Change.Args["scope"], got, want)
+		t.Errorf("the change gives the projects as %v, then %v, want %v both times", on.Change.Args["scope"], got, want)
 	}
 }

@@ -16,7 +16,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import type {
   AccessAnswer,
-  AccessIdentitySaved,
   AccessDraftRequest,
   AccessGrantRequest,
   AccessTripLink,
@@ -82,25 +81,6 @@ export const accessApi = {
         },
       )
     ).body as AccessAnswer,
-  /**
-   * An agent's own identity at the vendor, checked before Crewlet keeps it: a
-   * token a person made there, or one Crewlet makes (`made`). The
-   * engine writes the agent's identity setting as it goes; what was handed in
-   * is never echoed.
-   */
-  identity: async (kind: string, handle: string, lane: string, body: IdentityRequest) =>
-    (
-      await rest.request(
-        "POST",
-        `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
-        { body },
-      )
-    ).body as AccessIdentitySaved,
-  /** The agent back on the company's identity, its own given up. */
-  useCompany: async (kind: string, handle: string, lane: string) =>
-    (await rest.del(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
-    )) as AccessIdentitySaved,
   /** The page of the engine's own that a person leaves from on `trip`, for them alone and once. */
   trip: async (kind: string, handle: string, lane: string, trip: string) =>
     (await rest.post(
@@ -108,12 +88,6 @@ export const accessApi = {
       { trip },
     )) as AccessTripLink,
 };
-
-/** What the identity route takes: how the identity was made, and what came back from the vendor. */
-export interface IdentityRequest {
-  way: "handed_in" | "made";
-  value?: string;
-}
 
 /** The access routes' refusals, in the reader's words. */
 const REFUSALS: Record<string, string> = {

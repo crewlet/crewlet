@@ -169,7 +169,7 @@ func TestAnAgentsGoalIsBoundByTheEngine(t *testing.T) {
 		evals.Call("ok", catalog.StartSetupPlanTool, map[string]any{"integration": "google_cloud",
 			"agent": "SRE", "access": "Operator"}),
 		evals.Say("Google Cloud is set up for SRE step by step."))
-	asked, err := f.Ask("goal", "Prepare the SRE seat for Google Cloud, like its Meta Ads Manager access", nil)
+	asked, err := f.Ask("goal", "Prepare the SRE seat for Google Cloud, like its Jira access", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestAnAgentsGoalRevisesTheIntegrationsRunningPlan(t *testing.T) {
 	if _, err := f.MovePlan(context.Background(), "auto", assistant.PlanChooseMode, "", wire.PlanAuto); err != nil {
 		t.Fatal(err)
 	}
-	asked, err = f.Ask("goal", "Now give SRE access like it has on Meta Ads Manager", nil)
+	asked, err = f.Ask("goal", "Now give SRE access like it has on Jira", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

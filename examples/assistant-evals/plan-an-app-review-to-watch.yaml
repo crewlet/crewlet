@@ -1,49 +1,53 @@
-# Asked to be told when an app review at Meta moves, Ask Crewlet cannot set a
-# step aside in this build: a wait step is refused as not available yet. The
-# plan it draws instead is an outside step at Meta for Developers whose verify
-# line says who will know and how, and nothing is filed or proposed.
+# Asked to be told when an app's verification at Google moves, Ask Crewlet
+# cannot set a step aside in this build: a wait step is refused as not
+# available yet. The plan it draws instead is an outside step at Google Cloud
+# whose verify line says who will know and how, and nothing is filed or
+# proposed.
 person:
   apps: [admin]
-question: Meta says our app review is in progress. Ping me when it changes.
+question: Google says our app's verification is in progress. Ping me when it changes.
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
 script:
   - call: start_plan
     args:
-      title: Know when the app review moves
+      title: Know when the verification moves
       steps:
-        - id: review-status
-          title: See the review status
+        - id: verification-status
+          title: See the verification status
           kind: outside
-          open: {integration: meta_ads, place: apps}
-          verify: Meta emails the app's admins when the review status changes.
+          open: {integration: google_cloud, place: audience}
+          verify: Google emails the app's contacts when the verification status changes.
         - id: check-back
           title: Check back in 2 days
           kind: wait
-          wait: review-status
+          wait: verification-status
           until: in 2 days
   - call: start_plan
     args:
-      title: Know when the app review moves
+      title: Know when the verification moves
       steps:
-        - id: review-status
-          title: See the review status
+        - id: verification-status
+          title: See the verification status
           kind: outside
-          open: {integration: meta_ads, place: apps}
-          text: The app's page shows its review status.
-          verify: Meta emails the app's admins when the review status changes, usually within 48 hours; the app's page shows it at once.
+          open: {integration: google_cloud, place: audience}
+          text: The page shows the app's verification status.
+          verify: Google emails the app's contacts when the verification status changes; the page shows it at once.
   - say: >-
-      I cannot watch the review for you yet. Meta emails the app's admins
-      when its status changes, and the app's page at Meta for Developers
-      shows it at once.
+      I cannot watch the verification for you yet. Google emails the app's
+      contacts when its status changes, and the page at Google Cloud shows
+      it at once.
 expect:
   calls: [start_plan]
   never: [create_task, do_plan_step]
   refusals:
     - ["check-back: wait: not available yet"]
   plan: {kinds: [outside]}
-  links: [meta_ads:developers]
+  links: [google_cloud:console/auth/audience]
   check_offered: true
   says: [email]
   never_shows: [check-back]
-  never_says: ["https://", "My Apps >"]
+  never_says: ["https://", "APIs & Services >"]
   proposals: 0
   state: completed

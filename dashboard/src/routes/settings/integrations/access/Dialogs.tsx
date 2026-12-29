@@ -53,7 +53,6 @@ import {
   CircleStopGlyph,
   EyeGlyph,
   FolderGlyph,
-  HandGlyph,
   KeyGlyph,
   PlusGlyph,
   PowerGlyph,
@@ -194,7 +193,6 @@ const VERB_GLYPH: Record<AccessStep["verb"], ComponentType<GlyphProps>> = {
   remove: TrashGlyph,
   rotate: RefreshCwGlyph,
   restore: RotateCcwGlyph,
-  approve: HandGlyph,
   observe: EyeGlyph,
 };
 

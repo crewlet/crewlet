@@ -2554,6 +2554,8 @@ copy](../guides/deployment.md#the-old-blocks) set aside. `NOT COMPARED` is, on
 a node whose broker last started after a crash, a stream of which nobody could
 tell for ten minutes whether its copy there is [whole beside another
 member's](../guides/deployment.md#a-member-whose-copy-is-short).
+In the first ten minutes after such a start an absent table says nothing yet: a
+copy is listed only once nobody could tell of it for that long.
 
 A term that does not apply prints `n/a`, not `0`: the identity estate,
 artifacts log, artifact datastore, Ask Crewlet, executor log and usage log

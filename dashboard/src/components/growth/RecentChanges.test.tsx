@@ -42,11 +42,11 @@ const row = (extra: Partial<GrowthChangeRow>): GrowthChangeRow => ({
   turn: "t",
   act: "h-1",
   held: false,
-  product: "meta_ads",
+  product: "acme_ads",
   connection: "main",
   account: "123-456-7890",
   target: "Spring sale",
-  tool: "meta_ads_lower_budget",
+  tool: "acme_ads_lower_budget",
   class: "operate",
   step: "made",
   answered_by: "",
@@ -68,7 +68,7 @@ const accountsOf = (currencies: Map<string, string>, names = new Map<string, str
     [...currencies].map(([id, currency]) => [id, { id, currency, name: names.get(id) ?? "" }]),
   );
 const draw = (currencies = new Map<string, string>(), names = new Map<string, string>()) =>
-  render(<RecentChanges product="meta_ads" accounts={accountsOf(currencies, names)} />);
+  render(<RecentChanges product="acme_ads" accounts={accountsOf(currencies, names)} />);
 
 beforeEach(() => {
   answers.asked = [];
@@ -155,11 +155,11 @@ test("older changes are offered whenever the page names a next one, and read fro
   answers.pages.set("", page([row({ act: "newest", target: "newest" })], "41", true));
   answers.pages.set("41", page([row({ act: "older", target: "older" })], "", true));
   draw();
-  expect(answers.asked[0]).toEqual({ product: "meta_ads" });
+  expect(answers.asked[0]).toEqual({ product: "acme_ads" });
   fireEvent.click(screen.getByRole("button", { name: "Show older changes" }));
   expect(screen.getByText("newest")).toBeTruthy();
   expect(screen.getByText("older")).toBeTruthy();
-  expect(answers.asked).toContainEqual({ product: "meta_ads", cursor: "41" });
+  expect(answers.asked).toContainEqual({ product: "acme_ads", cursor: "41" });
   // At the end the button stays, held with why, so focus is not dropped.
   const button = screen.getByRole("button", { name: "Show older changes" });
   expect(button.getAttribute("aria-disabled")).toBe("true");
@@ -180,7 +180,7 @@ test("a record read twice is drawn once, and one a newer change pushed off the n
   // The newest page is read again with a new change that pushes `a` off it.
   const c = row({ act: "c", target: "newer act", at: new Date().toISOString() });
   answers.pages.set("", page([c], "40"));
-  view.rerender(<RecentChanges product="meta_ads" accounts={new Map()} />);
+  view.rerender(<RecentChanges product="acme_ads" accounts={new Map()} />);
   const targets = screen.getAllByText(/act$/).map((el) => el.textContent);
   expect(targets).toEqual(["newer act", "first act", "second act"]);
 });

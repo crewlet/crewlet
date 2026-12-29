@@ -77,11 +77,11 @@ func TestABrowserStepNeverTakesAnAddressACredentialOrTheScope(t *testing.T) {
 func TestBrowserOpenOpensOnlyAPublicSite(t *testing.T) {
 	t.Parallel()
 	for raw, want := range map[string]string{
-		"https://google.com":                                  "https://google.com",
-		"https://www.google.com/search?q=crewlet":             "https://www.google.com/search?q=crewlet",
-		"https://business.facebook.com/settings/system-users": "https://business.facebook.com/settings/system-users",
-		"https://Example.COM:8443/a":                          "https://example.com:8443/a",
-		"https://ｅｘａｍｐｌｅ.com/":                                "https://example.com/",
+		"https://google.com":                                "https://google.com",
+		"https://www.google.com/search?q=crewlet":           "https://www.google.com/search?q=crewlet",
+		"https://console.cloud.google.com/apis/credentials": "https://console.cloud.google.com/apis/credentials",
+		"https://Example.COM:8443/a":                        "https://example.com:8443/a",
+		"https://ｅｘａｍｐｌｅ.com/":                              "https://example.com/",
 	} {
 		u, err := catalog.OpenURL(raw)
 		if err != nil {

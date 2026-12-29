@@ -45,7 +45,7 @@ func TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress(t *
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
 		end("e1", wire.PlanRunAlready, "Nothing to revoke."), evals.Say("Done."))
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j1"); answer.Failed || !strings.Contains(answer.Content, "goes on by itself") {
 		t.Fatalf("the drop was answered %q, want applied with nothing held", answer.Content)
 	}
@@ -72,7 +72,7 @@ func TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress(t *
 
 // A RUN THAT FINDS A NEW STEP NEEDED ADDS IT, AND THE STEP WAITS FOR CONTINUE
 // (ADR-0186). A run that read the vendor's page (so its turn is tainted) and
-// found a second team holding an old key adds a step after its own: the
+// found a second project holding an old key adds a step after its own: the
 // added step waits for the person's press, the steps it kept do not, the plan
 // is labelled with the page it read, and no run binds the added step until
 // the person's Continue. The run's own step and a step that happened are
@@ -80,18 +80,18 @@ func TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress(t *
 // change its own step, and this fails.
 func TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue(t *testing.T) {
 	t.Parallel()
-	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
-		"kind": "outside", "open": map[string]any{"integration": "meta_ads", "place": "system_users"},
-		"verify": "Only the new key is active in the second team."}
+	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second project",
+		"kind": "outside", "open": map[string]any{"integration": "google_cloud", "place": "credentials"},
+		"verify": "Only the new key is active in the second project."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
 		adjust("j0", map[string]any{"drop": []any{"revoke-old"}, "reason": "finding nothing"}),
-		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second team"}),
-		end("e1", wire.PlanRunDone, "Old key revoked in the first team."), evals.Say("Revoked."),
+		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second project"}),
+		end("e1", wire.PlanRunDone, "Old key revoked in the first project."), evals.Say("Revoked."),
 		adjust("j2", map[string]any{"drop": []any{"revoke-old"}, "reason": "finding it done"}),
 		end("e2", wire.PlanRunNotDone, "Not yet."), evals.Say("Not yet."))
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j0"); !answer.Failed || !strings.Contains(answer.Content, "own step") {
 		t.Errorf("an adjustment of the run's own step was answered %q, want refused", answer.Content)
 	}
@@ -188,7 +188,7 @@ func TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments(t *testing.T) {
 	f, card := goalBrowserRig(t, revokePlan,
 		adjust("j1", nope), read, adjust("j2", nope), read, adjust("j3", nope), read,
 		adjust("j4", nope), end("e1", wire.PlanRunNotDone, "Not yet."), evals.Say("Not yet."))
-	page := &wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}
+	page := &wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}
 	runStep(t, f, card, "revoke", "revoke-old", page, page, page, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j3"); strings.Contains(answer.Content, "the most one run does") {
 		t.Errorf("the third adjustment was refused for the cap: %q", answer.Content)
@@ -199,27 +199,26 @@ func TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments(t *testing.T) {
 }
 
 // A STEP HELD FOR THE PERSON'S PRESS IS NEVER READ DONE IN PLACE (ADR-0186): a
-// revision after the choice that adds a hand-in step for an agent whose
-// identity already works holds the step, and it reads done only once the
+// revision after the choice that adds a hand-in step for an agent already
+// set up holds the step, and it reads done only once the
 // person's Continue lifts the hold, so a revision never finishes a step the
 // person's choice did not cover. Mutation: count a held step done from a
 // read in place, and this fails.
 func TestAHeldStepIsNeverReadDoneInPlaceUntilThePersonsPress(t *testing.T) {
 	t.Parallel()
-	status := "ready"
+	desk := keyDesk(true)
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	again := map[string]any{"id": "hand-in-again", "title": "Hand its key in again", "kind": "crewlet",
-		"open": map[string]any{"screen": "integration-agent-action", "kind": "meta_ads",
-			"handle": "sre", "action": "identity"}}
+		"open": map[string]any{"screen": "integration-agent-form", "kind": "desk", "handle": "sre"}}
 	revised := map[string]any{"reason": "you asked to hand it in again",
 		"steps": append(slices.Clone(keyPlan["steps"].([]any)), again)}
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Company: desk.company(t), Handler: desk.handle,
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
 			assistanttest.Tool(t, catalog.RevisePlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
 			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-	asked, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
+	asked, err := f.Ask("plan", "Give the SRE agent its Acme Desk token", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,11 +239,11 @@ func TestAHeldStepIsNeverReadDoneInPlaceUntilThePersonsPress(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := stepOf(read, "hand-in-again"); !s.AwaitsPress || s.State == wire.PlanDone {
-		t.Errorf("a held hand-in step on a working identity reads %s, held %v; want held and not done",
+		t.Errorf("a held hand-in step for an agent already set up reads %s, held %v; want held and not done",
 			s.State, s.AwaitsPress)
 	}
 	if s := stepOf(read, "hand-in-key"); s.State != wire.PlanDone {
-		t.Errorf("the kept hand-in step on a working identity reads %s, want done", s.State)
+		t.Errorf("the kept hand-in step for an agent already set up reads %s, want done", s.State)
 	}
 	pressed, err := f.MovePlan(t.Context(), "resume", assistant.PlanResumeStep, "hand-in-again", "")
 	if err != nil {

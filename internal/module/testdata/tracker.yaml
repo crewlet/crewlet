@@ -167,6 +167,8 @@ webhook:
       by: build.started_by.id
       tell_author: true
       about: "{project.key}/{build.branch}"
+      facts: {Project: project.key, Branch: build.branch}
+      commit: build.commit
     - when: {type: audit}
       did: The workspace's settings changed
       for: {agent: "{company.triage}"}

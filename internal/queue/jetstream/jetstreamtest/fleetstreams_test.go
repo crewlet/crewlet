@@ -44,7 +44,7 @@ func countsFor(t *testing.T, q *js.Queue, name string, copies int) {
 	again := time.NewTicker(time.Millisecond * 50) //fixedwait:liveness
 	defer again.Stop()
 	for {
-		err := q.SetStreamSure(t.Context(), name, copies)
+		err := q.SetStreamSure(t.Context(), name, copies, false)
 		if err == nil {
 			return
 		}
@@ -108,7 +108,7 @@ func TestAStreamsCopiesChangeWhileItIsWritten(t *testing.T) {
 	})
 	for _, copies := range []int{3, 1} {
 		for name := range before {
-			if err := q.SetStreamCopies(t.Context(), name, copies); err != nil {
+			if err := q.SetStreamCopies(t.Context(), name, copies, false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -127,7 +127,7 @@ func TestAStreamsCopiesChangeWhileItIsWritten(t *testing.T) {
 			}
 		}
 		for name := range before {
-			if err := q.SetStreamSure(t.Context(), name, copies+1); !errors.Is(err, js.ErrNotFull) {
+			if err := q.SetStreamSure(t.Context(), name, copies+1, false); !errors.Is(err, js.ErrNotFull) {
 				t.Errorf("%s is to count for a copy more than there is: %v", name, err)
 			}
 			for i, member := range c.Servers {
@@ -165,7 +165,7 @@ func TestAStreamsCopiesChangeWhileItIsWritten(t *testing.T) {
 	if state := read(log).State; acknowledged == 0 || state.Msgs < acknowledged || state.NumDeleted != 0 {
 		t.Errorf("of %d acknowledged writes the log holds %d, with %d gone", acknowledged, state.Msgs, state.NumDeleted)
 	}
-	if err := q.SetStreamCopies(t.Context(), log, 5); !jsprovision.Unplaceable(err) {
+	if err := q.SetStreamCopies(t.Context(), log, 5, false); !jsprovision.Unplaceable(err) {
 		t.Errorf("five copies on three members: %v, want it refused for want of members", err)
 	}
 	for name, was := range before {
@@ -204,7 +204,7 @@ func TestAMemberThatIsAwayHoldsNoStreamUp(t *testing.T) {
 	lost, grown := only[member], only[c.Configs[leads].ServerName][0]
 	c.StopMember(away)
 
-	if err := q.SetStreamCopies(t.Context(), grown, 3); err != nil {
+	if err := q.SetStreamCopies(t.Context(), grown, 3, false); err != nil {
 		t.Fatalf("three copies asked for with a member away: %v", err)
 	}
 	for _, s := range awaitStreams(t, q, "the member that is away isn't told of", func(all []js.FleetStream) bool {
@@ -236,7 +236,7 @@ func TestAMemberThatIsAwayHoldsNoStreamUp(t *testing.T) {
 		}
 	}
 	c.StopMember(leads)
-	if err := q.SetStreamAge(t.Context(), stays, time.Hour); err != nil {
+	if err := q.SetStreamAge(t.Context(), stays, time.Hour, false); err != nil {
 		t.Errorf("another age asked for as the metadata's leader goes: %v", err)
 	}
 }

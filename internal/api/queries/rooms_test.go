@@ -219,7 +219,7 @@ func everySeam(t *testing.T) queries.Sources {
 		Delegated: emptyVerdicts{},
 		// AND WHAT A RULE CAN NAME AT THE COMPANY'S CODE HOST.
 		DelegatedCode: ruleCode{},
-		// WHAT AGENTS CHANGED ON THE GROWTH ACCOUNTS, off the same empty log.
+		// WHAT AGENTS ASKED FOR AT A MODULE'S APP, off the same empty log.
 		Growth: emptyGrowth{},
 		// THE ATLAS, read off a node that runs no company yet.
 		Atlas:    builtin.AtlasDeps{},

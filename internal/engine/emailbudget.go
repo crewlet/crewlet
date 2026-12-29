@@ -23,11 +23,11 @@ const emailBookWait = 5 * time.Second
 
 // emailInBook is what the book says of the way in and of the budgets. WHAT IT DOESN'T SAY takes nothing
 // from the other one, nor from the rest of how email stands. THE WAY IN FIRST, which needs no leader.
-func (e *Engine) emailInBook(ctx context.Context) (*EmailWayIn, []EmailBudget) {
-	ctx, over := context.WithTimeout(ctx, emailBookWait)
+func (e *Engine) emailInBook(asked context.Context) (*EmailWayIn, []EmailBudget) {
+	ctx, over := context.WithTimeout(asked, emailBookWait)
 	defer over()
 	heard := func(of string, err error) {
-		if err != nil {
+		if err != nil && asked.Err() == nil { // whoever asked and has left is told nothing, and the book did nothing wrong
 			log.WarnContext(ctx, "email_book_unread", "of", of, "error", err.Error(),
 				"detail", "how the company's email stands is told without it")
 		}

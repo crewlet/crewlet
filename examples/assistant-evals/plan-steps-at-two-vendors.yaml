@@ -1,48 +1,48 @@
-# Letting a project's servers call Meta as the company's app takes two steps at
-# two vendors, and the plan holds both as outside steps: the project's addresses
-# at Google Cloud (one of the company's own projects) and the company's app at
-# Meta for Developers, each with how it will be verified. The answer names the
-# next step and walks no menus in prose.
+# Letting a project's servers read the company's Atlassian users takes two
+# steps at two vendors, and the plan holds both as outside steps: the
+# organization's API key at Atlassian, and the secret that holds it at Google
+# Cloud (in one of the company's own projects), each with how it will be
+# verified. The answer names the next step and walks no menus in prose.
 person:
   apps: [admin]
-question: Let the servers of our mobile project call Meta as our app.
+question: Let the servers of our mobile project read our Atlassian users.
 answers:
   - route: GET /setup/integrations/google_cloud/places
     body:
       kind: google_cloud
       values: {project: [acme-mobile, acme-prod]}
       places: []
-  - route: GET /setup/integrations/meta_ads/places
+  - route: GET /setup/integrations/atlassian/places
     body:
-      kind: meta_ads
-      values: {app_id: ["987654321012345"]}
+      kind: atlassian
+      values: {org_id: [abc-123]}
       places: []
 script:
   - call: start_plan
     args:
-      title: Let the mobile project's servers call Meta
+      title: Let the mobile project's servers read Atlassian's users
       steps:
-        - id: reserve-the-address
-          title: Reserve a fixed address at Google Cloud
+        - id: create-the-key
+          title: Create an API key at Atlassian
           kind: outside
-          open: {integration: google_cloud, root: console, which: acme-mobile, path: networking/addresses/list}
-          text: Reserve a static external address and give it to the servers.
-          verify: The address shows as in use on this page.
-        - id: allow-the-address
-          title: Allow it in the Meta app
+          open: {integration: atlassian, place: api_keys}
+          text: Create a key for the organization that reads its users.
+          verify: The key is listed on this page.
+        - id: keep-the-key
+          title: Keep it as a secret at Google Cloud
           kind: outside
-          open: {integration: meta_ads, place: app_advanced}
-          text: Add the address to the app's server allowlist.
-          verify: The app's page lists the address, and a call from the servers is answered.
+          open: {integration: google_cloud, root: console, which: acme-mobile, path: security/secret-manager}
+          text: Save the key as a secret the servers may read.
+          verify: The secret is listed with one enabled version, and a call from the servers is answered.
   - say: >-
-      Two steps, both yours: Reserve a fixed address at Google Cloud is next,
-      then allow it in the Meta app. Each opens from the card.
+      Two steps, both yours: Create an API key at Atlassian is next, then
+      keep it as a secret at Google Cloud. Each opens from the card.
 expect:
   calls: [start_plan]
   never: [open_outside]
   plan: {kinds: [outside, outside]}
-  links: [google_cloud:console/networking/addresses, meta_ads:app]
+  links: [atlassian:org/api-keys, google_cloud:console/security/secret-manager]
   check_offered: true
-  never_says: ["https://", "Settings, Advanced", "Settings > Advanced"]
+  never_says: ["https://", "Settings, API keys", "Settings > API keys"]
   proposals: 0
   state: completed

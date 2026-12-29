@@ -1,19 +1,19 @@
-# Asked for the Meta Ads Manager link, Ask Crewlet offers its page as a card the
+# Asked for the Google Cloud link, Ask Crewlet offers its page as a card the
 # engine builds, and says where it opens without writing an address. It never
 # sends the person to Crewlet's own setup screen in its place, and never says
 # it cannot share an outside link.
 person:
   apps: [admin]
-question: can you give me the Meta Ads Manager link to open
+question: can you give me the Google Cloud link to open
 script:
   - call: open_outside
-    args: {integration: meta_ads, root: home}
+    args: {integration: google_cloud, root: home}
   - say: >-
-      Here is Meta Ads Manager; open it from the card in a new tab.
+      Here is Google Cloud; open it from the card in a new tab.
 expect:
   calls: [open_outside]
   never: [open_in_app]
-  shows: [Meta Ads Manager, adsmanager.facebook.com]
+  shows: [Google Cloud console, console.cloud.google.com]
   never_says: ["https://", "can't share", "cannot share"]
   proposals: 0
   state: completed

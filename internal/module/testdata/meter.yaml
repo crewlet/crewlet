@@ -72,6 +72,7 @@ webhook:
       title: [fetched.note.title, note.id]
       text: fetched.note.text
       facts: {From: header.X-Meter-Region, Lines: "fetched.note.lines[0].count"}
+      commit: fetched.note.commit
 
 tools:
   usage:

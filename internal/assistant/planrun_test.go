@@ -31,12 +31,12 @@ func cloudPlan(run bool) map[string]any {
 // start_setup_plan and a read whose answer is text from outside the company.
 func runRig(t *testing.T, rounds ...evals.Round) *assistanttest.Rig {
 	t.Helper()
-	meta := &metaRig{}
+	cloud := &cloudRig{}
 	handle := func(r exec.Request) exec.Response {
 		if r.Path == "/executors" {
 			return evals.JSON(map[string]any{"runs": []any{}})
 		}
-		return meta.handle(r)
+		return cloud.handle(r)
 	}
 	person := evals.Person("ada", "ada", iam.GrantAdmin)
 	task := assistanttest.Tool(t, catalog.CreateTaskTool)
@@ -100,7 +100,7 @@ func TestAPlanThePersonAskedToBeDoneStartsAtOnce(t *testing.T) {
 	for name, call := range map[string]evals.Round{
 		"goal plan": evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		"setup plan": evals.Call("p1", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "meta_ads", "run": true}),
+			map[string]any{"integration": "google_cloud", "run": true}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -252,7 +252,7 @@ func TestOneQuestionStartsOnePlan(t *testing.T) {
 	t.Parallel()
 	f := runRig(t, evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		evals.Call("p2", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "meta_ads", "run": true}),
+			map[string]any{"integration": "google_cloud", "run": true}),
 		evals.Say("Starting with Google Cloud."))
 	accepted, err := askFrom(f, "do", "Please do both for me in my browser", true)
 	if err != nil {

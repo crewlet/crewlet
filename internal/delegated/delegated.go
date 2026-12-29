@@ -89,10 +89,10 @@ const (
 	// be spent, such as an ad campaign's budget or a refund (internal/growth's
 	// spend class): never delegated.
 	KindSpend Kind = "spend"
-	// KindPublicPost is a growth integration's call that publishes to
+	// KindPublicPost is a module's call that publishes to
 	// customers, or retracts what it published: never delegated.
 	KindPublicPost Kind = "public_post"
-	// KindAccountAdmin is a growth integration's call that manages a vendor
+	// KindAccountAdmin is a module's call that manages a vendor
 	// account's users, access, keys, billing or policies, or changes it
 	// irreversibly: never delegated.
 	KindAccountAdmin Kind = "account_admin"

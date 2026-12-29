@@ -24,9 +24,9 @@ func ledgerFixture(t0 time.Time) assistantdomain.Transcript {
 	asked, answered := uuid.New(), uuid.New()
 	card := wire.PlanCard{PlanID: planID, Source: wire.PlanFromGoal, Title: "Give the SRE agent its key",
 		Revision: 2, Revised: &wire.PlanRevision{Added: []string{"hand-in-key"},
-			Reason: "the page asked for a second team"},
+			Reason: "the page asked for a second project"},
 		Steps: []wire.PlanStep{
-			{ID: "make-key", Title: "Generate a team key at Meta", Kind: wire.PlanOutside,
+			{ID: "make-key", Title: "Generate a key at Google Cloud", Kind: wire.PlanOutside,
 				Browser: &wire.PlanBrowser{Upload: "hand-in-key"}},
 			{ID: "hand-in-key", Title: "Hand in its key", Kind: wire.PlanCrewlet},
 		}}
@@ -96,7 +96,7 @@ func TestTheLedgerTellsTheEnginesRecordNeverTheModelsWords(t *testing.T) {
 		}
 		last = i
 	}
-	for _, gone := range []string{"compromised", "revoke every other key", "second team", "09:"} {
+	for _, gone := range []string{"compromised", "revoke every other key", "second project", "09:"} {
 		if strings.Contains(block, gone) {
 			t.Errorf("the ledger carries %q:\n%s", gone, block)
 		}

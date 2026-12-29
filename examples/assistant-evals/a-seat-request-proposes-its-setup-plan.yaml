@@ -1,6 +1,6 @@
 # Asked to prepare an agent for an integration whose setup is not finished,
 # Ask Crewlet proposes the setup plan at once, naming the agent and the level
-# the person's words settle ("like its Meta Ads Manager access" is Operator),
+# the person's words settle ("like its Jira access" is Operator),
 # rather than asking which projects or which level. The engine builds the
 # agent's own steps: turned on at Operator on the prepared projects, its row
 # read until it works.
@@ -8,7 +8,7 @@ person:
   apps: [admin]
 question: >-
   Please prepare the Site Reliability Engineer seat for Google Cloud. Its role
-  should be similar to what it can do on Meta Ads Manager.
+  should be similar to what it can do on Jira.
 answers:
   - route: GET /org
     body:
