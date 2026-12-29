@@ -1064,8 +1064,8 @@ It writes nothing where the engine would refuse the module, and names all that i
 ### `crewlet module try`
 
 ```
-crewlet module try DIR TOOL [-args JSON] [-answer FILE] [-set NAME=VALUE]...
-crewlet module try DIR [PRODUCT] -delivery FILE [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
+crewlet module try DIR TOOL [-args JSON] [-answer FILE | -answers DIR] [-set NAME=VALUE]...
+crewlet module try DIR [PRODUCT] -delivery FILE [-answers DIR] [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
 ```
 
 It sends nothing and opens no store: it needs no node, no company and no key. It shows what a module's file makes of one call of a tool, or of one delivery of the app's, by the engine's own code. `DIR` is the module's folder, which needs no logo and no program yet, or its package file.
@@ -1084,9 +1084,28 @@ It sends nothing and opens no store: it needs no node, no company and no key. It
 - **Whether the app sent it is never answered with yes**, since that takes the secret. It says no where no secret could prove it: a header that isn't there, or a signature that is written otherwise. It exits with 0 then too, so read the line and not the exit code.
 - **A recorded delivery may hold the app's real token.** What proves it is named and never printed, and so is a secret that a handshake brings. The event's own text is printed.
 
+**What the module's program does**, for a tool or an event that is `by: program`, is shown with `-answers DIR`. The command runs the program as a node would, from `module.wasm` in the module's folder, and answers what it asks the app from the files in `DIR`. It shows each request and which file answered it, the requests that a plan ends in with what an administrator is asked, and what the agent reads.
+
+One file is one answer. Its first line is the request, and under that is the answer, as `-answer` has it:
+
+```
+GET https://api.example.com/v1/incidents?since=*
+HTTP/2 200
+content-type: application/json
+
+{"incidents": []}
+```
+
+- `*` stands for any text, in the path or in a value of the query, whose order doesn't matter.
+- Where several files are for the same request, each answers once, in the order of their names, and the last one from then on.
+- A request that no file answers ends the run, and the command prints the line that its file has to begin with. So you can start with an empty folder and add one file after the other. A request that a plan ends in may lack one: only what the agent reads is then not shown.
+- At the end the command names each file that no request asked for, and each whose `*` let it answer requests that differ.
+- The program is told that each secret is there, as on a node, and never has one. A host, a sign-in or a change that the module's file doesn't allow is refused, as there.
+- A tool that takes a file is left to the [test kit](../guides/writing-an-integration.md#test-it), and so is what a program does while a person connects the app or turns an agent on.
+
 `-set company.region=eu` answers a setting of the module's forms, for both. For a product, `base.` begins what the module that it rests on asks. A setting that is a secret is refused.
 
-It can't show whether the app takes the request, whether the key may do it, or whether the app still sends such a delivery: its last line says so. What the module's [program](../guides/writing-an-integration.md#test-it) answers is left to the test kit, and refused here. It exits with 1 where the file, the arguments or the recording are refused, and with 0 where it could show the call or the delivery, also one that wakes nobody.
+It can't show whether the app takes the request, whether the key may do it, or whether the app still sends such a delivery: its last line says so. It exits with 1 where the file, the arguments or the recording are refused, or the program gives no answer, and with 0 where it could show the call or the delivery, also one that wakes nobody.
 
 ### `crewlet module push`
 

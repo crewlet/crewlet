@@ -93,19 +93,10 @@ func (c *Caller) Make(ctx context.Context, r Passed) (*Answer, error) {
 
 // pass sends r. passed is that the program reads the answer itself.
 func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, error) {
-	u, given, err := c.judge(ctx, r)
+	u, given, o, err := c.leaves(ctx, r, passed)
 	if err != nil {
 		return nil, err
 	}
-	company := c.values(ctx, nil, For{Agent: r.Agent, brought: r.Brought})
-	// A FILE IS GIVEN TO THE VENDOR, whatever the definition says of such a request.
-	writes := !passed || len(r.Files) > 0 || c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
-	if writes && r.Writing != nil {
-		if err = r.Writing(); err != nil {
-			return nil, err
-		}
-	}
-	o := outgoing{method: r.Method, shown: shown(u, r.Quiet), account: c.account(r.As, r.Agent), writes: writes}
 	done := func() {}
 	defer func() { done() }()
 	return c.send(ctx, o, func() (*prepared, error) {
@@ -118,6 +109,68 @@ func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, erro
 		}
 		return c.countersign(ctx, r, u, given, o, passed)
 	})
+}
+
+// leaves is r once it may leave: a request this module may make at all, and one that its
+// question lets change something where it does.
+func (c *Caller) leaves(ctx context.Context, r Passed, passed bool) (u *url.URL, given bool, o outgoing, err error) {
+	if u, given, err = c.judge(ctx, r); err != nil {
+		return nil, false, outgoing{}, err
+	}
+	company := c.values(ctx, nil, For{Agent: r.Agent, brought: r.Brought})
+	// A FILE IS GIVEN TO THE VENDOR, whatever the definition says of such a request.
+	writes := !passed || len(r.Files) > 0 || c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
+	if writes && r.Writing != nil {
+		if err = r.Writing(); err != nil {
+			return nil, false, outgoing{}, err
+		}
+	}
+	return u, given, outgoing{method: r.Method, shown: shown(u, r.Quiet), account: c.account(r.As, r.Agent), writes: writes}, nil
+}
+
+// Recording gives the answer that somebody wrote down to a request, as [Caller.Show] draws it.
+type Recording func(Drawn) (*http.Response, error)
+
+// PassRecorded is what [Caller.Pass] would make of the vendor's answer to r, had it given the
+// one of from. It signs and sends nothing, and asks nobody for a credential.
+func (c *Caller) PassRecorded(ctx context.Context, r Passed, from Recording) (*Answer, error) {
+	answer, err := c.recorded(ctx, r, true, from)
+	if answer != nil {
+		return answer, nil
+	}
+	return nil, err
+}
+
+// MakeRecorded is the same of [Caller.Make].
+func (c *Caller) MakeRecorded(ctx context.Context, r Passed, from Recording) (*Answer, error) {
+	answer, err := c.recorded(ctx, r, false, from)
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+func (c *Caller) recorded(ctx context.Context, r Passed, passed bool, from Recording) (*Answer, error) {
+	u, given, o, err := c.leaves(ctx, r, passed)
+	if err != nil {
+		return nil, err
+	}
+	drawn, err := c.Show(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := from(*drawn)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	p := &prepared{method: r.Method, to: u, given: given, shown: o.shown, writes: o.writes, account: o.account,
+		room: r.Room, passed: passed, quiet: r.Quiet}
+	answer, failed := c.weigh(p, resp, c.now(), &Error{Method: p.method, Address: p.shown, Outcome: module.Down})
+	if failed != nil { // Never as it is: a nil one would be an error that is there.
+		return answer, failed
+	}
+	return answer, nil
 }
 
 // Show is r as [Caller.Make] would send it, and sends nothing. Its error is a request that

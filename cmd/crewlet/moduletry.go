@@ -3,21 +3,25 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/module"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/try"
 )
 
-const moduleTryUsage = `crewlet module try DIR TOOL [-args JSON] [-answer FILE] [-set NAME=VALUE]...
-crewlet module try DIR [PRODUCT] -delivery FILE [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
+const moduleTryUsage = `crewlet module try DIR TOOL [-args JSON] [-answer FILE | -answers DIR] [-set NAME=VALUE]...
+crewlet module try DIR [PRODUCT] -delivery FILE [-answers DIR] [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
 
 Sends nothing and opens no store: it needs no node, no company and no key.
 Shows what a module's file makes of one call of a tool, or of one delivery of
@@ -26,6 +30,10 @@ where several of the module's products take deliveries.
 
   -args JSON          what the agent says, as an object
   -answer FILE        a recorded answer of the app's, as curl -i prints it, or its body alone
+  -answers DIR        for what the module's program answers, which runs then: a folder with a
+                      file for each request it makes of the app, whose first line is the
+                      request, such as GET https://api.example.com/v1/me, with * for any
+                      text, and under it the answer as -answer has it
   -delivery FILE      a recorded delivery: its header lines, an empty line, its body
   -account HANDLE=ID  the account an agent has at the app; once for each agent, and
                       once more for the name that a mention has it by
@@ -49,22 +57,23 @@ func (r *repeated) Set(v string) error {
 func moduleTry(args []string, stdout, stderr io.Writer) error {
 	dir, args := splitSubject(args)
 	name, args := splitSubject(args) // a tool's, or with -delivery a product's
-	fs := flag.NewFlagSet("module try", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, moduleTryUsage) }
-	said := fs.String("args", "", "")
-	answer := fs.String("answer", "", "")
-	delivery := fs.String("delivery", "", "")
-	to := fs.String("to", "", "")
+	flags := flag.NewFlagSet("module try", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() { fmt.Fprint(stderr, moduleTryUsage) }
+	said := flags.String("args", "", "")
+	answer := flags.String("answer", "", "")
+	answers := flags.String("answers", "", "")
+	delivery := flags.String("delivery", "", "")
+	to := flags.String("to", "", "")
 	var accounts, set repeated
-	fs.Var(&accounts, "account", "")
-	fs.Var(&set, "set", "")
-	if err := fs.Parse(args); err != nil {
+	flags.Var(&accounts, "account", "")
+	flags.Var(&set, "set", "")
+	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	ofCall, ofDelivery := *said != "" || *answer != "", *to != "" || len(accounts) > 0
 	switch {
-	case dir == "" || fs.NArg() > 0:
+	case dir == "" || flags.NArg() > 0:
 		return errors.New("name the module's folder, then one tool or -delivery FILE, then the flags")
 	case name == "" && *delivery == "":
 		return errors.New("name one tool to call, or a recorded delivery with -delivery FILE")
@@ -73,19 +82,27 @@ func moduleTry(args []string, stdout, stderr io.Writer) error {
 	case *delivery != "" && ofCall:
 		return errors.New("-args and -answer are for a call of a tool, and a delivery has neither")
 	}
-	d, err := looked(dir)
+	d, bytecode, err := looked(dir)
 	if err != nil {
 		return err
+	}
+	var program *try.Program
+	if *answers != "" {
+		var done func()
+		if program, done, err = programTry(d, bytecode, *answers); err != nil {
+			return err
+		}
+		defer done()
 	}
 	// WHOLE OR NOTHING, so that a refusal never stands under half of what it refuses.
 	var out bytes.Buffer
 	if *delivery != "" {
 		var raw []byte
 		if raw, err = os.ReadFile(*delivery); err == nil {
-			err = try.Delivery{Raw: raw, Of: name, Accounts: accounts, To: *to, Set: set}.Show(context.Background(), &out, d)
+			err = try.Delivery{Raw: raw, Of: name, Accounts: accounts, To: *to, Set: set, Program: program}.Show(context.Background(), &out, d)
 		}
 	} else {
-		c := try.Call{Tool: name, Set: set}
+		c := try.Call{Tool: name, Set: set, Program: program}
 		if *said != "" {
 			if err = json.Unmarshal([]byte(*said), &c.Args); err != nil {
 				return fmt.Errorf(`-args is no JSON object, such as {"id": "t-81"}: %w`, err)
@@ -105,24 +122,62 @@ func moduleTry(args []string, stdout, stderr io.Writer) error {
 	return err
 }
 
+// programTry is d's program, which runs in a folder of this command's own that done removes,
+// with the answers recorded in the folder called from.
+func programTry(d *module.Definition, bytecode []byte, from string) (p *try.Program, done func(), err error) {
+	switch {
+	case d.Program == nil:
+		return nil, nil, fmt.Errorf("-answers: %s brings no program that would ask for them", d.Title)
+	case bytecode == nil:
+		return nil, nil, fmt.Errorf("the module has a program, and its folder holds no %s: build it first", pack.Program)
+	}
+	files, err := os.ReadDir(from)
+	if err != nil {
+		return nil, nil, fmt.Errorf("-answers: %w", err)
+	}
+	p = &try.Program{Program: modulehost.Program{Module: d.Name, SHA256: fmt.Sprintf("%x", sha256.Sum256(bytecode)), Protocol: d.Program.Protocol,
+		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(bytecode)), nil }}}
+	for _, f := range files {
+		if f.IsDir() || strings.HasPrefix(f.Name(), ".") {
+			continue
+		}
+		var raw []byte
+		if raw, err = os.ReadFile(filepath.Join(from, f.Name())); err != nil {
+			return nil, nil, fmt.Errorf("-answers: %w", err)
+		}
+		p.Answers = append(p.Answers, try.Answer{Name: f.Name(), Raw: raw})
+	}
+	runner, done, err := compiler()
+	if err != nil {
+		return nil, nil, err
+	}
+	p.Runner = runner
+	return p, done, nil
+}
+
 // looked is the module of a folder that may lack its logo and its program still, or of a
-// package file.
-func looked(from string) (*module.Definition, error) {
+// package file, and its program where that is there.
+func looked(from string) (d *module.Definition, program []byte, err error) {
 	info, err := os.Stat(from)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var d *module.Definition
 	if info.IsDir() {
-		d, err = pack.Look(os.DirFS(from))
+		if d, err = pack.Look(os.DirFS(from)); err == nil && d.Program != nil {
+			if program, err = os.ReadFile(filepath.Join(from, pack.Program)); errors.Is(err, fs.ErrNotExist) {
+				program, err = nil, nil
+			}
+		}
 	} else {
 		var archive []byte
+		var files pack.Files
 		if archive, err = os.ReadFile(from); err == nil {
-			d, _, err = pack.Open(archive)
+			d, files, err = pack.Open(archive)
+			program = files.Program
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", from, err)
+		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
-	return d, nil
+	return d, program, nil
 }

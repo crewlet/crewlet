@@ -357,7 +357,13 @@ An app with several products that a company wants one by one, such as an adverti
 
 ## Test it
 
-What the file does alone, [`crewlet module try`](../reference/cli.md#crewlet-module-try) shows. Test a program without the app and without an engine too. The library's test kit, `moduletest`, plays the engine by your `module.yaml` against a stand-in for the app:
+[`crewlet module try`](../reference/cli.md#crewlet-module-try) shows what the file does alone, and with `-answers` it runs your built program against answers that you recorded:
+
+```sh
+crewlet module try . find_ticket -args '{"words": "invoice"}' -answers recorded
+```
+
+It names each request that has no recorded answer yet. For tests that stay, the library's test kit, `moduletest`, plays the engine by your `module.yaml` against a stand-in for the app:
 
 ```go
 func TestFindTicket(t *testing.T) {
