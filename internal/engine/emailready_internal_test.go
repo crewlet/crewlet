@@ -783,7 +783,7 @@ func TestAContainerIsTriedOverBothProtocols(t *testing.T) {
 				})
 				e.startEmail(t.Context())
 				defer e.stopEmail()
-				time.Sleep(time.Minute)
+				time.Sleep(time.Second) // A whole minute would have the next try fall between the two lines.
 				within := time.Minute
 				o.is(func(o *mailWorld) { o.boxes, o.quiet = sandbox.TurnedAway, sandbox.TurnedAway })
 				if !both {
