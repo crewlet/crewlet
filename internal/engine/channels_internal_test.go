@@ -61,7 +61,7 @@ units:
         handle: ana
         kind: human
 `
-	own := &Engine{}
+	own := roomsNode(t)
 	own.epoch.current.Store(companyFor(t, strings.Replace(doc, "CHAT", "chatlet", 1)))
 	directory := liveChannels{engine: own}
 	if got := directory.ChatOf("dev"); got != chatlet.Source {

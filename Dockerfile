@@ -70,7 +70,7 @@
 # where compiling git took 812 s against 87 s cross-compiled on four vCPUs —
 # and the cross-compiled stage runs beside the runtime stage's emulated
 # apt-get, which the arm64 image pays anyway (RELEASING.md has the minutes).
-FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS git
+FROM --platform=$BUILDPLATFORM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS git
 ARG TARGETARCH
 # The toolchain for the target — gcc where the target is this platform,
 # Debian's cross toolchain where it is not — and the target architecture's
@@ -98,7 +98,7 @@ RUN GIT_PIN_TARGET_ARCH="$TARGETARCH" GIT_PIN_PREFIX=/usr/local DESTDIR=/out /sr
 # THE DICTATION RECOGNIZER, the target's library and the model, baked in so a
 # pod needs no egress for it. The target's own binary fetches and verifies both
 # (`crewlet speech prepare`, pinned in internal/speech): a context holds no other.
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS speech
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS speech
 ARG TARGETARCH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
@@ -106,7 +106,7 @@ RUN apt-get update \
 COPY dist/crewlet_linux_${TARGETARCH}_*/crewlet /usr/local/bin/crewlet
 RUN crewlet speech prepare -dir /out/usr/local/share/crewlet/speech
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 # ca-certificates: every vendor call is HTTPS, and a container with no trust
 # store fails them all with an error that names the certificate rather than
