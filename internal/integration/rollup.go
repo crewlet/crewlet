@@ -79,10 +79,9 @@ const (
 	ToolAttention ToolState = "attention"
 
 	// ToolNotConnected is a configured tool that does not work YET and that
-	// nobody has to act on: the engine or the vendor is mid-flight (setting
-	// up agents, applying a grant, the window before the first report, a
-	// disconnect being carried out), or this node cannot read the status at
-	// all. A card in this state offers nothing, because nothing a person
+	// nobody has to act on: the engine is mid-flight (a pass it repeats, the
+	// window before the first report, a disconnect being carried out), or this
+	// node cannot read the status at all. A card in this state offers nothing, because nothing a person
 	// does moves it.
 	ToolNotConnected ToolState = "not_connected"
 

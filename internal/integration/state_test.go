@@ -304,9 +304,9 @@ func TestWhatARowShortensIsLoggedWhole(t *testing.T) {
 			Subjects:  []string{strings.Repeat("s", 600) + "SUBJ-TAIL"},
 			ActionURL: "https://example.com/" + strings.Repeat("u", 3000) + "URL-TAIL"},
 	}
-	// ENOUGH OF THE VENDOR'S OWN, each past the bound, that the record cuts them.
+	// ENOUGH OF THE ENGINE'S OWN, each past the bound, that the record cuts them.
 	for i := range 300 {
-		findings = append(findings, Finding{Kind: FindingGrantPending, Subject: fmt.Sprintf("seat-%03d", i),
+		findings = append(findings, Finding{Kind: FindingIngressPending, Subject: fmt.Sprintf("seat-%03d", i),
 			Remedy: strings.Repeat("v", 600) + fmt.Sprintf("DROPPED-TAIL-%03d", i)})
 	}
 	LogWhole(t.Context(), "desk", findings, fault)

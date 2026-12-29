@@ -179,7 +179,7 @@ func TestTheRecordFollowsWhoAnAgentSignsInAs(t *testing.T) {
 		want    string
 	}{"signed in": {true, "acct-pasted"}, "made": {false, ""}} {
 		h := newHarness()
-		found := integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "sre", Detail: "Its token ends tomorrow."}
+		found := integration.Finding{Kind: integration.FindingCredentialExpiring, Subject: "sre", Detail: "Its token ends tomorrow."}
 		sync := func() seataccess.SyncReport {
 			report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 				Fleet:  fleettime.New(nil, nil),

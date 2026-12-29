@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -520,23 +521,23 @@ func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *tes
 			state: statedAs(kind, integration.Finding{Kind: integration.FindingIdentityFailed,
 				Subject: "cto", Detail: "cto's account could not be made"}),
 		},
-		"this seat's grant is landing": {
-			state: statedAs(kind, integration.Finding{Kind: integration.FindingGrantPending,
+		"this seat's own webhook is the engine's to try again": {
+			state: statedAs(kind, integration.Finding{Kind: integration.FindingIngressPending,
 				Subject: "ceo"}),
 		},
 		"a webhook cannot be registered, after the accounts were made": {
 			state: statedAs(kind, integration.Finding{Kind: integration.FindingIngressBlocked,
 				Detail: "no public base URL"}),
 		},
-		"a credential for something else is missing while this seat's account is being made": {
+		"a credential for something else is missing while the engine works on this seat": {
 			state: statedAs(kind,
 				integration.Finding{Kind: integration.FindingCredentialMissing,
 					Subject: "integrations.fakecloud.webhook_secret", Detail: "no signing secret"},
-				integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "ceo"}),
+				integration.Finding{Kind: integration.FindingIngressPending, Subject: "ceo"}),
 		},
 		"one finding about this seat is the engine's and another a person's": {
 			state: statedAs(kind,
-				integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "ceo"},
+				integration.Finding{Kind: integration.FindingIngressPending, Subject: "ceo"},
 				integration.Finding{Kind: integration.FindingIdentityFailed, Subject: "ceo",
 					Detail: "the account was refused"}),
 			stopped: true, says: "the account was refused",
@@ -556,9 +557,28 @@ func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *tes
 	}
 }
 
+// A REPORT THAT A PERSON OWES HOLDS EVERY SEAT UP ONLY AT A STATION BEFORE THE
+// PASS READS THE APP: from there on it reached the seats, so what it did not
+// say of one is on its way. A phase that this build does not know is at no
+// station, and stops nothing.
+func TestAReportHoldsEverySeatUpOnlyBeforeThePassReadsTheApp(t *testing.T) {
+	t.Parallel()
+	before := []integration.Phase{integration.PhaseUnconfigured, integration.PhaseAwaitingAdmin}
+	for _, phase := range append([]integration.Phase{"a_newer_builds_phase"}, integration.Phases...) {
+		if phase == integration.PhaseDisconnecting {
+			continue // a disconnect stops them all, whatever is reported
+		}
+		why, stopped := mintStopped(integration.State{Kind: fakeCloud, Report: integration.Report{
+			Phase: phase, Actor: integration.ActorAdmin, Detail: "somebody must act"}}, "ceo")
+		if want := slices.Contains(before, phase); stopped != want {
+			t.Errorf("at %s the seat's server is stopped = %t (%q), want %t", phase, stopped, why, want)
+		}
+	}
+}
+
 // A MINT IS NEVER JUDGED FROM FINDINGS A RECORD CUT AWAY. A pass whose
 // findings outgrow their record (400 agents each waiting on an administrator,
-// and the vendor's findings beside them) still holds up the last agent: the
+// and the engine's findings beside them) still holds up the last agent: the
 // cut keeps every agent's own finding without its words. Where the record cut
 // findings that may name this seat and has no judgement of its own to keep,
 // the child is held on the integration, saying the cut, never waiting; a stop
@@ -573,7 +593,7 @@ func TestAMintIsNeverJudgedFromFindingsARecordCutAway(t *testing.T) {
 		findings = append(findings,
 			integration.Finding{Kind: integration.FindingApprovalRequired, Seat: true,
 				Subject: fmt.Sprintf("agent-%03d", i), Detail: strings.Repeat("a", 400)},
-			integration.Finding{Kind: integration.FindingGrantPending, Subject: fmt.Sprintf("agent-%03d", i),
+			integration.Finding{Kind: integration.FindingIngressPending, Subject: fmt.Sprintf("agent-%03d", i),
 				Detail: strings.Repeat("v", 400), Remedy: strings.Repeat("r", 400)})
 	}
 	state := statedAs(fakeCloud, findings...)
@@ -610,7 +630,7 @@ func TestAMintIsNeverJudgedFromFindingsARecordCutAway(t *testing.T) {
 
 	advised := statedAs(fakeCloud,
 		integration.Finding{Kind: integration.FindingGrantExcess, Subject: "ceo"},
-		integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "cto"})
+		integration.Finding{Kind: integration.FindingIngressPending, Subject: "cto"})
 	if why, stopped := mintStopped(advised, "ceo"); stopped {
 		t.Errorf("an advisory about the seat stopped its mint: %q", why)
 	}
@@ -672,10 +692,10 @@ func TestAWaitingChildIsReportedFailedWhileItsIntegrationWaitsOnAPerson(t *testi
 	}
 
 	save(statedAs(fakeCloud, integration.Finding{
-		Kind: integration.FindingIdentityMissing, Subject: "ceo",
+		Kind: integration.FindingIngressPending, Subject: "ceo",
 	}))
 	if row := cloudRow(); row.Waiting != 1 || row.Failed != 0 {
-		t.Errorf("with the pass making the CEO's account, cloud row = %+v: want "+
+		t.Errorf("with the pass at work on the CEO, cloud row = %+v: want "+
 			"waiting again", row)
 	}
 }

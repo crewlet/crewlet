@@ -115,8 +115,8 @@ func TestTheLoopsFindingsMoveAgentsNotTheConnection(t *testing.T) {
 			waiting: []string{"sre-lead", "builder"},
 		},
 		"the engine's own step on that agent": {
-			findings: []integration.Finding{{Kind: integration.FindingIdentityMissing, Subject: "sre-lead",
-				Detail: "sre-lead's account is being made"}},
+			findings: []integration.Finding{{Kind: integration.FindingIngressPending, Subject: "sre-lead",
+				Detail: "sre-lead's webhook is not registered yet"}},
 			waiting: []string{"builder"},
 		},
 		"the record unread": {unread: true, waiting: []string{"builder"}},

@@ -519,7 +519,7 @@ func unsaidWhy(state integration.State) unsaidOf {
 // never re-derived: a second answer beside the pass's would drift.
 //
 // Stopped by a disconnect; by a finding about this seat a person owes
-// ([integration.Actor]), where one the engine or vendor owes means work on it
+// ([integration.Actor]), where one the engine owes means work on it
 // is in hand whatever else is reported; or by a report a person owes at a
 // phase before identities ([integration.Phase]), which reached no seat.
 func mintStopped(state integration.State, seat string) (string, bool) {
@@ -555,12 +555,12 @@ func mintStopped(state integration.State, seat string) (string, bool) {
 }
 
 // beforeIdentities reports a phase at a station an integration passes before
-// its pass reaches any seat's identity — in [integration.Phases]' order, the
-// ones ahead of [integration.PhaseProvisioning]. A phase this build does not
-// know is at no station it can place.
+// its pass reaches any seat's identity: in [integration.Phases]' order, the ones
+// ahead of [integration.PhaseActivating], from which on the engine carries it
+// forward itself. A phase this build does not know is at no station it can place.
 func beforeIdentities(p integration.Phase) bool {
 	at := slices.Index(integration.Phases, p)
-	return at >= 0 && at < slices.Index(integration.Phases, integration.PhaseProvisioning)
+	return at >= 0 && at < slices.Index(integration.Phases, integration.PhaseActivating)
 }
 
 // reason says what is missing and how to supply it, or what is awaited — no

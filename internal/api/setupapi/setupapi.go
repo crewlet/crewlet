@@ -898,7 +898,7 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 	// From the seats as configured: an unconfirmed seat is nobody's step.
 	named := map[string]bool{}
 	for handle, f := range faults {
-		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine && actor != integration.ActorProvider {
+		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine {
 			named[handle] = true
 		}
 	}

@@ -18,7 +18,7 @@ func reconciled(kind integration.Kind, findings ...integration.Finding) integrat
 
 // WHO ACTS IS THE KIND'S OWN VERDICT. A refused credential and an app waiting
 // for approval are the owner's and block; a delivery path that cannot be set up
-// costs; an account the engine is still creating is the engine's, never a to-do.
+// costs; one the engine sets up on its next pass is the engine's, never a to-do.
 func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) {
 	t.Parallel()
 	got := advisor.FromIntegrations(nil, []integration.State{
@@ -28,7 +28,7 @@ func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) 
 			integration.Finding{Kind: integration.FindingApprovalRequired, Title: "The wiki is waiting for you",
 				ActionURL: "https://admin.example.com/apps"},
 			integration.Finding{Kind: integration.FindingIngressBlocked, Detail: "No public address."},
-			integration.Finding{Kind: integration.FindingIdentityMissing}),
+			integration.Finding{Kind: integration.FindingIngressPending}),
 	})
 	want := map[advisor.Class]struct {
 		severity advisor.Severity
@@ -38,7 +38,7 @@ func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) 
 		"integration.credential_rejected": {advisor.SeverityBlocks, advisor.ActorOwner, advisor.FixExternalStep},
 		"integration.approval_required":   {advisor.SeverityBlocks, advisor.ActorOwner, advisor.FixExternalStep},
 		"integration.ingress_blocked":     {advisor.SeverityCosts, advisor.ActorOwner, advisor.FixExternalStep},
-		"integration.identity_missing":    {advisor.SeverityNote, advisor.ActorEngine, advisor.FixNone},
+		"integration.ingress_pending":     {advisor.SeverityNote, advisor.ActorEngine, advisor.FixNone},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("findings = %+v, want one per reconcile finding", got)
@@ -246,7 +246,7 @@ func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 	owed := only(reconciled("wiki",
 		integration.Finding{Kind: integration.FindingApprovalRequired, Subject: "sre"}))
 	unowed := only(reconciled("wiki",
-		integration.Finding{Kind: integration.FindingGrantPending, Subject: "pm"}))
+		integration.Finding{Kind: integration.FindingIngressPending, Subject: "pm"}))
 	silent := advisor.Finding{Class: advisor.ClassInboundSilent, Severity: advisor.SeverityCosts,
 		Actor: advisor.ActorOwner, Source: advisor.SourceEvidence, Area: advisor.AreaIntegrations,
 		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "wiki"}, Path: path,
@@ -342,9 +342,9 @@ func TestARecheckOfAFindingACutRecordMayHaveDroppedConcludesNothing(t *testing.T
 		return advisor.FromIntegrations(nil, []integration.State{state})[0]
 	}
 	dropped := storedAs(t, observed(only(reconciled("wiki",
-		integration.Finding{Kind: integration.FindingGrantPending, Subject: "pm"}))), advisor.StateOpen)
+		integration.Finding{Kind: integration.FindingIngressPending, Subject: "pm"}))), advisor.StateOpen)
 	carried := only(reconciled("wiki",
-		integration.Finding{Kind: integration.FindingGrantPending, Subject: "cto"}))
+		integration.Finding{Kind: integration.FindingIngressPending, Subject: "cto"}))
 	r := advisor.Reading{At: at, Groups: []advisor.Group{advisor.GroupSetup},
 		Cuts: []advisor.Cut{{Path: advisor.IntegrationPath("wiki"), Unowed: true}}}
 	if _, _, err := advisor.Recheck(dropped, []advisor.Observation{observed(carried)}, r); !errors.Is(err,

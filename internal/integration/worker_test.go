@@ -345,7 +345,7 @@ func TestAttemptsAccumulateAcrossPasses(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	r := &fakeReconciler{
 		kind:     KindSSH,
-		findings: []Finding{{Kind: FindingGrantPending, Subject: "ceo"}},
+		findings: []Finding{{Kind: FindingIngressPending, Subject: "ceo"}},
 	}
 	store := newStore()
 

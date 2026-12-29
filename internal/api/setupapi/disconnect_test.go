@@ -125,9 +125,9 @@ func TestASeatTheLoopFoundBrokenIsNotSatisfied(t *testing.T) {
 	// usable credential. Nothing about the document or the store changed.
 	mustSaveStatus(t, status, integration.State{
 		Kind:   "desk",
-		Report: integration.Report{Phase: integration.PhaseProvisioning, Actor: integration.ActorEngine},
+		Report: integration.Report{Phase: integration.PhaseDegraded, Actor: integration.ActorAdmin},
 		Findings: []integration.Finding{{
-			Kind: integration.FindingIdentityMissing, Subject: "sre-lead",
+			Kind: integration.FindingIdentityFailed, Subject: "sre-lead",
 			Detail: "sre-lead's account holds no application key",
 		}},
 	})

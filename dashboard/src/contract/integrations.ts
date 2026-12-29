@@ -102,7 +102,7 @@ export interface ReconcileFinding {
  * that the surface is healthy.
  */
 export interface ReconcileStatus {
-  /** unconfigured | awaiting_admin | provisioning | activating | degraded | ready */
+  /** unconfigured | awaiting_admin | activating | degraded | ready */
   phase: string;
   /**
    * The phase in a reader's words, from [integration.Phase.Label] in Go.
