@@ -487,7 +487,7 @@ func TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded(t *testing.T
 				"a message in it":   {inConversation(bob.Login, events.New(said, events.TraceContext{})), forSeat("lead")},
 				"its own follow-up": {plannedFor("swe", bob.Login, nobodys()), nil},
 			} {
-				req := Request{Handle: "swe", RunID: "run-1", WorkSince: time.Now().UTC(), ConversationKey: bob.Login, Events: []*events.Event{w.ev}}
+				req := Request{Handle: "swe", RunID: "run-1", WorkKey: "wk-1", WorkSince: time.Now().UTC(), ConversationKey: bob.Login, Events: []*events.Event{w.ev}}
 				tel, err := e.describeTurn(t.Context(), &Company{Org: o}, req)
 				if tc.unread != "" {
 					if !nodesFailure(t.Context(), err) {
