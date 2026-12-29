@@ -3,6 +3,7 @@ package mailproof
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
@@ -59,7 +60,9 @@ func addresses(lines []string) (texts []string) {
 
 // written is an address as it is written in a text: a name without quotes (RFC 5322 section
 // 3.2.3), an @, and labels with dots between them, of which the last begins with a letter.
-var written = regexp.MustCompile(atom + `(?:\.` + atom + `)*@(?:[0-9A-Za-z]` + label + `\.)+[A-Za-z]` + label)
+var written = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(atom + `(?:\.` + atom + `)*@(?:[0-9A-Za-z]` + label + `\.)+[A-Za-z]` + label)
+})
 
 const (
 	atom  = `[0-9A-Za-z!#$%&'*+/=?^_\x60{|}~-]+`
@@ -72,7 +75,7 @@ const (
 // office" too.
 func another(writer mailtext.Address, texts ...string) mailtext.Address {
 	for _, text := range texts {
-		for _, word := range written.FindAllString(visible(norm.NFKC.String(mailtext.Words(text))), -1) {
+		for _, word := range written().FindAllString(visible(norm.NFKC.String(mailtext.Words(text))), -1) {
 			if strings.EqualFold(word, writer.String()) {
 				continue
 			}
@@ -81,7 +84,7 @@ func another(writer mailtext.Address, texts ...string) mailtext.Address {
 			// hold, it is as much as one can.
 			word = word[max(strings.IndexByte(word, '@')-mailtext.MaxLocal, 0):]
 			word = strings.TrimLeftFunc(word, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-			word = written.FindString(word[:min(len(word), maxName)])
+			word = written().FindString(word[:min(len(word), maxName)])
 			if a, err := mailtext.ParseAddress(word); err == nil && a.Key() != writer.Key() {
 				return a
 			}

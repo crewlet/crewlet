@@ -121,6 +121,13 @@ who wrote it (an eviction) is asked about the node the record names, not always
 the one asking: an append collapsed onto another node's copy is answered by that
 copy.
 
+Whether that record is this very write's or an earlier try's is told by what it
+says. Only where it says exactly what this write decided does the answer carry
+what was decided, an item's key for instance, and does the write's own caller go
+on with it, a question's run for instance. An earlier try's is read back from
+the rows once they hold it, and `pending` until then. A record that the broker
+itself calls a duplicate is taken for an earlier try's without that comparison.
+
 A gesture made of **several** records in order (a cross-project move, a merge of
 duplicates, a dependency with its mirror, a subtree's removal or restore) treats
 a step answered `unknown` as the end of the walk. Nothing after it is written: no
@@ -185,7 +192,9 @@ When a write's acknowledgement was lost and the ledger answers, unless the broke
 acknowledged this very attempt at the position the ledger names, the record there
 may be an earlier copy's, decided on another node against other rows. The write
 is answered as that copy and nothing the attempt computed is used; a key is read
-from the item's row or minted again on a fresh number.
+from the item's row or minted again on a fresh number. Until this node has
+applied that copy, a page, a remark, a room or a message is answered `pending`
+and by its id alone: the row here still holds what stood before the write.
 
 An operation id names **one** write, and a ledger row answers only for a write to
 the object it landed on. The same id sent with a write to a different object is

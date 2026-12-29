@@ -460,6 +460,16 @@ func statedReceipt(written chatlet.Written, out map[string]any) map[string]any {
 	return out
 }
 
+// aboutRoom is out with the room's name, where the answer knows it: a write that
+// landed as another copy and is not applied here yet names the room by its id
+// alone, and an empty name would read as the room's.
+func aboutRoom(room chatlet.Channel, out map[string]any) map[string]any {
+	if room.Name != "" {
+		out["name"] = room.Name
+	}
+	return out
+}
+
 // directUnknown is send_dm's answer when the conversation's OPEN came back
 // `unknown`. It stops there: the post would go to a room this call cannot name
 // (an unvouched open answers no id; a lost acknowledgement names a room this
@@ -1641,9 +1651,8 @@ func (t *joinChannel) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return chatWriteFailure(ctx, JoinChannelTool, err, restateNext(membershipLook)), nil
 	}
 	t.deps.settle(ctx, written.Outcome.Position)
-	return stated(JoinChannelTool, written, membershipLook, map[string]any{
-		"channel": id, "name": written.Channel.Name, "joined": true,
-	})
+	return stated(JoinChannelTool, written, membershipLook, aboutRoom(written.Channel,
+		map[string]any{"channel": id, "joined": true}))
 }
 
 type leaveChannel struct{ deps ChatDeps }
@@ -1689,7 +1698,6 @@ func (t *leaveChannel) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return chatWriteFailure(ctx, LeaveChannelTool, err, restateNext(membershipLook)), nil
 	}
 	t.deps.settle(ctx, written.Outcome.Position)
-	return stated(LeaveChannelTool, written, membershipLook, map[string]any{
-		"channel": id, "name": written.Channel.Name, "left": true,
-	})
+	return stated(LeaveChannelTool, written, membershipLook, aboutRoom(written.Channel,
+		map[string]any{"channel": id, "left": true}))
 }
