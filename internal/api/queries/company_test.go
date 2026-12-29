@@ -1378,6 +1378,11 @@ func TestIntegrationsListsTheCompanysModules(t *testing.T) {
 			t.Errorf("the unread module's %s is %v, want %v", key, got, want)
 		}
 	}
+	// NULL SAYS THAT ITS APP SENDS NOTHING, which nobody knows of a module they haven't read.
+	// Mutation: answer null there too.
+	if at, said := rows["unread"]["inbound_path"]; said {
+		t.Errorf("the unread module's events arrive at %v, want nothing said of it", at)
+	}
 	tools := map[string]string{}
 	for _, tool := range rowsOf(t, body["tools"])[len(integration.Tools):] {
 		tools[tool["key"].(string)] = fmt.Sprint(tool["state"])

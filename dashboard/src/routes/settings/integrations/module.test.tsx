@@ -163,22 +163,25 @@ test("a kept value the app has nothing for is left out, and a made one that is m
 // AN APP THAT SENDS NO EVENTS HAS NO COUNT OF THEM AND NO EMPTY LIST, which told a person to
 // check that it is sending. Mutation: leave either to show for a row with no path.
 test("a module without a webhook has no deliveries to speak of", async () => {
-  const at = (inbound_path: string | null) => ({
+  const at = (inbound_path?: string | null) => ({
     answers: {
       integrations: connectedAs(["desk"], () => ({
         module: "desk",
         title: "Acme Desk",
-        inbound_path,
+        ...(inbound_path === undefined ? {} : { inbound_path }),
       })),
       events: { events: [] },
     },
   });
   const said = () => document.body.textContent!;
-  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk"));
-  expect(await screen.findByText("Nothing has arrived on Acme Desk")).toBeTruthy();
-  expect(said()).toContain("Delivered");
-  expect(said()).toContain("Dropped");
-  cleanup();
+  // With no word of a path the node hasn't read the module, so it can't say that none come.
+  for (const takes of ["/webhooks/desk", undefined]) {
+    await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(takes));
+    expect(await screen.findByText("Nothing has arrived on Acme Desk")).toBeTruthy();
+    expect(said()).toContain("Delivered");
+    expect(said()).toContain("Dropped");
+    cleanup();
+  }
 
   await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(null));
   expect(await screen.findByText("Last check")).toBeTruthy();

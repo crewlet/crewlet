@@ -786,7 +786,9 @@ describe("a message's links", () => {
           app: {
             title: "Acme Tracker",
             logo: "<svg/>",
-            forms: [{ address: "https://acme.atlassian.net/browse/{key}", shown: "{key}" }],
+            forms: [
+              { address: "https://acme.atlassian.net/browse/{key}", shown: "{key}", change: false },
+            ],
           },
         },
       ],

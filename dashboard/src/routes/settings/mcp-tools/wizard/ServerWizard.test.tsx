@@ -20,7 +20,7 @@ import {
 } from "~/protocol/configWrite.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { readCatalogue, storeValue, testDraft } from "../api.ts";
-import { MCP_ORG, mcpData } from "../fixtures.ts";
+import { MCP_ORG, mcpData } from "../testkit.ts";
 import { ServerWizard, type Saved } from "./ServerWizard.tsx";
 
 const LINEAR: McpCatalogueEntry = {

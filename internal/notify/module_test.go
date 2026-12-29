@@ -840,11 +840,7 @@ func TestTheAgentsAccountsAreSaidWhole(t *testing.T) {
 		r.SetAccounts(notify.Accounts{"desk": c.who, "other": {"engineering-lead": {IDs: []string{"9"}}}})
 		got := map[string]string{}
 		for _, id := range []string{"1", "2", "ana", "9"} {
-			party, ok := r.ByExternalID("desk", id)
-			if r.Knows("desk", id) != ok {
-				t.Errorf("%s: %q is known: %t, and resolves: %t", c.say, id, !ok, ok)
-			}
-			if ok {
+			if party, ok := r.ByExternalID("desk", id); ok {
 				got[id] = party.Handle
 			}
 		}

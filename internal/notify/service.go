@@ -115,28 +115,15 @@ type Routed struct {
 
 // Recipient is an addressee, in any of the forms a third-party app can name one.
 //
-// SEVERAL forms rather than one, because third-party apps genuinely differ
-// in what they put in a payload and a parser must not have to invent what
-// it does not know: a tracker names an account id, a code host a username,
-// a chat backend a user id, and only the engine's own producers know a
-// handle.
-// [Service] tries them in order.
+// SEVERAL forms rather than one, because a producer must not have to invent
+// what it does not know. [Service] tries them in order. An app's own account id
+// is none of them: whose account it is, its parser says, by the seat's handle.
 type Recipient struct {
 	// Handle is the seat's own identity, when the producer knew it.
 	Handle string
 
-	// Role is an exact role name, which subscriptions and schedules use.
-	Role string
-
 	// Email is a plus-address or a declared address.
 	Email string
-
-	// ExternalIDs are the third-party app's own identifiers, tried in the order
-	// given within the notification's own source namespace. A slice
-	// because a payload often carries several candidates — an assignee
-	// id, a reporter login — and which one names a colleague is not
-	// something the parser can tell.
-	ExternalIDs []string
 }
 
 // Valve is the shared per-seat notification rate limiter.
@@ -974,10 +961,8 @@ func (s *Service) held(ctx context.Context, ev *events.Event, r Routed, party Pa
 
 // resolve runs the recipient cascade.
 //
-// Handle, then role, then email, then the third-party app's own ids, most
-// specific first, because each later form is a guess the earlier one did
-// not need to make. A handle names a seat exactly; an external id names one
-// only if somebody registered it.
+// Handle, then email: a handle names a seat exactly, and an address is a guess
+// the handle did not need to make.
 func (s *Service) resolve(reg *Registry, r Routed) (Party, bool) {
 	if reg == nil {
 		return Party{}, false
@@ -987,18 +972,8 @@ func (s *Service) resolve(reg *Registry, r Routed) (Party, bool) {
 			return p, true
 		}
 	}
-	if n := r.To.Role; n != "" {
-		if p, ok := reg.ByRole(n); ok {
-			return p, true
-		}
-	}
 	if e := r.To.Email; e != "" {
 		if p, ok := reg.ByEmail(e); ok {
-			return p, true
-		}
-	}
-	for _, id := range r.To.ExternalIDs {
-		if p, ok := reg.ByExternalID(r.Source, id); ok {
 			return p, true
 		}
 	}

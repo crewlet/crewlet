@@ -386,25 +386,6 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 	switch {
 	case errors.Is(err, ErrNotConfigured):
 		return state, true
-	case errors.Is(err, ErrCredentialRejected):
-		// NOT A WAIT. The case below treats a fault as one because most
-		// are a third-party app briefly unreachable; a refused credential
-		// is refused identically on every pass, so "the engine is working
-		// on it" would tell an operator to wait for what never happens
-		// while the fix is theirs.
-		//
-		// Synthesised as a finding so phase and actor come from the same
-		// [FindingKind.Verdict] table every other kind reads.
-		//
-		// NO Detail: the kind's own sentence is the headline and the
-		// third-party app's words go in LastError below; the raw error in
-		// both printed the same long chain twice.
-		finding := Finding{Kind: FindingCredentialRejected}
-		state.Report = Classify([]Finding{finding})
-		state.Findings = []Finding{finding}
-		state.FindingsRecord = counted(state.Findings)
-		state.Attempts++
-		state.failed(err)
 	case err != nil:
 		// A FAULT IS A WAIT. Almost every one is a third-party app briefly
 		// unreachable, and none of the rest is fixed by giving up. The

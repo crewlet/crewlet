@@ -431,7 +431,7 @@ type CodeChecks struct {
 	// MaxTimeoutSeconds is how long the company lets a check run, whatever its
 	// file says: 0 is [CodeDefaultCheckMaxTimeout]; else [CodeMinCheckMaxTimeout]
 	// to [CodeCheckTimeoutCeiling].
-	MaxTimeoutSeconds int `yaml:"max_timeout_seconds,omitempty" json:"max_timeout_seconds,omitempty" js:"min=60;max=21600" desc:"How long the company lets a check run, whatever its checks file's timeout_seconds: 60..21600 seconds; unset is 3600 — an hour, GitLab CI's and Azure Pipelines' default job timeout, and the longest a hung check holds one of its Gitlet node's check slots."`
+	MaxTimeoutSeconds int `yaml:"max_timeout_seconds,omitempty" json:"max_timeout_seconds,omitempty" js:"min=60;max=21600" desc:"How long the company lets a check run, whatever its checks file's timeout_seconds: 60..21600 seconds; unset is 3600, an hour, and the longest a hung check holds one of its Gitlet node's check slots."`
 }
 
 // MaxTimeout is code.checks.max_timeout_seconds as a duration, THE ONE PLACE its
@@ -462,7 +462,7 @@ func (k CodeChecks) validate(path Path) error {
 		(s < int(CodeMinCheckMaxTimeout/time.Second) || s > int(CodeCheckTimeoutCeiling/time.Second)) {
 		p.add(at(path, "max_timeout_seconds"), ErrOutOfRange,
 			"%d is outside %d..%d seconds (a minute, under which no build finishes its own setup, to six "+
-				"hours, the longest any checks file may ask, GitHub Actions' per-job ceiling), or unset for "+
+				"hours, the longest any checks file may ask), or unset for "+
 				"the default %d", s, int(CodeMinCheckMaxTimeout/time.Second), int(CodeCheckTimeoutCeiling/time.Second),
 			int(CodeDefaultCheckMaxTimeout/time.Second))
 	}

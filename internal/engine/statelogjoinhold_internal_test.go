@@ -350,8 +350,7 @@ func (r *refusingRows) PutPositions(ctx context.Context, row coord.NodePositions
 func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
-	between := &readBetween{fleetRegister: n.back.Fleet}
-	n.back.Fleet = between
+	n.back.Fleet = readBetween{n.back.Fleet}
 	e, back, q := n.start(t), n.back, n.q
 	presentAsDataNode(t, e, e.id)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
@@ -410,9 +409,7 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	between.happens.Store(&starts)
-	s.judgesReadAgain(ctx, running)
-	between.happens.Store(nil)
+	s.judgesReadAgain(onRead(ctx, starts), running)
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("a judgement that the applier's start overtook counts: the node asks %+v", running.runner.LostRead())
 	}
@@ -434,14 +431,12 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			n := openRejoinNode(t)
-			between := &readBetween{fleetRegister: n.back.Fleet}
-			n.back.Fleet = between
+			n.back.Fleet = readBetween{n.back.Fleet}
 			e, back, q := n.start(t), n.back, n.q
 			presentAsDataNode(t, e, e.id)
 			waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 			s := e.core.Load().log
 			quietHeartbeat(s)
-			quietRetention(t, e) // which reads the register as well
 			running, at, last := pushBelowTheFloor(t, e, q)
 			rows := filepath.Join(t.TempDir(), "crewlet-replicated.db")
 			copyAdvancedTo(t, back, running, at, last, rows)
@@ -458,6 +453,14 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			if _, _, err := running.runner.ObserveRead(running.runner.Stance(), &statelog.LostRead{By: statelog.WitnessNode,
 				Read: statelog.HeldRecord{Generation: had.Generation, Seq: had.Seq, StoredAt: had.StoredAt}}); err != nil {
 				t.Fatal(err)
+			}
+			var overtaken atomic.Bool
+			starts := func() { // as the loop that starts beside the beat does, once
+				if !overtaken.Swap(true) {
+					if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
+						t.Error(err)
+					}
+				}
 			}
 			// One that never ticks in its place: it judges when it is asked to, and is held there until the test lets it.
 			ctx, stop := context.WithCancel(t.Context())
@@ -481,6 +484,9 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 					case <-ctx.Done():
 						return
 					}
+					if lacks {
+						ctx = onRead(ctx, starts)
+					}
 					s.judgesReadAgain(ctx, running)
 				})
 			}()
@@ -498,17 +504,6 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			}
 			refuses("on the new rows, before a beat has judged them,")
 			waitUntil(t, 20*time.Second, "the loop to have started", func() bool { return !running.runner.Stance().StoredAt.IsZero() })
-			var overtaken atomic.Bool
-			starts := func() { // as the loop that starts beside the beat does, once
-				if !overtaken.Swap(true) {
-					if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
-						t.Error(err)
-					}
-				}
-			}
-			if lacks {
-				between.happens.Store(&starts)
-			}
 			waitUntil(t, 20*time.Second, "a beat asked for once the rows are replaced", func() bool {
 				select {
 				case <-judged:
@@ -525,6 +520,15 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 				}
 			} else if err := running.runner.StreamIdentity(); err != nil || running.runner.LostRead() != nil {
 				t.Errorf("on rows that hold it, it asks %+v and refuses with %v", running.runner.LostRead(), err)
+			} else {
+				for _, on := range s.running() { // the beat of this test judges that one log alone
+					s.judgesReadAgain(ctx, on)
+				}
+				snap := donatesTo(t, s, t.TempDir())
+				waitUntil(t, 20*time.Second, "a snapshot of the rows once they are judged", func() bool {
+					_, err := snap.Take(ctx)
+					return err == nil
+				})
 			}
 		})
 	}
@@ -537,14 +541,12 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 	t.Parallel()
 	n := openRejoinNode(t)
-	between := &readBetween{fleetRegister: n.back.Fleet}
-	n.back.Fleet = between
+	n.back.Fleet = readBetween{n.back.Fleet}
 	e, back, q := n.start(t), n.back, n.q
 	presentAsDataNode(t, e, e.id)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	s, ctx := e.core.Load().log, t.Context()
 	quietHeartbeat(s)
-	quietRetention(t, e) // which reads the register as well
 	running, at, last := pushBelowTheFloor(t, e, q)
 	rows := filepath.Join(t.TempDir(), "crewlet-replicated.db")
 	copyAdvancedTo(t, back, running, at, last, rows)
@@ -563,14 +565,11 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 	// The judgement reads the register once it has judged the rows. There the swap begins, and is held as it reads that too.
 	joins, goesOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	held := sync.OnceFunc(func() { close(joins); <-goesOn })
-	swaps := func() {
-		between.happens.Store(&held)
-		go func() { done <- e.rejoin(s.run, s) }()
+	swaps := sync.OnceFunc(func() {
+		go func() { done <- e.rejoin(onRead(s.run, held), s) }()
 		<-joins
-	}
-	between.happens.Store(&swaps)
-	s.judgesReadAgain(ctx, running)
-	between.happens.Store(nil)
+	})
+	s.judgesReadAgain(onRead(ctx, swaps), running)
 	began := running.unjudged.Load()
 	running.runner.GivesUpRead() // as where the rows before held it after all
 	close(goesOn)
@@ -585,6 +584,128 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 		lost := running.runner.LostRead()
 		return lost != nil && lost.Read.Seq == had.Seq && !running.unjudged.Load()
 	})
+}
+
+// A NODE THAT STOPS BEFORE A BEAT HAS JUDGED ADOPTED ROWS still says in its own database what it had read itself, not where
+// the donor stands, and its next start asks about that. The donor's newest record is stored later, so written down it would
+// win over what the register says as well. Nor does a snapshot say it, whose manifest the start reads too.
+//
+// Mutations: write at the stop how far the rows reach, judged or not; take a snapshot of rows that nobody has judged.
+func TestAStopBeforeAdoptedRowsAreJudgedKeepsWhatTheNodeHadRead(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e, back, q := n.start(t), n.back, n.q
+	presentAsDataNode(t, e, e.id)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s, ctx := e.core.Load().log, t.Context()
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	running, at, last := pushBelowTheFloor(t, e, q)
+	rows := filepath.Join(t.TempDir(), "crewlet-replicated.db")
+	copyAdvancedTo(t, back, running, at, last, rows)
+	keyed := running.runner.KeyedTo()
+	standUpDonor(t, e, q, rows, statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: last}, keyed)
+
+	name, stream := running.domain.Name(), running.spec.Name
+	had := coord.StoodIn{StreamCreatedAt: keyed, Generation: at.Generation, Seq: last + 1000, StoredAt: keyed.Add(time.Millisecond)}
+	own := statelog.KnownRead{By: statelog.WitnessNode, Stood: had}
+	s.publishing.Lock() // no beat from here to the stop
+	beatEnds := sync.OnceFunc(s.publishing.Unlock)
+	defer beatEnds()
+	s.stood[name] = had
+	s.setOwnRead(stream, own)
+	if err := statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: own}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.rejoin(s.run, s); err != nil {
+		t.Fatalf("rejoin: %v", err)
+	}
+	// On the donor's rows, as the node lets one through where nothing is asked.
+	mustApply(t, e, "a write before the rows are judged", func() (worklet.WriteResult, error) {
+		at := time.Now().UTC()
+		return e.native.Load().writer.WriteDocument(ctx, "op-window", worklet.ProjectSubject("WIN"), "", worklet.Project{
+			V: worklet.DocumentVersion, Key: "WIN", Name: "Window", CreatedAt: at, UpdatedAt: at}, worklet.ChangeProjectCreated, nil)
+	})
+	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
+	later := now.StoredAt.After(had.StoredAt) //fixedwait:stated the broker's instants of two records
+	if err != nil || !later || !running.unjudged.Load() || running.runner.LostRead() != nil {
+		t.Fatalf("the rows reach %+v (%v) and nobody has judged them: %v, want a record stored after %s", now, err,
+			running.unjudged.Load(), had.StoredAt)
+	}
+	_, err = donatesTo(t, s, t.TempDir()).Take(ctx)
+	if why, _ := statelog.Skipped(err); why != statelog.SkipUnjudged {
+		t.Errorf("a snapshot of the rows before they are judged ends in %v, want it skipped as %q", err, statelog.SkipUnjudged)
+	}
+	s.stop()
+	beatEnds()
+	e.Stop(context.Background())
+
+	known, err := statelog.ReadTo(t.Context(), back.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := known[stream].Stood; !statelog.SameStood(got, had) {
+		t.Errorf("stopped, its own database says that it had read %+v, want %+v", got, had)
+	}
+	if lost := n.start(t).core.Load().log.Domain(name).runner.LostRead(); lost == nil || lost.Read.Seq != had.Seq {
+		t.Errorf("started again it asks about %+v, want the record at %d", lost, had.Seq)
+	}
+}
+
+// A SWAP THAT BEGINS WHILE A BEAT READS THE ROWS leaves the beat's word as it was: those can be the donor's already.
+//
+// Mutation: go by the mark as it was before the rows were read.
+func TestABeatThatMeetsASwapSaysNothingOfTheRows(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s, ctx := e.core.Load().log, t.Context()
+	on := s.Domain("tracker")
+	for name, begins := range map[string]bool{"no swap": false, "one begins": true} {
+		running := &runningLog{spec: on.spec, runner: on.runner}
+		running.domain = &readWithin{Domain: on.domain, happens: func() {
+			if begins {
+				running.unjudged.Store(true)
+			}
+		}}
+		if now, own, err := s.readsNow(ctx, running); err != nil || own == begins {
+			t.Errorf("%s: the rows' %+v counts as this node's own word: %v (%v), want %v", name, now, own, err, !begins)
+		}
+	}
+}
+
+// readWithin is a domain while whose rows are read something happens.
+type readWithin struct {
+	statelog.Domain
+	happens func()
+}
+
+func (d *readWithin) Stream() statelog.StreamSpec {
+	d.happens()
+	return d.Domain.Stream()
+}
+
+// A JOIN THAT ADOPTS NOTHING asks for no beat, and leaves no rows to be judged: they are the node's own.
+//
+// Mutations: ask for one after every join; keep the mark.
+func TestAJoinThatAdoptsNothingAsksForNoBeat(t *testing.T) {
+	t.Parallel()
+	e, _, _ := bootRejoinNode(t)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	standsStill(t, s)
+	if err := e.rejoin(s.run, s); err != nil {
+		t.Fatalf("rejoin: %v", err)
+	}
+	if len(s.heartbeatNudge) != 0 {
+		t.Error("a beat is asked for, though no rows were replaced")
+	}
+	for _, running := range s.running() {
+		if running.unjudged.Load() {
+			t.Errorf("%s's rows wait to be judged, though they are the node's own", running.domain.Name())
+		}
+	}
 }
 
 // AN ESTATE THAT WAS OPENED AGAIN asks for a beat too: the file may hold another node's rows.
@@ -616,17 +737,31 @@ func standsStill(t *testing.T, s *stateLog) {
 	waitUntil(t, 20*time.Second, "the heartbeat to stand", func() bool { return len(s.heartbeatNudge) == 0 })
 }
 
-// readBetween is a register on whose reads something else happens first, once it is told what.
-type readBetween struct {
-	fleetRegister
-	happens atomic.Pointer[func()]
+// readBetween is a register where a read under [onRead] has something else happen first.
+//
+// THE CONTEXT SAYS WHAT, not the register: the node's snapshots and its directory read it as well, whenever they are due.
+// One that took what is meant for another read would run it at the wrong moment, or wait for itself.
+type readBetween struct{ fleetRegister }
+
+type onReadKey struct{}
+
+// onRead is ctx for work where happens comes before each of its reads of a [readBetween].
+func onRead(ctx context.Context, happens func()) context.Context {
+	return context.WithValue(ctx, onReadKey{}, happens)
 }
 
-func (r *readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if happens := r.happens.Load(); happens != nil {
-		(*happens)()
+func (r readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+	if happens, ok := ctx.Value(onReadKey{}).(func()); ok {
+		happens()
 	}
 	return r.fleetRegister.Positions(ctx)
+}
+
+func (r readBetween) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if happens, ok := ctx.Value(onReadKey{}).(func()); ok {
+		happens()
+	}
+	return r.fleetRegister.ReadablePositions(ctx)
 }
 
 // handoverFleet hands a pin over to the row that replaces it — the row first,

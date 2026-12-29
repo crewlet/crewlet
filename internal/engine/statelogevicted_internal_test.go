@@ -170,9 +170,10 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
-	gens, given, unread := s.fleetGenerations(t.Context(), rows, s.readFloors(t.Context()),
+	on := s.fleetGenerations(t.Context(), registerRows{read: rows}, s.readFloors(t.Context()),
 		s.openLogs(), map[string]uint32{name: own.Generation})
-	if err := unread[name]; err != nil {
+	gens, given := on.newest, on.given
+	if err := on.unread[name]; err != nil {
 		t.Fatalf("fleetGenerations: %v", err)
 	}
 	if gens[name] != own.Generation {
