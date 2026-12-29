@@ -826,9 +826,13 @@ func (s *mailLoop) beginsOne(who email.Who, to, order string, word email.Word) u
 	return s.beginsFor(&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "maya"}, who, to, order, word)
 }
 
-// beginsFor is [mailLoop.beginsOne] for by.
+// beginsFor is [mailLoop.beginsOne] for by, with the account that is in their seat.
 func (s *mailLoop) beginsFor(by *types.WorkingFor, who email.Who, to, order string, word email.Word) uuid.UUID {
 	s.Helper()
+	account := ""
+	if by != nil {
+		account, _, _ = s.people.In(s.Context(), by.Seat)
+	}
 	address, err := mailtext.ParseAddress(to)
 	if err != nil {
 		s.Fatal(err)
@@ -838,7 +842,7 @@ func (s *mailLoop) beginsFor(by *types.WorkingFor, who email.Who, to, order stri
 		receiver.Seat = "dana"
 	}
 	got, err := s.book.Write(s.Context(), email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Parts", To: receiver, For: by,
-		Body: email.Body{Text: "We need forty rungs.", Order: order, Bytes: []byte("finished")}})
+		ForAccount: account, Body: email.Body{Text: "We need forty rungs.", Order: order, Bytes: []byte("finished")}})
 	if err != nil || got.State != email.StateChecking {
 		s.Fatalf("the first email is %q for %q: %v", got.State, got.Reason, err)
 	}
@@ -930,11 +934,12 @@ func TestWhoHasLeftWakesNobody(t *testing.T) {
 
 // THE NEWS OF AN EMAIL THAT ANSWERS NOBODY IS FOR WHOEVER ASKED FOR IT, within what they held as it was
 // written: a colleague, whoever got the email and though they have left since, an agent, who has no
-// account, and maya herself where nobody asked. One who has left hears nothing, and no wake is sent for
-// them ever. While nobody can tell, it waits. Of one whose words can't be read any more it says the same.
+// account, and maya herself where nobody asked. ONE WHO HAS LEFT THEIR SEAT HEARS NOTHING, and nobody else
+// does who has it by the time that the wake is made. One who had no account may have one by then. While
+// nobody can tell, it waits. Of one whose words can't be read any more it says the same.
 //
 // Mutation: ask whether the receiver is still there, take a seat without an account for one that somebody
-// left, or tell whoever asked by what the email says and not by its row.
+// left, tell it to whoever has the seat, or tell whoever asked by what the email says and not by its row.
 func TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt(t *testing.T) {
 	t.Parallel()
 	pin := []iam.Grant{iam.GrantWorklet}
@@ -948,10 +953,11 @@ func TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt(t *testing.T) {
 	const account = "account of lena"
 	for _, to := range []email.Who{email.WhoOutsider, email.WhoPerson} {
 		for name, c := range map[string]struct {
-			by    *types.WorkingFor
-			sits  map[string]string
-			away  bool // whether the accounts answer nobody for an hour
-			reads error
+			by *types.WorkingFor
+			// sits is who has which seat as it is written, and then as the wake is made, nil for the same.
+			sits, then map[string]string
+			away       bool // whether the accounts answer nobody for an hour
+			reads      error
 			// heard is whether maya is told, and account whose.
 			heard   bool
 			account string
@@ -959,7 +965,10 @@ func TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt(t *testing.T) {
 			"a colleague":                     {by: seat("lena"), sits: map[string]string{"lena": account}, heard: true, account: account},
 			"one that nobody can tell of":     {by: seat("lena"), sits: map[string]string{"lena": account}, away: true, heard: true, account: account},
 			"words that can't be read":        {by: seat("lena"), sits: map[string]string{"lena": account}, reads: errors.New("the file is damaged"), heard: true, account: account},
-			"one who has left":                {by: seat("lena")},
+			"one who has left":                {by: seat("lena"), sits: map[string]string{"lena": account}, then: map[string]string{}},
+			"one whose seat another one has":  {by: seat("lena"), sits: map[string]string{"lena": account}, then: map[string]string{"lena": "account of lee"}},
+			"one who has another seat":        {by: seat("lena"), sits: map[string]string{"lena": account}, then: map[string]string{"lena": "", "lee": account}},
+			"one who has got an account":      {by: seat("ben"), sits: map[string]string{"ben": ""}, then: map[string]string{"ben": "account of ben"}, heard: true, account: "account of ben"},
 			"an agent":                        {by: seat("ben"), sits: map[string]string{"ben": ""}, heard: true},
 			"nobody, while accounts are away": {by: seat("maya"), away: true, heard: true},
 			"somebody the row doesn't say":    {heard: true},
@@ -974,6 +983,9 @@ func TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt(t *testing.T) {
 					}
 					s.book.loses(c.reads)
 					first := s.beginsFor(c.by, to, "tom@parts.example", "Ask them.", email.WordRewriteSecret)
+					if c.then != nil {
+						s.people.alsoSit(c.then)
+					}
 					time.Sleep(16 * time.Minute) // the call that wrote it may be waiting for the word
 					woken, _ := s.since()
 					if wait := c.away && c.by.Seat != "maya" || c.reads != nil; wait {

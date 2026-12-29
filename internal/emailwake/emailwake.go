@@ -146,7 +146,7 @@ func BegunWith(m email.Message, body email.Body, itself bool) Begun {
 }
 
 // Of is the wake for m, whose Text is text. original is where people open it, if anywhere.
-// Whoever asks for the wake adds the Account, which the book does not keep.
+// Whoever asks for the wake adds the Account, as it is by then.
 func Of(m email.Message, text, original string) Request {
 	r := Request{
 		Agent: m.Agent, Email: m.ID, Thread: m.Thread, State: m.State, At: m.At, AnswerBy: m.AnswerBy,

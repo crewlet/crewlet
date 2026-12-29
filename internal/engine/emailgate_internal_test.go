@@ -240,10 +240,12 @@ func TestWhoHasLeftIsWorkedForNoMore(t *testing.T) {
 
 // WHOEVER ASKED FOR AN EMAIL DECIDES WHETHER ITS NEWS STARTS A TURN, which can wait in the inbox for hours,
 // and whoever got it does not: they can have left. No turn starts once the one who asked may not act, or
-// somebody else is in their seat, or the company has no such agent any more. The agent's own accord has
-// nobody who could leave, and asks no accounts. Of a colleague's the turn waits while nobody can tell.
+// somebody else is in their seat, or the company has no such agent any more. One who had no account and got
+// one meanwhile is the same. The agent's own accord has nobody who could leave, and asks no accounts. Of a
+// colleague's the turn waits while nobody can tell.
 //
-// Mutation: ask for the seat of the receiver, or start it for whoever is in the seat by now.
+// Mutation: ask for the seat of the receiver, start it for whoever is in the seat by now, or want no account
+// of one who had none.
 func TestTheTurnOfAFirstEmailsNewsAsksForWhoeverWantedIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -263,6 +265,7 @@ func TestTheTurnOfAFirstEmailsNewsAsksForWhoeverWantedIt(t *testing.T) {
 			"nobody is there":                 {nil, []uuid.UUID{own}},
 			"somebody else is in the seat":    {map[string]string{"lena": "account of lee", "ben": ""}, []uuid.UUID{bens, own}},
 			"one who had an account has none": {map[string]string{"lena": "", "ben": ""}, []uuid.UUID{bens, own}},
+			"one who had none has got one":    {map[string]string{"lena": "account of lena", "ben": "account of ben"}, []uuid.UUID{lenas, bens, own}},
 		} {
 			s.people.alsoSit(c.sits)
 			for _, receiver := range []string{"account of dana", ""} { // who got it is still there, or has left

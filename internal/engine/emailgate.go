@@ -27,7 +27,8 @@ import (
 //     the inbox, whose other mail goes on. To work it now would use it up: a copy starts none.
 //
 // WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what it writes is held to the book once
-// more. Where nobody can tell who wrote it waits, since nothing later asks that again.
+// more. Where nobody can tell whether whom it works for is still there, it waits, since nothing
+// later asks that again.
 
 // emailAskedFor is how long a delivery waits for each of the two answers about its emails. A
 // node without the rows asks one that has them, and a second one where the first is silent, so
@@ -152,13 +153,13 @@ func (e *Engine) emailStands(ctx context.Context, about emailwake.About) (bool, 
 
 // stillAColleague is asked as the wake for m is made: whether the colleague whom its turn works for may
 // still act for the company, and whose account that is. Of an email that answers nobody that is whoever
-// asked for it, and that its receiver has left stops no news of it. Of any other one it is whoever is on
-// its other side, by the address and the seat they had as it came. Nobody but a colleague is trusted with
-// anything that could end.
+// asked for it, by the seat and the account they had then, and that its receiver has left stops no news of
+// it. Of any other one it is whoever is on its other side, by the address and the seat they had as it came.
+// Nobody but a colleague is trusted with anything that could end.
 func (e *Engine) stillAColleague(ctx context.Context, m email.Message) (account string, still bool, err error) {
 	switch {
 	case m.Kind == email.KindFirst || m.Kind == email.KindColleague:
-		return e.stillActs(ctx, m.Agent, m.For)
+		return e.stillActs(ctx, m.Agent, m.For, m.ForAccount)
 	case m.Party.Who != email.WhoPerson:
 		return "", true, nil
 	}
@@ -184,22 +185,27 @@ func (e *Engine) stillTheCompanys(ctx context.Context, handle string, about emai
 	default:
 		by = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: about.Seat}
 	}
-	account, acts, err := e.stillActs(ctx, handle, by)
-	return acts && account == about.Account, err
+	_, still, err := e.stillActs(ctx, handle, by, about.Account)
+	return still, err
 }
 
-// stillActs is whether by, whom agent's work is for, may still act for the company, and by which account.
-// ONLY SOMEBODY IN A SEAT CAN HAVE LEFT IT: the agent is there itself, where it wrote of its own accord,
-// and a stranger, for whom an email counts that says nobody, may do nothing anyway.
-func (e *Engine) stillActs(ctx context.Context, agent string, by *types.WorkingFor) (account string, acts bool, err error) {
+// stillActs is whether by, whom agent's work is for and who had the account then, may still act for the
+// company, and which account they have now. WHO IS IN THEIR SEAT CAN BE SOMEBODY ELSE BY NOW, which the
+// account tells. One who had none is known by the seat alone, and may have got one since. ONLY SOMEBODY IN
+// A SEAT CAN HAVE LEFT IT: the agent is there itself, where it wrote of its own accord, and a stranger, for
+// whom an email counts that says nobody, may do nothing anyway.
+func (e *Engine) stillActs(ctx context.Context, agent string, by *types.WorkingFor, then string) (
+	account string, still bool, err error) {
+
 	as := types.ActingAs(agent, "", "", nil, by)
 	if as.Kind != types.ActsAsSeat {
 		return "", true, nil
 	}
-	if account, acts, err = e.emailPeople().In(ctx, as.Seat); err != nil {
+	account, acts, err := e.emailPeople().In(ctx, as.Seat)
+	if err != nil {
 		return "", false, leftUnread(err)
 	}
-	return account, acts, nil
+	return account, acts && (then == "" || account == then), nil
 }
 
 // leftUnread is that nobody can tell now whether a colleague has left.
