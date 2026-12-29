@@ -308,11 +308,12 @@ func TestACheckComesToItsWordThroughTheCompanysModels(t *testing.T) {
 // AN EMAIL IS READ WITH WHAT ITS WRITER WROTE BEFORE in the conversation, the newest first and each below the
 // name that they gave, by both models: all that was let in, so not what was refused. Where one of them can't
 // be read or is gone there is no word and no model is asked, since the email could be the second half of what
-// stood there. Of long ones no more is read than the check shows, or the time of a check would go by with their
-// files.
+// stood there. ONE THAT IS LOST FOR GOOD KEEPS NOBODY WAITING FOR LONGER THAN AN HOUR: then both are asked, and
+// shown that it stood there. Of long ones no more is read than the check shows, or the time of a check would go
+// by with their files.
 //
-// Mutation: ask without them or without a name, pass over what can't be read or is gone, name no reason of its
-// own for that, also where whoever asked has gone, or read them all.
+// Mutation: ask without them or without a name, pass over what can't be read or is gone, at once or without a
+// word of it, name no reason of its own for that, also where whoever asked has gone, or read them all.
 func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	t.Parallel()
 	b := &threeAtATime{sharedBook: newSharedBook()}
@@ -348,8 +349,9 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		}
 	}
 	var goes context.CancelFunc // whoever asked last
-	// asks has an email checked, and is what both models were shown of what came before it.
-	asks := func(a email.Arrival) (before string, asked int, err error) {
+	// asks has a server that has just started check an email, and once more each so long after the first time. It
+	// is what both models were shown of what came before it.
+	asks := func(a email.Arrival, again ...time.Duration) (before string, asked int, err error) {
 		t.Helper()
 		ctx, leave := context.WithCancel(t.Context())
 		defer leave()
@@ -358,6 +360,10 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": other})
 		r.e.email.book = b
 		_, _, err = r.In(ctx, a.Case)
+		for _, after := range again {
+			r.e.clock = fixedClock(budgetNow.Add(after))
+			_, _, err = r.In(ctx, a.Case)
+		}
 		for i, seen := range slices.Concat(big.Seen(), other.Seen()) {
 			fences := provenance.Passages(seen.Messages[1].Content, provenance.SourceEmail)
 			shown := ""
@@ -408,6 +414,16 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		if asked != 0 || !errors.Is(err, c.err) {
 			t.Errorf("with %s %d models are asked: %v", what, asked, err)
 		}
+	}
+	b.reads = func(text string) (string, error) {
+		if text == "Step one is this." {
+			return "", emaildomain.ErrUnreadable
+		}
+		return text, nil
+	}
+	want := "⟦name⟧ Dana, email 2\nStep two is that.\n\n" + mailcheck.Lost("Dana, email 0")
+	if before, asked, err := asks(last, time.Hour); strings.TrimSpace(before) != strings.TrimSpace(want) || asked != 2 || err != nil {
+		t.Errorf("an hour after one of them was lost the last email is read behind %q by %d models: %v", before, asked, err)
 	}
 
 	reads := 0

@@ -144,7 +144,7 @@ One check has 90 seconds, with both its looks and its time in line. A member of 
 - breaks off;
 - has nothing left to spend, or nobody can read what is left.
 
-An email that comes in waits too while nobody can read what was written before it in its conversation. No model is asked about it then.
+An email that comes in waits too while nobody can read what was written before it in its conversation. No model is asked about it then. **But an earlier email whose file is lost holds up the later ones for an hour at most**, on each server from its first failure to read it. Then the models are asked without it, and are told that one is missing. What an agent wrote is checked so too, but never without [the newest email that it answers](#until-it-may-leave). The alarm [`objects_missing`](object-store.md#alarms) names the file, and once that is back the next check reads it again.
 
 The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason.
 
@@ -331,7 +331,7 @@ What an agent wrote waits until [the check](#the-checks) says that it may leave.
 - three checks had [no word](#without-a-word) for it from a model that works, or none came to a word for a day. A time in which no model could be asked is no part of that day;
 - it has ended the server that was checking it, four times in a row;
 - it is for one of your people, and nobody active in the company has that address any more;
-- for a day no server could read it, or an email in its thread that the check needs, because a file is gone. Until then it waits, and goes on once the file is back;
+- for a day no server could read it, or the newest email that it answers, because a file is gone. Until then it waits, and goes on once the file is back. Any other email that the other side wrote in that conversation and that is lost [holds it up for an hour](#without-a-word) and no longer;
 - whoever waits for it has waited for 24 hours, and for an hour a server that could send it hasn't been able to read it, whatever the reason.
 
 **Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours, unless there is one that [only can't leave yet](#what-holds-email-up): `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it, and not a word in it is the other side's: its subject is `Your email to Example Ltd`, and never theirs. So no model checks it. It still stands in their conversation, since it names the emails before it. The writer of a [stray](#who-wrote) never gets it.

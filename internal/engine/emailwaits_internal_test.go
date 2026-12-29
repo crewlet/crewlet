@@ -412,13 +412,13 @@ func (b *threeAtATime) Body(ctx context.Context, id uuid.UUID) (email.Body, erro
 // THE CHECK IS TOLD WHAT AN EMAIL ANSWERS: every word that the other side wrote in the thread, however many
 // emails that was, the newest first, and none of the agent's own, or a number that the agent made up would be
 // borne out by its earlier email. The subject of an answer is theirs, and not said to be the
-// agent's. None is passed over that can't be read or is gone, since it could be the source that the check looks
-// for, and neither is one that another server took a moment ago. Of a long thread no more is read than the
-// check compares.
+// agent's. None is passed over at the first try that can't be read or is gone, since it could be the source that
+// the check looks for, and neither is one that another server took a moment ago. Of a long thread no more is
+// read than the check compares.
 //
 // Mutation: read one page of a long thread, or fifty emails of it, or all of it however long, take our own
-// emails for theirs, hand on the subject of an answer, pass over what can't be read or is gone, or go by what
-// this server has.
+// emails for theirs, hand on the subject of an answer, pass over at once what can't be read or is gone, or go by
+// what this server has.
 func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	t.Parallel()
 	b := &threeAtATime{sharedBook: newSharedBook()}
@@ -514,6 +514,190 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	l, err = new(Engine).letterOf(t.Context(), b, write(email.Draft{Subject: "Plan B", To: dana, Body: finishedEmail(answerNo(9))}))
 	if err != nil || l.Kind != email.KindColleague || l.Subject != "Plan B" || l.Theirs != "" {
 		t.Errorf("the check of an email that answers nobody (%s) has the subject %q and %q of theirs: %v", l.Kind, l.Subject, l.Theirs, err)
+	}
+}
+
+// AN EARLIER EMAIL THAT IS LOST KEEPS NO CHECK WAITING FOR LONGER THAN AN HOUR, in either direction. Then the
+// check goes on without it, is shown below its name that it stood there, and the log has its number. THE HOUR RUNS
+// FROM THE FIRST FAILURE until that email can be read again or is erased, however far apart the tries are, for all
+// that are lost at once, and on each server anew. A store that is away begins no such hour and ends none, and one
+// that is erased is never passed over. Nor is the email that is answered, by the answer to it alone.
+//
+// Mutation: go on at once or never, forget the first failure where the tries lie apart or the store goes away, or
+// remember it where the email was read since, take a store that is away or an email that is erased for one that is
+// lost, begin the hour of one behind that of another, on its page or on the next, leave out the remark or the
+// name, log nothing, or at each try, go on without what is answered, or not without the newest one on the way in.
+func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
+	logs := captureLogs(t)
+	const emails = 7 // on three pages
+	b := &threeAtATime{sharedBook: newSharedBook()}
+	from, err := mailtext.ParseAddress("dana@client.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	says := func(i int) (name, text string) { return fmt.Sprintf("Dana %d", i), fmt.Sprintf("Question %d.", i) }
+	var ids []string
+	// comes is the next email of the conversation, as a door has it before its check.
+	comes := func() email.Arrival {
+		t.Helper()
+		b.passes(time.Second)
+		id := fmt.Sprintf("%d@client.example", len(ids))
+		name, text := says(len(ids))
+		a := email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoPerson, Seat: "dana", Address: from, Name: name}, Copy: text},
+			With: "prompt 1", SPF: true, Own: true, Kind: email.KindMail, Subject: "Plan A", MessageID: id, Refers: slices.Clone(ids),
+			To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
+			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
+		stands, err := b.Look(t.Context(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, a.Joins = append(ids, id), stands.Joins
+		return a
+	}
+	message := func(is email.Standing, err error, want email.State) email.Message {
+		t.Helper()
+		found, _, unread := b.List(t.Context(), email.Filter{ID: is.ID})
+		if err != nil || unread != nil || is.State != want || len(found) != 1 {
+			t.Fatalf("premise: an email is %q for %q, want %q: %v", is.State, is.Reason, want, errors.Join(err, unread))
+		}
+		return found[0]
+	}
+	var newest email.Message
+	for range emails {
+		is, err := b.Take(t.Context(), comes())
+		newest = message(is, err, email.StateAccepted)
+	}
+	next := comes()
+	is, err := b.Write(t.Context(), email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Thread: newest.Thread, Answers: newest.ID,
+		Body: finishedEmail(answerNo(1))})
+	answer := message(is, err, email.StateChecking)
+
+	now := budgetNow
+	starts := func() *Engine {
+		e := new(Engine)
+		e.clock, e.email.book = func() time.Time { return now }, b
+		return e
+	}
+	// fails is what of the conversation can't be read, and why.
+	type fails struct {
+		why   error
+		those []int
+	}
+	// loses has that be so from now on.
+	loses := func(f fails) {
+		b.reads = func(text string) (string, error) {
+			for _, i := range f.those {
+				if _, its := says(i); text == its {
+					return "", f.why
+				}
+			}
+			return text, nil
+		}
+	}
+	number := func(i int) string { return next.Joins.Emails[emails-1-i].ID.String() }
+	// without is the conversation as a check is shown it that goes on without those, and the line of the log for it.
+	without := func(f fails) (_ string, lines []string) {
+		var shown strings.Builder
+		var numbers []string
+		for i := emails - 1; i >= 0; i-- {
+			name, text := says(i)
+			if slices.Contains(f.those, i) {
+				shown.WriteString(mailcheck.Lost(name))
+				numbers = append(numbers, number(i))
+			} else {
+				shown.WriteString(mailcheck.Before(name, text))
+			}
+		}
+		if len(numbers) > 0 {
+			lines = []string{fmt.Sprint(numbers)}
+		}
+		return shown.String(), lines
+	}
+	// logged is what each line of the log names, from this one on, that a check goes on without.
+	logged := func(from int) (lines []string) {
+		for _, line := range logs.records(t)[from:] {
+			if line["msg"] == "email_checked_without_earlier" {
+				lines = append(lines, fmt.Sprint(line["earlier"]))
+			}
+		}
+		return lines
+	}
+
+	gone := fmt.Errorf("its file is gone: %w", emaildomain.ErrUnreadable)
+	none, one, two := fails{}, fails{gone, []int{1}}, fails{gone, []int{1, 5}}
+	away, erased := fails{errors.New("the store is away"), []int{1}}, fails{email.ErrLost, []int{1}}
+	const later, goesOn = false, true
+	type try struct {
+		after time.Duration // the one before it
+		fails
+		goes bool // on, without what can't be read
+	}
+	for name, tries := range map[string][]try{
+		"the tries lie hours apart":    {{0, two, later}, {3 * time.Hour, two, goesOn}},
+		"the tries lie close together": {{0, one, later}, {40 * time.Minute, one, later}, {19 * time.Minute, one, later}, {time.Minute, one, goesOn}},
+		"a second one is lost later":   {{0, one, later}, {30 * time.Minute, two, later}, {40 * time.Minute, two, later}, {20 * time.Minute, two, goesOn}},
+		"it is back within the hour":   {{0, one, later}, {59 * time.Minute, none, goesOn}},
+		"it is back after the hour":    {{0, one, later}, {time.Hour, one, goesOn}, {time.Hour, none, goesOn}},
+		"it is back, and lost again":   {{0, one, later}, {50 * time.Minute, none, goesOn}, {50 * time.Minute, one, later}, {time.Hour, one, goesOn}},
+		"it is erased":                 {{0, one, later}, {time.Hour, erased, later}, {24 * time.Hour, erased, later}, {time.Minute, one, later}},
+		"the store is away for a day":  {{0, away, later}, {24 * time.Hour, away, later}, {time.Minute, one, later}, {time.Hour, one, goesOn}},
+		"the store goes away as well":  {{0, one, later}, {24 * time.Hour, away, later}, {time.Minute, one, goesOn}},
+	} {
+		for direction, check := range map[string]func(e *Engine) (string, error){
+			"in": func(e *Engine) (string, error) { return emailChecker{e}.earlier(t.Context(), next.Joins.Emails) },
+			"out": func(e *Engine) (string, error) {
+				l, err := e.letterOf(t.Context(), b, answer)
+				return l.Theirs, err
+			},
+		} {
+			t.Run(name+", "+direction, func(t *testing.T) {
+				e := starts()
+				for i, c := range tries {
+					now = now.Add(c.after)
+					loses(c.fails)
+					want, lines, why := "", []string(nil), c.why
+					if c.goes {
+						want, lines = without(c.fails)
+						why = nil
+					}
+					before := len(logs.records(t))
+					if shown, err := check(e); shown != want || !errors.Is(err, why) {
+						t.Errorf("at try %d the check is shown %q, want %q, and waits for %v, want %v", i+1, shown, want, err, why)
+					}
+					if got := logged(before); !slices.Equal(got, lines) {
+						t.Errorf("at try %d the log says that a check goes on without %q, want %q", i+1, got, lines)
+					}
+				}
+				loses(one)
+				if shown, err := check(starts()); !errors.Is(err, gone) || !strings.Contains(err.Error(), number(1)) {
+					t.Errorf("a server that has just started goes on at once with %q, or doesn't say which email it waits for: %v", shown, err)
+				}
+			})
+		}
+	}
+
+	e := starts()
+	loses(fails{gone, []int{emails - 1}})
+	for _, after := range []time.Duration{0, 3 * time.Hour, 24 * time.Hour} {
+		now = now.Add(after)
+		if _, err := e.letterOf(t.Context(), b, answer); !errors.Is(err, gone) || errors.Is(err, errEarlierAwaited) {
+			t.Errorf("%s after the last try the email that is answered counts as one before it: %v", after, err)
+		}
+	}
+	// THE NEXT EMAIL OF THEIRS WAITS FOR IT AS FOR ANY OTHER, though it is the newest, or the only one before it.
+	// A server that has failed to read it for that answer since yesterday waits no more.
+	name, _ := says(emails - 1)
+	for _, those := range [][]email.Earlier{next.Joins.Emails, next.Joins.Emails[:1]} {
+		other := starts()
+		if _, err := (emailChecker{other}).earlier(t.Context(), those); !errors.Is(err, errEarlierAwaited) {
+			t.Errorf("behind %d emails, of which the newest is lost, another server doesn't wait: %v", len(those), err)
+		}
+		now = now.Add(emailTextAwaited)
+		for _, server := range []*Engine{e, other} {
+			if shown, err := (emailChecker{server}).earlier(t.Context(), those); err != nil || !strings.HasPrefix(shown, mailcheck.Lost(name)) {
+				t.Errorf("behind %d emails, of which the newest has been lost for an hour, a check is shown %q: %v", len(those), shown, err)
+			}
+		}
 	}
 }
 

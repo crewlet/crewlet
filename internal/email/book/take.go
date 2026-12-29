@@ -63,8 +63,8 @@ func Reasons(out bool) []string {
 // shown, and which models with which prompt. A word is about exactly that. Neither the agent
 // nor the address that brought it is in it, nor its Message-ID and date, so the same words
 // sent twice cost one check, unless others of his were read with them ([email.Joined]).
-// One thing that a model is shown is left out: whether an agent has answered the writer before. The
-// answer to one of his emails changes it, and the copy that comes next would be judged anew.
+// Two things that a model is shown are left out, or the next copy would be judged anew: whether an
+// agent has answered the writer before, and whether one of those others is lost ([email.Case.Earlier]).
 func Prints(a email.Arrival) (same, word [32]byte) {
 	says, address := a.Printed(), a.Writer.Address.Key()
 	text := string(says.Sum[:])

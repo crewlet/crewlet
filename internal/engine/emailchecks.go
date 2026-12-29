@@ -121,20 +121,21 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 }
 
 // earlier is what those say, as much of it as the check reads. WHERE NOBODY CAN SAY WHAT THAT WAS, NO MODEL IS
-// ASKED: it would find the second half of an order harmless.
+// ASKED: it would find the second half of an order harmless. One that is lost holds that up for an hour and no
+// longer ([Engine.theirWords]).
 func (c emailChecker) earlier(ctx context.Context, those []email.Earlier) (string, error) {
 	if len(those) == 0 {
 		return "", nil
 	}
-	var words strings.Builder
+	var words earlierWords
 	emails, err := c.e.allEmails()
 	if err == nil {
-		err = theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
+		err = c.e.theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
 	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", &emailNoWord{Why: whyOver(ctx, noWordUnread)}, err)
 	}
-	return words.String(), nil
+	return words.all(ctx), nil
 }
 
 // Out checks an email that an agent wrote ([mailcheck.Out]), also against what the company

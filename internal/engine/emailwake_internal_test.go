@@ -23,7 +23,9 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/book/booktest"
+	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -721,6 +723,27 @@ func TestAnAgentHearsWhatBecameOfAnEmailThatCantBeRead(t *testing.T) {
 	if said := strings.Count(logs.buf.String(), "email_told_without_text"); said != 1 {
 		t.Errorf("the log says %d times that an email was told of without its text, want once", said)
 	}
+}
+
+// WHAT NOBODY COULD HAND OVER FOR A DAY HOLDS UP NO CHECK FOR ONE MORE HOUR. Whoever wrote it has the fixed
+// sentence by then, and their answer to that is checked at once, without the email that is lost.
+//
+// Mutation: begin the hour of a lost email with the first check that asks for it.
+func TestAnEmailThatCouldNotBeHandedOverHoldsUpNoCheck(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
+		s.book.loses(fmt.Errorf("its file is gone: %w", emaildomain.ErrUnreadable))
+		lost := s.takes(email.WhoOutsider, "maya")
+		time.Sleep(book.AnswerWithin + emailEvery)
+		if m := s.message(lost); m.State != email.StateClosed || m.Reason != book.ReasonSentence {
+			t.Fatalf("premise: after a day it is %q for %q, want closed with the fixed sentence", m.State, m.Reason)
+		}
+		shown, err := emailChecker{s.e}.earlier(t.Context(), []email.Earlier{{ID: lost, Name: "Tom"}})
+		if err != nil || shown != mailcheck.Lost("Tom") {
+			t.Errorf("the check of their next email is shown %q of it, want that it is lost: %v", shown, err)
+		}
+	})
 }
 
 // THE WAKE OF AN ANSWER BRINGS WHAT MAYA WROTE FIRST, and who had asked her to, whether it went to
