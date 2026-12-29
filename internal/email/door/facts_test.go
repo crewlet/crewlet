@@ -98,7 +98,7 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		return line
 	}
 	// The return addresses, each at the domain of the server that brings the email.
-	const eves, toms, another = "eve@evil.example", "tom@customer.example", "help@customer.example"
+	const eves, toms, another = "eve@evil.example", "tom@customer.example", "bounces+17@customer.example"
 	const maya = "maya@" + domain
 	tom, now := address(toms), time.Now()
 	hundred := slices.Repeat(to("somebody@customer.example"), mailread.MaxRecipients)
@@ -128,7 +128,7 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		{"without a date", eves, nil, to(maya), nil, time.Time{}, []string{openDate}},
 		{"divided by Eve", eves, []mailproof.Line{mailproof.LineContentType}, to(maya), nil, now, []string{openText}},
 		{"decoded by Eve", eves, []mailproof.Line{mailproof.LineContentTransferEncoding}, to(maya), nil, now, []string{openText}},
-		{"sent on by another mailbox at his company", another, mailproof.Lines, to(maya), nil, now, []string{openTo, openDate, openText}},
+		{"his own server brings it under an address for this email alone", another, mailproof.Lines, to(maya), nil, now, nil},
 	} {
 		returns := address(c.returns)
 		proof := mailproof.Result{Writer: tom, Proven: mailproof.Yes, Unproven: c.unproven, SPF: holds(returns.Domain()),
@@ -138,8 +138,8 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		}
 		m := mailread.Message{Header: mailread.Header{To: c.to, Cc: c.cc, Date: c.date}}
 		var got []string
-		for _, f := range facts(proof, isFromOwn(proof, returns), "mail.customer.example", m, []string{"example.com"},
-			email.Party{Who: email.WhoOutsider, Address: tom}) {
+		w := email.Party{Who: email.WhoOutsider, Address: tom}
+		for _, f := range facts(proof, isFromOwn(proof, returns, w), "mail.customer.example", m, []string{"example.com"}, w) {
 			if got = append(got, f.Name); f.Value != "" {
 				t.Errorf("%s: %q has an example", c.what, f.Name)
 			}

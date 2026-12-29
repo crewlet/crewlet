@@ -213,7 +213,7 @@ func (n *node) records(t testing.TB) []emaildomain.Record {
 // by each of its keys. A field the book gains and the table has no column for is lost at the
 // next server, with nothing to say so.
 //
-// Mutation: leave one field out of split or of joined.
+// Mutations, each red: leave one field out of split, of joined or of equal.
 func TestEveryFieldOfARowComesBack(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -232,6 +232,22 @@ func TestEveryFieldOfARowComesBack(t *testing.T) {
 		}
 		if got := fmt.Sprintf("%+v", rows[0]); got != fmt.Sprintf("%+v", want) {
 			t.Errorf("by %s it came back as\n%s\nand was written as\n%+v", c, got, want)
+		}
+	}
+	// WHAT IS SEALED TOGETHER IS SEALED ANEW WHERE ONE WORD OF IT CHANGES, whichever that is.
+	for what, change := range map[string]func(*book.Row){
+		"address": func(r *book.Row) { r.Party.Address = address(t, "john@customer.example") },
+		"name":    func(r *book.Row) { r.Party.Name = "John Doe" }, "seat": func(r *book.Row) { r.Party.Seat = "john" },
+		"proof": func(r *book.Row) { r.Party.Proof = "DKIM" }, "doubt": func(r *book.Row) { r.Party.Doubt = email.DoubtDate },
+		"own": func(r *book.Row) { r.Own = false }, "return address": func(r *book.Row) { r.Return = address(t, "r2@agents.example.com") },
+		"subject": func(r *book.Row) { r.Subject = "Invoice 4712" }, "message id": func(r *book.Row) { r.MessageID = "msg-2@customer.example" },
+		"thread": func(r *book.Row) { r.Refers = nil },
+	} {
+		if err := n.move(t.Context(), want.ID, func(r *book.Row) { change(r); want = *r }); err != nil {
+			t.Fatalf("change the %s: %v", what, err)
+		}
+		if got := n.found(t, book.ColumnID, want.ID.String()); len(got) != 1 || fmt.Sprintf("%+v", got[0]) != fmt.Sprintf("%+v", want) {
+			t.Errorf("with another %s alone it came back as\n%+v\nand was written as\n%+v", what, got, want)
 		}
 	}
 	// A STEP moves what a step moves and leaves the rest.

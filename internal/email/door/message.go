@@ -222,10 +222,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 		return d.refuse(ctx, a, v)
 	}
-	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
-	sent, fromOwn := doubt(proof, t.from, t.to, m.Header), isFromOwn(proof, t.from)
-	a.SPF = proof.SPF.Proves() == mailproof.Yes
-	a.Own = a.SPF && sent == ""
+	a.Writer.Address, a.Writer.Name, a.SPF = proof.Writer, proof.Name, proof.SPF.Proves() == mailproof.Yes
 	own, err := d.asks.Company.Own(ctx)
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)
@@ -235,13 +232,16 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		if o == FromHere {
 			// The agents' own domain lists this very server, so SPF shows nobody there who came
 			// from outside ([email.Message.SPF]).
-			a.SPF, a.Own = false, false
+			a.SPF = false
 		}
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
+	sent := doubt(proof, t.from, t.to, m.Header)
+	a.Own = a.SPF && sent == ""
 	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof, sent); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
+	fromOwn := isFromOwn(proof, t.from, a.Writer)
 	isProgram := a.Writer.Who.Program() // which nobody lists but for its notices
 	if to.Private() && !isProgram {
 		return verdict{Outcome: Dropped}
@@ -312,7 +312,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	v := d.take(ctx, a, Accepted)
-	if v.Outcome == Accepted && !a.New && a.Own { // or a stranger sends on what somebody known wrote
+	if v.Outcome == Accepted && !a.New && fromOwn { // or a stranger sends on what somebody known wrote
 		d.places.know(t.network)
 	}
 	return v

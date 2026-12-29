@@ -57,7 +57,7 @@ func TestOnlyWhatIsSentHereNowIsSentHereNow(t *testing.T) {
 		{"nearly a week ago", dana, []string{maya}, to(maya), nil, now.Add(-7*24*time.Hour + time.Hour), nil, ""},
 		{"over a week ago", dana, []string{maya}, to(maya), nil, now.Add(-7*24*time.Hour - time.Hour), nil, email.DoubtDate},
 		{"by a clock that runs ahead", dana, []string{maya}, to(maya), nil, now.Add(23 * time.Hour), nil, ""},
-		{"in two days", dana, []string{maya}, to(maya), nil, now.Add(48 * time.Hour), nil, email.DoubtDate},
+		{"in a day and an hour", dana, []string{maya}, to(maya), nil, now.Add(25 * time.Hour), nil, email.DoubtDate},
 		{"without a date", dana, []string{maya}, to(maya), nil, time.Time{}, nil, email.DoubtDate},
 		{"with a date that nobody signed", dana, []string{maya}, to(maya), nil, now, date, email.DoubtDate},
 	} {
@@ -72,23 +72,28 @@ func TestOnlyWhatIsSentHereNowIsSentHereNow(t *testing.T) {
 	}
 }
 
-// TestOnlyTheirOwnServerBringsItForThem: a server that the writer's domain lists, and with their own
-// return address. Without either it can be a copy that somebody sends on.
+// TestTheirOwnServerBringsItForThem: a server that the writer's domain lists, whatever the return
+// address is, since many an honest one is made for that email alone. Only where the address is a
+// colleague's who isn't seen to have sent it that server can be sending it on, and another return
+// address says so.
 //
-// Mutations, each red: ask SPF alone; ask the return address alone.
-func TestOnlyTheirOwnServerBringsItForThem(t *testing.T) {
+// Mutations, each red: ask SPF alone; ask the return address of everybody; ask it alone.
+func TestTheirOwnServerBringsItForThem(t *testing.T) {
 	t.Parallel()
-	const dana = "dana@example.com"
+	const dana, another = "dana@example.com", "bounces+17@example.com"
 	unlisted := mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.Yes}
 	for _, c := range []struct {
 		spf     mailproof.Proof
 		returns string
+		doubt   email.Doubt
 		want    bool
 	}{
-		{holds("example.com"), dana, true}, {holds("example.com"), "help@example.com", false}, {unlisted, dana, false},
+		{holds("example.com"), dana, "", true}, {holds("example.com"), another, "", true}, {unlisted, dana, "", false},
+		{holds("example.com"), dana, email.DoubtReceiver, true}, {holds("example.com"), another, email.DoubtReturn, false},
+		{unlisted, dana, email.DoubtProof, false},
 	} {
-		if got := isFromOwn(mailproof.Result{Writer: address(dana), SPF: c.spf}, address(c.returns)); got != c.want {
-			t.Errorf("with %+v and the return address %s her own server brought it for her: %v", c.spf, c.returns, got)
+		if got := isFromOwn(mailproof.Result{Writer: address(dana), SPF: c.spf}, address(c.returns), email.Party{Doubt: c.doubt}); got != c.want {
+			t.Errorf("with %+v, the return address %s and the doubt %q her own server brought it for her: %v", c.spf, c.returns, c.doubt, got)
 		}
 	}
 }

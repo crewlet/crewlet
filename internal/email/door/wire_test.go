@@ -273,6 +273,41 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 	}
 }
 
+// TestAnotherReturnAddressMakesNoCopy: a listed system or a help desk has each email go back to
+// an address of its own if it can't be delivered, as one does that somebody sends on, and signs few
+// lines. A server that its domain lists brought it all the same. So two notices with the same words
+// on one day are two, the check hears of nothing odd, and their network is known from the first on.
+func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ at, to string }{{listed, bills}, {"customer.example", "maya"}} {
+		w := realWorld(t)
+		w.txt[listed+"."] = "v=spf1 ip4:" + tom.String() + " -all"
+		w.standing(func(s *email.Standing) { s.New = false }) // an agent has answered the help desk
+		d, signed := w.door(), w.signsFor(c.at, "From", "To", "Subject", "MIME-Version", "Content-Type")
+		for i := range 2 {
+			result := deliver(t, d, tom, smtptalk.Delivery{
+				Name: "mail." + c.at, From: address(fmt.Sprintf("bounces+%d@%s", i, c.at)), To: address(c.to + "@" + domain),
+				Message: strings.NewReader(signed(strings.Join([]string{
+					"From: noreply@" + c.at, "To: " + c.to + "@" + domain, "Subject: Backup failed",
+					"Date: " + time.Now().Add(time.Duration(i)*time.Second).Format(time.RFC1123Z), fmt.Sprintf("Message-ID: <%d@%s>", i, c.at),
+					"MIME-Version: 1.0", "Content-Type: text/plain", "", "The backup failed.", ""}, "\r\n"))),
+			})
+			w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
+			if !d.places.known[email.NetworkOf(tom).Near] {
+				t.Errorf("%s has written, and its network isn't known", c.at)
+			}
+		}
+		if n := len(w.has()); n != 2 {
+			t.Errorf("of two notices of %s with the same words the book has %d", c.at, n)
+		}
+		for _, a := range w.taken() {
+			if len(a.Facts) != 0 {
+				t.Errorf("of a notice of %s the check is told %+v", c.at, a.Facts)
+			}
+		}
+	}
+}
+
 // TestAColleaguesEmailIsTheirsOnlyAsTheySentIt: Dana's domain lists her own way out and a server
 // that sends on what comes for another mailbox there. Both bring what she signed, so SPF and her
 // signature hold on each email here. It is hers only as she sent it to this agent, now. Any other

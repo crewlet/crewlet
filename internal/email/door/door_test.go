@@ -81,16 +81,18 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 
 // THE BOOK TAKES AN EMAIL THAT SPF PROVES FOR ONE FROM OUTSIDE, and says by it that other mail
 // servers reach this one. One from the agents' own domain can come from this very server, which that
-// domain lists. Any other shows it, also where a rule refuses it.
+// domain lists, so nobody is seen to have sent it here either. Any other shows it, also where a rule
+// refuses it.
 //
-// Mutation: tell the book of SPF as it is proven.
+// Mutations, each red: tell the book of SPF as it is proven; ask who sent it before that rule.
 func TestAnEmailFromTheAgentsDomainShowsNobodyOutside(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
+	w, letter := newWorld(t), letterTo("maya")
 	w.message.Files = []mailread.File{{Kind: mailread.KindProgram}}
-	w.hears(brings(w.door(), letterTo("maya")), Program)
+	w.hears(brings(w.door(), letter), Program)
 	w.proof.Writer = address("maya@" + domain)
-	w.hears(brings(w.door(), letterTo("maya")), FromHere)
+	letter.from = "maya@" + domain
+	w.hears(brings(w.door(), letter), FromHere)
 	if took := w.taken(); len(took) != 2 || !took[0].SPF || !took[0].Own || took[1].SPF || took[1].Own {
 		t.Errorf("the book was told %+v", took)
 	}
@@ -271,28 +273,37 @@ func TestTheSameWordsEachDayAreAnEmailEachDay(t *testing.T) {
 
 // TestWhatNobodySignedMakesNoNewEmail: whoever has an email that its writer signed can send it on
 // again and again, each time with another ID or date where the signature is not over that. It is
-// one email all the same, and one a day where the signature is over neither. What the writer's
-// own server brings is as he wrote it.
+// one email all the same, and one a day where the signature is over neither. What a server of the
+// writer's brings is as he wrote it, whatever its return address, as at a help desk. Only one that
+// brings the email of a colleague's who isn't seen to send it can be sending that on.
 func TestWhatNobodySignedMakesNoNewEmail(t *testing.T) {
 	const id, date = mailproof.LineMessageID, mailproof.LineDate
-	const eves, toms = "eve@evil.example", "tom@customer.example"
+	const eves, toms, another = "eve@evil.example", "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
-		what      string
-		returns   string
-		open      []mailproof.Line
-		id, date  bool // which of them is another one each time
-		want      Outcome
-		wantLater Outcome // a day later
+		what        string
+		returns     string
+		isColleague bool
+		open        []mailproof.Line
+		id, date    bool // which of them is another one each time
+		want        Outcome
+		wantLater   Outcome // a day later
 	}{
-		{"another ID", eves, []mailproof.Line{id}, true, false, Again, Again},
-		{"another date", eves, []mailproof.Line{date}, false, true, Again, Again},
-		{"another ID and date", eves, []mailproof.Line{date, id}, true, true, Again, Accepted},
-		{"another ID and date of the writer's", toms, []mailproof.Line{date, id}, true, true, Accepted, Accepted},
+		{"another ID", eves, false, []mailproof.Line{id}, true, false, Again, Again},
+		{"another date", eves, false, []mailproof.Line{date}, false, true, Again, Again},
+		{"another ID and date", eves, false, []mailproof.Line{date, id}, true, true, Again, Accepted},
+		{"another ID and date of the writer's", toms, false, []mailproof.Line{date, id}, true, true, Accepted, Accepted},
+		{"another ID and date of a help desk's", another, false, []mailproof.Line{date, id}, true, true, Accepted, Accepted},
+		{"another ID of an email of a colleague's, sent on", another, true, []mailproof.Line{id}, true, false, Again, Again},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				w := newWorld(t)
-				w.proof.Unproven = c.open
+				if w.proof.Unproven = c.open; c.returns == eves {
+					w.proof.SPF.Aligned = mailproof.No
+				}
+				if c.isColleague {
+					w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
+				}
 				start, d := time.Now(), w.door()
 				w.message.Header.Date = start
 				brought := 0
@@ -1310,29 +1321,36 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 }
 
 // TestANetworkIsKnownByWhoWritesFromIt: that is somebody of the company's own, or whom an agent
-// has answered. He has to write from there himself: what his signature alone proves can be a
-// copy, and whoever sends it on would have the places that are kept from strangers.
+// has answered. A server of theirs has to bring it, under whatever return address: what a signature
+// alone proves can be a copy, and whoever sends it on would have the places that are kept from
+// strangers. So can the email of a colleague's who isn't seen to have sent it.
 func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 	t.Parallel()
+	const toms, another = "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
-		what         string
-		new, copied  bool
-		returns      string
-		word         email.Word
-		heard        Outcome
-		knowsNetwork bool
+		what                     string
+		new, copied, isColleague bool
+		returns                  string
+		word                     email.Word
+		heard                    Outcome
+		knowsNetwork             bool
 	}{
-		{"somebody known", false, false, "tom@customer.example", email.WordFine, Accepted, true},
-		{"somebody known, whose email is stopped", false, false, "tom@customer.example", email.WordSpam, Stopped, false},
-		{"somebody new", true, false, "tom@customer.example", email.WordFine, Accepted, false},
-		{"a copy of an email of somebody known", false, true, "tom@customer.example", email.WordFine, Accepted, false},
-		{"a copy that a server of their domain's sends on", false, false, "help@customer.example", email.WordFine, Accepted, false},
+		{"somebody known", false, false, false, toms, email.WordFine, Accepted, true},
+		{"a help desk that is known", false, false, false, another, email.WordFine, Accepted, true},
+		{"a colleague", false, false, true, toms, email.WordFine, Accepted, true},
+		{"somebody known, whose email is stopped", false, false, false, toms, email.WordSpam, Stopped, false},
+		{"somebody new", true, false, false, toms, email.WordFine, Accepted, false},
+		{"a copy of an email of somebody known", false, true, false, toms, email.WordFine, Accepted, false},
+		{"a copy that a server of a colleague's domain sends on", false, false, true, another, email.WordFine, Accepted, false},
 	} {
 		w := newWorld(t)
 		w.word(c.word)
 		w.standing(func(s *email.Standing) { s.New = c.new })
 		if c.copied {
 			w.proof.SPF.Aligned = mailproof.No
+		}
+		if c.isColleague {
+			w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
 		}
 		d, v := w.door(), letterTo("maya")
 		v.from = c.returns
