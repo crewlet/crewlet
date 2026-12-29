@@ -355,3 +355,43 @@ auth:
 		})
 	}
 }
+
+// AN AGENT READS ITS LEVEL AS THE COMPANY DOES: by the module's own words, or, of levels that the
+// program lists, by those its last sync recorded. An id that nobody named is not said for a name.
+func TestAnAgentsLevelIsNamedAsTheCompanyReadsIt(t *testing.T) {
+	t.Parallel()
+	before, rest, _ := strings.Cut(moduletest.Robots, "    levels:\n")
+	_, after, _ := strings.Cut(rest, "    scope:")
+	listed := before + "    levels: program\n    scope:" + after
+	named := &seataccess.GrantWords{Levels: []seataccess.Level{{ID: "r7", Name: "Release manager"}}}
+	for name, tc := range map[string]struct {
+		module, level string
+		words         *seataccess.GrantWords
+		want          string
+	}{
+		"the module's":        {moduletest.Robots, "build", nil, "Build"},
+		"the program's":       {listed, "r7", named, "Release manager"},
+		"changed since":       {listed, "r8", named, ""},
+		"nothing of it known": {listed, "r7", nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := connectedEngine(t, "")
+			(&standInHost{}).on(e)
+			runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada, integrations: {desk: {enabled: true, level: `+tc.level+`}}}]
+`, tc.module)
+			ledger, err := e.SeatAccessLedger()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ledger.Put(t.Context(), seataccess.Record{Kind: "desk", Handle: "ada", Name: "Ada",
+				Lanes: map[seataccess.Lane]seataccess.LaneRecord{desk: {Words: tc.words}}}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := (moduleTools{e}).LevelName(t.Context(), "desk", "ada"); err != nil || got != tc.want {
+				t.Errorf("it reads %q, %v, want %q", got, err, tc.want)
+			}
+		})
+	}
+}

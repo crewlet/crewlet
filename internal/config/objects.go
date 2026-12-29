@@ -194,8 +194,9 @@ const (
 )
 
 // checkObjectIdentity refuses an S3 store whose endpoint, bucket or prefix is
-// past its bound, naming the field, and one that takes too much of the fleet's
-// record.
+// past its bound, naming the field, or else one that takes too much of the
+// fleet's record. NEVER BOTH: a field that is far past its bound takes the
+// record past its own too, and that would be one mistake told twice.
 func checkObjectIdentity(s3 Path, o S3Bucket) error {
 	var p problems
 	for _, f := range []struct {
@@ -209,6 +210,9 @@ func checkObjectIdentity(s3 Path, o S3Bucket) error {
 		if n := utf8.RuneCountInString(f.value); n > f.max {
 			p.add(at(s3, f.name), ErrOutOfRange, "is %d characters; it can be at most %d", n, f.max)
 		}
+	}
+	if len(p) > 0 {
+		return p.err()
 	}
 	recorded, err := StoreObjects{Backend: ObjectBackendS3, S3: o}.Recorded()
 	switch {

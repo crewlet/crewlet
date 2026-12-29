@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -13,6 +14,9 @@ import (
 type Place struct {
 	Name    string
 	Backend Backend
+
+	// Shut is why this node doesn't reach it, which Backend answers whatever it is asked then, and nil while the node does.
+	Shut error
 }
 
 // Kept is where a store's objects are: In, which every new one goes into, and Also, each other backend that may still
@@ -77,38 +81,118 @@ func (s *Store) alone() (Place, bool) {
 	return kept.In, len(kept.Also) == 0
 }
 
-// wherever asks each place that may hold an object until one has it, and answers that there is none only where every one
-// said so, and is still all there are: one that couldn't answer may have it.
-func (s *Store) wherever(ctx context.Context, ask func(Place) error) error {
+// askNext is how long one place is waited for before the next is asked beside it ([anyOf]).
+//
+// TWO SECONDS, after which Amazon advises to send a small request to S3 once more, whose answers mostly take some tens of
+// milliseconds. It is what a reader waits for an object while the first place doesn't answer; and one that is only slow is
+// asked no second time.
+const askNext = 2 * time.Second
+
+// wherever is what ask answers of a place that has the object. It answers that there is none only where every one said so
+// that may have it, and those are still all there are: one that couldn't answer may have it. What it answers is good until
+// ctx ends, and drop is handed each answer that comes too late.
+func wherever[T any](ctx context.Context, s *Store, ask func(context.Context, Place) (T, error), drop func(T)) (T, error) {
 	for {
 		kept := s.keeping.Kept()
-		var failed error
-		for _, p := range kept.each() {
-			err := ask(p)
-			if err == nil {
-				return nil
-			}
-			if failed == nil || errors.Is(failed, ErrNotFound) {
-				failed = err
-			}
+		is, err := anyOf(ctx, kept.each(), ask, drop)
+		if !errors.Is(err, ErrNotFound) {
+			return is, err
 		}
-		if !errors.Is(failed, ErrNotFound) {
-			return failed
-		}
-		if again, err := s.keeping.Moved(ctx, kept); err != nil {
-			return fmt.Errorf("whether it was moved elsewhere: %w", err)
-		} else if !again {
-			return failed
+		again, unknown := s.keeping.Moved(ctx, kept)
+		switch {
+		case unknown != nil:
+			return is, fmt.Errorf("whether it was moved elsewhere: %w", unknown)
+		case !again:
+			return is, err
 		}
 	}
 }
 
+// anyOf is the first of the places' answers, each asked in its turn: once the one before said that it can't help, or beside
+// that one where it takes longer than [askNext], so that ONE THAT DOESN'T ANSWER HOLDS UP NO OTHER. Where none has the
+// object, it is why the first of those that couldn't say so couldn't, or that there is none.
+func anyOf[T any](ctx context.Context, places []Place, ask func(context.Context, Place) (T, error), drop func(T)) (T, error) {
+	if len(places) == 1 {
+		return ask(ctx, places[0])
+	}
+	type answer struct {
+		at  int
+		is  T
+		err error
+	}
+	answers, over := make(chan answer), make(chan struct{})
+	defer close(over)
+	var stops []context.CancelFunc // of those that were asked
+	later := time.NewTimer(askNext)
+	defer later.Stop()
+	askOne := func() {
+		at := len(stops)
+		asking, stop := context.WithCancel(ctx)
+		stops = append(stops, stop)
+		later.Reset(askNext)
+		go func() {
+			is, err := ask(asking, places[at])
+			select {
+			case answers <- answer{at, is, err}:
+			case <-over:
+				if err == nil {
+					drop(is)
+				}
+			}
+		}()
+	}
+	askOne()
+	failed := make([]error, len(places))
+	for heard := 0; heard < len(places); {
+		select {
+		case <-later.C:
+			if len(stops) < len(places) {
+				askOne()
+			}
+		case a := <-answers:
+			if a.err == nil {
+				for at, stop := range stops {
+					if at != a.at {
+						stop()
+					}
+				}
+				return a.is, nil
+			}
+			stops[a.at]()
+			failed[a.at] = a.err
+			if heard++; len(stops) < len(places) {
+				askOne()
+			}
+		}
+	}
+	unsure := func(err error) bool { return !errors.Is(err, ErrNotFound) }
+	var none T
+	return none, failed[max(0, slices.IndexFunc(failed, unsure))]
+}
+
 // reads is the read that of answers of a backend, made of whichever has the object.
 func (s *Store) reads(of func(Backend) getter) getter {
-	return func(ctx context.Context, name string, off, n int64) (body io.ReadCloser, err error) {
-		err = s.wherever(ctx, func(p Place) (err error) { body, err = of(p.Backend)(ctx, name, off, n); return err })
-		return body, err
+	return func(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+		return wherever(ctx, s, func(ctx context.Context, p Place) (io.ReadCloser, error) {
+			return of(p.Backend)(ctx, name, off, n)
+		}, func(late io.ReadCloser) { _ = late.Close() })
 	}
+}
+
+// sight is an object where somebody looked for it.
+type sight struct {
+	at   Place
+	info Info
+}
+
+// looks looks for the object called name wherever it may be.
+func (s *Store) looks(ctx context.Context, name string) (sight, error) {
+	ctx, done := context.WithCancel(ctx)
+	defer done()
+	return wherever(ctx, s, func(ctx context.Context, p Place) (sight, error) {
+		info, err := p.Backend.Stat(ctx, name)
+		return sight{p, info}, err
+	}, func(sight) {})
 }
 
 // Landed is asked of o, which a client put itself where [Store.PresignPut] signed it an address, before anything names
@@ -117,12 +201,11 @@ func (s *Store) reads(of func(Backend) getter) getter {
 // IT LOOKS EVERY TIME, also where all objects are in one place: the client may have put this one where they were as its
 // address was signed, once they had all been moved from there.
 func (s *Store) Landed(ctx context.Context, o Object) error {
-	var at Place
-	err := s.wherever(ctx, func(p Place) error { at = p; _, err := p.Backend.Stat(ctx, o.Key.Name()); return err })
+	found, err := s.looks(ctx, o.Key.Name())
 	if err != nil {
 		return fmt.Errorf("objstore: find %s where a client put it: %w", o.Key, err)
 	}
-	if err = s.keeping.Landed(ctx, at.Name); err != nil {
+	if err = s.keeping.Landed(ctx, found.at.Name); err != nil {
 		return untaken(ctx, err)
 	}
 	return nil

@@ -154,6 +154,23 @@ func (c *Connection) typedOver(half string, value func(string) string, read Look
 	}
 }
 
+// readyWait is how long somebody at a form hears nothing while this node compiles the
+// program that answers them, which takes two to five seconds and once on each node. After
+// that the form says what it waits for, and asks again (a [host.RunError] for [host.NotReady]).
+// The check has the rest of its ten seconds.
+const readyWait = 2 * time.Second
+
+// ready waits until asker's program can be asked, for a person who waits too. A program that
+// never can be is for the question itself, which meets the same and has the words for it.
+func ready(ctx context.Context, asker *ask.Asker) error {
+	ctx, cancel := context.WithTimeout(ctx, readyWait)
+	defer cancel()
+	if err := asker.Ready(ctx); host.Unready(err) {
+		return err
+	}
+	return nil
+}
+
 // try makes the check of agent's form, or of the company's, with what value has.
 //
 // THE COMPANY'S FORM IS NEVER TRIED WITH WHO SIGNED IN THERE. What is typed may name another
@@ -183,6 +200,9 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 	who := c.agents()[agent]
 	if party.Check.Asks() {
 		asker, fault := by.Asker(c, sender, typedIn)
+		if fault == nil {
+			fault = ready(ctx, asker)
+		}
 		if fault != nil {
 			return setup.Verdict{}, fault
 		}
@@ -274,6 +294,8 @@ func (c *Connection) outOfReach(no *call.Error, said string) setup.Verdict {
 func (c *Connection) plainly(err error) error {
 	no, _ := silence(err)
 	switch {
+	case host.Unready(err):
+		return &integration.Plain{Says: c.Module.Title + " is still getting ready on this server.", Err: err}
 	case no == nil:
 		return err
 	case errors.Is(no.Err, context.DeadlineExceeded):

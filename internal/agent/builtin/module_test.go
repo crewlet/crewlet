@@ -40,6 +40,7 @@ type oneConnection struct {
 	drawn     modulecall.Drawn // what a call would send now
 	undrawn   error            // why it can't be planned
 	unusable  error            // why the connection can't be used
+	unnamed   error            // why the name of its level can't be read
 
 	planning func(context.Context) // where a call is planned
 
@@ -63,6 +64,10 @@ func (o *oneConnection) Ask(_ context.Context, _, agent string, t *module.Tool, 
 
 func (o *oneConnection) Uses(context.Context, string, string) (builtin.ModuleUse, error) {
 	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level, AsCompany: o.asCompany, NotReady: o.waits != "", Waits: o.waits}, o.unusable
+}
+
+func (o *oneConnection) LevelName(context.Context, string, string) (string, error) {
+	return o.desk.LevelLabel(o.level), o.unnamed
 }
 
 func (o *oneConnection) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to modulecall.For) error {
@@ -146,6 +151,7 @@ func TestWhatTheCheckTakesReachesTheAppAsItsKind(t *testing.T) {
 `
 	o, all := toolsOf(t, strings.Replace(moduletest.Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1)+
 		"  sent:\n    about: Sent.\n"+every+"    get: \"{company.url}/api/tickets\"\n"+
+		`    query: {text: "{args.text}", number: "{args.number}", toggle: "{args.toggle}", list: "{args.list}"}`+"\n"+
 		"  asked:\n    about: Asked.\n"+every+"    by: program\n    writes: false\n"+
 		"  held:\n    about: Held.\n"+every+"    by: program\n    asks: {for: admin}\n")
 	o.answer = &modulecall.Answer{Status: 200, Body: "done"}
@@ -242,13 +248,16 @@ func TestAModulesAnswerIsCutToItsParts(t *testing.T) {
 	o, all := toolsOf(t, moduletest.Desk+`  newest:
     about: The newest ticket.
     get: "{company.url}/api/newest"
-    answer: {title: ticket.title, tags: "ticket.tags[]"}
+    answer: {title: ticket.title, tags: "ticket.tags[]", people: people, by: ticket.by}
 `)
 	turn := asked(t)
 	for body, want := range map[string]string{
 		`{"ticket": {"title": "Login fails", "tags": ["web", "ios"], "note": "for us"}}`: `{"tags":["web","ios"],"title":"Login fails"}`,
 		`{"ticket": {"title": "Login fails", "tags": ["web"]}}`:                          `{"tags":"web","title":"Login fails"}`,
-		`{"ticket": null}`: "",
+		`{"ticket": null, "people": null}`:                                               "",
+		// An object or a list that the file names is shown whole, and an empty one is an answer.
+		`{"ticket": {"by": {"id": 12345678901234567, "team": null}}, "people": [{"name": "Ana", "on": true}, {"name": "Bo"}]}`: `{"by":{"id":12345678901234567,"team":null},"people":[{"name":"Ana","on":true},{"name":"Bo"}]}`,
+		`{"people": []}`: `{"people":[]}`,
 	} {
 		o.answer = &modulecall.Answer{Status: 200, Body: body, Doc: module.Doc{Body: module.Decode(body)}}
 		res, err := all["desk_eu_newest"].CallForTurn(t.Context(), turn, map[string]any{})
@@ -382,6 +391,41 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 		if err != nil || !res.Failed || tools.RefusalOf(res) != tc.class || tools.UnknownOf(res) != tc.unknown ||
 			!strings.Contains(res.Output, tc.says) {
 			t.Errorf("%s: %v, %q, unknown %v: %s\nwant %q saying %q", name, err, tools.RefusalOf(res), tools.UnknownOf(res), res.Output, tc.class, tc.says)
+		}
+	}
+}
+
+// AN APP'S NO NAMES WHAT A PERSON CAN CHANGE HERE: the level of an agent that signs in with
+// its own account, beside the app's words and never as the reason. What the company's account
+// may not do no agent's level changes, so nothing is said of one there.
+func TestAnAppsNoNamesTheAgentsLevel(t *testing.T) {
+	t.Parallel()
+	shared := moduletest.Refunds()
+	own := strings.Replace(shared, "    as: company\n    post:", "    as: agent\n    post:", 1)
+	for name, tc := range map[string]struct {
+		file    string
+		unnamed error
+		signIn  bool
+		says    []string
+		not     string
+	}{
+		"its own account":         {own, nil, false, []string{"doesn't let this account do it", `Crewlet has you at "Read" there: if that is why`}, "company's account"},
+		"the company's":           {shared, nil, false, []string{"doesn't let the company's account do it"}, "Crewlet has you"},
+		"a level nobody can read": {own, errors.New("no ledger"), false, []string{"doesn't let this account do it"}, "Crewlet has you"},
+		"the sign-in itself":      {own, nil, true, []string{"doesn't let this account do it"}, "Crewlet has you"},
+	} {
+		o, all := toolsOf(t, tc.file)
+		o.unnamed = tc.unnamed
+		o.err = &modulecall.Error{Method: "POST", Address: "https://desk.example.com/api/reports", Status: 403,
+			Outcome: module.Forbidden, Says: "Not in this queue", SignIn: tc.signIn}
+		res, err := all["desk_eu_report"].CallForTurn(t.Context(), asked(t), map[string]any{})
+		if err != nil || tools.RefusalOf(res) != tools.RefusalForbidden || strings.Contains(res.Output, tc.not) {
+			t.Errorf("%s: %v, %q: %s", name, err, tools.RefusalOf(res), res.Output)
+		}
+		for _, says := range append(tc.says, `says: "Not in this queue"`, "Who runs Acme Desk can change that") {
+			if !strings.Contains(res.Output, says) {
+				t.Errorf("%s: it reads %q, want %q in it", name, res.Output, says)
+			}
 		}
 	}
 }

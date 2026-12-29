@@ -40,6 +40,9 @@ type Request struct {
 	Writes bool
 
 	writes *bool
+
+	// line is where the address stands.
+	line int
 }
 
 // Places is every place the request names, a repeat included.
@@ -444,7 +447,7 @@ func (a at) requestKeys(r *Request, s spot) keys {
 				return
 			}
 			r.Method = strings.ToUpper(m)
-			r.URL = v.address(s)
+			r.URL, r.line = v.address(s), v.node.Line
 		}
 	}
 	return known
@@ -482,7 +485,7 @@ func (a at) request(r *Request, half half) {
 	if r.As == "" {
 		r.As = half.String()
 	}
-	a.r.outgoing = append(a.r.outgoing, outgoing{at: a, half: half, as: r.As, host: hostOf(r.URL), request: r})
+	a.r.outgoing = append(a.r.outgoing, outgoing{at: a, to: a.onLine(r.line), half: half, as: r.As, host: hostOf(r.URL), request: r})
 }
 
 // address reads a URL: https, and a host the definition lists.
@@ -574,6 +577,10 @@ func (a at) fields(s spot) []Field {
 func (a at) json(s spot, depth int) JSON {
 	if depth > maxDepth {
 		a.fail("is more than %d levels deep", maxDepth)
+		return JSON{}
+	}
+	if place, lost := a.lostQuotes(); lost {
+		a.fail("is an object to YAML, with a key called %s: write \"{%s}\", in quotes, for what stands at that place", place, place)
 		return JSON{}
 	}
 	switch a.node.Kind {

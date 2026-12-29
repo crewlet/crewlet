@@ -238,7 +238,7 @@ type Evidence struct {
 type Inform struct {
 	// Surface is the company's chat, under the name its posting tools report
 	// a delivery to: any other is a promise no tool could discharge. The
-	// ENGINE writes it, since a company is on one chat, and the asker names
+	// ENGINE writes it, since a company has one chat of its own, and the asker names
 	// the channel alone.
 	//
 	// Held to a name's LENGTH and never to a list: the chat may be a

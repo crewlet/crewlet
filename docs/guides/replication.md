@@ -1186,12 +1186,13 @@ Every line the state log writes about its own work carries `component=statelog`,
 
 The snapshotter, the donor and the adopter write under the same component. The lines the engine writes *around* those loops — `statelog_stream_recreated` and `statelog_below_the_floor` among them — carry `component=engine`, because the component names the code that wrote a line.
 
-Eight are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
+Nine are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
 
 - `statelog_generation_passed` (`WARN`): the heartbeat found a log re-anchored past this node's generation, naming both (`generation`, `fleet_generation`); from then the domain refuses.
 - `statelog_generation_not_passed` (`INFO`): no node's row stands past this node's generation of the log any more (`generation`), and the log holds no record that opened a later one, so the refusal is lifted and that log's applier starts again from this node's own rows, with no restart.
 - `statelog_behind_a_reanchor` (`WARN`): the join asks the fleet for a snapshot at the new generation, naming the domains and the generations.
 - `statelog_adoption_undecided` (`ERROR`): this node adopts nothing, because the snapshot would replace rows nobody is known to hold but this node, and nobody gave them up: what a log lost off its end that no peer re-anchored (it then asks for no snapshot), or records that no node that answered is shown to hold, on a log a peer did re-anchor or one that lost them from [inside it](#adopting-a-peers-copy) (it goes on asking). It names the domains that need the snapshot (`domains`) and the records those rows hold (`kept`), and the logs that couldn't be asked whether they lost some too (`unread`): that list may lack theirs. Where a peer re-anchored one of those domains' logs, `log_stopped` says how to choose; a node that is only below its log's first record says it on this line.
+- `statelog_adoption_awaits_email_stop` (`WARN`): this node keeps its rows a moment longer, because they show that the log of the agents' emails lost records (`kept`) and email isn't [stopped](../concepts/email.md#stopping-it-at-once) for it yet. Its heartbeats stop it, and then it asks for the snapshot again (`domains`). Nobody has to do anything.
 - `statelog_logs_unanswered` (`WARN`): before it asks for that snapshot, this node asks each log whether its rows hold records that log lost, and these logs (`domains`) haven't answered within 5 seconds (`waited`). It waits up to 41 seconds for all of them, then the join fails and names every log that didn't answer: a running node tries again by itself, and a starting one ends. Where another log has said that this node's rows hold records it lost, it waits no longer than the 5 seconds and adopts nothing (`statelog_adoption_undecided`).
 - `statelog_snapshot_offer_unanswered` (`WARN`): a node offering its snapshot could not read whether its rows hold the newest records of the node that asked. That node takes no answer for a no: it keeps its rows and asks again.
 - `statelog_generation_holder_unread` (`WARN`): a beat could not read whether the node that opened that generation is evicted, which decides whether the refusal names the adoption or a reanchor, or whether it is still running, which decides whether `log_stopped` says that no snapshot is coming; both stay as they were, and once such beats have gone on for more than a minute `log_stopped` says that this node cannot find out.
@@ -1221,6 +1222,12 @@ Three are the same restore seen from a node whose rows are the copy's age:
 - `statelog_log_truncated` (`ERROR`): the heartbeat found a peer whose rows hold records the log lost (past its end, reporting `log_diverged`, or at a checkpoint for which the log holds another record), naming it (`peer`, `peer_seq`, `last_seq`, `peer_diverged`); from then the node's writes of that domain refuse `log_truncated` while its reads go on. After a minute the node also raises the `log_truncated` [alarm](../reference/alarms.md).
 - `statelog_log_truncated_cleared` (`WARN`): that ending, once the peer has re-anchored, been rebuilt or been evicted.
 - `statelog_truncation_unread` (`WARN`): a beat could not establish it either way and leaves the verdict where it was, as does a `statelog_generations_unread` beat, which does not ask.
+
+Three are about the [agents' email](../concepts/email.md#stopping-it-at-once), where its log lost a record that a node had read:
+
+- `email_log_lost_records` (`ERROR`): the heartbeat found such a record missing. It names the newest (`seq`, `stored_at`), who had read it (`read_by`) and where the log ends (`last_seq`). From then this node writes no email until email is stopped for it (`email_stopped`).
+- `email_log_lost_records_cleared` (`WARN`): the log holds it after all, so email isn't stopped: a member of the broker's cluster had not caught up.
+- `email_log_unjudged` (`WARN`): a beat could not ask the log or the positions register, or could not stop email in the coordination store for what was lost. This node writes no email until beats have succeeded again for 15 seconds, by which every node has said anew what it had read. Logged once until one succeeds.
 
 ## Three things CI cannot prove
 

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -29,10 +31,12 @@ import (
 // and what to do. That is so where the email stands on the log alone, which the node applies
 // once it runs, and where the backup holds a person's stop: lifted as that one, it would say
 // nothing of the restore. A company that never had an email is not told to lift anything, and one
-// from before agents had any restores as every other does.
+// from before agents had any restores as every other does. What the restore took is answered with
+// it, so a node that comes back with newer rows stops email for it no second time.
 //
 // Mutation: leave out the stop, leave the one that stood, look into the rows alone, stop every
-// company, or look for the log or the table of emails without asking whether there is one.
+// company, look for the log or the table of emails without asking whether there is one, or leave out
+// what is answered.
 func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 	t.Parallel()
 	ctx, e, company := t.Context(), mixedNode(t), directoryConfig(t)
@@ -46,7 +50,7 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 	if s, err := emailBook(t, e).Take(ctx, in); err != nil || s.State != email.StateAccepted {
 		t.Fatalf("the premise: an email stands %+v, %v", s, err)
 	}
-	some, m := backUp(t, e)
+	some, _ := backUp(t, e)
 	onLog := copiedApart(t, none, some, func(stream string) bool { return stream == emaildomain.Domain{}.Stream().Name })
 	if _, stopped, err := e.backends.Fleet.CreateEmailStop(ctx, omarsStop); err != nil || !stopped {
 		t.Fatalf("stop email: %v, %v", stopped, err)
@@ -67,6 +71,10 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, target := t.Context(), restoreTarget(t, boot)
+			m, err := backup.ReadManifest(c.from)
+			if err != nil {
+				t.Fatal(err)
+			}
 			report, err := Restore(ctx, target, RestoreOptions{From: c.from})
 			if err != nil {
 				t.Fatalf("restore: %v", err)
@@ -90,7 +98,29 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 				strings.Contains(stop.Reason, omarsStop.By) != (c.from == stopped)) {
 				t.Errorf("whoever asks is told: %+v", stop)
 			}
+			told, err := restored.backends.Fleet.EmailLosses(ctx)
+			for at, want := range map[time.Time]bool{m.TakenAt: false, m.TakenAt.Add(time.Millisecond): c.stops, time.Now(): false} {
+				if answered, stopped := told.Answered(at); err != nil || answered != want || stopped != want {
+					t.Errorf("of what was lost at %s, with a backup of %s, it is written down that %+v is answered, %v", at, m.TakenAt, told, err)
+				}
+			}
 		})
+	}
+}
+
+// A RESTORE'S LOSS ENDS NOW BY THE BROKER'S CLOCK, whatever this machine's says: each record is stored by that one, and
+// where the machine is ahead, what is lost between the two would pass for answered.
+//
+// Mutation: end it by the machine's.
+func TestARestoresLossEndsByTheBrokersClock(t *testing.T) {
+	t.Parallel()
+	taken := time.Date(2026, time.December, 20, 9, 0, 0, 0, time.UTC)
+	brokers := taken.Add(time.Hour)
+	told := (coord.EmailLosses{}).With(restoresLoss(taken, &natsjs.StreamInfo{TimeStamp: brokers}))
+	for at, want := range map[time.Time]bool{taken: false, brokers: true, brokers.Add(time.Second): false} {
+		if answered, stopped := told.Answered(at); answered != want || stopped != want {
+			t.Errorf("the loss of what was stored at %s passes for answered: %t, stopped: %t; want %t", at, answered, stopped, want)
+		}
 	}
 }
 

@@ -186,7 +186,7 @@ func (b *builder) version(ctx context.Context, at registry.Reference, name, vers
 		Open: func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(files.Program)), nil }})
 	var never *host.RunError
 	switch {
-	case errors.As(err, &never):
+	case errors.As(err, &never) && !host.Unready(err):
 		return pack.Files{}, nil, &Refusal{Module: name, Version: version, Why: err}
 	case err != nil:
 		return pack.Files{}, nil, fmt.Errorf("version %s: this machine could not compile its program: %w", version, err)

@@ -3,7 +3,9 @@ package module
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 )
 
 // Template is text with named places in braces: `Bearer {agent.token}`. Two
@@ -68,6 +70,12 @@ func (t Template) Fill(value func(place string) (string, error)) (string, error)
 	return b.String(), nil
 }
 
+// twiceOpened is a place in two braces, as other template languages write one. Two braces are
+// one that is meant as itself here, so it would go out as text.
+var twiceOpened = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\{\{(company|agent|base|args)\.[A-Za-z0-9_.]+\}\}`)
+})
+
 // parseTemplate takes text apart. It accepts any place: which ones may stand
 // there is the reader's to say, since only it knows where the text is.
 func parseTemplate(s string) (Template, error) {
@@ -80,6 +88,9 @@ func parseTemplate(s string) (Template, error) {
 		}
 	}
 	for i := 0; i < len(s); {
+		if m := twiceOpened().FindString(s[i:]); m != "" {
+			return Template{}, fmt.Errorf("has %s, which would be sent as it is written: a place has one brace on each side", m)
+		}
 		switch c := s[i]; {
 		case (c == '{' || c == '}') && i+1 < len(s) && s[i+1] == c:
 			lit.WriteByte(c)

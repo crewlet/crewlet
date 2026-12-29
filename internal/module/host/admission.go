@@ -13,6 +13,9 @@ type ticket struct {
 	program *installed
 	room    int64
 
+	// compiles is what a compile is for.
+	compiles *preparation
+
 	// turn is closed when it has its turn, and worker is then what runs it.
 	turn   chan struct{}
 	worker *process
@@ -25,7 +28,7 @@ func (h *Host) take(ctx context.Context, t *ticket) error {
 		h.mu.Unlock()
 		return ErrClosed
 	}
-	h.waiting = append(h.waiting, t)
+	h.join(t)
 	h.next()
 	h.mu.Unlock()
 	var err error
@@ -47,6 +50,38 @@ func (h *Host) take(ctx context.Context, t *ticket) error {
 	// Its turn came at the same moment.
 	h.left(t)
 	return err
+}
+
+// join puts t in the line. A COMPILE WAITS WHERE SOMEBODY STANDS WHO WANTS IT: ahead of all
+// that waits once a caller does, since all that this caller asks comes after it, and
+// otherwise behind every run, which a start with a dozen programs to compile would hold up
+// for a minute. h.mu is held.
+func (h *Host) join(t *ticket) {
+	at := len(h.waiting)
+	switch {
+	case t.compiles != nil && t.compiles.wanted:
+		at = 0
+	case t.program != nil:
+		if ahead := slices.IndexFunc(h.waiting, (*ticket).unwanted); ahead >= 0 {
+			at = ahead
+		}
+	}
+	h.waiting = slices.Insert(h.waiting, at, t)
+}
+
+// unwanted is whether t is a compile that nobody waits for yet.
+func (t *ticket) unwanted() bool { return t.compiles != nil && !t.compiles.wanted }
+
+// want moves the compile that p waits for to the front of the line. THE LAST WHO ASKS IS
+// FIRST: that is a person at a form, where the others are the looks at every connection that
+// a start begins with. h.mu is held.
+func (h *Host) want(p *preparation) {
+	p.wanted = true
+	if at := slices.IndexFunc(h.waiting, func(t *ticket) bool { return t.compiles == p }); at > 0 {
+		t := h.waiting[at]
+		h.waiting = slices.Insert(slices.Delete(h.waiting, at, at+1), 0, t)
+		h.next()
+	}
 }
 
 // leave ends t's turn.
@@ -87,9 +122,9 @@ func (h *Host) left(t *ticket) {
 
 // next gives a turn to each ticket that can have one. h.mu is held.
 //
-// First come, first served, with one exception: a run of a module that has its half is
-// passed over. One that waits for memory is not, or smaller ones would go past it
-// forever.
+// In the order of the line ([Host.join]), with one exception: a run of a module that has
+// its half is passed over. One that waits for memory is not, or smaller ones would go past
+// it forever.
 func (h *Host) next() {
 	for at := 0; at < len(h.waiting) && !h.closed; {
 		t := h.waiting[at]

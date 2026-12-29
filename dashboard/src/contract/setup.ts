@@ -220,6 +220,8 @@ interface SetupModule {
   /** What a person does at the app once connected, the address its events arrive at among it. */
   announce?: SetupStep[];
   kept?: SetupKept[];
+  /** What the app could also be for the company, and the setting that makes it that. */
+  can_be?: { as: string; setting: string }[];
 }
 
 /** A value the engine keeps for a connection that nobody typed. */

@@ -320,6 +320,13 @@ func TestAModulesProductsAreOpenedWithIt(t *testing.T) {
 	if held, err := pack.Folder(dir); err != nil || !reflect.DeepEqual(held, f) {
 		t.Errorf("its author's folder holds %d products (%v)", len(held.Products), err)
 	}
+	delete(dir, pack.Logo)
+	delete(dir, pack.Licence)
+	dir[pack.Definition] = &fstest.MapFile{Data: bytes.Replace(own, []byte("category: "), []byte("categorie: "), 1)}
+	if _, err := pack.Folder(dir); err == nil || !strings.HasPrefix(err.Error(), "the folder has no logo.svg and LICENSE, which every module needs. In its module.yaml:\n") ||
+		!strings.Contains(err.Error(), "categorie is not a key") {
+		t.Errorf("a folder that lacks two files, and whose definition is wrong: %v", err)
+	}
 	delete(f.Products, "suite_ads")
 	if archive, err = pack.Write(f); err != nil {
 		t.Fatal(err)
@@ -357,11 +364,13 @@ func TestPackingRefusesWhatReadingWould(t *testing.T) {
 		change func(*pack.Files)
 		says   string
 	}{
-		"no definition":        {func(f *pack.Files) { f.Definition = nil }, "no module.yaml"},
-		"an empty readme":      {func(f *pack.Files) { f.Readme = []byte{} }, "no README.md"},
-		"an empty program":     {func(f *pack.Files) { f.Program = []byte{} }, "no module.wasm"},
-		"a logo that is a PNG": {func(f *pack.Files) { f.Logo = []byte("\x89PNG\r\n\x1a\n\x00") }, "not UTF-8"},
-		"a long definition":    {func(f *pack.Files) { f.Definition = bytes.Repeat([]byte("a"), 256<<10+1) }, "is 257 KB, and 256 KB is the most"},
+		"no definition":         {func(f *pack.Files) { f.Definition = nil }, "no module.yaml"},
+		"an empty readme":       {func(f *pack.Files) { f.Readme = []byte{} }, "no README.md"},
+		"an empty program":      {func(f *pack.Files) { f.Program = []byte{} }, "no module.wasm"},
+		"a logo that is a PNG":  {func(f *pack.Files) { f.Logo = []byte("\x89PNG\r\n\x1a\n\x00") }, "not UTF-8"},
+		"a logo of words":       {func(f *pack.Files) { f.Logo = []byte("a logo") }, "logo.svg in the package is no SVG: it has no <svg>"},
+		"a logo that is a page": {func(f *pack.Files) { f.Logo = []byte("<!-- drawn --><html><svg/></html>") }, "is no SVG: it begins with <html>"},
+		"a long definition":     {func(f *pack.Files) { f.Definition = bytes.Repeat([]byte("a"), 256<<10+1) }, "is 257 KB, and 256 KB is the most"},
 		"a long product": {func(f *pack.Files) { f.Products = map[string][]byte{"ads": bytes.Repeat([]byte("a"), 256<<10+1)} },
 			"products/ads.yaml is 257 KB, and 256 KB is the most"},
 		"a product named otherwise": {func(f *pack.Files) { f.Products = map[string][]byte{"my-ads": []byte("a: b")} },

@@ -17,7 +17,8 @@ import (
 
 var log = logging.Get("module.connection")
 
-// Chat is a connection to the company's chat: the engine shows there that an agent works
+// Chat is a connection to an app that people talk on, whether or not the company named it as
+// its chat: the engine shows there that an agent works
 // ([notify.StatusPoster]), and reads there what was said before ([notify.ThreadReader]).
 //
 // NOTHING OF IT FAILS A TURN. What goes wrong costs the indicator, or a look back, which

@@ -71,8 +71,8 @@ const (
 	// holder's; a private room, group or direct conversation is MEMBERSHIP
 	// (internal/chatlet's Visible), an administrator's included. It is spoken in
 	// as a SEAT: a credential acting as itself holds it and still says nothing
-	// (internal/authz's seated rows). A company on a vendor's chat
-	// (`chat.backend: vendor`) is given nothing by it.
+	// (internal/authz's seated rows). A company whose chat is
+	// a connection (`chat.backend: slack`) is given nothing by it.
 	GrantChatlet Grant = "chatlet"
 
 	// GrantGitlet uses Gitlet, the engine's own git host: reading, searching,
