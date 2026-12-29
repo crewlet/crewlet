@@ -52,8 +52,6 @@ func (c *course) asks(q talking) (smtptalk.Envelope, error) {
 			!slices.ContainsFunc(c.envelope.To, func(to mailtext.Address) bool { return to.Key() == q.Address.Key() })
 	case askedMessage:
 		can = bare && c.open && !c.over && len(c.envelope.To) > 0
-	case askedUnheard:
-		can = bare && c.last == askedMessage
 	}
 	switch {
 	case !can:
@@ -88,8 +86,6 @@ func (c *course) hears(a smtptalk.Answer) {
 		}
 	case askedMessage:
 		c.open = false
-	case askedUnheard:
-		return
 	}
 	c.over = c.over || a.End || a.Code == 421 // as [smtptalk.Answer] has it
 }

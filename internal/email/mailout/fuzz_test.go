@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // Whatever stands in the words of an email, it has our header lines and no others, says
@@ -90,7 +91,7 @@ func FuzzFaults(f *testing.F) {
 				t.Errorf("the agent is told %q", fault)
 			}
 		}
-		if !utf8.ValidString(read) || strings.ContainsFunc(read, func(r rune) bool { return unicode.IsControl(r) || mailtext.IsUnseen(r) }) {
+		if !utf8.ValidString(read) || strings.ContainsFunc(read, func(r rune) bool { return unicode.IsControl(r) || unseen.Is(r) }) {
 			return // it does not leave as it is
 		}
 		for _, fault := range mailout.Faults(read, given, nil) {

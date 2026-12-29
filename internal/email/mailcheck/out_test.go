@@ -14,13 +14,14 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // written is an email that an agent wrote to somebody who is who to the company, as send_email keeps it.
 func written(t *testing.T, who email.Who, text string) email.Letter {
 	t.Helper()
 	return email.Letter{To: email.Party{Who: who, Address: address(t, "tom@example.org"), Seat: "tom"},
-		Body: email.Body{Text: mailtext.PlainText(text), Unseen: mailtext.UnseenIn(text).Needless}}
+		Body: email.Body{Text: mailtext.PlainText(text), Unseen: unseen.In(text).Needless}}
 }
 
 // shownEmail is the email in the question about l, as the model reads it.

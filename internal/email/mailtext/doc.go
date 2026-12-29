@@ -50,13 +50,13 @@
 // # What a person sees
 //
 // An agent writes down what it read, and not the JSON or the page that it came in. So whoever
-// looks for its words in what a program answered reads that by [Shown].
+// looks for its words in what a program answered reads that by [Shown]. Which signs nobody sees, and
+// where a text needs one all the same, is internal/unseen's to say.
 //
-// [IsUnseen] are the signs that no program shows. ONE THAT CHANGES NOTHING OF WHAT IS SHOWN DOES NOT
-// LEAVE ([WithoutUnseen]): it stands there or it does not, and only a program can tell, so enough of
-// them hold a whole letter that nobody sees. Pictures and the alphabets whose letters touch need a
-// few, at places that Unicode names, and there they stay. A choice of the writer's is in those too.
-// So [UnseenIn] counts both kinds, for whoever has to judge the text.
+// # The engine's own remarks
+//
+// In a copy of an email, and in a question about one, the engine says something of its own beside words
+// of others. It stands between [MarkOpen] and [MarkShut], and those words are [Unmarked].
 //
 // # The words of an agent's email
 //

@@ -232,8 +232,8 @@ func TestTheLongestEmailComesWhole(t *testing.T) {
 	}
 }
 
-// Whoever has left waits for no answer, and a door that still works on his email hears so. That
-// one has ended for him is nothing to anybody else.
+// Whoever has left waits for no answer, and a door that still works on his email hears so: its
+// context ends. That one has ended for him is nothing to anybody else.
 func TestADoorHearsThatItsClientHasLeft(t *testing.T) {
 	s := opened(t, Options{Folder: t.TempDir()})
 	there := make(chan struct{})
@@ -250,9 +250,6 @@ func TestADoorHearsThatItsClientHasLeft(t *testing.T) {
 	d.leaves()
 	if err := <-over; err != nil {
 		t.Errorf("the talk is %v", err)
-	}
-	if was := door.was(); was[len(was)-1] != "unheard" {
-		t.Errorf("the door is asked %q", was)
 	}
 }
 

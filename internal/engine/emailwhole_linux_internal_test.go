@@ -72,7 +72,6 @@ var hersIsAYes = smtptalk.Answer{Code: 250, Enhanced: "2.0.0", Text: "Taken"}
 func (*adasServer) Connect(context.Context, netip.Addr) smtptalk.Answer     { return hersIsAYes }
 func (*adasServer) Mail(context.Context, smtptalk.Envelope) smtptalk.Answer { return hersIsAYes }
 func (*adasServer) Rcpt(context.Context, mailtext.Address) smtptalk.Answer  { return hersIsAYes }
-func (*adasServer) Unheard(context.Context)                                 {}
 func (s *adasServer) Message(_ context.Context, e smtptalk.Envelope, words io.Reader) smtptalk.Answer {
 	all, err := io.ReadAll(words)
 	if err != nil {

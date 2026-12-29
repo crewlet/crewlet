@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // The tools of an agent's own email (docs/concepts/email.md). NONE TAKES THE EMAIL THAT IT IS
@@ -372,13 +373,13 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		read.sources = append(read.sources, email.Source{Tool: "its own note from when it planned this", Text: note})
 	}
 	draft := email.Draft{ID: id, Thread: m.in.Thread, Answers: m.in.ID, Given: m.talk.woke, Another: argBool(args, "another"),
-		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Unseen: mailtext.UnseenIn(written).Needless,
+		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Unseen: unseen.In(written).Needless,
 			Order:     mailcheck.Order(said, m.ask.Order),
 			Forwarded: mailcheck.Forwarded(said, m.ask.forwarded), Proposed: mailcheck.Order(said, m.ask.Proposed),
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
-		draft.Body.Unseen = mailtext.UnseenIn(argString(args, "subject")).Needless + draft.Body.Unseen
+		draft.Body.Unseen = unseen.In(argString(args, "subject")).Needless + draft.Body.Unseen
 		if draft.For, draft.ForAccount, err = t.deps.worksFor(ctx, turn); err != nil {
 			return nodeFailure(ctx, tool, err, "Could not tell whom this turn works for", "Nothing was sent."), nil
 		}

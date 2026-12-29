@@ -158,7 +158,6 @@ var welcome = smtptalk.Answer{Code: 250, Enhanced: "2.0.0", Text: "Taken"}
 func (*outside) Connect(context.Context, netip.Addr) smtptalk.Answer     { return welcome }
 func (*outside) Mail(context.Context, smtptalk.Envelope) smtptalk.Answer { return welcome }
 func (*outside) Rcpt(context.Context, mailtext.Address) smtptalk.Answer  { return welcome }
-func (*outside) Unheard(context.Context)                                 {}
 func (o *outside) Message(_ context.Context, e smtptalk.Envelope, words io.Reader) smtptalk.Answer {
 	all, err := io.ReadAll(words)
 	if err != nil {

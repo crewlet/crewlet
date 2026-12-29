@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // AddressFaults is what keeps an email from the address that its agent chose, as [Faults] is of its
@@ -30,7 +31,7 @@ func AddressFaults(to mailtext.Address, given []email.Source, secrets []string) 
 			"address without it."}
 	case !slices.ContainsFunc(given, func(from email.Source) bool {
 		shown, _ := mailtext.Shown(from.Text)
-		return to.StandsIn(from.Text) || to.StandsIn(allSeen(shown))
+		return to.StandsIn(from.Text) || to.StandsIn(unseen.WithoutAny(shown))
 	}):
 		return []string{"The address in `to` stands in nothing that Crewlet has seen you read since this run began or last waited. " +
 			"Write the one that does, letter for letter, or read what has it again. If Crewlet can't see that, quote the place as a " +

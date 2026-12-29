@@ -28,9 +28,9 @@ var lastWord = regexp.MustCompile(`(?i)^(EHLO|HELO|STARTTLS|DATA)\b`)
 
 // holdsUp serves what a client sent, to its end, and holds the talk to what is true of
 // every one: THE DOOR HAS NO WHOLE MESSAGE THAT DID NOT END IN CRLF.CRLF, the client has
-// no yes to another one, every line it hears is one it can read, and the door is told of
-// each answer that did not arrive. A client that waits for no answer brings no message, and
-// one that does not even wait for the greeting has no question asked.
+// one yes to each of these and none to another one, and every line it hears is one it can
+// read. A client that waits for no answer brings no message, and one that does not even wait
+// for the greeting has no question asked.
 func holdsUp(t *testing.T, sent []byte, piece int, waits manners) {
 	t.Helper()
 	if len(sent) > 8<<10 {
@@ -89,9 +89,8 @@ func holdsUp(t *testing.T, sent []byte, piece int, waits manners) {
 			answered++
 		}
 	}
-	if answered+door.unheard != len(door.mails) || answered > whole {
-		t.Fatalf("the door had %d messages, %d of them whole; the client has %d yes, and the door was told %d times that nobody heard it",
-			len(door.mails), whole, answered, door.unheard)
+	if answered != whole {
+		t.Fatalf("the door had %d messages, %d of them whole, and the client has %d yes", len(door.mails), whole, answered)
 	}
 }
 

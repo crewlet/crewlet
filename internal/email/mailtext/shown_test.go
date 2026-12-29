@@ -3,8 +3,10 @@ package mailtext_test
 import (
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // WHAT A PROGRAM ANSWERED IS READ AS A PERSON READS IT, however deep in JSON or in a page it
@@ -71,4 +73,50 @@ func TestAnAgentsTextHasOneForm(t *testing.T) {
 			t.Errorf("%+q has the form %+q, want %+q", text, got, want)
 		}
 	}
+}
+
+// Whatever somebody writes, a text has one form, and everything in it that nobody sees is told. Nothing
+// that shows is lost.
+func FuzzPlainText(f *testing.F) {
+	f.Add("Hello Tom,\r\n\r\nPlan B costs\u00a0€49. \t\r\n")
+	f.Add("می\u200cخواهم क्\u200dष ❤\ufe0f\u200d🔥 1\ufe0f\u20e3")
+	f.Add("\x01\u200b\ufe0e\u200c\u200d\ufe0f\ufe0f\xff\u2028 \n\u034f")
+	f.Add("ന്\u200d\x00क\u200d्\u200cّ\u200cب")
+	f.Fuzz(func(t *testing.T, text string) {
+		shows := func(text string) string {
+			return strings.Map(func(c rune) rune {
+				if unicode.IsSpace(c) || unicode.IsControl(c) || unseen.Is(c) || c == '\u2800' {
+					return -1
+				}
+				return c
+			}, strings.ToValidUTF8(text, "\ufffd"))
+		}
+		plain := mailtext.PlainText(text)
+		if again := mailtext.PlainText(plain); again != plain {
+			t.Errorf("%+q becomes %+q the second time", plain, again)
+		}
+		if shows(plain) != shows(text) {
+			t.Errorf("%+q shows something else as %+q", text, plain)
+		}
+		signs, told := unseen.In(plain), 0
+		for _, n := range signs.Needed {
+			told += n
+		}
+		if there := strings.Count(strings.Map(func(c rune) rune {
+			if unseen.Is(c) {
+				return 'x'
+			}
+			return -1
+		}, plain), "x"); signs.Needless != "" || told != there {
+			t.Errorf("of %d unseen signs in %+q %d are told, and %+q is needless", there, plain, told, signs.Needless)
+		}
+		for line := range strings.SplitSeq(plain, "\n") {
+			if strings.TrimRight(line, " \t") != line {
+				t.Errorf("a line of %+q ends in a blank", plain)
+			}
+		}
+		if one := mailtext.OneLine(text); mailtext.OneLine(one) != one || mailtext.PlainText(one) != one {
+			t.Errorf("%+q as a line is %+q, which has another form", text, one)
+		}
+	})
 }

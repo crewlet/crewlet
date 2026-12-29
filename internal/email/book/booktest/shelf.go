@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // Shelf is a book in memory for whoever lists, shows or erases emails: it brings an email to
@@ -127,7 +128,7 @@ func (s *Shelf) Reply(to email.Message, written string) email.Message {
 	s.t.Helper()
 	text := mailtext.PlainText(written)
 	stands, err := s.Write(context.Background(), email.Draft{ID: uuid.New(), Thread: to.Thread, Answers: to.ID, Agent: to.Agent,
-		Given: []uuid.UUID{to.ID}, Another: true, Body: email.Body{Text: text, Unseen: mailtext.UnseenIn(written).Needless,
+		Given: []uuid.UUID{to.ID}, Another: true, Body: email.Body{Text: text, Unseen: unseen.In(written).Needless,
 			Order: "Jane asked for it.", Turn: ReplyTurn, Bytes: []byte("Finished: " + text)}})
 	if err != nil || stands.State != email.StateChecking {
 		s.t.Fatalf("write an answer: %+v, %v", stands, err)

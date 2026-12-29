@@ -3,11 +3,11 @@ package provenance
 import (
 	"crypto/rand"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // Trust is how far a reader may rely on fenced text, decided by who wrote it.
@@ -575,21 +575,22 @@ const MaxPlaceRunes = 256
 // OneLine is value, a name, a title or a path somebody else chose, as the engine
 // may write it in a line of its own outside every fence: on one line, at most
 // limit characters of it, defused under b, and "" where nothing is left to show. A
-// line break could otherwise end the engine's line and open another, and a rune
-// with no glyph (a format or private-use one) shows as U+FFFD: it hides what a
-// reader sees, and quoting would spell it as up to ten.
+// line break could otherwise end the engine's line and open another. A rune that
+// shows nothing hides something from a reader, so U+FFFD shows in its place, but for
+// one that the letters or the pictures beside it need or that people write there all
+// the same ([unseen.Exposed]).
 func OneLine(b Boundary, value string, limit int) string {
 	value = strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
 			return ' '
-		case !unicode.IsGraphic(r):
+		case !unicode.IsGraphic(r) && !unicode.Is(unicode.Cf, r): // each of those that is left shows, or is needed
 			return unicode.ReplacementChar
 		}
 		return r
-	}, value))
+	}, unseen.Exposed(value)))
 	if runes := []rune(value); len(runes) > limit {
-		value = string(runes[:limit])
+		value = unseen.WithoutNeedless(string(runes[:limit])) // a joiner at the cut joins nothing
 	}
 	if value == "" {
 		return ""
@@ -597,15 +598,22 @@ func OneLine(b Boundary, value string, limit int) string {
 	return Neutralise(b, value)
 }
 
-// Quoted is [OneLine] in quotes, which say where a value ends that could read as
-// the engine's own words, "" for nothing to show.
+// Quoted is [OneLine] in quotes ([InQuotes]), which say where a value ends that could
+// read as the engine's own words, "" for nothing to show.
 func Quoted(b Boundary, value string, limit int) string {
 	shown := OneLine(b, value, limit)
 	if shown == "" {
 		return ""
 	}
-	return strconv.QuoteToGraphic(shown)
+	return InQuotes(shown)
 }
+
+// InQuotes is text in quotes that nothing in it ends: a quote and a backslash are
+// escaped, and nothing else is. strconv would spell out a joiner too, in the middle of
+// a word that is written with it. What no line may hold is [OneLine]'s to take out.
+func InQuotes(text string) string { return `"` + escaped.Replace(text) + `"` }
+
+var escaped = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // Place is on, the part of an item a comment was written on, as [Quoted] shows it.
 func Place(b Boundary, on string) string {

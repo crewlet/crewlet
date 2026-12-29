@@ -208,7 +208,7 @@ func (d EmailDeps) maySee(ctx context.Context, turn *turnctx.Turn, tool string) 
 	}
 	sight, why, err := d.Past.sight(ctx, turn)
 	if err != nil {
-		return oneTalk{}, unseen(tool, "your emails", err)
+		return oneTalk{}, undecided(tool, "your emails", err)
 	}
 	_, _, isMail := mailThread(turn)
 	thread, isOne := types.EmailThread(sight.Conversation)

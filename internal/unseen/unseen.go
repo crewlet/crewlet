@@ -1,4 +1,27 @@
-package mailtext
+// Package unseen knows the signs that take no room where a text is shown, and is the one rule for
+// which of them a text needs.
+//
+// Such a sign parts a word that a person reads whole, and enough of them carry a message past
+// everybody's eyes to a program or a model that reads the text. Yet many a text needs one: a
+// joiner keeps two letters of a Persian word apart, joins two of a Hindi one, and makes one
+// picture of two people.
+//
+// So ONE THAT CHANGES NOTHING OF WHAT IS SHOWN IS NEEDLESS: it stands there or it does not, and
+// only a program can tell. One is needed where the letters or the pictures beside it are drawn by
+// it, at places that Unicode names. A choice of the writer's is in those too, so [In] counts both
+// kinds, for whoever has to judge the text.
+//
+// What becomes of them is the caller's to say:
+//
+//   - A text that is handed on, or sent, has the needed ones alone ([WithoutNeedless]).
+//   - A line that the engine writes itself, with a name in it that somebody else chose, shows where
+//     one was that hides something ([Exposed]).
+//   - Whoever looks in a text for an address or a secret looks at it without any ([WithoutAny]).
+//
+// Whoever takes a name or a text in and whoever shows one go by this rule, so it has one
+// implementation (ADR-0008): a name that is whole in one place and broken in another would be two
+// names. A leaf over the standard library and golang.org/x/text.
+package unseen
 
 import (
 	"strings"
@@ -9,16 +32,21 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// IsUnseen is whether a sign takes no room where a text is shown, so that it can part a word
-// that a person reads whole, or carry one past everybody's eyes. The soft hyphen is the first of
-// them in Unicode. The signs around a number in Arabic have their category, and do show.
-func IsUnseen(c rune) bool {
+// The two joiners: the one that keeps two letters apart, and the one that makes one of them.
+const (
+	parts = '\u200c'
+	joins = '\u200d'
+)
+
+// Is is whether a sign takes no room where a text is shown. The soft hyphen is the first of them in
+// Unicode. The signs around a number in Arabic have their category, and do show.
+func Is(c rune) bool {
 	return c >= 0xad && unicode.In(c, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) &&
 		!unicode.Is(unicode.Prepended_Concatenation_Mark, c)
 }
 
-// Unseen is what a text has of the signs that nobody sees.
-type Unseen struct {
+// Signs is what a text has of the signs that nobody sees.
+type Signs struct {
 	// Needless is those that change nothing of what is shown, as they stand.
 	Needless string
 	// Needed is how many others there are, by what they change: [Emoji], or the letters of a
@@ -26,59 +54,113 @@ type Unseen struct {
 	Needed map[string]int
 }
 
-// Emoji is the one in [Unseen].Needed that is no script.
+// Emoji is the one in [Signs].Needed that is no script.
 const Emoji = "emoji"
 
-// UnseenIn is what text has of the signs that nobody sees.
-func UnseenIn(text string) Unseen {
-	_, unseen := sift(text)
-	return unseen
+// In is what text has of the signs that nobody sees.
+func In(text string) Signs {
+	_, signs := sift(text, false)
+	return signs
 }
 
-// Letters is what signs that nobody sees say where they are letters: a model reads Unicode's tag letters,
-// and no program shows them.
-func Letters(unseen string) string {
+// Letters is what signs that nobody sees say where they are letters: a model reads Unicode's tag
+// letters, and no program shows them.
+func Letters(signs string) string {
 	return strings.Map(func(c rune) rune {
 		if letter := c - 0xe0000; ' ' <= letter && letter <= '~' {
 			return letter
 		}
 		return -1
-	}, unseen)
+	}, signs)
 }
 
-// WithoutUnseen is text without the signs that nobody sees and nothing needs, and with a sign that
-// says so for what is no character in it. They could carry past everybody's eyes what an agent
-// knows.
-func WithoutUnseen(text string) string {
-	kept, _ := sift(text)
+// WithoutNeedless is text without the signs that nobody sees and nothing needs, and with a sign that
+// says so for what is no character in it.
+func WithoutNeedless(text string) string {
+	kept, _ := sift(text, false)
 	return kept
 }
 
-// sift takes the needless signs out of a text. WHAT LEAVES AND WHAT IS TOLD OF IT COME FROM HERE
-// ALIKE, or there would be a sign that leaves and that nobody hears of.
-func sift(text string) (string, Unseen) {
+// WithoutAny is text without any of the signs that nobody sees, needed or not, and without those around
+// a number in Arabic, which are easily overlooked beside a letter of ASCII. No address and no key is
+// written with one, and a person reads one that they part as if it were whole.
+func WithoutAny(text string) string {
+	return strings.Map(func(c rune) rune {
+		if Is(c) || unicode.Is(unicode.Prepended_Concatenation_Mark, c) {
+			return -1
+		}
+		return c
+	}, text)
+}
+
+// Exposed is [WithoutNeedless] with U+FFFD in the place of each sign that is taken out, so that a
+// reader sees that something was hidden there. One that people write there all the same ([IsUsual])
+// hides nothing, and leaves without a mark: a name would look broken that is not.
+func Exposed(text string) string {
+	shown, _ := sift(text, true)
+	return shown
+}
+
+// sift takes the needless signs out of a text, and has a mark in the place of those that hide
+// something where expose says so. WHAT LEAVES AND WHAT IS TOLD OF IT COME FROM HERE ALIKE, or there
+// would be a sign that leaves and that nobody hears of.
+func sift(text string, expose bool) (string, Signs) {
 	text = strings.ToValidUTF8(text, string(utf8.RuneError))
 	var kept, needless strings.Builder
 	needed := map[string]int{}
 	for at, c := range text {
-		if IsUnseen(c) {
-			by := neededBy(text[:at], c, text[at+utf8.RuneLen(c):])
+		if Is(c) {
+			before, behind := text[:at], text[at+utf8.RuneLen(c):]
+			by := neededBy(before, c, behind)
 			if by == "" {
 				needless.WriteRune(c)
+				if expose && !isUsual(before, c, behind) {
+					kept.WriteRune(unicode.ReplacementChar)
+				}
 				continue
 			}
 			needed[by]++
 		}
 		kept.WriteRune(c)
 	}
-	return kept.String(), Unseen{needless.String(), needed}
+	return kept.String(), Signs{needless.String(), needed}
+}
+
+// IsUsual is whether people write c, a sign that nobody sees, beside another one, needed there or
+// not. It is a joiner beside a letter of an alphabet that is written with joiners, and behind a sign
+// that may be drawn in several ways, such as an emoji or a letter that Chinese and Japanese share,
+// the one that chooses between them (a variation selector).
+func IsUsual(beside, c rune) bool {
+	switch {
+	case c == parts || c == joins:
+		return unicode.In(beside, unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Devanagari,
+			unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada,
+			unicode.Malayalam, unicode.Sinhala, unicode.Tibetan, unicode.Khmer, unicode.Myanmar)
+	case !unicode.Is(unicode.Variation_Selector, c):
+		return false
+	case c >= 0xe0100: // the later ones are for those letters alone
+		return unicode.Is(unicode.Han, beside)
+	}
+	// Below U+1000 Unicode lists several ways to draw a sign for these alone (StandardizedVariants.txt of 17.0).
+	return beside >= 0x1000 || strings.ContainsRune(onKeys+"\u00a9\u00ae", beside)
+}
+
+// isUsual is [IsUsual] between two texts: a joiner may belong to either side, and a variation selector
+// to the sign that it stands behind, if that one shows.
+func isUsual(before string, c rune, behind string) bool {
+	if c == parts || c == joins {
+		letter, next := lettersBeside(before, behind)
+		return IsUsual(letter, c) || IsUsual(next, c)
+	}
+	last, size := utf8.DecodeLastRuneInString(before)
+	return size > 0 && !Is(last) && IsUsual(last, c)
 }
 
 // neededBy is what an unseen sign changes in how the text before and behind it is shown, [Emoji] or
 // a script by its name, or "" where that is nothing. IT GOES BY THE SIGNS THAT TOUCH IT. So of two
 // in a row neither is needed, and a text without its needless ones has none left.
 //
-// U+FE0E is never needed: it has a sign drawn as a letter would be, which none in an email has to be.
+// U+FE0E is never needed: it has a sign drawn as a letter would be, which none in a text has to be.
 func neededBy(before string, c rune, behind string) string {
 	last, size := utf8.DecodeLastRuneInString(before)
 	next, _ := utf8.DecodeRuneInString(behind)
@@ -87,7 +169,7 @@ func neededBy(before string, c rune, behind string) string {
 		if unicode.Is(drawnTwoWays, last) || next == '\u20e3' && strings.ContainsRune(onKeys, last) {
 			return Emoji
 		}
-	case '\u200d': // makes one picture of two, or joins letters
+	case joins: // makes one picture of two, or joins letters
 		if last == '\ufe0f' {
 			last, _ = utf8.DecodeLastRuneInString(before[:len(before)-size])
 		}
@@ -95,7 +177,7 @@ func neededBy(before string, c rune, behind string) string {
 			return Emoji
 		}
 		return joinedIn(before, c, behind)
-	case '\u200c': // parts letters
+	case parts:
 		return joinedIn(before, c, behind)
 	}
 	return ""
@@ -105,6 +187,15 @@ func neededBy(before string, c rune, behind string) string {
 // of pictures, such as the colour of a skin, or one that is drawn as a letter too, as the heart is.
 func isPicture(c rune) bool {
 	return 0x1f300 <= c && c <= 0x1faff || unicode.Is(drawnTwoWays, c)
+}
+
+// lettersBeside is the last sign before a place in a text and the next one behind it, but for the marks
+// on them.
+func lettersBeside(before, behind string) (letter, next rune) {
+	noMark := func(c rune) bool { return !unicode.IsMark(c) || Is(c) }
+	letter, _ = utf8.DecodeRuneInString(before[max(strings.LastIndexFunc(before, noMark), 0):])
+	next, _ = utf8.DecodeRuneInString(strings.TrimLeftFunc(behind, func(c rune) bool { return !noMark(c) }))
+	return letter, next
 }
 
 // joinedIn is the script whose letters a joiner between two texts changes, by its name, or "". It
@@ -117,9 +208,7 @@ func isPicture(c rune) bool {
 // where it writes a letter that got a sign of its own only with Unicode 5.1 (The Unicode Standard
 // 17.0, sections 12.1, 12.2, 12.8, 13.2 and 12.9).
 func joinedIn(before string, joiner rune, behind string) string {
-	noMark := func(c rune) bool { return !unicode.IsMark(c) || IsUnseen(c) }
-	letter, _ := utf8.DecodeRuneInString(before[max(strings.LastIndexFunc(before, noMark), 0):])
-	next, _ := utf8.DecodeRuneInString(strings.TrimLeftFunc(behind, func(c rune) bool { return !noMark(c) }))
+	letter, next := lettersBeside(before, behind)
 	script := scriptOf(letter)
 	if script == "" {
 		return ""
@@ -130,8 +219,8 @@ func joinedIn(before string, joiner rune, behind string) string {
 	last, _ := utf8.DecodeLastRuneInString(before)
 	first, _ := utf8.DecodeRuneInString(behind)
 	between := scriptOf(next) == script
-	if parts := joiner == '\u200c'; parts && between && (isVirama(last) || touch(letter, next)) ||
-		!parts && (isVirama(last) && (between || script == "Malayalam") || isVirama(first) && between) {
+	if joiner == parts && between && (isVirama(last) || touch(letter, next)) ||
+		joiner == joins && (isVirama(last) && (between || script == "Malayalam") || isVirama(first) && between) {
 		return script
 	}
 	return ""
@@ -143,7 +232,7 @@ var domainNames = precis.NewFreeform()
 
 // touch is whether two letters would be written as one without a sign between them.
 func touch(letter, next rune) bool {
-	_, err := domainNames.String(string([]rune{letter, '\u200c', next}))
+	_, err := domainNames.String(string([]rune{letter, parts, next}))
 	return err == nil
 }
 

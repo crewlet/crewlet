@@ -219,7 +219,7 @@ type Result struct {
 	// Writer is the address on the From line, proven or not. It is none where the
 	// message has not exactly one, and where nobody looked ([ReasonPrivateClient]).
 	Writer mailtext.Address `json:"writer,omitzero"`
-	// Name is the name beside that address, without the characters nobody can see.
+	// Name is the name beside that address as a person sees it, on one line.
 	Name string `json:"name,omitempty" untrusted:"name"`
 	// Shown, Sender and ReplyTo are other addresses, which a reader may take for the
 	// writer's: the first one on the From line itself, on a Sender line and on a

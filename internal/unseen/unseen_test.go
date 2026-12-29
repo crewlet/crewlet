@@ -1,4 +1,4 @@
-package mailtext_test
+package unseen_test
 
 import (
 	"crypto/sha256"
@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 const (
@@ -71,7 +71,7 @@ func TestAnUnseenSignStaysOnlyWhereItChangesWhatIsShown(t *testing.T) {
 		{"letters that never touch", "a" + parts + "b" + joins + "c א" + parts + "ב я" + joins + "я 漢" + joins + "字 か" + parts + "な",
 			parts + joins + parts + joins + joins + parts, ""},
 	} {
-		got, needed := mailtext.UnseenIn(c.text), map[string]int{}
+		got, needed := unseen.In(c.text), map[string]int{}
 		for by := range strings.FieldsSeq(c.needed) {
 			needed[by]++
 		}
@@ -89,7 +89,7 @@ func TestBesideASCIINoUnseenSignIsNeeded(t *testing.T) {
 	t.Parallel()
 	const keys = "#*0123456789"
 	needed := func(before rune, c rune, behind rune) bool {
-		return mailtext.UnseenIn(string([]rune{before, c, behind})).Needless == ""
+		return unseen.In(string([]rune{before, c, behind})).Needless == ""
 	}
 	for before := range rune(utf8.RuneSelf) {
 		for behind := range rune(utf8.RuneSelf) {
@@ -105,7 +105,7 @@ func TestBesideASCIINoUnseenSignIsNeeded(t *testing.T) {
 	}
 	all := 0
 	for c := range rune(unicode.MaxRune) {
-		if mailtext.IsUnseen(c) {
+		if unseen.Is(c) {
 			if all++; needed('a', c, 'b') || needed('1', c, '2') || needed('=', c, '=') || needed(' ', c, ' ') || needed('\n', c, '\n') {
 				t.Errorf("U+%04X is needed in ASCII", c)
 			}
@@ -126,7 +126,7 @@ func TestTheListOfPicturesIsUnicodes(t *testing.T) {
 	var list strings.Builder
 	signs := 0
 	for c := range rune(unicode.MaxRune) {
-		if mailtext.UnseenIn(string(c)+"\ufe0f\u20e3").Needless == "" {
+		if unseen.In(string(c)+"\ufe0f\u20e3").Needless == "" {
 			signs++
 			fmt.Fprintf(&list, "%04X\n", c)
 		}
@@ -137,48 +137,84 @@ func TestTheListOfPicturesIsUnicodes(t *testing.T) {
 	}
 }
 
-// Whatever somebody writes, a text has one form, and everything in it that nobody sees is told. Nothing
-// that shows is lost.
-func FuzzPlainText(f *testing.F) {
-	f.Add("Hello Tom,\r\n\r\nPlan B costs\u00a0€49. \t\r\n")
-	f.Add("می" + parts + "خواهم क्" + joins + "ष ❤" + drawn + joins + "🔥 1" + drawn + "\u20e3")
-	f.Add("\x01\u200b\ufe0e" + parts + joins + drawn + drawn + "\xff\u2028 \n\u034f")
-	f.Add("ന്" + joins + "\x00क" + joins + "्" + parts + "ّ" + parts + "ب")
-	f.Fuzz(func(t *testing.T, text string) {
-		shows := func(text string) string {
-			return strings.Map(func(c rune) rune {
-				if unicode.IsSpace(c) || unicode.IsControl(c) || mailtext.IsUnseen(c) || c == '\u2800' {
-					return -1
-				}
-				return c
-			}, strings.ToValidUTF8(text, "\ufffd"))
+// WHERE A SIGN HIDES SOMETHING A READER SEES THAT IT DID, and where people write one all the same nothing is
+// said of it: many an honest name has a joiner at its end, or a letter drawn as its family draws it.
+//
+// Mutation: mark each sign that is taken out, or none, leave one behind another without a mark, go by the letter
+// before a joiner alone, or leave an alphabet out of those that are written with joiners.
+func TestASignThatHidesSomethingIsExposed(t *testing.T) {
+	t.Parallel()
+	const written, never = "ا ܐ ߊ ᠠ अ অ ਅ અ ଅ அ అ ಅ അ අ ཀ ក က ", "a α я ա ა א አ ก ກ 가 あ 漢 "
+	for _, c := range []struct{ what, text, shown string }{
+		{"needed ones", "می" + parts + "خواهم क्" + joins + "ष 👩" + joins + "👧 ❤" + drawn, "می" + parts + "خواهم क्" + joins + "ष 👩" + joins + "👧 ❤" + drawn},
+		{"what shows", "no. \u0600\u0661 J\u00fcrgen \ue000", "no. \u0600\u0661 J\u00fcrgen \ue000"},
+
+		{"a joiner at a word's end", "علی" + parts + " क्" + joins, "علی क्"},
+		{"in each alphabet that is written with joiners", strings.ReplaceAll(written, " ", parts+" "), written},
+		{"behind a letter that touches nothing", "د" + parts + "ارا کارّ" + parts + "ها", "دارا کارّها"},
+		{"ahead of a letter", "۵" + parts + "شنبه PDF" + parts + "ها »" + parts + "ها", "۵شنبه PDFها »ها"},
+		{"two in a row, a letter beside each", "می" + parts + parts + "خ", "میخ"},
+		{"the third of them", "می" + parts + joins + parts + "خ", "می\ufffdخ"},
+		{"other ways to draw a sign", "葛\U000e0100城 ᠠ\u180b က\ufe00 ❤\ufe0e 1" + drawn, "葛城 ᠠ က ❤ 1"},
+		{"one behind another", "葛\U000e0100\U000e0101 😀\ufe01\ufe02", "葛\ufffd 😀\ufffd"},
+		{"none that has other ways", "a\ufe01 ཀ\ufe00 \u00e9\U000e0100 😀\U000e0100 " + drawn, "a\ufffd ཀ\ufffd \u00e9\ufffd 😀\ufffd \ufffd"},
+		{"one ahead of the whole text", drawn + "a", "\ufffda"},
+
+		{"a joiner between other letters", "A" + joins + "da 王" + joins + "伟 א" + parts + "ב", "A\ufffdda 王\ufffd伟 א\ufffdב"},
+		{"in alphabets that are never written with one", strings.ReplaceAll(never, " ", joins+" "), strings.ReplaceAll(never, " ", "\ufffd ")},
+		{"two behind such a letter", "Ad" + joins + joins + "a", "Ad\ufffd\ufffda"},
+		{"no letters", "€" + joins + "50 ™" + joins + " 👩" + joins, "€\ufffd50 ™\ufffd 👩\ufffd"},
+		{"others", "a\u200bb\u00ad\u202e\u3164\U000e0041", "a\ufffdb\ufffd\ufffd\ufffd\ufffd"},
+	} {
+		if got := unseen.Exposed(c.text); got != c.shown {
+			t.Errorf("%s: %+q is shown as %+q, want %+q", c.what, c.text, got, c.shown)
 		}
-		plain := mailtext.PlainText(text)
-		if again := mailtext.PlainText(plain); again != plain {
-			t.Errorf("%+q becomes %+q the second time", plain, again)
+	}
+}
+
+// WHOEVER LOOKS FOR AN ADDRESS OR A SECRET FINDS ONE THAT ANY UNSEEN SIGN PARTS, also where a letter needs the
+// sign, and one that is parted by the signs around a number in Arabic, which do show.
+//
+// Mutation: leave the signs around a number, or those that are needed.
+func TestNoSignPartsWhatIsLookedFor(t *testing.T) {
+	t.Parallel()
+	around := 0
+	for c := range rune(unicode.MaxRune) {
+		text, want := "a"+string(c)+"b", "a"+string(c)+"b"
+		if unicode.Is(unicode.Prepended_Concatenation_Mark, c) {
+			around++
+			want = "ab"
+		} else if unseen.Is(c) {
+			want = "ab"
 		}
-		if shows(plain) != shows(text) {
-			t.Errorf("%+q shows something else as %+q", text, plain)
+		if got := unseen.WithoutAny(text); got != want {
+			t.Errorf("with U+%04X in it %+q is %+q", c, text, got)
 		}
-		unseen, told := mailtext.UnseenIn(plain), 0
-		for _, n := range unseen.Needed {
-			told += n
+	}
+	if around == 0 {
+		t.Error("the premise: Unicode has signs that stand around a number")
+	}
+	if got := unseen.WithoutAny("می" + parts + "خ क्" + joins + "ष ❤" + drawn); got != "میخ क्ष ❤" {
+		t.Errorf("with those that are needed it is %+q", got)
+	}
+}
+
+// Whatever somebody calls himself, nothing hides in the line that has the name: what stays unseen is needed, and
+// all that shows is still there.
+func FuzzExposed(f *testing.F) {
+	f.Add("علی" + parts + "رضا" + parts + parts + " क्" + joins + "ष د" + parts + "ا")
+	f.Add("❤" + drawn + joins + "🔥 👩" + drawn + joins + "👧 1" + drawn + "\u20e3 葛\U000e0100\U000e0101")
+	f.Add("A" + joins + "da\u200b \U000e0041\xff" + parts + "ന്" + joins + "\u0600\u0661")
+	f.Fuzz(func(t *testing.T, name string) {
+		shown := unseen.Exposed(name)
+		if signs := unseen.In(shown); signs.Needless != "" {
+			t.Errorf("%+q is shown as %+q, which hides %+q", name, shown, signs.Needless)
 		}
-		if there := strings.Count(strings.Map(func(c rune) rune {
-			if mailtext.IsUnseen(c) {
-				return 'x'
-			}
-			return -1
-		}, plain), "x"); unseen.Needless != "" || told != there {
-			t.Errorf("of %d unseen signs in %+q %d are told, and %+q is needless", there, plain, told, unseen.Needless)
+		seen := func(text string) string {
+			return strings.ReplaceAll(unseen.WithoutAny(strings.ToValidUTF8(text, "")), "\ufffd", "")
 		}
-		for line := range strings.SplitSeq(plain, "\n") {
-			if strings.TrimRight(line, " \t") != line {
-				t.Errorf("a line of %+q ends in a blank", plain)
-			}
-		}
-		if one := mailtext.OneLine(text); mailtext.OneLine(one) != one || mailtext.PlainText(one) != one {
-			t.Errorf("%+q as a line is %+q, which has another form", text, one)
+		if seen(shown) != seen(name) {
+			t.Errorf("%+q shows something else as %+q", name, shown)
 		}
 	})
 }

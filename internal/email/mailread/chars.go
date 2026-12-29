@@ -7,14 +7,16 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/kept"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
-// The brackets around what this package says in the copy. A stranger's text that holds one,
-// or one that looks like it, has a square bracket there ([reader.clean]).
+// The brackets around what this package says in the copy. [reader.clean] leaves none of them in a
+// stranger's text.
 const (
-	markOpen = "\u27e6"
-	markShut = "\u27e7"
+	markOpen = mailtext.MarkOpen
+	markShut = mailtext.MarkShut
 )
 
 // firstLeftward is where the alphabets begin that are written from right to left, Hebrew
@@ -58,11 +60,7 @@ func cleaned(text string) (seen string, odd oddity) {
 	for at := 0; at < len(text); {
 		c, size := utf8.DecodeRuneInString(text[at:])
 		at += size
-		switch {
-		case c == '\u27e6' || c == '\u301a':
-			c = '['
-		case c == '\u27e7' || c == '\u301b':
-			c = ']'
+		switch c = mailtext.Unmarked(c); {
 		case unicode.IsControl(c) || unicode.Is(unicode.Z, c) || c == '\u2800': // the last one is empty Braille
 			c = ' '
 		case 0xe0000 <= c && c <= 0xe007f:
@@ -78,7 +76,7 @@ func cleaned(text string) (seen string, odd oddity) {
 			continue
 		case unicode.Is(unicode.Variation_Selector, c):
 			// One says how to draw what stands before it. Any other writes a byte.
-			if chosen || !isDrawn(before, c) {
+			if chosen || !unseen.IsUsual(before, c) {
 				odd.thin, odd.aThin = odd.thin+1, cmp.Or(odd.aThin, c)
 			}
 			chosen = true
@@ -106,23 +104,10 @@ func cleaned(text string) (seen string, odd oddity) {
 	return b.String(), odd
 }
 
-// isDrawn is whether a character can be drawn in the ways that how, a variation selector,
-// chooses between: an emoji and what becomes one, or, for the later selectors, one of the
-// letters that Chinese and Japanese share.
-func isDrawn(c, how rune) bool {
-	if how >= 0xe0100 {
-		return unicode.Is(unicode.Han, c)
-	}
-	return c >= 0x1800 || c != 0 && strings.ContainsRune("0123456789#*\u00a9\u00ae", c)
-}
-
 // isJoined is whether c belongs to those behind which a joiner has a meaning, or what keeps
 // two letters apart: the alphabets whose letters change where they touch, and emoji.
 func isJoined(c, joiner rune) bool {
-	return unicode.In(c, unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Devanagari,
-		unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada,
-		unicode.Malayalam, unicode.Sinhala, unicode.Tibetan, unicode.Khmer, unicode.Myanmar) ||
-		joiner == '\u200d' && unicode.In(c, unicode.So, unicode.Sk)
+	return unseen.IsUsual(c, joiner) || joiner == '\u200d' && unicode.In(c, unicode.So, unicode.Sk)
 }
 
 // isLeftward is whether text has letters that are written from right to left.

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 const (
@@ -46,8 +47,8 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 	ours := func(as string) int { return min(heldAt(as, held), heldAt(inSmall(as), held)) }
 	for _, faults := range [][]string{
 		secretFaults(text, func(as string) int { return min(shapeAt(as), ours(as)) }),
-		secretFaults(strings.ReplaceAll(text, "\n", "\r\n"), ours), // as its lines end on the way
-		secretFaults(mailtext.OneLine(allSeen(text)), ours),        // as a subject has them, and as a person reads them
+		secretFaults(strings.ReplaceAll(text, "\n", "\r\n"), ours),    // as its lines end on the way
+		secretFaults(mailtext.OneLine(unseen.WithoutAny(text)), ours), // as a subject has them, and as a person reads them
 	} {
 		if len(faults) > 0 {
 			return faults
@@ -56,16 +57,6 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 	// Only then, since a link that is shown may have a part of a secret in it.
 	faults := linkFaults(text, given)
 	return faults[:min(len(faults), maxFaults)]
-}
-
-// allSeen is text without the signs that nobody sees, also where an alphabet needs them.
-func allSeen(text string) string {
-	return strings.Map(func(r rune) rune {
-		if mailtext.IsUnseen(r) {
-			return -1
-		}
-		return r
-	}, text)
 }
 
 // inSmall is text with small letters for its capitals, byte for byte, those of other alphabets as they are.

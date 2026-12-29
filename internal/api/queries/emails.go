@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/unseen"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -176,7 +177,7 @@ func (s Sources) emailMessage(ctx context.Context, p Params) (any, error) {
 		return nil, emailFileFailure(err)
 	}
 	out.Text, out.Order, out.Turn, out.Original = body.Text, body.Order, body.Turn, !m.Out || len(body.Bytes) > 0
-	out.Unseen, out.UnseenText = utf8.RuneCountInString(body.Unseen), mailtext.Letters(body.Unseen)
+	out.Unseen, out.UnseenText = utf8.RuneCountInString(body.Unseen), unseen.Letters(body.Unseen)
 	return out, nil
 }
 
