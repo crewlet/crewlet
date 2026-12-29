@@ -62,7 +62,7 @@ func NewStoreKept(keeping Keeping, now func() time.Time) (*Store, error) {
 }
 
 // Backend is the backend that new objects go into, for the collector and the backup.
-func (s *Store) Backend() Backend { return s.keeping.Kept().In }
+func (s *Store) Backend() Backend { return s.keeping.Kept().In.Backend }
 
 // Put streams r into a new object, under a key minted for it, and answers what
 // a row names it by: the key, and the digest and size of what r yielded.
@@ -121,8 +121,9 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 		return Object{}, fmt.Errorf("objstore: store the object: %w", err)
 	}
 	in := &metered{ctx: ctx, r: r, limit: limit, digest: sha256.New(), held: held}
-	into := s.keeping.Kept().In
-	err = into.Put(ctx, key.Name(), in, m)
+	into, done := s.keeping.Putting()
+	defer done()
+	err = into.Backend.Put(ctx, key.Name(), in, m)
 	switch {
 	case in.err != nil:
 		return Object{}, in.err
@@ -134,7 +135,7 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 		return Object{}, fmt.Errorf("objstore: the backend stored %s after %d bytes, "+
 			"before the content ended", key, in.n)
 	}
-	if err = s.keeping.Landed(ctx, into); err != nil {
+	if err = s.keeping.Landed(ctx, into.Name); err != nil {
 		return Object{}, untaken(ctx, err)
 	}
 	held.Stored()
@@ -588,7 +589,7 @@ func (s *Store) ReadAt(ctx context.Context, o Object, off, n int64) ([]byte, err
 // backup, each of which checks that an object a required table names is
 // there.
 func (s *Store) Stat(ctx context.Context, k Key) (info Info, err error) {
-	err = s.wherever(func(b Backend) (err error) { info, err = b.Stat(ctx, k.Name()); return err })
+	err = s.wherever(ctx, func(p Place) (err error) { info, err = p.Backend.Stat(ctx, k.Name()); return err })
 	if err != nil {
 		return Info{}, fmt.Errorf("objstore: stat %s: %w", k, err)
 	}
@@ -598,8 +599,8 @@ func (s *Store) Stat(ctx context.Context, k Key) (info Info, err error) {
 // Ranged reports whether the objects are in one backend, which can list a range
 // of its names in order ([Ranged]) — whether [Store.ListKeys] can answer at all.
 func (s *Store) Ranged() bool {
-	b, alone := s.alone()
-	_, ok := b.(Ranged)
+	at, alone := s.alone()
+	_, ok := at.Backend.(Ranged)
 	return alone && ok
 }
 
@@ -616,11 +617,11 @@ func (s *Store) Ranged() bool {
 // it read objects the store holds as lost. A backend that is not [Ranged]
 // answers ErrUnordered at once, and so do objects in several.
 func (s *Store) ListKeys(ctx context.Context, after, through Key, visit func(Key, Info) error) error {
-	b, alone := s.alone()
+	at, alone := s.alone()
 	if !alone {
 		return fmt.Errorf("%w: the objects are being moved, and are in several backends until then", ErrUnordered)
 	}
-	r, ok := b.(Ranged)
+	r, ok := at.Backend.(Ranged)
 	if !ok {
 		return fmt.Errorf("%w: this backend keeps no order", ErrUnordered)
 	}
@@ -649,8 +650,8 @@ func (s *Store) ListKeys(ctx context.Context, after, through Key, visit func(Key
 // not an error.
 func (s *Store) Delete(ctx context.Context, k Key) error {
 	var failed []error
-	for _, b := range s.keeping.Kept().each() {
-		failed = append(failed, b.Delete(ctx, k.Name()))
+	for _, p := range s.keeping.Kept().each() {
+		failed = append(failed, p.Backend.Delete(ctx, k.Name()))
 	}
 	if err := errors.Join(failed...); err != nil {
 		return fmt.Errorf("objstore: delete %s: %w", k, err)
@@ -662,8 +663,8 @@ func (s *Store) Delete(ctx context.Context, k Key) error {
 // many in one request ([BatchDeleter]) — whether [Store.DeleteKeys] can answer
 // at all.
 func (s *Store) BatchDeletes() bool {
-	b, alone := s.alone()
-	_, ok := b.(BatchDeleter)
+	at, alone := s.alone()
+	_, ok := at.Backend.(BatchDeleter)
 	return alone && ok
 }
 
@@ -678,7 +679,7 @@ func (s *Store) DeleteKeys(ctx context.Context, keys []Key) (int, error) {
 	if !alone {
 		return 0, fmt.Errorf("%w: the objects are being moved, and are in several backends until then", ErrNoBatch)
 	}
-	b, ok := in.(BatchDeleter)
+	b, ok := in.Backend.(BatchDeleter)
 	if !ok {
 		return 0, fmt.Errorf("%w: this backend deletes one name a request", ErrNoBatch)
 	}
