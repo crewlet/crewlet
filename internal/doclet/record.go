@@ -28,6 +28,9 @@ var versionedFields = statelog.RecordFields{
 	{Name: "CommentPatch.Closes", Path: []string{"mutation", "comment", "closes"}},
 	{Name: "MutationRecord.WorkingFor", Path: []string{"working_for"}},
 	{Name: "WorkingFor.Grants", Path: []string{"working_for", "grants"}},
+	{Name: "WorkingFor.WordsOf", Path: []string{"working_for", "words_of"}},
+	{Name: "Page.TitleFromOutside", Path: []string{"mutation", "title_from_outside"}},
+	{Name: "Notify.TitleFromOutside", Path: []string{"notify", "title_from_outside"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }
@@ -304,6 +307,10 @@ type Notify struct {
 	// change, so a wake reads without a lookup.
 	Container string `json:"container,omitempty"`
 	Title     string `json:"title,omitempty"`
+
+	// TitleFromOutside is [Page.TitleFromOutside] of that title
+	// ([types.ExternalNotification.SubjectFromOutside]).
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 }
 
 // DecodeEnvelope is the FIRST pass, and it never fails on what a record needs.

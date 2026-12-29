@@ -1,6 +1,7 @@
 package move
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -111,20 +112,29 @@ func (m *Mover) Look(ctx context.Context, wish coord.ObjectBackend, without ...s
 		return at, nil
 	}
 	if step.Pass {
-		m.begin(ctx, record.Version)
+		at.Waits = cmp.Or(at.Waits, m.begin(ctx, record.Version))
 	}
 	return at, nil
 }
 
-// begin has a pass under way at version, unless there is one, or this node doesn't go by that record yet.
-func (m *Mover) begin(ctx context.Context, version uint64) {
+// begin has a pass under way at version, unless there is one, or this node doesn't go by that record yet. It says what this
+// node lacks for one, "" for nothing.
+//
+// NONE BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come [Again] later, where the store
+// may be open in a second.
+func (m *Mover) begin(ctx context.Context, version uint64) (lacks string) {
 	kept := m.cfg.Kept()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.passes != nil || kept.Version != version {
-		return
+		return ""
 	}
 	opts := Options{To: kept.In.Backend, Rows: m.cfg.Rows}
+	for _, p := range append([]objstore.Place{kept.In}, kept.Also...) {
+		if p.Shut != nil {
+			return fmt.Sprintf("the files can't be copied yet (%s): %v", p.Name, p.Shut)
+		}
+	}
 	for _, p := range kept.Also {
 		opts.From = append(opts.From, p.Backend)
 	}
@@ -150,6 +160,7 @@ func (m *Mover) begin(ctx context.Context, version uint64) {
 			m.cfg.Changed()
 		}
 	})
+	return ""
 }
 
 // report is what the pass at version found.

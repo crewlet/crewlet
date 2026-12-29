@@ -37,9 +37,14 @@ func (e *Engine) followUpReaders(ctx context.Context) string {
 // ([executordomain.FollowUpAskedNeeds]) or its work item
 // ([executordomain.FollowUpItemNeeds]) n is set WITHOUT IT, never refused: a
 // rolling upgrade then costs its fires their charge, and the check of an email
-// they write the order, where a refusal would cost the seat the follow-up.
+// they write the order, where a refusal would cost the seat the follow-up. WHOSE
+// WORDS IT CAME WITH IS NEVER LEFT OUT, so such a one waits: fired without, it
+// would write first to whomever an outsider had named.
 func (e *Engine) followUpAsRead(ctx context.Context, n executordomain.NewFollowUp) (executordomain.NewFollowUp,
 	string) {
+	if n.WorkingFor != nil && n.WorkingFor.WordsOf != "" {
+		return n, e.executorRecordReaders(ctx, executordomain.FollowUpWordsNeeds(), "whose words a follow-up came with")
+	}
 	// THE WIDEST SET ANSWERS FOR ALL, so an upgraded fleet is read once.
 	if n.Asked != (types.Asked{}) {
 		why := e.executorRecordReaders(ctx, executordomain.FollowUpAskedNeeds(), "who asked for a follow-up")

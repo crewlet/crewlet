@@ -507,13 +507,13 @@ describe("a code notice's card", () => {
     expect(rowItem(row)).toEqual({ id: "item-7" });
     expect(rowKey(row)).toBe("LEAD-7");
     // ANOTHER TRACKER'S ITEM is no task to open, and the row still says its key.
-    const jira = codeExtra({
-      change: { ...change, work_item: { backend: "jira", id: "10042", key: "ENG-4" } },
+    const elsewhere = codeExtra({
+      change: { ...change, work_item: { backend: "acme_crm", id: "10042", key: "ENG-4" } },
     });
-    expect(changeCard(jira).item).toBeNull();
-    expect(changeCard(jira).itemKey).toBe("ENG-4");
-    expect(rowItem({ ...row, notice: jira })).toBeNull();
-    expect(rowKey({ ...row, notice: jira })).toBe("ENG-4");
+    expect(changeCard(elsewhere).item).toBeNull();
+    expect(changeCard(elsewhere).itemKey).toBe("ENG-4");
+    expect(rowItem({ ...row, notice: elsewhere })).toBeNull();
+    expect(rowKey({ ...row, notice: elsewhere })).toBe("ENG-4");
     expect(changeCard(codeExtra()).item).toBeNull();
   });
 
@@ -1119,7 +1119,7 @@ describe("what was answered", () => {
     // ON ANOTHER TASK IS NOT ON THIS ONE, and nor is another tracker's item of its key.
     for (const on of [
       { backend: "native", id: "t-9", key: "LEAD-9" },
-      { backend: "jira", id: "10042", key: "LEAD-20" },
+      { backend: "acme_crm", id: "10042", key: "LEAD-20" },
     ]) {
       expect(
         followThrough(answered(), seat({ activity: "working", turns: [{ work_item: on }] })),

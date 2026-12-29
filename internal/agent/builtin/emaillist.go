@@ -133,7 +133,7 @@ func (t *listEmails) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 // whether it has more emails than were looked through.
 func (t *listEmails) newest(ctx context.Context, agent string) (newest []email.Message, more bool, err error) {
 	seen := map[uuid.UUID]bool{}
-	f := email.Filter{Agent: agent, States: slices.Concat(shownIn, shownOut), Kinds: shownKinds, UpToDate: true}
+	f := email.Filter{Agent: agent, States: slices.Concat(email.LetIn, shownOut), Kinds: shownKinds, UpToDate: true}
 	for range talkLooks {
 		var page []email.Message
 		if page, more, err = t.deps.Book.List(ctx, f); err != nil {

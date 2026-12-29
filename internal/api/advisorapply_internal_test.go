@@ -340,7 +340,7 @@ func TestAResolvedFindingIsNeverApplied(t *testing.T) {
 func TestARecheckOfAFindingACutRecordMayHaveDroppedConcludesNothing(t *testing.T) {
 	t.Parallel()
 	f := advisor.FromIntegrations(nil, []integration.State{{Kind: "desk",
-		Findings: []integration.Finding{{Kind: integration.FindingGrantPending, Subject: "pm"}}}})[0]
+		Findings: []integration.Finding{{Kind: integration.FindingIngressPending, Subject: "pm"}}}})[0]
 	log := newApplyLog(t, f)
 	rc := applyRig(log, nil, &applyConfig{})
 	rc.read = applyReader{partial: []advisor.Cut{{Path: advisor.IntegrationPath("desk"), Unowed: true}}}

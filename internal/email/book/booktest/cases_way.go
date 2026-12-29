@@ -53,6 +53,9 @@ var wayCases = []suiteCase{
 	{"WhoeverWroteInItsThreadHasTheEmailThatBeganIt", whoeverWroteInItsThreadHasIt},
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
+	{"TheDomainHasOneSpelling", theDomainHasOneSpelling},
+	{"WhatHasHappenedStandsWhateverTheSettingsAre", whatHasHappenedStands},
+	{"OnlyAnEmailOfOursNeedsTheDomain", onlyAnEmailOfOursNeedsTheDomain},
 }
 
 var tom, eve = outsider("tom@customer.example"), outsider("eve@other.example")
@@ -1337,4 +1340,108 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 	}
 	w.check(again, email.WordSend)
 	w.deliver(again)
+}
+
+// THE COMPANY'S DOMAIN HAS ONE SPELLING, the one that every address is read in, since the two are
+// compared letter for letter. In another it is refused by its name at the first question, whatever that
+// is but the end of a step, and nothing changes.
+func theDomainHasOneSpelling(w *world) {
+	in := w.taken(tom, "maya")
+	id := w.written(w.draft(in))
+	w.check(id, email.WordSend)
+	ready, ctx := w.message(id), w.Context()
+	w.set(func(l *book.Limits) { l.Domain = "Agents.Example.com" })
+	for what, err := range map[string]error{
+		"the claim of an answer": errOf(w.book.Claim(ctx, ready, "one")), "an answer": errOf(w.book.Write(ctx, w.draft(in))),
+		"an email": errOf(w.book.Take(ctx, fine(w.mail(eve, "maya")))), "the end of a promise": w.book.Close(ctx, in.ID, false),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "Limits.Domain") {
+			w.Errorf("%s with the domain in capitals: %v, want that refused by its name", what, err)
+		}
+	}
+	if m := w.message(id); !reflect.DeepEqual(m, ready) || len(w.list(email.Filter{})) != 2 {
+		w.Errorf("a domain in capitals changed %+v to %+v", ready, m)
+	}
+	w.set(func(l *book.Limits) { l.Domain = domain })
+	w.deliver(id)
+}
+
+// WHAT HAS HAPPENED IS WRITTEN DOWN, WHATEVER THE SETTINGS ARE BY THEN: that an answer arrived, so it
+// never leaves again, that the check lets one leave, and that an agent was woken. Email may have been
+// taken out of them in the middle of the step, nobody may be able to say how much room there is, and
+// a newer server may have let in a domain or a ceiling that is none.
+func whatHasHappenedStands(w *world) {
+	whole, ctx := w.current(), w.Context()
+	for when, set := range map[string]func(l *book.Limits){
+		"without a domain and a space": func(l *book.Limits) { l.Domain, l.Space = "", 0 },
+		"with a domain that is none":   func(l *book.Limits) { l.Domain = domain + "." },
+		"with ceilings that are none":  func(l *book.Limits) { l.Received, l.Sent = day(0), day(0) },
+	} {
+		arrived, checked := w.written(w.draft(w.taken(tom, "maya"))), w.written(w.draft(w.taken(eve, "maya")))
+		in := w.taken(person("ada"), "ben")
+		w.check(arrived, email.WordSend)
+		_, out := w.claim(arrived)
+		w.must(w.book.Ahead(ctx, arrived, out), "the last bytes")
+		_, look := w.claim(checked)
+		w.set(set)
+		for what, err := range map[string]error{
+			"that an answer arrived": w.book.End(ctx, arrived, out, email.Outcome{State: email.StateDelivered}),
+			"the word of a check":    w.book.End(ctx, checked, look, email.Outcome{Word: email.WordSend}),
+			"a wake":                 w.book.End(ctx, in.ID, "", email.Outcome{State: email.StateHanded}),
+		} {
+			if err != nil {
+				w.Errorf("%s %s isn't written down: %v", when, what, err)
+			}
+		}
+		w.set(func(l *book.Limits) { *l = whole })
+		w.is(checked, email.StateWaiting)
+		w.is(in.ID, email.StateHanded)
+		w.lost(errOf(w.book.Claim(ctx, w.message(arrived), "again")), "a second copy of an answer that arrived")
+	}
+}
+
+// ONLY AN EMAIL OF OURS NEEDS THE DOMAIN, which a company has none of that took email out of its settings.
+// Everything else goes on: a claimed answer leaves, an agent ends a promise, what is due is found, and what
+// is used up is said. The fixed sentence is an email of ours and counts as sent, so what ends with it waits
+// until there are a domain in its one spelling and the windows to count it in.
+func onlyAnEmailOfOursNeedsTheDomain(w *world) {
+	whole, ctx, leaves := w.current(), w.Context(), w.written(w.draft(w.taken(tom, "maya")))
+	w.check(leaves, email.WordSend)
+	_, out := w.claim(leaves)
+	in, late, quiet := w.taken(eve, "ben"), w.taken(tom, "ben"), w.taken(eve, "carl")
+	stopped := w.written(w.draft(in))
+	_, no := w.claim(stopped)
+	w.set(func(l *book.Limits) { l.Domain = "" })
+	w.must(w.book.Ahead(ctx, leaves, out), "the last bytes without a domain")
+	w.must(w.book.Close(ctx, quiet.ID, false), "the end of a promise without a domain")
+	w.must(errOf(w.book.Used(ctx)), "what is used up without a domain")
+	if !w.isDue(late.ID) {
+		w.Error("without a domain nobody wakes an agent")
+	}
+
+	stops := func() error { return w.book.End(ctx, stopped, no, email.Outcome{Word: email.WordStop}) }
+	for without, set := range map[string]func(l *book.Limits){
+		"a domain": func(l *book.Limits) { l.Domain = "" }, "a domain that is one": func(l *book.Limits) { l.Domain = domain + "." },
+		"windows": func(l *book.Limits) { l.Windows = coord.Windows{} },
+	} {
+		w.set(set)
+		w.wrong(stops(), "the sentence for a stopped answer without "+without)
+		w.is(stopped, email.StateChecking)
+		w.set(func(l *book.Limits) { *l = whole })
+	}
+	w.must(stops(), "a stop once there is a domain")
+
+	w.hand(late.ID)
+	w.pass(25 * time.Hour)
+	closes := func() error { return w.book.End(ctx, late.ID, "", email.Outcome{State: email.StateClosed}) }
+	w.set(func(l *book.Limits) { l.Domain = "" })
+	w.wrong(closes(), "the sentence after a day without a domain")
+	w.is(late.ID, email.StateHanded)
+	w.set(func(l *book.Limits) { l.Domain = domain })
+	w.must(closes(), "the end of a day once there is a domain")
+	for _, m := range []email.Message{in, late} {
+		if got := len(w.sentences(m.ID)); got != 1 {
+			w.Errorf("whoever wrote %q gets %d sentences, want one", m.Subject, got)
+		}
+	}
 }

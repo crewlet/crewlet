@@ -1043,8 +1043,9 @@ test("what the engine raises of email stands on its page, by the server it is ab
               {
                 kind: "email_not_taken",
                 since: STOP.at,
-                title: "Your agents get no email",
-                person: "No server has taken email for an hour.",
+                title: "Emails to your agents are turned away",
+                person:
+                  "People who write to your agents get no answer for now, because their emails are turned away.",
               },
               { kind: "wal_large", since: STOP.at, title: "Another matter", person: "Not here." },
             ],
@@ -1054,7 +1055,7 @@ test("what the engine raises of email stands on its page, by the server it is ab
     },
     { hash: "#/company/integrations/email", org: ORG },
   );
-  expect(await screen.findByText(/^Your agents get no email/)).toBeTruthy();
+  expect(await screen.findByText(/^Emails to your agents are turned away/)).toBeTruthy();
   expect(screen.queryByText("Another matter")).toBeNull();
 });
 

@@ -240,8 +240,11 @@ describe("the Secrets widget", () => {
     write_only: false,
   });
 
-  /** The secret store holding two names, and the reference index answering `index()`. */
-  function stubSecrets(index: () => Response): () => number {
+  /** The secret store holding two names or `secrets`, and the reference index answering `index()`. */
+  function stubSecrets(
+    index: () => Response,
+    secrets: object[] = [row("USED"), row("SPARE")],
+  ): () => number {
     const asked: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -249,7 +252,7 @@ describe("the Secrets widget", () => {
         const path = new URL(String(input), "http://engine.test").pathname;
         asked.push(path);
         if (path === "/secrets") {
-          return Promise.resolve(engineJson({ secrets: [row("USED"), row("SPARE")] }, 200));
+          return Promise.resolve(engineJson({ secrets }, 200));
         }
         if (path === "/config/references") return Promise.resolve(index());
         return new Promise<Response>(() => {});
@@ -277,6 +280,17 @@ describe("the Secrets widget", () => {
     const view = mountAnswering("settings.secrets", {});
     await screen.findByText("sealed in the fleet");
     expect(unused(view.container)).toEqual({ figure: "2", names: ["USED", "SPARE"] });
+  });
+
+  // A KEY AN UNFINISHED SETUP WAITS FOR is in no field yet and is no spare. Mutation: count it.
+  test("counts no key that an unfinished setup waits for", async () => {
+    stubSecrets(
+      () => engineJson({ references: [] }, 200),
+      [row("SPARE"), { ...row("MODULE_AWS__AUTHORITY"), made_for: { name: "AWS" } }],
+    );
+    const view = mountAnswering("settings.secrets", {});
+    await screen.findByText("sealed in the fleet");
+    expect(unused(view.container)).toEqual({ figure: "1", names: ["SPARE"] });
   });
 
   // A WAIT THE ENGINE NAMED on the index is waited out with the pair, and

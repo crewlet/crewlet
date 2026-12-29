@@ -759,9 +759,10 @@ change's), until upgraded:
 
 - `Mutation.WorkingFor` and its like: whom an agent's write was made for
   ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
-  Only an agent's write made in a turn somebody woke carries it. The older node
-  applies the rest: a person's push, a change's mergeability and a seat's own
-  work, wherever no such record came before them.
+  Only an agent's write made in a turn somebody woke carries it, or at work that
+  came with [an outsider's words](../concepts/email.md#whose-words-came-with-the-work).
+  The older node applies the rest: a person's push, a change's mergeability and a
+  seat's own work, wherever no such record came before them.
 - `Revise.MeasuredAt`, `MatchedOwner.Paths`, `OwnerAsk.Paths`: when a revision's
   facts were measured and the globs each matched path owner and each ask of one
   is for. It rides every revision's facts a home of that build records, so an

@@ -4,13 +4,10 @@
  * GRANTS GO TO TEAMS FIRST, agents as overrides, because the organization is
  * the execution graph and seats come and go with revisions: a team's grant
  * reaches whoever joins it, and an agent can be added on its own or left out
- * of its team's grant. A server bound to a vendor's per-agent credential takes
- * its agents from that integration's Agents tab, which stays the one place
- * they are decided (the engine refuses `access` on it), so this tab reads it
- * and links there rather than copying it.
+ * of its team's grant.
  *
  * THE ENGINE SAYS WHO IT REACHES. The table is the detail's `reaches` (each
- * seat with its reason and the unit or lane it came through) beside the
+ * seat with its reason and the unit it came through) beside the
  * answer's count of what each agent may call there; the picker is only the
  * form that writes the entry's `access`, and the engine's dry run judges
  * every name it holds.
@@ -22,7 +19,6 @@
 import { useMemo, useState } from "react";
 import {
   Button,
-  ButtonLink,
   Callout,
   Card,
   EmptyValue,
@@ -35,7 +31,6 @@ import {
 } from "@crewlethq/ui";
 import type { McpMemberServerStatus, McpReach, McpServerAnswer } from "~/contract/mcp.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
-import { href } from "~/app/router.tsx";
 import { indexOrg } from "~/lib/seats.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { saveAccess } from "../api.ts";
@@ -65,10 +60,9 @@ export function AccessTab({
 }) {
   const org = useOrg();
   const units = useMemo(() => new Map(indexOrg(org).units.map((u) => [u.id, u.name])), [org]);
-  const binding = detail.resolved?.binding ?? null;
   // THE GRANT AS WRITTEN, the form's starting point: `reaches` is who it
   // reaches, which a team's grant and a list of its agents both explain.
-  const entry = useServerEntry(server.name, data.admin && server.configured && !binding);
+  const entry = useServerEntry(server.name, data.admin && server.configured);
   const access: Access | null = entry.data ? accessOf(entry.data.access) : null;
   const agents = data.answer?.reading === "admin" ? data.answer.agents : null;
   // EVERY AGENT, the ones the grant does not reach said so: who is left out
@@ -138,24 +132,7 @@ export function AccessTab({
 
   return (
     <div className="mcp-stack">
-      {binding ? (
-        <Callout
-          variant="info"
-          title={`The ${server.title} integration decides which agents get it`}
-          action={
-            <ButtonLink
-              size="small"
-              variant="secondary"
-              href={href(["company", "integrations", binding.vendor], { tab: "agents" })}
-            >
-              Open its Agents tab
-            </ButtonLink>
-          }
-        >
-          Each agent turned on at the integration, with the access it has there, gets its own
-          instance of this server. Change who has it on the integration's Agents tab.
-        </Callout>
-      ) : data.admin && server.configured ? (
+      {data.admin && server.configured ? (
         access ? (
           <GrantForm
             key={JSON.stringify(access)}

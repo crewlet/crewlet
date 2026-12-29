@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/machine"
 )
@@ -39,7 +40,7 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), "machine", "box_pods", "errors", "alarms", "mail" and "clock".
+// their key files it), "machine", "box_pods", "errors", "alarms", "mail", "files" and "clock".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
@@ -63,7 +64,7 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 			obj["key"] = row.Key.Name
 			models = append(models, obj)
 		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors, coord.NodeStatusAlarms,
-			coord.NodeStatusMail, coord.NodeStatusRefusedClock:
+			coord.NodeStatusMail, coord.NodeStatusFiles, coord.NodeStatusRefusedClock:
 			delete(obj, "epoch")
 			maps.Copy(out, obj)
 		}
@@ -120,6 +121,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			row(coord.NodeStatusAlarms, "", map[string]any{key: value})
 		case "mail":
 			row(coord.NodeStatusMail, "", map[string]any{key: value})
+		case "files":
+			row(coord.NodeStatusFiles, "", map[string]any{key: value})
 		case "clock":
 			row(coord.NodeStatusRefusedClock, "", map[string]any{key: value})
 		default:
@@ -301,6 +304,34 @@ func TestAStatusRecordCarriesItsPartInEmailEvenWhereThatIsNothing(t *testing.T) 
 	}
 	if got := decoded(t, map[string]any{"epoch": 2, "mail": "on"}); got.Mail != nil {
 		t.Errorf("a part that is no part reads as %+v, want none", got.Mail)
+	}
+}
+
+// HOW FAR A NODE IS WITH WHERE THE FILES ARE TRAVELS ON ITS RECORD, while none are moved too, since
+// whoever moves them waits for a node that says nothing: read back as written, and a part that is
+// none read as no part.
+//
+// Mutation: leave the row of a node that has every store open and nothing under way off the wire; drop
+// the version, the count of puts or the instant from what a node says.
+func TestAStatusRecordCarriesHowFarItsNodeIsWithTheFiles(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 29, 6, 0, 0, 0, time.UTC)
+	for name, f := range map[string]*coord.FilesStatus{
+		"no files on their way": {Version: 1},
+		"files on their way": {Version: 9, Puts: 2, Signed: fleettime.StoredDeadline(at.Add(time.Hour)),
+			Unopened: []coord.UnopenedStore{{At: 1, Why: "s3: 403 Forbidden"}}},
+		"a node that says nothing": nil,
+	} {
+		want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, Files: f}
+		if got := recorded(t, want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: read back %+v, want %+v", name, got.Files, f)
+		}
+		if _, sent := wireOf(t, want)["files"]; sent != (f != nil) {
+			t.Errorf("%s: how far it is was written: %t", name, sent)
+		}
+	}
+	if got := decoded(t, map[string]any{"epoch": 2, "files": 7}); got.Files != nil {
+		t.Errorf("a part that is no part reads as %+v, want none", got.Files)
 	}
 }
 

@@ -71,7 +71,7 @@ func TestTwoRunsKeepALinkLeadingNowhere(t *testing.T) {
 					}
 					boxes := [2]string{"box-0", "box-1"}
 					for i := range live {
-						if code, _, said := saidUnder(t, argv, "", holdHomeShell(live[i], held[i], boxes[i])); code != 0 {
+						if code, _, said := saidUnder(t, argv, "", holdHomeShell(live[i], held[i], boxes[i], "")); code != 0 {
 							t.Fatalf("run %d's hold exited %d: %s", i, code, said)
 						}
 						if _, err := os.Lstat(held[i]); err == nil {
@@ -82,7 +82,7 @@ func TestTwoRunsKeepALinkLeadingNowhere(t *testing.T) {
 						}
 					}
 					for _, i := range ends {
-						if code, _, said := saidUnder(t, argv, "", putBackHome(live[i], held[i], boxes[i])); code != 0 {
+						if code, _, said := saidUnder(t, argv, "", putBackHome(live[i], held[i], boxes[i], "")); code != 0 {
 							t.Errorf("run %d's put-back exited %d: %s", i, code, said)
 						}
 					}
@@ -134,9 +134,9 @@ func TestWhatADeadRunLeftBesideALinkGoes(t *testing.T) {
 					h.points(h.live, leads)
 					h.aliveAt(time.Now().Add(-10 * time.Minute))
 					h.do(os.RemoveAll(filepath.Dir(h.held)))
-					cmd, two := dropDeadHold(shellword.Quote(h.live)), h.root+"/two/.crewlet/held.json"
+					cmd, two := dropDeadHold(shellword.Quote(h.live), ""), h.root+"/two/.crewlet/held.json"
 					if by == "a hold" {
-						cmd = holdHomeShell(h.live, two, "two")
+						cmd = holdHomeShell(h.live, two, "two", "")
 					}
 					code, said := h.runs(cmd)
 					if code != 0 || (c.leads == "") != (said == "") || c.leads != "" && !strings.Contains(said, " led to "+leads) {
@@ -147,7 +147,7 @@ func TestWhatADeadRunLeftBesideALinkGoes(t *testing.T) {
 							t.Errorf("the next run holds %q, want %q", got, h.own)
 						}
 						putAt(t, h.live, "the next run's\n")
-						if code, said = h.runs(putBackHome(h.live, two, "two")); code != 0 || said != "" {
+						if code, said = h.runs(putBackHome(h.live, two, "two", "")); code != 0 || said != "" {
 							t.Errorf("the next run's end exited %d saying %q", code, said)
 						}
 					}
@@ -207,9 +207,9 @@ func TestWhatADeadRunLeftOnTheWayGoes(t *testing.T) {
 					was, _ := os.Readlink(live)
 					h.aliveAt(time.Now().Add(-10 * time.Minute))
 					h.do(os.RemoveAll(filepath.Dir(h.held)))
-					cmd := dropDeadHold(shellword.Quote(live))
+					cmd := dropDeadHold(shellword.Quote(live), "")
 					if by == "hold" {
-						cmd = holdHomeShell(live, h.two(), "two")
+						cmd = holdHomeShell(live, h.two(), "two", "")
 					}
 					if code, said := h.runs(cmd); code != 0 {
 						t.Errorf("exited %d saying %q", code, said)
@@ -219,7 +219,7 @@ func TestWhatADeadRunLeftOnTheWayGoes(t *testing.T) {
 							t.Errorf("the next run holds %q, want %q", got, h.own)
 						}
 						h.do(os.WriteFile(live, []byte("the next run's\n"), 0o600))
-						if code, said := h.runs(putBackHome(live, h.two(), "two")); code != 0 || said != "" {
+						if code, said := h.runs(putBackHome(live, h.two(), "two", "")); code != 0 || said != "" {
 							t.Errorf("the next run's end exited %d saying %q", code, said)
 						}
 					}
@@ -264,11 +264,11 @@ func TestALinkMadeForAnotherRunOutlastsAKill(t *testing.T) {
 				t.Fatalf("exited %d saying %q", code, said)
 			}
 		}
-		must(holdHomeShell(root+"/one/.tool/settings.json", first, "one"))
+		must(holdHomeShell(root+"/one/.tool/settings.json", first, "one", ""))
 		h.do(os.Remove(path)) // as a save by a rename leaves it for a moment
-		must(holdHomeShell(h.live, h.held, "box"))
+		must(holdHomeShell(h.live, h.held, "box", ""))
 		putAt(t, path, placedRuns)
-		must(putBackHome(root+"/one/.tool/settings.json", first, "one"))
+		must(putBackHome(root+"/one/.tool/settings.json", first, "one", ""))
 		h.aged()
 		for _, step := range h.steps(h.putBack(false)) {
 			h.do(os.RemoveAll(root))
@@ -296,6 +296,7 @@ func TestALinkThatCannotBeMadeAgainIsSaid(t *testing.T) {
 			h := newPlacedHome(t, argv, "a link leading nowhere")
 			bin := newLockRig(t, "").stand(map[string]string{"ln": "case $1 in -s) " + does + ";; esac\nexec " + shellword.Quote(ln) + ` "$@"`})
 			code, _, said := saidUnder(t, argv, bin, h.putBack(false))
+			said, _, _ = strings.Cut(said, "crewlet: "+h.live+" was not put back whole, ") // the last line of any that fails
 			if want := "crewlet: " + h.live + " was not made the link to " + h.link + " again that it was\n"; code == 0 || !strings.HasSuffix(said, want) || name == "refused" && said != want {
 				t.Errorf("%s: the put-back exited %d saying %q, want %q", name, code, said, want)
 			}
@@ -327,7 +328,7 @@ func TestALinkPutThereWhileARunHoldsThePathIsNotKept(t *testing.T) {
 				gone, two := h.theirs+"/gone.json", h.root+"/two/.crewlet/held.json"
 				h.points(h.live, gone)
 				h.alive()
-				code, said := h.runs(holdHomeShell(h.live, two, "two"))
+				code, said := h.runs(holdHomeShell(h.live, two, "two", ""))
 				if code != 0 || !strings.Contains(said, h.live+" led to "+gone+", put there while another run holds it") {
 					t.Errorf("the hold exited %d saying %q", code, said)
 				}
@@ -335,7 +336,7 @@ func TestALinkPutThereWhileARunHoldsThePathIsNotKept(t *testing.T) {
 					t.Errorf("the second run holds %q, and what it writes to stands: %v", readAt(two), err)
 				}
 				putAt(t, h.live, "the second run's\n")
-				if code, said = h.runs(putBackHome(h.live, two, "two")); code != 0 {
+				if code, said = h.runs(putBackHome(h.live, two, "two", "")); code != 0 {
 					t.Errorf("the second run's end exited %d saying %q", code, said)
 				}
 				h.ends()
@@ -365,7 +366,7 @@ func TestALinkLeadingNowhereInAClosedDirectoryIsNotHeld(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(filepath.Dir(live), 0o700) }) //nolint:gosec // the test's own directory
-		code, _, said := saidUnder(t, argv, "", holdHomeShell(live, held, "box"))
+		code, _, said := saidUnder(t, argv, "", holdHomeShell(live, held, "box", ""))
 		if want := "crewlet: " + live + " was not held: it is a link leading nowhere, and its directory takes no new file\n"; code == 0 || said != want {
 			t.Errorf("the hold exited %d saying %q, want %q", code, said, want)
 		}

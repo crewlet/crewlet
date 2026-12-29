@@ -29,8 +29,8 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 		{"cloud", "https://console.cloud.example/iam/pools/x",
 			outside.Values{"project": {"acme-crewlet-id"}},
 			"https://console.cloud.example/iam/pools/x?project=acme-crewlet-id"},
-		{"atlassian", outside.AtlassianAPIKeysURL, outside.Values{"org_id": {"abc-123"}},
-			"https://admin.atlassian.com/o/abc-123/api-keys"},
+		{"bureau", "https://admin.bureau.example/o/{org_id}/api-keys", outside.Values{"org_id": {"abc-123"}},
+			"https://admin.bureau.example/o/abc-123/api-keys"},
 		{"cloud", "https://console.cloud.example/projects/new", outside.Values{}, "https://console.cloud.example/projects/new"},
 		{"hub", "https://hub.example.com/acme/web/releases/download/v1/x", atHub("hub.example.com"),
 			"https://hub.example.com/acme/web"},
@@ -51,20 +51,19 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 // by suffix, and this fails.
 func TestAnAddressNeverOpensWhatTheCompanyDoesNotHold(t *testing.T) {
 	t.Parallel()
-	atlassian, _ := outside.BuiltIn().Vendor("atlassian")
 	acme := outside.Values{"org_id": {"abc-123"}}
-	if got, ok := atlassian.Parse("https://admin.atlassian.com/o/evil/api-keys", acme); !ok ||
-		got.URL != outside.AtlassianAdminURL {
+	if got, ok := bureau.Parse("https://admin.bureau.example/o/evil/api-keys", acme); !ok ||
+		got.URL != "https://admin.bureau.example" {
 		t.Errorf("another organization's page = %q, %v, want the vendor's home", got.URL, ok)
 	}
 	for _, address := range []string{
-		"https://admin.atlassian.com.evil.example/o/abc-123/api-keys",
-		"http://admin.atlassian.com/o/abc-123/api-keys",
-		"https://admin.atlassian.com/o/abc-123/api-keys#top",
-		"https://user@admin.atlassian.com/o/abc-123",
-		"https://admin.atlassian.com/?next=https://evil.example",
+		"https://admin.bureau.example.evil.example/o/abc-123/api-keys",
+		"http://admin.bureau.example/o/abc-123/api-keys",
+		"https://admin.bureau.example/o/abc-123/api-keys#top",
+		"https://user@admin.bureau.example/o/abc-123",
+		"https://admin.bureau.example/?next=https://evil.example",
 	} {
-		if got, ok := atlassian.Parse(address, acme); ok {
+		if got, ok := bureau.Parse(address, acme); ok {
 			t.Errorf("%s opened %q, want nothing", address, got.URL)
 		}
 	}

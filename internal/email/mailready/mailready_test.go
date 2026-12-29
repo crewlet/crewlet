@@ -175,8 +175,6 @@ func TestThePrintedEntriesProveOurOwnEmail(t *testing.T) {
 	unknown := want()
 	another := want(one)
 	another.Outgoing = "out.example.net"
-	capitals := want(one)
-	capitals.Domain, capitals.Server = "Agents.Example.com", "MX.agents.example.com"
 	unnamed := want(one)
 	unnamed.Server = ""
 	many := want()
@@ -185,7 +183,7 @@ func TestThePrintedEntriesProveOurOwnEmail(t *testing.T) {
 	}
 	for name, w := range map[string]Want{
 		"one server": want(one), "two": want(one, two), "twenty": many, "one that doesn't know its address": unknown,
-		"one with another name when it sends": another, "names in capitals": capitals, "no name for the server": unnamed,
+		"one with another name when it sends": another, "no name for the server": unnamed,
 	} {
 		entries := Entries(w)
 		z := entered(entries)
@@ -279,8 +277,8 @@ func TestWhatIsEntered(t *testing.T) {
 func TestAnOutgoingNameHasEntriesOfItsOwn(t *testing.T) {
 	t.Parallel()
 	w := want(one)
-	w.Outgoing = "Out.agents.example.com"
 	const out = "out.agents.example.com"
+	w.Outgoing = out
 	var got []string
 	for _, e := range Entries(w) {
 		if e.Test != TestDKIM {

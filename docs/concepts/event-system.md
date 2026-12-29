@@ -394,7 +394,7 @@ When the resolved target is a **[human seat](humans-in-the-org.md)**, the event 
 
 ## Inbox Batching & Coalescing
 
-An agent turn takes minutes; webhooks arrive in seconds. Unbatched, ten comments on one Jira issue arriving mid-turn would drain as **ten sequential full turns**: 10× LLM cost, each seeing one comment alone. Inbox delivery is therefore **batched per conversation**.
+An agent turn takes minutes; webhooks arrive in seconds. Unbatched, ten comments on one issue arriving mid-turn would drain as **ten sequential full turns**: 10× LLM cost, each seeing one comment alone. Inbox delivery is therefore **batched per conversation**.
 
 **The buffer is the broker backlog**, with no in-memory layer (events held in memory after their broker message was acked would be lost on a crash). The inbox consume loop changes how the backlog is *drained*:
 
@@ -403,7 +403,7 @@ flowchart TD
     BACKLOG["The subscription's backlog (the buffer)<br/>inbox: [c1 POC-7] [c2 POC-7] [c3 thread-A] [c4 POC-7]"]
     DRAIN["1. DRAIN — collect everything available<br/>(+ optional linger window)"]
     PART["2. PARTITION by partition key,<br/>preserving arrival order"]
-    P1["[c1, c2, c4] — jira:POC-7"]
+    P1["[c1, c2, c4] — acme_tracker:POC-7"]
     P2["[c3] — chat:C9:1718.001"]
     T1["3. one digest turn<br/>4. ack c1, c2, c4"]
     T2["3. normal single-event turn<br/>4. ack c3"]
@@ -478,13 +478,13 @@ Every queued line ends: a seat leaving the node takes its lines down, a node sto
 
 **One turn works for one writer.** The node partitions a drain by the stamped key and by who wrote each message (`notify.KeyOf`): one person's ten messages in a thread are one digest turn; a colleague's or stranger's message in that thread is a turn of its own. A turn is worked for the one principal who woke it, held to the apps they use ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)); mixing writers would hand one the other's apps or read a person's words as a stranger's. The writer is read from fields every producer sends (a first-party notice's writer, the parser-stamped actor, else the sender). Chatlet's wakes state their writer like other first-party sources, so a Chatlet message partitions on its seat.
 
-**And for one whom**: an agent's write on Worklet, Doclet, Chatlet or Gitlet carries whoever the writing turn worked for (`NotificationWriter.WorkingFor`), and so does what the engine itself says of work, carrying whom that is for: an item whose blocker ended, a change that conflicts or may be merged, one the merge queue removed. So does an email, which the engine states for the outsider who wrote it. The turn it wakes works for them, and the partition keys on the whole (`seat:cto for seat:ada`, `system for seat:ada`, an outsider by their email's thread), so one agent's writes for two people are two turns, for every wake that asks something of the seat.
+**And for one whom**: an agent's write on Worklet, Doclet, Chatlet or Gitlet carries whoever the writing turn worked for (`NotificationWriter.WorkingFor`), and so does what the engine itself says of work, carrying whom that is for: an item whose blocker ended, a change that conflicts or may be merged, one the merge queue removed. So does an email, which the engine states for the outsider who wrote it. The turn it wakes works for them, and the partition keys on the whole (`seat:cto for seat:ada`, `system for seat:ada`, an outsider by their email's thread) and on [whose words came with that work](email.md#whose-words-came-with-the-work), in a vendor's app too, so one agent's writes for two people are two turns, for every wake that asks something of the seat.
 
 The one exception is the seen-through mark above, which keys on the thread, never the writer: absorption only drops a wake, whatever its writer or carrier ([ADR-0109](../../adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md#amendment-a-requester-rides-on-what-a-seat-writes), [ADR-0120](../../adr/0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)). The two reads that match a message to a turn also take whom it was written for: a turn records as worked through only its writer's waiting messages for the same whom, and a parked run's answer must be written for whom the run works for, under the run's pin. The writer split is in memory only: the stamped key, which a merged event carries and a parked run's batch is matched against, stays the thread's.
 
 **Partition keys** (`notify.Prompt.PartitionKey`, namespaced by source) are derived by pure logic from webhook metadata via the per-source `notify.Prompt` classes that build prompts:
 
-- Jira: the issue (`jira:POC-7`). Confluence: the page. An installed module: the conversation its file names.
+- An installed module: the conversation its file names, such as the issue (`acme_tracker:POC-7`) or the page.
 - Worklet: the task's **id** (`work:task:<id>`), never its key, which two tasks can share (a counter restored beside newer work) and which changes on a cross-project move.
 - Chat: the **whole channel for top-level direct messages**, so rapid ones are one batch; a direct message's *thread reply* keeps its thread key so the merged trigger never carries the wrong reply target. Elsewhere channel + thread root (`chat:C9:1718.001`): a top-level channel message keys on its own id so replies join it, while unrelated asks in a shared channel never merge. [A module's chat](../getting-started/configuration.md#a-chat-from-a-module) keys as its file says.
 - A schedule's fire: its **schedule's conversation**, `schedule/<scope>/<scope id>/<name>` with each part escaped as a URL path segment (`notify.ScheduleConversation`), the scheduler's own stamp. Fires that waited in a seat's inbox together reach it together and run once, as the latest (see [Scheduling](scheduling.md#fires-that-wait-in-a-seats-inbox)).
@@ -532,7 +532,7 @@ Creating an inbox subscription is idempotent per seat, keyed by the seat's agent
 
 **The digest trigger.** `internal/notify`'s coalescer merges a multi-event partition into ONE notification: a chronological digest of the earlier messages, then the **latest** constituent's full enriched body, so per-source scaffolding (triage guidance, what to read before deciding) renders once and points at the latest state. Two noise filters:
 
-- Per-source supersede rules (`notify.Prompt.DigestBody`): e.g. Jira `issue_updated` bodies and stale full descriptions collapse to their event lead.
+- Per-source supersede rules (`notify.Prompt.DigestBody`): e.g. a stale full description of an issue collapses to its event lead.
 - A source-agnostic **same-sender duplicate dedupe**: a constituent whose effective body is byte-identical to a later message from the same sender collapses to a marker. It is the backstop: a supersede rule fires first where one exists (a code host's lifecycle events collapse to their lead). Two different people each saying "+1" both survive.
 
 Comments and messages always keep their text, each inside the [fence](agent-runtime.md#text-somebody-else-wrote) its own delivery put it in, moved onto the digest's one token.
@@ -552,7 +552,7 @@ A `NotificationsCoalesced` telemetry event records each merge for the dashboard 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `notification_coalesce_window_seconds` | `0` (range `0`–`60`) | Linger after the first pending event before dispatching. `0` adds **no latency** and still coalesces the busy case (backlog accumulated during a turn drains together). A positive window (5–15 s) also absorbs bursts while the agent is idle (a human typing several messages, a Jira comment+status+assign webhook cluster). |
+| `notification_coalesce_window_seconds` | `0` (range `0`–`60`) | Linger after the first pending event before dispatching. `0` adds **no latency** and still coalesces the busy case (backlog accumulated during a turn drains together). A positive window (5–15 s) also absorbs bursts while the agent is idle (a human typing several messages, a tracker's comment, status and assignment arriving together). |
 | `notification_coalesce_max_batch` | `20` (range `1`–`100`) | Events collected into one **drain**, before partitioning; bounds a digest and the drain, which must fit the ack budget alongside a whole turn. A drain also ends at 8 MiB, whatever the cap. A larger backlog arrives as successive capped drains, and a drain spanning several conversations shares the cap: 24 events over 4 conversations at `20` is two drains, so 8 turns rather than 4. Raise it for seats serving several busy threads at once. The `100` ceiling is the digest's: the trigger is re-sent to the model every round of the tool loop. |
 
 With the window at `0`, an idle-agent burst worst-cases at **two** turns (the first message wakes the agent; everything arriving during that turn coalesces into one follow-up per conversation), never N.
@@ -1304,9 +1304,8 @@ statelog_record_tampered        # a record whose signature fails under a key
 
 # webhook: inbound_delivery — one delivery presented to one seat, counted
 #          once across the fleet, from a webhook route. The ONE type whose rows do not carry its name: each is
-#          filed under the delivery's own label (webhook:<event>,
-#          forge:<event>) with the provider's exact bytes as
-#          the payload, because that is what an operator matches against
+#          filed under the connection it arrived at (webhook:<connection>)
+#          with the provider's exact bytes as the payload, because that is what an operator matches against
 #          their provider's console. Published rather than written, so a
 #          stateless node's socket reaches a data node through custody
 ```
@@ -1514,7 +1513,7 @@ Changes are additive-only: new fields get defaults, existing fields are never re
 
 **The queue stamps an event's `timestamp` as it publishes it**, when the event names none: the publishing node's reading of the [fleet's time](../guides/deployment.md#every-machines-clock), at its latest edge, held to 10 seconds and never waiting for a measure, so events two nodes publish order within 20 seconds of the fleet's time. A node's measured stamps never step back: a later measure that puts the fleet's time earlier stamps the instant already stamped, at most 20 seconds ahead of the fleet's time. A node that has not measured stamps its own clock, with no order promised against its measured stamps, and counts the event on `crewlet.event_instants.unmeasured`. An event that names an instant keeps it: a relayed event keeps its first publisher's, and a producer that publishes one event more than once (a retry through a broker outage, a copy to two topics) fixes its instant as it builds it, so every copy is the one row the event store keys on its instant and id ([ADR-0203](../../adr/0203-a-deadline-signed-on-one-node-is-stamped-at-the-fleets-latest-and-judged-at-its-earliest.md#an-events-instant)).
 
-**Twenty seconds is the worst case.** A healthy measure errs by a few milliseconds on a LAN (measured: about 1 ms on a member, 3 to 4 ms on a leaf, on one host) and by about seconds across regions, where NTP holds clocks within a millisecond. So **a wake takes the instant its change's sequencer gave it**, never a node's reading: a Jira, Confluence or module's delivery wakes under the instant the app gave what it announces (Jira's and Confluence's `timestamp`, a chat message's own, a code host's comment's or review's creation), held between its receipt less the app's retry window and its receipt; a change on the engine's own Worklet, Doclet, Chatlet, Gitlet or artifacts wakes under its log's broker instant, which orders the domain's rows. Two replies of one thread are read as their app or log ordered them, whichever node received each; two replies whose app gives whole seconds, in one second, are read in arrival order. Only events minted on several nodes with no sequencer (the scheduler, a code host's event that adds to no thread) order within the band.
+**Twenty seconds is the worst case.** A healthy measure errs by a few milliseconds on a LAN (measured: about 1 ms on a member, 3 to 4 ms on a leaf, on one host) and by about seconds across regions, where NTP holds clocks within a millisecond. So **a wake takes the instant its change's sequencer gave it**, never a node's reading: a module's delivery wakes under the instant the app gave what it announces (a chat message's own, a tracker's `timestamp`, a code host's comment's or review's creation), held between its receipt less the app's retry window and its receipt; a change on the engine's own Worklet, Doclet, Chatlet, Gitlet or artifacts wakes under its log's broker instant, which orders the domain's rows. Two replies of one thread are read as their app or log ordered them, whichever node received each; two replies whose app gives whole seconds, in one second, are read in arrival order. Only events minted on several nodes with no sequencer (the scheduler, a code host's event that adds to no thread) order within the band.
 
 ---
 

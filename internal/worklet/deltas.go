@@ -129,11 +129,10 @@ func (d deltaSet) done() map[string]Delta {
 }
 
 // cardFields is what a notification card shows of a change's moves: all of
-// them up to [MaxDeltas], past it the fields a route reads and then the rest by
+// them up to [MaxDeltas], past it the fields that are read and then the rest by
 // field name up to [MaxDeltas], and how many were left off. By name so two
-// nodes' cards agree; routed fields ([routedFields]) first because
-// [Candidates] decides a hand-off and the finished edge on them
-// ([Notify.moved]), so the limit bounds only what a card displays.
+// nodes' cards agree; the fields that something is decided by ([readFields])
+// first, so the limit bounds only what a card displays.
 func cardFields(all map[string]Delta) (map[string]Delta, int) {
 	if len(all) <= MaxDeltas {
 		return all, 0
@@ -143,8 +142,8 @@ func cardFields(all map[string]Delta) (map[string]Delta, int) {
 		names = append(names, name)
 	}
 	slices.SortFunc(names, func(a, b string) int {
-		if routedA, routedB := slices.Contains(routedFields, a), slices.Contains(routedFields, b); routedA != routedB {
-			if routedA {
+		if readA, readB := slices.Contains(readFields, a), slices.Contains(readFields, b); readA != readB {
+			if readA {
 				return -1
 			}
 			return 1
@@ -158,9 +157,10 @@ func cardFields(all map[string]Delta) (map[string]Delta, int) {
 	return shown, len(all) - MaxDeltas
 }
 
-// routedFields are the deltas [Candidates] reads a task's change by
-// ([Notify.moved]), which a card keeps whatever else it trims ([cardFields]).
-var routedFields = []string{"assignee", "status"}
+// readFields are the deltas that something is decided by, which a card keeps whatever else it
+// trims ([cardFields]): a hand-off and the finished edge by the first two ([Candidates],
+// [Notify.moved]), and by the title whose words it is ([Writer.titled]).
+var readFields = []string{"assignee", "status", "title"}
 
 // documentDeltas is what one record moved on a whole-document object.
 //

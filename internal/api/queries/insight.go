@@ -400,7 +400,7 @@ func covered(c knowledge.Coverage) knowledge.Coverage {
 // person and is free to be reworded; a UI deciding which remedy to offer must
 // not be string-matching it, and inferring the state from the other fields is
 // the same mistake wearing a different hat — an empty `backend` means "no
-// backend" and "no company at all" alike, and offering to configure Confluence
+// backend" and "no company at all" alike, and offering to connect a wiki
 // to somebody who has configured no company is advice for the wrong problem.
 type KnowledgeReason string
 

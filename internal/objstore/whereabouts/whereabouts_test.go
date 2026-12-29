@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,25 +25,32 @@ type fleet struct {
 	*coordmemory.Fleet
 	t *testing.T
 
+	stores map[string]*memobj.Backend
+
 	mu     sync.Mutex
-	fails  map[string]error // why a store doesn't open
-	opens  int              // how many were tried
-	deaf   bool             // a watch says what there is as it begins, and nothing more
-	late   chan struct{}    // or says each thing after that only once it gets one of these, where there is one
-	ended  chan struct{}    // closed as a watch is to end
-	cut    error            // why nobody answers
-	read   func()           // runs once the record was read, before that is answered
-	behind bool             // it is read as it was first written
+	fails  map[string]error         // why a store doesn't open
+	takes  map[string]time.Duration // how long one takes to, which it gives up after a minute
+	keys   map[string]string        // what one is reached with that the record only names
+	hidden error                    // why nobody says what that is
+	slowly time.Duration            // how long it takes to say so
+	opens  int                      // how many were tried
+	deaf   bool                     // a watch says what there is as it begins, and nothing more
+	late   chan struct{}            // or says each thing after that only once it gets one of these, where there is one
+	ended  chan struct{}            // closed as a watch is to end
+	cut    error                    // why nobody answers
+	read   func()                   // runs once the record was read, before that is answered
+	behind bool                     // it is read as it was first written
 }
 
 // client is one way to reach a store.
 type client struct {
 	*memobj.Backend
-	as string
+	as, with string
 }
 
 func newFleet(t *testing.T) *fleet {
-	return &fleet{Fleet: coordmemory.NewFleet(), t: t, fails: map[string]error{}, ended: make(chan struct{})}
+	return &fleet{Fleet: coordmemory.NewFleet(), t: t, stores: map[string]*memobj.Backend{"a": memobj.New(), "b": memobj.New(), "c": memobj.New()},
+		fails: map[string]error{}, takes: map[string]time.Duration{}, keys: map[string]string{}, ended: make(chan struct{})}
 }
 
 // settings are a store's in a record.
@@ -51,11 +59,13 @@ type settings struct {
 	As    string `json:"as"`
 }
 
-// entry is a store of a record, "a", or "a as x" with something else in how it is reached. One called "?" is a later build's.
+// entry is a store of a record, "a", or "a as x" with something else in how it is reached, and "a told" one that every node is told of. One
+// called "?" is a later build's.
 func entry(says string) coord.ObjectBackend {
+	says, told := strings.CutSuffix(says, " told")
 	name, as, _ := strings.Cut(says, " as ")
 	is, _ := json.Marshal(settings{name, as}) // Strings, which have no way to fail.
-	return coord.ObjectBackend{Settings: is}
+	return coord.ObjectBackend{Settings: is, Told: told}
 }
 
 // says has the record say that new objects go into in, and that the others may hold some.
@@ -191,6 +201,13 @@ func (f *fleet) fail(name string, why error) {
 	f.fails[name] = why
 }
 
+// slows has the store called name take that long to open.
+func (f *fleet) slows(name string, takes time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.takes[name] = takes
+}
+
 // loses has nobody answer the node, or again where why is nil.
 func (f *fleet) loses(why error) {
 	f.mu.Lock()
@@ -209,18 +226,38 @@ func (f *fleet) name(b coord.ObjectBackend) (string, error) {
 	return is.Store, nil
 }
 
-func (f *fleet) open(_ context.Context, b coord.ObjectBackend) (objstore.Backend, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.opens++
+func (f *fleet) open(ctx context.Context, b coord.ObjectBackend) (whereabouts.Opened, error) {
+	var none whereabouts.Opened
 	var is settings
 	if err := json.Unmarshal(b.Settings, &is); err != nil {
-		return nil, err
+		return none, err
 	}
-	if err := f.fails[is.Store]; err != nil {
-		return nil, err
+	f.mu.Lock()
+	f.opens++
+	takes, fails, with := f.takes[is.Store], f.fails[is.Store], f.keys[is.Store]
+	f.mu.Unlock()
+	if takes > 0 {
+		select {
+		case <-time.After(min(takes, time.Minute)): //fixedwait:simulated a store that takes that long to open
+		case <-ctx.Done():
+			return none, context.Cause(ctx)
+		}
 	}
-	return &client{memobj.New(), is.As}, nil
+	switch {
+	case takes > time.Minute:
+		return none, errSilent
+	case fails != nil:
+		return none, fails
+	}
+	return whereabouts.Opened{Backend: &client{f.stores[is.Store], is.As, with}, Renewed: func(context.Context) (bool, error) {
+		f.mu.Lock()
+		slowly := f.slowly
+		f.mu.Unlock()
+		time.Sleep(slowly) //fixedwait:simulated a secret store that takes that long to answer
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.hidden != nil || f.keys[is.Store] != with, f.hidden
+	}}, nil
 }
 
 // tried is how many stores were opened, or were to be.
@@ -243,7 +280,7 @@ func (f *fleet) node(record coord.ObjectBackends) *whereabouts.Whereabouts {
 	}
 	ctx, stop := context.WithCancel(f.t.Context())
 	var running sync.WaitGroup
-	running.Go(func() { w.Run(ctx) })
+	running.Go(func() { w.Run(ctx, func() {}) })
 	f.t.Cleanup(func() { stop(); running.Wait() })
 	return w
 }
@@ -258,7 +295,20 @@ func goesBy(w *whereabouts.Whereabouts) string {
 	return fmt.Sprintf("%s (%d)", strings.Join(names, ", "), kept.Version)
 }
 
-var errCut = errors.New("no quorum")
+var (
+	errCut    = errors.New("no quorum")
+	errDenied = errors.New("access denied")
+	errSilent = errors.New("no answer in a minute")
+)
+
+// lacks is each store that w says it doesn't reach as the record says.
+func lacks(w *whereabouts.Whereabouts) string {
+	var names []string
+	for _, u := range w.State().Unopened {
+		names = append(names, u.Name)
+	}
+	return strings.Join(names, ", ")
+}
 
 // WHAT WAS PUT IS FOUND WHERE THE RECORD SAYS THAT ONE IS LOOKED FOR, as that is once the object is there. The node may have heard of no
 // change, so that it put the object into a store that nobody looks into by then: whoever put it has to do so again. The node follows what
@@ -339,11 +389,11 @@ func TestAPutGoesByARecordThatStands(t *testing.T) {
 	})
 }
 
-// WHAT NO STORE HAS IS NOWHERE ONLY WHILE THE RECORD IS THE ONE THAT THE NODE GOES BY. Else it waits until it goes by the next, whose stores are
-// asked then, and no longer than an object store may stall. Where nobody can say whether it is, nobody says that the object is nowhere.
+// WHAT NO STORE HAS IS NOWHERE ONLY WHILE THE RECORD IS THE ONE THAT THE NODE GOES BY. Else it goes by the next one before it answers, whose
+// stores are asked then. Where nobody can say whether it is, nobody says that the object is nowhere.
 //
-// Mutations: go by what the node heard; answer before it goes by the next, or never; take what nobody can say for no.
-func TestWhatIsNowhereWaitsForTheNextRecord(t *testing.T) {
+// Mutations: go by what the node heard; answer before it goes by the next; take what nobody can say for no.
+func TestWhatIsNowhereIsAskedOfTheNextRecord(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
@@ -367,42 +417,184 @@ func TestWhatIsNowhereWaitsForTheNextRecord(t *testing.T) {
 	})
 }
 
-// A NODE THAT STILL OPENS THE NEXT STORE SAYS SO of what the others don't have.
+// A STORE THAT DOESN'T ANSWER HOLDS UP NEITHER ANOTHER ONE NOR THE NEXT RECORD. The node goes by each record as soon as it hears of it, opens what
+// else that names, and serves what is in those that are open. Of what none of them has it says that it can't tell, until the silent one answers. One
+// that the record names no more is tried no more, and one that it names again is, by one alone.
 //
-// Mutation: wait for good; answer that it is nowhere.
-func TestWhatIsNowhereWaitsNoLongerThanAStoreMayStall(t *testing.T) {
+// Mutations: go by a record once its stores are open; open one after the other; take what the silent one may have for nowhere; try on what is
+// named no more, or twice at once; let go of one for good that was named no more for a while.
+func TestASilentStoreHoldsUpNothing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
-		config, opens := f.config(), make(chan struct{})
-		config.Open = func(ctx context.Context, b coord.ObjectBackend) (objstore.Backend, error) {
-			if name, _ := f.name(b); name == "b" {
-				<-opens
-			}
-			return f.open(ctx, b)
-		}
-		w, err := whereabouts.Open(t.Context(), config, f.says("a"))
+		f.slows("b", time.Hour)
+		w := f.node(f.says("a"))
+		store, err := objstore.NewStoreKept(w, time.Now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, stop := context.WithCancel(t.Context())
-		var running sync.WaitGroup
-		running.Go(func() { w.Run(ctx) })
-		f.says("a", "b")
+		inC := objstore.KeyAt(time.Now())
+		if err = f.stores["c"].Put(t.Context(), inC.Name(), strings.NewReader("c's"), objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
 		began := time.Now()
-		if again, err := w.Moved(t.Context(), w.Kept()); again || err == nil || time.Since(began) != objstore.Stall {
-			t.Errorf("after %s it answers %v, %v, want an error after %s", time.Since(began), again, err, objstore.Stall)
+		f.says("a", "b")
+		if _, err = w.Moved(t.Context(), w.Kept()); err != nil || goesBy(w) != "a, b (2)" {
+			t.Errorf("asked whether they were moved, the node goes by %s: %v", goesBy(w), err)
 		}
-		if goesBy(w) != "a (1)" {
-			t.Errorf("the node goes by %s while it opens the next", goesBy(w))
-		}
-		close(opens)
+		f.says("a", "c", "b")
 		synctest.Wait()
-		if goesBy(w) != "a, b (2)" {
-			t.Errorf("the node goes by %s once that is open", goesBy(w))
+		if goesBy(w) != "a, c, b (3)" || lacks(w) != "b" {
+			t.Errorf("the node goes by %s, and lacks %q", goesBy(w), lacks(w))
 		}
-		stop()
-		running.Wait()
+		if _, err = store.Stat(t.Context(), inC); err != nil {
+			t.Errorf("what c has: %v", err)
+		}
+		if _, err = store.Stat(t.Context(), store.Mint()); err == nil || errors.Is(err, objstore.ErrNotFound) {
+			t.Errorf("what neither a nor c has: %v", err)
+		}
+		f.says("a", "c")
+		f.says("a", "c", "b")
+		synctest.Wait()
+		if n := f.tried(); n != 3 || !time.Now().Equal(began) {
+			t.Errorf("%d stores were tried by %s, want each of the three once and at once", n, time.Since(began))
+		}
+		f.says("a", "c")
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if n := f.tried(); n != 3 || lacks(w) != "" {
+			t.Errorf("named no more, %d were tried after an hour, and the node lacks %q", n, lacks(w))
+		}
+		f.slows("b", 0)
+		f.says("a", "c", "b")
+		synctest.Wait()
+		if n := f.tried(); n != 4 || goesBy(w) != "a, c, b (7)" || lacks(w) != "" {
+			t.Errorf("named again and there, the node goes by %s and lacks %q after %d tries", goesBy(w), lacks(w), n)
+		}
+	})
+}
+
+// A NODE STARTS WITHOUT A STORE THAT DOESN'T ANSWER, unless new objects go there. One that may hold files gets ten seconds, for what only that one
+// has is read as a node starts too, and the one that they go into next gets none. The node goes on to try either.
+//
+// Mutations: wait until each gives up; start without one that takes a second; wait for the next one; give the one that new objects go into ten
+// seconds too; leave it at that.
+func TestANodeStartsWithoutASilentStore(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		in, also    string
+		takes, took time.Duration
+		lacks       string
+	}{
+		"which may hold files":        {in: "a", also: "b", takes: time.Hour, took: 10 * time.Second, lacks: "b"},
+		"which takes a second":        {in: "a", also: "b", takes: time.Second, took: time.Second},
+		"which they go into next":     {in: "a", also: ">b", takes: time.Hour, lacks: "b"},
+		"which new ones go into":      {in: "b", also: "a", takes: 30 * time.Second, took: 30 * time.Second},
+		"which is there all the time": {in: "a", also: "b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFleet(t)
+				f.slows("b", tc.takes)
+				began := time.Now()
+				w := f.node(f.says(tc.in, tc.also))
+				if took := time.Since(began); took != tc.took || lacks(w) != tc.lacks {
+					t.Errorf("it starts after %s and lacks %q, want %s and %q", took, lacks(w), tc.took, tc.lacks)
+				}
+				f.slows("b", 0)
+				time.Sleep(time.Minute + time.Second) // The try that is under way gives up, and the next one comes a second later.
+				synctest.Wait()
+				if lacks(w) != "" {
+					t.Errorf("once b answers the node lacks %q", lacks(w))
+				}
+			})
+		})
+	}
+}
+
+// A NODE THAT CAN'T REACH THE STORE THAT THE FILES WENT TO SERVES WHAT IT COULD BEFORE. It asks the one on that it had open, though the record names
+// that no more, and puts nothing there; of what isn't there it says that it can't tell. Once it reaches the other it asks that one alone. Where the
+// files come back meanwhile, the one that it had open needs no opening.
+//
+// Mutations: let go of it with the record, or with the next one; put there; take what it doesn't have for nowhere; ask it for good, or keep it for
+// another time; open it anew.
+func TestANodeServesWhatItHadUntilItReachesWhereThatWent(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		w := f.node(f.says("a"))
+		store, err := objstore.NewStoreKept(w, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		put := func() (objstore.Object, error) {
+			return store.Put(t.Context(), strings.NewReader("a file"), 100, objstore.PutMeta{})
+		}
+		before, err := put()
+		if err != nil {
+			t.Fatal(err)
+		}
+		has := func(when string, want error) {
+			t.Helper()
+			if _, got := store.Stat(t.Context(), before.Key); !errors.Is(got, want) {
+				t.Errorf("%s what a has is answered %v, want %v", when, got, want)
+			}
+		}
+		f.fail("b", errDenied)
+		f.says("b")
+		synctest.Wait()
+		has("while b is out of reach", nil)
+		if _, err = put(); !errors.Is(err, errDenied) {
+			t.Errorf("one more is put with %v, want what keeps b from being reached", err)
+		}
+		if _, err = store.Stat(t.Context(), store.Mint()); !errors.Is(err, errDenied) || errors.Is(err, objstore.ErrNotFound) {
+			t.Errorf("what a doesn't have: %v", err)
+		}
+		tried := f.tried()
+		f.says("a")
+		synctest.Wait()
+		if _, err = put(); err != nil || goesBy(w) != "a (3)" || lacks(w) != "" || f.tried() != tried {
+			t.Errorf("back in a, one is put with %v, the node goes by %s, lacks %q and opened %d more", err, goesBy(w), lacks(w), f.tried()-tried)
+		}
+		f.says("b")
+		f.says("c", "b")
+		synctest.Wait()
+		has("while b is out of reach at the next record", nil)
+		f.fail("b", nil)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if goesBy(w) != "c, b (5)" {
+			t.Errorf("once b is reached the node goes by %s", goesBy(w))
+		}
+		has("once b is reached", objstore.ErrNotFound)
+		f.says("c", "?") // One that this build can't open.
+		synctest.Wait()
+		if !strings.HasSuffix(goesBy(w), ", b (6)") {
+			t.Errorf("with another out of reach the node goes by %s, want b still, and not a, which it let go of", goesBy(w))
+		}
+	})
+}
+
+// A STORE THAT DIDN'T OPEN IS TRIED AS SOON AS THE RECORD IS WRITTEN ANEW, however long the next try was away: maybe somebody has seen to it.
+//
+// Mutation: wait for the next try.
+func TestANewRecordHasAStoreTriedAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		f.fail("b", errDenied)
+		w := f.node(f.says("a", "b"))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		f.fail("b", nil)
+		if synctest.Wait(); lacks(w) != "b" {
+			t.Fatalf("the premise: the node lacks %q", lacks(w))
+		}
+		f.says("a", "b", ">c")
+		if synctest.Wait(); lacks(w) != "" {
+			t.Errorf("with the record written anew the node lacks %q", lacks(w))
+		}
 	})
 }
 
@@ -503,11 +695,10 @@ func TestAStoreThatDoesNotOpenHoldsUpNothingElse(t *testing.T) {
 			return o
 		}
 		before := put("before")
-		denied := errors.New("access denied")
-		f.fail("b", denied)
+		f.fail("b", errDenied)
 		f.says("a", "b")
 		synctest.Wait()
-		if s := w.State(); s.Version != 2 || len(s.Unopened) != 1 || s.Unopened[0].Name != "b" || !errors.Is(s.Unopened[0].Why, denied) {
+		if s := w.State(); s.Version != 2 || len(s.Unopened) != 1 || s.Unopened[0].Name != "b" || !errors.Is(s.Unopened[0].Why, errDenied) {
 			t.Errorf("the node says %+v", s)
 		}
 		after := put("after")
@@ -516,7 +707,7 @@ func TestAStoreThatDoesNotOpenHoldsUpNothingElse(t *testing.T) {
 				t.Errorf("what a has: %v", err)
 			}
 		}
-		if _, err := store.Stat(t.Context(), store.Mint()); !errors.Is(err, denied) || errors.Is(err, objstore.ErrNotFound) {
+		if _, err := store.Stat(t.Context(), store.Mint()); !errors.Is(err, errDenied) || errors.Is(err, objstore.ErrNotFound) {
 			t.Errorf("what a doesn't have: %v", err)
 		}
 		tried := f.tried()
@@ -546,7 +737,8 @@ func TestAStoreThatDoesNotOpenHoldsUpNothingElse(t *testing.T) {
 // A STORE IS REACHED AS IT WAS UNTIL IT OPENS AS THE RECORD SAYS: with another password that is mistyped, a node keeps the one that works, and
 // says that the new one doesn't. One that nothing changed of is opened no second time.
 //
-// Mutations: let go of the one that works; say nothing of the one that doesn't; open each at every record.
+// Mutations: let go of the one that works; say nothing of the one that doesn't; open each at every record, or one that is reached as it is to be
+// again; go by the settings alone, whoever was told of them.
 func TestAStoreIsReachedAsBeforeUntilItOpensAnew(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -564,17 +756,95 @@ func TestAStoreIsReachedAsBeforeUntilItOpensAnew(t *testing.T) {
 		if n := f.tried(); w.Kept().In.Backend != first || n != 2 {
 			t.Errorf("with nothing changed of it, a is another client, after %d were opened", n)
 		}
-		f.fail("a", errors.New("access denied"))
+		f.fail("a", errDenied)
 		f.says("a as y")
 		synctest.Wait()
 		if s := w.State(); as() != "x" || len(s.Unopened) != 1 || s.Unopened[0].Name != "a" || s.Version != 3 {
 			t.Errorf("it is reached as %q, and the node says %+v", as(), s)
 		}
+		tried := f.tried()
+		f.says("a as x")
+		synctest.Wait()
+		if s := w.State(); as() != "x" || len(s.Unopened) != 0 || f.tried() != tried {
+			t.Errorf("with that taken back it is reached as %q after %d more tries, and the node says %+v", as(), f.tried()-tried, s)
+		}
+		f.says("a as y")
+		synctest.Wait()
 		f.fail("a", nil)
 		time.Sleep(time.Second)
 		synctest.Wait()
 		if s := w.State(); as() != "y" || len(s.Unopened) != 0 {
 			t.Errorf("once it opens it is reached as %q, and the node says %+v", as(), s)
+		}
+		before := w.Kept().In.Backend
+		f.says("a as y told")
+		synctest.Wait()
+		if s := w.State(); w.Kept().In.Backend == before || len(s.Unopened) != 0 {
+			t.Errorf("once every node is told of it, it is reached as the node's own file has it, and the node says %+v", s)
+		}
+	})
+}
+
+// WHAT A STORE IS REACHED WITH CHANGES WITHOUT THE RECORD, as a credential that this only names: within a minute the node opens the store anew,
+// and uses the one that it has until that worked. So a credential that is mistyped, or of which only the half was changed yet, takes no file from
+// anybody, and neither does one that nobody can read just now.
+//
+// Mutations: never ask; let go of the one that works; take no answer for a change; open each store anew at every look; wait on as long as after
+// the try before.
+func TestAStoreIsOpenedAnewOnceItsCredentialsAreOthers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		w := f.node(f.says("a", "b"))
+		for i, step := range []struct {
+			with     string        // what a is to be reached with from now on
+			hidden   error         // why nobody says so
+			why      error         // why it doesn't open that way
+			after    time.Duration // when the node is looked at
+			is       string        // what it reaches a with by then
+			opens    int           // how many stores it opened until then, or tried to
+			unopened int
+		}{
+			{after: time.Hour},
+			{with: "x", after: 59 * time.Second},
+			{with: "x", after: time.Second, is: "x", opens: 1},
+			{with: "y", hidden: errCut, after: time.Minute, is: "x"},
+			{with: "y", why: errDenied, after: time.Minute, is: "x", opens: 1, unopened: 1},
+			{with: "y", why: errDenied, after: time.Second, is: "x", opens: 1, unopened: 1},
+			{with: "y", after: 2 * time.Second, is: "y", opens: 1},
+			{with: "y", after: time.Hour, is: "y"},
+		} {
+			f.mu.Lock()
+			f.keys["a"], f.hidden, f.fails["a"], f.opens = step.with, step.hidden, step.why, 0
+			f.mu.Unlock()
+			time.Sleep(step.after)
+			synctest.Wait()
+			c, ok := w.Kept().In.Backend.(*client)
+			if s := w.State(); !ok || c.with != step.is || f.tried() != step.opens || len(s.Unopened) != step.unopened {
+				t.Errorf("step %d: it is reached with %+v after %d tries, and the node says %+v; want %q after %d and %d unopened", i, c, f.tried(), s,
+					step.is, step.opens, step.unopened)
+			}
+		}
+	})
+}
+
+// WHETHER CREDENTIALS ARE OTHERS BY NOW IS ASKED BESIDE ALL ELSE: a secret store that takes its time holds up no newer record.
+//
+// Mutation: ask between two records.
+func TestASlowSecretStoreHoldsUpNoRecord(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet(t)
+		w := f.node(f.says("a"))
+		f.mu.Lock()
+		f.slowly = 5 * time.Second
+		f.mu.Unlock()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		f.says("b", "a")
+		synctest.Wait()
+		if goesBy(w) != "b, a (2)" || lacks(w) != "" {
+			t.Errorf("while it is asked about a, the node goes by %s and lacks %q", goesBy(w), lacks(w))
 		}
 	})
 }
@@ -587,15 +857,14 @@ func TestTheLastPutIntoAStoreThatIsLeftIsTold(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
-		config, told := f.config(), 0
-		config.Changed = func() { told++ }
-		w, err := whereabouts.Open(t.Context(), config, f.says("a"))
+		told := new(atomic.Int32)
+		w, err := whereabouts.Open(t.Context(), f.config(), f.says("a"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx, stop := context.WithCancel(t.Context())
 		var running sync.WaitGroup
-		running.Go(func() { w.Run(ctx) })
+		running.Go(func() { w.Run(ctx, func() { told.Add(1) }) })
 		_, one := w.Putting()
 		_, other := w.Putting()
 		if n := w.State().Puts; n != 0 {
@@ -604,17 +873,17 @@ func TestTheLastPutIntoAStoreThatIsLeftIsTold(t *testing.T) {
 		f.says("b", "a")
 		synctest.Wait()
 		into, third := w.Putting()
-		if s := w.State(); into.Name != "b" || s.Puts != 2 || told != 1 {
-			t.Errorf("one more goes into %s, the node says %+v and told of it %d times", into.Name, s, told)
+		if s := w.State(); into.Name != "b" || s.Puts != 2 || told.Load() != 2 {
+			t.Errorf("one more goes into %s, the node says %+v and told of the record and of b %d times", into.Name, s, told.Load())
 		}
 		one()
 		third()
-		if s := w.State(); s.Puts != 1 || told != 1 {
-			t.Errorf("with one of them done the node says %+v and told of it %d times", s, told)
+		if s := w.State(); s.Puts != 1 || told.Load() != 2 {
+			t.Errorf("with one of them done the node says %+v and told of it %d times", s, told.Load()-2)
 		}
 		other()
-		if s := w.State(); s.Puts != 0 || told != 2 {
-			t.Errorf("with both done the node says %+v and told of it %d times", s, told)
+		if s := w.State(); s.Puts != 0 || told.Load() != 3 {
+			t.Errorf("with both done the node says %+v and told of it %d times", s, told.Load()-2)
 		}
 		stop()
 		running.Wait()
@@ -629,31 +898,30 @@ func TestAnAddressIntoAStoreThatIsLeftIsTold(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
-		config, told := f.config(), 0
-		config.Changed = func() { told++ }
-		w, err := whereabouts.Open(t.Context(), config, f.says("a"))
+		told := new(atomic.Int32)
+		w, err := whereabouts.Open(t.Context(), f.config(), f.says("a"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		ctx, stop := context.WithCancel(t.Context())
 		var running sync.WaitGroup
-		running.Go(func() { w.Run(ctx) })
+		running.Go(func() { w.Run(ctx, func() { told.Add(1) }) })
 		until := func(minutes int) time.Time { return time.Now().Add(time.Duration(minutes) * time.Minute) }
 		w.Signed("a", until(20))
 		w.Signed("a", until(10))
-		if s := w.State(); !s.Signed.IsZero() || told != 0 {
-			t.Errorf("while new ones go to a the node says %+v, and told of it %d times", s, told)
+		if s := w.State(); !s.Signed.IsZero() || told.Load() != 0 {
+			t.Errorf("while new ones go to a the node says %+v, and told of it %d times", s, told.Load())
 		}
 		f.says("b", "a")
 		synctest.Wait()
 		w.Signed("b", until(60))
-		if s := w.State(); !s.Signed.Equal(until(20)) || told != 1 {
-			t.Errorf("once a is left the node says %+v, want until %s, and told of it %d times", s, until(20), told)
+		if s := w.State(); !s.Signed.Equal(until(20)) || told.Load() != 2 {
+			t.Errorf("once a is left the node says %+v, want until %s, and told of the record and of b %d times", s, until(20), told.Load())
 		}
 		w.Signed("a", until(15))
 		w.Signed("a", until(30))
-		if s := w.State(); !s.Signed.Equal(until(30)) || told != 2 {
-			t.Errorf("with one that was given late the node says %+v, want until %s, and told of it %d times", s, until(30), told)
+		if s := w.State(); !s.Signed.Equal(until(30)) || told.Load() != 3 {
+			t.Errorf("with one that was given late the node says %+v, want until %s, and told of it %d times", s, until(30), told.Load()-2)
 		}
 		stop()
 		running.Wait()
@@ -661,20 +929,22 @@ func TestAnAddressIntoAStoreThatIsLeftIsTold(t *testing.T) {
 }
 
 // THE STORE THAT THE FILES GO INTO NEXT IS OPENED AHEAD, once, and holds up nothing while it doesn't open: nothing is in it yet, so that what
-// the others don't have is nowhere. The node says that it can't reach it.
+// the others don't have is nowhere. The node says that it can't reach it, and which of the record's stores it is.
 //
-// Mutations: leave it for when they go there; look for files in it; open it anew as they go there.
+// Mutations: leave it for when they go there; look for files in it; open it anew as they go there; say that it is the first, or that there is
+// none.
 func TestTheNextStoreIsOpenedAhead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet(t)
-		f.fail("b", errors.New("access denied"))
+		f.fail("b", errDenied)
 		w := f.node(f.says("a", ">b"))
 		store, err := objstore.NewStoreKept(w, time.Now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s := w.State(); goesBy(w) != "a (1)" || len(s.Unopened) != 1 || s.Unopened[0].Name != "b" {
+		if s := w.State(); goesBy(w) != "a (1)" || len(s.Unopened) != 1 || s.Unopened[0].Name != "b" || s.Unopened[0].At != 1 ||
+			s.Next == nil || !s.Next.Same(entry("b")) || s.NextAt != 1 {
 			t.Errorf("the node goes by %s and says %+v", goesBy(w), s)
 		}
 		if _, err = store.Stat(t.Context(), store.Mint()); !errors.Is(err, objstore.ErrNotFound) {
@@ -701,9 +971,8 @@ func TestTheNextStoreIsOpenedAhead(t *testing.T) {
 func TestANodeStartsWhereItCanPut(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t)
-	denied := errors.New("access denied")
-	f.fail("b", denied)
-	if _, err := whereabouts.Open(t.Context(), f.config(), f.says("b", "a")); !errors.Is(err, denied) || !strings.Contains(err.Error(), "(b)") {
+	f.fail("b", errDenied)
+	if _, err := whereabouts.Open(t.Context(), f.config(), f.says("b", "a")); !errors.Is(err, errDenied) || !strings.Contains(err.Error(), "(b)") {
 		t.Errorf("without the store that new objects go into: %v", err)
 	}
 	w, err := whereabouts.Open(t.Context(), f.config(), f.says("a", "b"))

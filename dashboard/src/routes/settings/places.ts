@@ -20,8 +20,8 @@ export type Resolve = (field: string, settled?: string) => string;
  * A vendor link with its places filled in, or empty when one of them has no
  * answer yet.
  *
- * EMPTY MEANS NO LINK. Atlassian's API keys live at a per-organization
- * address, so until somebody has typed the organization id there is no page
+ * EMPTY MEANS NO LINK. A vendor's keys may live at an address per account,
+ * so until somebody has typed the account's id there is no page
  * to open — and a link to the console's front door sends them somewhere they
  * then have to navigate out of, which is worse than no link at all.
  */

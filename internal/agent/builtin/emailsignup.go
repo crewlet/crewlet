@@ -205,7 +205,7 @@ func (t *signUpEmail) came(ctx context.Context, turn *turnctx.Turn, agent string
 		return tools.Result{}, false, err
 	}
 	ofSite := slices.DeleteFunc(all, func(m email.Message) bool {
-		return m.Out || m.Party.Who != email.WhoSite || !strings.EqualFold(m.Party.Seat, answer.Site) || slices.Contains(had, m.ID)
+		return m.Out || m.Party.Who != email.WhoSite || m.Party.Seat != answer.Site || slices.Contains(had, m.ID)
 	})
 	about := func(m email.Message, status, said string) (tools.Result, bool, error) {
 		answer.Status, answer.Since, answer.Said = status, m.At, said

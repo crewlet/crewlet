@@ -11,11 +11,12 @@ import (
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
-// WHAT A MAIL SERVER TELLS AN OPERATOR OF THE EMAIL THAT DOESN'T COME: that no server takes any, that
-// nobody can tell who is at the door, and that an email can't be opened safely (the alarms
-// `email_not_taken` and `email_lock_open`).
+// WHAT A MAIL SERVER TELLS AN OPERATOR OF THE EMAIL THAT DOESN'T COME: that no server takes any, or has
+// room for a stranger's, that nobody can tell who is at the door, and that an email can't be opened
+// safely (the alarms `email_not_taken` and `email_lock_open`).
 
 const (
 	// emailMetCounts is how long one who came from the internet shows that this server sees who
@@ -27,6 +28,16 @@ const (
 	// A mail server that was turned away comes again within half an hour (RFC 5321, section 4.5.4.1),
 	// so an hour without one says that there is none any more.
 	emailHiddenCounts = time.Hour
+
+	// emailFullCounts is for how long strangers have to find no room before this server says that it
+	// takes no email. Some that come together have every place at the check for some seconds, and whoever
+	// is told to come again then gets in at the next try.
+	emailFullCounts = time.Minute
+
+	// namedNetworks is how many of the networks that fill a server are named. Those with the most come
+	// first, and make the most room once they are shut out. Five of IPv6 with their numbers fit into what
+	// a test may say ([coord.MaxMailSaidBytes]).
+	namedNetworks = 5
 )
 
 // emailTold is what this node remembers for that.
@@ -148,13 +159,13 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		told.notTaken(true)
 		return
 	}
-	own := e.mailStatus()
+	own, full := e.mailTested(), e.emailFull()
 	if own.State == coord.MailOpen {
 		if hidden := told.hides(); hidden.clients > 0 {
 			out.EmailHidden, out.EmailHiddenFor, out.EmailHiddenWhy = hidden.clients, time.Since(hidden.first), hidden.why
 		}
 	}
-	if TakesEmail(own) {
+	if TakesEmail(own) && full == nil {
 		told.notTaken(true)
 		return
 	}
@@ -182,6 +193,8 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
 	case others.sayFor(own): // Nobody meant this one to take email.
+	case TakesEmail(own): // Who has the room keeps email out, and only the time counts in which strangers found none.
+		out.EmailShutFor, out.EmailShutWhy = min(since, full.For), filledBy(full)
 	default:
 		out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(emailKeptOutBy(own))
 	}
@@ -218,7 +231,7 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 }
 
 // TakesEmail reports whether a mail server that stands so takes email at this moment, and doesn't tell
-// everybody to come again.
+// everybody to come again, nor every stranger.
 func TakesEmail(m *coord.MailStatus) bool {
 	return m.State == coord.MailOpen &&
 		!slices.ContainsFunc(emailKeptOutBy(m), func(t coord.MailTest) bool { return t.Answer == coord.MailNo })
@@ -236,7 +249,8 @@ func EmailLeaves(servers []*coord.MailStatus) bool {
 
 // emailKeptOutBy is the tests of m whose no keeps email from coming in: every one while the door is shut.
 // BEHIND AN OPEN DOOR THOSE OF THE TWO MODELS AND OF THE ROOM: it stays open for what was checked already,
-// and without both models ([emailChecker.Ready]) or without a place no email that comes gets a yes.
+// and without both models ([emailChecker.Ready]) or without a place no email that comes gets a yes, and
+// no stranger's where others have all that strangers may have ([filledBy]).
 func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	if m.State != coord.MailOpen {
 		return m.Tests
@@ -255,6 +269,30 @@ func (e *Engine) emailIdledBy(m *coord.MailStatus) []coord.MailTest {
 		}
 		return !slices.ContainsFunc(e.emailTests(), func(is emailTest) bool { return is.safe && is.name == t.Name })
 	})
+}
+
+// filledBy is what a server says at which strangers find no room: who has it, and what to do. THE NETWORKS
+// ARE NAMED HERE, since nothing else may show them to an operator: behind a load balancer all connections of
+// this server come from that.
+func filledBy(full *door.Full) string {
+	where, what := "strangers find no room at this server's port", "connections"
+	if full.AtCheck {
+		where, what = "strangers' emails find no place at this server's check", "places"
+	}
+	const known = "networks from which one of your people, or a system or a site that you listed, has written since its door opened"
+	since := fmt.Sprintf("Since %s UTC %s: ", full.Since.UTC().Format("15:04 on 2 January"), where)
+	if full.Held+full.Kept < full.Most {
+		return fmt.Sprintf("%s%d of its %d %s are taken by %s. That is more email at once than it can take, and nobody is to be shut "+
+			"out: wait, or give another server the role `mail`.", since, full.Most-full.Held, full.Most, what, known)
+	}
+	from := make([]words.Said, len(full.From))
+	for i, n := range full.From {
+		from[i] = words.Said(fmt.Sprintf("%s (%d)", n.Network, n.Held))
+	}
+	return fmt.Sprintf("%s%s %d of its %d %s. These are %s. Shut out those that you expect no email from, in a firewall or at the load "+
+		"balancer that they come by, or wait until they are gone. The other %d are kept for %s.", since,
+		words.Count(len(from), "network that it doesn't know has", "networks that it doesn't know have"), full.Held, full.Most, what,
+		words.AndMore(from, namedNetworks), full.Most-full.Held, known)
 }
 
 // emailShutWhy is what keeps a server from it by its tests, from taking email or from working on it: what the

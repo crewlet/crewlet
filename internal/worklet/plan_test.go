@@ -1200,6 +1200,8 @@ func historyReads(t *testing.T, db store.ReplicatedHandle) map[string]indexedRea
 			task, "ana", "t-0008", "ana"),
 		"who assigned a seat's ready work": seek(subject, arms(2, readyAssignedArm),
 			task, "ana", "t-0008", "ana"),
+		"whose words are on a seat's ready work": seek(subject, arms(2, readyWordsArm), task, "t-0008"),
+		"who wrote an item's title":              seek(subject, titleWriterStatement, task),
 		"an asker's next record after an ask closed": seek(subject, followUpStatement,
 			task, "ana", record),
 		"what resolved an ask": seek(subject, resolvedStatement,

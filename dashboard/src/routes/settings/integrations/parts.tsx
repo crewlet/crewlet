@@ -40,7 +40,6 @@ import { EntryMark } from "./EntryMark.tsx";
 import { storeHref } from "./store/modules.ts";
 import {
   BUCKET_WORDS,
-  OWNER_WORDS,
   type About,
   type BuiltInService,
   type DropPlan,
@@ -54,7 +53,7 @@ import { seatBadge } from "~/ui/SeatAvatar.tsx";
 
 /**
  * What an app's action is called to a screen reader: its visible words, then
- * whose it is ("Open Worklet", "Replace key Atlassian").
+ * whose it is ("Open Worklet", "Replace key SSH").
  *
  * A COLUMN OF CARDS EACH SAYING "Open" is a list of identical link names, and
  * a reader listing the page's links could not tell one card's from the next.
@@ -192,12 +191,12 @@ function Subjects({ about }: { about: About }) {
  *
  * THE APP IS NAMED ONCE, by its mark and on the line under the sentence,
  * never in the sentence: the engine's sentence is the finding alone, and a
- * row that led it with the app's name read "Atlassian: Jira: ..." where the
+ * row that led it with the app's name read "SSH: SSH: ..." where the
  * finding named its lane as well.
  *
  * THE BUTTON SAYS THE FIX. A control here that answers it is the fix (Replace
  * key), and in a list across apps it opens on the app's page with that
- * control; a fix only the vendor takes goes there ("Fix on Atlassian"); anything
+ * control; a fix only the vendor takes goes there ("Fix on GitHub"); anything
  * else in a list across apps sends the reader to the app's page.
  */
 export function IssueRow({
@@ -261,7 +260,7 @@ export function IssueRow({
           <StatusDot
             tone={issue.tone === "danger" ? "danger" : issue.owner === "you" ? "warning" : "info"}
           >
-            {issue.owner === "you" ? "Waiting on you" : `${OWNER_WORDS[issue.owner]} is on it`}
+            {issue.owner === "you" ? "Waiting on you" : "Crewlet is on it"}
           </StatusDot>
           {showTool && (
             <>

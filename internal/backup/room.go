@@ -229,7 +229,9 @@ func (s *Service) shareOf(dir string, files []fileSize) share {
 //
 // EACH DATABASE'S OWN DISK is weighed for the log its copy holds back there;
 // where it is the backup's disk too, the two are weighed together.
-func (s *Service) measure(ctx context.Context, dir string, files held, last lastBackup, scheduled bool) (*disk, error) {
+func (s *Service) measure(ctx context.Context, dir string, files held, last lastBackup, stream string,
+	scheduled bool) (*disk, error) {
+
 	sizes, err := sizesOf(files)
 	if err != nil {
 		return nil, err
@@ -251,11 +253,11 @@ func (s *Service) measure(ctx context.Context, dir string, files held, last last
 			return nil, &NoRoomError{Dir: live, Database: f.path, Needs: f.holds, Free: free}
 		}
 	}
-	objects, err := s.objectWrites(ctx, files.replicated, last.objects, dir)
+	objects, err := s.objectWrites(ctx, files.replicated, last.objects, dir, stream)
 	if err != nil {
 		return nil, err
 	}
-	streams, err := s.streamWrites(ctx, last.streams)
+	streams, err := s.streamWrites(ctx, last.streams, s.objects.leftOut(stream))
 	if err != nil {
 		return nil, err
 	}
@@ -271,12 +273,12 @@ func (s *Service) measure(ctx context.Context, dir string, files held, last last
 
 // objectWrites is how many bytes of objects a backup into dir writes: every
 // object the live rows name but the ones it links from the last backup's
-// objects directory, which take no room. Nothing where they ride a stream.
+// objects directory, which take no room. Nothing where they ride stream.
 //
 // WALKED, never the two backups' sizes compared: a company that replaced half
 // its files keeps its size and still has that half to write.
-func (s *Service) objectWrites(ctx context.Context, live *store.DB, last, dir string) (int64, error) {
-	if live == nil || s.objects == nil || s.objects.Stream != "" {
+func (s *Service) objectWrites(ctx context.Context, live *store.DB, last, dir, stream string) (int64, error) {
+	if live == nil || s.objects == nil || stream != "" {
 		return 0, nil
 	}
 	required, err := s.requiredTables()
@@ -324,13 +326,14 @@ func linksInto(last, dir string) (bool, error) {
 }
 
 // streamWrites is what the stream snapshots are expected to take: what each
-// stream stores now, at the rate its snapshot in the last backup shrank by.
+// stream but the one named without stores now, at the rate its snapshot in the
+// last backup shrank by.
 //
 // A STREAM THE LAST BACKUP DOES NOT HOLD IS NOT COUNTED. The broker compresses
 // what it sends, a log of JSON to a fraction and a bucket of pictures not at
 // all, and only a snapshot shows which: counted whole, a first backup that fits
 // several times over is refused.
-func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact) (int64, error) {
+func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact, without string) (int64, error) {
 	if s.conn == nil || len(last) == 0 {
 		return 0, nil
 	}
@@ -343,7 +346,7 @@ func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact) (int6
 		var stored struct {
 			Bytes uint64 `json:"bytes"`
 		}
-		if err := json.Unmarshal(was.State, &stored); err != nil || stored.Bytes == 0 {
+		if err := json.Unmarshal(was.State, &stored); err != nil || stored.Bytes == 0 || was.Name == without {
 			continue
 		}
 		stream, err := jsprovision.ReadWith(ctx, s.timing, func(ctx context.Context) (jetstream.Stream, error) {

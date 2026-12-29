@@ -1,11 +1,11 @@
 ---
 paths:
   - "{schema,docs,cmd/crewlet}/**"
-  - "internal/{api,config,coord,engine,estate,eventfan,executorkeep,hostbox,jira,jsapi,jsinflight,jsprovision,mcp,objstore,observe,org,presence,queue,sandbox,seataccess,statelog,store,confluence,atlassianhost,artifacts,envref}/**"
+  - "internal/{api,config,coord,engine,estate,eventfan,executorkeep,hostbox,jsapi,jsinflight,jsprovision,mcp,objstore,observe,org,presence,queue,sandbox,seataccess,statelog,store,artifacts,envref}/**"
   - "internal/providers/llm/harness/**"
   - "{Dockerfile,.goreleaser.yaml,Makefile,.github/workflows/main-image.yml,.github/workflows/release.yml}"
   - ".claude/worktrees/*/{schema,docs,cmd/crewlet}/**"
-  - ".claude/worktrees/*/internal/{api,config,coord,engine,estate,eventfan,executorkeep,hostbox,jira,jsapi,jsinflight,jsprovision,mcp,objstore,observe,org,presence,queue,sandbox,seataccess,statelog,store,confluence,atlassianhost,artifacts,envref}/**"
+  - ".claude/worktrees/*/internal/{api,config,coord,engine,estate,eventfan,executorkeep,hostbox,jsapi,jsinflight,jsprovision,mcp,objstore,observe,org,presence,queue,sandbox,seataccess,statelog,store,artifacts,envref}/**"
   - ".claude/worktrees/*/internal/providers/llm/harness/**"
   - ".claude/worktrees/*/{Dockerfile,.goreleaser.yaml,Makefile,.github/workflows/main-image.yml,.github/workflows/release.yml}"
 ---

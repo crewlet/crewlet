@@ -156,34 +156,9 @@ func launches(t *testing.T, dir string) int {
 	return len(entries)
 }
 
-// A SEAT CLAIMED BEFORE ITS CREDENTIAL WAS SEALED gets its child once the
-// credential is: the claim holds the child back as failed, and the
-// re-activation `crewlet secrets set` asks for must start it, not only rebuild
-// the seat's registry.
-func TestASeatChildWhoseCredentialIsSealedAfterTheClaimStartsOnceItIs(t *testing.T) {
-	t.Parallel()
-	doc := convergingCompany(nil)
-	e := newEngine(t, sealingOptions(t, doc))
-	claimed(t, e, 2)
-
-	if names := surfaceOf(t, e, "ceo"); slices.Contains(names, "tracker_probe") {
-		t.Fatalf("precondition: the seat's child started with no credential: %v", names)
-	}
-
-	seal(t, e, "CEO_TRACKER_TOKEN", "ceo-minted")
-	reactivateAndSettle(t, e, doc)
-
-	if got := describes(t, e, "ceo", "tracker_probe"); got != "SEAT_TOKEN=ceo-minted" {
-		t.Errorf("the seat's child reports %q, want the credential that was sealed", got)
-	}
-}
-
-// provisioningCompany is a company that PROVISIONS its seats' Atlassian
-// identities: the reconcile loop's pass mints each agent's account and seals
-// its address and token into the variables the seat's mcp_env names. The
-// CEO's per-role server refuses to start without its token and records every
-// launch in starts.
-func provisioningCompany(starts string) string {
+// lateCredentialCompany is a company whose CEO has a tool server of its own that
+// refuses to start without its token, and records every launch in starts.
+func lateCredentialCompany(starts string) string {
 	return fmt.Sprintf(`
 name: Acme
 providers:
@@ -191,81 +166,64 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
-integrations:
-  atlassian:
-    org_id: "${ATLASSIAN_ORG_ID}"
-    api_key: "${ATLASSIAN_ORG_KEY}"
-  jira:
-    url: https://acme.atlassian.net
-    token: "${JIRA_ORG_TOKEN}"
 mcp_servers:
-  - name: atlassian
+  - name: tracker
     shared: false
     command: %q
-    tool_prefix: "atlassian_"
+    tool_prefix: "tracker_"
     env:
       %s: "server"
-      %s: "JIRA_API_TOKEN"
-      %s: "JIRA_API_TOKEN"
+      %s: "SEAT_TOKEN"
+      %s: "SEAT_TOKEN"
       %s: %q
       %s: %q
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
     mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ATLASSIAN_EMAIL_CEO}"
-        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_CEO}"
+      tracker:
+        SEAT_TOKEN: "${CEO_TRACKER_TOKEN}"
 `, os.Args[0],
 		toolServerModeEnv, toolServerEchoEnv, toolServerRequireEnv,
 		toolServerLaunchesEnv, starts,
 		procgrouptest.GORACE, procgrouptest.StandInRaceOptions())
 }
 
-// A SEAT'S CHILD IS NOT STARTED WHILE THE CREDENTIAL IT NEEDS IS STILL BEING
-// PROVISIONED, and starts once the seal reaches its node: a start with the
-// token empty refuses, or acts as nobody. The launch directory proves it (no
-// launch before the seal, exactly one after), and the heartbeat reports the
-// child held back for its credential, not a failed start.
-func TestASeatChildWaitsForItsProvisionedCredentialUnstarted(t *testing.T) {
+// A SEAT CLAIMED BEFORE ITS CREDENTIAL WAS SEALED gets its child once the
+// credential is: the claim holds the child back, naming the variable, and the
+// re-activation `crewlet secrets set` asks for must start it, not only rebuild
+// the seat's registry. IT IS NEVER STARTED WITHOUT: a start with the token empty
+// refuses, or acts as nobody. The launch directory proves it (no launch before
+// the seal, exactly one after).
+func TestASeatChildWhoseCredentialIsSealedAfterTheClaimStartsOnceItIs(t *testing.T) {
 	t.Parallel()
 	starts := t.TempDir()
-	doc := provisioningCompany(starts)
+	doc := lateCredentialCompany(starts)
 	e := newEngine(t, sealingOptions(t, doc))
 	claimed(t, e, 1)
 
 	// A claim returns once its seat's children converged, so any start it
 	// made is already counted.
 	if got := launches(t, starts); got != 0 {
-		t.Fatalf("the seat's server was launched %d time(s) before the credential "+
-			"provisioning mints for it was sealed: it ran with the token empty", got)
+		t.Fatalf("the seat's server was launched %d time(s) before its credential was "+
+			"sealed: it ran with the token empty", got)
 	}
-	// Waiting, or failed naming the pass (its organization key is unset here,
-	// so once it reports the wait has no end); which one is a race this case
-	// need not win. Never a start, launched or failed.
-	// TestAWaitingChildIsReportedFailedWhileThePassThatMintsItWaitsOnAPerson
-	// holds that judgement.
 	var row coord.MCPServerStatus
 	for _, r := range engine.MCPStatus(e) {
-		if r.Server == "atlassian" {
+		if r.Server == "tracker" {
 			row = r
 		}
 	}
-	heldBack := row.Waiting == 1 ||
-		(row.Failed == 1 && strings.Contains(row.Error, "atlassian integration will not mint"))
-	if row.Started != 0 || row.Waiting+row.Failed != 1 || !heldBack {
-		t.Fatalf("the atlassian row is %+v before the seal: want the CEO's child "+
-			"held back for its credential, waiting or failed naming the pass", row)
+	if row.Started != 0 || row.Failed != 1 || !strings.Contains(row.Error, "${CEO_TRACKER_TOKEN} is not set") {
+		t.Fatalf("the tracker's row is %+v before the seal: want the CEO's child held back "+
+			"for the variable", row)
 	}
 
-	seal(t, e, "ATLASSIAN_EMAIL_CEO", "agent-ceo@example.com")
-	seal(t, e, "ATLASSIAN_TOKEN_CEO", "ceo-minted")
+	seal(t, e, "CEO_TRACKER_TOKEN", "ceo-minted")
 	reactivateAndSettle(t, e, doc)
 
-	if got := describes(t, e, "ceo", "atlassian_probe"); got != "JIRA_API_TOKEN=ceo-minted" {
+	if got := describes(t, e, "ceo", "tracker_probe"); got != "SEAT_TOKEN=ceo-minted" {
 		t.Errorf("the seat's child reports %q, want the credential that was sealed", got)
 	}
 	if got := launches(t, starts); got != 1 {

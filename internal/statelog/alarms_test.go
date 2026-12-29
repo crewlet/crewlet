@@ -390,7 +390,7 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a company whose mail server says no to itself": {
 			statelog.KindEmailNotTaken,
 			statelog.Reading{EmailShutFor: 7 * time.Minute, EmailShutWhy: "Another program has port 25 on this server."},
-			"no server has taken an email for the agents for 7m, though email is on. Another program has port 25 on this server.",
+			"emails to the agents have been turned away for 7m, though email is on. Another program has port 25 on this server.",
 		},
 		"a mail server behind a load balancer": {
 			statelog.KindEmailNotTaken,

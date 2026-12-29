@@ -1,14 +1,12 @@
 package notify
 
 import (
-	"math"
-	"strconv"
 	"time"
 )
 
 // Sequenced is the instant the app that sent a delivery gives what it
-// announces, read off its payload (Jira's timestamp, the time a module's file
-// names), and Late, the longest that app documents delivering one late: its retry
+// announces, read off its payload (the time a module's file names), and Late, the
+// longest that app documents delivering one late: its retry
 // window, cited at each backend's constant.
 //
 // THE APP'S CLOCK, because it is ONE clock for a whole conversation: replies
@@ -47,27 +45,4 @@ func Sequence(out []Routed, s Sequenced) []Routed {
 		out[i].Sequenced = s
 	}
 	return out
-}
-
-// UnixMilli is a payload's epoch milliseconds (Jira's and Confluence's
-// timestamp) as an instant: a JSON number, or the digits of one in a string.
-// Zero for anything else, or for a value at or before the epoch.
-func UnixMilli(v any) time.Time {
-	var ms int64
-	switch n := v.(type) {
-	case float64:
-		if n != math.Trunc(n) || n <= 0 || n > math.MaxInt64 {
-			return time.Time{}
-		}
-		ms = int64(n)
-	case string:
-		parsed, err := strconv.ParseInt(n, 10, 64)
-		if err != nil || parsed <= 0 {
-			return time.Time{}
-		}
-		ms = parsed
-	default:
-		return time.Time{}
-	}
-	return time.UnixMilli(ms).UTC()
 }

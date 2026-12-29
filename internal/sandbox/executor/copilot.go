@@ -733,16 +733,17 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	if locked {
 		return "", copilotShutRefused(paths, shut)
 	}
-	if err = holdHome(ctx, box, paths.CopilotSettings(), paths.CopilotHeldSettings()); err != nil {
-		return "", err
-	}
 	// THE HELPER WHERE THE ENGINE HAS A BUILD FOR THE BOX: without one the run
-	// starts without its checkouts, as its script says. BEFORE THE GUARD, which
+	// starts without its checkouts, as its script says. BEFORE THE HOLD, which
+	// may give a dead run's back by it, and the guard, which
 	// asks about the repository the run starts in, as the helper names it.
 	if helperErr == nil {
 		if err = writeHelperBuild(ctx, box, paths.CopilotNoteHelper(), helper); err != nil {
 			return "", err
 		}
+	}
+	if err = holdHome(ctx, box, paths.copilotSettings()); err != nil {
+		return "", err
 	}
 	launch := c.checkoutHome(paths).launchConfig(paths, copilotCheckouts(copilotRepoConfig(req, paths)), req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.CopilotCheckoutLaunch(), launch); err != nil {
@@ -794,7 +795,7 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		if shut != "" {
 			return "", copilotShutRefused(paths, shut)
 		}
-		if err = box.WriteFile(ctx, paths.CopilotSettings(), nil); err != nil {
+		if err = installLaunched(ctx, box, paths.copilotSettings(), paths, nil); err != nil {
 			return "", fmt.Errorf("executor: holding Copilot's settings %s aside: %w", paths.CopilotSettings(), err)
 		}
 	}
@@ -961,10 +962,10 @@ func (Copilot) exportsTelemetry() bool { return true }
 // them: the run's settings are put back to the home's own
 // ([Copilot.homeRestore]).
 func (Copilot) artifactFiles(p Paths) []string {
-	return []string{p.CopilotExtensionLeased(), p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState() + ".tmp", p.CopilotTrustAdded() + ".next",
+	return append(launchedArtifacts(p), p.CopilotExtensionLeased(), p.CopilotExtensionFresh(), p.CopilotNotesState(), p.CopilotNotesState()+".tmp", p.CopilotTrustAdded()+".next",
 		p.CopilotNoteHelper(), p.CopilotCheckoutLaunch(), p.CopilotAttempt(), p.CopilotStoreCheck(), p.CopilotExtensionOff(), p.CopilotArmed(),
 		p.CopilotMemoryOff(), p.CopilotSettingsAside(), p.CopilotEnding(), p.CopilotMapSeen(),
-		p.CopilotUnheld(), p.CopilotAsking(), p.CopilotAsking() + ".next", p.CopilotStopped()}
+		p.CopilotUnheld(), p.CopilotAsking(), p.CopilotAsking()+".next", p.CopilotStopped())
 }
 
 // copilotEndHarness is the script's `endharness` ([endHarness]) with the
@@ -984,7 +985,7 @@ var _ homeKeeper = Copilot{}
 // came of the others ([everyStep]), run by the script as it exits and by the clear
 // before every run whichever harness it runs.
 func (c Copilot) homeRestore(p Paths) string {
-	return everyStep(putBackHome(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box),
+	return everyStep(p.copilotSettings().putBack(),
 		c.checkoutHome(p).restore(), copilotUntrust(p))
 }
 

@@ -24,8 +24,7 @@ type convergedPass struct {
 	findings []integration.Finding
 }
 
-func (p *convergedPass) Kind() integration.Kind  { return p.kind }
-func (*convergedPass) Needs() *setup.Requirement { return nil }
+func (p *convergedPass) Kind() integration.Kind { return p.kind }
 
 func (p *convergedPass) Run(ctx context.Context, _ setup.PassInput) ([]integration.Finding, error) {
 	// A CANCELLED PASS IS A FAULT, not health: the suite drives this case,

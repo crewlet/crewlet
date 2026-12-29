@@ -4,8 +4,7 @@
  * # Only what is active
  *
  * The store is the catalogue, every integration by category; this home and
- * the list beside it are the company's own: the connected apps (Jira and Confluence each
- * as its own product of the one Atlassian connection) and the Crewlet services
+ * the list beside it are the company's own: the connected apps and the Crewlet services
  * it runs, each a compact card in one header line with its state, its figure
  * and its one action. Services not in use and apps nobody connected are the store's: a
  * home with nothing active says so and points there. The heading's sentence and the count beside In use
@@ -44,7 +43,6 @@ import { useNow } from "~/lib/clock.ts";
 import { plural } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
-import { deliveryEvent } from "./catalogue.tsx";
 import type { Entry } from "./entries.ts";
 import { DIRECTORY, entryOf, moduleLines, type Line } from "./categories.ts";
 import {
@@ -89,7 +87,7 @@ function lastDelivery(tool: Tool, rows: Map<string, IntegrationRow>): string | n
   return best;
 }
 
-/** Whether a line is in use: a service the company runs, or a connected app or product. */
+/** Whether a line is in use: a service the company runs, or a connected app. */
 export function active(
   line: Line,
   model: Model | null,
@@ -97,11 +95,7 @@ export function active(
 ): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
   if (line.kind === "email") return model?.email !== undefined && emailInUse(model.email);
-  const tool = model?.byKey.get(entryOf(line)!.key);
-  if (!tool) return false;
-  return line.kind === "product"
-    ? tool.sections.some((s) => s.tool.key === line.key && s.tool.configured)
-    : tool.configured;
+  return model?.byKey.get(entryOf(line)!.key)?.configured ?? false;
 }
 
 /** Whether how email stands was asked for and nobody has answered yet. */
@@ -127,13 +121,7 @@ export function Landing({
     ...moduleLines(model?.tools.map((t) => t.entry) ?? []),
   ].filter((l) => active(l, model, services));
   const facts = homeFacts(
-    lines.map((l): InUse =>
-      l.kind === "service" || l.kind === "email"
-        ? "service"
-        : l.kind === "product"
-          ? "product"
-          : "app",
-    ),
+    lines.map((l): InUse => (l.kind === "service" || l.kind === "email" ? "service" : "app")),
     model !== null,
   );
   return (
@@ -302,7 +290,7 @@ function Card({
   const words = BUCKET_WORDS[tool.bucket];
   const figure = figureOf(tool, model!, now);
   const fix = tool.issues.find((i) => i.owner === "you" && i.fix)?.fix;
-  const name = line.kind === "product" ? line.name : entry.name;
+  const { name } = entry;
   return (
     <CatalogTile
       as="li"
@@ -368,7 +356,7 @@ function Activity({ model, now }: { model: Model; now: number }) {
         key: `delivery:${e.id}`,
         at: e.timestamp,
         entry,
-        what: `sent ${deliveryEvent(e.type)}${e.summary ? `: ${e.summary}` : ""}`,
+        what: e.summary || "sent something",
       });
     }
     for (const t of model.tools.filter((x) => x.configured)) {

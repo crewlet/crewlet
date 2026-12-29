@@ -184,6 +184,8 @@ gh attestation verify oci://ghcr.io/crewlet/crewlet:<tag> --repo crewlet/crewlet
   --signer-workflow crewlet/crewlet/.github/workflows/release.yml --source-ref refs/tags/<tag>
 ```
 
+**What the engine keeps goes with the container unless a volume holds it.** Mount one the image's user (UID 10001) can write, and have `store.path`, `stream.store_dir` and [`TURSO_GO_CACHE_DIR`](../guides/deployment.md#the-store) name folders on it. The last holds what the engine unpacks and compiles once, and would otherwise do again at every start.
+
 Every image, a release's and `main`'s, carries Debian's security fixes as of
 its build and holds no setuid or setgid file. It is signed and tagged only
 after a [Trivy](https://trivy.dev) scan of both platforms, by the digest it is

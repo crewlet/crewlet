@@ -180,9 +180,14 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 		return err
 	}
 	if lost != nil {
-		if gone, evictErr := s.gaveUpByEviction(ctx, domain, on, lost); evictErr != nil {
+		gone, stands, evictErr := s.gaveUpByEviction(ctx, domain, on, lost)
+		if evictErr != nil {
 			return evictErr
-		} else if gone {
+		}
+		if stands {
+			lost.Evicted = s.nodeID
+		}
+		if gone {
 			return s.goesOnWithout(ctx, domain, runner, &lost.Read, "this node was evicted after it had read that, which "+
 				"gives its rows up, so it asks nothing and serves the log as its rows have it now")
 		}
@@ -271,35 +276,44 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, l
 //
 // BY THE BROKER'S INSTANTS, which grow along one log ([statelog.LostRead.GivenUpBy]). So an eviction that is here and
 // later than a record that isn't was written after the log lost that. What the node read after an eviction nobody gave up.
+// stands is whether one is in force, given up by it or not: the node then has no other way than another eviction.
 func (s *stateLog) gaveUpByEviction(ctx context.Context, domain statelog.Domain, on *jetstream.DomainLog,
-	lost *statelog.LostRead) (bool, error) {
+	lost *statelog.LostRead) (gave, stands bool, err error) {
 
 	lister, lists := domain.(evictionLister)
 	if !lists {
-		return false, nil
+		return false, false, nil
 	}
 	verifier, err := s.verifierFor(domain)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	standings, err := statelog.NewStandings(ctx, domain, domain.Stream(), statelog.StandingOf(on, verifier), s.estate().Reader())
 	if err != nil {
-		return false, err
+		return false, false, err
+	}
+	stands, said, err := standings.Evicted(ctx, s.nodeID)
+	if err != nil {
+		return false, false, err
 	}
 	at, err := standings.EvictedAt(ctx, s.nodeID)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	rows, err := lister.Evictions(ctx, s.estate().Reader())
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	for _, row := range rows {
-		if row.NodeID == s.nodeID && row.At.After(at) {
+		if row.NodeID != s.nodeID {
+			continue
+		}
+		if row.At.After(at) {
 			at = row.At
 		}
+		stands = said && stands || !said && !row.Back
 	}
-	return lost.GivenUpBy(at), nil
+	return lost.GivenUpBy(at), stands, nil
 }
 
 // readPast is what node had read of each log that the log doesn't hold, by its row in the register: what an eviction of
@@ -497,6 +511,15 @@ func (s *stateLog) replacesRows() (takeBack func()) {
 	}
 }
 
+// asksForABeat has the heartbeat judge the rows that a swap put in place, not up to [statelog.PositionHeartbeat] later:
+// until then an old question refuses every call. ONCE THE SWAP HAS LET GO OF [stateLog.recovering], so the caller defers
+// it before it takes that: a beat that meets the swap leaves the rows as they are, and nothing would follow it.
+func (s *stateLog) asksForABeat(swapped *bool) {
+	if *swapped {
+		s.nudgeHeartbeat()
+	}
+}
+
 // decidedRead takes back that this node asks what it had read of stream, once a reanchor asked about it.
 func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 	s.publishing.Lock()
@@ -521,8 +544,10 @@ func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 // up with the old ones is settled then, and what nobody gave up is asked. What can't be judged is left to the next beat.
 //
 // BY THE BEAT ALONE, never by what replaced the rows: that would wait for a beat under way, as long as the coordination
-// store takes for each of its reads, with every applier stopped. UNTIL A BEAT HAS JUDGED THEM, mostly
-// the next one, the node reads and writes on the donor's rows as the donor does, and its row says no word of a question.
+// store takes for each of its reads, with every applier stopped. So the swap asks for a beat once it is over
+// ([stateLog.asksForABeat]). UNTIL ONE HAS JUDGED THEM the node's row says no word of a question, and a question that was
+// open stands and refuses: ended with the old rows, it would let a write through that the new ones have to ask about as
+// well. Where none was open, the node reads and writes on the donor's rows as the donor does.
 func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 	adopted := running.unjudged.Load()
 	if s.stood == nil || !adopted && running.runner.LostRead() == nil {
@@ -537,10 +562,17 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 	} else if stance := running.runner.Stance(); stance.At.Seq > 0 && stance.StoredAt.IsZero() {
 		return // the loop hasn't read yet which record its rows end with, so nothing has held them to the log
 	}
-	err := s.judgeRead(ctx, running.domain, running.runner, running.log, s.knownReads(running.domain))
-	if err == nil {
+	known := s.knownReads(running.domain)
+	err := s.judgeRead(ctx, running.domain, running.runner, running.log, known)
+	if errors.Is(err, statelog.ErrRowsMoved) {
+		// ONCE MORE: a loop reads its checkpoint once as it starts, which is when a beat asked for by a swap comes.
+		err = s.judgeRead(ctx, running.domain, running.runner, running.log, known)
+	}
+	switch {
+	case err == nil && adopted:
+		// ONLY WHAT THIS HELD [stateLog.recovering] FOR: without it a swap can begin meanwhile, and its mark is for the new rows.
 		running.unjudged.Store(false)
-	} else if ctx.Err() == nil {
+	case err != nil && ctx.Err() == nil:
 		log.WarnContext(ctx, "statelog_read_before_unjudged", "node", s.nodeID, "domain", running.domain.Name(),
 			"error", err.Error(), "detail", "whether this node's rows and the log hold what it had read couldn't be read, so "+
 				"nothing changes for this log; the next beat asks again")

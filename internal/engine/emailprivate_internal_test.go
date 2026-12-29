@@ -96,7 +96,7 @@ func TestAGuessedAddressDoesNotExist(t *testing.T) {
 		strings.ToUpper(bills):         {Agent: "maya", System: "Bills"},
 		systemsAddress(t, e, "Orders"): {Agent: "ben", System: "Orders"},
 		tool:                           {Agent: "maya", Site: "tool.example.com"},
-		signUpAt(t, e, "ben", "Tool.Example.com"):           {Agent: "ben", Site: "tool.example.com"},
+		signUpAt(t, e, "ben", "tool.example.com"):           {Agent: "ben", Site: "tool.example.com"},
 		signUpAt(t, e, "maya", "crm.example.net"):           {Agent: "maya", Site: "crm.example.net"},
 		signUpAt(t, e, longName+"-one", "tool.example.com"): {Agent: longName + "-one", Site: "tool.example.com"},
 		signUpAt(t, e, longName+"-two", "tool.example.com"): {Agent: longName + "-two", Site: "tool.example.com"},
@@ -221,7 +221,7 @@ func TestASignUpAddressTakesItsSiteAlone(t *testing.T) {
 	}
 
 	address, sites, err := e.signUpAddress(t.Context(), "maya", "old.example.com")
-	if address != "" || err != nil || !slices.Equal(sites, []string{"example.com", "Tool.example.com", "crm.example.net"}) {
+	if address != "" || err != nil || !slices.Equal(sites, []string{"example.com", "tool.example.com", "crm.example.net"}) {
 		t.Errorf("for a site that nobody listed an agent is given %q beside the sites %v (%v)", address, sites, err)
 	}
 
@@ -605,7 +605,7 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 	}
 	keep()
 	state, err := without.EmailState(t.Context())
-	if err != nil || state.Enabled || state.Domain != e.Company().Config.Email.Domain || len(state.Systems) != 1 {
+	if err != nil || state.Enabled || state.Domain != string(e.Company().Config.Email.Domain) || len(state.Systems) != 1 {
 		t.Fatalf("the status is %+v, %v", state, err)
 	}
 	shown := state.Systems[0]

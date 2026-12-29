@@ -33,7 +33,7 @@ for a in "$@"; do case "$a" in @*) cat "${a#@}" > "$s/mcp";; esac; done
 cat "$COPILOT_HOME/settings.json" > "$s/settings"; cat "$COPILOT_HOME/config.json" > "$s/config"
 reads > "$s/instructions"
 (cd "$HOME" && find . -path ./seen -prune -o -type f -print) | sort > "$s/files"
-for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"; done
+for a; do [ "$a" != --experimental ] || ` + copilotSaves + `done
 `
 
 // copilotLoads is the Copilot row of TestEveryRunLoadsWhatAPersonsSessionLoads.
@@ -544,8 +544,7 @@ const copilotEndsStandIn = `#!/bin/sh
 ` + copilotReads + `case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || echo '{}'; exit 0;; esac
 reads > "$HOME/seen-instructions"
-printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"
-case "$(cat "$HOME/mode")" in
+` + copilotSaves + `case "$(cat "$HOME/mode")" in
 ok) exit 0;;
 term|int|hup) kill -"$(tr a-z A-Z < "$HOME/mode")" "$PPID"; exec sleep 60;;
 kill) kill -KILL "$PPID"; exit 0;;

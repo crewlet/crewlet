@@ -133,6 +133,10 @@ type LostRead struct {
 
 	// ServedBy is the other nodes that serve the log as it is ([ServedBy]), so that nobody needs a new generation of it.
 	ServedBy []string `json:"served_by,omitempty"`
+
+	// Evicted is this node's id where it stands evicted from the log and that doesn't answer ([LostRead.GivenUpBy]). It opens
+	// no generation then, so its reanchor answers only while others serve the log.
+	Evicted string `json:"evicted,omitempty"`
 }
 
 // EvictionRoom is how much later than a record an eviction is, by the broker's instants, to have been written after the
@@ -169,23 +173,53 @@ const waysOn = "If you still have the replaced database, stop this node, put tha
 	"anything up (docs/guides/retention.md, \"A log that ends before what this node had read\")"
 
 // takenBack is what ends the question where peers serve the log as it is. THE WAY ON COMES FIRST: somebody may have
-// moved the replaced database aside on this node's own word ([MoveAside]), and must not be told to put it back.
-func takenBack(stream string, servedBy []string) string {
+// moved the replaced database aside on this node's own word ([MoveAside]), and must not be told to put it back. AN EVICTED
+// NODE is readmitted before that: a reanchor from an older database opens a generation, which no evicted node does.
+func takenBack(stream string, servedBy []string, evicted bool) string {
 	serves, them := "serves", "it"
 	if len(servedBy) > 1 {
 		serves, them = "serve", "them"
 	}
-	return fmt.Sprintf("%s %s the log as it is, so the other nodes go on without that already. `crewlet retention "+
+	way := fmt.Sprintf("%s %s the log as it is, so the other nodes go on without that already. `crewlet retention "+
 		"reanchor -stream %s` says whether a node may still hold it, and with `-discard` this node goes on beside %s: that "+
 		"gives up for good what neither its rows nor the log hold, and opens no new generation. Only if you need it, look "+
-		"in this node's newest backup or in the database it had before. To go on from one of those instead, put it back "+
-		"and re-anchor there, which gives up what was written to the log since", words.And(servedBy), serves, stream, them)
+		"in this node's newest backup or in the database it had before. To go on from one of those instead, ",
+		words.And(servedBy), serves, stream, them)
+	if evicted {
+		return way + "readmit this node first"
+	}
+	return way + "put it back and re-anchor there, which gives up what was written to the log since"
+}
+
+// evictedAgain is what ends the question on a node that is evicted while nobody serves the log. NO EVICTION GIVES UP what can't be named, so that takes
+// a readmission.
+func (l LostRead) evictedAgain(stream string) string {
+	back := fmt.Sprintf("readmit it there (`crewlet retention readmit %s -confirm %s`) and re-anchor the stream "+
+		"here (`crewlet retention reanchor -stream %s`), which asks about it again", l.Evicted, l.Evicted, stream)
+	if l.Unread != "" {
+		return "This node is evicted, which doesn't answer that. If you can repair that file, this node reads it by itself. " +
+			"Otherwise go to another node: " + back
+	}
+	return fmt.Sprintf("This node is evicted, but it read that after its eviction or less than ten seconds before it, so the "+
+		"eviction doesn't give it up. To go on without it, evict the node once more from another node: `crewlet retention "+
+		"evict %s -confirm %s -force`. Or %s", l.Evicted, l.Evicted, back)
+}
+
+// way is what ends the question where that is another thing than on a node of its own, "" where it isn't.
+func (l LostRead) way(stream string) string {
+	switch {
+	case len(l.ServedBy) > 0:
+		return takenBack(stream, l.ServedBy, l.Evicted != "")
+	case l.Evicted != "":
+		return l.evictedAgain(stream)
+	}
+	return ""
 }
 
 // err is the refusal of every read and write while the question is open.
 func (l LostRead) err(stream string) error {
-	if len(l.ServedBy) > 0 {
-		return fmt.Errorf("%w: %s. %s", ErrReadBefore, l.said(stream), takenBack(stream, l.ServedBy))
+	if way := l.way(stream); way != "" {
+		return fmt.Errorf("%w: %s. %s", ErrReadBefore, l.said(stream), way)
 	}
 	way := "re-anchor the stream (`crewlet retention reanchor -stream " + stream + "`), which says what goes for good"
 	if l.Unread != "" {

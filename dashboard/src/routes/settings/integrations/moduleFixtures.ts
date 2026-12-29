@@ -341,6 +341,7 @@ export function deskAccess(
     kind: key,
     name: "Acme Desk",
     revision: "r1",
+    unconnected: false,
     syncing: false,
     options: [{ lane, live: false, ...(levels ? { levels, levelled: true } : {}), ...says }],
     seats: Object.entries(standings).map(([handle, standing]) => ({

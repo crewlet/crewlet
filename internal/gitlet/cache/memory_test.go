@@ -1059,7 +1059,7 @@ func gitletNode(seats bool, cores int, backend config.ObjectBackend) nodebudget.
 	if boot.Store.Objects.Backend = backend; !seats {
 		boot.Node.Roles = []string{"data", "ingress", "workers", "gitlet"}
 	}
-	n := nodeshape.Node(boot.Profile(""), boot, cores)
+	n := nodeshape.Node(boot.Profile(""), boot, []config.StoreObjects{boot.Store.Objects}, cores)
 	n.Parent = true
 	return n
 }

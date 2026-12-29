@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,10 @@ func AskedOf(turn *turnctx.Turn, woke Woke, heard prefetch.Heard, fire *types.Fo
 	case turn.AsksNobody():
 		return types.TurnAsked{}
 	}
+	// AN AGENT'S EARLIER MESSAGES ARE NO ORDER EITHER where an outsider's words came with its work.
+	if w := turn.WorkingFor; w != nil && w.WordsOf != "" && !byPeople(turn, []string{turn.Requester}) {
+		heard.Asker, heard.Others = "", heard.Asker+"\n\n"+heard.Others
+	}
 	apart := ""
 	if woke.Others != "" {
 		apart = maybeOthers
@@ -58,7 +63,8 @@ type Said struct {
 	// it was somebody outside.
 	By []string
 	// Orders is whether the order goes on with it: an answer to a question of the agent's, or a word
-	// of whoever the work is for or who leads the agent. Everything else is something that it read.
+	// of whoever the work is for or who leads the agent. Everything else is something that it read, and
+	// so is all that an agent wrote where an outsider's words came with the work ([SaidSince.to]).
 	Orders bool
 	// Question is the agent's own that it answers, "" for none.
 	Question string
@@ -69,12 +75,38 @@ type Said struct {
 // first. AN ORDER GROWS WHILE THE AGENT WORKS: "Which supplier?", and then "Tom, for 12 EUR each".
 type SaidSince func(ctx context.Context, turn string) ([]Said, error)
 
-// goOn adds to asked what was written to turn's run since. A node that keeps no runs has nothing.
-func (s SaidSince) goOn(ctx context.Context, turn *turnctx.Turn, asked *types.TurnAsked) error {
+// to is what was written to turn's run since. A node that keeps no runs has nothing.
+//
+// WHERE AN OUTSIDER'S WORDS CAME WITH SOMEBODY ELSE'S WORK ONLY ONE OF THE COMPANY'S PEOPLE ORDERS (ADR-0109):
+// an agent that answers there, or writes for whom the work is for, may do it on their words.
+func (s SaidSince) to(ctx context.Context, turn *turnctx.Turn) ([]Said, error) {
 	if s == nil {
-		return nil
+		return nil, nil
 	}
 	said, err := s(ctx, turn.RunID)
+	if err != nil {
+		return nil, err
+	}
+	if w := turn.WorkingFor; w != nil && w.WordsOf != "" {
+		for i := range said {
+			said[i].Orders = said[i].Orders && byPeople(turn, said[i].By)
+		}
+	}
+	return said, nil
+}
+
+// byPeople reports whether each of by, and somebody at all, is one of the company's people, by the chart
+// that turn has: a seat it doesn't place is nobody's.
+func byPeople(turn *turnctx.Turn, by []string) bool {
+	return len(by) > 0 && turn.Org != nil && !slices.ContainsFunc(by, func(handle string) bool {
+		seat := turn.Org.SeatByHandle(handle)
+		return seat == nil || !seat.IsHuman()
+	})
+}
+
+// goOn adds to asked what was written to turn's run since ([SaidSince.to]).
+func (s SaidSince) goOn(ctx context.Context, turn *turnctx.Turn, asked *types.TurnAsked) error {
+	said, err := s.to(ctx, turn)
 	if err != nil {
 		return err
 	}

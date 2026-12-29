@@ -38,9 +38,9 @@ test("a keyless Worklet task is named by its kind and the head of its uuid, whol
 });
 
 test("a keyless external item keeps its backend and an id that is not a uuid whole", () => {
-  const label = workItemLabel({ backend: "jira", id: "10042", key: "", project: "" });
-  expect(label.text).toBe("jira 10042");
-  expect(label.title).toBe("jira:10042: no key recorded");
+  const label = workItemLabel({ backend: "acme_crm", id: "10042", key: "", project: "" });
+  expect(label.text).toBe("acme_crm 10042");
+  expect(label.title).toBe("acme_crm:10042: no key recorded");
 });
 
 // ---------------------------------------------------------------------------

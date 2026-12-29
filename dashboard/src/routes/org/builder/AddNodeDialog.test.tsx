@@ -159,13 +159,13 @@ test("a name somebody typed stays when they choose another kind", () => {
   expect(nameBox().value).toBe("Closer");
 });
 
-test("choosing another kind moves an untouched default name along, and a human seat carries its contact", () => {
+test("choosing another kind moves an untouched default name along, and asks for no account where no app has one", () => {
   const view = open(keyedState(fixtureCompany()), "unit:engineering");
   fireEvent.click(screen.getByRole("radio", { name: "Human seat" }));
   expect(nameBox().value).toBe("New human seat");
-  // ONE ACCOUNT TO GIVE IS NO CHOICE.
-  expect(screen.queryByLabelText("Contact")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Atlassian account ID"), { target: { value: "acc-pat" } });
+  // Counted, since a box for no app's account would carry no name to look for.
+  expect(screen.getByRole("dialog").querySelectorAll("input:not([type=radio])")).toHaveLength(2);
+  expect(screen.getByText(/Once you connect an app that knows them/)).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Add human seat" }));
   expect(view.state().log.ops[0]).toMatchObject({
     type: "addSeat",
@@ -173,7 +173,6 @@ test("choosing another kind moves an untouched default name along, and a human s
       name: "New human seat",
       handle: "new-human-seat",
       kind: "human",
-      contact: { atlassian_account_id: "acc-pat" },
     },
   });
 });
@@ -216,16 +215,24 @@ test("a human seat is added with no contact when none is typed", () => {
 
 // A CONTACT IDENTITY IS HOW ANOTHER SYSTEM FINDS A PERSON, which the engine
 // refuses a lead to set on any seat, one they add included.
-test("a lead adds a person with no contact identity, and is told why none is asked for", () => {
-  const view = open(scopedState(fixtureCompany(), "engineering"), "unit:engineering", "human");
-  expect(screen.queryByLabelText("Atlassian account ID")).toBeNull();
+test("a lead adds a person with no contact identity, and is told why none is asked for", async () => {
+  stubEngine((call) =>
+    call.path === "/modules"
+      ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+      : engineAnswer({}, 404),
+  );
+  const company = withDesks(fixtureCompany());
+  const view = open(scopedState(company, "engineering"), "unit:engineering", "human");
+  expect(screen.queryByLabelText("Contact")).toBeNull();
   expect(screen.getByText(/adding one takes Admin access/)).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Add human seat" }));
   expect(view.state().log.ops[0]).toMatchObject({ type: "addSeat", data: { kind: "human" } });
   cleanup();
 
-  open(keyedState(fixtureCompany()), "unit:engineering", "human");
-  expect(screen.getByLabelText("Atlassian account ID")).toBeDefined();
+  open(keyedState(company), "unit:engineering", "human", {
+    viewer: ADMIN_VIEWER as unknown as NonNullable<HarnessOptions["viewer"]>,
+  });
+  expect(await screen.findByLabelText("Contact")).toBeDefined();
 });
 
 // A KEY COMES FROM THE BUILDER'S ONE SOURCE, the same that mints every write

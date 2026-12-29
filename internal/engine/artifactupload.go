@@ -75,22 +75,16 @@ func (e *Engine) buildArtifactUploads() (*artifactupload.Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: the CDN copy cache: %w", err)
 	}
-	store := e.objects.store
 	estate := e.router.Artifacts()
 	// A KEYED FINALIZE'S LEASE at the seat lease TTL, the bound a dead node's
 	// work moves in, so a retry after a node died waits that long; its release
 	// is a step of the stop, as a duty's is ([holdLeases]).
 	deps := artifactupload.Deps{
-		Objects: store, Reservations: e.backends.Fleet, Writes: estate, Reads: estate,
+		Objects: e.objects.store, Reservations: e.backends.Fleet, Writes: estate, Reads: estate,
 		Leases:      holdLeases{Backend: e.backends.Coord, engine: e},
 		FinalizeTTL: min(e.leaseTTL, coord.MaxDutyTTL), Holder: e.incarnation,
 		Limits: e.artifactLimits, Vendor: cache, Hosts: hosts, Runtimes: runtimes, Kits: kits,
 		Clock: e.FleetTime(),
-	}
-	// A DIRECT PUT ONLY WHERE THE BACKEND PROVED IT: the s3 backend's boot
-	// probe decided it once, and the broker's own bucket never offers one.
-	if direct, _ := store.DirectUpload(); direct {
-		deps.Presign = store
 	}
 	if e.metrics != nil {
 		deps.Meter = e.metrics

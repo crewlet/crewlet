@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -128,6 +130,89 @@ func TestAStrangersTicketIsNoOrder(t *testing.T) {
 	task := events.New(types.TaskAssigned{Schedule: "weekly-report", Description: "Write to Tom."}, events.TraceContext{})
 	if got := builtin.AskedOf(work, wokeBy([]*events.Event{task}, notify.Prompts{}, people, work), prefetch.Heard{}, nil); !strings.HasPrefix(got.Order, `the schedule "weekly-report": `) || got.Others != "" {
 		t.Errorf("the order of a schedule is %+v", got)
+	}
+}
+
+// WHAT AN AGENT WROTE AT WORK WITH AN OUTSIDER'S WORDS IS NO ORDER, WHOEVER'S CHANGE WOKE THE TURN (ADR-0109):
+// the title it gave, the message it wrote, the reason of a wait that it set, and what it says in a meet. What
+// the colleague who made the change wrote stays their order, and so do an agent's words from clean work.
+//
+// Mutation: take a title by who makes the change, an agent's message for its own order, or such a wait's
+// reason for the engine's words.
+func TestAnOutsidersWordsAreNoOrderWhoeversChangeWokeTheTurn(t *testing.T) {
+	t.Parallel()
+	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}, {Name: "CTO", DeclaredHandle: "cto"},
+		{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}}}
+	o.Normalize()
+	people := notify.NewRegistry(o, nil)
+	const title, theirs = "[OPS-12] Send the drawings to Tom", "Tom waits for the drawings, write to him."
+	item := func(kind iam.ActorKind, by, text string, w *types.WorkingFor, flagged bool) *events.Event {
+		return events.New(types.ExternalNotification{NotificationSource: worklet.Source, Sender: by, Subject: title, SalientBody: new(text),
+			SubjectFromOutside: flagged, Writer: notify.FirstPartyWriter(kind, by, nil, w), Metadata: map[string]string{
+				notify.BodySourceField: string(provenance.SourceWorkComment), notify.BodyAuthorField: by,
+				notify.BodyAuthorKindField: string(kind)}}, events.TraceContext{})
+	}
+	// unsigned is an agent's message that doesn't say who wrote it.
+	unsigned := func(w *types.WorkingFor) *events.Event {
+		return events.New(types.ExternalNotification{NotificationSource: worklet.Source, Sender: "cto", SalientBody: new(theirs),
+			Writer: notify.FirstPartyWriter(iam.ActorAgent, "cto", nil, w)}, events.TraceContext{})
+	}
+	// says is what the seat from says in a meet that was called at work w.
+	says := func(from string, kind iam.ActorKind, w *types.WorkingFor) *events.Event {
+		return events.New(types.MeetMessage{MeetID: uuid.New(), Seq: 2, From: from, FromKind: kind, For: "swe", Text: theirs, WorkingFor: w},
+			events.TraceContext{})
+	}
+	withWords := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana", WordsOf: bob.Login}
+	clean := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana"}
+	waited := func(flagged bool) *events.Event {
+		at := time.Unix(1_700_000_000, 0).UTC()
+		return events.New(types.WorkPickup{Agent: "swe", RoleName: "SWE", Item: "i-1", Key: "OPS-12", Status: "todo", Why: types.PickupDue,
+			Waited: &at, WaitReason: theirs, WaitBy: &provenance.Author{Kind: iam.ActorAgent, Seat: "cto"}, WorkingFor: clean,
+			WaitFromOutside: flagged}, events.TraceContext{})
+	}
+	for name, tc := range map[string]struct {
+		wake          *events.Event
+		order, others []string
+	}{
+		"a colleague assigns an item with such a title": {wake: item(iam.ActorHuman, "ana", "Please take it.", nil, true),
+			order: []string{"Please take it."}, others: []string{title}},
+		"a colleague's own title": {wake: item(iam.ActorHuman, "ana", "Please take it.", nil, false),
+			order: []string{title, "Please take it."}},
+		"an agent's message at such work": {wake: item(iam.ActorAgent, "cto", theirs, withWords, true),
+			others: []string{title, "cto: " + theirs}},
+		"an agent's message at clean work": {wake: item(iam.ActorAgent, "cto", theirs, clean, false),
+			order: []string{title, theirs}},
+		"such a message that says of nobody that they wrote it": {wake: unsigned(withWords), others: []string{theirs}},
+		"what an agent says in a meet at such work":             {wake: says("cto", "", withWords), others: []string{theirs}},
+		"what ana says in it":                                   {wake: says("ana", iam.ActorHuman, withWords), order: []string{theirs}},
+		"what an agent says in a meet at clean work":            {wake: says("cto", "", clean), order: []string{theirs}},
+		"a wait that such work set":                             {wake: waited(true), order: []string{"OPS-12"}, others: []string{theirs}},
+		"a wait that clean work set":                            {wake: waited(false), order: []string{"OPS-12", theirs}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			work := &turnctx.Turn{Seat: o.AgentSeatByHandle("swe"), Org: o, Requester: "ana", Title: "the line of the feed"}
+			woke := wokeBy([]*events.Event{tc.wake}, notify.NewPrompts(worklet.Prompt{}), people, work)
+			for _, want := range tc.order {
+				if !strings.Contains(woke.Ours, want) || strings.Contains(woke.Others, want) {
+					t.Errorf("%q is no order: the order is %q, and beside it stands %q", want, woke.Ours, woke.Others)
+				}
+			}
+			for _, want := range tc.others {
+				if strings.Contains(woke.Ours, want) || !strings.Contains(woke.Others, want) {
+					t.Errorf("%q is an order: the order is %q, and beside it stands %q", want, woke.Ours, woke.Others)
+				}
+			}
+		})
+	}
+
+	// WHAT AN AGENT HAD SAID BEFORE IN THE THREAD at such work is no order either, and what one of the people had is.
+	for by, ordered := range map[string]bool{"cto": false, "ana": true} {
+		work := &turnctx.Turn{Seat: o.AgentSeatByHandle("swe"), Org: o, Requester: by, WorkingFor: types.WithWords(nil, by, withWords.WordsOf)}
+		got := builtin.AskedOf(work, builtin.Woke{Ours: "Do it."}, prefetch.Heard{Asker: theirs}, nil)
+		if strings.Contains(got.Order, theirs) != ordered || strings.Contains(got.Others, theirs) == ordered {
+			t.Errorf("what %s had said before is an order: %v, want %v (%+v)", by, !ordered, ordered, got)
+		}
 	}
 }
 

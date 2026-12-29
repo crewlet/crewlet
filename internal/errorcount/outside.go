@@ -8,13 +8,7 @@ import "strings"
 // one that is renamed comes back as a finding of its own.
 var outside = map[string]bool{
 	// A vendor's surface: what is missing or refused is the integration's finding.
-	"confluence_reconcile_failed":  true,
-	"confluence_unavailable":       true,
-	"forge_no_cloud_site":          true,
-	"jira_reconcile_failed":        true,
-	"jira_unavailable":             true,
 	"webhook_no_secret_configured": true,
-	"webhook_secret_too_weak":      true,
 	// A tool server: its alarms (`mcp_server_failing` and the rest) say which and why.
 	"http_error":                    true,
 	"mcp_server_credential_missing": true,

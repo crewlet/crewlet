@@ -87,7 +87,7 @@ func codexGateOn(t *testing.T, p Paths, dir string, session Session, rewired boo
 	version string) (s, k, w, stderr string) {
 	t.Helper()
 	out, errText, code := codexShell(t, dir, codexPrinted(version)+
-		codexSessionGate(session, p, rewired)+`printf '%s\n%s\n%s\n' "$sid" "$k" "$w"`)
+		codexGateScript(session, p, rewired)+`printf '%s\n%s\n%s\n' "$sid" "$k" "$w"`)
 	if code != 0 {
 		t.Fatalf("the gate exited %d: %s", code, errText)
 	}
@@ -96,6 +96,12 @@ func codexGateOn(t *testing.T, p Paths, dir string, session Session, rewired boo
 		t.Fatalf("the gate printed %q", out)
 	}
 	return lines[0], lines[1], strings.TrimSuffix(lines[2], "\n"), errText
+}
+
+// codexGateScript is the gate as a run's script has it, behind what puts the run's configuration in
+// the home ([launchedStands]).
+func codexGateScript(session Session, p Paths, rewired bool) string {
+	return launchedStands(p.codexSettings(), p) + codexSessionGate(session, p, rewired)
 }
 
 // codexPrinted is the script's reading of a box whose `codex --version`
@@ -545,7 +551,7 @@ func TestALinkThatCannotBeMadeCostsNoCodexSession(t *testing.T) {
 			}
 		}
 		out, errText, code := codexShell(t, p.Home, "PATH="+shellword.Quote(bin)+":$PATH\n"+codexPrinted("codex-cli "+codexCarryRelease)+
-			codexSessionGate(Session{ID: codexThread, Continues: true}.by(codexCarryRelease), p, false)+`printf '%s %s\n' "$k" "$rf"`)
+			codexGateScript(Session{ID: codexThread, Continues: true}.by(codexCarryRelease), p, false)+`printf '%s %s\n' "$k" "$rf"`)
 		if code != 0 || strings.TrimSpace(out) != "yes "+codexDated(p) {
 			t.Errorf("%s: exit %d, continued %q: %s", row, code, out, errText)
 		}
@@ -822,7 +828,7 @@ func TestACodexRunStartsOnTheConfigurationOfTheSessionItStarts(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, errText, code := codexShell(t, p.Home, codexPrinted("codex-cli "+codexCarryRelease)+
-			codexSessionGate(c.session, p, c.rewired)+`printf '%s\n' "$k"; if [ "$k" = no ]; then cat; fi`)
+			codexGateScript(c.session, p, c.rewired)+`printf '%s\n' "$k"; if [ "$k" = no ]; then cat; fi`)
 		if code != 0 {
 			t.Fatalf("%s: the gate exited %d: %s", c.name, code, errText)
 		}
@@ -843,7 +849,7 @@ func TestACodexRunStartsOnTheConfigurationOfTheSessionItStarts(t *testing.T) {
 	if err := os.Remove(p.CodexConfig()); err != nil {
 		t.Fatal(err)
 	}
-	if _, errText, code := codexShell(t, p.Home, codexSessionGate(Session{}, p, false)+"echo started"); code != 1 ||
+	if _, errText, code := codexShell(t, p.Home, codexGateScript(Session{}, p, false)+"echo started"); code != 1 ||
 		!strings.Contains(errText, "does not start") {
 		t.Errorf("a run with no configuration exited %d (%s), want 1 and why", code, errText)
 	}

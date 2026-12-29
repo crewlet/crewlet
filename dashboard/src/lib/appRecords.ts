@@ -11,7 +11,7 @@
 import { safeHref } from "@crewlethq/ui";
 import type { LinkHost } from "~/contract/integrations.ts";
 import { addressOf, segments } from "./addressPath.ts";
-import type { LinkedApp } from "./codeHosts.ts";
+import { beginning, standsBelow, type LinkedApp } from "./codeHosts.ts";
 
 /**
  * What stands in an address in place of each of these, a whole part of its path:
@@ -38,13 +38,15 @@ export interface AppRecord {
 
 /** Which item or page of the company's `url` is, or an address below it, or null for none. */
 export function appRecord(url: URL, hosts: readonly LinkHost[]): AppRecord | null {
-  for (const { kind, app } of hosts) {
-    if (kind !== "module" || app === undefined) continue;
+  for (const host of hosts) {
+    const { app } = host;
+    if (app === undefined) continue;
+    const others = hosts.filter((other) => other !== host);
     for (const { address, shown } of app.forms) {
       const at = addressOf(address);
       if (at === null || at.host !== url.host) continue;
       const found = partsAt(segments(at.pathname), segments(url.pathname));
-      if (found === null) continue;
+      if (found === null || standsBelow(url, beginning(address), others) !== null) continue;
       const filled = (text: string) =>
         [...found].reduce((out, [place, part]) => out.replace(place, part), text);
       return {

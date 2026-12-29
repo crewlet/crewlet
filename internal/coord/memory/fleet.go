@@ -121,6 +121,7 @@ type Fleet struct {
 	conversationHoldRevision uint64
 	seen                     map[string]seenMark
 	seenRevision             uint64
+	runsOver                 map[string]coord.RunsOver
 	// sessionClaims is each minted session's claim, by session id, and the
 	// counter its revisions are drawn from.
 	sessionClaims        map[string]coord.SessionClaim
@@ -387,6 +388,7 @@ func NewFleet() *Fleet {
 		conversationHolds: map[uuid.UUID]map[string]coord.ConversationHold{},
 		sessionClaims:     map[string]coord.SessionClaim{},
 		seen:              map[string]seenMark{},
+		runsOver:          map[string]coord.RunsOver{},
 		boxReadings:       map[boxReadingKey]coord.BoxReading{},
 		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
 		boxMeter:          map[int]coord.BoxMeterShard{},

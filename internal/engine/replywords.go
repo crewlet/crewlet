@@ -78,9 +78,9 @@ func replySays(prompts notify.Prompts, parties notify.Parties, self string, evs 
 // as coming from it.
 //
 // A first-party notice's writer by its record (a seat's or person's handle the
-// registry still holds); anything else by the actor its parser stamped, else
-// its sender, in that source's namespace ([writerSubject], [subjectOf]). NEVER
-// THE DELIVERY'S WORDS, and never a credential acting as no seat or the engine.
+// registry still holds); anything else by whoever caused it ([notify.CausedBy]),
+// in that source's namespace ([writerSubject], [subjectOf]). NEVER THE
+// DELIVERY'S WORDS, and never a credential acting as no seat or the engine.
 // A registry withholds a suspended or removed holder, so their vendor chat
 // resolves to nobody; a seat named here is asked again when a run would take
 // the reply ([audienceResolver.MayAnswer]).
@@ -98,16 +98,8 @@ func replyWriter(parties notify.Parties, evs []*events.Event) string {
 		}
 		return ""
 	}
-	actor := strings.TrimSpace(n.Metadata[notify.ActorField])
-	if actor == "" {
-		// AN ENGINE-AUTHORED NOTICE stamps no actor; its sender stands in, as
-		// [subjectOf] reads the turn's requester, so reply and turn agree.
-		actor = strings.TrimSpace(n.Sender)
-	}
-	if actor == "" {
-		return ""
-	}
-	if party, ok := parties.ByExternalID(n.NotificationSource, actor); ok {
+	// AS [subjectOf] READS THE TURN'S REQUESTER, so reply and turn agree.
+	if party, ok := parties.ByExternalID(n.NotificationSource, notify.CausedBy(n.Sender, n.Metadata)); ok {
 		return party.Handle
 	}
 	return ""

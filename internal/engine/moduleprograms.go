@@ -32,8 +32,8 @@ import (
 type programHost interface {
 	ask.Runner
 
-	// Prepare compiles p on this node.
-	Prepare(ctx context.Context, p host.Program) error
+	// PrepareAhead compiles p on this node before anybody waits for it.
+	PrepareAhead(ctx context.Context, p host.Program) error
 
 	// Holds is what its processes may take of the node's memory now.
 	Holds() int64
@@ -138,9 +138,9 @@ func (e *Engine) prepareModules(c *config.Company) {
 			continue
 		}
 		e.preparing.Go(func() {
-			err := e.programs().Prepare(ctx, e.programOf(name, m, d))
+			err := e.programs().PrepareAhead(ctx, e.programOf(name, m, d))
 			// One that never runs is the host's to say, and its module's to show.
-			if _, never := errors.AsType[*host.RunError](err); err != nil && !never && ctx.Err() == nil {
+			if _, never := errors.AsType[*host.RunError](err); err != nil && !never {
 				log.WarnContext(ctx, "module_program_not_prepared", "module", name, "error", err,
 					"detail", "it is tried again when the program is asked something")
 			}
@@ -212,7 +212,7 @@ func (i Installs) Keep(ctx context.Context, modules map[string]config.Module) er
 		bounded, cancel := context.WithTimeout(ctx, programWait)
 		err = i.engine.programs().Prepare(bounded, i.engine.programOf(name, m, d))
 		cancel()
-		if never, ok := errors.AsType[*host.RunError](err); ok {
+		if never, ok := errors.AsType[*host.RunError](err); ok && !host.Unready(err) {
 			return config.ModuleUnavailable(name, fmt.Errorf("its program can't run on this node, so nothing was changed: %s", ask.Said(never.Why)))
 		}
 	}

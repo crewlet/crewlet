@@ -62,8 +62,9 @@ type emailServer struct {
 // emailLeavesBy is what emails leave by: with another of these they need another entry, or reach
 // somebody else, and what was proven says nothing any more.
 type emailLeavesBy struct {
-	domain, server, sendsAs string
-	relay                   config.EmailRelay
+	domain, server config.DomainName
+	sendsAs        string
+	relay          config.EmailRelay
 }
 
 // leavesBy is by what the emails of c leave.
@@ -348,7 +349,23 @@ func (s *emailServer) holding(tests []emailTest, way emailLeavesBy) *coord.MailT
 
 // mailStatus is this node's part in email as its status record carries it, which every
 // node says, also of a company without email ([coord.MailStatus]).
+//
+// WHO FILLS THIS SERVER STANDS WHERE `room` DOES, and as it is now: what a test found stands until it is
+// asked again, and nobody is turned away any more by those who left meanwhile.
 func (e *Engine) mailStatus() *coord.MailStatus {
+	out := e.mailTested()
+	if full := e.emailFull(); full != nil && full.For >= emailFullCounts {
+		for i, t := range out.Tests {
+			if t.Name == emailRoomTest && t.Answer != coord.MailNo {
+				out.Tests[i].Answer, out.Tests[i].Said = coord.MailNo, filledBy(full)
+			}
+		}
+	}
+	return out
+}
+
+// mailTested is the same by what this server's tests found, whoever is at its door.
+func (e *Engine) mailTested() *coord.MailStatus {
 	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff, Address: e.emailSendsFrom()}
 	s := &e.email.server
 	s.mu.Lock()

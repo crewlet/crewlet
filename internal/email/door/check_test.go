@@ -155,6 +155,79 @@ func TestCopiesAtOnceAskOnce(t *testing.T) {
 	})
 }
 
+// TestAConversationIsReadOneEmailAtATime: two emails of one conversation that come together are let
+// in one after the other, and the second is read with the first, so each costs one check. Another
+// conversation of his waits for nothing, and somebody else holds none up by naming it.
+func TestAConversationIsReadOneEmailAtATime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.takes(4*time.Second, email.WordFine)
+		d := w.door()
+		const first = "first@customer.example"
+		network := byte(0)
+		mail := func(id string, refers ...string) <-chan answered {
+			v := letterTo("maya")
+			network++
+			v.client, v.text = netip.AddrFrom4([4]byte{94, 1, network, 1}), strings.NewReader(id)
+			w.message.Header.MessageID, w.message.Header.References = id, refers
+			heard := comes(d, v)
+			synctest.Wait()
+			return heard
+		}
+		his := []<-chan answered{mail(first), mail("answer@customer.example", first), mail("other@customer.example")}
+		w.proof.Writer = address("eve@customer.example")
+		for i, heard := range append(his, mail("eve@customer.example", first)) {
+			want := 4 * time.Second
+			if i == 1 {
+				want = 8 * time.Second // and the last to be read
+			}
+			if a := <-heard; a.Code != yes || a.after != want {
+				t.Errorf("number %d hears %d %s after %v, want a yes after %v", i, a.Code, a.Text, a.after, want)
+			}
+		}
+		if len(w.checked) != 4 || len(w.checked[3].Joins.Emails) != 1 {
+			t.Errorf("the models were asked %d times, or read the answer without the email that it answers", len(w.checked))
+		}
+		synctest.Wait()
+		if d.places.holds() != 0 || len(d.places.turns) != 0 {
+			t.Errorf("all is over, and %d places and %d turns are left", d.places.holds(), len(d.places.turns))
+		}
+	})
+}
+
+// TestATurnLastsAsLongAsItsCheck: whoever comes while a slow model still reads the one before it
+// hears "later" each time, which costs him nothing. Once that word is there both are let in, and each
+// was asked about once.
+func TestATurnLastsAsLongAsItsCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.takes(80*time.Second, email.WordFine)
+		d := w.door()
+		brings := func(id string, refers ...string) answered {
+			v := letterTo("maya")
+			v.text = strings.NewReader(id)
+			w.message.Header.MessageID, w.message.Header.References = id, refers
+			return <-comes(d, v)
+		}
+		const first, second = "1@customer.example", "2@customer.example"
+		w.hears(brings(first).Answer, LaterWord)
+		for range 3 {
+			a := brings(second, first)
+			if w.hears(a.Answer, LaterWord); a.after != 20*time.Second || w.times("in") != 1 {
+				t.Errorf("the second hears it after %v, and the models were asked %d times", a.after, w.times("in"))
+			}
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		w.takes(4*time.Second, email.WordFine)
+		w.hears(brings(first).Answer, Accepted)
+		w.hears(brings(second, first).Answer, Accepted)
+		if len(w.checked) != 2 || len(w.checked[1].Joins.Emails) != 1 {
+			t.Errorf("two emails cost %d checks", len(w.checked))
+		}
+	})
+}
+
 // TestOneThatLeftTakesNoWordFromAnother: the first of two who wait goes, and the other
 // still hears.
 func TestOneThatLeftTakesNoWordFromAnother(t *testing.T) {
@@ -355,7 +428,9 @@ func TestTwelveAreCheckedAtOnce(t *testing.T) {
 		w := newWorld(t)
 		w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"} // who may write many a day
 		d := w.door()
-		// Each has a text of its own, or they would share a check.
+		// Each has a text of its own, or they would share a check, and is of no conversation, or they
+		// would wait for each other.
+		w.message.Header.MessageID = ""
 		from := func(network, text byte) visit {
 			v := letterTo("maya")
 			v.client, v.text = netip.AddrFrom4([4]byte{94, 1, network, 1}), strings.NewReader(fmt.Sprint("text ", text))

@@ -330,7 +330,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// from, which only a reply reads and every build must carry.
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated,
 			Snapshot: worklet.Snapshot{ThreadOwing: []string{"ada"}}}
-	case "MutationRecord.WorkingFor", "WorkingFor.Grants":
+	case "Snapshot.TitleFromOutside":
+		// A CHANGE TO AN ITEM WHOSE TITLE CAME WITH AN OUTSIDER'S WORDS, which its wake says.
+		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated,
+			Snapshot: worklet.Snapshot{TitleFromOutside: true}}
+	case "MutationRecord.WorkingFor", "WorkingFor.Grants", "WorkingFor.WordsOf":
 		// AN AGENT'S WRITE THAT WAKES SOMEBODY, made in a turn a person
 		// woke: whom it was written for rides beside the agent, pinned to
 		// the grants that turn held for them.
@@ -339,6 +343,9 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		if field.Name == "WorkingFor.Grants" {
 			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
 			record.WorkingFor.Grants = &none
+		}
+		if field.Name == "WorkingFor.WordsOf" {
+			record.WorkingFor.WordsOf = "email:7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77"
 		}
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated}
 	case "Project.StuckAfterHours":
