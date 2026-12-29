@@ -314,7 +314,10 @@ func (l *emailLaneAtWork) keep(ctx context.Context, m email.Message, since time.
 			return
 		}
 		is := &emailWait{since: since, undone: true}
-		if ctx.Err() == nil { // What ended because it was told to has not failed.
+		if was := all[m.ID]; was != nil {
+			is.failed = was.failed
+		}
+		if ctx.Err() == nil { // What ended because it was told to has not failed, and what did before still has.
 			is.failed = err
 		}
 		all[m.ID] = is
