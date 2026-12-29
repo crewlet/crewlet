@@ -153,12 +153,12 @@ export function confirmLabel(setup: SecondFactorSetupState): string {
 
 /**
  * The setup's steps, drawn without a form or a button of their own: the seed
- * to scan, the key to type, the code to enter and the engine's refusal. The
- * form and Confirm are whoever draws them ([SecondFactorSetup], the page's;
- * [AuthenticatorDialog], the dialog's).
+ * to scan, the key to type and the code to enter. The form, Confirm and the
+ * engine's refusal ([SetupRefusal]) are whoever draws them
+ * ([SecondFactorSetup], the page's; [AuthenticatorDialog], the dialog's).
  */
 export function SecondFactorSteps({ setup }: { setup: SecondFactorSetupState }) {
-  const { seed, unread, code, setCode, refusal, held, offer } = setup;
+  const { seed, unread, code, setCode, offer } = setup;
   if (unread) {
     return (
       <Callout
@@ -215,22 +215,27 @@ export function SecondFactorSteps({ setup }: { setup: SecondFactorSetupState }) 
           </FormField>
         </li>
       </ol>
-      {refusal && (
-        <Callout
-          variant="danger"
-          role="alert"
-          action={
-            held ? (
-              <Button size="small" variant="secondary" onClick={goSignIn}>
-                Sign in again
-              </Button>
-            ) : undefined
-          }
-        >
-          {refusal}
-        </Callout>
-      )}
     </>
+  );
+}
+
+/** What the engine said of the code, with the way on where the session's proof is spent. */
+function SetupRefusal({ setup }: { setup: SecondFactorSetupState }) {
+  if (!setup.refusal) return null;
+  return (
+    <Callout
+      variant="danger"
+      role="alert"
+      action={
+        setup.held ? (
+          <Button size="small" variant="secondary" onClick={goSignIn}>
+            Sign in again
+          </Button>
+        ) : undefined
+      }
+    >
+      {setup.refusal}
+    </Callout>
   );
 }
 
@@ -254,6 +259,7 @@ export function SecondFactorSetup({
       }}
     >
       <SecondFactorSteps setup={setup} />
+      <SetupRefusal setup={setup} />
       <Button type="submit" variant="primary" disabled={!setup.ready}>
         {confirmLabel(setup)}
       </Button>
@@ -456,6 +462,7 @@ export function AuthenticatorDialog({ codes, onClose }: { codes: boolean; onClos
           </>
         )
       }
+      outcome={!enrolled && <SetupRefusal setup={setup} />}
     >
       {issuing ? (
         <FirstRecoveryCodesBody codes={firstCodes.codes} refusal={firstCodes.refusal} />
@@ -544,6 +551,13 @@ export function RecoveryCodesDialog({ held, onClose }: { held: boolean; onClose:
           </>
         )
       }
+      outcome={
+        refusal && (
+          <Callout variant="danger" role="alert">
+            {refusal}
+          </Callout>
+        )
+      }
     >
       {codes ? (
         <>
@@ -558,11 +572,6 @@ export function RecoveryCodesDialog({ held, onClose }: { held: boolean; onClose:
           Each code works once, for when you don’t have your app.
           {held && " A new set replaces the old one."}
         </Text>
-      )}
-      {refusal && (
-        <Callout variant="danger" role="alert">
-          {refusal}
-        </Callout>
       )}
     </Modal>
   );

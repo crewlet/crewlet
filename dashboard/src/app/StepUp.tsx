@@ -278,7 +278,6 @@ function IssuerFields({ c }: { c: Ceremony }) {
           />
         )}
       </FormField>
-      <CeremonyRefusal c={c} />
     </>
   );
 }
@@ -292,7 +291,7 @@ function CeremonyRefusal({ c }: { c: Ceremony }) {
   );
 }
 
-/** The ceremony's fields: the account, the password, the code where one is held, and the refusal. */
+/** The ceremony's fields: the account, the password, and the code where one is held. */
 function CeremonyFields({ c }: { c: Ceremony }) {
   if (c.issuer !== null) return <IssuerFields c={c} />;
   return (
@@ -340,7 +339,6 @@ function CeremonyFields({ c }: { c: Ceremony }) {
           )}
         </FormField>
       )}
-      <CeremonyRefusal c={c} />
     </>
   );
 }
@@ -374,6 +372,7 @@ function StepUpDialog({ onDone }: { onDone: (confirmed: boolean) => void }) {
       stackBody
       onSubmit={() => void c.confirm()}
       footer={<CeremonyButtons c={c} onCancel={() => onDone(false)} />}
+      outcome={<CeremonyRefusal c={c} />}
     >
       <CeremonyFields c={c} />
     </Modal>

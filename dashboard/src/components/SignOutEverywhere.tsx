@@ -58,15 +58,17 @@ export function SignOutEverywhereDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </>
       }
+      outcome={
+        refusal && (
+          <Callout variant="danger" role="alert">
+            {refusal}
+          </Callout>
+        )
+      }
     >
       <Text as="p" variant="body">
         Signs you out on every device and stops your tokens.
       </Text>
-      {refusal && (
-        <Callout variant="danger" role="alert">
-          {refusal}
-        </Callout>
-      )}
     </Modal>
   );
 }
