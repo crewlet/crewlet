@@ -437,9 +437,9 @@ func (d *decision) first(r *Row, promises []Row) error {
 			return err
 		}
 	}
-	// An agent may answer an email after it said that none was needed.
+	// An agent may answer an email after it said that none was needed, and a stray after its day.
 	in, found, err := d.row(r.Answers)
-	if err != nil || !found || in.State != email.StateClosed || in.Reason != ReasonNoAnswer {
+	if err != nil || !found || in.State != email.StateClosed || !slices.Contains([]string{ReasonNoAnswer, ReasonStray}, in.Reason) {
 		return err
 	}
 	return d.keptPromise(&in, email.StateAnswered, "")
@@ -471,7 +471,13 @@ func (d *decision) sentence(in Row) error {
 // dayOver ends the promise to answer in once its day is over: with the fixed sentence, which
 // ends every answer that nobody has claimed yet. WHOEVER WROTE HEARS ONE WORD, so where such
 // an answer is for more of his emails than in, the one sentence is for all of them.
+//
+// That is not so for a stray, which ends alone: what its agent has written to him still goes, where
+// there is room for one more.
 func (d *decision) dayOver(in Row) error {
+	if in.Stray {
+		return d.endStray(in)
+	}
 	promises := []Row{in}
 	for i := 0; i < len(promises); i++ {
 		drafts, err := d.drafts(promises[i])
@@ -488,6 +494,10 @@ func (d *decision) dayOver(in Row) error {
 	}
 	return d.saySentence(promises)
 }
+
+// endStray ends a stray where any other email gets the fixed sentence. NOTHING SHOWS THAT ITS WRITER EVER
+// WROTE HERE, so he hears nothing. The place for an answer goes back, and its agent may still write one.
+func (d *decision) endStray(in Row) error { return d.keptPromise(&in, email.StateClosed, ReasonStray) }
 
 // isAmong is whether r is one of rows.
 func isAmong(rows []Row, r Row) bool {
@@ -547,8 +557,8 @@ func (d *decision) underWay(in Row, but uuid.UUID) (bool, error) {
 }
 
 // stopped ends an email that must not leave. Whoever waited for it gets the fixed
-// sentence, in the same change, unless another answer is on its way to him. Where nobody
-// gets it the agent is told.
+// sentence, in the same change, unless another answer is on its way to him or his email is a
+// stray. Where nobody gets it the agent is told.
 func (d *decision) stopped(r *Row, reason string) error {
 	r.Reason = reason
 	promises, err := d.promises(*r)
@@ -561,7 +571,13 @@ func (d *decision) stopped(r *Row, reason string) error {
 		if err != nil {
 			return err
 		}
-		if !under {
+		switch {
+		case under:
+		case in.Stray:
+			if err := d.endStray(in); err != nil {
+				return err
+			}
+		default:
 			left = append(left, in)
 		}
 	}
@@ -621,8 +637,8 @@ func Ahead(v View, l Limits, id uuid.UUID, by string) (Change, error) {
 }
 
 // End says how a step of an email ended. What it may say depends on where the email is:
-//   - accepted or handed: State handed, once its agent was woken. State closed, once whoever
-//     wrote it has waited too long ([email.Message.Late]), which writes the fixed sentence.
+//   - accepted or handed: State handed, once its agent was woken. State closed, once its day is
+//     over ([email.Message.Late]), which writes the fixed sentence, but for a stray.
 //   - accepted, and from a system or a site: also State closed with [ReasonTaken], State held
 //     with [ReasonUnlisted], or State accepted with the Agent that a system has now.
 //   - checking: the Word of the check, or none. Silent says that a model that works gave none.

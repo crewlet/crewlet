@@ -33,6 +33,9 @@ const (
 	ReasonNoAnswer = "no_answer"
 	// ReasonSentence is an email that got the fixed sentence, or a draft that came after it.
 	ReasonSentence = "sentence"
+	// ReasonStray is a stray ([email.Message.Stray]) that ended where any other email gets the fixed
+	// sentence. Nobody got a word.
+	ReasonStray = "stray"
 )
 
 // Reasons are all of the book's own that an email can have which came in or, for out, which an agent
@@ -44,7 +47,7 @@ func Reasons(out bool) []string {
 			ReasonUnread, ReasonDomain, ReasonGone, ReasonFull, ReasonSpam, ReasonUnsaid, ReasonNoRoom, ReasonNoAnswer,
 			ReasonSentence}
 	}
-	return []string{ReasonCopy, ReasonSystem, ReasonTaken, ReasonUnlisted, ReasonNoAnswer, ReasonSentence}
+	return []string{ReasonCopy, ReasonSystem, ReasonTaken, ReasonUnlisted, ReasonNoAnswer, ReasonSentence, ReasonStray}
 }
 
 // Prints are the two digests an email is known again by.
@@ -182,7 +185,7 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 	}
 	t := &arriving{decision: d, a: a, about: map[string]Row{}, known: map[string]Row{}}
 	same, word := Prints(a)
-	t.print = digest(string(same[:]), string(word[:]), a.Rule)
+	t.print = digest(string(same[:]), string(word[:]), a.Rule, fmt.Sprint(a.Stray))
 	t.sameKey, t.wordKey = d.key(ColumnSame, string(same[:])), d.key(ColumnWord, string(word[:]))
 	if err = t.targets(); err != nil {
 		return nil, err
@@ -199,10 +202,11 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 		t.isCounted = t.isCounted || t.counted(r)
 		_, known := t.known[r.Keys.Agent]
 		switch {
-		case a.Writer.Who == email.WhoPerson && r.Party.Who != email.WhoPerson:
-			// A COPY THAT SOMEBODY SENT ON DECIDES NOTHING FOR WHAT A COLLEAGUE SENDS, or whichever comes
-			// first would say whose order it is, as where they write to an agent and to a list that
-			// it is on. So the agent has theirs beside the copy.
+		case a.Writer.Who == email.WhoPerson && r.Party.Who != email.WhoPerson, r.Stray && !a.Stray:
+			// A COPY THAT SOMEBODY SENT ON DECIDES NOTHING FOR WHAT ITS WRITER SENDS, or whichever comes
+			// first would say whose order a colleague's is, as where they write to an agent and to a list
+			// that it is on, and whether anybody else ever hears a word. So the agent has theirs beside the
+			// copy.
 		case !wasTaken(r) && r.Keys.Word != question: // a no, or a "later", is for what was asked
 		case !slices.Contains(t.agents, r.Keys.Agent):
 			t.others = append(t.others, r)
@@ -443,7 +447,11 @@ func (t *arriving) take() (email.Standing, error) {
 
 // neverRefused is whether nobody hears a no from the check: whoever writes to postmaster, and
 // a listed system or site, where nobody reads it.
-func (t *arriving) neverRefused() bool { return t.a.Postmaster || t.a.Writer.Who.Program() }
+func (t *arriving) neverRefused() bool { return t.toPostmaster() || t.a.Writer.Who.Program() }
+
+// toPostmaster is whether somebody writes to postmaster. NOT WHERE NOTHING SHOWS THAT HE DOES: the no to
+// a copy goes to whoever brought it, and its writer, who has nothing to complain of, hears none.
+func (t *arriving) toPostmaster() bool { return t.a.Postmaster && !t.a.Stray }
 
 // refuse keeps a line of an email that the check stopped for each agent it was written to,
 // so that whoever brings it again hears of the same one. One that no model had to be asked
@@ -493,8 +501,11 @@ func (t *arriving) of(agent string) Row {
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
 	r.Subject = textcut.Within(t.a.Subject, mailtext.MaxSubject)
 	r.SPF, r.Own, r.New = r.SPF || t.a.SPF, r.Own || t.a.Own, t.isNew // whoever sends a copy on takes nothing back
+	r.Stray = t.a.Stray && (r.Stray || !known)
 	r.Keys.Agent, r.Keys.Same, r.Keys.Word = agent, t.sameKey, t.wordKey
-	t.party(&r, t.a.Writer)
+	if t.party(&r, t.a.Writer); r.Stray {
+		r.Keys.Domain = t.key(ColumnDomain, strays)
+	}
 	return r
 }
 
@@ -844,6 +855,10 @@ func (t *arriving) inThread(agent string) (email.Room, error) {
 	return t.threadRoom(t.named[i].Thread, t.a.Writer.Who, promised)
 }
 
+// strays stands in the place of a domain for every stray, and is none, since it has no dot. WHO WROTE
+// ONE SAYS NOTHING OF WHO BROUGHT IT, so they count together whatever domains they name, known ones too.
+const strays = "strays"
+
 // perDay is whether the day of the writer, and that of everybody at a domain that nobody
 // knows, has room for this email. AN EMAIL IS ONE OF THE DAY on which a model was asked about
 // it, and of the day on which it was taken or refused, so a day that is full stays full
@@ -853,7 +868,7 @@ func (t *arriving) perDay() (email.Room, error) {
 		rows, err := t.pick(Pick{Column: c, Key: t.key(c, text), Since: t.l.Windows[0].Start})
 		today := map[[2]string]bool{{t.sameKey, t.wordKey}: true}
 		for _, r := range rows {
-			if !r.Out && t.speaks(r) && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
+			if !r.Out && (text == strays || t.speaks(r)) && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
 				today[[2]string{r.Keys.Same, r.Keys.Word}] = true
 			}
 		}
@@ -868,10 +883,13 @@ func (t *arriving) perDay() (email.Room, error) {
 	} else if isFull {
 		return later(LimitWriter, t.l.Windows[0].End), nil
 	}
-	if !t.strangers {
+	domain := mailtext.Owner(t.a.Writer.Address.Domain())
+	if t.a.Stray {
+		domain = strays
+	} else if !t.strangers {
 		return roomy, nil
 	}
-	if isFull, err := full(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
+	if isFull, err := full(ColumnDomain, domain, fromUnknownDomain); err != nil {
 		return email.Room{}, err
 	} else if isFull {
 		return later(LimitDomain, t.l.Windows[0].End), nil
@@ -902,7 +920,7 @@ func (t *arriving) stop(r *Row) error {
 		return nil
 	}
 	p, shuts := Pick{Column: ColumnWriter, Key: r.Keys.Writer}, ShutsWriter
-	if t.strangers {
+	if t.strangers && !t.a.Stray { // which shut nobody else out together
 		p, shuts = Pick{Column: ColumnDomain, Key: r.Keys.Domain}, ShutsDomain
 	}
 	p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
@@ -926,7 +944,7 @@ func (t *arriving) stop(r *Row) error {
 // has to take those (RFC 5321 section 4.5.1), and nobody can say there that he was shut
 // out by mistake if that is shut too.
 func (t *arriving) shutOut() (email.Room, error) {
-	if t.a.Postmaster {
+	if t.toPostmaster() {
 		return roomy, nil
 	}
 	since := t.l.Now.Add(-ShutOutFor)

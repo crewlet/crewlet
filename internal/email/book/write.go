@@ -158,9 +158,10 @@ func (w *writing) answer() (email.Standing, error) {
 		s.Reason = ReasonStands
 		return s, err
 	}
-	return w.saveAnswer(in, Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
-		Party: in.Party, Subject: in.Subject, Refers: in.Answering()},
-		Keys: Keys{Address: in.Keys.Address, Writer: in.Keys.Writer, Domain: in.Keys.Domain}})
+	r := Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
+		Subject: in.Subject, Refers: in.Answering()}}
+	w.party(&r, in.Party) // by where it goes, which a stray itself is not found by ([strays])
+	return w.saveAnswer(in, r)
 }
 
 // saveAnswer saves r, an answer to in and to the earlier emails of the thread that its agent

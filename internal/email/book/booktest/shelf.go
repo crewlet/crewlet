@@ -46,6 +46,8 @@ type Letter struct {
 	// where neither is set.
 	Rule string
 	Word email.Word
+	// Stray is one that somebody else brings, of which nothing shows that it was sent here.
+	Stray bool
 }
 
 // NewShelf is an empty one, on a Monday morning.
@@ -93,7 +95,8 @@ func (s *Shelf) Bring(l Letter) email.Message {
 	s.count++
 	n := s.count
 	s.mu.Unlock()
-	a := email.Arrival{Case: email.Case{Writer: l.From, Copy: l.Text}, With: "a prompt and two models", SPF: true, Own: true,
+	a := email.Arrival{Case: email.Case{Writer: l.From, Copy: l.Text}, With: "a prompt and two models",
+		SPF: !l.Stray, Own: !l.Stray, Stray: l.Stray,
 		Kind: cmp.Or(l.Kind, email.KindMail), Subject: l.Subject, MessageID: fmt.Sprintf("%d@mail.example", n), Date: s.Now().Add(time.Duration(n) * time.Second),
 		Original: strings.NewReader(l.Raw()), Size: int64(len(l.Raw())), Rule: l.Rule}
 	for _, agent := range l.To {

@@ -445,6 +445,7 @@ var saidIn = map[string]string{
 	book.ReasonUnlisted: "It came from a system or a site that the company had taken off its list, or whose agent had left, before any agent was told of it.",
 	book.ReasonNoAnswer: "Its agent said that it needs no answer.",
 	book.ReasonSentence: "No answer came within a day, so its writer got Crewlet's own sentence that there is none.",
+	book.ReasonStray:    "No answer left, and its writer was told nothing, since nothing shows that they sent it to the company.",
 }
 
 // saidOut is why an email that an agent wrote is where it is.

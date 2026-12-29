@@ -459,7 +459,8 @@ type Message struct {
 	Size int64
 	// At is when it came or was written. Due is when somebody has to look at it again,
 	// and zero for one that is at rest. AnswerBy is when whoever wrote it has to have
-	// heard something, and zero once nobody waits for that.
+	// heard something, and zero once nobody waits for that. Whoever wrote a stray was promised
+	// nothing: there it is until when an answer has its place.
 	At, Due, AnswerBy time.Time
 	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
 	// for it is the fixed sentence, which no stray gets, and no longer a wake.

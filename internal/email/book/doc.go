@@ -58,6 +58,13 @@
 // A place is good for one answer. An agent may write more, and each of those needs room of its
 // own.
 //
+// THE WRITER OF A STRAY IS PROMISED NOTHING ([email.Message.Stray]). A signature holds on every copy, so
+// whoever has one can bring it here, and the sentence would go to somebody who never wrote to the
+// company. Its agent may answer, since some companies have their email sent on from an address that
+// Crewlet doesn't know, and for that it has its place and its day like any other. But it ends without a
+// word wherever another one gets the sentence. The price: where no agent answers, whoever wrote to such
+// an address hears nothing.
+//
 // # The word
 //
 // NOTHING IS WOKEN OR SENT WITHOUT THE WORD OF ITS CHECK, and none is never a yes. A word is
@@ -101,6 +108,10 @@
 // the space, three wakes at a time for an agent. The company's own people, the systems and sites
 // it listed and whoever was answered before have the rest.
 //
+// ALL STRAYS TOGETHER HAVE THE DAY OF ONE DOMAIN THAT NOBODY KNOWS, whoever wrote them: that says
+// nothing of who brought them, and there are as many copies as there are domains that sign. Three that
+// are stopped shut out the one who wrote them, as far as they speak against him, and no other stray.
+//
 // # Threads
 //
 // A thread belongs to one agent and to one address as one kind of writer, since the agent's
@@ -110,7 +121,8 @@
 // An email of one of the company's people that comes in twice, sent by them and sent on by
 // somebody, is one of theirs and one of an outsider's ([email.Party.Doubt]). Where theirs is
 // first the copy is the same email again. Where the copy is first theirs is another one, with a
-// thread and an answer of its own: twice is better than an order that nobody works on.
+// thread and an answer of its own: twice is better than an order that nobody works on. So it is with an
+// outsider's whose copy came first as a stray, or he would hear nothing of what he did send here.
 //
 // # Clocks
 //

@@ -23,6 +23,8 @@ var wordCases = []suiteCase{
 	{"WhatIsAskedInVainIsAskedLessAndLess", whatIsAskedInVainIsAskedLessAndLess},
 	{"NothingIsWokenOrSentWithoutItsWord", nothingGoesWithoutItsWord},
 	{"TheCheckNeverRefusesPostmaster", theCheckNeverRefusesPostmaster},
+	{"AStoppedStrayIsRefusedAtPostmasterToo", aStoppedStrayIsRefused},
+	{"WhatItsWriterSendsHereIsNoStray", whatItsWriterSendsIsNoStray},
 	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
 	{"WhatARuleStopsOfASystemIsHeld", whatARuleStopsOfASystemIsHeld},
 	{"WhatARuleRefusesIsOneLine", whatARuleRefusesIsOneLine},
@@ -521,6 +523,63 @@ func theCheckNeverRefusesPostmaster(w *world) {
 	fineOne := w.mail(tom, "maya")
 	fineOne.Postmaster = true
 	w.accepted(w.take(fine(fineOne)))
+}
+
+// A STRAY IS REFUSED THERE LIKE ANYWHERE ELSE: whoever brought it hears the no, and its writer never wrote
+// to postmaster. That he is shut out for others stands there too. Where he does write to postmaster he
+// is heard.
+func aStoppedStrayIsRefused(w *world) {
+	atPostmaster := func(a email.Arrival) email.Arrival {
+		a.Postmaster = true
+		return a
+	}
+	for _, word := range []email.Word{email.WordSpam, email.WordAttack, email.WordSpam} {
+		s := w.take(says(atPostmaster(w.stray(eve, "maya")), word))
+		m := w.message(s.ID)
+		if s.State != email.StateRefused || !m.Stray || !m.Due.IsZero() || len(w.sentences(s.ID)) != 0 {
+			w.Errorf("%s in a stray to postmaster is %s, with %d sentences", word, words(s), len(w.sentences(s.ID)))
+		}
+	}
+	if s := w.look(atPostmaster(w.stray(eve, "maya"))); s.Room.Limit != book.LimitShutOut {
+		w.Errorf("behind three that were stopped, one more in the same name is %s", words(s))
+	}
+	own := atPostmaster(w.stray(eve, "maya")) // brought by no server of hers, and written to postmaster
+	own.Stray = false
+	if s := w.take(says(own, email.WordSpam)); s.State != email.StateHeld || len(w.sentences(s.ID)) != 1 {
+		w.Errorf("what she wrote to postmaster is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
+	}
+	w.accepted(w.take(fine(atPostmaster(w.stray(tom, "maya")))))
+}
+
+// A COPY DECIDES NOTHING FOR WHAT ITS WRITER SENDS HERE HIMSELF. Whichever comes first, there is an email
+// that he is promised a word about, and no model is asked a second time.
+func whatItsWriterSendsIsNoStray(w *world) {
+	copied := w.stray(tom, "maya")
+	strayed := w.accepted(w.take(fine(copied)))
+	own := again(copied)
+	own.SPF, own.Own, own.Stray = true, true, false
+	if s := w.look(own); s.State != "" || s.Word != email.WordFine || s.Room.May != email.MayYes {
+		w.Errorf("behind a copy the email itself is %s", words(s))
+	}
+	if m := w.accepted(w.take(own)); m.Stray || m.ID == strayed.ID || !w.message(strayed.ID).Stray {
+		w.Errorf("the email itself is %+v", m)
+	}
+
+	own = w.mail(tom, "maya")
+	first := w.accepted(w.take(fine(own)))
+	copied = again(own)
+	copied.SPF, copied.Own, copied.Stray = false, false, true
+	if s := w.take(copied); s.ID != first.ID || w.message(s.ID).Stray {
+		w.Errorf("behind the email itself a copy is %s", words(s))
+	}
+	// Where the models had no word yet, a copy can bring the word.
+	own = w.mail(tom, "maya")
+	w.take(silent(own))
+	copied = again(own)
+	copied.SPF, copied.Own, copied.Stray = false, false, true
+	if m := w.accepted(w.take(fine(copied))); m.Stray {
+		w.Error("a copy takes back that he sent it here")
+	}
 }
 
 // Nobody reads a refusal at a system that sends bills, nor at a site. What the check stops

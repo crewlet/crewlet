@@ -60,10 +60,10 @@ var arrows = []Arrow{
 	{email.StateClosed, email.StateAnswered, VerbClaim, "its agent answered after all"},
 	{email.StateAccepted, email.StateAccepted, VerbEnd, "a system's, for which the company has set another agent; or its wake was let go"},
 	{email.StateAccepted, email.StateHeld, VerbEnd, "a system's or a site's that the company took off its list before its agent was woken"},
-	{email.StateAccepted, email.StateClosed, VerbEnd, "a system's or a site's, once its agent was woken or took it; or the fixed sentence went"},
+	{email.StateAccepted, email.StateClosed, VerbEnd, "a system's or a site's, once its agent was woken or took it; or the fixed sentence went, or a stray's day was over"},
 	{email.StateClosed, email.StateAccepted, VerbEnd, "a system's or a site's whose wake was let go before its turn began"},
-	{email.StateHanded, email.StateClosed, VerbEnd, "the fixed sentence went: after a day, or in place of a stopped answer"},
-	{email.StateHanded, email.StateClosed, VerbClaim, "the fixed sentence went in place of an answer that no server lived to check"},
+	{email.StateHanded, email.StateClosed, VerbEnd, "the fixed sentence went: after a day, or in place of a stopped answer; a stray ends without it"},
+	{email.StateHanded, email.StateClosed, VerbClaim, "the fixed sentence went in place of an answer that no server lived to check; a stray ends without it"},
 	{email.StateAccepted, email.StateClosed, VerbClose, "its agent says that it needs no answer"},
 	{email.StateHanded, email.StateClosed, VerbClose, "its agent says that it needs no answer"},
 

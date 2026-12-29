@@ -29,6 +29,7 @@ var wayCases = []suiteCase{
 	{"WhoeverGetsAnEmailFirstAnswersIt", whoeverGetsItFirstAnswers},
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
+	{"AStrayEndsWithoutAWord", aStrayEndsWithoutAWord},
 	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
 	{"WhatIsBegunHidesNothingBehindIt", whatIsBegunHidesNothing},
 	{"AClockThatRanAheadStrandsNoEmail", aClockThatRanAhead},
@@ -361,6 +362,70 @@ func theSameWakeIsSentAgain(w *world) {
 	w.deliver(said[0].ID)
 	if due := w.due(email.Ripe{}); len(due) != 0 {
 		w.Errorf("something is due after the sentence has arrived: %d", len(due))
+	}
+}
+
+// NOTHING SHOWS THAT THE WRITER OF A STRAY WROTE HERE, so he hears nothing but what an agent answers
+// him: no fixed sentence, neither once its day is over nor in place of an answer that is stopped. Its
+// place goes back then, and its agent may still answer it.
+func aStrayEndsWithoutAWord(w *world) {
+	unsaid := func(in email.Message, sent, held int) {
+		w.Helper()
+		if m := w.message(in.ID); m.State != email.StateClosed || m.Reason != book.ReasonStray || !m.AnswerBy.IsZero() || !m.Due.IsZero() {
+			w.Errorf("the stray is %q for %q", m.State, m.Reason)
+		}
+		if n := len(w.sentences(in.ID)); n != 0 {
+			w.Errorf("its writer hears %d fixed sentences", n)
+		}
+		if u := w.used("", book.CounterSent, "day"); u.Used != sent || u.Held != held {
+			w.Errorf("%d emails count as sent and %d places are held, want %d and %d", u.Used, u.Held, sent, held)
+		}
+	}
+	copied := w.stray(tom, "maya")
+	in, own := w.accepted(w.take(fine(copied))), w.taken(tom, "ben")
+	if !in.Stray || own.Stray || in.AnswerBy.IsZero() {
+		w.Fatalf("what the book was told of both is lost: %+v and %+v", in, own)
+	}
+	begun := w.accepted(w.take(fine(w.stray(eve, "maya"))))
+	draft := w.written(w.draft(begun))
+	w.pass(book.AnswerWithin)
+	for _, m := range []email.Message{in, own, begun} {
+		w.end(m.ID, "", email.Outcome{State: email.StateClosed})
+	}
+	unsaid(in, 1, 0)
+	unsaid(begun, 1, 0)
+	if len(w.sentences(own.ID)) != 1 {
+		w.Error("whoever did write here hears nothing")
+	}
+	if s := w.take(fine(again(copied))); s.ID != in.ID || s.State != email.StateClosed {
+		w.Errorf("brought again it is %s", words(s))
+	}
+	// What its agent had written by then goes, and so does what it writes later.
+	w.check(draft, email.WordSend)
+	w.deliver(draft)
+	w.is(begun.ID, email.StateAnswered)
+	w.answered(in)
+	w.is(in.ID, email.StateAnswered)
+
+	// The agent of a stopped answer is told, since nobody hears a word in its place.
+	in = w.accepted(w.take(fine(w.stray(eve, "maya"))))
+	stopped := w.written(w.draft(in))
+	w.check(stopped, email.WordStop)
+	unsaid(in, 3, 0)
+	if m := w.message(stopped); m.State != email.StateStopped || !w.isDue(stopped) {
+		w.Errorf("its agent isn't told of an answer that is %q", m.State)
+	}
+	w.answered(in)
+	w.is(in.ID, email.StateAnswered)
+
+	// Where the same answer was for an email that he did send here, he hears of that one.
+	own = w.taken(tom, "maya")
+	w.hand(own.ID)
+	in = w.accepted(w.take(fine(named(w.stray(tom, "maya"), own))))
+	w.check(w.written(w.draft(in)), email.WordStop)
+	unsaid(in, 5, 0)
+	if m := w.message(own.ID); in.Thread != own.Thread || m.Reason != book.ReasonSentence || len(w.sentences(own.ID)) != 1 {
+		w.Errorf("the email that was sent here is %q for %q, with %d sentences", m.State, m.Reason, len(w.sentences(own.ID)))
 	}
 }
 

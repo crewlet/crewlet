@@ -3,6 +3,7 @@ package booktest
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"sync"
@@ -72,7 +73,9 @@ func (h *history) watch() {
 		}
 	}
 	if k := h.taken[sentence.Answers]; k != nil {
-		k.word = sentence.ID // one to postmaster was held, and never promised an answer
+		if k.word = sentence.ID; k.letter.arrival.Stray { // one to postmaster was held, and never promised an answer
+			h.breaks("whoever wrote email %d never sent it here, and gets the sentence", k.letter.n)
+		}
 	}
 	late := map[uuid.UUID]bool{} // threads in which somebody has waited for a day, or nobody knows how long
 	for _, old := range h.before {
@@ -123,7 +126,7 @@ func (h *history) everyLimitHolds(all []email.Message) {
 		if !isTaken || isOld || m.Reason == book.ReasonCopy || m.Party.Who != email.WhoOutsider {
 			continue
 		}
-		writer := m.Party.Address.Key()
+		writer := fmt.Sprint(m.Party.Address.Key(), m.Stray) // a copy takes nothing from what he sends himself
 		if today[writer] == nil {
 			today[writer] = map[string]bool{}
 		}
@@ -151,7 +154,7 @@ func moving(m email.Message) moved {
 
 // promiseEnds notes how the promise to answer an email ended, which m is by now: with an
 // email of ours that goes to whoever wrote it, or because its agent said that it needs no
-// answer, or somebody erased it. There is no other way.
+// answer, or somebody erased it, or without a word where it is a stray. There is no other way.
 func (h *history) promiseEnds(old, m, sentence email.Message) {
 	k := h.taken[old.ID]
 	switch {
@@ -164,6 +167,10 @@ func (h *history) promiseEnds(old, m, sentence email.Message) {
 	case h.verb == book.VerbClose:
 		if k.closed = true; !k.woken || m.Reason != book.ReasonNoAnswer {
 			h.breaks("email %d needs no answer, says an agent that never had it", k.letter.n)
+		}
+	case m.Reason == book.ReasonStray:
+		if k.unsaid = true; !k.letter.arrival.Stray {
+			h.breaks("whoever wrote email %d sent it here, and hears nothing", k.letter.n)
 		}
 	case sentence.ID != uuid.Nil:
 		if k.word, k.sentence = sentence.ID, true; k.answered {
@@ -293,7 +300,7 @@ func (h *history) atRest() {
 	for id, k := range h.taken {
 		_, removed := h.removed[k.agent]
 		switch ours := h.ours[k.word]; {
-		case k.gone, k.closed:
+		case k.gone, k.closed, k.unsaid:
 		case k.letter.arrival.Writer.Who.Program():
 			if !k.woken && !removed && h.there(id) {
 				h.breaks("email %d was taken, and its agent never got it", k.letter.n)

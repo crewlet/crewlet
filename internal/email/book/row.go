@@ -111,7 +111,8 @@ type Keys struct {
 	// Address is the other side's address as it is, for whoever lists or erases.
 	Address string
 	// Writer and Domain are whom the limits count: an address without its plus tag, and
-	// the domain of one owner. An email that a rule refused has neither.
+	// the domain of one owner, or one and the same for every stray. An email that a rule
+	// refused has neither.
 	Writer, Domain string
 	// Ref is what a refusal ended in, in clear.
 	Ref string

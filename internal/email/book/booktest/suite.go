@@ -184,6 +184,14 @@ func (w *world) mail(from email.Party, to ...string) email.Arrival {
 	return a
 }
 
+// stray is a new email of somebody's of which nothing shows that he sent it to these agents, since
+// somebody else brings a copy.
+func (w *world) stray(from email.Party, to ...string) email.Arrival {
+	a := w.mail(from, to...)
+	a.SPF, a.Own, a.Stray = false, false, true
+	return a
+}
+
 // private is a new email to the private address that its writer has for one agent.
 func (w *world) private(from email.Party, agent string) email.Arrival {
 	a := w.mail(from, agent)
