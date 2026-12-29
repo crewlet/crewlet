@@ -50,7 +50,7 @@ func (s *shortage) note(is bool) {
 	}
 }
 
-// moved is called by whoever let somebody in or out, and holds c.mu.
+// moved is called by whoever let somebody in or out, or got to know him, and holds c.mu.
 func (c *crowd) moved() {
 	c.short.note(c.isShort())
 	if c.short.is {
@@ -59,17 +59,16 @@ func (c *crowd) moved() {
 	c.giveWay()
 }
 
-// strangers is how many are in from networks that are not known, and from how many of those. A /48 of
-// IPv6 is one, since one customer can have it whole.
+// strangers is how many of them are in, and from how many networks. A /48 of IPv6 is one, since one
+// customer can have it whole.
 func (c *crowd) strangers() (in, networks int) {
 	from := map[netip.Prefix]bool{}
 	for p := range c.held {
-		if !c.known[p.network.Near] {
-			in++
+		if p.strange {
 			from[p.network.Wide] = true
 		}
 	}
-	return in, len(from)
+	return c.strange, len(from)
 }
 
 // giveWay has everybody told goodbye who has said nothing for quietTime, as long as strangers find no
@@ -85,7 +84,7 @@ func (c *crowd) giveWay() {
 	}
 	next := quietTime + 1 // which is nobody
 	for p := range c.held {
-		if p.quiet.IsZero() || c.known[p.network.Near] {
+		if p.quiet.IsZero() || !p.strange {
 			continue
 		}
 		if left := quietTime - time.Since(p.quiet); left > 0 {

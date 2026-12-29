@@ -238,6 +238,30 @@ func TestWhoGoesOnWithAnEmailStays(t *testing.T) {
 	})
 }
 
+// TestWhoIsKnownIsNoStrangerAnyMore: from the moment on in which somebody known has written from a network, those
+// who are in from there already give a stranger room, are not said to hold the server, and may stay.
+func TestWhoIsKnownIsNoStrangerAnyMore(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		d := newWorld(t).door()
+		_, told := waiting(t, d, "94.3.9.1")
+		fillUp(t, d, 179)
+		time.Sleep(time.Second)
+		if got := d.Full(); got == nil || got.Held != 180 || got.Networks != 19 {
+			t.Fatalf("premise: strangers have their whole part, and the door says %+v", got)
+		}
+		d.know(ip("94.3.9.1"))
+		waiting(t, d, "94.3.1.1")
+		if got := d.Full(); got == nil || got.Held != 180 || got.Networks != 19 {
+			t.Errorf("one of 180 strangers is known now and another one has come, and the door says %+v", got)
+		}
+		time.Sleep(time.Hour)
+		if synctest.Wait(); told.Load() != 0 {
+			t.Error("somebody was told goodbye whose network is known by now")
+		}
+	})
+}
+
 // TestTheDoorSaysWhoHasItsRoom: since when strangers have found none, at the port before the check, how much
 // of it they had when there was none last, and from how many networks they came, of which a customer's with
 // a /48 is one. One that is known is not among them. A stranger who begins to bring an email changes nothing.

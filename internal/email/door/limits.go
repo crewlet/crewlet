@@ -88,9 +88,8 @@ type crowd struct {
 	kept       int // how many of those are for networks that are known
 
 	mu       sync.Mutex
-	in       int
-	strange  int // how many came from a network that was not known
 	held     map[*place]struct{}
+	strange  int // how many of them are strangers'
 	networks map[netip.Prefix]int
 	// known grows by one with an email that is taken from somebody who is no stranger, of which
 	// the budgets let some hundreds in a day.
@@ -110,7 +109,7 @@ type place struct {
 	crowd   *crowd
 	network email.Network
 	since   time.Time
-	strange bool // its network was not known when it was taken
+	strange bool // its network is not known
 	last    bool // it was the last free one when it was taken
 	holders int  // how many still need it
 	// asked is whether a model was asked about its message, which the book counts. It is the
@@ -138,42 +137,50 @@ func (c *crowd) counted(n email.Network) (one, full bool) {
 			return false, false
 		}
 	}
-	if c.in >= c.most || !c.known[n.Near] && c.isShort() {
+	if len(c.held) >= c.most || !c.known[n.Near] && c.isShort() {
 		return false, true
 	}
 	return true, false
 }
 
 // isShort is whether strangers find no room now. Whoever is known may still have some.
-func (c *crowd) isShort() bool { return c.in >= c.most || c.strange >= c.most-c.kept }
+func (c *crowd) isShort() bool { return len(c.held) >= c.most || c.strange >= c.most-c.kept }
 
 // enter lets one more in, until [place.leave]. Without room for it there is no place, and
 // full is what [crowd.counted] has.
 func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	defer c.moved()
 	one, full := c.counted(n)
 	if !one {
 		return nil, full
 	}
-	c.in++
 	for part := range n.Parts() {
 		c.networks[part]++
 	}
-	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], last: c.in == c.most, holders: 1}
+	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], holders: 1}
 	c.held[p] = struct{}{}
+	p.last = len(c.held) == c.most
 	if p.strange {
 		c.strange++
 	}
+	c.moved()
 	return p, false
 }
 
-// know says that somebody has written from n who is no stranger ([Talk.letter]).
+// know says that somebody has written from n who is no stranger ([Talk.letter]). Neither is whoever is in
+// from there already.
 func (c *crowd) know(n email.Network) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.known[n.Near] = true
+	for p := range c.held {
+		if p.strange && p.network.Near == n.Near {
+			p.strange = false
+			c.strange--
+		}
+	}
+	c.moved()
 }
 
 // hold has p stay for one more, who leaves it too.
@@ -213,9 +220,7 @@ func (p *place) leave() {
 	if p.holders--; p.holders > 0 {
 		return
 	}
-	defer c.moved()
 	delete(c.held, p)
-	c.in--
 	if p.strange {
 		c.strange--
 	}
@@ -224,11 +229,12 @@ func (p *place) leave() {
 			delete(c.networks, part)
 		}
 	}
+	c.moved()
 }
 
 // isLast is whether p took the last free place, and none has come free since.
 func (p *place) isLast() bool {
 	p.crowd.mu.Lock()
 	defer p.crowd.mu.Unlock()
-	return p.last && p.crowd.in == p.crowd.most
+	return p.last && len(p.crowd.held) == p.crowd.most
 }

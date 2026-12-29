@@ -44,8 +44,8 @@ func TestACrowdHoldsNobodyTwice(t *testing.T) {
 	enter(d, true, false).leave()
 	second.leave()
 	third.leave()
-	if c.in != 0 || c.strange != 0 || len(c.networks) != 0 || len(c.held) != 0 {
-		t.Errorf("all have left, and there are %d, %d of them strange, of %d networks", c.in, c.strange, len(c.networks))
+	if len(c.held) != 0 || c.strange != 0 || len(c.networks) != 0 {
+		t.Errorf("all have left, and there are %d, %d of them strangers, of %d networks", len(c.held), c.strange, len(c.networks))
 	}
 }
 
@@ -94,8 +94,8 @@ func TestStrangersNeverHaveAll(t *testing.T) {
 				}
 			}
 		}
-		if c.in != c.theirs {
-			t.Errorf("strangers have %d %s, want %d", c.in, what, c.theirs)
+		if len(c.held) != c.theirs {
+			t.Errorf("strangers have %d %s, want %d", len(c.held), what, c.theirs)
 		}
 		if p, full := c.enter(ip("93.184.216.14")); p != nil || !full || c.room(ip("93.184.216.14")) {
 			t.Errorf("one more stranger finds no room among the %s: %v, and others have it: %v", what, p == nil, full)
@@ -114,8 +114,8 @@ func TestStrangersNeverHaveAll(t *testing.T) {
 				t.Errorf("a network that is known has more %s than one may have", what)
 			}
 		}
-		if some.leave(); c.in != c.most-1 || c.strange != c.theirs-1 {
-			t.Errorf("one of %d %s was given back, and %d are taken, %d of them by strangers", c.most, what, c.in, c.strange)
+		if some.leave(); len(c.held) != c.most-1 || c.strange != c.theirs-1 {
+			t.Errorf("one of %d %s was given back, and %d are taken, %d of them by strangers", c.most, what, len(c.held), c.strange)
 		}
 	}
 }
