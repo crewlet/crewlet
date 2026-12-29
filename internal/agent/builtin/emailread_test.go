@@ -181,7 +181,7 @@ func describe(s *shelf, word string) string {
 // Whoever writes from a colleague's address without a sign that they sent it here is an outsider, and it says why.
 //
 // Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words; or
-// leave out whom the agent wrote to, or that an email has no room.
+// leave out whom the agent wrote to, that an email has no room, or why nobody can tell what became of one.
 func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	by := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
@@ -218,6 +218,10 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 		"its own that has no room": {email.Message{State: email.StateWaiting, Reason: book.ReasonNoRoom, Due: by, Out: true,
 			Kind: email.KindAnswer, Party: outsiders}, "you",
 			"it has not left: the limit for emails is used up. It leaves by itself, not before 8 December, 09:00 UTC",
+			"source=email trust=own authors=agent:agent-cto"},
+		"its own that may have arrived": {email.Message{State: email.StateUnsure, Reason: book.ReasonLeft, Out: true, Kind: email.KindColleague,
+			Party: colleagues}, "you",
+			"it may have arrived, and nobody can tell: a mail server took all of it once, and gave no answer. Nobody active in the company has this address any more.",
 			"source=email trust=own authors=agent:agent-cto"},
 		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
 			"the company", "delivered", ""},
