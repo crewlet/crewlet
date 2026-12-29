@@ -585,7 +585,7 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 //
 // WHOEVER WRITES IT DOWN asks here, the beat and the stop. The mark is read after the rows too, since a swap can begin while
 // they are read: it marks them before it replaces any. Nor is it judged by then: only a beat does that, under the
-// [stateLog.publishing] that the one reading here holds, and a stop comes after the last of them.
+// [stateLog.publishing] that the one reading here holds, and the heartbeat has ended where the stop reads.
 func (s *stateLog) readsNow(ctx context.Context, running *runningLog) (now coord.StoodIn, own bool, err error) {
 	if running.unjudged.Load() || running.runner.LostRead() != nil {
 		return coord.StoodIn{}, false, nil

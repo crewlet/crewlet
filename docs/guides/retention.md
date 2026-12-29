@@ -1259,7 +1259,7 @@ If one of those records can't be read, the verb refuses with `-discard` as well:
 
 A node's replicated database can be lost while the broker comes back from an older copy, or empty. Then neither its rows nor the log hold the newest records that it had read, and nothing on either shows it. So each data node remembers beside them how far it had read every log. On its start it compares that with its rows and the log, by the record and not by the number. A linearizable read's barrier carries nothing, so it is never the record that counts. Three places say it, and the one that reaches furthest counts:
 
-- its own database (`store.path`), written after each heartbeat and as the node stops;
+- its own database (`store.path`), written after each heartbeat and as the node stops, but not while rows that came with a snapshot wait to be held against it;
 - its row in the positions register, which lies in the broker;
 - the manifest of its newest own [snapshot](#snapshots).
 
