@@ -98,15 +98,11 @@ func another(writer mailtext.Address, texts ...string) mailtext.Address {
 func visible(text string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
-		case r == '\u27e6' || r == '\u301a':
-			return '['
-		case r == '\u27e7' || r == '\u301b':
-			return ']'
 		case unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp):
 			return ' '
 		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 			return -1
 		}
-		return r
+		return mailtext.Unmarked(r)
 	}, text))
 }

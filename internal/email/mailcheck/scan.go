@@ -10,11 +10,11 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// The signs around a remark of the engine's in a text, those of a reading copy. A text that
-// has one, or one that looks like it, has a square bracket there ([plain]).
+// The signs around a remark of the engine's in a text, those of a reading copy. [plain] leaves none of
+// them in a text.
 const (
-	markOpen = "\u27e6"
-	markShut = "\u27e7"
+	markOpen = mailtext.MarkOpen
+	markShut = mailtext.MarkShut
 )
 
 // plain is a text as a question has it. There is no remark in it, since every remark there is
@@ -23,16 +23,12 @@ const (
 func plain(text string) string {
 	return strings.Map(func(c rune) rune {
 		switch {
-		case c == '\u27e6' || c == '\u301a':
-			return '['
-		case c == '\u27e7' || c == '\u301b':
-			return ']'
 		case mailtext.IsUnseen(c):
 			return -1
 		case unicode.IsControl(c) && c != '\n' && c != '\t':
 			return ' '
 		}
-		return c
+		return mailtext.Unmarked(c)
 	}, strings.ToValidUTF8(text, "\ufffd"))
 }
 

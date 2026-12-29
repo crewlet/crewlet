@@ -58,6 +58,11 @@
 // few, at places that Unicode names, and there they stay. A choice of the writer's is in those too.
 // So [UnseenIn] counts both kinds, for whoever has to judge the text.
 //
+// # The engine's own remarks
+//
+// In a copy of an email, and in a question about one, the engine says something of its own beside words
+// of others. It stands between [MarkOpen] and [MarkShut], and those words are [Unmarked].
+//
 // # The words of an agent's email
 //
 // They have one form from the start, the subject that of [OneLine] and the text that of

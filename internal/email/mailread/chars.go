@@ -7,14 +7,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/kept"
 )
 
-// The brackets around what this package says in the copy. A stranger's text that holds one,
-// or one that looks like it, has a square bracket there ([reader.clean]).
+// The brackets around what this package says in the copy. [reader.clean] leaves none of them in a
+// stranger's text.
 const (
-	markOpen = "\u27e6"
-	markShut = "\u27e7"
+	markOpen = mailtext.MarkOpen
+	markShut = mailtext.MarkShut
 )
 
 // firstLeftward is where the alphabets begin that are written from right to left, Hebrew
@@ -58,11 +59,7 @@ func cleaned(text string) (seen string, odd oddity) {
 	for at := 0; at < len(text); {
 		c, size := utf8.DecodeRuneInString(text[at:])
 		at += size
-		switch {
-		case c == '\u27e6' || c == '\u301a':
-			c = '['
-		case c == '\u27e7' || c == '\u301b':
-			c = ']'
+		switch c = mailtext.Unmarked(c); {
 		case unicode.IsControl(c) || unicode.Is(unicode.Z, c) || c == '\u2800': // the last one is empty Braille
 			c = ' '
 		case 0xe0000 <= c && c <= 0xe007f:
