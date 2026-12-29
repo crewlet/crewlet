@@ -312,6 +312,7 @@ func newHarness(t *testing.T, o options) *harness {
 		h.backend = h.fillable
 	case o.s3:
 		h.bucket = s3fake.Start(t, "files")
+		h.bucket.IgnoreChecksums() // so that each file comes through the engine, whose own put is what these cases are about
 		b, err := s3obj.Open(t.Context(), s3obj.Config{
 			Endpoint: h.bucket.URL, Region: "us-east-1", Bucket: "files", PathStyle: true,
 			AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
@@ -360,9 +361,6 @@ func newHarness(t *testing.T, o options) *harness {
 		Hosts: lint.DefaultAllowlist(), Runtimes: runtimes, Kits: kits, Meter: h.meter, Objectives: h.judged,
 		Now: h.clock.Now, Clock: fleettime.New(h.clock.Now, nil),
 	}
-	if o.presign {
-		deps.Presign = store
-	}
 	if o.loseAnswer || o.loseRequest || o.loseCreate || o.loseAsset {
 		deps.Writes = &losingWrites{Writes: h.domain.writer, publishes: o.loseAnswer || o.loseRequest,
 			lands: o.loseAnswer, creates: o.loseCreate, assets: o.loseAsset}
@@ -388,9 +386,6 @@ func (h *harness) node(objects *objstore.Store, res artifactupload.Reservations)
 	h.t.Helper()
 	deps := h.deps
 	deps.Objects, deps.Reservations = objects, res
-	if deps.Presign != nil {
-		deps.Presign = objects
-	}
 	svc, err := artifactupload.New(deps)
 	if err != nil {
 		h.t.Fatal(err)
