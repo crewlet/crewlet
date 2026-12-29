@@ -331,6 +331,11 @@ func TestFiresOfOneFollowUpMergeAndOfTwoDoNot(t *testing.T) {
 	}
 }
 
+// holdsNoEmail is a run whose row says that it holds no emails ([builtin.EmailPast.Holds]).
+func holdsNoEmail(context.Context, string, executorkeep.EmailHeld) (executorkeep.EmailHeld, error) {
+	return executorkeep.EmailNone, nil
+}
+
 // setFollowUps is the engine's follow-up book as schedule_followup sees it,
 // keeping what each call asked it to record.
 type setFollowUps struct{ set []executordomain.NewFollowUp }
@@ -382,8 +387,8 @@ func TestAFollowUpsFireWorksWithinItsSchedulingTurnsCeiling(t *testing.T) {
 	} {
 		people := personSeats{"ada": ada, "login:token:ci": ci}
 		book := &setFollowUps{}
-		tool := seatTool(t, o, people, builtin.Deps{FollowUps: builtin.FollowUpDeps{Book: book}},
-			builtin.ScheduleFollowUpTool)
+		tool := seatTool(t, o, people, builtin.Deps{FollowUps: builtin.FollowUpDeps{Book: book},
+			Emails: builtin.EmailPast{Holds: holdsNoEmail}}, builtin.ScheduleFollowUpTool)
 		scheduling := &turnctx.Turn{RunID: uuid.NewString(), Seat: o.AgentSeatByHandle("cto"), Org: o}
 		tc.woke(scheduling)
 		set, err := builtin.CeilingOfTurn(t.Context(), scheduling, people)

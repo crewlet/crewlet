@@ -34,7 +34,7 @@ func asSeat(seat string) *types.WorkingFor {
 }
 
 func asOutsider(thread string) *types.WorkingFor {
-	return &types.WorkingFor{Kind: types.WorkingForOutsider, Login: strings.TrimPrefix(thread, "email:")}
+	return &types.WorkingFor{Kind: types.WorkingForOutsider, Login: thread}
 }
 
 // WHAT THE ENGINE ITSELF SHOWS A TURN OF ITS AGENT'S PAST IS DECIDED AS A TOOL'S ANSWER IS: all of it to the
@@ -89,25 +89,6 @@ func TestWhatTheEngineTellsATurnOfItsPastIsBoundByTheSameDecision(t *testing.T) 
 // Mutations, each red: read the head whole, hand the launch no mark, or no sight.
 func TestAConversationGoesOnWithWhatItsNextTurnMaySee(t *testing.T) {
 	t.Parallel()
-	searched := &sightsAsked{}
-	k := newConversingLaunch(t, 0, 0, func(o *sandbox.CoordinatorOptions) { o.Searches = searched })
-	k.jobs.Searches = true
-	k.c.Org.Roles = append(k.c.Org.Roles, &org.Role{Name: "QA", DeclaredHandle: "qa"}, &org.Role{Name: "PM", DeclaredHandle: "pm"})
-	k.c.Org.Normalize()
-	k.seat = k.c.Org.AgentSeatByHandle("swe")
-	holds := func(turn string, held executorkeep.EmailHeld, worked string) {
-		row := k.log.endedTurn(turn, "s-"+turn, turn+"'s transcript", 1000)
-		row.Emails, row.WorkedFor = held, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: worked}
-		k.log.rows[turn] = row
-	}
-	holds("plain", executorkeep.EmailNone, "pm")
-	holds("wrote", executorkeep.EmailWritten, "qa")
-	holds("read", hersThread, "pm")
-	holds("site", executorkeep.EmailOfSite, "pm")
-
-	turnFor := func(id string, w *types.WorkingFor) *turnctx.Turn {
-		return &turnctx.Turn{RunID: id, WorkKey: "wk-" + id, Seat: k.seat, Org: k.c.Org, ConversationKey: k.key, WorkingFor: w}
-	}
 	for name, tc := range map[string]struct {
 		works *types.WorkingFor
 		base  string
@@ -123,8 +104,23 @@ func TestAConversationGoesOnWithWhatItsNextTurnMaySee(t *testing.T) {
 		"the email's writer": {works: asOutsider(hersThread), base: "read", told: []string{"plain", "read"}, holds: hersThread,
 			sees: executorkeep.EmailsOfThread},
 	} {
+		searched := &sightsAsked{}
+		k := newConversingLaunch(t, 0, 0, func(o *sandbox.CoordinatorOptions) { o.Searches = searched })
+		k.jobs.Searches = true
+		k.c.Org.Roles = append(k.c.Org.Roles, &org.Role{Name: "QA", DeclaredHandle: "qa"}, &org.Role{Name: "PM", DeclaredHandle: "pm"})
+		k.c.Org.Normalize()
+		k.seat = k.c.Org.AgentSeatByHandle("swe")
+		ended := func(turn string, held executorkeep.EmailHeld, worked string) {
+			row := k.log.endedTurn(turn, "s-"+turn, turn+"'s transcript", 1000)
+			row.Emails, row.WorkedFor = held, &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: worked}
+			k.log.rows[turn] = row
+		}
+		ended("plain", executorkeep.EmailNone, "pm")
+		ended("wrote", executorkeep.EmailWritten, "qa")
+		ended("read", hersThread, "pm")
+		ended("site", executorkeep.EmailOfSite, "pm")
 		id := uuid.NewString()
-		turn := turnFor(id, tc.works)
+		turn := &turnctx.Turn{RunID: id, WorkKey: "wk-" + id, Seat: k.seat, Org: k.c.Org, ConversationKey: k.key, WorkingFor: tc.works}
 		read := k.readFor(turn)
 		if read.frozen() == nil || read.frozen().Session == nil || read.frozen().Session.Turn != tc.base ||
 			!slices.Equal(read.told, tc.told) || read.holds() != tc.holds {
