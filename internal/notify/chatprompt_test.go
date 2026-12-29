@@ -247,7 +247,7 @@ func TestAKnownColleagueIsAnnotated(t *testing.T) {
 		t.Fatalf("the annotation dropped the platform id:\n%s", got)
 	}
 	// A stranger stays a stranger, with the display name the third-party app gave.
-	plain := chatPrompt.Build(chatNote(nil), notify.NewRegistry(nil, nil))
+	plain := chatPrompt.Build(chatNote(nil), notify.NewRegistry(nil))
 	if !strings.Contains(plain, "posted by **ana**") {
 		t.Fatalf("an unknown sender rendered as %q", plain)
 	}
@@ -271,7 +271,7 @@ func TestTheMessageAChatWakeCarriesIsFenced(t *testing.T) {
 		parties notify.Parties
 		label   string
 	}{
-		"a stranger": {notify.NewRegistry(nil, nil),
+		"a stranger": {notify.NewRegistry(nil),
 			"source=chat_thread trust=external authors=external]"},
 		"a colleague": {func() notify.Parties {
 			r := registry(t)
@@ -307,7 +307,7 @@ func TestTheMessageAChatWakeCarriesIsFenced(t *testing.T) {
 func TestASenderWhoseIDIsTheirHandleIsNamedOnce(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil, "chat")
+	r := notify.NewRegistry(o, "chat")
 	got := chatPrompt.Build(chatNote(func(m map[string]string) {
 		m["user"] = "dana-founder"
 	}), r)

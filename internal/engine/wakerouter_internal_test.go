@@ -347,7 +347,7 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 	e := &Engine{backends: &Backends{Queue: q, Fleet: fleet}, runSteers: runs}
 	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"}, {Name: "Lead", Kind: org.KindHuman}}}
 	e.epoch.current.Store(&Company{Org: chart})
-	e.notify.registry = notify.NewRegistry(chart, nil)
+	e.notify.registry = notify.NewRegistry(chart)
 	// READ, AND NEITHER STANDS: until a node has read both, a seat's mail is held.
 	e.pauses.known, e.hold.known = true, true
 	subject, group, err := seatHold{engine: e}.inboxOf("swe")
@@ -400,7 +400,7 @@ func chartRigFor(t *testing.T, r *routerRig, runs ...llmtest.Run) *routerRig {
 		{Name: "Lead", Kind: org.KindHuman}, {Name: "Boss", Kind: org.KindHuman, Manages: []string{"swe"}},
 		{Name: "CEO", Kind: org.KindHuman}}}
 	r.e.epoch.current.Store(&Company{Org: chart, Models: models})
-	r.e.notify.registry = notify.NewRegistry(chart, nil)
+	r.e.notify.registry = notify.NewRegistry(chart)
 	r.e.sessions = host
 	return r
 }

@@ -31,10 +31,10 @@ func TestAnEngineReadsTheEnvironmentItIsHanded(t *testing.T) {
 		mcpbridge.BaseURLVar:       "https://bridge.example.com",
 		sandbox.OtelReceiverURLVar: "https://otel.example.com",
 	}})
-	if got := e.Resolve("${CREWLET_TEST_HANDED}"); got != "from-the-handed-environment" {
+	if got, _ := e.LookupSecret("CREWLET_TEST_HANDED"); got != "from-the-handed-environment" {
 		t.Errorf("a reference resolved to %q, want the handed environment's value", got)
 	}
-	if got := e.Resolve("${PATH}"); got != "" {
+	if got, there := e.LookupSecret("PATH"); there || got != "" {
 		t.Errorf("${PATH} resolved to %q: the process environment is read behind "+
 			"the one the engine was handed", got)
 	}

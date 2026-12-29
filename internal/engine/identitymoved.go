@@ -84,8 +84,8 @@ func (s *stateLog) estateReplaced() {
 // THE NUDGE, NOT THE GUARANTEE: the adopter already named the new copy
 // ([statelog.EstateInstance]), which each index compares on every sweep, so a
 // process stopped first is still rebuilt; this call makes searches stop
-// trusting the index now. A node with no company, or whose chat is not the
-// engine's own and which hosts no code, holds neither index.
+// trusting the index now. A node with no company yet holds no index, and one
+// that hosts no code none of its changes.
 func (e *Engine) estateReplaced() {
 	n := e.native.Load()
 	if n == nil {
