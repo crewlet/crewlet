@@ -1,7 +1,9 @@
 package chatlet_test
 
 import (
+	"math/rand"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +17,17 @@ import (
 // beat, and whose rows in the register say whether they do.
 type fleetAsks struct {
 	known map[string]statelog.KnownRead // by node, what its own database says it read
+	put   int                           // how often a node began to ask
+	given map[statelog.ReanchorCase]int // and how often each answer ended the question
+
+	// r is what is new in the histories a seed plays ([fleetCopies]), and rare what few of them have.
+	r, rare *rand.Rand
 }
 
 // asksItself is that the nodes ask.
-func (w *fleetWorld) asksItself() { w.asks = &fleetAsks{known: map[string]statelog.KnownRead{}} }
+func (w *fleetWorld) asksItself() {
+	w.asks = &fleetAsks{known: map[string]statelog.KnownRead{}, given: map[statelog.ReanchorCase]int{}}
+}
 
 // judgeRead is [internal/engine.stateLog.judgeRead] on n's beat: it compares what n had read with its rows and the log.
 func (n *fleetNode) judgeRead() {
@@ -49,6 +58,7 @@ func (n *fleetNode) judgeRead() {
 	w.asks.known[n.id] = own
 	began, _, err := n.runner.ObserveRead(n.runner.Stance(), lost)
 	if w.must(err); began {
+		w.asks.put++
 		w.say("  %s ASKS about %s, which it had read by its %s", n.id, lost.Read, lost.By)
 	}
 }
@@ -85,7 +95,7 @@ func (n *fleetNode) goesOnWithout(gone *statelog.HeldRecord) {
 	}
 	w.asks.known[n.id] = own
 	at := w.register[n.id]
-	at.stood = now
+	at.stood, at.silent = now, true // [internal/engine] writes its row at once
 	w.register[n.id] = at
 	n.runner.GivesUpRead()
 }
@@ -107,17 +117,21 @@ func (n *fleetNode) hadRead() coord.StoodIn {
 func (n *fleetNode) asking() bool { return n.w.asks != nil && n.w.asks.known[n.id].Asked }
 
 // answered is n's question decided by a reanchor that landed the log's records from landed on. NOBODY WHO SERVES THE LOG IS
-// STOPPED BY THE ANSWER: beside one that does, no generation is opened for what only n had read.
-func (n *fleetNode) answered(plan statelog.ReanchorPlan, landed int) {
+// STOPPED BY THE ANSWER: beside by, which [fleetNode.sparedBy] named before it, no generation is opened for what only n had
+// read.
+func (n *fleetNode) answered(plan statelog.ReanchorPlan, by string, landed int) {
 	w := n.w
 	if w.asks == nil {
 		return
 	}
+	if w.asks.known[n.id].Asked {
+		w.asks.given[plan.Case]++
+	}
 	opens := slices.ContainsFunc(w.log.recs[min(landed, len(w.log.recs)):], func(rec fleetRecord) bool {
 		return strings.HasPrefix(rec.subject, openerSubject)
 	})
-	if m := n.sparedBy(plan, landed); opens && m != "" {
-		w.fails("OPENED: %s serves the log, and %s's answer (%s) opened a generation of it", m, n.id, plan.Case)
+	if opens && by != "" {
+		w.fails("OPENED: %s serves the log, and %s's answer (%s) opened a generation of it", by, n.id, plan.Case)
 	}
 	if plan.Case == statelog.ReanchorServed {
 		n.goesOnWithout(plan.ReadBefore)
@@ -128,70 +142,125 @@ func (n *fleetNode) answered(plan statelog.ReanchorPlan, landed int) {
 	w.asks.known[n.id] = own
 }
 
-// sparedBy is a node beside which n's answer opens nothing, by where that node stands and not by what n weighed: it serves
-// the log to the generation n is in, has said that and where it stands since, and nobody finishes an earlier reanchor.
-func (n *fleetNode) sparedBy(plan statelog.ReanchorPlan, landed int) string {
+// sparedBy is a node beside which n's answer opens nothing, "" for none. ASKED BEFORE THE ANSWER, AND OF NOTHING THAT IT
+// WEIGHS, so that an answer which weighs it wrongly can't excuse itself: n asks and has no rows, or the log's own; the other
+// one runs, wasn't evicted by what was answered, serves the log, and its row says so. An earlier reanchor of n's own is
+// finished first, and the force flag goes past a node that stands in a later generation than n.
+func (n *fleetNode) sparedBy(force bool) (by string) {
 	w := n.w
-	if plan.Case != statelog.ReanchorServed && plan.Case != statelog.ReanchorLost || w.facts.OwnOpened > w.facts.Generation {
+	if !n.asking() || w.unread || !n.onLog() || n.openedPast(n.stands().gen) {
 		return ""
 	}
+	gen, first := n.stands().gen, max(w.log.first, 1)
 	for _, m := range w.nodes {
-		at, row, end := m.stands(), w.register[m.id], uint64(landed)
-		counts := slices.ContainsFunc(w.facts.Peers, func(p statelog.PeerStanding) bool { return p.Node == m.id && p.Runs })
-		if m == n || !counts || !m.up() || at.gen != w.facts.Generation || at.seq > end || !row.silent || row.seq != at.seq || row.gen != at.gen {
+		at, row := m.stands(), w.register[m.id]
+		if m == n || !w.runs[m.id] || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) {
 			continue
 		}
-		cp, _ := m.checkpoint(w.t.Context())
-		if at.seq > 0 && at.seq >= w.log.first && w.log.recs[at.seq-1].at.Equal(cp.StoredAt) {
-			return m.id
+		if at.gen > gen && force {
+			return ""
+		}
+		starts := at.seq == 0 && at.gen == 0 && first == 1 && len(w.log.recs) > 0
+		if m.up() && m.onLog() && (starts || at.seq >= first && at.gen >= gen) && row.silent && row.seq == at.seq && row.gen == at.gen {
+			by = m.id
 		}
 	}
-	return ""
+	return by
+}
+
+// onLog is whether n has no rows, or ones of the live log that end at a record it holds, or before its first one.
+func (n *fleetNode) onLog() bool {
+	log := n.w.log
+	cp, found := n.checkpoint(n.w.t.Context())
+	if !found || cp.KeyedTo.IsZero() {
+		return true
+	}
+	if !sameLog(cp.KeyedTo, log.created) || cp.At.Seq > uint64(len(log.recs)) || cp.At.Seq > 0 && cp.At.Seq < log.first {
+		return false
+	}
+	return cp.At.Seq == 0 && log.first <= 1 || cp.At.Seq > 0 && log.recs[cp.At.Seq-1].at.Equal(cp.StoredAt)
+}
+
+// openedPast is whether a record that n wrote opened a generation past gen on the log.
+func (n *fleetNode) openedPast(gen uint32) bool {
+	w := n.w
+	for _, rec := range w.log.recs[max(w.log.first, 1)-1:] {
+		number, opens := strings.CutPrefix(rec.subject, openerSubject)
+		if opened, _ := strconv.ParseUint(number, 10, 32); !opens || uint32(opened) <= gen {
+			continue
+		}
+		body, err := statelog.OpenRecord(w.verifier, rec.frame)
+		w.must(err)
+		env, err := chatlet.Domain{}.Envelope(body)
+		w.must(err)
+		if env.Writer == n.id {
+			return true
+		}
+	}
+	return false
 }
 
 // WHERE ONE NODE SERVES THE LOG, EACH OF THE OTHERS ANSWERS FOR ITSELF: two lost their databases with records that the log
 // lost too, and the third had read none of those. Nothing is opened, so it serves on, and nobody's answer is another's.
+// Nor where a trim took the log's beginning, and the two have no rows until a snapshot is on offer.
 //
-// Mutation: find nobody that serves the log.
+// Mutations: find nobody that serves the log; take the case of a node without rows for that of a log built anew.
 func TestBesideANodeThatServesEachAnswersForItself(t *testing.T) {
 	t.Parallel()
+	for name, trimmed := range map[string]bool{"over an older copy": false, "without rows on a trimmed log": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			eachAnswersForItself(t, trimmed)
+		})
+	}
+}
+
+func eachAnswersForItself(t *testing.T, trimmed bool) {
+	t.Helper()
 	w := newFleetWorld(t, "a", "b", "c")
 	w.asksItself()
 	a, b, c, up := w.nodes[0], w.nodes[1], w.nodes[2], map[string]bool{"a": true, "b": true, "c": true}
 	w.runs = up
-	beats := func() {
+	beats := func(adopt bool) {
 		for range 2 {
 			for _, m := range w.nodes {
-				m.beat(true, up)
+				m.beat(adopt, up)
 			}
 		}
 	}
 	a.opensRoom(1)
 	kept := a.copied()
 	a.opensRoom(2)
-	beats()
+	beats(true)
 	a.opensRoom(3)
 	for _, m := range []*fleetNode{a, b} {
 		m.sync()
 		m.beat(true, up)
 	}
 	w.restored(2)
+	if trimmed {
+		kept = nil
+		w.trimmedTo(2)
+	}
 	for _, m := range w.nodes {
 		if m.build(); m != c {
 			m.replaced(kept)
 		}
 		m.sync()
 	}
-	beats()
+	beats(!trimmed) // until a snapshot of c's is on offer, the two have no rows
 	if !a.asking() || !b.asking() || c.asking() || !c.up() {
 		w.fails("a, b and c ask: %v, %v and %v, want the two that had read record 3", a.asking(), b.asking(), c.asking())
 	}
 	for _, m := range []*fleetNode{a, b} {
 		by := []string{"c"}
-		if m == b {
-			by = []string{"a", "c"} // a was answered
+		if m == b && !trimmed {
+			by = []string{"a", "c"} // a was answered, and has rows to serve by
 		}
 		m.staysOutUnasked("up to record 3 of generation 0", "discard flag")
+		if _, rows := m.checkpoint(t.Context()); rows == trimmed {
+			w.fails("%s has rows as it answers: %v", m.id, rows)
+		}
 		landed := len(w.log.recs)
 		plan, err := m.reanchorsAs(false, false, true)
 		if err != nil || plan.Case != statelog.ReanchorServed || !slices.Equal(plan.ServedBy, by) || len(w.log.recs) != landed {
@@ -200,8 +269,9 @@ func TestBesideANodeThatServesEachAnswersForItself(t *testing.T) {
 		if m == a && !b.asking() {
 			w.fails("a's answer ended b's question")
 		}
-		beats()
+		beats(!trimmed)
 	}
+	beats(true)
 	for _, m := range w.nodes {
 		if m.sync(); !m.up() || m.stands().gen != 0 || m.asking() {
 			w.fails("%s is up %v at %+v, want it to serve the log where it was", m.id, m.up(), m.stands())

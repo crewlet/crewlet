@@ -631,6 +631,7 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	if n.up() {
 		return
 	}
+	defer p.byTheQuestion(n)()
 	had, beside, own, knew := p.holds(n), p.running(n), p.owes(n), p.knows(n)
 	p.apart = p.passedLost(n) || p.stoodElsewhere(n)
 	if plan, err := p.verb(n, false, false); err == nil {
@@ -1511,13 +1512,16 @@ func newFleetCopies(t *testing.T, seed int64, names ...string) *fleetCopies {
 // eleven million up the log is restored more often, and as often as not from a copy longer than the one before; from
 // twelve million up every one starts with what lies behind a trimmed reanchor, from thirteen million up with one that a
 // second restore cut off, and from fourteen million up with two logs that take turns.
-func fleetCopiesLive(t *testing.T, seed int64, pair, alone, parts bool) {
+func fleetCopiesLive(t *testing.T, seed int64, pair, alone, parts, asks bool) *fleetWorld {
 	names := []string{"a"}
 	if pair {
 		names = append(names, "b")
 	}
 	p := newFleetCopies(t, seed, names...)
 	w, r := p.w, p.r
+	if asks {
+		w.asksAs(seed)
+	}
 	deletes := r.Intn(2) == 0
 	if alone {
 		p.alone()
@@ -1537,6 +1541,9 @@ func fleetCopiesLive(t *testing.T, seed int64, pair, alone, parts bool) {
 	if parts {
 		w.older, p.unread = r.Intn(4) == 0, r.Intn(2) == 0
 		p.parts()
+	}
+	if asks && w.asks.rare.Intn(2) == 0 {
+		p.firstRecord()
 	}
 	for range 10 + r.Intn(16) {
 		n := w.nodes[r.Intn(len(w.nodes))]
@@ -1571,6 +1578,15 @@ func fleetCopiesLive(t *testing.T, seed int64, pair, alone, parts bool) {
 		if seed%4 == 1 || alone && seed%4 == 2 {
 			p.together()
 		}
+		p.silent()
+		if asks && len(w.nodes) > 1 {
+			switch w.asks.r.Intn(12) {
+			case 0, 1:
+				p.movesAside()
+			case 2:
+				p.readsAlone()
+			}
+		}
 	}
 	for len(w.nodes) > 1 {
 		p.leaves()
@@ -1589,6 +1605,7 @@ func fleetCopiesLive(t *testing.T, seed int64, pair, alone, parts bool) {
 	if len(p.found) > 0 {
 		t.Errorf("seed %d: a rule is broken\n%s", seed, strings.Join(w.said, "\n"))
 	}
+	return w
 }
 
 // THE THREE RULES OVER COPIES OF THE DATABASE PUT BACK AT WILL: nothing is lost that nobody was asked

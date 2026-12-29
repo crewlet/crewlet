@@ -605,6 +605,10 @@ func (n *fleetNode) sync() {
 	_ = n.runner.ObserveStream(created)
 	at := n.runner.Committed()
 	if n.keyed(created) && at.Seq+1 < first {
+		if w.asks != nil {
+			n.judgeRead()
+			n.publish()
+		}
 		return // the trim passed it: it adopts
 	}
 	fleet := uint32(0)
@@ -1415,7 +1419,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	w.must(err)
 	w.sees(&in)
 	w.facts = in
-	landed := len(w.log.recs)
+	landed, by := len(w.log.recs), n.sparedBy(force)
 	guard := fleetGuard(in, force)
 	guard.Discard = discard
 	deps := n.reanchorDeps(n.stream(), fleetReset{dies})
@@ -1454,7 +1458,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 		return plan, err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
-	if n.answered(plan, landed); plan.Case == statelog.ReanchorServed {
+	if n.answered(plan, by, landed); plan.Case == statelog.ReanchorServed {
 		return plan, nil
 	}
 	if n.unsaid = nil; in.Followed != nil && in.Followed.Another && plan.Discarded == nil {
