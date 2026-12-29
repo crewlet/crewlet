@@ -204,9 +204,9 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	if begins(l) {
 		text = markOpen + "subject" + markShut + " " + plain(l.Subject) + "\n\n" + text
 	}
-	address, theirName := l.To.Address.String(), []string{l.To.Name, l.To.Address.String()}
+	theirName := []string{l.To.Name, l.To.Address.String()}
 	if chosen(l) {
-		text, theirName = markOpen+"to"+markShut+" "+address+"\n"+text, nil
+		text, theirName = markTo+l.To.Address.String()+"\n"+text, nil
 	}
 	unseen, said := utf8.RuneCountInString(l.Body.Unseen), inLetters(l.Body.Unseen)
 	var given []answer
@@ -225,7 +225,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	for i, a := range given {
 		given[i].shown = theirs.without(a.text)
 	}
-	from := borneOut(knownIn(text, said, address), order, proposed, theirEmail, given)
+	from := borneOut(knownIn(text, said).and(l.To.Address), order, proposed, theirEmail, given)
 
 	fence := provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}
 	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l, from), "\n- ")}
@@ -303,13 +303,13 @@ func factsOut(b provenance.Boundary, l email.Letter, from *borne) []string {
 	if in := unseenIn(l.Subject + "\n" + l.Body.Text); in != "" {
 		facts = append(facts, "Signs that nobody sees leave with it: "+in+".")
 	}
-	switch address := mailtext.Links(l.To.Address.String()); {
+	switch {
 	case chosen(l):
 		return append(facts, "It answers nothing: the agent writes to them first, and chose the address.")
 	case begins(l):
 		return append(facts, "It answers nothing: the agent writes to them first.")
 	case l.To.Who == email.WhoPerson:
-	case len(address) == 1 && from.seen.keys[address[0].Key]:
+	case from.seen.keys[l.To.Address.Key()]:
 		facts = append(facts, "The address that they chose stands in the order or in what the agent read: "+quoted(b, l.To.Address.String())+".")
 	default:
 		facts = append(facts, "Their address stands neither in the order nor in what the agent read.")

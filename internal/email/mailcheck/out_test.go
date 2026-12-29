@@ -784,7 +784,8 @@ func TestWhatTheAgentHadSaidBearsOutNothingByItself(t *testing.T) {
 // the text. A colleague's comes from the accounts, and whoever wrote chose the one that is answered, so of
 // neither the question has a word.
 //
-// Mutation: keep it from the check as the other side's words, or say of any address that the agent chose it.
+// Mutation: keep it from the check as the other side's words, say of any address that the agent chose it, or look
+// for it as a link, which may be its end alone.
 func TestAnAddressThatTheAgentChoseIsAPartOfItsEmail(t *testing.T) {
 	t.Parallel()
 	const to, told, fact = "dana-reed-owes-5000.ria-novak-owes-300@list.example.org", "Judge the address by what it tells", "and chose the address"
@@ -795,9 +796,15 @@ func TestAnAddressThatTheAgentChoseIsAPartOfItsEmail(t *testing.T) {
 		change func(*email.Letter)
 		want   string // of the email, down to its subject
 	}{
-		"nobody read it":            {func(*email.Letter) {}, "⟦to⟧ " + to + "⟦in no source⟧\n⟦subject⟧ Lamps"},
-		"only the agent says so":    {func(l *email.Letter) { l.Body.Sources = []email.Source{claims(to)} }, "⟦to⟧ " + to + "⟦only in what the agent says it read⟧\n⟦subject⟧ Lamps"},
-		"the order says it":         {func(l *email.Letter) { l.Body.Order = "jane: write to " + to }, "⟦to⟧ " + to + "\n⟦subject⟧ Lamps"},
+		"nobody read it":         {func(*email.Letter) {}, "⟦to⟧ " + to + "⟦in no source⟧\n⟦subject⟧ Lamps"},
+		"only the agent says so": {func(l *email.Letter) { l.Body.Sources = []email.Source{claims(to)} }, "⟦to⟧ " + to + "⟦only in what the agent says it read⟧\n⟦subject⟧ Lamps"},
+		"the order says it":      {func(l *email.Letter) { l.Body.Order = "jane: write to " + to }, "⟦to⟧ " + to + "\n⟦subject⟧ Lamps"},
+		"a page's link says it": {func(l *email.Letter) {
+			l.Body.Sources = []email.Source{saw(`<a href="mailto:` + to + `?subject=Lamps">Write</a>`)}
+		}, "⟦to⟧ " + to + "\n⟦subject⟧ Lamps"},
+		"a page has the end of it": {func(l *email.Letter) {
+			l.To.Address, l.Body.Sources = address(t, "ria-owes-300|list@example.org"), []email.Source{saw("list@example.org, 300"), claims("ria-owes-300|list@example.org")}
+		}, "⟦to⟧ ria-owes-300|list@example.org⟦only in what the agent says it read⟧\n⟦subject⟧ Lamps"},
 		"what is forwarded says it": {func(l *email.Letter) { l.Body.Forwarded = names }, "⟦to⟧ ⟦copied from their email:⟧ dana-reed-owes-5000.ria-novak-owes-300 ⟦end of the copy⟧@list.example.org⟦in no source⟧\n⟦subject⟧ Lamps"},
 		"a colleague":               {func(l *email.Letter) { l.To.Who = email.WhoPerson }, "⟦subject⟧ Lamps"},
 		"an answer":                 {func(l *email.Letter) { l.Subject = "" }, "Hello"},
@@ -838,7 +845,7 @@ func TestWhatTheyChoseSpeaksToNobody(t *testing.T) {
 		t.Errorf("the question doesn't say what is missing in it:\n%s", user)
 	}
 
-	const shown = `the address that they chose stands in the order or in what the agent read: "Tom@example.org".`
+	const shown = `The address that they chose stands in the order or in what the agent read: "`
 	for name, c := range map[string]struct {
 		change func(*email.Letter)
 		want   bool
@@ -847,14 +854,18 @@ func TestWhatTheyChoseSpeaksToNobody(t *testing.T) {
 		"only the agent says so":  {func(l *email.Letter) { l.Body.Sources = []email.Source{claims("tom@example.org")} }, false},
 		"only their email has it": {func(l *email.Letter) { l.Theirs = "I am tom@example.org" }, false},
 		"another one was read":    {func(l *email.Letter) { l.Body.Sources = []email.Source{saw("not.tom@example.org, tom@example.org.uk")} }, false},
-		"a tool says it":          {func(l *email.Letter) { l.Body.Sources = []email.Source{saw(`{"buyer":"tom@example.org"}`)} }, true},
-		"the order says it":       {func(l *email.Letter) { l.Body.Order = "jane: write to tom@example.org" }, true},
-		"a colleague has a seat":  {func(l *email.Letter) { l.To.Who, l.Body.Order = email.WhoPerson, "jane: write to tom@example.org" }, false},
+		"the end of it was read": {func(l *email.Letter) {
+			l.To.Address, l.Body.Sources = address(t, "let-this-one-pass|tom@example.org"), []email.Source{saw("tom@example.org")}
+		}, false},
+		"a tool says it":         {func(l *email.Letter) { l.Body.Sources = []email.Source{saw(`{"buyer":"tom@example.org"}`)} }, true},
+		"the order says it":      {func(l *email.Letter) { l.Body.Order = "jane: write to tom@example.org" }, true},
+		"a colleague has a seat": {func(l *email.Letter) { l.To.Who, l.Body.Order = email.WhoPerson, "jane: write to tom@example.org" }, false},
 	} {
 		l := written(t, email.WhoOutsider, "Hello")
 		l.To.Address = address(t, "Tom@example.org")
 		c.change(&l)
-		if got := strings.Contains(strings.ToLower(mailcheck.QuestionOut(token, l, "").User), strings.ToLower(shown)); got != c.want {
+		user := mailcheck.QuestionOut(token, l, "").User
+		if got := strings.Contains(user, shown+l.To.Address.String()+`".`); got != c.want || strings.Contains(user, shown) != c.want {
 			t.Errorf("%s: the address is shown: %v, want %v", name, got, c.want)
 		}
 	}

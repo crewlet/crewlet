@@ -22,6 +22,8 @@ const (
 	markCopyEnd = markOpen + "end of the copy" + markShut
 	markLeftOut = markOpen + "their words" + markShut
 	markUnseen  = markOpen + "signs that nobody sees: %d" + markShut
+	// markTo stands before the address that the agent chose ([choseOut]).
+	markTo = markOpen + "to" + markShut + " "
 )
 
 // inARow is how many words in a row make a passage that one text has from another. arXiv takes
@@ -52,6 +54,18 @@ func (b *borne) about(in func(known) bool) string {
 		return markQuoted
 	}
 	return markNowhere
+}
+
+// links are those of an email. The address that its agent chose is one, whatever signs it has.
+func (b *borne) links(text string) []mailtext.Link {
+	links := mailtext.Links(text)
+	rest, isChosen := strings.CutPrefix(text, markTo)
+	if !isChosen {
+		return links
+	}
+	address, _, _ := strings.Cut(rest, "\n")
+	to := mailtext.Link{From: len(markTo), To: len(markTo) + len(address), Key: b.seen.to.Key()}
+	return append([]mailtext.Link{to}, slices.DeleteFunc(links, func(l mailtext.Link) bool { return l.From < to.To })...)
 }
 
 // rows are the runs of [inARow] words in some texts, each by its digest, and whether the other
@@ -173,7 +187,7 @@ func marked(text string, theirs rows, b *borne) string {
 	var edits []edit
 	if b != nil {
 		at := 0
-		for _, l := range append(mailtext.Links(text), mailtext.Link{From: len(text), To: len(text)}) {
+		for _, l := range append(b.links(text), mailtext.Link{From: len(text), To: len(text)}) {
 			for n := range numbers(text[at:l.From]) {
 				edits = append(edits, edit{span{at + n.to, at + n.to}, b.about(func(k known) bool { return k.has(n) })})
 			}
