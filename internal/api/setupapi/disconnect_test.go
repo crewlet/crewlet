@@ -372,7 +372,7 @@ func mustSaveStatus(t *testing.T, status *statusStore, state integration.State) 
 // own pass — is the one refusal here that clears on its own, and it answered
 // `internal_error`: a code a caller can only treat as terminal. The dashboard
 // submits one DELETE per kind in order and stopped at the first refusal, so a
-// collision on the second of Atlassian's three left the tool half
+// collision on the second of an app's three left the tool half
 // disconnected with nothing retrying. Measured on a live disconnect, where
 // the same gesture minutes later completed cleanly.
 func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
@@ -477,8 +477,8 @@ func TestADisconnectRecordsWhoAskedOnTheRow(t *testing.T) {
 	}
 }
 
-// A company whose agents are on at Jira: two turned on, each with the project
-// role it was given, one turned off, and one with no block at all.
+// A company whose agents are on at the desk: two turned on, each with the level
+// it was given, one turned off, and one with no block at all.
 var levelledOnDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
