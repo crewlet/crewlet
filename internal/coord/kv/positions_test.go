@@ -98,9 +98,9 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 }
 
 // A POSITIONS ROW THAT DOESN'T DECODE IS NAMED WITH WHEN IT WAS STORED to a reader that asks for it, beside every other
-// record, and fails one that doesn't: it would take that node for one that never had a row.
+// record, and fails one that doesn't: it would take that node for one that never had a row. So is each of several.
 //
-// Mutations: name it to every reader; fail for every reader; leave its instant out; end the pass at it.
+// Mutations: name it to every reader; fail for every reader; leave its instant out; end the pass at it; name the first alone.
 func TestARowThatDoesntDecodeIsNamedToAReaderThatAsks(t *testing.T) {
 	t.Parallel()
 	ctx, store := t.Context(), openFleet(t, embeddedNATS(t))
@@ -110,12 +110,16 @@ func TestARowThatDoesntDecodeIsNamedToAReaderThatAsks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.positions.Put(ctx, coord.PositionKey("node-b"), []byte("{")); err != nil {
-		t.Fatal(err)
-	}
-	entry, err := store.positions.Get(ctx, coord.PositionKey("node-b"))
-	if err != nil {
-		t.Fatal(err)
+	var want []coord.NodePositions
+	for _, node := range []string{"node-b", "node-d"} {
+		if _, err := store.positions.Put(ctx, coord.PositionKey(node), []byte("{")); err != nil {
+			t.Fatal(err)
+		}
+		entry, err := store.positions.Get(ctx, coord.PositionKey(node))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, coord.NodePositions{NodeID: node, StoredAt: stampOf[coord.InPositions](entry)})
 	}
 	read := coord.NodeRecordsRead{Positions: true, Clocks: true}
 	if got, err := store.NodeRecords(ctx, read); !errors.Is(err, coord.ErrPositionsUnreadable) {
@@ -126,7 +130,6 @@ func TestARowThatDoesntDecodeIsNamedToAReaderThatAsks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []coord.NodePositions{{NodeID: "node-b", StoredAt: stampOf[coord.InPositions](entry)}}
 	if !reflect.DeepEqual(got.Unread, want) || len(got.Positions) != 2 || len(got.Clocks) != 2 {
 		t.Errorf("a reader that asks for it reads %+v, want %+v unread and two nodes' rows and clocks", got, want)
 	}

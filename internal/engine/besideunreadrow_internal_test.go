@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -71,7 +72,8 @@ func (f rowUnread) NodeRecords(ctx context.Context, ask coord.NodeRecordsRead) (
 // was stored, since no engine ran there later. One whose starts go on failing waits for as long as they do, since each stores a
 // row that can't say it. And another node's row that can't be read changes nothing for this one.
 //
-// Mutations: decide nothing beside such a row; pass over it, as if the node had none; give the node up at once.
+// Mutations: decide nothing beside such a row; pass over it, as if the node had none; give the node up at once; go by the row it
+// wrote without `data`, where it has one.
 func TestASilentNodeWhoseRowCantBeReadIsGoneOnceTheHostGraceIsOver(t *testing.T) {
 	t.Parallel()
 	const grace, long, beat, night = sandbox.DefaultHostGrace, 20 * time.Minute, statelog.PositionHeartbeat, 8 * time.Hour
@@ -84,6 +86,7 @@ func TestASilentNodeWhoseRowCantBeReadIsGoneOnceTheHostGraceIsOver(t *testing.T)
 		"it wrote it just now":                      {"node-a", []spell{{long, "a b"}}, grace},
 		"it wrote it long ago":                      {"node-a", []spell{{long, "a b"}, {long, "b"}}, 0},
 		"it gave data up, and went ten minutes ago": {"node-a", []spell{{long, "a b"}, {long, "a/clock b"}, {10 * time.Minute, "b"}}, grace - 10*time.Minute},
+		"it took data on, and went ten minutes ago": {"node-a", []spell{{long, "a/clock b"}, {long, "a b"}, {10 * time.Minute, "b"}}, grace - 10*time.Minute},
 		"its starts have failed for long":           {"node-a", []spell{{long, "a b"}, {long, "a/starts b"}}, grace},
 		"the whole company was down for a night":    {"node-a", []spell{{long, "a b"}, {night, ""}, {beat, "b"}}, grace},
 		"another's can't, ten minutes ago":          {"node-c", []spell{{long, "a b"}, {10 * time.Minute, "b"}}, grace - 10*time.Minute},
@@ -228,5 +231,67 @@ func TestANodeWhoseRowCantBeReadMayNameObjects(t *testing.T) {
 	}
 	if !slices.Equal(unread, []string{"data-b", "data-d"}) {
 		t.Errorf("the question changed the names it was given: %v", unread)
+	}
+}
+
+// AN EVICTION ENDS WHAT A NODE WHOSE ROW CAN'T BE READ HOLDS BACK, on the engine that says so: the media, and the file collection.
+// As for any other node only once its window has passed, since until then that node may not know of it.
+//
+// Mutations: count such a node for the media though it is evicted; hold the files back over its row though it is evicted.
+func TestAnEvictionEndsWhatAnUnreadableRowHoldsBack(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	e.core.Load().log.publishPositions(t.Context())
+	held := func(when string, want bool) {
+		t.Helper()
+		if media := e.executorMediaReaders(t.Context()); strings.Contains(media.unread, "node-x has not said") != want || media.apart == want {
+			t.Errorf("%s the media gate answers %+v, want it to wait for node-x: %v", when, media, want)
+		}
+		if why, err := e.unseen(t.Context()); err != nil || strings.Contains(why, `"node-x" can't be read`) != want || !want && why != "" {
+			t.Errorf("%s the collection is held back by %q (%v), want by node-x's row: %v", when, why, err, want)
+		}
+	}
+	held("with every row read", false)
+	unreadRow(t, n.back, "node-x", false)
+	held("beside node-x's row", true)
+	evictsX(t, e)
+	waitUntil(t, 20*time.Second, "every log's rows to hold the eviction", func() bool { return len(unevictedOn(t, e, "node-x")) == 0 })
+	held("just after the eviction", true)
+	agesEvictions(t, e, statelog.EvictionFenceWindow+time.Minute)
+	held("once its window has passed", false)
+}
+
+// unevictedOn is each log of e's that keeps evictions and whose rows hold none of node.
+func unevictedOn(t *testing.T, e *Engine, node string) []string {
+	t.Helper()
+	var without []string
+	for _, running := range identityLogs(t, e.core.Load().log) {
+		tombs, read := logTombstones(t.Context(), e.backends.Store, running.domain, nil, 0)
+		if !read || !slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == node }) {
+			without = append(without, running.domain.Name())
+		}
+	}
+	return without
+}
+
+// agesEvictions has every eviction that e's rows hold have been made by that much earlier.
+func agesEvictions(t *testing.T, e *Engine, by time.Duration) {
+	t.Helper()
+	replicated := e.backends.Store.Replicated()
+	for _, running := range identityLogs(t, e.core.Load().log) {
+		rows, err := running.domain.(evictionLister).Evictions(t.Context(), replicated.Reader())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range rows {
+			rows[i].At = rows[i].At.Add(-by)
+		}
+		if err := replicated.Tx(t.Context(), func(tx *sql.Tx) error {
+			return running.domain.(statelog.EvictionProbe).SetEvictions(t.Context(), tx, running.spec.Name, rows)
+		}); err != nil {
+			t.Fatalf("age the evictions of the %s log: %v", running.domain.Name(), err)
+		}
 	}
 }
