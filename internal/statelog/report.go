@@ -94,7 +94,7 @@ type LastWholeReport struct {
 	Bytes     int64      `json:"bytes"`
 	Dirs      []string   `json:"dirs"`
 	KeptUntil *time.Time `json:"kept_until,omitempty"`
-	GivenUp   int        `json:"given_up,omitempty"`
+	GivenUp   int        `json:"given_up"`
 }
 
 // SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
