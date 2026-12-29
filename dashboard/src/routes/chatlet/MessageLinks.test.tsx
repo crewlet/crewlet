@@ -92,6 +92,7 @@ test("a pull request's preview carries the name and mark of its own code host", 
           {
             address: "https://forge.example.com/{owner}/{name}/changes/{number}",
             shown: "{repository}!{number}",
+            change: true,
           },
         ],
       },
