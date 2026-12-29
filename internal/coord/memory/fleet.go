@@ -264,6 +264,8 @@ type Fleet struct {
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
 
+	// filesMove is how far the company's files have come, version 0 until written.
+	filesMove coord.FilesMove
 	// collectorMarks is which marks the company's collectors left in each object store, by the record's entry.
 	collectorMarks map[string]coord.CollectorMarks
 

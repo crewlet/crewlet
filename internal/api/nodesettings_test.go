@@ -104,16 +104,18 @@ func TestTheSettingsThereAreSayWhatAChangeOfOneHasToBe(t *testing.T) {
 			len(rows), len(said), len(config.Settings()))
 	}
 	for _, want := range []map[string]any{
-		{"path": "logging.level", "class": "open", "type": "string", "enum": []any{"debug", "info", "warn", "error"},
+		{"path": "logging.level", "class": "open", "person": false, "type": "string", "enum": []any{"debug", "info", "warn", "error"},
 			"minimum": nil, "maximum": nil, "secret": false, "fleet_wide": false},
-		{"path": "api.port", "class": "open", "type": "integer", "minimum": 0.0, "maximum": 65535.0, "secret": false,
+		{"path": "api.port", "class": "open", "person": false, "type": "integer", "minimum": 0.0, "maximum": 65535.0, "secret": false,
 			"fleet_wide": false},
-		{"path": "api.auth.tokens", "class": "person", "type": "array", "items": "object", "minimum": nil, "maximum": nil,
+		{"path": "api.auth.tokens", "class": "person", "person": true, "type": "array", "items": "object", "minimum": nil, "maximum": nil,
 			"secret": true, "fleet_wide": true},
-		{"path": "node.id", "class": "procedure", "how": config.RuleOf("node.id").How, "type": "string", "minimum": nil,
+		{"path": "node.id", "class": "procedure", "how": config.RuleOf("node.id").How, "person": false, "type": "string", "minimum": nil,
 			"maximum": nil, "secret": false, "fleet_wide": false},
-		{"path": "stream.replicas", "class": "fleet", "how": config.RuleOf("stream.replicas").How, "type": "integer",
+		{"path": "stream.replicas", "class": "fleet", "how": config.RuleOf("stream.replicas").How, "person": false, "type": "integer",
 			"minimum": 0.0, "maximum": 5.0, "secret": false, "fleet_wide": false},
+		{"path": "store.objects.s3.bucket", "class": "fleet", "how": config.RuleOf("stream.replicas").How, "person": true, "type": "string",
+			"minimum": nil, "maximum": nil, "secret": false, "fleet_wide": false},
 	} {
 		if got := said[want["path"]]; !reflect.DeepEqual(got, want) {
 			t.Errorf("%v is answered as %v, want %v", want["path"], got, want)

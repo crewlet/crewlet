@@ -39,9 +39,12 @@ type FleetSettingsSaid struct {
 	At time.Time
 	// Settings is each of them, by path.
 	Settings map[string]FleetSettingSaid
+	// Files is where the company's files are, which some of them say.
+	Files FilesSaid
 }
 
-// FleetSettingSaid is one of them.
+// FleetSettingSaid is one of them. Those that say where the company's files are ([config.OfFiles]) are about no stream: Is is what the
+// store has that new files go into, and the rest what [FilesSaid] says of all of them.
 type FleetSettingSaid struct {
 	// Value is what the fleet is to have, null where nobody has set it: each stream then stays as it is.
 	Value any `json:"value"`
@@ -70,6 +73,8 @@ type FleetSettingsChange struct {
 	Base string
 	// Check is to judge the change as it would be judged, and do nothing.
 	Check bool
+	// Trusted is whether whoever asks may change what only a person changes ([config.SettingRule]).
+	Trusted bool
 	// By is who asks.
 	By iam.Actor
 }
@@ -80,6 +85,8 @@ type FleetSettingsChanged struct {
 	Moves []config.SettingMove
 	// Deletes is what goes for good by it, in a sentence, "" for nothing.
 	Deletes string
+	// Files is what becomes of the company's files by it, in sentences, "" where it doesn't say where they are.
+	Files string
 	// Warnings is what else it brings with it.
 	Warnings []config.CheckedWarning
 	// Tag names what is set from then on.
@@ -136,11 +143,16 @@ func (s *FleetSettings) Said(ctx context.Context) (FleetSettingsSaid, error) {
 	if err != nil {
 		return FleetSettingsSaid{}, fmt.Errorf("%w: %w", ErrFleetSettingsUnread, err)
 	}
+	files, err := s.files(ctx)
+	if err != nil {
+		return FleetSettingsSaid{}, err
+	}
 	set, given, err := s.set(ctx)
 	if err != nil {
 		return FleetSettingsSaid{}, err
 	}
-	out := FleetSettingsSaid{Tag: fleetTag(set), By: set.By, At: set.At, Settings: map[string]FleetSettingSaid{}}
+	out := FleetSettingsSaid{Tag: fleetTag(set), By: set.By, At: set.At, Files: files.said(set, given)}
+	out.Settings = files.settings(given, out.Files)
 	values := given.Values()
 	for _, setting := range fleetSettingTable() {
 		at, looked := state.Settings[setting.path]
@@ -154,12 +166,15 @@ func (s *FleetSettings) Said(ctx context.Context) (FleetSettingsSaid, error) {
 			said.Met = true
 		case state.Of != set.Version:
 			said.Done, said.Met, said.Since, said.HoldsMore = 0, false, nil, false
-			said.Waits = "no node has taken this up yet: one that runs `workers` does"
+			said.Waits = notTakenUp + "`workers` does"
 		}
 		out.Settings[setting.path] = said
 	}
 	return out, nil
 }
+
+// notTakenUp is what a change waits for that no node has looked at yet, up to what the one runs that does.
+const notTakenUp = "no node has taken this up yet: one that runs "
 
 // set is the record of what people set, and what that gives.
 func (s *FleetSettings) set(ctx context.Context) (coord.FleetSettings, config.FleetSettings, error) {
@@ -178,7 +193,7 @@ func (s *FleetSettings) set(ctx context.Context) (coord.FleetSettings, config.Fl
 func fleetTag(set coord.FleetSettings) string { return strconv.FormatUint(set.Version, 10) }
 
 // Change judges c and has the fleet keep what it gives. Refused, it is a [*config.NodeSettingError], a
-// [*SettingsInvalid], a [*CopiesRestedOn] or one of the errors above.
+// [*SettingsInvalid], a [*PersonOnly], a [*CopiesRestedOn] or one of the errors above.
 func (s *FleetSettings) Change(ctx context.Context, c FleetSettingsChange) (FleetSettingsChanged, error) {
 	out := FleetSettingsChanged{Moves: []config.SettingMove{}, Warnings: []config.CheckedWarning{}}
 	patch, ok := patchFrom(c.Patch)
@@ -199,10 +214,13 @@ func (s *FleetSettings) Change(ctx context.Context, c FleetSettingsChange) (Flee
 	if err != nil {
 		return out, &SettingsInvalid{Problems: config.Problems(err)}
 	}
+	if err = forPersons(change.Moves, c.Trusted); err != nil {
+		return out, err
+	}
 	if out.Tag = fleetTag(set); len(change.Moves) == 0 {
 		return out, nil
 	}
-	if out.Deletes, out.Warnings, err = s.judged(ctx, change); err != nil {
+	if err = s.judge(ctx, change, &out); err != nil {
 		return out, err
 	}
 	if out.Moves = change.Moves; c.Check {
@@ -226,36 +244,48 @@ func (s *FleetSettings) Change(ctx context.Context, c FleetSettingsChange) (Flee
 	return out, nil
 }
 
-// judged is what goes for good by change, and what else whoever asks for it should know beforehand.
-func (s *FleetSettings) judged(ctx context.Context, change *config.FleetChange) (deletes string, _ []config.CheckedWarning, _ error) {
-	out := []config.CheckedWarning{}
+// judge has out say what goes for good by change, what becomes of the company's files, and what else whoever asks for it should know
+// beforehand.
+func (s *FleetSettings) judge(ctx context.Context, change *config.FleetChange, out *FleetSettingsChanged) error {
 	is, err := change.Is.Over(&config.Bootstrap{})
 	if err != nil {
-		return "", out, err
+		return err
 	}
+	warns := func(path string, texts []string) {
+		for _, text := range texts {
+			out.Warnings = append(out.Warnings, config.CheckedWarning{Introduced: true, Warning: config.AdvisoryAt(path, text)})
+		}
+	}
+	files, lacks, err := s.judgeFiles(ctx, change, is.Store.Objects.NatsMaxBytes)
+	if err != nil {
+		return err
+	}
+	out.Files = files
+	warns(filesSetting, lacks)
 	due := slices.DeleteFunc(fleetSettingTable(), func(setting fleetSetting) bool {
 		moves := slices.ContainsFunc(change.Moves, func(m config.SettingMove) bool { return m.Path == setting.path })
 		return !moves || setting.gives(is) == 0 // Which nobody has say anything any more, so that each stream stays as it is.
 	})
 	if len(due) == 0 {
-		return "", out, nil
+		return nil
 	}
 	now := s.now(ctx, is.Stream.Replicas)
+	if to, told, unread := change.Is.Files(); told && unread == nil {
+		now.files = append(now.files, to)
+	}
 	// WHAT ONE LEAVES FREE IS THERE FOR ANOTHER, whichever comes first: the fleet goes on until each has what it is to have.
 	slices.SortStableFunc(due, func(a, b fleetSetting) int { return cmp.Compare(now.takes(a, a.gives(is)), now.takes(b, b.gives(is))) })
 	for _, setting := range due {
 		said, err := setting.judge(s, ctx, now, setting, setting.gives(is))
 		if err != nil {
-			return "", out, err
+			return err
 		}
 		if said.deletes != "" {
-			deletes = said.deletes
+			out.Deletes = said.deletes
 		}
-		for _, text := range said.warns {
-			out = append(out, config.CheckedWarning{Introduced: true, Warning: config.AdvisoryAt(setting.path, text)})
-		}
+		warns(setting.path, said.warns)
 	}
-	return deletes, out, nil
+	return nil
 }
 
 // judgeCopies judges having to copies of each stream.
@@ -294,11 +324,13 @@ func syncUnsaid(nodes []string) string {
 }
 
 // streamsNow is what a change is judged by beforehand: what the fleet's streams have, none where this node's queue keeps none, and what
-// the broker's servers say of themselves, or why nobody could tell the one or the other.
+// the broker's servers say of themselves, or why nobody could tell the one or the other. files is the store that the change has the
+// company's files be in, none where nobody says.
 type streamsNow struct {
 	streams        []jetstream.FleetStream
 	servers        *brokerMembers
 	unread, unsaid error
+	files          []config.StoreObjects
 }
 
 // now is that, for a fleet that is to keep its streams in so many copies, 0 where nobody has said.
