@@ -4311,19 +4311,21 @@ func (e *Engine) nodeStatus(ctx context.Context) (coord.NodeStatus, error) {
 	// not take the rest of what this node says of itself with it.
 	reading, cancel := halfOf(ctx)
 	defer cancel()
+	told := false
 	for _, loop := range e.StateLogStatus(reading) {
 		status.AppliersTotal++
 		if loop.Ready {
 			status.AppliersReady++
 		}
+		told = told || !loop.Unread
 	}
-	// A domain read that was cut short counts as not ready. Beside one that was read
-	// that is so: the broker answers, and that log can't tell. With none read it would
-	// understate a healthy node, whose broker is slow. Checked once the reads are done:
-	// it may refuse a count that finished right at the deadline and never publishes
-	// one that did not.
+	// A domain read that was cut short counts as not ready. Beside one that was read,
+	// READY OR NOT, that is so: the broker answers, and that log can't tell. With none
+	// read it would understate a healthy node, whose broker is slow. Checked once the
+	// reads are done: it may refuse a count that finished right at the deadline and
+	// never publishes one that did not.
 	cut := ctx.Err()
-	if cut == nil && status.AppliersReady == 0 {
+	if cut == nil && !told {
 		cut = reading.Err()
 	}
 	if cut != nil {

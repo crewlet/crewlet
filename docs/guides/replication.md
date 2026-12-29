@@ -1186,6 +1186,11 @@ Every line the state log writes about its own work carries `component=statelog`,
 
 The snapshotter, the donor and the adopter write under the same component. The lines the engine writes *around* those loops — `statelog_stream_recreated` and `statelog_below_the_floor` among them — carry `component=engine`, because the component names the code that wrote a line.
 
+Two are about the heartbeat itself, which every ten seconds asks each log how it stands and whether it still holds what this node applied and needs next:
+
+- `statelog_logs_unjudged` (`WARN`): these logs (`domains`) didn't answer all of that within the 20 seconds a heartbeat has, because a log has no leader or its reads hang, or because the broker is slow. It is no finding: what was found before stands, the others were judged, and every heartbeat asks again. Written as the list changes.
+- `statelog_logs_judged` (`INFO`): every log answered again.
+
 Eight are about a peer's reanchor ([a node a peer re-anchored past](retention.md#a-node-a-peer-re-anchored-past)):
 
 - `statelog_generation_passed` (`WARN`): the heartbeat found a log re-anchored past this node's generation, naming both (`generation`, `fleet_generation`); from then the domain refuses.

@@ -647,7 +647,7 @@ func (r *retention) forgetEvicted(ctx context.Context, shared fleetInputs) {
 // each with its clock, read only where there is a tombstone to age; none at all where
 // this node does not run one of them.
 func (r *retention) evictions(ctx context.Context) []statelog.LogEvictions {
-	var logs []statelog.LogEvictions
+	var held []heldLog
 	for _, domain := range registeredDomains() {
 		if !domain.ClaimsIdentity() {
 			continue
@@ -656,19 +656,53 @@ func (r *retention) evictions(ctx context.Context) []statelog.LogEvictions {
 		if running == nil {
 			return nil
 		}
-		on := statelog.LogEvictions{}
-		on.Tombstones, on.Read = r.tombstones(ctx, running, running.runner.Committed().Generation)
-		if len(on.Tombstones) > 0 {
-			var err error
-			if on.Clock, err = readLog(ctx, r.logClockOf(running)); err != nil && ctx.Err() == nil {
-				log.WarnContext(ctx, "retention_log_clock_unread", "domain", running.domain.Name(), "err", err,
-					"detail", "no evicted node leaves the usage days' counted set, and no "+
-						"backup point is forgotten, until it reads")
-			}
-		}
-		logs = append(logs, on)
+		held = append(held, heldLog{domain: domain, running: running})
 	}
-	return logs
+	return evictionsOn(ctx, r.db, held, func(asking context.Context, on heldLog) coord.LogReading {
+		clock, err := readLog(asking, r.logClockOf(on.running))
+		if err != nil && ctx.Err() == nil {
+			log.WarnContext(ctx, "retention_log_clock_unread", "domain", on.domain.Name(), "err", err,
+				"detail", "no evicted node leaves the usage days' counted set, and no "+
+					"backup point is forgotten, until it reads")
+		}
+		return clock
+	})
+}
+
+// heldLog is a domain's log as this node runs it, running nil where it runs none, and unheard why the
+// caller's look got no word of it, nil for one that it heard or didn't ask.
+type heldLog struct {
+	domain  statelog.Domain
+	running *runningLog
+	unheard error
+}
+
+// evictionsOn is whom each of held's logs has evicted ([logTombstones]), in held's order, with its clock, as
+// clockOf reads it, where there is an eviction to age; a nil clockOf ages none.
+//
+// AT ONCE, and for no longer than [lookTerm], as every look at all of the logs ([looksAt]): one that this node was
+// left behind on is asked for its gates, and one that has no leader answers nothing. Unread, it lets nobody go.
+func evictionsOn(ctx context.Context, db *store.DB, held []heldLog,
+	clockOf func(context.Context, heldLog) coord.LogReading) []statelog.LogEvictions {
+
+	ctx, cancel := context.WithTimeout(ctx, lookTerm)
+	defer cancel()
+	out := make([]statelog.LogEvictions, len(held))
+	var all sync.WaitGroup
+	for i, on := range held {
+		all.Go(func() {
+			generation := uint32(0)
+			if on.running != nil {
+				generation = on.running.runner.Committed().Generation
+			}
+			out[i].Tombstones, out[i].Read = logTombstones(ctx, db, on.domain, on.running, generation, on.unheard)
+			if clockOf != nil && len(out[i].Tombstones) > 0 {
+				out[i].Clock = clockOf(ctx, on)
+			}
+		})
+	}
+	all.Wait()
+	return out
 }
 
 // evictedPoints is the backup points [retention.forgetEvicted] forgets: those of the
@@ -1636,13 +1670,16 @@ var (
 func (r *retention) tombstones(ctx context.Context, running *runningLog,
 	generation uint32) (tombs []statelog.Tombstone, read bool) {
 
-	return logTombstones(ctx, r.db, running.domain, running, generation)
+	return logTombstones(ctx, r.db, running.domain, running, generation, nil)
 }
 
-// evictionsInForce is [statelog.Standings.InForce] of running's log over rows.
+// evictionsInForce is [statelog.Standings.InForce] of running's log over rows, FOR NO LONGER THAN [lookTerm]:
+// whoever asks goes on with them unread, and a log that has no leader answers nothing.
 func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
 	rows []statelog.EvictionRow) ([]statelog.EvictionRow, error) {
 
+	ctx, cancel := context.WithTimeout(ctx, lookTerm)
+	defer cancel()
 	standings, err := statelog.NewStandings(ctx, running.domain, running.spec, running.standing(), db.Replicated().Reader())
 	if err != nil {
 		return nil, err
@@ -1657,9 +1694,10 @@ func evictionsInForce(ctx context.Context, db *store.DB, running *runningLog,
 //
 // ON A LOG BUILT AGAIN under these rows, or re-anchored past them, the live log's
 // own gates are asked ([statelog.Standings.InForce]) off running, nil on a node
-// that runs none.
+// that runs none. Not of a log that its caller has just asked and didn't hear, unheard
+// saying why: they are unread, and nobody waits for it again.
 func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, running *runningLog,
-	generation uint32) (tombs []statelog.Tombstone, read bool) {
+	generation uint32, unheard error) (tombs []statelog.Tombstone, read bool) {
 
 	if !domain.ClaimsIdentity() {
 		// ONLY AN IDENTITY-CLAIMING DOMAIN CARRIES EVICTIONS. A domain
@@ -1684,7 +1722,9 @@ func logTombstones(ctx context.Context, db *store.DB, domain statelog.Domain, ru
 	if err == nil && running != nil {
 		if gone := running.runner.StreamIdentity(); errors.Is(gone, statelog.ErrStreamRecreated) ||
 			errors.Is(gone, statelog.ErrGenerationPassed) {
-			rows, err = evictionsInForce(ctx, db, running, rows)
+			if err = unheard; err == nil {
+				rows, err = evictionsInForce(ctx, db, running, rows)
+			}
 		}
 	}
 	switch {

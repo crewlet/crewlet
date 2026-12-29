@@ -170,18 +170,18 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
-	gens, given, unread := s.fleetGenerations(t.Context(), rows, s.readFloors(t.Context()),
-		s.openLogs(), s.statsNow(), map[string]uint32{name: own.Generation})
-	if err := unread[name]; err != nil {
-		t.Fatalf("fleetGenerations: %v", err)
+	fleet := s.fleetGenerations(t.Context(), rows, s.readFloors(t.Context()),
+		s.openLogs(), s.statsNow(), map[string]uint32{name: own.Generation})[name]
+	if fleet.err != nil {
+		t.Fatalf("fleetGenerations: %v", fleet.err)
 	}
-	if gens[name] != own.Generation {
+	if fleet.newest != own.Generation {
 		t.Fatalf("the fleet is on generation %d of the tracker after node-x's eviction, "+
 			"want this node's %d — an evicted peer's generation is not the fleet's",
-			gens[name], own.Generation)
+			fleet.newest, own.Generation)
 	}
-	if held := given[name] > own.Generation; held != published {
-		t.Fatalf("its row is told apart as an evicted node's at %d, want that: %v", given[name], published)
+	if held := fleet.given > own.Generation; held != published {
+		t.Fatalf("its row is told apart as an evicted node's at %d, want that: %v", fleet.given, published)
 	}
 	// AND THE REFUSAL NO LONGER SENDS THIS NODE TO WAIT FOR A DONOR.
 	s.publishPositions(t.Context())

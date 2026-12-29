@@ -6299,8 +6299,9 @@ last of them.
 
 **`evictions_unreadable`** is `true` on an identity-claiming log's row when the
 answering node could not read that log's evictions while assembling the report
-(a failed store read, or its replicated estate closed for a snapshot adoption's
-rename or a shutdown), and absent otherwise. An unread log contributes no
+(a failed store read, its replicated estate closed for a snapshot adoption's
+rename or a shutdown, or a log that a reanchor on another node has left it behind
+on and that has no leader now), and absent otherwise. An unread log contributes no
 tombstone, so every node reads as **not** evicted there and stays counted (the
 trim's conservative side), and "not evicted" is then not an answer. Read it
 before concluding a node was readmitted; both `crewlet retention status` and

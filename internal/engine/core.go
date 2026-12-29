@@ -682,6 +682,10 @@ type ReplicationStatus struct {
 	// ([Engine.StateLogHydrated]).
 	Ready bool
 
+	// Unread is that it could not be told, so that it isn't ready says
+	// nothing of the copy.
+	Unread bool
+
 	// Detail is why it is not ready, in the loop's own words. Empty for a
 	// loop that is.
 	Detail string
