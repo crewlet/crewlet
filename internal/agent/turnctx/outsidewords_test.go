@@ -41,7 +41,9 @@ func TestWhoseWordsAreInATurnsWork(t *testing.T) {
 			t.Errorf("%s: the work has the words of %q, and in a phase of %q, want %q", name, got, in, tc.want)
 		}
 	}
-	if got := (&turnctx.Turn{WorkingFor: types.WithWords(lenas, "", hers)}).WordsOf(); got != hers {
+	nowhere := &turnctx.Turn{WorkingFor: types.WithWords(lenas, "", hers)}
+	nowhere.OutsideWords.Came(theOther)
+	if got := nowhere.WordsOf(); got != hers {
 		t.Errorf("a turn with nowhere to note any has the words of %q, want those that it brought", got)
 	}
 	if got := (*turnctx.Turn)(nil).WordsOf(); got != "" {

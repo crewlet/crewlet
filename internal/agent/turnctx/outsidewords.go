@@ -24,6 +24,9 @@ func NewOutsideWords() *OutsideWords { return &OutsideWords{} }
 
 // Came says that the words of the outsider that of names came to the turn.
 func (w *OutsideWords) Came(of string) {
+	if w == nil {
+		return
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.of = of
