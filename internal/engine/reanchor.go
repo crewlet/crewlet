@@ -434,7 +434,11 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// UNREADABLE IS NOT "no peers": that outage is when re-anchoring is most
 	// tempting and least justified, so RegisterReadable stays false and the
 	// permission refuses on it; the read's error goes no further.
-	rows, readErr := c.log.fleet.Positions(ctx)
+	//
+	// ONE NODE'S ROW THAT CAN'T BE READ HIDES THAT NODE ALONE: the others count as ever, or the force flag would
+	// give up what they hold without a word.
+	rows, unread, readErr := c.log.fleet.ReadablePositions(ctx)
+	in.UnreadRows = slices.DeleteFunc(slices.Clone(unread), func(node string) bool { return node == self })
 	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
@@ -540,7 +544,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	gone := func(ctx context.Context, nodes ...string) (map[string]bool, error) {
 		return c.log.goneOn(ctx, running.domain, running.spec, running.standing(), nodes, false)
 	}
-	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr, self)
+	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr != nil || slices.Contains(unread, self), self)
 	furthest := c.log.furthestRead(running.domain, own.Domains[domain].Stood, in.StreamCreatedAt)
 	stood := furthest.Stood
 	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
@@ -588,7 +592,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	}
 
 	if readErr == nil {
-		in.RegisterReadable = true
+		in.RegisterReadable = len(unread) == 0
 		highest := in.Generation // of in.Highest
 		for _, row := range rows {
 			if row.NodeID == self || evicted[row.NodeID] {
@@ -701,12 +705,11 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	return in, nil
 }
 
-// ownRow is node's last row in the register, of rows where those could be read: one of another node's that this
-// build can't decode doesn't hide what node's own says.
-func ownRow(ctx context.Context, fleet coord.PositionRegister, rows []coord.NodePositions, unread error,
+// ownRow is node's last row in the register, of rows, or asked for alone where its isn't known to be among them: unlisted.
+func ownRow(ctx context.Context, fleet coord.PositionRegister, rows []coord.NodePositions, unlisted bool,
 	node string) (coord.NodePositions, error) {
 
-	if unread != nil {
+	if unlisted {
 		row, _, err := fleet.PositionsOf(ctx, node)
 		return row, err
 	}

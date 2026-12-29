@@ -84,8 +84,8 @@ func WalkRemedy(fault error) string {
 	}
 	var row *coord.UnreadableRow
 	if errors.As(fault, &row) {
-		return fmt.Sprintf("%s's row in the positions register can't be read, and asking again reads the same. Start %[1]s, "+
-			"which writes it again. If it runs already, it is a newer build than this node: upgrade this one", row.Node)
+		return fmt.Sprintf("%s's row in the positions register can't be read, and asking again reads the same. %s", row.Node,
+			rowsReadAgain([]string{row.Node}))
 	}
 	var missing *MissingRecord
 	if !errors.As(fault, &missing) {

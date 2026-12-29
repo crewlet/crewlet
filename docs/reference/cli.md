@@ -2937,7 +2937,10 @@ toward neither this rule nor the next. Otherwise only the most caught-up node
 on the stream its rows came from may run it, among the peers holding history
 the log does not (a peer whose checkpoint record the log holds is not weighed), and the refusal names the peer further along; `-force`
 overrides that rule, and
-an unreadable positions register. It overrides a re-anchored peer only where this
+an unreadable positions register. Where only some nodes' rows can't be read, the
+refusal names those nodes, what makes their rows read again, and every other node
+that is further along: `-force` gives up what each of them holds, and the answer
+says so. It overrides a re-anchored peer only where this
 node can evict nobody, and the refusal says so: on a log
 that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
 on one that ends before this node's rows do, on one that begins past them, or on
