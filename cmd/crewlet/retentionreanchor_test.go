@@ -511,6 +511,15 @@ func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 		t.Errorf("forced past node-d it answers %v and says:\n%s", err, stdout)
 	}
 	delete(node.reanchorMore, "writes_wait_on")
+	const unread = "node-x's row in the positions register can't be read, so nobody can say how far it had read"
+	if strings.Contains(stdout, unread) {
+		t.Errorf("it speaks of a row that can't be read, and there is none:\n%s", stdout)
+	}
+	node.reanchorMore["rows_unread"] = []string{"node-x"}
+	if stdout, _, err = cli(t, append(confirmed, "-force")...); err != nil || !strings.Contains(stdout, unread) {
+		t.Errorf("past a row that can't be read it answers %v and says:\n%s", err, stdout)
+	}
+	delete(node.reanchorMore, "rows_unread")
 	delete(node.reanchorMore, "read_before")
 	node.reanchorMore["email_stopped"] = true
 	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") ||

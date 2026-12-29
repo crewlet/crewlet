@@ -101,8 +101,10 @@ func (h *CodeHost) Change(address string) (codehost.Change, bool) {
 
 // ChangeOf is change number of r.
 func (h *CodeHost) ChangeOf(r codehost.Repository, number int) codehost.Change {
-	page, _ := h.job().Page(r.Path, number, h.settings()) // Without what it needs the company has no repository there.
-	return codehost.Change{Repository: r, Number: number, Name: h.job().Written(r.Path, number), Address: page}
+	job, settings := h.job(), h.settings()
+	page, _ := job.Page(r.Path, number, settings) // Without what it needs the company has no repository there.
+	home, _ := job.RepositoryPage(r.Path, settings)
+	return codehost.Change{Repository: r, Number: number, Name: job.Written(r.Path, number), Address: page, RepositoryPage: home}
 }
 
 // Settled is the change that a delivery says was merged or closed.

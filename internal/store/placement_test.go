@@ -295,6 +295,13 @@ var nodeEstatePlacements = []placement{
 			"judged against the file that replaced it.",
 	},
 	{
+		Table: "statelog_peer_shown",
+		Why: "What THIS node last read of a peer's row that it refuses a log " +
+			"over or that can't be read any more, for a start beside that row. " +
+			"What it judges by it is its own rows, and has to outlive the " +
+			"replicated file.",
+	},
+	{
 		Table: "statelog_read_to",
 		Why: "How far THIS node ever read each log, which it holds its rows " +
 			"to once its replicated file was lost or replaced: beside that " +

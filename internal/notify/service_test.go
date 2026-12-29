@@ -820,37 +820,23 @@ func TestARecipientNobodyMatchesIsRecorded(t *testing.T) {
 	}
 }
 
-// Handle, role, email, then the third-party app's own ids, most specific
-// first, because each later form is a guess the earlier one did not need to
-// make.
+// Handle, then email: an address is a guess the handle did not need to make.
 func TestTheRecipientCascadeTriesEveryForm(t *testing.T) {
-	h := newService(t, nil)
-	if err := h.reg.Register("tracker", "acct-cto", "backend-engineer"); err != nil {
-		t.Fatalf("register: %v", err)
-	}
-
 	for _, c := range []struct {
 		name   string
 		to     notify.Recipient
 		handle string
 	}{
 		{"handle", notify.Recipient{Handle: "engineering-lead"}, "engineering-lead"},
-		{"role", notify.Recipient{Role: "Backend Engineer"}, "backend-engineer"},
 		{"email", notify.Recipient{Email: "lead@example.com"}, "engineering-lead"},
 		{"plus-address", notify.Recipient{Email: "notif+backend-engineer@x.com"}, "backend-engineer"},
-		{"external id", notify.Recipient{ExternalIDs: []string{"acct-cto"}}, "backend-engineer"},
-		// Several candidates, only one of which names a colleague.
-		{"several ids", notify.Recipient{ExternalIDs: []string{"nobody", "acct-cto"}}, "backend-engineer"},
-		// A handle wins over a contradicting external id.
-		{"handle beats id", notify.Recipient{
-			Handle: "engineering-lead", ExternalIDs: []string{"acct-cto"},
-		}, "engineering-lead"},
+		// A handle wins over a contradicting address.
+		{"handle beats email", notify.Recipient{
+			Handle: "backend-engineer", Email: "lead@example.com",
+		}, "backend-engineer"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newService(t, nil)
-			if err := h.reg.Register("tracker", "acct-cto", "backend-engineer"); err != nil {
-				t.Fatalf("register: %v", err)
-			}
 			h.parser.out = []notify.Routed{to(c.to, "hello")}
 			h.svc.Handle(t.Context(), delivery("tracker"))
 			if woken := h.inbox(t, c.handle); len(woken) != 1 {

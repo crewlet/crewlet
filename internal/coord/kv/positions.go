@@ -161,9 +161,7 @@ func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
 	if err := json.Unmarshal(value, &row); err != nil {
-		return row, fmt.Errorf("%w: %s: the trim takes a minimum across these rows, so a row "+
-			"skipped here raises that minimum and deletes records a node "+
-			"still needs: %w", coord.ErrPositionsUnreadable, key, err)
+		return row, &coord.UnreadableRow{Node: nodeOf(key), Err: err}
 	}
 	row.StoredAt = stored
 	return row, nil
