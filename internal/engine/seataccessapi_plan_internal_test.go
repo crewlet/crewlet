@@ -10,7 +10,9 @@ import (
 )
 
 // accessCompany is kind's access query over a company with the SRE on Jira
-// and the CTO on nothing, under a case's integrations.
+// and the CTO on nothing, under a case's integrations. Those name its revision too:
+// no two documents share one, and the engine keeps what a connection offers by it,
+// so cases on one revision are answered from each other's.
 func accessCompany(t *testing.T, kind integration.Kind, integrations string) setupapi.AccessQuery {
 	t.Helper()
 	cfg, err := config.ParseCompany([]byte(`{
@@ -30,7 +32,7 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
-	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: "rev-1"}
+	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: integrations}
 }
 
 // handedInJira is Jira connected with nothing for the engine to provision by, so
