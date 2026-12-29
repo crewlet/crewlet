@@ -284,3 +284,37 @@ func TestOnlyAFittingSPFProvesTheWayIn(t *testing.T) {
 		}
 	})
 }
+
+// WHOEVER ASKS AND IS GONE BEFORE THE BOOK ANSWERS leaves no warning: nobody is told how email stands, and
+// the book did nothing wrong. A page that is closed or asks anew does that all day long.
+//
+// Mutation: warn of that too, or of no book at all.
+func TestABookIsUnreadOnlyForWhoeverStillAsks(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		c := emailCompany(t, emailDoc)
+		e, b := readyEmailNode(t, coordmem.NewFleet(), "node-a", c), newAskedBook(c)
+		e.email.book, b.unread, b.uncounted = b, errors.New("no data node answers"), errors.New("no data node answers")
+		warned := func(ctx context.Context) (n int) {
+			t.Helper()
+			before := len(logs.records(t))
+			if way, budgets := e.emailInBook(ctx); way.Answer != coord.MailCantTell || budgets != nil {
+				t.Errorf("a book that says nothing answers %+v and %+v", way, budgets)
+			}
+			for _, line := range logs.records(t)[before:] {
+				if line["msg"] == "email_book_unread" {
+					n++
+				}
+			}
+			return n
+		}
+		if n := warned(t.Context()); n != 2 {
+			t.Errorf("a book that says neither of the two is told in %d warnings, want 2", n)
+		}
+		gone, leaves := context.WithCancel(t.Context())
+		leaves()
+		if n := warned(gone); n != 0 {
+			t.Errorf("whoever had left by then is told in %d warnings, want none", n)
+		}
+	})
+}
