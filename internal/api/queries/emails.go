@@ -102,8 +102,8 @@ type EmailParty struct {
 	Seat string `json:"seat,omitempty"`
 	// Proof is what proves the address.
 	Proof string `json:"proof,omitempty"`
-	// Doubt says what nothing shows of an outsider's email: that the person of the company whose
-	// address they have sent it, and that they sent it to the company at all.
+	// Doubt says what nothing shows of an outsider's email: that it is from the person of the
+	// company whose address it has, and that its writer sent it to the company at all.
 	Doubt string `json:"doubt,omitempty"`
 }
 

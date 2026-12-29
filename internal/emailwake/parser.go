@@ -226,8 +226,8 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has
 // it now. There is none for an email whose writer has got the fixed sentence, which nothing
-// goes after, or has waited so long that it is what they get next, nor for a stray whose day is over
-// as well. There is none for one of a site that a run took while it signed up there, or that the
+// goes after, or has waited so long that it is what they get next, and none for a stray whose day
+// is over. There is none for one of a site that a run took while it signed up there, or that the
 // company lists no more. And there is none for one whose other words were written meanwhile or are
 // wanted no longer.
 //

@@ -72,8 +72,8 @@ type emailRead struct {
 	To        string `json:"to,omitempty" untrusted:"name"`
 	Name      string `json:"name,omitempty" untrusted:"name"`
 	Colleague string `json:"colleague,omitempty"`
-	// Doubt is what nothing shows of an outsider's email: that the colleague whose address it has sent
-	// it ([email.Party.Doubt]), and that its writer sent it to the company ([email.Message.Stray]).
+	// Doubt is what nothing shows of an outsider's email: that it is from the colleague whose address
+	// it has ([email.Party.Doubt]), and that its writer sent it to the company ([email.Message.Stray]).
 	Doubt    string    `json:"doubt,omitempty"`
 	At       time.Time `json:"at"`
 	Subject  string    `json:"subject,omitempty" untrusted:"name"`
