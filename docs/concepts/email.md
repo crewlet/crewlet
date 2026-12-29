@@ -583,7 +583,7 @@ An administrator stops email with [`crewlet email stop`](../reference/cli.md#cre
 
 A person's stop gives way to each of the three, and they are named in its reason. The engine's own stands with its reason and date and gains a loss or a reanchor that comes later, so whoever has looked already has to look anew: `crewlet email resume` lifts only the stop it showed.
 
-**Nobody notices what only a node had read that is down.** Where each node stands comes back with the broker, so until that node starts the others take and send email on what is left. Nor does anybody notice a whole machine put back from a disk image, its broker and databases together: its log and its rows agree. So stop email yourself, with `crewlet email stop`, before you put a broker back by hand and before the email of such a machine goes on.
+**Nobody notices what only a node had read that is down.** Where each node stands comes back with the broker, so until that node starts the others take and send email on what is left. Nor does anybody notice a whole machine put back from a disk image, its broker and databases together: its log and its rows agree. So whoever puts a broker or a machine back by hand stops email [before a node starts on it](../guides/backup.md#restoring-by-hand), or with `crewlet email stop` as soon as one runs. The stop is kept on that broker too, so one from before it was put back is gone.
 
 **It wins over the switch until an administrator lifts it**, and lifting it turns nothing on. The first stop stands: a second one changes nothing and is told who stopped email and why. A lift names the stop it lifts, so nobody lifts one they never saw. A node cut off from the coordination store keeps what it last read.
 
