@@ -3,7 +3,10 @@ package setup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -234,7 +238,7 @@ func TestAFailedPassIsRecordedRatherThanForgotten(t *testing.T) {
 	if run.EndedAt == nil {
 		t.Error("a finished run carries no end time")
 	}
-	got, ok := r.Get("run-1")
+	got, ok := r.Get(integration.KindSSH, "run-1")
 	if !ok || got.State != RunFailed {
 		t.Error("the failed run is not retrievable by id")
 	}
@@ -683,5 +687,173 @@ func TestBaseKeyIsTheKeyHandedOrTheOneWithNoPublicListener(t *testing.T) {
 	if got := BaseKey(public.WebhookBaseKey()); got != "api.public.external_url" {
 		t.Errorf("BaseKey(%q) = %q: a key handed over was replaced",
 			public.WebhookBaseKey(), got)
+	}
+}
+
+// told is a pass that finds what it is told to.
+type told struct {
+	kind  integration.Kind
+	found []integration.Finding
+	err   error
+}
+
+func (p *told) Kind() integration.Kind { return p.kind }
+
+func (p *told) Run(context.Context, PassInput) ([]integration.Finding, error) { return p.found, p.err }
+
+// remembered is what the runner's memory of kind says, newest first: each run's id,
+// its cause and how many things it found.
+func remembered(r *Runner, kind integration.Kind) []string {
+	var out []string
+	for _, run := range r.Recent(kind) {
+		out = append(out, fmt.Sprintf("%s %s %s %d", run.ID, run.Cause, run.State, len(run.Findings)))
+	}
+	return out
+}
+
+// THE LOOP'S PASSES ARE REMEMBERED BESIDE A PERSON'S, and its pass that found what
+// its last one did takes that one's row: ten rows are ten changes. A person's has a
+// row of its own, whatever it found, and so has the loop's first after it.
+//
+// Mutations: remember no pass of the loop's; give each a row; let the loop's take a
+// person's row; let a person's take the loop's.
+func TestTheLoopsPassTakesTheRowOfItsLastOneThatFoundTheSame(t *testing.T) {
+	t.Parallel()
+	now := pinnedNow()
+	pass := &told{kind: "desk"}
+	r := NewRunner([]Pass{pass}, nil, func() time.Time { now = now.Add(time.Second); return now })
+	missing := []integration.Finding{{Kind: integration.FindingIngressBlocked, Detail: "no webhook"}}
+	other := []integration.Finding{{Kind: integration.FindingIngressBlocked, Detail: "a webhook that points elsewhere"}}
+	loop := func(id string, found []integration.Finding, err error) {
+		t.Helper()
+		pass.found, pass.err = found, err
+		if got, gone := r.Converge(t.Context(), pass, PassInput{By: iam.Actor{Name: "reconcile loop"}}, id); !errors.Is(gone, err) || len(got) != len(found) {
+			t.Fatalf("Converge = %v, %v, want what the pass found", got, gone)
+		}
+	}
+	person := func(id string, cause Cause, found []integration.Finding) {
+		t.Helper()
+		pass.found, pass.err = found, nil
+		if _, err := runPass(t, r, "desk", PassInput{Cause: cause, By: iam.Actor{Name: "jane"}}, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := errors.New("the app refused this pass")
+
+	// WHAT WAS MADE AT ONCE READS AS MADE AT ONCE, however often it is looked at
+	// after: the row has the last look's times, and says since when it has been so.
+	person("save", CauseSave, missing)
+	loop("l1", nil, nil)
+	first := r.Recent("desk")[0]
+	if first.Since != nil {
+		t.Errorf("one pass alone in its row says it has been so since %v", first.Since)
+	}
+	for _, id := range []string{"l2", "l3"} {
+		loop(id, nil, nil)
+		again := r.Recent("desk")[0]
+		if !again.EndedAt.Equal(now) || !again.StartedAt.Equal(now.Add(-time.Second)) {
+			t.Errorf("after %s the row reads %v to %v, want the last one's times, up to %v", id, again.StartedAt, again.EndedAt, now)
+		}
+		if again.Since == nil || !again.Since.Equal(first.StartedAt) {
+			t.Errorf("after %s the row says it has been so since %v, want %v", id, again.Since, first.StartedAt)
+		}
+	}
+	person("check", CauseCheck, nil)
+	person("again", CauseCheck, nil)
+	loop("l4", nil, nil)
+	loop("l5", missing, nil)
+	loop("l6", other, nil)
+	loop("l7", nil, refused)
+	loop("l8", nil, refused)
+	loop("l9", nil, errors.New("the app is down"))
+
+	want := []string{
+		"l9 loop failed 0", "l7 loop failed 0", "l6 loop done 1", "l5 loop done 1", "l4 loop done 0",
+		"again check done 0", "check check done 0", "l1 loop done 0", "save save done 1",
+	}
+	if got := remembered(r, "desk"); !slices.Equal(got, want) {
+		t.Errorf("the runner remembers\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, run := range r.Recent("desk") {
+		if shared := run.ID == "l1" || run.ID == "l7"; shared != (run.Since != nil) {
+			t.Errorf("%s says it has been so since %v; only l1 and l7 share their rows", run.ID, run.Since)
+		}
+		if by := map[bool]string{false: "jane"}[run.Cause == CauseLoop]; run.By != by {
+			t.Errorf("%s says it was started by %q, want %q", run.ID, run.By, by)
+		}
+	}
+
+	// A LOOK AT A CONNECTION THAT IS GONE is no pass over it.
+	loop("gone", nil, fmt.Errorf("desk: %w", integration.ErrNotConfigured))
+	if got := remembered(r, "desk"); !slices.Equal(got, want) {
+		t.Errorf("a pass that had nothing to look at is remembered: %v", got)
+	}
+}
+
+// EACH CONNECTION HAS TEN OF ITS OWN: one that changes all the time pushes out none of
+// another's.
+//
+// Mutation: bound them all together, or not at all.
+func TestEachConnectionKeepsItsOwnLastTenPasses(t *testing.T) {
+	t.Parallel()
+	quiet, busy := &told{kind: "quiet"}, &told{kind: "busy"}
+	r := NewRunner([]Pass{quiet, busy}, nil, pinnedNow)
+	if _, err := runPass(t, r, "quiet", PassInput{Cause: CauseSave}, "kept"); err != nil {
+		t.Fatal(err)
+	}
+	for n := range 5 * maxRuns {
+		busy.found = []integration.Finding{{Kind: integration.FindingIngressBlocked, Detail: strconv.Itoa(n)}}
+		if _, err := r.Converge(t.Context(), busy, PassInput{}, strconv.Itoa(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := r.Get("quiet", "kept"); !ok {
+		t.Error("one connection's passes pushed out another's")
+	}
+	runs := r.Recent("busy")
+	if len(runs) != maxRuns || runs[0].ID != strconv.Itoa(5*maxRuns-1) || runs[maxRuns-1].ID != strconv.Itoa(4*maxRuns) {
+		t.Errorf("the runner remembers %v, want the last %d", remembered(r, "busy"), maxRuns)
+	}
+	if _, ok := r.Get("quiet", runs[0].ID); ok {
+		t.Error("a pass is answered for a connection it was not of")
+	}
+}
+
+// A RUN THAT IS READ IS A COPY: the pass goes on while a reader's answer is written.
+//
+// Mutation: hand out the runner's own.
+func TestAReadOfARunningPassStaysAsItWasRead(t *testing.T) {
+	t.Parallel()
+	gate := newGate("desk")
+	r := NewRunner(nil, nil, pinnedNow)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Converge(t.Context(), gate, PassInput{}, "one")
+		done <- err
+	}()
+	<-gate.entered
+	read := r.Recent("desk")
+	if len(read) != 1 || read[0].State != RunRunning {
+		t.Fatalf("while it runs, the runner says %v", read)
+	}
+	close(gate.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if read[0].State != RunRunning || read[0].EndedAt != nil {
+		t.Errorf("what was read changed to %v", read[0])
+	}
+	if now, ok := r.Get("desk", "one"); !ok || now.State != RunDone {
+		t.Errorf("once it ended, the runner says %v", now)
+	}
+}
+
+// NO RUNNER REMEMBERS NOTHING, AND THE PASS RUNS.
+func TestTheLoopsPassRunsWithNoRunner(t *testing.T) {
+	t.Parallel()
+	var r *Runner
+	pass := &told{kind: "desk", found: []integration.Finding{{Kind: integration.FindingIngressBlocked}}}
+	if found, err := r.Converge(t.Context(), pass, PassInput{}, "one"); err != nil || len(found) != 1 {
+		t.Errorf("Converge = %v, %v", found, err)
 	}
 }
