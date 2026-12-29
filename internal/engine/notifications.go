@@ -658,13 +658,3 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 		chatStatus.Stop(ctx)
 	}
 }
-
-// errorText renders a third-party app reconcile failure for a log line,
-// including "it built but produced nothing", which carries no error. Shared
-// by every integration reconciler so the wording cannot drift.
-func errorText(err error) string {
-	if err == nil {
-		return "the wiring produced no parser"
-	}
-	return err.Error()
-}

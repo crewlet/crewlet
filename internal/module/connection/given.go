@@ -29,7 +29,7 @@ func (c *Connection) StoredWithin(read Lookup, seen Seen) func(ctx context.Conte
 		lane := seataccess.Lane(c.Name)
 		own := c.agents()[agent]
 		want := own.want
-		held := within(lane, want, rec.Lanes[lane].Observed, c.Module.Reach())
+		held := within(want, rec.Lanes[lane].Observed, c.Module.Reach())
 		if len(want.Scope) > 0 && len(held.Scope) == 0 {
 			// NONE OF WHAT IT IS NARROWED TO IS THERE YET. Left out, that would be a
 			// request for all there is.
@@ -48,7 +48,7 @@ func (c *Connection) StoredWithin(read Lookup, seen Seen) func(ctx context.Conte
 //
 // AN ACCOUNT NOBODY HAS SEEN YET is asked for as wanted: there is nothing to lose, and
 // the vendor's no counts as not yet.
-func within(lane seataccess.Lane, want seataccess.Desired, seen seataccess.Observed, reach *module.Scope) seataccess.Desired {
+func within(want seataccess.Desired, seen seataccess.Observed, reach *module.Scope) seataccess.Desired {
 	if !seen.Exists {
 		return want
 	}

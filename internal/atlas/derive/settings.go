@@ -158,14 +158,14 @@ var errNoHost = errors.New("not an address with a host")
 // specific identifier the settings carry, or by the vendor alone where they
 // carry none; id is the vendor's own account id, where the settings carry one.
 func (b *builder) account(where string, vendor atlas.Vendor, name, id, label string,
-	capabilities ...atlas.Capability) (atlas.Ref, bool) {
+	capabilities ...atlas.Capability) {
 	key := string(vendor)
 	if name = strings.TrimSpace(name); name != "" && !b.reference(where, name) {
 		key += "/" + name
 	}
 	r, ok := b.ref(where, atlas.KindAccount, key)
 	if !ok {
-		return r, false
+		return
 	}
 	if b.kind != "" {
 		b.accounts[b.kind] = r
@@ -177,7 +177,6 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 	for _, capability := range capabilities {
 		b.says(where, r, atlas.FactCapability, string(capability))
 	}
-	return r, true
 }
 
 // connection claims the account a connection to an installed module is.

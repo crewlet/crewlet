@@ -178,6 +178,8 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 // prove is the gate the whole package rests on, by a module's file, with three
 // answers: 503 with nothing to check against or something that cannot check, 401
 // for a delivery that is not proven.
+//
+//nolint:unparam // a verified has one value; that a caller holds one is what it says
 func (r *Receiver) prove(w http.ResponseWriter, req *http.Request, hook *module.Webhook, d deliver.Delivery) (verified, bool) {
 	ctx := req.Context()
 	connection, agent := req.PathValue("connection"), req.PathValue("agent")
