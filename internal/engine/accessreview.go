@@ -802,12 +802,12 @@ func waitingRun(run sandbox.PendingRun) accessreview.Run {
 	return out
 }
 
-// withdrawDeps is what withdraw_ask adds to a seat's tracker tools: the
+// withdrawDeps is what withdraw_ask adds to the tracker tools of a seat of c: the
 // tracker's writer resolving a question as its author, and the answer desk a
 // run's withdrawal is delivered by.
-func (e *Engine) withdrawDeps() builtin.WithdrawDeps {
+func (e *Engine) withdrawDeps(c *Company) builtin.WithdrawDeps {
 	out := builtin.WithdrawDeps{Chart: ChartAuthorityOf(e), Clock: e.FleetTime()}
-	if halves, ok := e.trackerHalves(); ok {
+	if halves, ok := e.agentTracker(c); ok {
 		out.Resolver = func(actor builtin.Actor) builtin.AskResolver { return halves.as(actor) }
 	}
 	if e.backends != nil && e.backends.Fleet != nil && e.backends.Queue != nil {

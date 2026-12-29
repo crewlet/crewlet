@@ -47,10 +47,10 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	if e.skills != nil {
 		deps.ToolSkills = e.skills
 	}
-	// THE AUTHORITY DECISION, over the chart READ PER CALL: a seat's tools
-	// are cloned into its lease and an apply does not rebuild the clone, so a
-	// decision holding this epoch's chart would refuse a seat its own work
-	// after a reorganisation. [ChartAuthorityOf] asks the engine each time.
+	// THE AUTHORITY DECISION, over the chart READ PER CALL: a turn keeps the
+	// tools it began with over an apply, so a decision holding this epoch's
+	// chart would refuse a seat its own work after a reorganisation.
+	// [ChartAuthorityOf] asks the engine each time.
 	deps.Authorize = builtin.Decide(ChartAuthorityOf(e), e.FleetTime())
 	// AND WHO EACH TURN ACTS FOR, bound by the gate to every call in a turn
 	// somebody woke: each app verb is held to the apps that somebody uses
@@ -61,7 +61,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// AND WITHDRAWING A SEAT'S OWN QUESTION (ADR-0111): resolved as its
 	// author through the tracker's writer, and a run's answered through the
 	// desk every answer by turn is delivered by.
-	deps.Withdraw = e.withdrawDeps()
+	deps.Withdraw = e.withdrawDeps(c)
 	// THE ARTIFACTS TOOLS, over the operator catalogue's deps: every data
 	// node runs the artifacts domain, so they depend on the node taking
 	// uploads, not on the company's native halves.
@@ -77,7 +77,7 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// reaches the repositories through the nodes that hold them. Registered
 	// for every seat; the writes are offered only to a seat whose code tier
 	// writes ([Company.withheldFrom]).
-	deps.Code = CodeToolDeps(e)
+	deps.Code = e.codeDeps(c)
 	// AND THE HEALTH TOOLS: registered for every seat, offered only to one
 	// whose role carries the health grant ([Company.withheldFrom]).
 	deps.Health = HealthToolDeps(e)
