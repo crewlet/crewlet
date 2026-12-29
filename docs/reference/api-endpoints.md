@@ -6252,7 +6252,8 @@ refusal's sentence. **`writes_refused`** is present while the node serves the
 domain's reads and refuses its writes: `code` `log_truncated`, with `detail`
 naming the peer whose rows hold records the log lost, or saying that email
 isn't [stopped](../concepts/email.md#stopping-it-at-once) yet for what the log
-of the agents' email lost. Both are the answering node's own facts, like the
+of the agents' email lost. While the node can't tell whether that log lost any,
+the `code` is `floor_unknown`. Both are the answering node's own facts, like the
 replica block.
 
 **`lost_records`** is present while the answering node finds that the log lost

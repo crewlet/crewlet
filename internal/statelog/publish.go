@@ -106,7 +106,9 @@ type Voids interface {
 // Truncated answers for a PEER whose rows hold records the log lost
 // ([ErrLogTruncated]): a write from here is one that peer's restored reanchor
 // would apply nowhere, so every write refuses on it but a node gate, the
-// gesture that ends it ([Request.NodeGate]).
+// gesture that ends it ([Request.NodeGate]). On the log of emails it answers
+// too until email is stopped for what the log lost, and while this node can't
+// tell whether it lost any ([TruncatedReason]).
 type Identity interface {
 	StreamIdentity() error
 	Truncated() error
@@ -1666,8 +1668,9 @@ func (p *Publisher) checkTruncated(req Request) error {
 	}
 }
 
-// TruncatedReason is why a write is refused over what [Identity.Truncated] answers: the log lost records
-// ([ErrLogTruncated]), or this node can't tell yet whether it did, which clears by itself.
+// TruncatedReason is why a write is refused over what [Identity.Truncated] answers:
+// the log lost records ([ErrLogTruncated]), or this node can't tell yet whether it
+// did, which clears by itself.
 func TruncatedReason(err error) Reason {
 	if errors.Is(err, ErrLogTruncated) {
 		return ReasonLogTruncated
