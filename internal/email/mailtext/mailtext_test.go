@@ -218,6 +218,19 @@ func TestAnAddressStandsInATextWhole(t *testing.T) {
 		{"tom@parts.example", "tom+rungs@parts.example", false},
 		{"o'neil@parts.example", "neil@parts.example", false},
 		{"tom@xn--mller-kva.example", "tom@muller.example", false},
+		{"rgen@parts.example", "jürgen@parts.example", false},
+		{"rgen@parts.example", "jürgen@parts.example", false},
+		{"tom@parts.example", "big%tom@parts.example", false},
+		{"tom@parts.example", "tom@parts.exampleü.evil.example", false},
+		{"tom@parts.example", "tom@parts.example_.evil.example", false},
+		{"tom@parts.example.com", "tom@parts.example.com.evil.example", false},
+
+		// What a list, a table or another language puts right beside one is no part of it.
+		{"tom@parts.example", "7|tom@parts.example|Berlin", true},
+		{"tom@parts.example", "user.email=tom@parts.example", true},
+		{"tom@parts.example", "{tom@parts.example}, `tom@parts.example`", true},
+		{"tom@parts.example", "tom@parts.example에게 보내세요", true},
+		{"tom@parts.example", "שלח ל-tom@parts.example", true},
 	} {
 		a, err := mailtext.ParseAddress(c.address)
 		if err != nil {
@@ -229,6 +242,26 @@ func TestAnAddressStandsInATextWhole(t *testing.T) {
 	}
 	if (mailtext.Address{}).StandsIn("@") {
 		t.Error("no address stands in a text")
+	}
+}
+
+// Whoever takes an address out of a text takes it out wherever it stands there, and nothing else: none of it
+// is read there afterwards.
+//
+// Mutation: take the first one alone, or a part of a longer one.
+func TestAnAddressIsTakenOutWhereverItStands(t *testing.T) {
+	t.Parallel()
+	a, err := mailtext.ParseAddress("tom@parts.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "<tom@parts.example>, big.tom@parts.example, mailto:tom@parts.example?subject=x and Tom@Parts.Example."
+	const want = "<[..]>, big.tom@parts.example, mailto:[..]?subject=x and [..]."
+	if got := a.Without(text, "[..]"); got != want || a.StandsIn(got) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := (mailtext.Address{}).Without(text, "[..]"); got != text {
+		t.Errorf("no address was taken out of it: %q", got)
 	}
 }
 
