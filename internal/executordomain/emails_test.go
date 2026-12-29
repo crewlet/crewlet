@@ -224,7 +224,8 @@ func TestAConversationGoesOnWithTheTurnsItsNextOneMaySee(t *testing.T) {
 		names[turn] = name
 		if session {
 			c := newCaptureOf("ana", conversation, turn, 1, 1<<20, 64<<20)
-			c.Emails = emails
+			// READ AS IT BEGAN, so that the newest is the one that the line goes on with.
+			c.Emails, c.ReadThrough = emails, n.waiter.Reached()
 			n.recorded(c)
 		}
 		if _, err := n.writer.End(t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn, Emails: emails,

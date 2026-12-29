@@ -1869,8 +1869,11 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 			in[0] = reflect.ValueOf(t.Context())
 			for j := 1; j < len(in); j++ {
 				in[j] = reflect.Zero(m.Type().In(j))
-				if in[j].Type() == reflect.TypeFor[executorkeep.EmailSight]() {
-					in[j] = reflect.ValueOf(sightOf) // a turn's read that names no bound is refused unasked
+				switch in[j].Type() { // a turn's read that names no bound is refused unasked
+				case reflect.TypeFor[executorkeep.EmailSight]():
+					in[j] = reflect.ValueOf(sightOf)
+				case reflect.TypeFor[executordomain.HeadSight]():
+					in[j] = reflect.ValueOf(executordomain.HeadSight{Emails: sightOf})
 				}
 			}
 			before := len(asker.requests())
