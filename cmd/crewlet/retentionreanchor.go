@@ -317,16 +317,15 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			"this node's rows hold that, and it's given up, as you accepted.\n", answer.Over, answer.Lost)
 	}
 	if answer.Over > 0 {
-		who := "another node"
+		who := fmt.Sprintf("another node comes back from generation %d", answer.Over)
 		if len(answer.Holders) > 0 {
 			nodes := make([]words.Said, len(answer.Holders))
 			for i, node := range answer.Holders {
 				nodes[i] = words.Said(node)
 			}
-			who = words.Or(nodes)
+			who = words.Or(nodes) + " comes back"
 		}
-		fmt.Fprintf(stdout, "If %s comes back from generation %d now, it takes this node's rows. What only its "+
-			"own held is lost then.\n", who, answer.Over)
+		fmt.Fprintf(stdout, "If %s now, it takes this node's rows. What only its own held is lost then.\n", who)
 	}
 	if answer.Then > 0 {
 		fmt.Fprintf(stdout, "Only evicted nodes went on into generation %d, where this node stops again. Re-anchor "+

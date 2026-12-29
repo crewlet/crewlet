@@ -404,8 +404,20 @@ func (in ReanchorInputs) apartFrom(others []string, themselves bool, none, stale
 // furthest is which of nodes holds the most that these rows lack, "" where none does.
 //
 // A LATER GENERATION OF THE LIVE LOG COMES FIRST, however low its sequence: whoever opened it gave up what
-// the older rows held beyond it. Where no record of it is left on the log, only its rows have what it wrote.
+// the older rows held beyond it. Where no record of it is left on the log, only its rows have what it wrote. BUT AFTER WHO
+// HOLDS WHAT THE LOG LOST ([ReanchorInputs.keepMost]), which nobody else can bring back.
 func (in ReanchorInputs) furthest(nodes []string) string {
+	most := in.keepMost(nodes)
+	own := slices.Contains(most, in.Node)
+	nodes = slices.DeleteFunc(most, func(node string) bool { return node == in.Node })
+	if keep := in.furthestOf(nodes); keep != "" || own {
+		return keep
+	}
+	return slices.Min(nodes)
+}
+
+// furthestOf is [ReanchorInputs.furthest] by how far the rows of each go.
+func (in ReanchorInputs) furthestOf(nodes []string) string {
 	var later []GivenUp
 	for _, peer := range in.Peers {
 		if peer.Live && peer.Generation > in.Generation && slices.Contains(nodes, peer.Node) {
@@ -456,12 +468,20 @@ func (in ReanchorInputs) Passes() []string {
 	return slices.DeleteFunc(slices.Compact(past), func(node string) bool { return node == "" || node == in.Node })
 }
 
-// fuller is the peers on the log whose rows hold what these lack all the same: what a trim took before these read it, or
-// what a reanchor was opened over that these don't know and those went through ([Followed.keptBy]).
+// fuller is the peers whose rows hold what these lack though nothing of theirs lies past these: what a trim took before these
+// read it, or what a reanchor was opened over that these don't know, IN WHICHEVER GENERATION THEY STAND ([Followed.holding]).
 func (in ReanchorInputs) fuller() []GivenUp {
-	return slices.DeleteFunc(slices.Clone(in.OnLog), func(g GivenUp) bool {
-		return (!in.below() || !in.beyond(g)) && len(in.Followed.keptBy(g.Generation, in.StreamCreatedAt)) == 0
-	})
+	fuller := slices.DeleteFunc(slices.Clone(in.OnLog), func(g GivenUp) bool { return !in.below() || !in.beyond(g) })
+	for _, g := range in.Followed.holding() {
+		of := func(other GivenUp) bool { return other.Node == g.Node }
+		if !slices.ContainsFunc(slices.Concat(givenOf(in.further()), fuller, in.Passed), of) &&
+			!slices.Contains(in.ReanchoredPeers, g.Node) &&
+			!slices.ContainsFunc(in.FurtherOnDeleted, func(p FurtherPeer) bool { return p.Node == g.Node }) &&
+			!slices.ContainsFunc(in.Elsewhere, func(e ReanchoredElsewhere) bool { return e.Peer == g.Node }) {
+			fuller = append(fuller, g)
+		}
+	}
+	return fuller
 }
 
 // givenUp is the peers' rows that a forced reanchor gives up, and what peers had read that lost theirs.

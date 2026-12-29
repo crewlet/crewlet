@@ -1094,7 +1094,7 @@ func TestARecordWithNoWriterNamesNobodyToAsk(t *testing.T) {
 	last.frame = w.signer.Seal(body)
 	a.sync()
 	a.replaced(nil)
-	a.staysOutUnasked("No other node was seen in that generation")
+	a.staysOutUnasked("No other node is known to hold it.")
 	a.goesOn(true)
 	a.runs()
 }
@@ -1354,7 +1354,7 @@ func TestNobodyGoesPastAnEarlierGenerationThatHoldsWhatIsLost(t *testing.T) {
 			a.sync()
 			w.runs = map[string]bool{"a": !away, "b": true}
 			if away {
-				b.staysOutUnasked(`"a" stands in an earlier generation`, "start it FIRST", "record 2 of generation 0")
+				b.staysOutUnasked(`"a" may still hold record 2 of generation 0`, "start it FIRST")
 				return
 			}
 			if _, err := b.reanchorsAs(false, false, false); err == nil {
@@ -1392,7 +1392,7 @@ func TestAPeerThatComesBackAfterALossTakesTheRowsThatWentOn(t *testing.T) {
 	w.agrees()
 	a.replaced(nil)
 	a.takes("b", false)
-	a.staysOutUnasked(`"b" stood in that generation`, "crewlet retention readmit b -confirm b", "FINAL")
+	a.staysOutUnasked(`"b" may still hold record 2 of generation 0`, "crewlet retention readmit b -confirm b", "FINAL")
 	a.goesOn(true)
 	if at := a.stands(); at.gen != 2 || !slices.Equal(a.rooms(), []string{"room-1", "room-3"}) {
 		w.fails("a stands in generation %d with %q, want the next one and all that the log holds", at.gen, a.rooms())

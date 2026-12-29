@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -548,26 +549,27 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	own, ownErr := ownRow(ctx, c.log.fleet, rows, readErr != nil || slices.Contains(unread, self), self)
 	furthest := c.log.furthestRead(running.domain, own.Domains[domain].Stood, in.StreamCreatedAt)
 	stood := furthest.Stood
-	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
-		c.log.estate().Reader(), in, statelog.FollowFacts{OnLog: onLog,
-			Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
-			Stamped: slices.Collect(maps.Keys(stamps)),
-			In: func(gen uint32) []string {
-				seen := slices.Clone(stamps[gen])
-				for _, row := range rows {
-					if at, runs := row.Domains[domain]; runs && at.Generation == gen &&
-						sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
-						seen = append(seen, row.NodeID)
-					}
+	facts := statelog.FollowFacts{OnLog: onLog,
+		Wrote:   func(gen uint32) bool { return stamps.Of(gen, self) },
+		Stamped: slices.Collect(maps.Keys(stamps)),
+		In: func(gen uint32) []string {
+			seen := slices.Clone(stamps[gen])
+			for _, row := range rows {
+				if at, runs := row.Domains[domain]; runs && at.Generation == gen &&
+					sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
+					seen = append(seen, row.NodeID)
 				}
-				return seen
-			},
-			Stood: stood, Unread: ownErr != nil,
-			Evictions: running.evictionsOf(c.log),
-			Gone: func(ctx context.Context, node string) (bool, error) {
-				out, goneErr := gone(ctx, node)
-				return out[node], goneErr
-			}})
+			}
+			return seen
+		},
+		Stood: stood, Unread: ownErr != nil,
+		Evictions: running.evictionsOf(c.log),
+		Gone: func(ctx context.Context, node string) (bool, error) {
+			out, goneErr := gone(ctx, node)
+			return out[node], goneErr
+		}}
+	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
+		c.log.estate().Reader(), in, facts)
 	if err == nil {
 		in.ReadBefore, err = statelog.ReadBefore(ctx, c.log.estate().Reader(), running.log, in, stood,
 			c.log.ownRead(running.spec.Name).Asked)
@@ -614,9 +616,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 				continue
 			}
 			// AND ONLY A PEER HOLDING HISTORY THE LOG DOES NOT: one whose
-			// checkpoint record the log holds loses nothing to a reanchor
-			// following the log, whatever its sequence (what it wrote after
-			// a restore is the discard question). Counted, it would refuse
+			// checkpoint record the log holds loses nothing THAT THE LOG HOLDS
+			// to a reanchor following it, whatever its sequence (what it wrote
+			// after a restore is the discard question, and what the log lost
+			// below that record is [statelog.WhoHolds]'s). Counted, it would refuse
 			// every reanchor of a node the log DIVERGED from, leaving only
 			// the force flag, which also waives this rule. A checkpoint past
 			// the log's end, another record at its sequence, or none named is
@@ -705,6 +708,14 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the other nodes follow %s couldn't be read, "+
 			"and only one that does has a snapshot to give", stream)
 	}
+	register, err := c.log.registerRows(ctx, running, rows, in.UnreadRows, self, runs)
+	if err == nil {
+		err = statelog.WhoHolds(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(), &in, register)
+	}
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which nodes may still hold what %s lost couldn't be "+
+			"read, and a reanchor would give it up without naming them", stream)
+	}
 	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
 		running.standing(), in.Generation); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which generations of %s this node's rows went "+
@@ -770,6 +781,38 @@ func standingPeers(rows []coord.NodePositions, domain, self string, created time
 			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
 	}
 	return peers
+}
+
+// registerRows is the row of every node but self on running's log, one that stands evicted included, and one of unread by its
+// name alone.
+func (s *stateLog) registerRows(ctx context.Context, running *runningLog, rows []coord.NodePositions, unread []string,
+	self string, runs func(coord.NodePositions) bool) ([]statelog.RegisterRow, error) {
+
+	var out []statelog.RegisterRow
+	nodes := slices.Clone(unread)
+	for _, row := range rows {
+		at, holds := row.Domains[running.domain.Name()]
+		if !holds || row.NodeID == self {
+			continue
+		}
+		nodes = append(nodes, row.NodeID)
+		out = append(out, statelog.RegisterRow{Node: row.NodeID, Runs: runs(row),
+			Held: statelog.HeldRecord{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq,
+				StoredAt: at.CheckpointStoredAt},
+			Opener: statelog.Opener{Generation: at.Generation, Seq: at.OpenerSeq, StoredAt: at.OpenerStoredAt}, Stood: at.Stood})
+	}
+	for _, node := range unread {
+		out = append(out, statelog.RegisterRow{Node: node, Unread: true})
+	}
+	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), nodes)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Evicted = evicted[out[i].Node]
+	}
+	slices.SortFunc(out, func(a, b statelog.RegisterRow) int { return strings.Compare(a.Node, b.Node) })
+	return out, nil
 }
 
 // runNow is which of the nodes that the register has a row of run as this is asked ([runsNow]).

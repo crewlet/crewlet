@@ -1,0 +1,373 @@
+package statelog
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// RegisterRow is what the positions register says of one other node on a log, an evicted one included.
+type RegisterRow struct {
+	Node string
+
+	// Held is what its rows end at, and Opener the record of their generation where they name it. Neither is known where
+	// Unread, where the row is there and can't be read, nor where Rowless: only records of the log show that node.
+	Held            HeldRecord
+	Opener          Opener
+	Unread, Rowless bool
+
+	// Stood is where its row says that it had read to, whatever rows it has now.
+	Stood coord.StoodIn
+
+	// Runs is whether it runs as this is asked, and Evicted whether it stands evicted.
+	Runs, Evicted bool
+}
+
+// LostRecord is what a reanchor would give up for good, as the record that rows had read up to, and who may still hold it.
+type LostRecord struct {
+	Held    HeldRecord
+	Holders []LostHolder
+}
+
+// LostHolder is a node whose rows hold a [LostRecord], or may: Proven is that the log says so.
+type LostHolder struct {
+	RegisterRow
+	Proven bool
+}
+
+// WhoHolds fills in who may still hold each record that in's rows would go on without for good ([Followed.Held]), and who
+// holds what the log's newest generation was opened over and the log lost since ([ReanchorInputs.Kept]). register is every
+// other node's row, whoever is evicted, and db these rows.
+func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log StandingLog,
+	in *ReanchorInputs, register []RegisterRow) error {
+
+	if !in.ClaimsIdentity {
+		return nil // every node re-anchors its own copy of such a log
+	}
+	records, err := openersOn(ctx, d, spec, enc, log, 0)
+	if err != nil {
+		return err
+	}
+	var dropped map[uint32]standingRecord
+	if g, gated := gateReaderOf(d, spec, log); gated && len(records) > 0 {
+		gates, foldErr := g.fold(ctx, nil)
+		if foldErr != nil {
+			return foldErr
+		}
+		dropped = gates.dropped
+	}
+	lines, newest := openedLines{live: in.StreamCreatedAt, of: make(map[uint32]openedLine, len(records))}, uint32(0)
+	for _, r := range records {
+		says, saysErr := enc.GenerationDecided(r.payload)
+		if saysErr != nil {
+			return fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, r.gen, saysErr)
+		}
+		lines.of[r.gen] = openedLine{opener: Opener{Generation: r.gen, Seq: r.seq, StoredAt: r.stored}, rows: says.Rows}
+		if _, out := dropped[r.gen]; !out {
+			newest = max(newest, r.gen)
+		}
+	}
+	onLog := func(ctx context.Context, held HeldRecord) (bool, error) {
+		return HoldsRecord(ctx, log, held.Seq, held.StoredAt)
+	}
+	if f := in.Followed; f != nil && len(f.Lost) > 0 {
+		for _, node := range f.Holders {
+			// SEEN THERE BY WHAT IT WROTE, and no row says what became of its own.
+			if !slices.ContainsFunc(register, func(row RegisterRow) bool { return row.Node == node }) {
+				register = append(slices.Clip(register), RegisterRow{Node: node, Rowless: true})
+			}
+		}
+		if f.Held, err = lostRecords(ctx, f.Lost, register, lines, onLog); err != nil {
+			return err
+		}
+	}
+	lost, err := lines.of[newest].lost(ctx, newest, in.StreamCreatedAt, onLog)
+	if err != nil || len(lost) == 0 {
+		return err
+	}
+	cp, _, err := CheckpointOf(ctx, db, spec.Name)
+	if err != nil {
+		return err
+	}
+	own := RegisterRow{Node: in.Node, Held: heldBy(cp, in.StreamCreatedAt), Opener: cp.Opener}
+	in.Kept, err = lostRecords(ctx, lost, append(slices.Clip(register), own), lines, onLog)
+	return err
+}
+
+// lost is what the rows that opened generation gen by this line had read and the log doesn't hold, the newest first.
+func (l openedLine) lost(ctx context.Context, gen uint32, live time.Time,
+	standsOnLog func(context.Context, HeldRecord) (bool, error)) (lost []ReanchoredRows, err error) {
+
+	went := wentThrough(l.rows, gen, live)
+	for _, r := range l.rows {
+		if !slices.Contains(went, r.Opened) || r.Held.StreamCreatedAt.IsZero() || r.Held.nothing() {
+			continue
+		}
+		onLog := false
+		if SameRecord(r.Held.StreamCreatedAt, live) {
+			if onLog, err = standsOnLog(ctx, r.Held); err != nil {
+				return nil, err
+			}
+		}
+		if !onLog {
+			lost = append(lost, r)
+		}
+	}
+	return lost, nil
+}
+
+// keeping is whether rows hold what a log lost. THREE ANSWERS, since a node is left out only where the log proves that it
+// lacks the record: what nobody can tell is said of it, or its rows are given up unasked.
+type keeping int
+
+const (
+	keepsNot keeping = iota
+	mayKeep
+	keepsIt
+)
+
+// openedLines is over which rows each generation of the log created at live was opened, by its number, as far as the log
+// still says so.
+type openedLines struct {
+	live time.Time
+	of   map[uint32]openedLine
+}
+
+type openedLine struct {
+	opener Opener
+	rows   []ReanchoredRows
+}
+
+// lostRecords is who may hold what each of lost was opened over. standsOnLog is whether the log holds that very record.
+func lostRecords(ctx context.Context, lost []ReanchoredRows, register []RegisterRow, lines openedLines,
+	standsOnLog func(context.Context, HeldRecord) (bool, error)) ([]LostRecord, error) {
+
+	out := make([]LostRecord, len(lost))
+	for i, r := range lost {
+		out[i].Held = r.Held
+		for _, row := range register {
+			keeps, err := row.keeps(ctx, r, lines, standsOnLog)
+			if err != nil {
+				return nil, fmt.Errorf("statelog: read whether %s still holds %s: %w", row.Node, r.Held, err)
+			}
+			if keeps != keepsNot {
+				out[i].Holders = append(out[i].Holders, LostHolder{RegisterRow: row, Proven: keeps == keepsIt})
+			}
+		}
+	}
+	return out, nil
+}
+
+// keeps is whether row's rows hold what r was opened over. BY THE ROWS THAT THEIR OWN GENERATION WAS OPENED OVER, never by its
+// number: a later one can be opened from an older backup, without the record.
+func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines openedLines,
+	standsOnLog func(context.Context, HeldRecord) (bool, error)) (keeping, error) {
+
+	switch {
+	case row.Unread || row.Rowless:
+		return mayKeep, nil
+	case row.Held.nothing():
+		return keepsNot, nil
+	case row.Held.StreamCreatedAt.IsZero() || r.Held.StreamCreatedAt.IsZero():
+		return mayKeep, nil
+	case !SameRecord(row.Held.StreamCreatedAt, r.Held.StreamCreatedAt):
+		if row.Held.StreamCreatedAt.Before(r.Held.StreamCreatedAt) {
+			return keepsNot, nil // the record is of a log that came after theirs
+		}
+		if !SameRecord(row.Held.StreamCreatedAt, lines.live) {
+			return mayKeep, nil
+		}
+		if row.Held.Generation == 0 {
+			return keepsNot, nil // they read this log from its beginning, and came from no other
+		}
+	case row.Held.Generation < r.Held.Generation:
+		return keepsNot, nil
+	case row.Held.Generation == r.Held.Generation:
+		return r.within(ctx, row.Held, standsOnLog)
+	}
+	line, known := lines.of[row.Held.Generation]
+	if !known || len(line.rows) == 0 || row.Opener.Seq > 0 && (row.Opener.Seq != line.opener.Seq ||
+		!SameRecord(row.Opener.StoredAt, line.opener.StoredAt)) {
+		return mayKeep, nil
+	}
+	went := wentThrough(line.rows, row.Held.Generation, row.Held.StreamCreatedAt)
+	keeps := keepsNot
+	for _, before := range line.rows {
+		if !slices.Contains(went, before.Opened) {
+			continue
+		}
+		over, err := r.within(ctx, before.Held, standsOnLog)
+		if err != nil {
+			return 0, err
+		}
+		keeps = max(keeps, over)
+	}
+	return keeps, nil
+}
+
+// within is whether rows that had read up to held hold what r was opened over: they do where that is the very record, and
+// may where they had read as far as r's loss begins and the log holds no such record, so they had read a tail that it lost.
+func (r ReanchoredRows) within(ctx context.Context, held HeldRecord,
+	standsOnLog func(context.Context, HeldRecord) (bool, error)) (keeping, error) {
+
+	from := r.Held.Seq
+	if r.Lacked > 0 {
+		from = min(from, r.Lacked)
+	}
+	switch {
+	case held.is(r.Held):
+		return keepsIt, nil
+	case held.StreamCreatedAt.IsZero():
+		return mayKeep, nil
+	case !SameRecord(held.StreamCreatedAt, r.Held.StreamCreatedAt) || held.Generation != r.Held.Generation || held.Seq < from:
+		return keepsNot, nil
+	}
+	onLog, err := standsOnLog(ctx, held)
+	if err != nil || onLog {
+		return keepsNot, err
+	}
+	return mayKeep, nil
+}
+
+// keepMost is those of nodes, and of this one, that hold the newest of what the log lost, and among them the next, and so on.
+// THE SAME ON EACH NODE ASKED, since it goes by the log and the register alone: were each to go by what it lacks itself, two
+// that hold different records would send their operator to one another.
+func (in ReanchorInputs) keepMost(nodes []string) []string {
+	most := append(slices.Clone(nodes), in.Node)
+	for _, r := range in.Kept {
+		keep := slices.DeleteFunc(slices.Clone(most), func(node string) bool { return !r.heldBy(node) })
+		if len(keep) > 0 {
+			most = keep
+		}
+	}
+	return most
+}
+
+// heldBy is whether node holds it, or may.
+func (r LostRecord) heldBy(node string) bool {
+	return slices.ContainsFunc(r.Holders, func(h LostHolder) bool { return h.Node == node })
+}
+
+// holding is the rows that hold, or may hold, some of what f lacks, and that count: whoever goes on from f gives that up. NOT ONE
+// THAT IS EVICTED, whose eviction was the consent, nor one that can't be read ([ReanchorInputs.UnreadRows]).
+func (f *Followed) holding() []GivenUp {
+	if f == nil {
+		return nil
+	}
+	var rows []GivenUp
+	for _, r := range f.Held {
+		for _, h := range r.Holders {
+			if !h.Evicted && !h.Unread && !h.Rowless && !slices.ContainsFunc(rows, func(g GivenUp) bool { return g.Node == h.Node }) {
+				rows = append(rows, GivenUp{Node: h.Node, Generation: h.Held.Generation, Seq: h.Held.Seq, StoredAt: h.Held.StoredAt})
+			}
+		}
+	}
+	return rows
+}
+
+// everyHolder is every node whose rows may hold some of what f lacks, by the list or as seen in that generation. Whoever of
+// them comes back once this node went on takes its rows.
+func (f *Followed) everyHolder() []string {
+	nodes := f.Holders
+	for _, r := range f.Held {
+		for _, h := range r.Holders {
+			nodes = eachOnce(nodes, []string{h.Node})
+		}
+	}
+	return nodes
+}
+
+// held says who may still hold what f lacks, RECORD BY RECORD, since one node seldom has all of it, and how this node takes it.
+func (f *Followed) held(in ReanchorInputs) string {
+	if !in.RegisterReadable && len(in.UnreadRows) == 0 && len(f.Lost) > 0 {
+		return "The positions register couldn't be read, so nobody can say which node may still hold it, nor which nodes run."
+	}
+	var said []string
+	var nobody HeldRecords
+	away, out, runs, unread := []string{}, []string{}, []string{}, []string{} // of everybody named
+	names := func(to *[]string, node string) {
+		if !slices.Contains(*to, node) {
+			*to = append(*to, node)
+		}
+	}
+	for _, r := range f.Held {
+		var nodes []string
+		for _, h := range r.Holders {
+			switch {
+			case h.Unread:
+				names(&unread, h.Node)
+				continue
+			case h.Evicted:
+				names(&out, h.Node)
+			case h.Runs:
+				names(&runs, h.Node)
+			default:
+				names(&away, h.Node)
+			}
+			nodes = append(nodes, h.Node)
+		}
+		if len(nodes) == 0 {
+			nobody = append(nobody, r.Held)
+			continue
+		}
+		said = append(said, fmt.Sprintf("%s may still hold %s.", words.And(nodes), r.Held))
+	}
+	switch {
+	case len(nobody) == len(f.Held) && len(f.Lost) > 0:
+		said = append(said, "No other node is known to hold it.")
+	case len(nobody) > 0:
+		said = append(said, fmt.Sprintf("No other node is known to hold %s.", nobody))
+	}
+	if f.gone() != nil {
+		said = append(said, f.seenThere(func(node string) {
+			if !slices.Contains(out, node) && !slices.Contains(runs, node) {
+				names(&away, node)
+			}
+		}))
+	}
+	if len(unread) > 0 {
+		said = append(said, fmt.Sprintf("Whether %s may isn't known, since the register can't be read about it.", words.Or(unread)))
+	}
+	return strings.Join(append(said, comeBack(away, out)...), " ")
+}
+
+// seenThere says who may hold what a trim took of f, which no record names any more, and tells each to named.
+func (f *Followed) seenThere(named func(node string)) string {
+	for _, node := range f.Holders {
+		named(node)
+	}
+	switch len(f.Holders) {
+	case 0:
+		return "No other node was seen in that generation, so none is known to hold what the trim removed."
+	case 1:
+		return fmt.Sprintf("%s stood in that generation, so its rows may still hold what the trim removed.", words.And(f.Holders))
+	}
+	return fmt.Sprintf("%s stood in that generation, so their rows may still hold what the trim removed.", words.And(f.Holders))
+}
+
+// comeBack is what to do first about the nodes that may hold it and don't run, and those that are evicted.
+func comeBack(away, evicted []string) (said []string) {
+	const then = "re-run in a minute: the answer then says which rows to go on with"
+	switch len(away) {
+	case 0:
+	case 1:
+		said = append(said, fmt.Sprintf("%s isn't seen running. If it can come back, start it FIRST and %s.", words.And(away), then))
+	default:
+		said = append(said, fmt.Sprintf("%s aren't seen running. If one can come back, start it FIRST and %s.", words.And(away), then))
+	}
+	switch len(evicted) {
+	case 0:
+	case 1:
+		said = append(said, fmt.Sprintf("%s is evicted. If it can come back, start it FIRST, %s, and re-run.", words.And(evicted),
+			thenReadmit(evicted[0])))
+	default:
+		said = append(said, fmt.Sprintf("%s are evicted. If one can come back, start it FIRST, %s, and re-run.", words.And(evicted),
+			thenReadmit("<node>")))
+	}
+	return said
+}

@@ -267,6 +267,10 @@ type ReanchorInputs struct {
 	// up ([ReanchorPlan.GivenUp]) unless these went through its record.
 	Ahead []AheadPeer
 
+	// Kept is what the log's newest generation was opened over and the log lost since, the newest first, and who holds it, this
+	// node included ([WhoHolds]).
+	Kept []LostRecord
+
 	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
 	// such a one loses nothing but where a trim took what it read and these didn't.
 	OnLog []GivenUp
@@ -1101,7 +1105,7 @@ type ReanchorPlan struct {
 	// Opens is, for the REPLACED case, that Generation is a new one, over the one these rows go
 	// on into, which is From: they end up other than the rows there, or short of what this node had read
 	// there ([ReanchorInputs.opensOver]).
-	// HoldsMore is then that nothing is lost, and Holders is [Followed.Holders].
+	// HoldsMore is then that nothing is lost, and Holders who may hold what is ([Followed.everyHolder]).
 	Opens, HoldsMore bool
 	Holders          []string
 
@@ -1922,7 +1926,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		return ReanchorPlan{}, in.unnumbered()
 	}
 	plan.Opens, plan.Generation, plan.From = true, in.Next(), in.Followed.Generation
-	plan.Holders, plan.Evicted = in.Followed.Holders, in.Followed.Evicted
+	plan.Holders, plan.Evicted = in.Followed.everyHolder(), in.Followed.Evicted
 	if plan.Generation > MaxGeneration {
 		return ReanchorPlan{}, refuseReanchor("%s is at generation %d, the last the packed position can carry",
 			in.Stream, plan.Generation-1)

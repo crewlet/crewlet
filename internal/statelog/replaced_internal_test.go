@@ -2,7 +2,6 @@ package statelog
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -71,44 +70,31 @@ func TestTwoCopiesWentApartWhereOneAloneWentThroughAReanchor(t *testing.T) {
 	}
 }
 
-// A PEER ON THE LOG STILL HOLDS WHAT ITS OWN GENERATION WAS OPENED OVER, though a restore took that from the log before.
-// So no reanchor goes past it while it runs, and the question names it. One that went through none of the lost ones holds
-// nothing that the log lacks.
+// A NODE THAT HOLDS WHAT THE LOG LOST ISN'T PASSED, in whatever generation it stands: no reanchor goes past it while it
+// runs. One that is evicted, or whose row nobody read, isn't counted among those: the question names it.
 //
-// Mutations: count only peers that a trim makes fuller; count every peer of an earlier generation; say that nobody holds it.
-func TestAPeerOfAnEarlierGenerationHoldsWhatThatWasOpenedOver(t *testing.T) {
+// Mutations: count only peers that a trim makes fuller; count the evicted, or the unread.
+func TestWhoHoldsWhatTheLogLostIsNotPassed(t *testing.T) {
 	t.Parallel()
 	live := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	at := func(gen uint32, seq uint64) HeldRecord {
-		return HeldRecord{StreamCreatedAt: live, Generation: gen, Seq: seq, StoredAt: live.Add(time.Duration(seq) * time.Second)}
-	}
-	first := ReanchoredRows{Opened: 1, Held: at(0, 4), Restored: true, Seq: 4}
-	second := ReanchoredRows{Opened: 2, From: 1, Held: at(1, 5), Restored: true, Seq: 5}
+	record := HeldRecord{StreamCreatedAt: live, Seq: 4, StoredAt: live.Add(4 * time.Second)}
+	rows := []ReanchoredRows{{Opened: 1, Held: record, Restored: true, Seq: 4}}
+	stands := func(gen uint32) HeldRecord { return HeldRecord{StreamCreatedAt: live, Generation: gen, Seq: 4} }
 	for name, tc := range map[string]struct {
-		gen     uint32
-		lost    []ReanchoredRows
-		holders []string
+		holders []LostHolder
 		passes  []string
-		says    []string
 	}{
-		"it went through the first": {1, []ReanchoredRows{second, first}, nil, []string{"b"},
-			[]string{`"b" stands in an earlier generation`, "hold record 4 of generation 0", "No node is known to hold record 5 of generation 1"}},
-		"it went through none":        {0, []ReanchoredRows{second, first}, nil, nil, []string{"none is known to hold it"}},
-		"what it holds isn't lost":    {1, []ReanchoredRows{second}, nil, nil, []string{"none is known to hold it"}},
-		"another stood in the newest": {1, []ReanchoredRows{second, first}, []string{"c"}, []string{"b"}, []string{`"c" stood in that generation`}},
+		"in an earlier generation": {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Held: stands(1)}, Proven: true}}, []string{"b"}},
+		"in a later one":           {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Held: stands(3)}, Proven: true}}, []string{"b"}},
+		"evicted":                  {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Held: stands(1), Evicted: true}, Proven: true}}, nil},
+		"its row isn't read":       {[]LostHolder{{RegisterRow: RegisterRow{Node: "b", Unread: true}}}, nil},
+		"nobody":                   {nil, nil},
 	} {
 		in := ReanchorInputs{Node: "a", ClaimsIdentity: true, StreamCreatedAt: live, KeyedTo: live, FirstSeq: 1, LastSeq: 5,
-			OnLog: []GivenUp{{Node: "b", Generation: tc.gen, Seq: 4}},
-			Followed: &Followed{Opener: Opener{Generation: 2, Seq: 5}, Rows: []ReanchoredRows{second, first}, Lost: tc.lost,
-				Holders: tc.holders}}
+			Followed: &Followed{Opener: Opener{Generation: 2, Seq: 5}, Rows: rows, Lost: rows,
+				Held: []LostRecord{{Held: record, Holders: tc.holders}}}}
 		if got := in.Passes(); !slices.Equal(got, tc.passes) {
 			t.Errorf("%s: it goes past %q, want %q", name, got, tc.passes)
-		}
-		said := in.Followed.held(in)
-		for _, want := range tc.says {
-			if !strings.Contains(said, want) {
-				t.Errorf("%s: it says %q, want %q in it", name, said, want)
-			}
 		}
 	}
 }
