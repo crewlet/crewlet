@@ -353,7 +353,7 @@ func renderServers(w io.Writer, s emailStanding) {
 		}
 		switch {
 		case past:
-			fmt.Fprintf(w, "  The mail server's name leads to %s, so nothing has to be mended here but a no of `boxes_25`.\n", words.And(led))
+			fmt.Fprintf(w, "  The mail server's name leads to %s, so nothing has to be mended here but a no of `boxes_25` or `lock`.\n", words.And(led))
 		case waits:
 			fmt.Fprintln(w, "  The other tests follow once `address` says yes.")
 		}
