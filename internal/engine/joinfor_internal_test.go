@@ -31,6 +31,11 @@ var (
 	mia = types.OutsiderOf(uuid.MustParse("0c5a7d42-5a0e-4f0b-8f3d-2b9d6b1c4e90"))
 )
 
+// withWordsOf is work for the seat whom that the words of outsider came with.
+func withWordsOf(whom string, outsider *types.WorkingFor) *types.WorkingFor {
+	return types.WithWords(nil, whom, outsider.Login)
+}
+
 // emailFrom is the wake of an email that outsider, somebody outside the company, wrote
 // to swe: the engine states it, for them, under their address.
 func emailFrom(outsider *types.WorkingFor, words string) *events.Event {
@@ -49,9 +54,12 @@ func emailFrom(outsider *types.WorkingFor, words string) *events.Event {
 // another run of the seat, and a later message of that meet. A colleague may carry
 // either: it is whom the work is for that decides, never who wrote it. What is nobody's
 // work, an outcome of the run's own or the end of its task, joins whomever it works for.
+// And work that came with an outsider's words brings them into no run without them, whoever
+// it is for; work that came with none joins a run that has them.
 //
 // Mutations, each red in its own door's case: answer yes in [mayJoinFor] whatever the
-// two are, or for two outsiders alike; and leave the rule out at any one of the doors.
+// two are, for two outsiders alike or for whosever words; and leave the rule out at any
+// one of the doors.
 func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 	t.Parallel()
 	t.Run("the rule", func(t *testing.T) {
@@ -59,11 +67,16 @@ func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 		whom := map[string]*types.WorkingFor{"bob": bob, "mia": mia, "a person": forSeat("lead"),
 			"a credential": {Kind: types.WorkingForCredential, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}},
 			"a stranger":   {Kind: types.WorkingForStranger}, "nobody": {Kind: types.WorkingForNobody},
-			"an outsider of no thread": {Kind: types.WorkingForOutsider}}
+			"an outsider of no thread": {Kind: types.WorkingForOutsider}, "a person, bob's words": withWordsOf("lead", bob),
+			"the agent, bob's words": withWordsOf("swe", bob), "a person, mia's words": withWordsOf("lead", mia),
+			"a person, nobody can tell whose": types.WithWords(nil, "lead", types.WordsUntold)}
 		outsiders := []string{"bob", "mia", "an outsider of no thread"}
+		words := map[string]string{"a person, bob's words": "bob", "the agent, bob's words": "bob", "a person, mia's words": "mia",
+			"a person, nobody can tell whose": "untold"}
 		for wake, w := range whom {
 			for run, r := range whom {
-				want := wake == run && w.IsOutsiders() || !slices.Contains(outsiders, wake) && !slices.Contains(outsiders, run)
+				want := wake == run && w.IsOutsiders() || !slices.Contains(outsiders, wake) && !slices.Contains(outsiders, run) &&
+					(words[wake] == "" || words[wake] == words[run])
 				if got := mayJoinFor(*w, *r); got != want {
 					t.Errorf("work for %s may join a run for %s: %v, want %v", wake, run, got, want)
 				}
@@ -101,18 +114,21 @@ func messagesJoinTheirOwn(t *testing.T) {
 		o     wakeOrigin
 		joins []string
 	}{
-		"a colleague writing for bob": {wakeOrigin{requester: "ops", workingFor: bob}, []string{"bob's"}},
-		"bob himself":                 {wakeOrigin{sender: types.CanonicalIdentity{Platform: types.EmailSource, ExternalID: "bob@example.com"}, workingFor: bob}, []string{"bob's"}},
-		"a colleague writing for mia": {wakeOrigin{requester: "ops", workingFor: mia}, nil},
-		"a person":                    {wakeOrigin{requester: "lead"}, []string{"lead's"}},
-		"a colleague for the lead":    {wakeOrigin{requester: "ops", workingFor: forSeat("lead")}, []string{"lead's"}},
-		"a colleague for nobody":      {wakeOrigin{requester: "ops"}, []string{"lead's"}},
-		"a credential":                {wakeOrigin{login: "token:ci"}, []string{"lead's"}},
-		"an account nobody holds":     {wakeOrigin{sender: types.CanonicalIdentity{Platform: "slack", ExternalID: "U0X"}}, []string{"lead's"}},
-		"the engine for the lead":     {wakeOrigin{engine: true, workingFor: forSeat("lead")}, []string{"lead's"}},
-		"the engine for bob":          {wakeOrigin{engine: true, workingFor: bob}, []string{"bob's"}},
-		"the engine's own record":     {wakeOrigin{engine: true}, []string{"bob's", "lead's"}},
-		"the seat's own check":        {wakeOrigin{requester: "swe", self: true}, []string{"bob's", "lead's"}},
+		"a colleague writing for bob":                    {wakeOrigin{requester: "ops", workingFor: bob}, []string{"bob's"}},
+		"bob himself":                                    {wakeOrigin{sender: types.CanonicalIdentity{Platform: types.EmailSource, ExternalID: "bob@example.com"}, workingFor: bob}, []string{"bob's"}},
+		"a colleague writing for mia":                    {wakeOrigin{requester: "ops", workingFor: mia}, nil},
+		"a person":                                       {wakeOrigin{requester: "lead"}, []string{"lead's"}},
+		"a colleague for the lead":                       {wakeOrigin{requester: "ops", workingFor: forSeat("lead")}, []string{"lead's"}},
+		"a colleague for nobody":                         {wakeOrigin{requester: "ops"}, []string{"lead's"}},
+		"a credential":                                   {wakeOrigin{login: "token:ci"}, []string{"lead's"}},
+		"an account nobody holds":                        {wakeOrigin{sender: types.CanonicalIdentity{Platform: "slack", ExternalID: "U0X"}}, []string{"lead's"}},
+		"the engine for the lead":                        {wakeOrigin{engine: true, workingFor: forSeat("lead")}, []string{"lead's"}},
+		"the engine for bob":                             {wakeOrigin{engine: true, workingFor: bob}, []string{"bob's"}},
+		"the engine's own record":                        {wakeOrigin{engine: true}, []string{"bob's", "lead's"}},
+		"the seat's own check":                           {wakeOrigin{requester: "swe", self: true}, []string{"bob's", "lead's"}},
+		"a colleague for the lead, with bob's words":     {wakeOrigin{requester: "ops", workingFor: withWordsOf("lead", bob)}, nil},
+		"the seat's own act in a run with bob's words":   {wakeOrigin{requester: "swe", self: true, workingFor: withWordsOf("swe", bob)}, nil},
+		"the engine for the lead's item with bob's word": {wakeOrigin{engine: true, workingFor: withWordsOf("lead", bob)}, nil},
 	} {
 		// WHAT THE RUN WORKS ON waits for it where it may not join; what it only wrote in,
 		// or its seat gave it, is other work, beside which it starts a turn.

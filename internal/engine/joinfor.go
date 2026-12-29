@@ -17,21 +17,21 @@ import (
 //
 // EVERYBODY ELSE'S JOINS EVERYBODY ELSE'S (ADR-3065): a message's header says who wrote
 // it. AN OUTSIDER WHO WROTE AN EMAIL JOINS ONLY A RUN FOR THE SAME OUTSIDER, and nobody
-// else's work joins theirs. A run works for one, to its end: what it does, hands on and
-// records is theirs. So an outsider's words in a colleague's run would be done in the
-// colleague's name, and a colleague's work in an outsider's run in the outsider's.
+// else's work joins theirs: a run works for one, to its end, so their words in a
+// colleague's run would be done in the colleague's name, and a colleague's work in their run in
+// theirs. WORK THAT CAME WITH THEIR WORDS brings them to no run without ([types.WorkingFor.BringsWordsTo]).
 func mayJoinFor(wake, run types.WorkingFor) bool {
 	if wake.Kind != types.WorkingForOutsider && run.Kind != types.WorkingForOutsider {
-		return true
+		return !wake.BringsWordsTo(&run)
 	}
 	// ONE THAT NAMES NO THREAD joins nothing: it is nobody's in particular.
 	return wake.IsOutsiders() && wake.Kind == run.Kind && wake.Login == run.Login
 }
 
 // apartLine is why one run of a seat may not take what another works on, as the run that
-// asks is told it: true of either of the two, whichever works for the outsider.
-const apartLine = "one of the two works for " + types.OutsiderSaid + ", and such work is shared only with a run " +
-	"for the same person"
+// asks is told it: true of either of the two, whichever works for the outsider or came with their words.
+const apartLine = "one of the two works for " + types.OutsiderSaid + ", or came with their words, and such work is " +
+	"shared only with a run that has the same"
 
 // runsFor is whom run works for, as [mayJoinFor] reads it.
 func runsFor(run sandbox.PendingRun) types.WorkingFor { return whomOf(sandbox.CarrierOf(run)) }
@@ -50,6 +50,7 @@ func whomOf(w *types.WorkingFor) types.WorkingFor {
 // act and the engine's own record, each carrying nobody, and the notice that the run's
 // task is over ([tellsOwnEnd]), which asks for nothing and starts no turn. Kept from an
 // outsider's run, a check that failed on its push would start the seat's own turn on it.
+// One that says whose words it came with is somebody's, and asks as any other does.
 func joins(ev *events.Event, o wakeOrigin, run sandbox.PendingRun) bool {
 	return tellsOwnEnd(ev) || (o.self || o.engine) && o.workingFor == nil ||
 		mayJoinFor(whomOf(o.workingFor), runsFor(run))
