@@ -154,7 +154,7 @@ func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, wa
 	res, err := box.Exec(ctx, at+copilotTrustLock(`trap - EXIT; printf '%s\n' "$hln"`), sandbox.ExecOptions{})
 	token := strings.TrimSpace(res.Stdout)
 	if err == nil && (res.ExitCode != 0 || token == "") {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
+		err = heldFailure(res)
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("the lock of %s was not taken: %w", file, err)
@@ -182,8 +182,7 @@ func copilotTrustWrite(ctx context.Context, box sandbox.Sandbox, file string, wa
 			now, err = box.ReadFile(ctx, file) // as the run that has the lock wrote it since
 			return now, false, err
 		default:
-			return now, false, fmt.Errorf("the box did not say whether the lock of %s is still held: exit %d: %s", file,
-				look.ExitCode, firstLine(look.Stderr, heldDetailLimit))
+			return now, false, fmt.Errorf("the box did not say whether the lock of %s is still held: %w", file, heldFailure(look))
 		}
 	}
 	return nil, true, box.WriteFile(ctx, file, next)

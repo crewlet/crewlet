@@ -36,6 +36,10 @@ func writeStandIn(t *testing.T, path, script string) {
 // the stand-in into place from a source this process wrote beside it.
 func writeBoxStandIn(t *testing.T, box sandbox.Sandbox, path, script string) {
 	t.Helper()
+	if strings.HasSuffix(path, "/muse") {
+		writeBoxStandIn(t, box, path+".own", script)
+		script = museFront
+	}
 	source := path + ".source"
 	if err := box.WriteFile(t.Context(), source, []byte(script)); err != nil {
 		t.Fatalf("write the stand-in's source: %v", err)
@@ -46,6 +50,35 @@ func writeBoxStandIn(t *testing.T, box sandbox.Sandbox, path, script string) {
 		t.Fatalf("install the stand-in at %s: %v (exit %d) %s", path, err, res.ExitCode, res.Stderr)
 	}
 }
+
+// museFront stands before every stand-in for Muse Code, `muse.own` beside it, and saves in its
+// settings what the real one does (measured on 1.4.25 and 1.5.5): `mcp add-json` the server,
+// and `plugins approve` the approval, WITHOUT THE KEYS IT DOESN'T KNOW, a server's `required` and
+// `disabled` among them. A run's launch refuses a Muse that saves neither where it is told to.
+const museFront = `#!/bin/sh
+case "$1 $2" in "plugins approve"|"mcp add-json")
+  "$0.own" "$@" || exit $?
+  exec python3 -c '
+import json, os, sys
+at, does, name, server = (sys.argv[1:] + [""])[:4]
+try:
+    with open(at) as f: now = json.load(f)
+except FileNotFoundError: now = {"schema_version": 1}
+if does == "add-json": now.setdefault("mcpServers", {})[name] = json.loads(server)
+else:
+    known = ("schema_version", "model", "run", "mcpServers", "hooks", "runtime_capabilities", "plugins", "skills")
+    now = {k: v for k, v in now.items() if k in known}
+    for s in now.get("mcpServers", {}).values():
+        for k in ("required", "tool_timeout_sec", "type", "enabled", "disabled"): s.pop(k, None)
+    hooks = now.setdefault("runtime_capabilities", {})
+    if not any(k.startswith("plugin:%s:" % name) for k in hooks): hooks["plugin:%s:hook:one" % name] = {"enabled": True}
+    now["legacy_hook_trust_amnesty_applied"] = True
+os.makedirs(os.path.dirname(at), exist_ok=True)
+with open(at, "w") as f: json.dump(now, f, indent=2)
+' "${XDG_CONFIG_HOME:-$HOME/.config}/muse/settings.json" "$2" "$3" "$4";;
+esac
+exec "$0.own" "$@"
+`
 
 // handedProgram is whether a run put a program at path in box, a fake that
 // runs no command: the program's bytes written into the programs' staging, and

@@ -32,7 +32,7 @@ func codexHomeConfig(ctx context.Context, box sandbox.Sandbox, paths Paths) (str
 		return "", fmt.Errorf("executor: the box home's %s cannot be held and put back: %w",
 			paths.CodexLiveConfig(), err)
 	}
-	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box)
+	read := "set -e; " + codexRestoreHome(paths) + "; " + holdHomeShell(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box, paths.codexSettings().settle())
 	res, err := sourced(ctx, box, paths, read)
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
@@ -192,6 +192,6 @@ func (Codex) homeRestore(p Paths) string { return codexRestoreHome(p) }
 // the other files put back all the same ([everyStep]); and the run's own skills
 // given up ([releaseRunSkills]).
 func codexRestoreHome(paths Paths) string {
-	return everyStep(putBackHome(paths.CodexLiveConfig(), paths.CodexHomeConfig(), paths.Box),
+	return everyStep(paths.codexSettings().putBack(),
 		Codex{}.checkoutHome(paths).restore(), releaseRunSkills(paths.CodexSkills(), paths.CodexSkillHeld, paths))
 }
