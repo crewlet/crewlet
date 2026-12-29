@@ -117,7 +117,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/module/connection"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -503,13 +502,6 @@ func (s *Service) Routes(mux authz.Mux) error {
 	// remove, restore), so it rewrites.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}",
 		authz.EffectRewrites, s.accessAct)
-	// A credential a person created at the vendor, checked and sealed for one
-	// agent. An agent's own identity at the vendor (accessidentity.go): kept,
-	// or given up for the company's. Each may seal or clear a credential.
-	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity",
-		authz.EffectRewrites, s.accessIdentity)
-	mount("DELETE /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity", authz.ActionSetupConnect,
-		s.accessIdentity)
 	// A trip to the app for an agent's account (accesstrip.go). Its two pages judge
 	// for themselves who is on them, so the guard leaves them alone.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/trip",
@@ -893,13 +885,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductAny, "Atlassian",
 			block != nil, s.passes.Serves(kind))
 		configured, enabled = block != nil, block != nil
-	case integration.KindMetaAds:
-		// No roster: no seat holds a token (ADR-0170).
-		block := company.Integrations.MetaAds
-		guide = metaads.Guide()
-		reqs = metaads.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
 	case integration.KindGoogleCloud:
 		// No roster: the token is issued at use, never named
 		// in the document.

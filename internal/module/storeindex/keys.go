@@ -1,7 +1,6 @@
 package storeindex
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
 	_ "embed"
@@ -13,14 +12,8 @@ import (
 //go:embed keys.txt
 var shipped []byte
 
-// Keys are the public keys this engine takes a list from, and none where it
-// was shipped without one.
-func Keys() ([]ed25519.PublicKey, error) {
-	if !bytes.Contains(shipped, []byte("-----BEGIN")) {
-		return nil, nil
-	}
-	return ParseKeys(shipped)
-}
+// Keys are the public keys this engine takes a list from.
+func Keys() ([]ed25519.PublicKey, error) { return ParseKeys(shipped) }
 
 // ParseKeys reads public keys as `openssl pkey -pubout` prints them, one after
 // another.

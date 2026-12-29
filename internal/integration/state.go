@@ -179,11 +179,11 @@ func (s State) Reported() Report {
 // Observed reports whether a pass has ever said anything about this surface.
 //
 // A ROW IS NOT A REPORT. Two writers put rows here: a pass, which records
-// a phase, and the setup write that stamps [State.Endpoint] for a surface no
-// pass converges (internal/api/setupapi), leaving a row with one address and
-// nothing else. A reader treating that row as "the loop has reported" renders
-// an EMPTY phase: a dashboard card with no state, on exactly the surfaces a
-// person has to act on.
+// a phase, and the setup write that stamps [State.Endpoint] for a surface
+// whose address a person pasted at the app (internal/api/setupapi), leaving a
+// row with one address and nothing else until its first pass. A reader treating
+// that row as "the loop has reported" renders an EMPTY phase: a dashboard card
+// with no state, on exactly the surfaces a person has to act on.
 //
 // The phase is the test, not a flag, because a phase is what a report IS, and
 // a value a newer node wrote is still a phase to a reader that cannot name it.

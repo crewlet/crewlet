@@ -3,16 +3,12 @@ package setup
 import (
 	"encoding/pem"
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Shape is what a value has to look like, minted or pasted.
@@ -27,11 +23,6 @@ const (
 	// ShapeToken is a shared secret compared verbatim, which is the
 	// default.
 	ShapeToken Shape = ""
-
-	// ShapeOpaqueToken is a vendor-issued token of letters, digits, hyphens
-	// and underscores alone, such as a Meta app secret: a pasted value
-	// holding any other character is not one the vendor issued.
-	ShapeOpaqueToken Shape = "opaque_token"
 
 	// ShapeES256Key is an ECDSA P-256 private key the engine signs ES256
 	// tokens with, PKCS#8 in PEM, which spans several lines. A vendor is
@@ -57,11 +48,6 @@ const (
 	// name, as config holds it.
 	ShapeGoogleProvider Shape = "google_workload_provider"
 
-	// ShapeMetaToken is a Meta access token, a system user's as Business
-	// Settings generates it: EAA and letters and digits, issued by Meta and
-	// never minted.
-	ShapeMetaToken Shape = "meta_token"
-
 	// ShapeLines is several values, one a line, which the document holds as a
 	// list ([Lines]).
 	ShapeLines Shape = "lines"
@@ -81,14 +67,6 @@ func Lines(value string) []string {
 	}
 	return out
 }
-
-// The patterns the identifier shapes hold a value to.
-// Compiled at first use, not at init: Gitlet's push hook is this
-// binary, and pays every package's init (cmd/crewlet's hookinit_test.go);
-// their bounded repeats compile to programs holding every count, about 25 KB.
-var (
-	metaTokenShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^EAA[A-Za-z0-9]{30,}$`) })
-)
 
 // Multiline reports a shape whose values span lines, which its own rule
 // judges whole ([Shape.Problem]) in place of a credential's one-line rule.
@@ -165,12 +143,6 @@ func (s Shape) Problem(noun, value string) string {
 				"line.", noun)
 		}
 		return ""
-	case ShapeMetaToken:
-		if metaTokenShape().MatchString(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a Meta access token: it is EAA followed by letters and digits. "+
-			"Paste the token Business Settings, System users, Generate new token shows once.", noun)
 	case ShapeGoogleProject:
 		if config.GoogleCloudIdentityProject(value) {
 			return ""
@@ -185,31 +157,9 @@ func (s Shape) Problem(noun, value string) string {
 		return fmt.Sprintf("This %s is not a workload identity provider's full name: it reads "+
 			"projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>, "+
 			"as the last line the Cloud Shell block prints.", noun)
-	case ShapeOpaqueToken:
 	default:
 		return ""
 	}
-	var at []int
-	for i, r := range []rune(value) {
-		if !opaqueTokenRune(r) {
-			at = append(at, i+1)
-		}
-	}
-	if len(at) == 0 {
-		return ""
-	}
-	which := "character " + strconv.Itoa(at[0])
-	if len(at) > 1 {
-		which = "characters " + words.AndMore(at, 3)
-	}
-	return fmt.Sprintf("This %s holds a character a token never has (%s): a token is letters, "+
-		"digits, hyphens and underscores alone. Paste only the token's value, from Copy on the page "+
-		"that shows it.", noun, which)
-}
-
-// opaqueTokenRune reports a character of [ShapeOpaqueToken]'s alphabet.
-func opaqueTokenRune(r rune) bool {
-	return r == '-' || r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
 }
 
 // Mint produces a value of this shape.
@@ -228,9 +178,6 @@ func (s Shape) Mint(token func() string) (string, error) {
 		return GenerateSSHCertificateAuthority()
 	case ShapeES256Key:
 		return es256.NewKey()
-	case ShapeMetaToken:
-		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
-		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	case ShapeGoogleProject, ShapeGoogleProvider:
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	default:

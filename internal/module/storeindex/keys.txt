@@ -1,2 +1,6 @@
 The public keys an engine takes the store's list from, as openssl pkey -pubout prints them.
-Without one, a node reads no list.
+A new key is added here before the store signs with it, and the old one leaves after that.
+
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAyVpXHOJuxtSYRRJ/vpjqlPiKSjX0POjTgXUmWWPIDP8=
+-----END PUBLIC KEY-----

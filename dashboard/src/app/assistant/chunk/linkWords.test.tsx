@@ -63,7 +63,7 @@ const event = (card: AssistantCardEvent["card"], id = "c1"): AssistantCardEvent 
 const planOn = (link: Link): AssistantPlanCard => ({
   plan_id: "0193a5c0-0000-7000-8000-00000000a0ff",
   source: "goal",
-  title: "Give Site Reliability Engineer its Meta Ads Manager identity",
+  title: "Give Site Reliability Engineer its Google Cloud projects",
   from: "Composed by Ask Crewlet",
   revision: 1,
   stopped: false,
@@ -71,11 +71,11 @@ const planOn = (link: Link): AssistantPlanCard => ({
     {
       reopenable: false,
       id: "there",
-      title: "Set up its Meta Ads Manager identity",
+      title: "Choose its Google Cloud projects",
       where: "Crewlet",
       kind: "crewlet",
       state: "next",
-      text: "Make its system user at Meta Ads Manager and hand its token in on the sheet.",
+      text: "Pick the projects it works in on its sheet.",
       open: link,
       added: 1,
     },
@@ -105,9 +105,9 @@ test("a plan step's button says Open once, then the place its link names", () =>
   for (const link of [
     ...LINKS,
     {
-      label: "Site Reliability Engineer's Meta Ads Manager identity",
+      label: "Site Reliability Engineer's Google Cloud scope",
       screen: "integration-agent-action",
-      href: "#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents",
+      href: "#/company/integrations/google_cloud?do=scope&seat=sre&tab=agents",
     },
   ]) {
     drawCard({ type: "plan", plan: planOn(link) });
@@ -123,13 +123,13 @@ test("a plan step's button says Open once, then the place its link names", () =>
 // the button's wrap, and this fails.
 test("a plan step's Open wraps a long place name within its card", () => {
   call.mockImplementation(() => new Promise(() => {}));
-  const label = "Site Reliability Engineer's Meta Ads Manager identity";
+  const label = "Site Reliability Engineer's Google Cloud scope";
   drawCard({
     type: "plan",
     plan: planOn({
       label,
       screen: "integration-agent-action",
-      href: "#/company/integrations/meta_ads?do=identity&seat=sre&tab=agents",
+      href: "#/company/integrations/google_cloud?do=scope&seat=sre&tab=agents",
     }),
   });
   const button = screen.getByRole("button", { name: `Open ${label}` });

@@ -3,33 +3,30 @@
 - **Status:** accepted
 - **Authority:** `internal/seataccess`
 - **Enforced-by:**
-  - `internal/seataccess.TestTheResolverNeverFallsBackSilently`
-  - `internal/seataccess.TestTheRowNeedsYouUntilTheSeatsOwnIdentityWorks`
-  - `internal/seataccess.TestASeatIdentityIsCheckedBeforeItIsKeptAndOnEveryPass`
-  - `internal/seatname.TestEveryNameKeepsItsVendorsRule`
+  - `internal/seataccess.TestTheTabSaysWhoseAccountTheAppSees`
+  - `internal/engine.TestAnAgentWaitsForItsAccountWhereItMayHaveTheCompanys`
+  - `internal/module/connection.TestAnAgentMovesBetweenItsOwnAccountAndTheCompanys`
 - **Cost-when-tried:** not tried. Every growth vendor that offers a seat its own identity would record one actor, the company, for every agent's change, and revoking one agent at the vendor would mean revoking every agent.
 - **Tag-status:** unreleased
 
 ## The decision
 
-**One setting, one record, one resolver, for every lane.** A growth seat block whose vendor offers a seat its own identity takes `identity: own | company` (the lane's default where unset; writing it is an administrator's, as a level is). The ledger keeps, per seat and lane, the identity the seat holds (the vendor's ID, its name, how it was made, where its credential is sealed), what the last check read back, the last attempt that was not kept, and an identity a replacement superseded. Each growth product asks `seataccess.ResolveSeat` who signs a call: the seat's own where it keeps one that works, the company's where the seat is set to it or keeps none yet, and a refusal (`*seataccess.IdentityRefusal`) where the vendor refused the seat's own. **Never the company's in its place**: otherwise revoking one agent's key at the vendor would quietly hand it the company's.
+At a module that lets a company choose, an agent works with an account of its own or with the company's. The module says which it offers and which an agent has that nobody chose for; the engine holds the choice, and the module's program makes and gives up the account.
 
-**Checked before it is kept, and on every pass.** An identity a person hands in, or asks Crewlet to make is checked first (alive, the company's team, the role its level needs, the reach its scope needs) and kept only when ready; one that fails is kept nowhere and the agent's box says why. Every pass reads each kept identity back; a refusal there stops the seat's calls until a person gives it a working one or sets it back to the company's. A seat turned off or back to the company's gives its identity up: the vendor undoes what Crewlet can undo, the sealed credential is cleared, and what only a person can revoke is asked of them until the vendor refuses it.
+**One setting, for every such module.** An agent's part in a connection takes `identity: own | company` (the module's default where unset; writing it is an administrator's, as a level is), and the seat ledger keeps the account the module made. `seataccess.IdentityOf` is the one reading of whose account the app sees, worded there once for the Agents tab and Ask Crewlet.
 
-**The row needs a person until the seat's own works.** On a lane whose vendor offers a seat its own identity, the company's identity is never In sync: the row reads Needs you until the seat's own is verified, and Refused where the vendor refused it. Only a vendor that offers none reads In sync on the company's.
+**Never the company's in its place.** A call of an agent on its own account is refused until that account is ready: otherwise revoking one agent at the vendor would quietly hand it the company's.
 
-**One name.** Every name Crewlet suggests or creates for a seat's identity comes from `seatname.For`: `crewlet-<handle>`, lowercase letters, digits and hyphens, held to each vendor's characters and length.
+**A switch keeps what it leaves.** An agent moved to the company's account has its own turned off and kept, so moving back is no new account.
 
-**Enforcement stays Crewlet's.** The vendor role is a ceiling under Crewlet's floor: every call is still held to the seat's level, scope, operation class and the company's spend caps (ADR-0170), and an approved act is sent as the seat's own identity (ADR-0171). This amends ADR-0170's "the vendors cannot give one identity per agent": they can, and Crewlet keeps enforcing the scope a vendor's identity cannot narrow.
+**Enforcement stays Crewlet's.** What the app lets an account do is a ceiling: every call is still held to the agent's level, scope and the company's spend caps (ADR-0170), and an approved call is made as the agent it was asked for (ADR-0171).
 
 ## Why the obvious alternatives are wrong
 
 **Falling back to the company's identity when a seat's own is refused** would turn a revoked agent into one acting as the company, the opposite of what the revoke asked for.
 
-**One identity mechanism per vendor** would word, check and resolve each one its own way, so the Agents tab and Ask Crewlet would describe an agent's identity differently per vendor, and a fix to one check would miss the others.
-
-**Keeping an identity first and checking later** would let an Admin key or another team's key sign calls until the next pass.
+**A setting and wording per module** would have the Agents tab and Ask Crewlet describe an agent's account differently at each app.
 
 ## What this does not decide
 
-Which vendors offer a seat its own identity, and how each makes and checks one: each vendor's lane says so in its `seataccess.IdentitySpec` and implements `seataccess.IdentityMaker`.
+Which modules offer an agent an account of its own, and how each makes one: a module's definition says so.

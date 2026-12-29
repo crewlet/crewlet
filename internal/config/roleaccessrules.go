@@ -93,12 +93,6 @@ func (c *Company) validateSeatBlocks() error {
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
-		for _, kind := range growthSeatKeys() {
-			if s := role.growthSeatOf(kind); s != nil {
-				s.check(c, &p, at(base, kind))
-				checkSeatIdentity(&p, at(base, kind), s)
-			}
-		}
 	}
 	return p.err()
 }
@@ -122,11 +116,7 @@ func (c *Company) connected(lane string) bool {
 	case "ssh":
 		return in.SSH != nil
 	default:
-		if !slices.Contains(SeatAccessLanes(), lane) {
-			return c.connects(lane)
-		}
-		// A growth product's seat acts through the company's connection.
-		return !isGrowthSeat(lane) || in.GrowthEnabled(lane)
+		return slices.Contains(SeatAccessLanes(), lane) || c.connects(lane)
 	}
 }
 

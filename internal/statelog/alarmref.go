@@ -326,8 +326,10 @@ var alarmMeaning = map[Kind]string{
 	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
-	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
-		"another member for a minute or longer. The member compares its count with the others' " +
+	KindStreamCopyShort: "This node's embedded broker holds fewer messages of a stream than " +
+		"another member. A copy whose alarm stood when the node stopped or crashed, or that lost files after a " +
+		"clean stop, is named at once, any other once it has been short for a minute, or for half a minute where the " +
+		"other member stops writing its own copy then. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
 		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
 		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +

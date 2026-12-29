@@ -195,7 +195,7 @@ func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) 
 		if errors.Is(failed, email.ErrLost) || errors.Is(failed, ErrUnreadable) {
 			return false, failed
 		}
-		return said, nil
+		return said && failed == nil, nil
 	})
 	switch {
 	case err == nil:

@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -90,11 +89,6 @@ var seatListAbsence = map[string]absence{
 	"google_cloud.projects": reachesNothing,
 	"google_cloud.grants":   reachesNothing,
 	"ssh.hosts":             reachesNothing,
-
-	// A growth product's engine refuses a call outside the seat's list, so an
-	// empty one reaches nothing. The COMPANY's list of the same name is the one
-	// whose absence is everything, and no lead writes it.
-	"meta_ads.ad_accounts": reachesNothing,
 }
 
 // raised is every raise turning before into after makes, by seat, then in the
@@ -361,20 +355,12 @@ func seatLevels(lane string) []string {
 	case "ssh":
 		return SSHLevels()
 	}
-	if !isGrowthSeat(lane) {
-		return nil
-	}
-	return []string{
-		string(growth.LevelRead), string(growth.LevelOperate), string(growth.LevelAdminister),
-	}
+	return nil
 }
 
 // seatLevel is the level r holds at a lane [seatLevels] orders: its block's
 // `level`, the lane's least where it names none.
 func (r *Role) seatLevel(lane string) string {
-	if a, ok := r.GrowthSeatAccess(lane); ok {
-		return a.Level
-	}
 	level := ""
 	if block := r.seatBlock(lane); block.IsValid() {
 		if field := block.FieldByName("Level"); field.IsValid() {

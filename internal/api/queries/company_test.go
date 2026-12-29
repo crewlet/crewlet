@@ -1446,8 +1446,6 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		"atlassian": "connected",
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
-		// Nothing configured.
-		"meta_ads": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -1455,6 +1453,17 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	if got := tools["google_cloud"]["label"]; got != "Credential expiring" {
 		t.Errorf("google_cloud's label = %v, want the expiry named", got)
+	}
+
+	// NOTHING CONFIGURED is a state of its own, for every tool.
+	bare := company(t)
+	bare.Integrations = config.Integrations{}
+	body = asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, bare)},
+		"integrations", nil))
+	for _, tool := range rowsOf(t, body["tools"]) {
+		if tool["state"] != "not_in_use" {
+			t.Errorf("with nothing configured %v rolled up as %v, want not_in_use", tool["key"], tool["state"])
+		}
 	}
 }
 
@@ -2527,7 +2536,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
-	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),

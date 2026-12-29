@@ -339,7 +339,8 @@ func (s said) Said(context.Context, uuid.UUID) (email.Standing, bool, error) { r
 // gone, where no second question helps, and when whoever waits has waited enough, who then hears
 // what stood in the way too.
 //
-// Mutation: end Book.Await at any error, or at none, or lose the last one at its end.
+// Mutation: end Book.Await at any error, or at none, or lose the last one at its end; or take the word of
+// an answer that failed.
 func TestAWaitOutlivesAQuestionNobodyAnswers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -367,18 +368,20 @@ func TestAWaitOutlivesAQuestionNobodyAnswers(t *testing.T) {
 			"one that nobody can read":   {emaildomain.ErrUnreadable, []error{emaildomain.ErrUnreadable}, 0},
 			"a node that never answered": {broken, []error{context.DeadlineExceeded, broken}, time.Minute},
 		} {
-			b, err := emaildomain.NewBook(said{fn: func() (email.Standing, bool, error) { return email.Standing{}, false, c.err }},
-				&memFiles{}, &emaildomain.Moves{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			began := time.Now()
-			ctx, stop := context.WithTimeout(t.Context(), time.Minute)
-			_, err = b.Await(ctx, uuid.New())
-			stop()
-			for _, want := range c.want {
-				if !errors.Is(err, want) || time.Since(began) != c.most {
-					t.Errorf("%s: after %s the wait ended with %v, want %v after %s", name, time.Since(began), err, want, c.most)
+			for _, word := range []bool{false, true} { // whatever stands beside an error is no word
+				b, err := emaildomain.NewBook(said{fn: func() (email.Standing, bool, error) { return email.Standing{}, word, c.err }},
+					&memFiles{}, &emaildomain.Moves{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				began := time.Now()
+				ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+				_, err = b.Await(ctx, uuid.New())
+				stop()
+				for _, want := range c.want {
+					if !errors.Is(err, want) || time.Since(began) != c.most {
+						t.Errorf("%s: after %s the wait ended with %v, want %v after %s", name, time.Since(began), err, want, c.most)
+					}
 				}
 			}
 		}

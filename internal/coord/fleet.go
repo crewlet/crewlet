@@ -211,15 +211,15 @@ const (
 	// age would reap it and leak the box for ever. The run's own reaper
 	// and its terminal delete are what end it.
 
-	// FollowRetention is how long a seat's chat thread-follow survives with no
-	// activity, enforced by the bucket's age: every re-assert (a mention, a
-	// collective address, the seat posting) rewrites the record, so the age is
+	// FollowRetention is how long a seat's follow of a conversation survives
+	// with no activity, enforced by the bucket's age: every re-assert (the seat
+	// named, one of many, or acting itself) rewrites the record, so the age is
 	// a last-activity stamp.
 	//
 	// Ninety days: a chat surfaces a quarter-old thread only through search.
 	// Dropping a stale follow costs at most one missed non-mention reply,
 	// healed by the next mention, while keeping every follow grows without
-	// bound on a record read for every inbound chat message.
+	// bound on records read for every event of a conversation.
 	FollowRetention = 90 * 24 * time.Hour
 
 	// StatusFreshness bounds how old a node's apply status may be and
@@ -1865,11 +1865,11 @@ func FollowersFilter(backend, channel, thread string) string {
 		KeySeparator)
 }
 
-// Follows is which chat threads each seat is following.
+// Follows is which conversations of a module's connection each seat is in.
 //
-// Company-wide: no chat backend exposes per-bot thread state, and one node
-// claims each inbound message, so a follow in a node's own database is
-// invisible to the node claiming the next reply (ADR-0003). The seat is its
+// Company-wide: no app says which conversations a seat is in, and one node
+// claims each delivery, so a follow in a node's own database is invisible to
+// the node claiming the next one (ADR-0003). The seat is its
 // handle (ADR-0013); which reason is stronger is internal/notify's vocabulary.
 //
 // Retention is the bucket's age: every re-assert rewrites the record, so the
@@ -1891,19 +1891,14 @@ type Follows interface {
 	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
 		choose func(held string, following bool) string) (string, error)
 
-	// Following reports why a seat follows a thread, and whether it does at this instant.
+	// Followers is every seat that follows a thread at this instant, and why:
+	// a module's event reaches the company once and not each seat. No channel
+	// or no thread is nobody.
 	//
-	// THREE ANSWERS, not two. A reason and true is a follow; an empty
-	// reason and false is definitively not following; an error is UNKNOWN
-	// and says nothing about either. The caller decides what to do with
-	// the third — internal/notify fails closed, because a missed thread
-	// reply is quiet and self-healing where a spurious wake is a burst of
-	// turns that cannot be taken back.
-	Following(ctx context.Context, backend, seat, channel, thread string, at time.Time) (string, bool, error)
-
-	// Followers is every seat that follows a thread at this instant, and why: what a module's
-	// event asks, which reaches the company once and not each seat. No
-	// channel or no thread is nobody. An error is UNKNOWN, as Following's is.
+	// AN ERROR IS UNKNOWN and says nothing about who follows. The caller
+	// decides what to do with it: internal/notify wakes nobody, because a
+	// missed reply is quiet and self-healing where a spurious wake is a burst
+	// of turns that cannot be taken back.
 	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 

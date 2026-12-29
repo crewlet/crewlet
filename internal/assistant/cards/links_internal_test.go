@@ -42,7 +42,7 @@ func TestARecordLinkIsNamedByWhatItOpens(t *testing.T) {
 			case segment == "{connection}":
 				params[p.param], key, named = "stripe", "stripe", true
 			case segment == "{action}":
-				params[p.param] = "identity"
+				params[p.param] = "scope"
 			case segment == "{direction}":
 				params[p.param] = "up"
 			case segment == "{id}" && s.id != nil:

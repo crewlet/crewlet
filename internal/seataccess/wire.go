@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // The access routes' wire shapes, declared beside the types they carry so the
@@ -183,13 +182,6 @@ type SeatReview struct {
 	AtLeast bool `json:"at_least,omitempty"`
 	// Changes are the change lines it will be told, at most twenty.
 	Changes []string `json:"changes"`
-}
-
-// IdentitySaved is the answer to a seat's identity a person saved: the
-// sentence they read and the tab as it now stands.
-type IdentitySaved struct {
-	Verdict setup.Verdict `json:"verdict"`
-	Access  Answer        `json:"access"`
 }
 
 // Draft is the body of the plan and save routes: each seat's lanes as the
