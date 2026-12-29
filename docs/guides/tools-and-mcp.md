@@ -2036,20 +2036,15 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 
 | Entry | Server | Sign-in |
 |---|---|---|
-| `github` | GitHub's remote server | a token header. With the [GitHub module](https://github.com/crewlet/integrations/tree/main/modules/github) connected, each agent has its tools as its own app |
-| `datadog` | Datadog's remote server, at your site's address | OAuth, or the `DD_API_KEY` and `DD_APPLICATION_KEY` headers. With the [Datadog module](https://github.com/crewlet/integrations/tree/main/modules/datadog) connected, each agent reads it as its own service account |
-| `rovo` | Atlassian's Rovo remote server | OAuth, or an API token an organization admin has allowed |
 | `linear` | Linear's remote server | OAuth, or an API key header |
 | `notion` | Notion's remote server | OAuth |
 | `sentry` | Sentry's remote server | OAuth |
 | `stripe` | Stripe's remote server | OAuth, or an agent API key header |
-| `cloudflare` | The Cloudflare API server | OAuth, or an API token header |
-| `digitalocean` | DigitalOcean's MCP router | OAuth, or a token header |
 | `expo` | Expo's hosted server | OAuth, as the person who signs it in. With the [Expo module](https://github.com/crewlet/integrations/tree/main/modules/expo) connected, the EAS CLI in an agent's box signs in as the agent itself |
-| `scaleway` | `scw mcp server serve`, one per agent | an API key's access key and secret, each agent's own in its `mcp_env`. scw 2.65.2 must be installed on every engine host that runs agent seats |
-| `atlassian` | `mcp-atlassian` 0.23.1 for Jira and Confluence, one per agent | an account's address and API token, each agent's own in its `mcp_env`. With the [Atlassian module](https://github.com/crewlet/integrations/tree/main/modules/atlassian) connected, each agent has Jira's and Confluence's tools as its own service account |
 | `tavily` | `tavily-mcp` 0.2.22 | its API key variable |
 | `postgres` | Postgres MCP Pro (`postgres-mcp` 0.3.0), restricted to reads | its connection string variable |
+
+**An app with an integration has no entry**: connect it on **Company › Integrations** instead, and each agent gets its tools under its own account. Expo is the exception, since its server signs in as a person: its module gives the agent's box the EAS CLI, and the server stays yours to add. A search of the catalogue names the store's integrations too.
 
 A server the catalogue doesn't hold is added by its address or launch line, as any other. Google's own Google Cloud servers (`https://monitoring.googleapis.com/mcp` and its siblings) take an `Authorization: Bearer` header with a token of yours.
 
@@ -2189,7 +2184,7 @@ A stdio server is a process **tree** (`npx` execs a launcher that execs the real
 
 ### Two Transport Modes
 
-1. **Stdio (Crewlet launches the server)**: the engine spawns MCP servers as child processes (e.g., `uvx mcp-atlassian==0.23.1`), each in the directory the engine was started in, so a tool that takes a relative path, or confines paths to its working directory, reads from there. Crewlet manages the lifecycle: a shared server is started by the apply that declares it and a per-role one when its seat is claimed; each is restarted when its resolved spec moves or when it dies (see [A server that dies, or will not start](#a-server-that-dies-or-will-not-start)), and stopped when no longer declared, when its seat is released, or at shutdown (see [Shared vs per-role servers](#shared-vs-per-role-servers)). Communication is JSON-RPC 2.0 over stdin/stdout.
+1. **Stdio (Crewlet launches the server)**: the engine spawns MCP servers as child processes (e.g., `uvx postgres-mcp==0.3.0`), each in the directory the engine was started in, so a tool that takes a relative path, or confines paths to its working directory, reads from there. Crewlet manages the lifecycle: a shared server is started by the apply that declares it and a per-role one when its seat is claimed; each is restarted when its resolved spec moves or when it dies (see [A server that dies, or will not start](#a-server-that-dies-or-will-not-start)), and stopped when no longer declared, when its seat is released, or at shutdown (see [Shared vs per-role servers](#shared-vs-per-role-servers)). Communication is JSON-RPC 2.0 over stdin/stdout.
 
 2. **HTTP/SSE (externally provided)**: the engine connects to an already-running MCP server via URL. Supports JSON and SSE response modes with automatic session management and reconnection.
 
@@ -2326,7 +2321,7 @@ Storing a value is an administrator's, at a recent step-up; Ask Crewlet never do
 
 ### Signing in with OAuth
 
-Many remote MCP servers (Linear, Notion, Sentry, Atlassian, Cloudflare, Stripe) sign you in with OAuth rather than a header key. Crewlet signs **the company** in once, as a person who can approve the server's access at its vendor, and keeps that one grant for every agent the server reaches:
+Many remote MCP servers (Linear, Notion, Sentry, Stripe) sign you in with OAuth rather than a header key. Crewlet signs **the company** in once, as a person who can approve the server's access at its vendor, and keeps that one grant for every agent the server reaches:
 
 ```yaml
 mcp_servers:
@@ -2389,14 +2384,13 @@ Each Role names its per-server credentials directly in `mcp_env`, so every agent
 roles:
   - name: Senior Engineer
     mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ALICE_JIRA_USER}"
-        JIRA_API_TOKEN: "${ALICE_JIRA_TOKEN}"
-      github:
-        Authorization: "Bearer ${ALICE_GH_TOKEN}"
+      postgres:
+        DATABASE_URI: "${ALICE_DATABASE_URI}"
+      linear:
+        Authorization: "Bearer ${ALICE_LINEAR_KEY}"
 ```
 
-Each server reads its credential under a key of its own: `mcp-atlassian` an API token in `JIRA_API_TOKEN` and `CONFLUENCE_API_TOKEN`, GitHub's an `Authorization: Bearer …` header. `mcp-atlassian` takes an API token only beside its account (`JIRA_USERNAME` / `CONFLUENCE_USERNAME`): given a token alone it starts with none of that product's tools, and says why only on its stderr. A Data Center personal access token goes under `JIRA_PERSONAL_TOKEN` / `CONFLUENCE_PERSONAL_TOKEN` instead, on its own.
+Each server reads its credential under a key of its own: a stdio server under the variable its docs name (`DATABASE_URI`), a remote one under a header (Linear's `Authorization: Bearer …`).
 
 A per-role instance is launched with the base server config merged with the role's `mcp_env`.
 
@@ -2416,15 +2410,15 @@ units:
     lead: tech-lead                 # the lead seat's handle
     project: "BACK"                 # the unit's tracker project (integration identity)
     mcp_env:
-      atlassian:
-        JIRA_URL: "${JIRA_URL}"     # shared by the whole unit
+      warehouse:                    # a server of the company's own
+        WAREHOUSE_URL: "${WAREHOUSE_URL}"   # shared by the whole unit
     roles:
       - name: Tech Lead
         mcp_env:
-          atlassian: { JIRA_USERNAME: "${TL_JIRA_USER}", JIRA_API_TOKEN: "${TL_JIRA_TOKEN}" }
+          warehouse: { WAREHOUSE_TOKEN: "${TL_WAREHOUSE_TOKEN}" }
       - name: Engineer
         mcp_env:
-          atlassian: { JIRA_USERNAME: "${ENG_JIRA_USER}", JIRA_API_TOKEN: "${ENG_JIRA_TOKEN}" }
+          warehouse: { WAREHOUSE_TOKEN: "${ENG_WAREHOUSE_TOKEN}" }
 ```
 
 Inheritance: the unit's `mcp_env` is the base and a seat's own values override it variable by variable, so a seat setting one variable of a server keeps the unit's others for that server. Only the unit's **direct agent** seats inherit it. A child unit inherits nothing (it declares its own block), and a human seat inherits nothing: it runs no tools and may not carry an `mcp_env`.
@@ -2495,23 +2489,22 @@ mcp_servers:
       tavily_crawl:    { read_only: true, open_world: true }
       tavily_map:      { read_only: true, open_world: true }
       tavily_research: { read_only: true, open_world: true }
-  # stdio, per-role (one server for Jira and Confluence)
-  - name: atlassian
+  # stdio, per-role (each agent's own database account)
+  - name: postgres
     shared: false
     command: uvx
-    args: ["mcp-atlassian==0.23.1"]
-    env: { JIRA_URL: "https://mycompany.atlassian.net" }
-  # http, per-role remote GitHub MCP (token supplied per agent)
-  - name: github
+    args: ["postgres-mcp==0.3.0", "--access-mode=restricted"]
+  # http, per-role remote Linear MCP (key supplied per agent)
+  - name: linear
     transport: http
     shared: false
-    url: "https://api.githubcopilot.com/mcp/"
+    url: "https://mcp.linear.app/mcp"
 
 roles:
   - name: Senior Engineer
     mcp_env:
-      atlassian: { JIRA_USERNAME: "${ALICE_JIRA_USER}", JIRA_API_TOKEN: "${ALICE_JIRA_TOKEN}" }
-      github:    { Authorization: "Bearer ${ALICE_GH_TOKEN}" }
+      postgres: { DATABASE_URI: "${ALICE_DATABASE_URI}" }
+      linear:   { Authorization: "Bearer ${ALICE_LINEAR_KEY}" }
 ```
 
 Environment variables, HTTP header values and an http server's `url` support `${VAR}` references, whole (`"${TOKEN}"`) or embedded (`"Bearer ${TOKEN}"`), so secrets stay out of config files. A reference resolves from the [secret store](../concepts/secret-store.md), then the engine's process environment, when the engine builds the server. The value is baked into the child's environment or the connection's headers, so a rotation reaches it only when that server is rebuilt ([Secret Store § Propagation](../concepts/secret-store.md#propagation) says which gesture rebuilds which child). Every reference must resolve before the server starts, except under a key in the server's `optional_keys`, which is left out instead ([above](#a-key-that-may-go-without-its-value)). `command` and `args` are passed as written.
@@ -2585,7 +2578,7 @@ mcp_servers:
       tavily_research: { read_only: true, open_world: true }
 ```
 
-Keys accept snake_case (`read_only`) or MCP camelCase (`readOnlyHint`); overrides win over what the server advertised. A key naming no tool the server lists overrides nothing. The server's row on **Settings › MCP & tools** names the keys no started instance lists, on its Tools tab (`unlisted_annotations` in [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers)): every one, unless they outgrow a node's 16 KiB status row, when it names the first by sort and says how many more there may be, and each instance's `tools_discovered` log line names the keys its own listing does not answer, which can be right, since a per-role child lists only the tools its seat's credentials reach. Every tool server, including `atlassian` and `github`, is an `mcp_servers` entry, so `tool_annotations` is declared there. This and a server's `tools` levels ([Setting each tool's level](#setting-each-tools-level)) are the *only* places tool names appear in config for behaviour; the engine never hardcodes them. See [Tool Capabilities](../concepts/tool-capabilities.md).
+Keys accept snake_case (`read_only`) or MCP camelCase (`readOnlyHint`); overrides win over what the server advertised. A key naming no tool the server lists overrides nothing. The server's row on **Settings › MCP & tools** names the keys no started instance lists, on its Tools tab (`unlisted_annotations` in [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers)): every one, unless they outgrow a node's 16 KiB status row, when it names the first by sort and says how many more there may be, and each instance's `tools_discovered` log line names the keys its own listing does not answer, which can be right, since a per-role child lists only the tools its seat's credentials reach. Every tool server is an `mcp_servers` entry, so `tool_annotations` is declared there. This and a server's `tools` levels ([Setting each tool's level](#setting-each-tools-level)) are the *only* places tool names appear in config for behaviour; the engine never hardcodes them. See [Tool Capabilities](../concepts/tool-capabilities.md).
 
 ---
 
