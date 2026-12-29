@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -360,11 +361,11 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 		Subject: "robot accounts", Title: "Robots with no seat",
 		Detail: "Crewlet made 1 robot matching no seat"}
 	pass := &recordingPass{kind: robotsKind, findings: []integration.Finding{note}}
-	status, _ := s.withPass(t, pass)
+	status, runner := s.withPass(t, pass)
 	var recorded atomic.Int64
 	status.onSave = func(integration.State) { recorded.Add(1) }
 
-	followed := func(what string) {
+	followed := func(what string, cause setup.Cause) {
 		t.Helper()
 		pass.mu.Lock()
 		before := len(pass.calls)
@@ -390,6 +391,9 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 			t.Errorf("%s: the status row holds %+v after %d writes, want what the check found, "+
 				"written once", what, row.Findings, recorded.Load()-saves)
 		}
+		if run := runner.Recent(robotsKind)[0]; run.Cause != cause || run.By == "" || run.By != sync.By.Name {
+			t.Errorf("%s: its pass was started by %q for %q, want %q for %q", what, run.By, run.Cause, sync.By.Name, cause)
+		}
 	}
 
 	base := s.active(t).ID
@@ -399,13 +403,13 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 	if res.Code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", res.Code, res.Body)
 	}
-	followed("a save")
+	followed("a save", setup.CauseSave)
 
 	res = s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/retry", `{}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("retry = %d: %s", res.Code, res.Body)
 	}
-	followed("a retry")
+	followed("a retry", setup.CauseAccess)
 
 	res = s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/sre-lead/robots/keep", `{}`,
 		map[string]string{"If-Match": `"` + s.active(t).ID + `"`})
@@ -415,7 +419,7 @@ func TestEveryAccessWriteEndsInTheCheck(t *testing.T) {
 	if sync := s.access.lastSync(t); !sync.AfterSave || !slices.Equal(sync.Handles, []string{"sre-lead"}) {
 		t.Errorf("the keep's sync = %+v, want the kept seat's, after its revision applies", sync)
 	}
-	followed("a keep")
+	followed("a keep", setup.CauseSave)
 }
 
 // A DRAFT NAMES ONLY WHAT THE TAB OFFERS.

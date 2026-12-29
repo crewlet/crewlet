@@ -31,7 +31,10 @@ import {
   type IntegrationToolState,
 } from "~/contract/integrations.ts";
 import { headingAnchors, repoRoot } from "~/test/engineFiles.ts";
+import { TestClient } from "~/test/client.tsx";
+import { withDerived } from "~/test/org.ts";
 import { settled } from "~/test/settle.ts";
+import { Store } from "~/protocol/index.ts";
 import { Router } from "~/app/router.tsx";
 import { LANE_WORDS } from "./access/words.ts";
 import { STORIES } from "./model.ts";
@@ -254,7 +257,7 @@ test("a disconnect in progress offers nothing", () => {
 
 // --- the action slot -------------------------------------------------------- //
 
-import { asSentence } from "~/lib/format.ts";
+import { asSentence, fmtAt, fmtDateTime } from "~/lib/format.ts";
 import { actionFor, formBlocked, sectionsFor, ROTATE_FINDINGS } from "./catalogue.tsx";
 import type { Entry } from "./entries.ts";
 import type { SetupToolState } from "~/protocol/types.ts";
@@ -872,9 +875,11 @@ test("a pass's read a gateway answered 404 is no pass aged out", async () => {
       }),
     );
     render(
-      <Router>
-        <SetupPasses entry={entry} kinds={["ssh"]} />
-      </Router>,
+      <TestClient>
+        <Router>
+          <SetupPasses entry={entry} kinds={["ssh"]} />
+        </Router>
+      </TestClient>,
     );
     await settled(() => asked.length);
     fireEvent.keyDown(window, { key: "j" });
@@ -885,4 +890,174 @@ test("a pass's read a gateway answered 404 is no pass aged out", async () => {
     cleanup();
     vi.unstubAllGlobals();
   }
+});
+
+// WHO STARTED EACH PASS: a person by the chart's name for them, or the login they have
+// where they have no seat, with what they did; and Crewlet for its loop's, so its pass
+// that made the webhook stands apart from the look before it.
+// Mutation: name the cause alone, or read a loop's pass as somebody's.
+test("each pass says who started it", async () => {
+  const run = (run_id: string, at: string, more: Record<string, unknown>) => ({
+    run_id,
+    key: "ssh",
+    state: "done",
+    started_at: `2026-11-30T10:00:0${at}Z`,
+    ended_at: `2026-11-30T10:00:0${at}Z`,
+    ...more,
+  });
+  const listed = [
+    run("6", "6", { cause: "loop" }),
+    run("5", "5", { cause: "save", by: "founder" }),
+    run("4", "4", { cause: "check", by: "jane.example" }),
+    run("3", "3", { cause: "access", by: "engine:advisor" }),
+    run("2", "2", { cause: "some_newer_cause", by: "jane.example" }),
+    run("1", "1", {}),
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) =>
+      engineJson(
+        String(input).endsWith("/runs")
+          ? { scope: "this node", runs: listed }
+          : listed.find((one) => String(input).endsWith(`/runs/${one.run_id}`)),
+        200,
+      ),
+    ),
+  );
+  const entry: Entry = {
+    key: "ssh",
+    name: "SSH",
+    description: "Your own servers",
+    vendor: "ssh",
+    surfaces: [{ key: "ssh", name: "SSH" }],
+    doc: "ssh",
+  };
+  const store = new Store();
+  store.applyOrg(
+    withDerived({
+      name: "Acme",
+      roles: [{ name: "Jane Doe", handle: "founder", kind: "human" }] as never[],
+    }),
+  );
+  render(
+    <TestClient store={store}>
+      <Router>
+        <SetupPasses entry={entry} kinds={["ssh"]} />
+      </Router>
+    </TestClient>,
+  );
+  await screen.findByText("By itself");
+  const rows = screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => row.textContent ?? "");
+  expect(rows).toHaveLength(6);
+  for (const [at, said] of [
+    "CrewletBy itself",
+    "Jane DoeAfter a save",
+    "jane.exampleCheck now",
+    "the AdvisorAn agent’s access",
+    "jane.examplesome newer cause",
+  ].entries()) {
+    expect(rows[at]).toContain(said);
+  }
+  expect(rows[5]).not.toMatch(/Crewlet|jane|undefined/);
+
+  fireEvent.keyDown(window, { key: "j" });
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(await screen.findByText(/^started .* by Crewlet, ended /)).toBeTruthy();
+  vi.unstubAllGlobals();
+});
+
+// WHAT WAS MADE AT ONCE NEVER READS AS MADE HOURS LATER. Several of the loop's
+// passes share a row, which says when the app was last looked at and since when it
+// has been so; and the row that is open follows the list to the next look.
+// Mutation: draw no `since` in the row or under it; follow the open pass only while
+// it runs.
+test("a row that several passes share says since when it has been so", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-11-30T13:55:00Z"));
+    const made = "2026-11-30T12:01:00Z";
+    const loop = (at: string) => ({
+      run_id: "loop",
+      key: "ssh",
+      state: "done",
+      cause: "loop",
+      since: made,
+      started_at: at,
+      ended_at: at,
+    });
+    const save = {
+      run_id: "save",
+      key: "ssh",
+      state: "done",
+      cause: "save",
+      by: "jane.example",
+      started_at: "2026-11-30T12:00:00Z",
+      ended_at: "2026-11-30T12:00:01Z",
+      findings: [{ kind: "ingress_blocked", detail: "The webhook is still to be made" }],
+    };
+    let last = "2026-11-30T13:50:00Z";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        engineJson(
+          String(input).endsWith("/runs")
+            ? { scope: "this node", runs: [loop(last), save] }
+            : loop(last),
+          200,
+        ),
+      ),
+    );
+    render(
+      <TestClient>
+        <Router>
+          <SetupPasses entry={CATALOG.find((one) => one.key === "ssh")!} kinds={["ssh"]} />
+        </Router>
+      </TestClient>,
+    );
+    await act(async () => {});
+    const [shared, alone] = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => row.textContent ?? "");
+    expect(shared).toContain(`since ${fmtAt(made, Date.now())}`);
+    expect(alone).not.toContain("since");
+
+    fireEvent.keyDown(window, { key: "j" });
+    fireEvent.keyDown(window, { key: "Enter" });
+    await act(async () => {});
+    const open = () => document.body.textContent ?? "";
+    expect(open()).toContain(`passes since ${fmtDateTime(made)} found the same`);
+    expect(open()).toContain(`started ${fmtDateTime(last)}`);
+
+    last = "2026-11-30T13:56:00Z";
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(open()).toContain(`started ${fmtDateTime(last)}`);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+// NONE HERE IS NOT NONE: on a node that isn't the loop's the list is empty while passes run.
+test("an empty list of passes says that another node may run them", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => engineJson({ scope: "this node", runs: [] }, 200)),
+  );
+  const entry = CATALOG.find((one) => one.key === "ssh")!;
+  render(
+    <TestClient>
+      <Router>
+        <SetupPasses entry={entry} kinds={["ssh"]} />
+      </Router>
+    </TestClient>,
+  );
+  expect(await screen.findByText("No pass has run on this node")).toBeTruthy();
+  expect(document.body.textContent).toContain("another node may be running them");
+  vi.unstubAllGlobals();
 });
