@@ -104,8 +104,8 @@ type KnowledgeRead struct {
 
 	Via KnowledgeReadVia `json:"via"`
 
-	// Backend is the knowledge backend that answered ("native",
-	// "confluence"), because a page id is only an address inside one.
+	// Backend is the knowledge backend that answered ("native", or a
+	// connection's name), because a page id is only an address inside one.
 	Backend string `json:"backend"`
 
 	// Query is what a search searched for, through [KnowledgeReadQuery].

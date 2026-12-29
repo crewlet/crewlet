@@ -52,10 +52,10 @@ func TestAConnectionIsTheTrackerOnlyWhereTheCompanySaysSo(t *testing.T) {
 // WHAT IS NAMED KEEPS WORK, and a refusal says what can be written instead. A module nobody
 // read is not refused for what is not known of it.
 //
-// Mutations: take any connection; refuse one nobody read; leave Jira beside a tracker.
+// Mutations: take any connection; refuse one nobody read.
 func TestATrackerThatKeepsNoWorkIsRefused(t *testing.T) {
 	t.Parallel()
-	const own = `Write "worklet", "jira" or "none"`
+	const own = `Write "worklet" or "none"`
 	for name, c := range map[string]struct {
 		file, rest string
 		want       string
@@ -68,8 +68,6 @@ func TestATrackerThatKeepsNoWorkIsRefused(t *testing.T) {
 		"installed alone": {moduletest.Backlog(), "tracker: {backend: lounge}\n",
 			`value not in the allowed set: "lounge" is no connection of the company's. ` + own + ", since the company is connected to no app that keeps work"},
 		"nobody read it": {"", "integrations: {lounge: {}}\ntracker: {backend: lounge}\n", ""},
-		"beside Jira": {moduletest.Backlog(), "integrations: {lounge: {}, jira: {url: \"https://jira.example.com\", token: \"${T}\", webhook_secret: \"${S}\"}}\n" +
-			"tracker: {backend: lounge}\n", "conflicting settings: Acme Desk and integrations.jira can't both run, because work would be split between them. Remove one"},
 	} {
 		got := map[string]string{}
 		for _, p := range config.Problems(lounging(t, c.file, c.rest).Validate()) {
@@ -85,9 +83,5 @@ func TestATrackerThatKeepsNoWorkIsRefused(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("%s: the refusals are\n%q\nwant\n%q", name, got, want)
 		}
-	}
-	company := lounging(t, moduletest.Backlog(), "integrations: {lounge: {}}\ntracker: {backend: lounge}\n")
-	if held := company.JiraHeldBy(); held != "lounge" {
-		t.Errorf("Jira's place is held by %q", held)
 	}
 }

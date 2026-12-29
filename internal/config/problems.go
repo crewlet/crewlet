@@ -220,9 +220,6 @@ var problemKinds = []struct {
 	// on one identity, a field on the wrong kind of seat, a schedule and a
 	// unit that has nobody to run it.
 	{"conflict", org.ErrDuplicateHandle},
-	// Two seats on one external account, and two units on one key — the
-	// other two "entities on one identity" this group's comment opens with.
-	{"conflict", org.ErrDuplicateIdentity},
 	{"conflict", org.ErrDuplicateUnit},
 	{"conflict", org.ErrHumanSeatField},
 	// A seat's token ceiling below one token is a number outside what the

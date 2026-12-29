@@ -47,7 +47,7 @@
   - `internal/engine.TestTheMCPBeatReadsDefinitionsOnTheLoopsContext`
   - `internal/engine.TestTheAtlasReadsTheFleetsListingsFromTheWatchedCopy`
   - `internal/seataccess.TestALaneIsSizedInItsVendorsWords`
-  - `internal/seataccess.TestAHeldLaneHoldsOnlyItself`
+  - `internal/seataccess.TestALaneGoingOffIsNotHeldToItsRecordsBound`
   - `internal/seataccess.TestAVendorsLongRefusalIsKeptAtItsHead`
   - `internal/seataccess.TestARecordPastItsClassFailsItsSeatNotThePass`
   - `internal/engine.TestOneSeatsAccessRecordIsReadByItsKey`

@@ -61,7 +61,7 @@ func postRobots(t *testing.T, e *edge, id string) *httptest.ResponseRecorder {
 }
 
 // A MODULE'S DELIVERY IS REMEMBERED WHERE ITS APP SENDS ONE AGAIN, as the file says, and
-// only there: for any other the claim is enough, as for a built-in vendor's. A redelivery
+// only there: for any other the claim is enough. A redelivery
 // keeps its id, long past the claim's five minutes.
 func TestAModulesDeliverySentAgainDaysLaterIsADuplicate(t *testing.T) {
 	t.Parallel()

@@ -80,9 +80,9 @@ func TestASettledSurfaceTakesTheSharedInterval(t *testing.T) {
 	}
 	// And a surface still working takes the waiting cadence, not the
 	// settled one, however many passes it has had.
-	working := Report{Phase: PhaseProvisioning, Actor: ActorEngine}
+	working := Report{Phase: PhaseActivating, Actor: ActorEngine}
 	if got := s.Next(working, 1); got != s.WaitingBase {
-		t.Fatalf("a provisioning surface waited %s, want the %s waiting base",
+		t.Fatalf("a surface still working waited %s, want the %s waiting base",
 			got, s.WaitingBase)
 	}
 }
@@ -115,7 +115,7 @@ func TestDefaultScheduleIsOrdered(t *testing.T) {
 		t.Errorf("WaitingBase %s is not below WaitingMax %s", s.WaitingBase, s.WaitingMax)
 	case s.AdminBase >= s.WaitingBase:
 		t.Errorf("a person acting now (%s) is watched no more closely than a "+
-			"third-party app applying a grant (%s)", s.AdminBase, s.WaitingBase)
+			"pass that failed (%s)", s.AdminBase, s.WaitingBase)
 	case s.Operator <= s.AdminMax:
 		t.Errorf("an unedited config (%s) is retried as often as a person "+
 			"mid-install (%s)", s.Operator, s.AdminMax)

@@ -14,7 +14,7 @@ import (
 // and an address without a query matches a root's declared one. The page
 // answered is always a built one.
 func (v Vendor) Parse(address string, values Values) (Link, bool) {
-	values = merged(v.Values(nil, nil), values)
+	values = Merged(v.Defaults, values)
 	u, err := url.Parse(v.filled(address, values))
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" {
 		return Link{}, false

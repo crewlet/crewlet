@@ -8,8 +8,7 @@
  * answer (`values`): each key, the variable it reads, whether the store holds
  * it and who stored it last, never what it holds. A value stored from here is
  * write-only (`PUT /mcp-servers/{name}/values/{key}`): Replace takes a new
- * one, tested before it is sealed, and nothing shows the old one. A key an
- * integration hands each agent is that integration's, and has no Replace.
+ * one, tested before it is sealed, and nothing shows the old one.
  * The tool prefix is the entry as the configuration writes it
  * (`GET /config/mcp-servers/{name}`), which no answer carries.
  *
@@ -26,7 +25,6 @@
 
 import {
   Button,
-  ButtonLink,
   Card,
   Copyable,
   DescriptionList,
@@ -38,7 +36,6 @@ import {
 } from "@crewlethq/ui";
 import type { McpMemberServerStatus, McpOAuthView, McpValueState } from "~/contract/mcp.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
-import { href } from "~/app/router.tsx";
 import { fmtDate } from "~/lib/format.ts";
 import { CLIENT_SECRET, type ServerDetail } from "../api.ts";
 import { useServerEntry, type McpData } from "../data.ts";
@@ -72,7 +69,6 @@ export function ConnectionTab({
   const prefix = typeof written?.tool_prefix === "string" ? written.tool_prefix : "";
   const edit = (step: string) => onFlow("edit", server.name, { step });
   const resolved = detail.resolved;
-  const binding = resolved?.binding ?? null;
   const command = row?.command ? [row.command, ...row.args].join(" ") : "";
   return (
     <div className="mcp-stack">
@@ -138,64 +134,18 @@ export function ConnectionTab({
         />
       ) : resolved ? (
         <Card padding="none">
-          <Card.Header
-            actions={
-              binding && data.admin ? (
-                <ButtonLink
-                  size="small"
-                  variant="secondary"
-                  href={href(["company", "integrations", binding.vendor], { tab: "agents" })}
-                >
-                  Open {server.title}'s Agents tab
-                </ButtonLink>
-              ) : undefined
-            }
-          >
+          <Card.Header>
             <Card.Title>Sign-in</Card.Title>
           </Card.Header>
           <Card.Body>
             <div className="mcp-stack">
-              <DescriptionList
-                dense
-                items={[
-                  ["Method", AUTH[resolved.auth]],
-                  ...(binding
-                    ? ([
-                        [
-                          "Integration",
-                          binding.by === "declared"
-                            ? `${binding.vendor}, as the entry declares`
-                            : `${binding.vendor}, recognised from its ${http ? "address" : "command"}`,
-                        ],
-                      ] as const)
-                    : []),
-                  ...(detail.reading === "admin" && detail.resolved?.binding?.keys.length
-                    ? ([
-                        [
-                          "Signs in with",
-                          <span className="mono">
-                            {detail.resolved.binding.keys.map((k) => k.key).join(", ")}
-                          </span>,
-                        ],
-                      ] as const)
-                    : []),
-                ]}
-              />
-              {binding ? (
-                <Text as="p" variant="caption" tone="tertiary">
-                  Which agents get {server.title}, and with what access, is set on the{" "}
-                  {binding.vendor} integration's Agents tab. Turning an agent on there starts its
-                  instance here.
-                </Text>
-              ) : null}
+              <DescriptionList dense items={[["Method", AUTH[resolved.auth]]]} />
             </div>
           </Card.Body>
         </Card>
       ) : null}
 
-      {admin &&
-      server.configured &&
-      (values.length > 0 || (resolved?.auth !== "integration" && !oauth)) ? (
+      {admin && server.configured && (values.length > 0 || !oauth) ? (
         <Card padding="none">
           <Card.Header
             count={values.length || undefined}
@@ -414,13 +364,7 @@ function valueColumns(
         <TableTwoLineCell
           value={v.key}
           mono={v.variable ? "both" : "value"}
-          detail={
-            v.bound_by
-              ? `Each agent's own, from ${v.bound_by}`
-              : v.variable
-                ? `Reads \${${v.variable}}`
-                : "Set in the configuration"
-          }
+          detail={v.variable ? `Reads \${${v.variable}}` : "Set in the configuration"}
         />
       ),
     },
@@ -429,11 +373,7 @@ function valueColumns(
       header: "Value",
       shrink: true,
       cell: (v: McpValueState) =>
-        v.bound_by ? (
-          <Text as="span" variant="caption" tone="secondary">
-            Issued for each agent
-          </Text>
-        ) : v.set ? (
+        v.set ? (
           <Tag size="xs" variant="success" appearance="soft">
             Set
           </Tag>
@@ -456,33 +396,25 @@ function valueColumns(
           />
         ) : (
           <Text as="span" variant="caption" tone="secondary">
-            {v.bound_by ? "When the agent starts" : "Never"}
+            Never
           </Text>
         ),
     },
-    // AN ACTIONS COLUMN ONLY WHERE A ROW HAS AN ACTION: a value an
-    // integration binds for each agent is replaced nowhere here, and an empty
-    // column of no buttons held a track at the row's end.
-    ...(values.some((v) => !v.bound_by)
-      ? [
-          {
-            key: "actions",
-            header: <VisuallyHidden>Actions</VisuallyHidden>,
-            action: true,
-            shrink: true,
-            cell: (v: McpValueState) =>
-              v.bound_by ? null : (
-                <Button
-                  size="small"
-                  variant="ghost"
-                  aria-label={`${v.set ? "Replace" : "Set"} ${v.key}`}
-                  onClick={() => onFlow("value", server.name, { key: v.key })}
-                >
-                  {v.set ? "Replace" : "Set"}
-                </Button>
-              ),
-          },
-        ]
-      : []),
+    {
+      key: "actions",
+      header: <VisuallyHidden>Actions</VisuallyHidden>,
+      action: true,
+      shrink: true,
+      cell: (v: McpValueState) => (
+        <Button
+          size="small"
+          variant="ghost"
+          aria-label={`${v.set ? "Replace" : "Set"} ${v.key}`}
+          onClick={() => onFlow("value", server.name, { key: v.key })}
+        >
+          {v.set ? "Replace" : "Set"}
+        </Button>
+      ),
+    },
   ];
 }

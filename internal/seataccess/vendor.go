@@ -55,11 +55,6 @@ type OpenInput struct {
 	// included.
 	Env *config.Resolver
 
-	// Operator is the transient vendor credential a pass was handed
-	// ([setup.PassInput.Operator]), empty where the vendor needs none or the
-	// run is the loop's.
-	Operator string
-
 	// Sink seals a COMPANY value the session itself must keep current before it
 	// can act: a token whose refresh token is single use, so a rotation is
 	// sealed before it is used. A seat's credentials never go through it (the
@@ -93,9 +88,8 @@ type PassReads interface {
 // Session is one pass's connection to the vendor.
 type Session interface {
 	// Options is what the vendor offers on lane now: its levels in its own
-	// order, read live where the vendor lists them (Jira
-	// project roles, Confluence space roles) and from
-	// its fixed set otherwise, and the scope it lists now. A [DocumentReach]
+	// order, read live where the vendor lists them and from its fixed set
+	// otherwise, and the scope it lists now. A [DocumentReach]
 	// vendor's reach is the document's, which [ReadOptions] applies over
 	// this answer, so its session never restates it.
 	Options(ctx context.Context, lane Lane) (Options, error)
@@ -214,8 +208,8 @@ type ApplyInput struct {
 	Sinks map[string]string
 
 	// Prior is what this op's earlier steps did, in order: a create's
-	// account id for the mint after it, a mint's credential id for the
-	// retire after it ([Minted.CredentialID]). Empty for an op's first step.
+	// account id for the mint after it, what a mint made for the retire after
+	// it. Empty for an op's first step.
 	Prior []StepResult
 
 	// Credential is the seat's as this op began, nil for none. Record has the new
@@ -337,13 +331,8 @@ type Minted struct {
 	// Value is the credential. Never logged, never marshalled.
 	Value string `json:"-"`
 
-	// CredentialID is the vendor's identifier for the minted credential (a
-	// key id, a token id), never the value, so a later step can tell it from
-	// the credentials it replaces.
-	CredentialID string
-
 	// Revoke undoes the mint at the vendor. Nil only for a value that grants
-	// nothing by itself (an Atlassian account's address). The sync calls it
+	// nothing by itself (an account's address). The sync calls it
 	// with a context that outlives its own cancellation.
 	Revoke func(ctx context.Context) error `json:"-"`
 }
@@ -375,7 +364,7 @@ type Catalog struct {
 	Kind integration.Kind
 
 	// Credentials are the fields the engine seals per seat for this kind, the
-	// credential itself first: `TOKEN` and `EMAIL` for Atlassian. Each is
+	// credential itself first. Each is
 	// sealed under [Catalog.SinkName]. Empty only where every lane's credential
 	// is issued at use ([LaneSpec.Issued]).
 	Credentials []string
@@ -805,11 +794,6 @@ type Options struct {
 	Levelled   bool        `json:"levelled,omitempty"`
 	SignedIn   bool        `json:"signed_in,omitempty"`
 
-	// ToolServer is the mcp_servers entry a per-seat tool server for the lane
-	// is started from ([ToolServerOf]), so a remedy can name it; empty where
-	// no server reads the lane's credential.
-	ToolServer string `json:"tool_server,omitempty"`
-
 	// Rotatable is whether a person can ask for a seat's credential on this
 	// lane to be rotated ([LaneSpec.Rotatable]).
 	Rotatable bool `json:"rotatable,omitempty"`
@@ -820,18 +804,6 @@ type Options struct {
 	// VendorAccount is the account, organization or team the company
 	// connected, as the vendor shows it, for a step that says where to act.
 	VendorAccount string `json:"vendor_account,omitempty"`
-
-	// Managed is [ManagedExternal] where the engine does not provision this
-	// lane for the company (D4b): a seat's switch still binds its tool to
-	// the credential handed in, and its access is managed outside Crewlet.
-	// Empty where the engine provisions it.
-	Managed string `json:"managed,omitempty"`
-
-	// Multiple is a lane whose access is a SET of Levels rather than one:
-	// Confluence's space permissions by operation, on a site without space
-	// roles. Its Desired.Level is the chosen ids, sorted and space-separated,
-	// and the picker offers a multi-select.
-	Multiple bool `json:"multiple,omitempty"`
 
 	// Grants is every permission a seat may be granted beside its level on
 	// this lane ([Granter]); nil on a lane that takes no grants, empty on
@@ -855,19 +827,7 @@ type Options struct {
 	// ReadAt is when [ReadOptions] read the offer, kept while the read is reused;
 	// zero for an offer drawn without one.
 	ReadAt time.Time `json:"read_at,omitzero"`
-
-	// RequiredLevel is, on a [Options.Multiple] lane, the level every other
-	// level in a set needs, so a set naming any level holds this one too:
-	// Confluence's View (`read:space`), without which Confluence grants no
-	// other space permission. The picker keeps it checked while anything
-	// else is, and the sync and the access routes refuse a set without it
-	// ([Options.MissingRequired]). Empty where no level is required.
-	RequiredLevel string `json:"required_level,omitempty"`
 }
-
-// ManagedExternal is [Options.Managed] for a lane the engine does not
-// provision for the company.
-const ManagedExternal = "external"
 
 // Level returns the level with id, or false.
 func (o Options) Level(id string) (Level, int, bool) {
@@ -877,33 +837,6 @@ func (o Options) Level(id string) (Level, int, bool) {
 		}
 	}
 	return Level{}, -1, false
-}
-
-// LevelsOf is the levels a stored level names: the one it is, or each of a
-// [Options.Multiple] set. ok is false where any of them is not offered.
-//
-// THE EMPTY LEVEL IS A LEVEL where the vendor offers one with an empty id
-// (Jira's and Confluence's product access only), on a set lane as on any
-// other: an empty set is that level, not a set of nothing.
-func (o Options) LevelsOf(level string) (out []Level, ok bool) {
-	if strings.TrimSpace(level) == "" {
-		if l, _, found := o.Level(""); found {
-			return []Level{l}, true
-		}
-		return nil, false
-	}
-	ids := []string{level}
-	if o.Multiple {
-		ids = strings.Fields(level)
-	}
-	for _, id := range ids {
-		l, _, found := o.Level(id)
-		if !found {
-			return nil, false
-		}
-		out = append(out, l)
-	}
-	return out, true
 }
 
 // StepsInput is what a vendor draws one op's steps from.
@@ -921,8 +854,7 @@ type StepsInput struct {
 }
 
 // NamedSteps is a vendor whose steps name its levels by the vendor's own
-// names, which only the lane's Options can tell it (a Jira project role, a
-// Confluence space role). [Plan] prefers it to
+// names, which only the lane's Options can tell it. [Plan] prefers it to
 // [Vendor.Steps]. It draws the same steps in the same order as Steps does:
 // only the words differ, so an Apply that redraws without Options takes the
 // same step at the same index.
@@ -953,19 +885,12 @@ type Level struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 
-	// Custom is a role the company defined at the vendor rather than one the
-	// vendor ships.
-	Custom bool `json:"custom,omitempty"`
-
-	// Administers marks an administration role (D10):
-	// Jira Administrators, Confluence Admin.
-	// DERIVED by the vendor from its own facts, never stored in the
-	// document.
+	// Administers marks an administration role (D10), DERIVED by the vendor
+	// from its own facts and never stored in the document.
 	Administers bool `json:"administers,omitempty"`
 
 	// Note is the sentence that says what the level means where its name
-	// cannot ("Product access only": the account has the product, and the
-	// site's permission schemes decide what it sees).
+	// cannot.
 	Note string `json:"note,omitempty"`
 
 	// Unavailable is why no seat can be given the level yet,
@@ -979,25 +904,15 @@ type Level struct {
 type ToolState string
 
 const (
-	// ToolOff is a seat that is off, or whose account is not active.
+	// ToolOff is a seat that is off, whose account is not active, or whose
+	// integration is not connected ([Unconnected]).
 	ToolOff ToolState = "off"
 
-	// ToolBuiltin is a kind whose credential the engine's own tools read
-	// directly, with no server to start.
+	// ToolBuiltin is a lane whose tools are the engine's own, or its module's,
+	// with no server to start.
 	ToolBuiltin ToolState = "builtin"
 
-	// ToolNoServer is a kind with a tool server the company has not declared
-	// in `mcp_servers`: the seat has an account and no tool to use it with.
-	ToolNoServer ToolState = "no_server"
-
-	// ToolServerOff is a kind whose every tool server the company has turned
-	// off (`enabled: false`): declared, and started for nobody until it is
-	// turned back on.
-	ToolServerOff ToolState = "server_off"
-
-	// ToolWaiting is a declared server whose credential is not sealed yet.
+	// ToolWaiting is a tool the seat could use once what its last sync granted
+	// has settled at the vendor ([ToolOf]).
 	ToolWaiting ToolState = "waiting"
-
-	// ToolLive is a declared server with the seat's credential bound.
-	ToolLive ToolState = "live"
 )

@@ -7,10 +7,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/outside"
-	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -42,9 +40,8 @@ type Place struct {
 }
 
 // places answers the company's outside pages of one integration, every
-// value read from its config by [outside.Vendor.Values], or from a connection's own
-// settings and entries on the atlas, and resolved as a form's link is, never a
-// credential.
+// value read from the connection's own settings and entries on the atlas, and
+// resolved as a form's link is, never a credential.
 func (s *Service) places(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	fc, ok := s.companyFor(w, r, "no company configuration is active")
@@ -54,28 +51,22 @@ func (s *Service) places(w http.ResponseWriter, r *http.Request) {
 	vendors := outside.Of(fc.company)
 	vendor, ok := vendors.Vendor(kind)
 	if !ok {
+		hint := "no module the company installed names pages"
+		if len(vendors) > 0 {
+			hint = "one of " + words.Or(vendors.Kinds())
+		}
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-			"detail": "no vendor pages are named for " + kind,
-			"hint":   "one of " + words.Or(vendors.Kinds()),
+			"detail": "no vendor pages are named for " + kind, "hint": hint,
 		})
 		return
 	}
-	deref := func(v string) string { return setup.Deref(v, s.resolve) }
-	values := vendor.Values(fc.company, deref)
-	if !integration.Kind(kind).Valid() {
-		held, err := s.pageValues(r.Context(), fc.company, kind)
-		if err != nil {
-			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds, httpjson.Detail{
-				"reason": "what " + kind + " has could not be read just now: " + err.Error()})
-			return
-		}
-		values = outside.Merged(values, held)
+	held, err := s.pageValues(r.Context(), fc.company, kind)
+	if err != nil {
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, authz.RetryUndecidedSeconds, httpjson.Detail{
+			"reason": "what " + kind + " has could not be read just now: " + err.Error()})
+		return
 	}
-	for param, have := range values {
-		if len(have) == 0 {
-			delete(values, param)
-		}
-	}
+	values := outside.Merged(vendor.Defaults, held)
 	out := Places{Kind: kind, Values: values, Places: []Place{}}
 	listed := map[string]int{}
 	for _, l := range vendor.Built(values) {

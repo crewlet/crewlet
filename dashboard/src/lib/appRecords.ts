@@ -38,8 +38,8 @@ export interface AppRecord {
 
 /** Which item or page of the company's `url` is, or an address below it, or null for none. */
 export function appRecord(url: URL, hosts: readonly LinkHost[]): AppRecord | null {
-  for (const { kind, app } of hosts) {
-    if (kind !== "module" || app === undefined) continue;
+  for (const { app } of hosts) {
+    if (app === undefined) continue;
     for (const { address, shown } of app.forms) {
       const at = addressOf(address);
       if (at === null || at.host !== url.host) continue;

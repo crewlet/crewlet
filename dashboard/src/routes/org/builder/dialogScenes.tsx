@@ -26,16 +26,12 @@ export const LONG_SECRET = "DEV_WIKI_DEPLOY_SIGNING_SECRET_FOR_THE_PAYMENTS_PLAT
 /** The fixture company with a long seat, unit and secret name, and vendor identities. */
 export function longCompany(): CompanyDocument {
   const doc = fixtureCompany();
-  doc.integrations = {
-    ...doc.integrations,
-    jira: { url: "https://jira.example.com" },
-  };
   const engineering = doc.units![0]!;
   engineering.roles![1] = {
     name: "Dev",
     handle: "dev",
     goal: "Build",
-    integrations: { jira: { enabled: true } },
+    integrations: { ssh: { enabled: true } },
     mcp_env: {
       wiki: { WIKI_TOKEN: "${DEV_WIKI_TOKEN}", WIKI_SIGNING_SECRET: `\${${LONG_SECRET}}` },
     },
@@ -53,7 +49,6 @@ function ledState(): BuilderState {
   const doc = longCompany();
   const on = { enabled: true };
   doc.units![0]!.roles![1]!.integrations = {
-    jira: on,
     ssh: on,
   };
   return scopedState(doc, "engineering");

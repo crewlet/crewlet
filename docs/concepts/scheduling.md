@@ -3,7 +3,7 @@
 The **Scheduler** (`internal/schedule`) lets an agent, or a whole unit, own
 **recurring work** without an external cron emitting webhooks into the engine
 (a QA smoke-test pipeline every morning, an async standup at 9:30, a weekly
-Confluence audit), all declared in the YAML org config.
+audit of the wiki), all declared in the YAML org config.
 
 Schedules hang off a **role** (a `roles:` entry's `schedules`) or a **unit** (a
 `units:` entry's `schedules`), share one [`Schedule`](#the-schedule-model) model
@@ -190,7 +190,7 @@ under.
 | `target` | Runner(s) | Use it for |
 |----------|-----------|------------|
 | `each` (**default**) | every **direct** role of the unit | async standups, "everyone files their own status" |
-| `lead` | the unit's effective lead (`org.Organization.EffectiveLead`) | gather-and-post standups, weekly reports, "review overnight Jira for the team" |
+| `lead` | the unit's effective lead (`org.Organization.EffectiveLead`) | gather-and-post standups, weekly reports, "review overnight issues for the team" |
 
 These are the only two unit targets. There is no "specific role" target: that
 is what a **role schedule** is, so to run a recurring task as one person, put a
@@ -853,6 +853,6 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## Out of scope
 
-- **Multi-platform delivery.** The runner owns its outbound surfaces (a chat channel, a Jira project), so delivery routing is the agent's job.
+- **Multi-platform delivery.** The runner owns its outbound surfaces (a chat channel, a project), so delivery routing is the agent's job.
 - **Script-only monitors.** A cheap monitor runs as a low-budget role; the scheduler always dispatches to an agent turn.
 - **An agent editing the company's schedules.** A seat schedules turns of its own only, as [follow-ups](#a-seats-follow-ups); the schedules in the company document are its people's.

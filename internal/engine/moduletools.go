@@ -59,12 +59,8 @@ func (m moduleTools) LevelName(ctx context.Context, name, agent string) (string,
 	if err != nil {
 		return "", err
 	}
-	if said := rec.Lanes[seataccess.Lane(name)].Words; said != nil {
-		for _, l := range said.Levels {
-			if l.ID == level {
-				return l.Name, nil
-			}
-		}
+	if said := rec.Lanes[seataccess.Lane(name)].Words; said != nil && said.Level != nil && said.Level.ID == level {
+		return said.Level.Name, nil
 	}
 	return "", nil
 }

@@ -363,7 +363,7 @@ func TestAnAgentsLevelIsNamedAsTheCompanyReadsIt(t *testing.T) {
 	before, rest, _ := strings.Cut(moduletest.Robots, "    levels:\n")
 	_, after, _ := strings.Cut(rest, "    scope:")
 	listed := before + "    levels: program\n    scope:" + after
-	named := &seataccess.GrantWords{Levels: []seataccess.Level{{ID: "r7", Name: "Release manager"}}}
+	named := &seataccess.GrantWords{Level: &seataccess.Level{ID: "r7", Name: "Release manager"}}
 	for name, tc := range map[string]struct {
 		module, level string
 		words         *seataccess.GrantWords

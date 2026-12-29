@@ -22,8 +22,8 @@
  * rows every data node applies from the pages log and the index of their words
  * this node keeps, the same fan-out a seat's `search_knowledge` runs, divided
  * across the live data nodes by bucket. It is as current as this node's place
- * on that log. On Confluence the search IS live, at query time, against the
- * site. An answer that did not cover all of it says so above the hits.
+ * on that log. On a wiki an app connects the search IS live, at query time,
+ * against the app. An answer that did not cover all of it says so above the hits.
  */
 
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -93,6 +93,7 @@ import { useStarred } from "~/lib/starred.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { DOCLET_SEARCH_BACKEND, useSearchQuery } from "~/lib/useSearchQuery.ts";
+import { knowledgeVendorName } from "~/lib/services.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { DOCLET, needsWords } from "~/lib/access.ts";
 import type {
@@ -263,15 +264,15 @@ function DocletLanding() {
   // NO PHRASE ASKS WHETHER THIS NODE COULD SEARCH, and through which backend.
   const probe = useSearchQuery("knowledge", { q: "" });
   const { spaces, loading, error, refusal } = useSpaces();
+  const { knowledgeVendor } = useViewer();
   if (probe.data?.available === false) return <Unavailable answer={probe.data} />;
   if (probe.data && probe.data.backend !== DOCLET_SEARCH_BACKEND && probe.data.backend !== "") {
-    // A VENDOR WIKI: nothing on this node to browse, by design. Confluence is
-    // the one wiki `knowledge.backend` admits beside the engine's own.
+    // ANOTHER APP'S WIKI: nothing on this node to browse, by design.
     return (
       <EmptyState
         icon={<SearchGlyph size="xl" />}
         title="Search your wiki from the search box"
-        description="Pages live in Confluence. Search reaches them live."
+        description={`Pages live in ${knowledgeVendorName(knowledgeVendor)}. Search reaches them live.`}
       />
     );
   }
@@ -1112,8 +1113,8 @@ export function Unavailable({ answer }: { answer: KnowledgeAnswer }) {
           {answer.reason === "no_backend" && (
             <>
               {" "}
-              Set <InlineCode>knowledge.backend</InlineCode> to <InlineCode>doclet</InlineCode> or{" "}
-              <InlineCode close=".">confluence</InlineCode>
+              Set <InlineCode>knowledge.backend</InlineCode> to <InlineCode>doclet</InlineCode> or
+              to the connection of an app that is a wiki.
             </>
           )}
           {answer.reason === "no_scope" && (

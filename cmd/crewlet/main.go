@@ -35,7 +35,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/secretsapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -142,8 +141,8 @@ type invocation struct {
 // knobs configure the process's one logger and are read from the process.
 func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) {
 	// A stored-value read that failed part way stops the command with a panic:
-	// the lookup has no error to return and its only other answer, unset, mints
-	// over a working secret ([readFailed]). Answered here as the command's
+	// the lookup has no error to return and its only other answer, unset, is
+	// untrue ([readFailed]). Answered here as the command's
 	// failure; any other panic is a bug and goes on.
 	defer func() {
 		if r := recover(); r != nil {
@@ -288,8 +287,6 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "jira", "confluence":
-		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
 		return fmt.Errorf("unknown command %q", cmd)
@@ -415,8 +412,6 @@ Usage:
                               program in
   crewlet email-worker        Not for people: the walled-off process that takes emails in
                               for the engine, opens one, or takes one to another mail server
-  crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
-  crewlet confluence <cmd>    Register the inbound hooks
   crewlet version             Print the version
   crewlet help                Show this message
 
@@ -1844,11 +1839,6 @@ func artifactDataSurfaces(e *engine.Engine, boot *config.Bootstrap) (
 	return surface, &queries.ArtifactDataSource{Gate: gate, Reads: data}, rooms, nil
 }
 
-// companySecrets reads verification material from the engine's current epoch
-// on every request: a receiver holding a captured one would keep rejecting
-// deliveries signed with a rotated secret, looking like an attack until restart.
-func companySecrets(e *engine.Engine) webhooks.Secrets { return e.WebhookSecrets() }
-
 // companySurface is the config surface a node writes the company document
 // through, or nil on a node that holds no estate (see [runEngine]): the
 // surface refuses a write taking away a held human seat, and without `data`
@@ -2239,9 +2229,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 				}
 				return states
 			},
-			// Which surfaces a pass converges, so the roll-up can tell one
-			// awaiting its first report from one that never gets any.
-			Converges: e.Converges,
 			// The durable record of every detached executor, whole: the board
 			// needs the row's own facts (branch, pause TTL, bridge call log)
 			// the live panel lacks. The fleet's record, since a run is
@@ -2368,12 +2355,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// whichever node the load balancer picks, so a node-local claim
 		// would suppress nothing.
 		Inbound: api.Inbound{
-			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
 			Publisher:  e.Backends().Queue,
 			Claims:     e.Backends().Fleet,
 			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
-			CloudIDs:   e.AtlassianCloudIDs(),
 			Modules:    e.WebhookModules(),
 		},
 	}

@@ -47,8 +47,7 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 }
 
 // ONE AGENT'S ACCESS SHOWS ON ITS OWN ROW of the integration's Agents tab:
-// set_seat_access's change, by the integration its lane belongs to (Jira is
-// Atlassian's), and a setup plan's step for a waiting agent, named by the
+// set_seat_access's change, and a setup plan's step for a waiting agent, named by the
 // agent. A connection to a module is its own integration, however its name is
 // written. Mutation: point either at the bare Agents tab, or take the lane as
 // the page's key, and this fails.
@@ -56,9 +55,7 @@ func TestOneAgentsAccessShowsOnItsOwnRow(t *testing.T) {
 	t.Parallel()
 	tool, _ := catalog.Lookup("set_seat_access")
 	for lane, want := range map[string]string{
-		"github": "#/company/integrations/github?seat=release&tab=agents",
-		"jira":   "#/company/integrations/atlassian?seat=release&tab=agents",
-
+		"github":    "#/company/integrations/github?seat=release&tab=agents",
 		"SSH":       "#/company/integrations/ssh?seat=release&tab=agents",
 		"Stripe EU": "#/company/integrations/stripe_eu?seat=release&tab=agents",
 	} {

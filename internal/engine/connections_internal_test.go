@@ -90,7 +90,7 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, `integrations: {desk: {settings: {url: "`+deskServer(t)+`", key: "${DESK_KEY}"}}}`+"\n")
 	pass, ok := e.connectionPass("desk")
-	if !ok || !e.Converges("desk") {
+	if !ok {
 		t.Fatal("the connection has no pass")
 	}
 	run := func(in setup.PassInput) {
@@ -196,8 +196,7 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 }
 
 // THE LOOP IS TOLD WHAT RESTS ON WHAT, so it visits that first and none of them beside
-// another: a module's product on the company's connection to the module, and Jira and
-// Confluence on Atlassian.
+// another: a module's product on the company's connection to the module.
 func TestTheLoopIsToldWhatRestsOnWhat(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
@@ -210,8 +209,7 @@ func TestTheLoopIsToldWhatRestsOnWhat(t *testing.T) {
 		rests[r.Reconciler.Kind()] = r.RestsOn
 	}
 	if want := (map[integration.Kind]integration.Kind{
-		integration.KindSSH: "", integration.KindAtlassian: "", integration.KindJira: integration.KindAtlassian,
-		integration.KindConfluence: integration.KindAtlassian, "europe": "", "ads_eu": "europe",
+		integration.KindSSH: "", "europe": "", "ads_eu": "europe",
 	}); !maps.Equal(rests, want) {
 		t.Errorf("the loop's surfaces rest on %v, want %v", rests, want)
 	}
@@ -223,7 +221,7 @@ func TestTheLoopIsToldWhatRestsOnWhat(t *testing.T) {
 func TestAModuleNobodyConnectedHasNoPass(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	if _, ok := e.connectionPass("desk"); ok || e.Converges("desk") {
+	if _, ok := e.connectionPass("desk"); ok {
 		t.Error("a module nobody connected has a pass")
 	}
 	if _, err := e.connection("desk"); !errors.Is(err, connection.ErrNone) {
