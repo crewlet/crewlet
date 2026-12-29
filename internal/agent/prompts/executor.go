@@ -107,10 +107,15 @@ const memoryNone = "Nothing you save outlasts this run: your harness keeps no me
 // spanPeople is the seat's one rule for what its past holds: its sessions
 // (list_sessions, read_session, a harness's own session search) and any
 // memory are the seat's whoever each turn worked for, held to no one person's
-// ceiling (ADR-0073), so the seat judges what of one person's material it
-// passes on.
+// ceiling (ADR-0073) but for its emails ([spanEmails]), so the seat judges what
+// of one person's material it passes on.
 const spanPeople = "span everyone this seat has worked for: judge what of one person's material you pass " +
 	"to another."
+
+// spanEmails follows [spanPeople] where the run is offered the email tools: the one
+// thing of its past that the engine keeps from a turn, so that the seat doesn't tell
+// whoever it works for that there was no such turn.
+const spanEmails = " Of turns that held an email, your sessions show only those whose email this turn may see."
 
 // memoryNoneOwn opens the section where no harness of the chain keeps the
 // seat's memory but one's vendor keeps its own (GitHub Copilot CLI's), whose
@@ -120,13 +125,18 @@ const memoryNoneOwn = "Only what the note below names outlasts this run, and it 
 // memorySection is the section for m: what keeps the seat's memory, then
 // [memoryKept], then the keepers' note, where the chain has keepers; then the
 // note on a memory a vendor keeps, where the chain has one. [memorySave] is
-// said wherever a run can save, a vendor's memory included.
-func memorySection(m SeatMemory) []string {
+// said wherever a run can save, a vendor's memory included, and [spanEmails]
+// where offered has the email tools.
+func memorySection(m SeatMemory, offered []string) []string {
+	emails := ""
+	if emailSection(offered) != nil {
+		emails = spanEmails
+	}
 	switch {
 	case len(m.Keepers) == 0 && m.Elsewhere == "":
-		return []string{yourMemoryHeading, memoryNone}
+		return []string{yourMemoryHeading, memoryNone + emails}
 	case len(m.Keepers) == 0:
-		return []string{yourMemoryHeading, memoryNoneOwn + memorySave + memorySpans, m.Elsewhere}
+		return []string{yourMemoryHeading, memoryNoneOwn + memorySave + memorySpans + emails, m.Elsewhere}
 	}
 	kept := "Only your harness's own memory outlasts this run"
 	if m.Unkept || m.UnkeptCell {
@@ -145,7 +155,7 @@ func memorySection(m SeatMemory) []string {
 	if m.Elsewhere != "" {
 		kept += "What another saves lasts only as the last note below says. "
 	}
-	section := []string{yourMemoryHeading, kept + memoryKept}
+	section := []string{yourMemoryHeading, kept + memoryKept + emails}
 	if m.Note != "" {
 		section = append(section, m.Note)
 	}
@@ -335,7 +345,7 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	b.Heading(KeyUntrustedText, untrustedTextHeading, provenance.StandingInstruction)
 	// What may go into the memory, beside how fenced text is read; then where
 	// the seat's harness keeps it, in that harness's own words.
-	b.Heading(KeyYourMemory, memorySection(in.Memory)...)
+	b.Heading(KeyYourMemory, memorySection(in.Memory, in.OfferedTools)...)
 
 	// First of the prefetched blocks: the trigger's own context before what
 	// is retrieved about it.
