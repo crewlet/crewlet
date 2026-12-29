@@ -5,6 +5,9 @@
  * stood alone at its end. With the refusal above the foot, the foot is the
  * height it is without one and its two buttons share a line, at its end.
  *
+ * WHAT A PRESS CAME TO STANDS ON THAT FOOT, WHOLE, whatever the body is made of and however far
+ * it is scrolled, and takes no room while there is nothing to say.
+ *
  * AND A LIST OPENED IN A DIALOG IS OVER IT: the dialog stands on the body, and the list was drawn
  * in the page's layer below it, where it could be seen by nobody and pressed by nobody.
  */
@@ -13,8 +16,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { AppShell, Button, Select } from "@crewlethq/ui";
-import { Modal } from "./Modal.tsx";
+import { AppShell, Button, Callout, Select } from "@crewlethq/ui";
+import { Modal, type ModalProps } from "./Modal.tsx";
 import { WriteButton } from "./WriteButton.tsx";
 import type { Act } from "~/lib/useAct.ts";
 
@@ -93,6 +96,86 @@ test("a refused primary action keeps the dialog's foot on one row, at its end", 
   expect(refused.approve.top).toBe(refused.cancel.top);
   expect(refused.approve.left).toBeGreaterThan(refused.cancel.right);
   expect(refused.approve.right).toBe(calm.approve.right);
+});
+
+/** A refusal that takes several lines in a dialog of any width. */
+const REFUSED = (
+  <Callout variant="danger" title="Nothing was saved">
+    <ul>
+      <li>The engine cannot run its reader where the rest of the company runs.</li>
+      <li>The key it was given is not one the company holds. Save the key first.</li>
+      <li>The seat it names has left the company. Choose somebody who is in it.</li>
+    </ul>
+  </Callout>
+);
+
+/** A dialog of forty lines, its press come to `outcome`: its body, its place and its foot. */
+function dialogOf(shape: Partial<ModalProps>, outcome: ModalProps["outcome"]) {
+  const host = document.createElement("div");
+  host.dataset.host = "";
+  document.body.append(host);
+  root = createRoot(host);
+  const lines = Array.from({ length: 40 }, (_, line) => <p key={line}>Line {line + 1}</p>);
+  flushSync(() =>
+    root!.render(
+      <Modal
+        {...shape}
+        open
+        title="Set it up"
+        onClose={() => {}}
+        outcome={outcome}
+        footer={<Button variant="primary">Save</Button>}
+      >
+        {shape.fill ? <div style={{ overflowY: "auto" }}>{lines}</div> : lines}
+      </Modal>,
+    ),
+  );
+  const part = (name: string) => document.querySelector<HTMLElement>(`.${name}`)!;
+  return {
+    body: part("crewlet-modal__body"),
+    place: part("modal-outcome"),
+    foot: part("crewlet-modal__footer"),
+  };
+}
+
+const BODIES: [string, Partial<ModalProps>][] = [
+  ["a body as it comes", {}],
+  ["a stacked body", { stackBody: true }],
+  ["a sheet's stacked body", { stackBody: true, variant: "sheet" }],
+  ["a body one child fills", { fill: true }],
+];
+
+test.each(BODIES)("what a press came to stands whole on the foot of %s", async (_, shape) => {
+  for (const [width, height] of [
+    [1440, 780],
+    [390, 740],
+  ] as const) {
+    await page.viewport(width, height);
+    const { body, place, foot } = dialogOf(shape, REFUSED);
+    const { paddingTop, paddingBottom } = getComputedStyle(place);
+    const inset = parseFloat(paddingTop) + parseFloat(paddingBottom);
+    const scroller = shape.fill ? (body.firstElementChild as HTMLElement) : body;
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+    for (const at of [0, scroller.scrollHeight]) {
+      scroller.scrollTop = at;
+      const band = place.getBoundingClientRect();
+      const said = place.firstElementChild!.getBoundingClientRect();
+      // ITS OWN HEIGHT, neither a share of the body's nor cut to one.
+      expect(band.height).toBeCloseTo(said.height + inset, 1);
+      expect(said.top).toBeGreaterThan(body.getBoundingClientRect().top);
+      // Within a pixel: a centred dialog stands on half of one, and a scroll on a whole one.
+      expect(Math.abs(band.bottom - foot.getBoundingClientRect().top)).toBeLessThan(1);
+    }
+    flushSync(() => root!.unmount());
+  }
+});
+
+test("a dialog keeps no place for what its press came to while that says nothing", () => {
+  const silent = dialogOf({ stackBody: true }, <div role="status" />);
+  expect(silent.place.offsetHeight).toBe(0);
+  flushSync(() => root!.unmount());
+  const said = dialogOf({ stackBody: true }, <p role="alert">Nothing was saved.</p>);
+  expect(said.place.offsetHeight).toBeGreaterThan(0);
 });
 
 test("a list opened in a dialog over the shell can be pressed", async () => {

@@ -36,7 +36,10 @@ import { RefusalsTo, useRefusalPlace } from "./WriteButton.tsx";
 export type { ConfirmModalProps };
 
 export interface ModalProps extends KitModalProps {
-  /** What the foot's button came to, such as a `SettingWriteStatus`. */
+  /**
+   * What the foot's button came to, such as a `SettingWriteStatus`: an element that is empty
+   * while it has nothing to say. The place is drawn once one in it is not.
+   */
   outcome?: ReactNode;
 }
 

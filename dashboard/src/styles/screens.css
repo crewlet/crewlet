@@ -6462,18 +6462,15 @@ ul.md-tasks > li > input[type="checkbox"] {
 .refusal-place:empty {
   display: none;
 }
-/* A DIALOG WHOSE BODY ONE CHILD FILLS keeps it filling: the place under it is
-   its own height, never a share of the body's (the kit stretches every child
-   of a filled body). */
-.crewlet-modal__body--fill > .modal-outcome {
-  flex: none;
-}
 /* WHAT A DIALOG'S PRESS CAME TO stands on its foot while the body scrolls under it,
    over the body's own inset (the kit's `.crewlet-modal__body`), which a sticky
-   edge is measured from. */
+   edge is measured from. IT IS ITS OWN HEIGHT, never a share of the body's: a
+   stacked body squeezes a child that scrolls by itself down to a line, and a
+   filled one stretches every child. */
 .modal-outcome {
   --modal-inset: var(--spacing-4);
 
+  flex: none;
   position: sticky;
   bottom: calc(-1 * var(--modal-inset));
   max-height: 50dvh;
@@ -6489,7 +6486,8 @@ ul.md-tasks > li > input[type="checkbox"] {
 .crewlet-modal__body--flush > .modal-outcome {
   --modal-inset: 0px;
 }
-.modal-outcome:not(:has(> .refusal-place > *, > .ceiling-status > *)) {
+/* No band on the foot while nothing is said, whatever would say it. */
+.modal-outcome:not(:has(> :not(:empty))) {
   display: none;
 }
 /* WHY A LIST OR A BOARD TAKES NO CHANGE FROM THIS READER, said once above it —
