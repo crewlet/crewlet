@@ -191,8 +191,8 @@ func holdRunSkills(skills []runSkill, dir string, held func(string) string, path
 }
 
 // sameFile is the shell function `hsame A B`, whether two files hold the same
-// bytes.
-const sameFile = `hsame() { hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; `
+// bytes. What is no file is none: a pipe there would be read for good.
+const sameFile = `hsame() { [ -f "$1" ] && [ -f "$2" ] && hsa=$(od -An -v -tx1 "$1" 2> /dev/null) && hsb=$(od -An -v -tx1 "$2" 2> /dev/null) && [ "$hsa" = "$hsb" ]; }; `
 
 // skillWrote is the shell function `hwrote ENTRY`, whether "$t" still reads as
 // the launch whose entry it is wrote it, by the SHA-256 on its fourth line

@@ -16,7 +16,14 @@
  */
 
 import { useState, type ReactElement } from "react";
-import { cleanup, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  within,
+} from "@testing-library/react";
 
 // uilet's PROVIDER, which is the one `app/App.tsx` mounts now. Our own
 // context is no longer supplied anywhere, so a form tested under it would
@@ -126,6 +133,7 @@ function sent(spy: ReturnType<typeof stubFetch>): RequestInit | undefined {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   localStorage.clear();
   vi.restoreAllMocks();
 });
@@ -3402,6 +3410,85 @@ test("a test that finds one key refused is a warning, not a success", async () =
   expect(status?.querySelector(".crewlet-status-dot--warning")).toBeTruthy();
   expect(status?.querySelector(".crewlet-status-dot--success")).toBeNull();
   expect(screen.getByText("Pager refused the read key.")).toBeTruthy();
+});
+
+/** The engine's answer while a module's program is not ready on the node that answers. */
+const notReady = () =>
+  engineJson({ error: "module_not_ready", reason: "it is still getting ready" }, 503, {
+    "Retry-After": "1",
+  });
+
+const waitsForPager = "Pager is still getting ready on this server";
+
+// A TEST THAT CAME BEFORE THE INTEGRATION WAS READY GOES ON BY ITSELF, once it is.
+// Mutation: say the refusal, as any other.
+test("a test waits for an integration that is getting ready", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  stubFetch((path) => {
+    if (!path.endsWith("/verify")) return new Response("[]", { status: 200 });
+    return ++asked < 3 ? notReady() : new Response(JSON.stringify(keyWorks), { status: 200 });
+  });
+  renderCheckable();
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(screen.getByText(waitsForPager)).toBeTruthy();
+  expect(asked).toBe(1);
+  expect((screen.getByRole("button", { name: "Testing" }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(1_001));
+  expect(asked).toBe(3);
+  expect(screen.getByText(keyWorks.summary)).toBeTruthy();
+  expect(screen.queryByText(waitsForPager)).toBeNull();
+});
+
+// NOBODY WAITS FOR THE ANSWER ABOUT A VALUE THAT IS GONE. Mutation: ask on, and it comes to
+// stand beside another one.
+test("typing over the key lets go of a test that waits", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  stubFetch((path) => {
+    if (path.endsWith("/verify")) asked++;
+    return path.endsWith("/verify") ? notReady() : new Response("[]", { status: 200 });
+  });
+  renderCheckable();
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "dd-key-2" } });
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(asked).toBe(1);
+  expect(screen.queryByText(waitsForPager)).toBeNull();
+  expect(screen.getByRole("button", { name: "Test key" })).toBeTruthy();
+});
+
+// A SAVE WAITS AS A TEST DOES, since what is saved is judged first. Mutation: say that
+// nothing was saved, for the person to try again.
+test("a save waits for an integration that is getting ready", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  stubFetch((path) => {
+    if (!path.endsWith("/inputs")) return new Response("[]", { status: 200 });
+    return ++asked < 2 ? notReady() : new Response(JSON.stringify({}), { status: 200 });
+  });
+  const onDone = vi.fn();
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: checkable }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={onDone}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Pager site"), {
+    target: { value: "us.pager.example.com" },
+  });
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "dd-key-1" } });
+  fireEvent.click(screen.getByRole("button", { name: /^(Connect|Save)$/ }));
+  await act(() => vi.advanceTimersByTimeAsync(999));
+  expect(screen.getByText(waitsForPager)).toBeTruthy();
+  expect(onDone).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(onDone).toHaveBeenCalled();
+  expect(screen.queryByText(waitsForPager)).toBeNull();
 });
 
 // WHAT WAS SAID WORD FOR WORD IS FOLDED, since the answer says what it comes to. Mutation:

@@ -22,6 +22,7 @@ type passes struct {
 	at    int    // how many are at work
 	most  int    // the most that were at once
 	hold  map[Kind]chan error
+	rests map[Kind]Kind // what a surface rests on
 }
 
 // holding has the passes at kinds wait until they are let go or their time is over.
@@ -100,7 +101,7 @@ func looped(t *testing.T, p *passes, store Store, claim DutyFunc, connected []Ki
 	t.Helper()
 	regs := func(kinds []Kind, module string) (out []Registration) {
 		for _, kind := range kinds {
-			out = append(out, Registration{Reconciler: pass{kind, p}, Module: module})
+			out = append(out, Registration{Reconciler: pass{kind, p}, Module: module, RestsOn: p.rests[kind]})
 		}
 		return out
 	}
@@ -212,27 +213,57 @@ func TestNoMoreThanAFewSurfacesAreVisitedTogether(t *testing.T) {
 	})
 }
 
-// THIS BUILD'S OWN ARE VISITED ONE AFTER ANOTHER, in [ConvergeOrder]: Atlassian makes the
-// account that the two after it sign in as. A connection waits for none of them.
+// WHAT RESTS ON ONE SURFACE IS VISITED ONE AFTER ANOTHER, that one first, whatever their names
+// say: Atlassian makes the accounts that Jira and Confluence sign in as, and a module's
+// products share a guard with the connection they rest on. Nothing else waits for them, and
+// a sweep passes over all of them while one is at work.
 //
-// Mutation: visit them beside each other, and this goes red.
-func TestThisBuildsOwnAreVisitedOneAfterAnother(t *testing.T) {
+// Mutation: give each a place of its own, keep the order of their names, or begin a visit
+// beside a row at work, and this goes red.
+func TestWhatRestsOnOneSurfaceIsVisitedOneAfterAnother(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		p := holding(KindAtlassian)
-		w := looped(t, p, newStore(), nil, []Kind{"desk"}, KindConfluence, KindJira, KindAtlassian)
+		p := holding("suite", "mail", KindAtlassian)
+		p.rests = map[Kind]Kind{
+			"ads": "suite", "docs": "suite", "mail": "suite", KindJira: KindAtlassian, KindConfluence: KindAtlassian,
+		}
+		store := newStore(State{Kind: "docs", Module: "app", NextAttemptAt: time.Now().Add(time.Minute)})
+		w := looped(t, p, store, nil, []Kind{"ads", "desk", "docs", "mail", "suite"}, KindConfluence, KindJira, KindAtlassian)
 		w.Start(t.Context())
 		defer w.Stop()
-		synctest.Wait()
-		if p.begun("desk") != 1 || p.begun(KindJira) != 0 || p.begun(KindConfluence) != 0 {
-			t.Errorf("while Atlassian is at work the passes began at %v, want it and the connection", p.order)
+		visited := func(when string, want ...Kind) {
+			t.Helper()
+			synctest.Wait()
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if order := slices.DeleteFunc(slices.Clone(p.order), func(k Kind) bool {
+				return !slices.Contains([]Kind{"suite", "ads", "docs", "mail"}, k)
+			}); !slices.Equal(order, want) {
+				t.Errorf("%s, what rests on the suite was visited as %v, want %v", when, order, want)
+			}
 		}
-		p.hold[KindAtlassian] <- nil
-		synctest.Wait()
-		order := slices.DeleteFunc(slices.Clone(p.order), func(k Kind) bool { return k == "desk" })
-		if !slices.Equal(order, []Kind{KindAtlassian, KindJira, KindConfluence}) {
-			t.Errorf("this build's own were visited in the order %v", order)
+		visited("at first", "suite")
+		if p.begun("desk") != 1 || p.begun(KindAtlassian) != 1 || p.begun(KindJira)+p.begun(KindConfluence) != 0 {
+			t.Errorf("while the first of each row is at work the passes began at %v", p.order)
 		}
+		p.hold["suite"] <- nil
+		visited("with the suite done", "suite", "ads", "mail")
+		time.Sleep(time.Minute + Interval)
+		visited("with one at work and another come due", "suite", "ads", "mail")
+		before := p.begun("desk")
+		delete(p.rests, "mail") // the save takes it off the suite
+		w.MarkStale()
+		time.Sleep(WakeSettle)
+		visited("with one at work and a setting saved", "suite", "ads", "mail")
+		if p.begun("desk") != before+1 {
+			t.Errorf("the save's look at what rests on nothing waited: %v", p.order)
+		}
+		p.rests["mail"] = "suite"
+		p.hold["mail"] <- nil
+		time.Sleep(Interval)
+		visited("a sweep after they were done", "suite", "ads", "mail", "suite")
+		p.hold["suite"] <- nil
+		visited("with the suite done again", "suite", "ads", "mail", "suite", "ads", "docs", "mail")
 	})
 }
 
@@ -258,6 +289,7 @@ func TestASavesLookOutlivesASweepThatStops(t *testing.T) {
 				rows = append(rows, State{Kind: kind, NextAttemptAt: time.Now().Add(24 * time.Hour)})
 			}
 			p := holding()
+			p.rests = map[Kind]Kind{KindJira: KindAtlassian}
 			w := looped(t, p, newStore(rows...), claim, connected, own...)
 			w.MarkStale()
 			for range 3 {

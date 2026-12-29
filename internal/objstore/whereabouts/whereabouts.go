@@ -18,16 +18,21 @@
 // ([coord.ObjectStores.ObjectBackendsStand]). So a node that is cut off from the others gets no answer and says so,
 // rather than one that was right when it last heard.
 //
-// # One goroutine changes what a node goes by
+// # A node goes by a newer record at once, and opens each store by itself
 //
-// [Whereabouts.Run] opens what the newest record names that the node heard of, from the watch or from one of the two
-// answers above, which may find that it moved before the watch says so. Never an older one. What the node goes by changes
-// once each store that the record names is open or is known not to open; until then it goes by the one before, which is no
-// worse than to hear of it later.
+// It hears of one from the watch, or from one of the two answers above, which may find that the files moved before the
+// watch says so. It goes by that one from then on, and never again by an older. What the record names and the node hasn't
+// open is opened meanwhile, each store by a goroutine of its own that tries until it opens ([Whereabouts.Run]): ONE THAT
+// DOESN'T ANSWER TAKES A MINUTE AND MORE TO GIVE UP, and holds up neither another store nor the next record, which may be
+// the one that takes it back.
 //
-// A STORE THAT DOESN'T OPEN HOLDS UP NOTHING THAT ANOTHER HAS: what is in the others is found, and new objects are put if
-// theirs is open. Of an object that none of the others has nobody is told that it is nowhere, for the one that didn't open
-// may have it. It is tried again, and [State] says which it is and why.
+// A STORE THAT ISN'T OPEN HOLDS UP NOTHING THAT ANOTHER HAS: what is in the others is found, and new objects are put if
+// theirs is open. Of an object that none of the others has nobody is told that it is nowhere, for the one that isn't open
+// may have it. [State] says which it is and why.
+//
+// AS LONG AS THE NODE DOESN'T REACH EACH STORE THAT MAY HOLD FILES IT ASKS EVERY ONE THAT IT HAS OPEN, also one that the
+// record names no more: whoever moved the files took none away, so that it has them until somebody deletes the whole store. A
+// node that can't reach the one that they went to serves what it could serve before.
 //
 // THE STORE THAT THE FILES GO INTO NEXT IS OPENED AHEAD ([coord.ObjectBackends.Next]), so that whoever moves them turns to
 // none that a node can't reach. Nothing is looked for in it before that.
@@ -56,8 +61,17 @@ const (
 	againMost  = time.Minute
 )
 
+// startWait is how long a node that starts waits for a store that no new objects go into.
+//
+// TEN SECONDS: a bucket that answers is open after the half a dozen requests that this takes, within a second or two. What
+// only one has that is slower is read as soon as it opens, which the node goes on to try.
+const startWait = 10 * time.Second
+
 // ErrLeft is an object that went into a store that the company's files have been moved out of since.
 var ErrLeft = errors.New("the company's files were moved to another object store meanwhile: put it again")
+
+// errNotYet is why the node doesn't reach a store that it hasn't tried to open as the record says by now.
+var errNotYet = errors.New("it is being opened")
 
 // Records is the fleet's record as a node goes by it ([coord.ObjectStores]).
 type Records interface {
@@ -84,28 +98,31 @@ type Config struct {
 // Whereabouts is where the company's files are, as one node last heard. It is safe for concurrent use.
 type Whereabouts struct {
 	cfg  Config
-	told chan struct{} // of one: newest is another
+	told chan struct{} // of one: the record is another
 
-	mu     sync.Mutex
-	newest coord.ObjectBackends // the newest record that the node heard of
-	at     view                 // what it goes by
-	turned chan struct{}        // closed once at is another
-	puts   map[string]int       // those under way, by the store that each goes into
-	signed map[string]time.Time // until when a client may put into a store by itself
+	mu      sync.Mutex
+	at      view
+	opening map[string]bool      // the stores that somebody opens ([Whereabouts.opens]), by what the record says of each
+	puts    map[string]int       // those under way, by the store that each goes into
+	signed  map[string]time.Time // until when a client may put into a store by itself
 }
 
-// view is a record, with each store that it names in its order ([coord.ObjectBackends.Named]). It is never changed.
+// view is the newest record that a node heard of, with each store that it names in its order ([coord.ObjectBackends.Named]),
+// and what the node had open besides, as long as it is asked on. It is never changed.
 type view struct {
 	record coord.ObjectBackends
 	stores []store
+	left   []store
 	kept   objstore.Kept
+	over   chan struct{} // closed once the node goes by another record
 }
 
-// store is one of them, and why it can't be reached as the record says, nil where it can.
+// store is one of them: what the record says of it, what the node reaches it as, and why that is something else, nil where it
+// isn't.
 type store struct {
 	objstore.Place
-	entry coord.ObjectBackend
-	why   error
+	said, as coord.ObjectBackend
+	why      error
 }
 
 // State is how far a node has come with the record, for whoever moves the files.
@@ -113,63 +130,165 @@ type State struct {
 	// Version is that of the record that the node goes by.
 	Version uint64
 
-	// Unopened is each store that the record names and that the node can't reach as it says.
+	// Unopened is each store that the record names and that the node doesn't reach as it says.
 	Unopened []Unopened
 
 	// Puts is how many objects are on their way into a store that new ones don't go into any more.
 	Puts int
 
 	// Signed is until when a client may put one into such a store by itself, at an address that this node gave it, and zero
-	// where it gave none.
+	// where it gave none. WHAT IT GAVE BEFORE IT LAST STARTED ISN'T IN IT: whoever comes with that later is refused
+	// ([Whereabouts.Landed]) and puts the object once more, as where the node never came back.
 	Signed time.Time
 }
 
-// Unopened is a store that a node can't reach.
+// Unopened is a store that a node doesn't reach.
 type Unopened struct {
 	Name string
 	Why  error
 }
 
 // Open has a node go by record, as it just read it, and fails where it can't reach the store that new objects go into. Any
-// other is tried again by [Whereabouts.Run].
+// other that may hold some gets [startWait], and [Whereabouts.Run] tries on.
 func Open(ctx context.Context, cfg Config, record coord.ObjectBackends) (*Whereabouts, error) {
-	w := &Whereabouts{cfg: cfg, told: make(chan struct{}, 1), newest: record, turned: make(chan struct{}),
-		puts: map[string]int{}, signed: map[string]time.Time{}}
-	at := w.open(ctx, record, view{})
-	if err := at.stores[0].why; err != nil {
-		return nil, fmt.Errorf("open the object store that the company's files go into (%s): %w", at.stores[0].Name, err)
+	w := &Whereabouts{cfg: cfg, told: make(chan struct{}, 1), opening: map[string]bool{}, puts: map[string]int{},
+		signed: map[string]time.Time{}}
+	w.at = w.follows(view{}, record)
+	soon, enough := context.WithTimeout(ctx, startWait)
+	defer enough()
+	var opening sync.WaitGroup
+	for _, entry := range record.Also {
+		opening.Go(func() {
+			backend, err := w.open(soon, entry)
+			if err == nil || soon.Err() == nil {
+				w.tried(entry, backend, err)
+			}
+		})
 	}
-	at.say(ctx, view{})
-	w.at = at
+	in, err := w.open(ctx, record.In)
+	if err != nil {
+		enough() // The node doesn't start, whatever comes of the others.
+	}
+	opening.Wait()
+	if err != nil {
+		return nil, fmt.Errorf("open the object store that the company's files go into (%s): %w", w.at.stores[0].Name, err)
+	}
+	w.tried(record.In, in, nil)
+	w.at.say(ctx)
 	return w, nil
 }
 
-// Run has the node go by the record until ctx ends.
+// Run has the node hear of each newer record, and opens the stores that this names, until ctx ends.
 func (w *Whereabouts) Run(ctx context.Context) {
-	var watching sync.WaitGroup
-	watching.Go(func() { w.watch(ctx) })
-	defer watching.Wait()
-	for tries := 1; ; tries++ {
-		var again <-chan time.Time
-		if !w.reaches() {
-			again = time.After(backoff.Doubling(tries, againFirst, againMost))
+	var working sync.WaitGroup
+	defer working.Wait()
+	working.Go(func() { w.watch(ctx) })
+	for {
+		for _, entry := range w.toOpen() {
+			working.Go(func() { w.opens(ctx, entry) })
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-w.told:
-			tries = 0 // The record is another one, so that any store of it may open.
-		case <-again:
 		}
-		w.follow(ctx)
 	}
 }
 
-// reaches reports whether the node reaches each store that its record names.
-func (w *Whereabouts) reaches() bool {
+// toOpen is each store that the node doesn't reach as the record says and that nobody opens yet, which whoever asks does.
+func (w *Whereabouts) toOpen() (entries []coord.ObjectBackend) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.at.reached()
+	for _, s := range w.at.stores {
+		if key := string(s.said.Settings); s.why != nil && !w.opening[key] {
+			w.opening[key] = true
+			entries = append(entries, s.said)
+		}
+	}
+	return entries
+}
+
+// opens tries to open the store that entry names until the node reaches it so, or the record says so of none any more.
+func (w *Whereabouts) opens(ctx context.Context, entry coord.ObjectBackend) {
+	for tries := 1; ; tries++ {
+		over, lacks := w.lacks(entry)
+		if !lacks {
+			return
+		}
+		backend, err := w.open(ctx, entry)
+		if ctx.Err() != nil {
+			return // The node stops, which says nothing of what didn't open.
+		}
+		was, named := w.tried(entry, backend, err)
+		if !named {
+			continue
+		}
+		w.changed()
+		if err == nil {
+			log.InfoContext(ctx, "object_store_opened", "store", was.Name, "tries", tries)
+			continue
+		}
+		if tries == 1 {
+			detail := "what the company's other object stores have is found all the same, and this one is tried again"
+			if !was.shut() {
+				detail = "this node reaches it as before until it opens as it is to be reached now, which is tried again"
+			}
+			log.WarnContext(ctx, "object_store_unopened", "store", was.Name, "error", err, "detail", detail)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-over:
+			tries = 0 // Somebody has written the record since, maybe because the store opens by now.
+		case <-time.After(backoff.Doubling(tries, againFirst, againMost)):
+		}
+	}
+}
+
+// lacks reports whether the record says entry of a store that the node doesn't reach so, and over is closed once it goes by
+// another record. Whoever opens that store ends where not, and the next time somebody else does.
+func (w *Whereabouts) lacks(entry coord.ObjectBackend) (over <-chan struct{}, is bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if slices.ContainsFunc(w.at.stores, func(s store) bool { return s.why != nil && same(s.said, entry) }) {
+		return w.at.over, true
+	}
+	delete(w.opening, string(entry.Settings))
+	return nil, false
+}
+
+// open opens the store that entry names, where this build can read which that is.
+func (w *Whereabouts) open(ctx context.Context, entry coord.ObjectBackend) (objstore.Backend, error) {
+	if _, err := w.cfg.Name(entry); err != nil {
+		return nil, err
+	}
+	return w.cfg.Open(ctx, entry)
+}
+
+// tried has the node go by what came of opening the store that entry names, which it reaches through backend from now on
+// where why is nil. It answers what that store was before, none where the record says so of none any more.
+func (w *Whereabouts) tried(entry coord.ObjectBackend, backend objstore.Backend, why error) (was store, named bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	i := slices.IndexFunc(w.at.stores, func(s store) bool { return same(s.said, entry) })
+	if i < 0 {
+		return store{}, false
+	}
+	was = w.at.stores[i]
+	is := was
+	switch {
+	case why == nil:
+		is = store{Place: objstore.Place{Name: was.Name, Backend: backend}, said: entry, as: entry}
+	case was.shut():
+		is = beyond(was.Name, entry, why)
+	default:
+		is.why = why
+	}
+	at := w.at
+	at.stores = slices.Clone(at.stores)
+	at.stores[i] = is
+	w.at = at.settled()
+	return was, true
 }
 
 // watch hears of each record, and again once a watch has ended.
@@ -182,7 +301,7 @@ func (w *Whereabouts) watch(ctx context.Context) {
 					tries = 1
 				}
 				if u.Backends != nil {
-					w.hear(*u.Backends)
+					w.hear(ctx, *u.Backends)
 				}
 			}
 		}
@@ -197,84 +316,84 @@ func (w *Whereabouts) watch(ctx context.Context) {
 	}
 }
 
-// hear has [Whereabouts.Run] go by record, unless it heard of a newer one.
-func (w *Whereabouts) hear(record coord.ObjectBackends) {
+// hear has the node go by record, unless it goes by a newer one.
+func (w *Whereabouts) hear(ctx context.Context, record coord.ObjectBackends) {
 	w.mu.Lock()
-	newer := record.Version > w.newest.Version
-	if newer {
-		w.newest = record
-	}
-	w.mu.Unlock()
-	if !newer {
+	if record.Version <= w.at.record.Version {
+		w.mu.Unlock()
 		return
 	}
+	was, at := w.at, w.follows(w.at, record)
+	w.at = at
+	w.mu.Unlock()
+	close(was.over)
+	at.say(ctx)
+	w.changed()
 	select {
 	case w.told <- struct{}{}:
 	default:
 	}
 }
 
-// follow has the node go by the newest record, with each store that this one names tried that it can't reach yet.
-func (w *Whereabouts) follow(ctx context.Context) {
-	w.mu.Lock()
-	record, was := w.newest, w.at
-	w.mu.Unlock()
-	if record.Version == was.record.Version && was.reached() {
-		return
+// follows is what a node goes by once it hears of record, and went by v before.
+func (w *Whereabouts) follows(v view, record coord.ObjectBackends) view {
+	next, had := view{record: record, over: make(chan struct{})}, slices.Concat(v.stores, v.left)
+	for _, entry := range record.Named() {
+		next.stores = append(next.stores, w.carried(had, entry))
 	}
-	at := w.open(ctx, record, was)
-	if ctx.Err() != nil {
-		return // The node stops, which says nothing of what didn't open.
-	}
-	w.mu.Lock()
-	w.at = at
-	close(w.turned)
-	w.turned = make(chan struct{})
-	w.mu.Unlock()
-	at.say(ctx, was)
-	w.changed()
+	next.left = slices.DeleteFunc(had, func(s store) bool {
+		return s.shut() || slices.ContainsFunc(next.stores, func(named store) bool { return named.Name == s.Name })
+	})
+	return next.settled()
 }
 
-// open is record with each store that it names open where that can be, all at once: as was has it where the record says the
-// same of it, and else anew.
-func (w *Whereabouts) open(ctx context.Context, record coord.ObjectBackends, was view) view {
-	entries := record.Named()
-	at := view{record: record, stores: make([]store, len(entries))}
-	var opening sync.WaitGroup
-	for i, entry := range entries {
-		opening.Go(func() { at.stores[i] = w.openOne(ctx, entry, was) })
+// carried is the store that entry names as far as the node, which had those, has it once the record says so.
+func (w *Whereabouts) carried(had []store, entry coord.ObjectBackend) store {
+	name, _ := w.name(entry)
+	i := slices.IndexFunc(had, func(s store) bool { return s.Name == name })
+	if i < 0 {
+		return beyond(name, entry, errNotYet)
 	}
-	opening.Wait()
-	at.kept = objstore.Kept{In: at.stores[0].Place, Version: record.Version}
-	for _, s := range at.stores[1 : 1+len(record.Also)] {
-		at.kept.Also = append(at.kept.Also, s.Place)
-	}
-	return at
-}
-
-// openOne is the store that entry names. One that was open, and doesn't open as the record says now, is reached as before.
-func (w *Whereabouts) openOne(ctx context.Context, entry coord.ObjectBackend, was view) store {
-	is := store{entry: entry}
-	is.Name, is.why = w.name(entry)
-	var before store
-	if i := slices.IndexFunc(was.stores, func(s store) bool { return s.Name == is.Name }); i >= 0 {
-		before = was.stores[i]
-	}
-	if before.Backend != nil && before.why == nil && bytes.Equal(before.entry.Settings, entry.Settings) {
-		return before
-	}
-	if is.why == nil {
-		is.Backend, is.why = w.cfg.Open(ctx, entry)
-	}
-	if is.why == nil {
-		return is
-	}
-	is.Backend = unopened{is.why}
-	if _, never := before.Backend.(unopened); before.Backend != nil && !never {
-		is.Backend, is.entry = before.Backend, before.entry
+	is := had[i]
+	switch {
+	case same(is.said, entry):
+	case is.shut():
+		return beyond(name, entry, errNotYet)
+	case same(is.as, entry):
+		is.said, is.why = entry, nil
+	default:
+		is.said, is.why = entry, errNotYet
 	}
 	return is
 }
+
+// settled is v with what an [objstore.Store] goes by: the stores that may hold files, and as long as the node doesn't reach
+// each of those every one that it has open.
+func (v view) settled() view {
+	asked := v.stores[:1+len(v.record.Also)]
+	if slices.ContainsFunc(asked, store.shut) {
+		asked = slices.Concat(v.stores, v.left)
+	} else {
+		v.left = nil
+	}
+	v.kept = objstore.Kept{In: asked[0].Place, Version: v.record.Version}
+	for _, s := range asked[1:] {
+		v.kept.Also = append(v.kept.Also, s.Place)
+	}
+	return v
+}
+
+// beyond is the store called name, of which the record says said, as long as it is beyond the node's reach, and why.
+func beyond(name string, said coord.ObjectBackend, why error) store {
+	shut := fmt.Errorf("this node doesn't reach the object store: %w", why)
+	return store{Place: objstore.Place{Name: name, Backend: unopened{shut}, Shut: shut}, said: said, why: why}
+}
+
+// shut reports whether the node doesn't reach s at all.
+func (s store) shut() bool { return s.Shut != nil }
+
+// same reports whether the record says the same of two stores, which are one then, reached in one way.
+func same(a, b coord.ObjectBackend) bool { return bytes.Equal(a.Settings, b.Settings) }
 
 // name is which store entry is. One that this build can't read, by the error, is told from any other by all that the record
 // says of it.
@@ -286,37 +405,18 @@ func (w *Whereabouts) name(entry coord.ObjectBackend) (string, error) {
 	return name, nil
 }
 
-// reached reports whether each store that v names can be reached as the record says.
-func (v view) reached() bool {
-	return !slices.ContainsFunc(v.stores, func(s store) bool { return s.why != nil })
-}
-
-// say logs what v has that was hadn't.
-func (v view) say(ctx context.Context, was view) {
-	if v.record.Version != was.record.Version {
-		var also []string
-		for _, p := range v.kept.Also {
-			also = append(also, p.Name)
-		}
-		next := ""
-		if v.record.Next != nil {
-			next = v.stores[len(v.stores)-1].Name
-		}
-		log.InfoContext(ctx, "object_stores_followed", "in", v.kept.In.Name, "also", also, "next", next, "closed", v.record.Closed,
-			"version", v.record.Version)
+// say logs what the node goes by.
+func (v view) say(ctx context.Context) {
+	var also []string
+	for _, s := range v.stores[1 : 1+len(v.record.Also)] {
+		also = append(also, s.Name)
 	}
-	failed := func(of view, name string) bool {
-		return slices.ContainsFunc(of.stores, func(s store) bool { return s.Name == name && s.why != nil })
+	next := ""
+	if v.record.Next != nil {
+		next = v.stores[len(v.stores)-1].Name
 	}
-	for _, s := range v.stores {
-		switch before := failed(was, s.Name); {
-		case s.why != nil && !before:
-			log.WarnContext(ctx, "object_store_unopened", "store", s.Name, "error", s.why,
-				"detail", "what the company's other object stores have is found all the same, and this one is tried again")
-		case s.why == nil && before:
-			log.InfoContext(ctx, "object_store_opened", "store", s.Name)
-		}
-	}
+	log.InfoContext(ctx, "object_stores_followed", "in", v.kept.In.Name, "also", also, "next", next, "closed", v.record.Closed,
+		"version", v.record.Version)
 }
 
 // Kept is where the files are as the node last heard.
@@ -384,6 +484,13 @@ func (w *Whereabouts) State() State {
 	return is
 }
 
+// goesBy is the record that the node goes by.
+func (w *Whereabouts) goesBy() coord.ObjectBackends {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.at.record
+}
+
 func (w *Whereabouts) changed() {
 	if w.cfg.Changed != nil {
 		w.cfg.Changed()
@@ -392,9 +499,7 @@ func (w *Whereabouts) changed() {
 
 // Landed goes by the record as it stands once the object is in the store called at, whichever one the node goes by.
 func (w *Whereabouts) Landed(ctx context.Context, at string) error {
-	w.mu.Lock()
-	record := w.newest
-	w.mu.Unlock()
+	record := w.goesBy()
 	for {
 		stands, err := w.cfg.Records.ObjectBackendsStand(ctx, record.Version)
 		if err != nil {
@@ -414,12 +519,10 @@ func (w *Whereabouts) Landed(ctx context.Context, at string) error {
 	return ErrLeft
 }
 
-// Moved goes by the record as it stands once every store of kept was asked. Where it is another one by now, the answer waits
-// until the node goes by that.
+// Moved goes by the record as it stands once every store of kept was asked. Where it is another one by now, so does the node
+// before this answers.
 func (w *Whereabouts) Moved(ctx context.Context, kept objstore.Kept) (bool, error) {
-	w.mu.Lock()
-	version, turned := w.at.record.Version, w.turned
-	w.mu.Unlock()
+	version := w.goesBy().Version
 	if version != kept.Version {
 		return true, nil
 	}
@@ -433,17 +536,10 @@ func (w *Whereabouts) Moved(ctx context.Context, kept objstore.Kept) (bool, erro
 	if _, err = w.next(ctx, version); err != nil {
 		return false, err
 	}
-	select {
-	case <-turned:
-		return true, nil
-	case <-ctx.Done():
-		return false, context.Cause(ctx)
-	case <-time.After(objstore.Stall):
-		return false, errors.New("the company's files are being moved, and this node hasn't opened the object store that they go to yet")
-	}
+	return true, nil
 }
 
-// next reads the record, which isn't at version any more.
+// next reads the record, which isn't at version any more, and has the node go by it.
 func (w *Whereabouts) next(ctx context.Context, version uint64) (coord.ObjectBackends, error) {
 	record, found, err := w.cfg.Records.ObjectBackends(ctx)
 	switch {
@@ -454,6 +550,6 @@ func (w *Whereabouts) next(ctx context.Context, version uint64) (coord.ObjectBac
 	case record.Version <= version:
 		return record, errors.New("the fleet's record of where the company's files are was changed just now, and can't be read yet: try again")
 	}
-	w.hear(record)
+	w.hear(ctx, record)
 	return record, nil
 }

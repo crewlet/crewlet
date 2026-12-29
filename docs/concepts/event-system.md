@@ -1743,8 +1743,7 @@ Two communication systems, and the first has two implementations.
 
 Org-wide announcements, department coordination and team discussions happen in
 channels: one room per unit, plus whatever the company opens. [`chat.backend`](chatlet.md) picks the product that
-holds them, and it is exclusive: one live chat
-home, or a person replies where the agents are not reading.
+holds them, and it is exactly one. An agent that is named in another connected app answers there.
 
 - **Org-wide**: announcements (via an `#announcements` channel)
 - **Department**: leads-only coordination (via the department's `channel`)

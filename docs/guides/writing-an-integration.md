@@ -7,13 +7,69 @@ An app that Crewlet doesn't work with yet becomes an integration through a modul
 
 A module is right for an app that agents work in as themselves, or that should wake them. Where agents only need tools and a server for them exists, [`mcp_servers`](tools-and-mcp.md) is enough.
 
+In this guide an *agent* is one of a company's AI colleagues, its [box](../concepts/code-sandbox.md) is where it works, and to *wake* it is to start it on something that happened. A *level* is what it may do at the app, such as Read or Write.
+
 ## What the engine does and what you do
 
 The engine keeps the secrets, sends and signs every request, proves and queues every delivery, asks an administrator where one has to agree, and draws every page. A module says what is particular to its app. It never holds a credential, opens a connection or draws anything itself, which is why a company can install one from somebody it doesn't know: before it does, it is shown the hosts, the secrets and what agents will be able to do.
 
+## Get the command
+
+`crewlet module pack` reads a module as an engine does, and names everything that one would refuse, each with its line. It needs no engine and no account, so ask it early and often. The image that is built from every change to `main` has it:
+
+```sh
+docker run --rm --pull=always -u "$(id -u):$(id -g)" -v "$PWD:/module" -w /module ghcr.io/crewlet/crewlet:main module pack .
+```
+
+Run it in the module's folder. Where this guide says `crewlet module pack .`, that is the line.
+
+## A first module
+
+Where agents work with the company's account and nothing has to wake them, a module is a key and some tools. This one is whole. Save it as `module.yaml` in a folder of its own:
+
+```yaml
+format: 1
+name: acme_translate
+version: 0.1.0
+title: Acme Translate
+summary: Agents translate texts with the company's account.
+category: other
+hosts: [api.translate.example.com]
+
+company:
+  steps:
+    - Create a key under **Account > API keys**.
+  settings:
+    api_key: {kind: secret, label: API key}
+  check:
+    get: https://api.translate.example.com/v1/usage
+
+auth:
+  company:
+    headers: {Authorization: "Bearer {company.api_key}"}
+
+tools:
+  translate:
+    about: Translate a text. Every character counts against the company's allowance.
+    args:
+      text: {about: The text to translate}
+      to: {about: "The code of the language to translate into, such as de"}
+    post: https://api.translate.example.com/v1/translate
+    as: company
+    writes: false
+    json: {text: "{args.text}", target: "{args.to}"}
+    answer: {translation: text}
+```
+
+- **`as: company` stands in each tool.** Left out, a tool goes out as the agent, which has no sign-in here.
+- **`writes: false`** says that this POST changes nothing. Left out, every request but GET and HEAD counts as a change.
+- **A place such as `"{args.text}"` goes in quotes.** Without them YAML reads an object, and the module is refused.
+
+Put a `README.md`, a `LICENSE` and a `logo.svg` beside it, and pack it. The file that this writes can be [installed](../reference/cli.md#crewlet-module-add). Of [the reference](../reference/module-format.md) such a module needs [how the file is written](../reference/module-format.md#how-the-file-is-written), [Hosts](../reference/module-format.md#hosts), [Settings](../reference/module-format.md#settings), [Requests](../reference/module-format.md#requests) and [Tools](../reference/module-format.md#tools), and no more.
+
 ## A module that is a file
 
-This is a whole module. Save it as `module.yaml` in a folder of its own.
+This one gives each agent an account of its own, and a ticket wakes the agent it is given to. It is still only a file:
 
 ```yaml
 format: 1
@@ -106,9 +162,14 @@ From it the engine makes:
 | Each agent has an account that a person makes | Few agents, or an app without an API for accounts | `agent.settings` with a `secret`, and `agent.check` with its `account` |
 | Each agent has an account that the program makes | The app has service accounts, robots or apps | `agent.access: {by: program}` |
 | An administrator chooses for each agent: an account that the program makes, or the company's | Accounts at the app are few, cost money or have to be approved first | `agent.access: {by: program, company: default}` |
-| All agents work as the company | The app knows no other account | Nothing but `access.levels` under `agent` |
+| Each agent is a user there, and the company's key signs for all of them | The app takes the user's name or id beside the key | `agent.settings` with that id, `agent.check` with `as: company`, and an `auth.agent` that has the company's key and the id |
+| All agents work as the company | The app knows no other account | `as: company` in each tool, and no `agent`, or one with only `access.levels` |
 
-An account of an agent's own is worth the work: the app then shows who did what, an event can name one agent, and turning an agent off ends what only it had. Give every module `levels` or `permissions` if the app has them, least first, since an agent without a level gets the first.
+An account of an agent's own is worth the work: the app then shows who did what, an event can name one agent, and turning an agent off ends what only it had.
+
+**Give a module `levels` or `permissions` if the app has them**, least first, since an agent without a level gets the first. Where a person makes the account, `agent.check` needs a `level` too: the path to the account's role in the app's answer. The engine can then say on the agent's row that the account holds more or less than was chosen. List under a level's `is` each role that comes to it.
+
+**Two agents with one account** can't be told apart by an event, so the engine refuses it to the second. Where the app has only one for several of them, `account: {shared: true}` allows it, and no event can then name an agent by its account.
 
 Say in `agent.leaves` what stays at the app of an agent that is turned off. If a credential can be ended by a request, `agent.revoke` sends it.
 
@@ -116,13 +177,13 @@ Say in `agent.leaves` what stays at the app of an agent that is turned off. If a
 
 - **`id` is the app's own id of the event**, the same in every try and at every address. An id of the delivery makes each try a new event.
 - **`at` is when the event happened**, never when the ticket was opened: an old ticket's new comment is news.
-- **`by` is who acted.** An agent isn't woken by what it did itself. A build that it started and that failed is news to it all the same: `tell_author: true`. Give the `name` too where the account is an id: an agent is told it of somebody the company doesn't know.
+- **`by` is who acted.** Where the app names nobody in some event, the path finds nothing, and the event still wakes. An agent isn't woken by what it did itself. A build that it started and that failed is news to it all the same: `tell_author: true`. Give the `name` too where the account is an id: an agent is told it of somebody the company doesn't know.
 - **A comment says that it is one**: `comment: true`, or what it is on, `comment: {part: "{file}:{line}"}`. A run at work reads it as its writer's own words, and those of whom it works for before others. An edit, an approval and a request for changes are no comments, whatever words come with them.
 - **A failed check names its `commit`**, by the whole id. An agent can be at work in several runs, and the one that made the commit is the one to correct it.
 - **`about` is an id that stays**, not a title. Events about one thing are handled together.
 - **An edit wakes only whom it newly names**: `except` takes the path to who was named before, and `when: {changes.body: {present: true}}` leaves out an edit of something else.
 - **A mention is written as the app writes it.** `"@{account}"` holds the account's name, `"<@{id}>"` its id.
-- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it. A person of the company counts as named.
+- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells the agents that were named in the conversation before or acted in it, and an entry with `otherwise: true` whoever looks after it. A person of the company counts as named.
 - **What a message leaves out**, the program can look up: `fetch: {by: program}`.
 
 Replay a few recorded deliveries of the app before you publish. Most mistakes are a path that one kind of event doesn't have.
@@ -130,10 +191,10 @@ Replay a few recorded deliveries of the app before you publish. Most mistakes ar
 ## Tools an agent can use well
 
 - **Say in `about` what an agent has to know to choose it**, and in each argument what form it takes.
-- **`answer` what is needed next**, not the app's whole reply.
+- **`answer` what is needed next**, not the app's whole reply. Of a list, `"[].name"` takes one key of each item and `items` takes the items whole.
 - **`asks` for whatever reaches customers, spends money or administers the account**, and set `final` where nobody can undo it.
 - **Few tools, each for one thing.** An agent has to read about every one it has. An app's whole API comes as a [server](../reference/module-format.md#servers) or a command in the [box](../reference/module-format.md#box), if the app has one.
-- **Name the vendor's own MCP servers that reach the same accounts** under [`replaces`](../reference/module-format.md#replaced-servers). An agent that has one of them gets around `asks` and its own level.
+- **Name the vendor's own MCP servers that reach the same accounts** under [`replaces`](../reference/module-format.md#replaced-servers). An agent that has one of them gets around `asks` and its own level. A module with neither needs no `replaces`: it would only keep a company from having both.
 
 ## When it takes a program
 
@@ -149,7 +210,7 @@ A program is for what the file can't say. Each such place says `by: program`:
 | Says what is at the app | `atlas.parts`, `checks` |
 | Shows a change's state and merges it; reads a chat's thread; says which projects a tracker has | `jobs` |
 
-It is WebAssembly for WASI, so [any language that builds to it](#in-another-language) will do. It reads one question, asks the engine for the requests it needs, and writes one answer. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has all of them. In Go there is a library for it:
+It is WebAssembly for WASI, so [any language that builds to it](#in-another-language) will do. It reads one question, asks the engine for the requests it needs, and writes one answer. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has all of them. In Go there is a library for it, which `go mod init` and `go get github.com/crewlet/integrations/sdk/go` bring into the module's folder:
 
 ```go
 package main
@@ -161,11 +222,11 @@ import (
 	"github.com/crewlet/integrations/sdk/go/module"
 )
 
-func main() {
-	module.Serve(module.Program{
-		Tools: map[string]module.Tool{"find_ticket": findTicket},
-	})
+var program = module.Program{
+	Tools: map[string]module.Tool{"find_ticket": findTicket},
 }
+
+func main() { module.Serve(program) }
 
 func findTicket(ctx context.Context, run *module.Run, q module.ToolQuestion) (any, error) {
 	var args struct {
@@ -178,18 +239,87 @@ func findTicket(ctx context.Context, run *module.Run, q module.ToolQuestion) (an
 }
 ```
 
-`run.HTTP("agent")` is an ordinary `*http.Client` whose requests go out signed as the file's `auth.agent`. The program never sees the token.
+`desk` is your own client of the app. `run.HTTP("agent")` is an ordinary `*http.Client` whose requests go out signed as the file's `auth.agent`. The program never sees the token. Go's own `http.DefaultClient` reaches nothing: a program has no network but `run`.
+
+The file has to name what the program answers, and that it brings one:
+
+```yaml
+tools:
+  find_ticket:
+    about: Find tickets by the words in them.
+    args:
+      words: {about: What to look for}
+    by: program
+    writes: false
+
+program:
+  protocol: 1
+```
 
 What the engine holds a program to, and what it leaves to you:
 
-- **A question that only looks may only look.** GET and HEAD pass. A search by POST has to stand in `program.reads`. If the app has a parameter that turns a read into a write, the program has to refuse it.
+- **A question that only looks may only look.** GET and HEAD pass. A search by POST has to stand in `program.reads`, and only what changes nothing at the app may stand there. A write that is listed as a read goes out without anybody being asked or anything being counted. It belongs in a tool with `writes: true`, or in the plan of one that asks. If the app has a parameter that turns a read into a write, the program has to refuse it.
 - **Nothing in memory lasts.** `run.Remember` keeps a value on one node to save requests, and nothing may rest on it.
-- **A refusal is for somebody who can act on it**: say what the app said, and what to do. An error is for a fault of the module's or the app's.
+- **A refusal is for somebody who can act on it**: say what the app said, and what to do. An error says that the module's program failed. So an app that is still busy, once the engine has waited as it asked, is a refusal that says to try again later.
 - **An account is read as it is, not as it was made.** Compare all that bounds its rights at each look. Where the app doesn't show something, answer what was last applied, and say so in the README.
-- **A secret that the app gives out once** is kept with `once: true`, by the request that brings it. A request keeps all of its values or none.
+- **A credential that can't do what is wanted is `gone`**, as one that the app has no more: a token with a scope too few is replaced and never repaired. Say `gone` for it in `accounts`, and the engine makes another, or asks the person who gave it.
+- **A secret of an agent's that the app gives out once**, such as an app's private key, is kept with `once: true`, by the request that brings it: turning the agent off then doesn't forget it. A request keeps all of its values or none.
 - **A plan shows all that will change.** The administrator allows exactly that, the engine asks again before it sends anything, and a plan that differs by then is void. Judge a bulk request by its worst item.
 - **An empty scope is everything**, as its `empty` text says to the person.
 - **What a plan adds to a day's spending may not grow while a person reads it**: a plan that adds more than what they allowed is void. A budget for a whole run costs more a day with less time left, so count whole days, and the days of the schedule alone.
+
+### A webhook whose secret the app makes
+
+Most apps make the secret themselves and show it once, in the answer that creates the webhook. The file says that the program brings it, and proves deliveries with it:
+
+```yaml
+company:
+  keeps:
+    webhook: {label: Webhook, by: program}
+    signing_secret: {secret: true, by: program}
+
+webhook:
+  register: {by: program}
+  proof:
+    kind: hmac
+    header: X-Desk-Signature
+    hash: sha256
+    value: "{hex}"
+    signs: "{body}"
+    secret: "{company.signing_secret}"
+```
+
+The program names the secret's place before it sends the request. The engine takes the secret out of the answer and seals it, and the program reads `[withheld]` there:
+
+```go
+keeps, secret := module.Keep(ctx, "company.signing_secret", "webhook.secret")
+made, err := app.createWebhook(keeps, q.Address)
+if err != nil {
+	return module.WebhookAnswer{}, err
+}
+if err := secret.Err(); err != nil {
+	// Nobody has the secret, so nothing this webhook sends could be proven.
+	return module.WebhookAnswer{}, errors.Join(err, app.deleteWebhook(ctx, made.ID))
+}
+return module.WebhookAnswer{Keep: map[string]string{"webhook": made.ID}}, nil
+```
+
+- **The engine asks again and again**, so look first for the webhook whose id you kept, and make none beside it.
+- **One without its secret is no use**: where `q.Company.Has("signing_secret")` is false, delete the webhook that is there and make another.
+- **`once` isn't for this.** It is an agent's alone. The company's secret stays until the connection goes.
+
+Where the app lets you choose the secret, have the engine make it (`make: token`), and write it into the request with `module.Secret`.
+
+### What an app may need besides
+
+| The app | Say it in |
+|---|---|
+| lets a person of the company sign in instead of giving a key | [`sign_in`](../reference/module-format.md#kept-values) in the file |
+| renews a token with a refresh token that works once | [`issued` with `next`](../reference/module-format.md#kept-values) in the file |
+| wants a person on its own pages for each agent, to make an app or let it in | a [`trip`](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md#trip). Some apps send the person back without its state: the engine then asks for `accounts`, which has to find what they did |
+| gives its products one account for an agent | [`beside`](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md#accounts), which says where else the agent is on, so that turning it off in one leaves the others |
+| has MCP servers of its own for some connections alone | [`only`](../reference/module-format.md#servers) of a server |
+| fills a draft and publishes it at the end | a [`staged` plan with `undo`](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md#a-call-that-is-done-whole-or-not-at-all). `undo` throws the draft away. It can't take back what was published, so only the last write may take effect |
 
 ### In another language
 
@@ -200,10 +330,11 @@ There is a library for Go alone. A program in another language speaks [the proto
 | TypeScript | [Javy](https://github.com/bytecodealliance/javy), after `esbuild` | 1.4 MB | 13 ms |
 | Python | [py2wasm](https://pypi.org/project/py2wasm/), with Python 3.11 | 27 MB | 40 ms |
 
-A run is one call of a tool that reads 200 KB in two requests, on a node where the module is loaded, without the time the app takes. Two things that the library does for a program in Go are left to one in another language:
+A run is one call of a tool that reads 200 KB in two requests, on a node where the module is loaded, without the time the app takes. Three things that the library does for a program in Go are left to one in another language:
 
+- **Standard output is the conversation with the engine.** `console.log` in TypeScript and `print` in Python write there, and one stray line ends the run. Send a `log` line, or write to standard error.
 - **A long answer comes in pieces** of at most 64 KiB, and the program asks for each further one.
-- **Requests go side by side** only where the program writes all of them before it reads an answer. The answers come in any order.
+- **Requests go side by side** only where the program writes all of them before it reads an answer. The answers come in any order, and at most 32 may be open at once.
 
 ## Several products
 
@@ -231,7 +362,7 @@ func TestFindTicket(t *testing.T) {
 }
 ```
 
-Then pack it. `crewlet module pack` reads the file as an engine does, and refuses what one would refuse:
+Then build it and pack it. `crewlet module pack` compiles the program too, and refuses one that no node could run:
 
 ```sh
 GOOS=wasip1 GOARCH=wasm go build -trimpath -buildvcs=false -ldflags="-s -w" -o module.wasm .
@@ -242,7 +373,7 @@ Add the file it writes to a test company, under **Company › Integrations › A
 
 ## Publish it
 
-A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.wasm` and `products/` where it has them.
+A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.wasm` and `products/` where it has them. The logo is one SVG drawing of at most 256 KiB that needs no other file, is recognisable at 20 pixels and stands on a light and on a dark page.
 
 1. **Write the README** for whoever decides on installing it: what agents can do, what a person has to do at the app, what stays there, and what the module can't do. Say whether it has been tried with a real account.
 2. **Push it** to a public container registry with [`crewlet module push`](../reference/cli.md#crewlet-module-push). A published version keeps its bytes, so any change is a new `version`.

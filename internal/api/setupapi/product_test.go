@@ -191,3 +191,31 @@ func TestTheCompanysWikiStays(t *testing.T) {
 		t.Error("the document has lost its connection")
 	}
 }
+
+// AND SO DOES THE CHAT IT TALKS ON. What an app could also be for the company is told with its
+// setup, until the company made it that.
+func TestTheCompanysChatStays(t *testing.T) {
+	t.Parallel()
+	for backend, stays := range map[string]bool{"lounge": true, "chatlet": false} {
+		s := newSurface(t)
+		s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", "chat": {"backend": "`+backend+`"},
+	"modules": {"lounge": {"source": "ghcr.io/acme/crewlet-lounge", "version": "1.0.0", "digest": "`+loungeDigest+`"}},
+	"integrations": {"lounge": {}},`, 1))
+		of, _ := s.state(t, "lounge")["module"].(map[string]any)
+		if _, told := of["can_be"]; told == stays {
+			t.Errorf("on %s its setup says it can be %v", backend, of["can_be"])
+		}
+		res := s.do(t, http.MethodDelete, "/setup/integrations/lounge", `{"force": true}`, nil)
+		if !stays {
+			if res.Code != http.StatusOK {
+				t.Errorf("beside %s it goes with %d: %s", backend, res.Code, res.Body)
+			}
+			continue
+		}
+		said := decode(t, res)
+		if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's chat") ||
+			!strings.Contains(fmt.Sprint(said["hint"]), "chat.backend") {
+			t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
+		}
+	}
+}

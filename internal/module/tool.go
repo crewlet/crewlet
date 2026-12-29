@@ -179,7 +179,8 @@ const (
 )
 
 func (a at) tool(name string) Tool {
-	t := &Tool{Name: name}
+	t, faults := &Tool{Name: name}, len(a.r.problems)
+	var args []at
 	s := spot{half: agentHalf, args: func(name string) *Arg {
 		if i := slices.IndexFunc(t.Args, func(g Arg) bool { return g.Name == name }); i >= 0 {
 			return &t.Args[i]
@@ -189,7 +190,7 @@ func (a at) tool(name string) Tool {
 	known := a.requestKeys(&t.Request, s)
 	known["about"] = func(v at) { t.About = v.paragraph(maxToolAbout) }
 	known["args"] = func(v at) {
-		v.named(maxFields, func(name string, v at) { t.Args = append(t.Args, v.arg(name)) })
+		v.named(maxFields, func(name string, v at) { t.Args, args = append(t.Args, v.arg(name)), append(args, v) })
 	}
 	known["answer"] = func(v at) {
 		v.named(maxFields, func(name string, v at) { t.Answer = append(t.Answer, Kept{Name: name, From: v.pathInto()}) })
@@ -208,6 +209,17 @@ func (a at) tool(name string) Tool {
 	}
 	if t.TakesFile() && (t.Asks == nil || t.By != ByProgram) {
 		a.fail("takes a file, which only the plan of a program can send: it needs by: program and asks")
+	}
+	if t.By != ByProgram && len(a.r.problems) == faults { // else the use of one may be what was refused
+		places := t.Request.Places()
+		if t.Asks != nil {
+			places = append(places, t.Asks.To.Places()...)
+		}
+		for i, g := range t.Args {
+			if !slices.Contains(places, "args."+g.Name) {
+				args[i].fail("is asked for, and the request does not use it")
+			}
+		}
 	}
 	return *t
 }
