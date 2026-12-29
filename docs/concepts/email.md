@@ -347,7 +347,7 @@ Each mail server takes on whatever is due. What one had in hand as it broke down
 | takes the email | it has arrived, unless it [comes back](#an-email-that-comes-back) |
 | says no for good | the agent is told. If the address doesn't exist, nobody writes to it again |
 | says later, or can't be reached | it is tried again after 5, 15 and 30 minutes, 1 and 2 hours, and then every 3 hours. After 44 tries, which take five days if nothing holds them up, the agent is told |
-| breaks off before it answers the last bytes | it may have the email. That is sent once more, and never a third time. Unless that copy is taken, the agent is told that one may have arrived, and why no other goes: nobody answered again, the mail server said no, or it said later for five days |
+| breaks off before it answers the last bytes | it may have the email. That is sent once more, unless it [comes back](#an-email-that-comes-back) first, and never a third time. If nobody takes the second copy, the agent is told that one may have arrived, and why no other goes: nobody answered again, the mail server said no, or it said later for five days |
 
 **A second copy arrives only where nobody hears the answer to the last bytes**: in the last case, where a server of yours breaks down at that moment, and where it is stopped or email goes off then and no answer comes within a minute. Every delivery is written down before its last bytes leave, so no two servers send the same email at once.
 
@@ -366,7 +366,7 @@ A mail server that took an email may find out later that it can't deliver it, an
 
 The agent is told once, and may write another email.
 
-**One notice is about one copy.** Where [another one](#until-it-has-arrived) may have arrived, the agent hears once that nobody can tell, with what the notice says, and is not to write the same again. Only a second notice says that the email did not arrive.
+**One notice is about one copy.** Where [another one](#until-it-has-arrived) may have arrived, the agent hears once that nobody can tell, with what the notice says, and is not to write the same again. Only a second notice says that the email did not arrive. If the second copy hasn't left yet, one notice is enough, and that copy never leaves.
 
 A notice that is wrong or forged ends no other email than the one at whose return address it comes, and none that has not left yet. Nor does it end the email that an agent began a conversation with, once whoever got it has written there: they have it. One that an email is late and still tried ends nothing. A few mail servers send a notice without codes: Crewlet takes that for an automatic reply, and the email stays one that has arrived.
 

@@ -119,7 +119,7 @@ const (
 	StateDelivered State = "delivered"
 	// StateUndelivered: it did not take it.
 	StateUndelivered State = "undelivered"
-	// StateUnsure: it may have taken it, and never said so.
+	// StateUnsure: a copy may have arrived, and nobody can tell.
 	StateUnsure State = "unsure"
 	// StateDropped: something else made it needless before it left.
 	StateDropped State = "dropped"

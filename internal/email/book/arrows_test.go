@@ -104,8 +104,8 @@ func TestWhatIsAtRestStaysThere(t *testing.T) {
 	t.Parallel()
 	for _, a := range book.Arrows() {
 		if a.By == book.VerbTake && (a.To == email.StateUndelivered || a.To == email.StateUnsure) {
-			if a.From != email.StateDelivered && a.From != email.StateUnsure {
-				t.Errorf("one that is %q comes back, and no copy of it had arrived", a.From)
+			if a.From != email.StateDelivered && a.From != email.StateUnsure && a.From != email.StateWaiting {
+				t.Errorf("one that is %q comes back, and no copy of it has left", a.From)
 			}
 			continue
 		}

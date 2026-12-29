@@ -96,6 +96,7 @@ var arrows = []Arrow{
 	{email.StateWaiting, email.StateUndelivered, VerbClaim, "it was tried too often"},
 	{email.StateWaiting, email.StateUnsure, VerbEnd, "a copy may have arrived, and the next one was refused, or nobody sends another"},
 	{email.StateWaiting, email.StateUnsure, VerbClaim, "a copy may have arrived, and nobody sends another"},
+	{email.StateWaiting, email.StateUndelivered, VerbTake, "nobody had answered the only copy that left, and it was sent back"},
 	{email.StateDelivered, email.StateUndelivered, VerbTake, "a mail server took it, could not deliver it and sent it back"},
 	{email.StateDelivered, email.StateUnsure, VerbTake, "the copy that a mail server took was sent back, and an earlier one may have arrived"},
 	{email.StateUnsure, email.StateUndelivered, VerbTake, "the only copy that may have arrived was sent back"},

@@ -775,7 +775,7 @@ func End(v View, l Limits, id uuid.UUID, by string, o email.Outcome) (Change, er
 		}
 		err = end(&r, by, o)
 	case email.StateRewrite, email.StateStopped, email.StateUndelivered, email.StateUnsure, email.StateDropped:
-		err = d.endTold(&r, o)
+		err = d.endTold(&r, by, o)
 	default:
 		err = email.ErrLost
 	}
@@ -962,8 +962,10 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) (err error) {
 	return d.step(r, email.StateWaiting)
 }
 
-func (d *decision) endTold(r *Row, o email.Outcome) error {
+func (d *decision) endTold(r *Row, by string, o email.Outcome) error {
 	switch {
+	case by != "": // whose try or check was over before he said so, and who told its agent nothing
+		return email.ErrLost
 	case o.State == r.State && o.Again:
 		r.Told, r.Due = false, d.l.Now.Add(SentAgainAfter)
 		return d.step(r, r.State)

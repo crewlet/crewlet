@@ -652,7 +652,7 @@ func (h *history) sendsBack(which int) {
 		return in.Kind == email.KindMail
 	})
 	want, ours := m.State, h.sentRow(m.ID)
-	if !has && (m.State == email.StateDelivered || m.State == email.StateUnsure) {
+	if s.State == email.StateClosed && !has && ours.may > 0 { // or it hears "later", while a copy is leaving
 		if ours.may--; ours.may > 0 {
 			want = email.StateUnsure
 		} else {

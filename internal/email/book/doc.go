@@ -105,12 +105,13 @@
 //
 // A mail server that took an email can send it back later, with a notice that says why in a
 // code. The email is undelivered then and its agent is told, as if the server had said no at
-// once. BUT A NOTICE TAKES BACK ONE COPY. Where another one may have arrived nobody can tell, so
-// the email is unsure, and its agent hears that once.
+// once. The same where nobody had answered that copy: no second one goes then. BUT A NOTICE TAKES
+// BACK ONE COPY. Where another one may have arrived nobody can tell, so the email is unsure, and
+// its agent hears that once.
 //
 // NOBODY HAS TO PROVE A NOTICE. So it counts for the one email at whose return address it
-// comes ([Returned]), only where a copy of that one may have arrived, and once. No address is
-// given up but the one that the notice names.
+// comes ([Returned]), only where a copy of that one may have arrived, and each notice once. No
+// address is given up but the one that the notice names.
 //
 // WHOEVER HAS WRITTEN IN THE THREAD THAT AN AGENT BEGAN HAS ITS EMAIL. So no notice ends that one any
 // more, nor does their server's no to a second copy. Its news is for whoever asked for the email, and
