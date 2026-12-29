@@ -735,10 +735,10 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 // slower than the read term builds one for every request: at that cadence to the
 // read's ceiling they were more than a server lets wait for one client, and it
 // closed the connection under them. So it asks as often as any read while an
-// election runs, and then no sooner than the largest reply is handled. The cadence
-// is a hundredth of production's here, the handling the log's own.
+// election runs, at once and two and four seconds later, and then no sooner than
+// the largest reply is handled, ten seconds on.
 //
-// Mutation: ask at the read term throughout, and dozens are asked.
+// Mutation: ask at the read term throughout, and a fourth is asked.
 func TestALookAtTheNewestRecordPilesUpNoReplies(t *testing.T) {
 	t.Parallel()
 	spec := probeDomain()
@@ -750,19 +750,17 @@ func TestALookAtTheNewestRecordPilesUpNoReplies(t *testing.T) {
 	}
 	const subject = "crewlet.probe.log.task.a"
 	appendN(t, log, subject, 1)
-	timing := q.provisioning()
-	timing.ReadTerm, timing.ReAsk = timing.ReadTerm/100, timing.ReAsk/100
-	q.timing = timing
 
 	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	const past = 3*(jsprovision.ReadTerm+jsprovision.ReAsk) + jsprovision.ReadTerm
+	ctx, cancel := context.WithTimeout(t.Context(), past)
 	defer cancel()
 	if _, _, err = log.LastSeq(ctx, subject); !jsprovision.Unanswered(context.Background(), err) {
 		t.Fatalf("a look nobody answered said %v, want its silence", err)
 	}
 	if n := held.Count(); n < 2 || n > 3 {
-		t.Errorf("a look nobody answered was asked %d times in a second of a hundredth of the cadence, "+
-			"want the three an election is ridden out by", n)
+		t.Errorf("a look nobody answered was asked %d times in %v, want the three an election is "+
+			"ridden out by", n, past)
 	}
 }
 

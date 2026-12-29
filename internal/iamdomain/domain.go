@@ -191,6 +191,14 @@ func (Domain) OpsTable() string { return "iam_ops" }
 // a domain with NO operation ledger is barred from gating seat admission.
 func (Domain) GatesSeatAdmission() bool { return false }
 
+// GivesBack is what an operator reads before records of this log are given up: a
+// removal or a permission taken away is a record like any other, and without it
+// the rows say what they said before.
+func (Domain) GivesBack() string {
+	return "What is given up may hold the removal or the suspension of a person, a token's withdrawal, or a " +
+		"permission taken away. Each is then as it was before. Go through who lost access lately, and take it away again"
+}
+
 // ClaimsIdentity reports that every data node's Replicated tables must be
 // byte-identical. True: one ordered log, one deterministic applier, and the
 // sealed columns are sealed by the WRITER before publication, so every node

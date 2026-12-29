@@ -529,9 +529,7 @@ func (p *put) unname(ctx context.Context) error {
 func (p *put) purge(ctx context.Context, subject string) error {
 	ctx, cancel := context.WithTimeout(ctx, purgeWait)
 	defer cancel()
-	//metaterm:bound a failed put's clean-up, left past purgeWait to the collector (its doc)
-	if err := p.b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject)); err != nil &&
-		!errors.Is(err, jetstream.ErrStreamNotFound) {
+	if err := p.b.purge(ctx, subject); err != nil && !errors.Is(err, jetstream.ErrStreamNotFound) {
 		return err
 	}
 	return nil

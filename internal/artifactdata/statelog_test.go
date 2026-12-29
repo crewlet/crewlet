@@ -29,6 +29,8 @@ func TestTheDatastoreDomainIsACertifiedDomain(t *testing.T) {
 			Applier: artifactdata.NewApplier("suite-node", nil),
 			Record:  artifactdata.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0044).
 			Encode:     encodeSuiteRecord,
