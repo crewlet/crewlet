@@ -27,19 +27,22 @@ import {
   LayerHost,
   Modal as KitModal,
   useLayerContainer,
-  type ConfirmModalProps,
+  type ConfirmModalProps as KitConfirmModalProps,
   type ModalProps as KitModalProps,
 } from "@crewlethq/ui";
 import { useWaiting } from "~/lib/waiting.ts";
 import { RefusalsTo, useRefusalPlace } from "./WriteButton.tsx";
-
-export type { ConfirmModalProps };
 
 export interface ModalProps extends KitModalProps {
   /**
    * What the foot's button came to, such as a `SettingWriteStatus`: an element that is empty
    * while it has nothing to say. The place is drawn once one in it is not.
    */
+  outcome?: ReactNode;
+}
+
+export interface ConfirmModalProps extends KitConfirmModalProps {
+  /** What confirming came to, as a `Modal`'s. */
   outcome?: ReactNode;
 }
 
@@ -98,13 +101,16 @@ export function Modal({
   );
 }
 
-/** The kit's confirmation, saying why it cannot close in the same words. */
-export function ConfirmModal({ busyReason, ...rest }: ConfirmModalProps) {
+/** The kit's confirmation, saying why it cannot close and what it came to as a `Modal` does. */
+export function ConfirmModal({ busyReason, children, outcome, ...rest }: ConfirmModalProps) {
   const waiting = useWaiting();
   if (!rest.open) return null;
   return (
     <OnItsLayer>
-      <KitConfirmModal {...rest} busyReason={busyReason ?? waiting.reason} />
+      <KitConfirmModal {...rest} busyReason={busyReason ?? waiting.reason}>
+        {children}
+        <div className="modal-outcome">{outcome}</div>
+      </KitConfirmModal>
     </OnItsLayer>
   );
 }

@@ -14,10 +14,11 @@
 import "~/test/layout.tsx";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
+import type { ReactElement, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { AppShell, Button, Callout, Select } from "@crewlethq/ui";
-import { Modal, type ModalProps } from "./Modal.tsx";
+import { ConfirmModal, Modal, type ConfirmModalProps, type ModalProps } from "./Modal.tsx";
 import { WriteButton } from "./WriteButton.tsx";
 import type { Act } from "~/lib/useAct.ts";
 
@@ -109,27 +110,42 @@ const REFUSED = (
   </Callout>
 );
 
-/** A dialog of forty lines, its press come to `outcome`: its body, its place and its foot. */
-function dialogOf(shape: Partial<ModalProps>, outcome: ModalProps["outcome"]) {
+/** More lines than any window here holds. */
+const LINES = Array.from({ length: 40 }, (_, line) => <p key={line}>Line {line + 1}</p>);
+
+const dialog = (shape: Partial<ModalProps>, outcome: ReactNode = REFUSED) => (
+  <Modal
+    {...shape}
+    open
+    title="Set it up"
+    onClose={() => {}}
+    outcome={outcome}
+    footer={<Button variant="primary">Save</Button>}
+  >
+    {shape.fill ? <div style={{ overflowY: "auto" }}>{LINES}</div> : LINES}
+  </Modal>
+);
+
+const confirmation = (shape: ConfirmModalProps["shape"]) => (
+  <ConfirmModal
+    open
+    shape={shape}
+    title="Stop it?"
+    onClose={() => {}}
+    onConfirm={() => {}}
+    outcome={REFUSED}
+  >
+    {LINES}
+  </ConfirmModal>
+);
+
+/** Draw one dialog: its body, the place for what its press came to, and its foot. */
+function draw(asked: ReactElement) {
   const host = document.createElement("div");
   host.dataset.host = "";
   document.body.append(host);
   root = createRoot(host);
-  const lines = Array.from({ length: 40 }, (_, line) => <p key={line}>Line {line + 1}</p>);
-  flushSync(() =>
-    root!.render(
-      <Modal
-        {...shape}
-        open
-        title="Set it up"
-        onClose={() => {}}
-        outcome={outcome}
-        footer={<Button variant="primary">Save</Button>}
-      >
-        {shape.fill ? <div style={{ overflowY: "auto" }}>{lines}</div> : lines}
-      </Modal>,
-    ),
-  );
+  flushSync(() => root!.render(asked));
   const part = (name: string) => document.querySelector<HTMLElement>(`.${name}`)!;
   return {
     body: part("crewlet-modal__body"),
@@ -138,26 +154,27 @@ function dialogOf(shape: Partial<ModalProps>, outcome: ModalProps["outcome"]) {
   };
 }
 
-const BODIES: [string, Partial<ModalProps>][] = [
-  ["a body as it comes", {}],
-  ["a stacked body", { stackBody: true }],
-  ["a sheet's stacked body", { stackBody: true, variant: "sheet" }],
-  ["a body one child fills", { fill: true }],
-];
-
-test.each(BODIES)("what a press came to stands whole on the foot of %s", async (_, shape) => {
+test.each([
+  ["a dialog", dialog({})],
+  ["a dialog with a stacked body", dialog({ stackBody: true })],
+  ["a sheet", dialog({ stackBody: true, variant: "sheet" })],
+  ["a dialog whose body one child fills", dialog({ fill: true })],
+  ["a confirmation", confirmation("prompt")],
+  ["a confirmation with a form", confirmation("framed")],
+])("what a press came to stands whole on the foot of %s", async (_, asked) => {
   for (const [width, height] of [
     [1440, 780],
     [390, 740],
   ] as const) {
     await page.viewport(width, height);
-    const { body, place, foot } = dialogOf(shape, REFUSED);
+    const { body, place, foot } = draw(asked);
     const { paddingTop, paddingBottom } = getComputedStyle(place);
     const inset = parseFloat(paddingTop) + parseFloat(paddingBottom);
-    const scroller = shape.fill ? (body.firstElementChild as HTMLElement) : body;
-    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
-    for (const at of [0, scroller.scrollHeight]) {
-      scroller.scrollTop = at;
+    const scroller = [body, body.firstElementChild!].find(
+      (el) => el.scrollHeight > el.clientHeight,
+    );
+    for (const at of [0, scroller!.scrollHeight]) {
+      scroller!.scrollTop = at;
       const band = place.getBoundingClientRect();
       const said = place.firstElementChild!.getBoundingClientRect();
       // ITS OWN HEIGHT, neither a share of the body's nor cut to one.
@@ -171,11 +188,10 @@ test.each(BODIES)("what a press came to stands whole on the foot of %s", async (
 });
 
 test("a dialog keeps no place for what its press came to while that says nothing", () => {
-  const silent = dialogOf({ stackBody: true }, <div role="status" />);
-  expect(silent.place.offsetHeight).toBe(0);
+  expect(draw(dialog({ stackBody: true }, <div role="status" />)).place.offsetHeight).toBe(0);
   flushSync(() => root!.unmount());
-  const said = dialogOf({ stackBody: true }, <p role="alert">Nothing was saved.</p>);
-  expect(said.place.offsetHeight).toBeGreaterThan(0);
+  const said = <p role="alert">Nothing was saved.</p>;
+  expect(draw(dialog({ stackBody: true }, said)).place.offsetHeight).toBeGreaterThan(0);
 });
 
 test("a list opened in a dialog over the shell can be pressed", async () => {
