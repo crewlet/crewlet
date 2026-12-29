@@ -32,7 +32,7 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 	}
 	holdUnion(t, "GrowthAct", acts)
 
-	account := growth.Account{Kind: "meta_ads", Connection: "main", ID: "1234567890", Name: "Nimbus",
+	account := growth.Account{Kind: "acme_ads", Connection: "main", ID: "1234567890", Name: "Nimbus",
 		Currency: "EUR", TimeZone: "Europe/Berlin"}
 	holdObject(t, "GrowthAccount", account)
 	change := growth.CardChange{Field: "amount_micros", Label: "Daily budget", Before: "1", After: "2", Money: true}
@@ -48,8 +48,8 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 	holdObject(t, "GrowthCardRequest", sent)
 	file := growth.CardFile{Label: "Image", Type: "image/png", Size: 48123, SHA256: "ab", Artifact: "7f3a", Path: "shot.png", Version: 3}
 	holdObject(t, "GrowthCardFile", file)
-	holdObject(t, "GrowthCard", growth.Card{Act: growth.ClassSpend.Act(), Product: "meta_ads", App: "Meta Ads Manager",
-		Tool: "meta_ads_budget", Account: account, Acts: []growth.CardAct{act}, Money: &money,
+	holdObject(t, "GrowthCard", growth.Card{Act: growth.ClassSpend.Act(), Product: "acme_ads", App: "Acme Ads",
+		Tool: "acme_ads_budget", Account: account, Acts: []growth.CardAct{act}, Money: &money,
 		Findings: []string{"policy"}, Reason: "why", LapsesAt: time.Unix(0, 0).UTC(), Moved: true, OtherOpenAsks: 1,
 		Sends: []growth.CardRequest{sent}, Files: []growth.CardFile{file}})
 	// THE CARD IS READ AS SENT, so a card built with nothing in a list (no

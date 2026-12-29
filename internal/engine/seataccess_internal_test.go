@@ -151,7 +151,6 @@ func TestAPassHasOneWriterOfASeatsCredential(t *testing.T) {
 // second writer nobody refuses.
 func TestEveryAccessPassRunsThroughTheSeatAccessWrapper(t *testing.T) {
 	t.Parallel()
-	// BY KIND: one pass type serves every Google growth product, each its own kind.
 	want := map[integration.Kind]string{}
 	for _, pass := range (&Engine{}).setupPasses() {
 		if _, ok := seataccess.Lookup(pass.Kind()); ok {

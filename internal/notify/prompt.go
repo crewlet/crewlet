@@ -58,8 +58,8 @@ type Prompt interface {
 	// event (the same words on every event) rather than part of what was sent.
 	//
 	// The turn's ask leads with the subject, content on most sources. A chat
-	// backend's is "Slack message" on every message: leading with it would open
-	// every chat turn's ask with the same words, which say nothing of what was
+	// backend's is the room, the same on every message there: leading with it
+	// would open every chat turn's ask with words that say nothing of what was
 	// asked. Only the source knows which kind it writes.
 	//
 	// The conservative answer is FALSE: a label read as content costs a few
@@ -274,7 +274,7 @@ type Parties interface {
 	// rather than through a namespace.
 	//
 	// A vendor parser must NOT reach for this to shortcut a lookup its
-	// payload cannot support — a Slack id is not a handle, and treating
+	// payload cannot support — an app's id is not a handle, and treating
 	// one as the other resolves to nobody in the ordinary case and to the
 	// WRONG seat in the case where a handle happens to collide.
 	ByHandle(handle string) (Party, bool)

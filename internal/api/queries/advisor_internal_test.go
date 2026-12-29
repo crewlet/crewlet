@@ -508,44 +508,6 @@ func TestTheFindingCountsAreWhatWaitsOnAPerson(t *testing.T) {
 	}
 }
 
-// A LIVE NODE'S GROWTH SIGNALS REACH THE ADVISOR'S NOTICES: its status record's
-// growth row, read with the node's own row, names the version whose vendor
-// called it deprecated. The growth row is read only where a reader asks for it,
-// so a read that left it out would drop every node's notices with the source
-// still reported as read.
-//
-// Mutation: read the records without their growth rows, and no notice names
-// the node.
-func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
-	t.Parallel()
-	leases, fleet := StillLeases(), coordmemory.NewFleet()
-	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
-		Owner: "node-a:1", TTL: time.Minute,
-	})
-	if err != nil || presence == nil {
-		t.Fatalf("claim node-a's presence: %v, %v", presence, err)
-	}
-	since := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a",
-		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{
-			{Product: "meta_ads", Version: "v0.0", Since: since}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	sources := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
-		Company: companyOn(config.Integrations{MetaAds: &config.MetaAds{Enabled: true}})}
-	got, read := sources.vendorNotices(t.Context(), since.Add(time.Hour))
-	if !read {
-		t.Fatal("the status records read as unread")
-	}
-	if !slices.ContainsFunc(got, func(n notice.Notice) bool {
-		return n.Class == notice.ClassAPIVersionRetiring && n.Subject.Name == "meta_ads/v0.0" &&
-			slices.Equal(n.Nodes, []string{"node-a"})
-	}) {
-		t.Errorf("the notices are %+v, want the deprecation node-a heard at meta_ads", got)
-	}
-}
-
 // A LIVE NODE'S CLOCK THAT AN APP REFUSES REACHES THE ADVISOR'S NOTICES under what people read
 // for the connection, and one refused by an app the company let go since does not.
 //
@@ -575,7 +537,7 @@ func TestTheAdvisorsNoticesReadEachLiveNodesRefusedClock(t *testing.T) {
 		}
 	}
 	got, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
-		Company: func() (*config.Company, *org.Organization) { return cfg, nil }}.vendorNotices(t.Context(), since)
+		Company: func() (*config.Company, *org.Organization) { return cfg, nil }}.clockNotices(t.Context())
 	if !read || len(got) != 1 {
 		t.Fatalf("the notices are %+v (read %t), want one", got, read)
 	}
@@ -583,58 +545,6 @@ func TestTheAdvisorsNoticesReadEachLiveNodesRefusedClock(t *testing.T) {
 	if n := got[0]; n.Class != notice.ClassClockSkew || n.Subject.Name != "suite_eu" ||
 		!slices.Equal(n.Nodes, []string{"node-a", "node-c"}) || !strings.HasPrefix(n.Title, suite.Title+" (suite_eu) ") {
 		t.Errorf("the notice is %+v", n)
-	}
-}
-
-// companyOn is a running company whose integrations are on.
-func companyOn(on config.Integrations) func() (*config.Company, *org.Organization) {
-	return func() (*config.Company, *org.Organization) { return &config.Company{Integrations: on}, nil }
-}
-
-// A GROWTH NOTICE IS OF A PRODUCT THE COMPANY HAS ON. A node keeps what a vendor
-// called deprecated for a day after it last heard it, though the product was turned
-// off since.
-//
-// Mutation: leave the notices of a product that is off in, and the first two
-// companies are told of one.
-func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
-	leases, fleet := StillLeases(), coordmemory.NewFleet()
-	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
-		Owner: "node-a:1", TTL: time.Minute,
-	})
-	if err != nil || presence == nil {
-		t.Fatalf("claim node-a's presence: %v, %v", presence, err)
-	}
-	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "node-a",
-		Epoch: presence.Epoch, Growth: &coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{
-			{Product: "meta_ads", Version: "v23.0", Since: now}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	retiring := notice.ClassAPIVersionRetiring + " meta_ads/v23.0"
-	for _, c := range []struct {
-		name string
-		on   config.Integrations
-		want []string
-	}{
-		{"no product connected", config.Integrations{}, nil},
-		{"turned off", config.Integrations{MetaAds: &config.MetaAds{}}, nil},
-		{"Meta Ads on", config.Integrations{MetaAds: &config.MetaAds{Enabled: true}}, []string{retiring}},
-	} {
-		notices, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
-			Company: companyOn(c.on)}.vendorNotices(t.Context(), now)
-		if !read {
-			t.Fatalf("%s: the status records read as unread", c.name)
-		}
-		var got []string
-		for _, n := range notices {
-			got = append(got, n.Class+" "+n.Subject.Name)
-		}
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%s: told of %v, want %v", c.name, got, c.want)
-		}
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -59,15 +58,12 @@ const (
 	GroupColleagues Group = "colleagues"
 	// GroupMemory is the agent's own sessions and follow-ups, and skills.
 	GroupMemory Group = "memory"
-	// GroupGrowth is every growth product's tools (internal/growth), filed
-	// from its catalog.
-	GroupGrowth Group = "growth"
 )
 
-// Groups are the thirteen, in the order the catalogue shows them.
+// Groups are the twelve, in the order the catalogue shows them.
 var Groups = []Group{
 	GroupWork, GroupProjects, GroupKnowledge, GroupChat, GroupEmail, GroupArtifacts,
-	GroupCode, GroupHealth, GroupAtlas, GroupServers, GroupGrowth, GroupColleagues, GroupMemory,
+	GroupCode, GroupHealth, GroupAtlas, GroupServers, GroupColleagues, GroupMemory,
 }
 
 // Valid reports whether g is a group this build files tools under.
@@ -96,8 +92,6 @@ var groupWords = map[Group]struct{ label, description string }{
 		"The company's atlas: what it runs on, how sure the atlas is of each entry, and what depends on what."},
 	GroupServers: {"Servers",
 		"The company's servers over SSH: allowlisted reads, and commands a person or a delegate approves first."},
-	GroupGrowth: {"Growth",
-		"The company's ad, store and earnings accounts: reads, recorded changes, and acts an administrator approves first."},
 	GroupColleagues: {"Colleagues",
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
@@ -186,21 +180,14 @@ const (
 	// GateDelegate names an agent an enabled delegation rule names
 	// ([authz.ClassAdmin] with [authz.SeatGrantDelegate]).
 	GateDelegate Gate = "delegated_decisions"
-	// GateGrowthRead names an agent on a growth product's lane at read or
-	// above ([authz.ClassAdmin] with the product's [authz.GrowthSeatGrant]).
-	GateGrowthRead Gate = "growth_read"
-	// GateGrowthOperate names one at operate or above.
-	GateGrowthOperate Gate = "growth_operate"
-	// GateGrowthAdminister names one at administer.
-	GateGrowthAdminister Gate = "growth_administer"
 )
 
-// Gates are the twenty-one, in declaration order.
+// Gates are the eighteen, in declaration order.
 var Gates = []Gate{
 	GateEverybody, GateSelf, GateWorklet, GateWorkletAsked, GateProjectLead,
 	GateDoclet, GateChatlet, GateArtifacts, GateGitlet, GateAtlas, GateArtifactViewer,
 	GateArtifactEditor, GateArtifactOwner, GateArtifactCommenter, GateHealthTools, GateSSHRead,
-	GateSSHOperate, GateDelegate, GateGrowthRead, GateGrowthOperate, GateGrowthAdminister,
+	GateSSHOperate, GateDelegate,
 }
 
 // Valid reports whether g is a gate this build names.
@@ -211,8 +198,7 @@ type Filing struct {
 	Group Group
 	Gate  Gate
 	// Vendor is the vendor permission the tool needs, the zero value for one
-	// the engine's own estates serve or one calling its vendor on a credential
-	// the engine alone holds (a growth tool, ADR-0170).
+	// the engine's own estates serve.
 	Vendor VendorNeed
 	// Rank orders the tools of one group: reads before writes, the
 	// everyday before the rare.
@@ -390,52 +376,15 @@ var filings = sync.OnceValue(func() map[string]Filing {
 // false for a tool the catalogue does not list: an MCP server's, or a verb
 // only the operator's surface offers.
 func FilingOf(tool string) (Filing, bool) {
-	if f, ok := filings()[tool]; ok {
-		return f, true
-	}
-	return growthFiling(tool)
-}
-
-// growthGates are the gates by the least level a growth tool's class needs.
-var growthGates = map[growth.Level]Gate{
-	growth.LevelRead: GateGrowthRead, growth.LevelOperate: GateGrowthOperate,
-	growth.LevelAdminister: GateGrowthAdminister,
-}
-
-// growthFiling is a growth tool's filing among the registered catalogs, false
-// for a tool none lists.
-func growthFiling(tool string) (Filing, bool) { return growthFilingIn(growth.Catalogs(), tool) }
-
-// growthFilingIn is tool's filing among catalogs: gated by its class's level,
-// ranked by its place in the one growth group, catalog after catalog as
-// [Catalogued] lists them. It needs no vendor permission: the engine alone
-// holds a growth credential (ADR-0170), so no seat grant explains a refusal.
-func growthFilingIn(catalogs []growth.Catalog, tool string) (Filing, bool) {
-	rank := 0
-	for _, c := range catalogs {
-		for _, t := range c.Tools {
-			if t.Name == tool {
-				return Filing{Group: GroupGrowth, Gate: growthGates[t.Class.Level()], Rank: rank}, true
-			}
-			rank++
-		}
-	}
-	return Filing{}, false
+	f, ok := filings()[tool]
+	return f, ok
 }
 
 // Catalogued is every tool the catalogue lists, in its order: group by group,
-// each group's tools by rank, the growth tools in their catalogs' order.
+// each group's tools by rank.
 func Catalogued() []string {
 	out := make([]string, 0, len(filed))
 	for _, g := range Groups {
-		if g == GroupGrowth {
-			for _, c := range growth.Catalogs() {
-				for _, t := range c.Tools {
-					out = append(out, t.Name)
-				}
-			}
-			continue
-		}
 		for _, f := range filed {
 			if f.group == g {
 				out = append(out, f.tool)

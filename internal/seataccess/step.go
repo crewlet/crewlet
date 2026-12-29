@@ -104,7 +104,6 @@ const (
 	VerbRemove  StepVerb = "remove"
 	VerbRotate  StepVerb = "rotate"
 	VerbRestore StepVerb = "restore"
-	VerbApprove StepVerb = "approve"
 
 	// VerbUngrant takes a grant off the account: removed, or lapsed.
 	VerbUngrant StepVerb = "ungrant"
@@ -120,7 +119,7 @@ const (
 func StepVerbs() []StepVerb {
 	return []StepVerb{
 		VerbCreate, VerbGrant, VerbMint, VerbEnable, VerbRerole, VerbScope,
-		VerbDisable, VerbRevoke, VerbRemove, VerbRotate, VerbRestore, VerbApprove,
+		VerbDisable, VerbRevoke, VerbRemove, VerbRotate, VerbRestore,
 		VerbUngrant, VerbObserve,
 	}
 }
@@ -204,10 +203,6 @@ type Ask struct {
 	// Brought is that what the seat signs in with came with them, sealed by now. What the
 	// ledger says of a credential is of the one before it.
 	Brought bool
-
-	// Identity is a person keeping or giving up the seat's own identity on
-	// Lane ([IdentityAsk]); nil where they asked nothing of it.
-	Identity *IdentityAsk `json:"-"`
 }
 
 // Zero reports an ask for nothing.
@@ -283,22 +278,5 @@ func (r *Refusal) Error() string {
 // and was never answered. A create that ends so leaves its [Record.Tried].
 var ErrUnanswered = errors.New("nobody knows whether the change was made")
 
-// vendorRefused is a vendor client's error that may be the vendor's definite
-// answer refusing a call (a 4xx about the account, never a 5xx or a rate
-// limit), declared by each vendor's own type as it declares VendorUnavailable.
-type vendorRefused interface{ VendorRefusal() *Refusal }
-
-// RefusalOf is err as a refusal a person fixes: a [*Refusal], or a vendor's
-// definite answer in its own words. False is a fault: no answer, or Crewlet's.
-func RefusalOf(err error) (*Refusal, bool) {
-	if r, ok := errors.AsType[*Refusal](err); ok {
-		return r, true
-	}
-	var v vendorRefused
-	if errors.As(err, &v) {
-		if r := v.VendorRefusal(); r != nil {
-			return r, true
-		}
-	}
-	return nil, false
-}
+// RefusalOf is err as a refusal a person fixes. False is a fault: no answer, or Crewlet's own.
+func RefusalOf(err error) (*Refusal, bool) { return errors.AsType[*Refusal](err) }

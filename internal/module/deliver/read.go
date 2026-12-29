@@ -40,6 +40,7 @@ type Reading struct {
 	Work WorkItem
 
 	Facts  []Fact
+	Commit string
 	Answer *Answer
 
 	doc module.Doc
@@ -129,7 +130,7 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 	r := Reading{
 		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
 		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
-		doc: d,
+		Commit: says(e.Commit), doc: d,
 	}
 	if e.Chat != nil {
 		if r.Chat = placeOf(e.Chat, says); r.Chat != nil {

@@ -1,25 +1,9 @@
 /**
- * The growth products' shared words: what a product's vendor does with a daily
- * budget that the spending caps cannot promise, and which products they are. They
- * live outside `routes/` so the decision card and the caps reach them without a
- * screen's module.
+ * The words an app's spending caps are drawn in. They live outside `routes/` so
+ * the decision card and the caps reach them without a screen's module.
  */
 
 import type { VendorTextPart } from "~/contract/vendortext.ts";
-
-/**
- * What caps cannot promise about a vendor's spending, said wherever a cap is:
- * they bound the budgets agents may set, and a vendor may spend past a daily
- * budget on a single day.
- */
-const OVERDELIVERY: Readonly<Record<string, string>> = {
-  meta_ads: "Meta may spend more than a daily budget on a given day.",
-};
-
-/** What a product's vendor may still spend, empty for one not named here. */
-export function overdelivery(kind: string): string {
-  return OVERDELIVERY[kind] ?? "";
-}
 
 /** The caps' sentence: what they limit, and what the vendor may still spend. */
 export function spendCapsNote(vendor: string): string {
@@ -35,11 +19,3 @@ export interface CapWords {
   /** What the vendor calls an account, where a person finds one, and one nobody has. */
   account: { label: string; hint?: VendorTextPart[]; example?: string };
 }
-
-/** A growth product's. */
-export function capWords(kind: string, product: string): CapWords {
-  return { product, note: overdelivery(kind), account: { label: "Account ID" } };
-}
-
-/** The growth products the engine has itself: their agents may ask to spend, each held to its own caps. */
-export const GROWTH_PRODUCTS: ReadonlySet<string> = new Set(["meta_ads"]);

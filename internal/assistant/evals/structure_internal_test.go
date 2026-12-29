@@ -26,7 +26,7 @@ func TestALinkIsJudgedByRootAndPathSegments(t *testing.T) {
 		"google_cloud:console/iam-admin/quotas": true,
 		"google_cloud:console/iam-admin/quota":  false,
 		"google_cloud:home/iam-admin/quotas":    false,
-		"meta_ads:console/iam-admin/quotas":     false,
+		"atlassian:console/iam-admin/quotas":    false,
 	} {
 		if got := len(judged(Expect{Links: []string{want}}, "", []*wire.OpenOutsideCard{pages}, nil)) == 0; got != ok {
 			t.Errorf("links %s passed %v, want %v", want, got, ok)

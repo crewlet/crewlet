@@ -68,7 +68,7 @@ func TestASpentEmailBudgetIsSaidOnceForEachWindow(t *testing.T) {
 func TestTheEmailBudgetsAreReadWithEveryOther(t *testing.T) {
 	t.Parallel()
 	emails := notice.FromEmailBudgets([]notice.SpentEmail{{Period: period.Day, Limit: 50}})
-	if got := notice.Read(nil, notice.Alarms{}, nil, nil, nil, emails, growthNow); len(got) != 1 || got[0].Class != notice.ClassEmailBudgetSpent {
+	if got := notice.Read(nil, notice.Alarms{}, nil, nil, nil, emails, notedAt); len(got) != 1 || got[0].Class != notice.ClassEmailBudgetSpent {
 		t.Errorf("the notices read are %+v", got)
 	}
 }

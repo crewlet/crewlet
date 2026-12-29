@@ -29,12 +29,12 @@ const refusedForNow = () =>
 
 const CARD: GrowthCard = {
   act: "spend",
-  product: "meta_ads",
-  app: "Meta Ads",
-  tool: "meta_ads_raise_budget",
+  product: "acme_ads",
+  app: "Acme Ads",
+  tool: "acme_ads_raise_budget",
   does: "",
   account: {
-    product: "meta_ads",
+    product: "acme_ads",
     account: "123-456-7890",
     account_name: "Nimbus Ads",
     currency: "EUR",
@@ -71,7 +71,7 @@ const CARD: GrowthCard = {
 const WHOLE = {
   id: "h1",
   server: "crewlet",
-  tool: "meta_ads_raise_budget",
+  tool: "acme_ads_raise_budget",
   seat: "growth",
   turn_id: "t",
   launch_id: "l",

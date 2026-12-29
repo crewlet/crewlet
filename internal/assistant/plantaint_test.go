@@ -18,7 +18,7 @@ import (
 // then a comment on ENG-99, which the question never names.
 var pagePlan = map[string]any{"title": "Note what the docs say", "steps": []any{
 	map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
-		"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
+		"open": map[string]any{"screen": "integration-agent", "kind": "google_cloud",
 			"handle": "Site Reliability Engineer"}},
 	map[string]any{"id": "note", "title": "Note it on ENG-99", "kind": "change",
 		"tool": "comment_on_task", "args": map[string]any{"item": "ENG-99", "body": "Noted."}},
@@ -147,18 +147,17 @@ func TestAPlanATurnNamesLabelsItWhicheverPlanIsOnTheCard(t *testing.T) {
 // clean.
 func TestAPlanStepsRunIsLabelledByItsPlan(t *testing.T) {
 	t.Parallel()
-	status := "none"
+	desk := keyDesk(false)
 	task := assistanttest.Tool(t, "create_task")
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	identity := identityRig(&status)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin,
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Company: desk.company(t),
 		Handler: func(r exec.Request) exec.Response {
 			if r.Path == "/executors" {
 				return evals.JSON(map[string]any{"runs": []any{map[string]any{"turn_id": "t1",
 					"agent_handle": "dev", "launch_id": "l1", "status": "waiting",
 					"question": "Make the key a different way."}}})
 			}
-			return identity(r)
+			return desk.handle(r)
 		},
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
 			assistanttest.ReadAPI(t, "GET /executors"), task},

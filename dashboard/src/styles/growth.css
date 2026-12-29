@@ -1,5 +1,5 @@
 /*
- * The growth integrations' decisions and spending caps. A decision shows
+ * The decisions and spending caps of a module's app. A decision shows
  * every name and text whole and wrapped, never cut, because a person allows
  * exactly what it shows; an account's ID is never cut either.
  */
@@ -90,11 +90,6 @@
 
 .growth-decision__figures {
   font-variant-numeric: tabular-nums;
-}
-
-.growth-product {
-  display: grid;
-  gap: var(--spacing-5);
 }
 
 .growth-accounts {

@@ -11,7 +11,6 @@ import (
 
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
-	_ "github.com/crewlet/crewlet/internal/metaads"
 	_ "github.com/crewlet/crewlet/internal/ssh"
 )
 

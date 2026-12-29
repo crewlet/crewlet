@@ -445,7 +445,7 @@ func TestARunIsToldHowAnAgentStandsAtAModule(t *testing.T) {
 	f := rig.over(t, evals.RigOptions{Handler: rig.handle, Catalogue: api}, nil,
 		evals.Call("p", catalog.StartPlanTool, map[string]any{"title": "Give SRE an account", "steps": []any{
 			map[string]any{"id": "invite", "title": "Invite SRE", "kind": "outside",
-				"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
+				"open": home,
 				"check": map[string]any{"kind": "engine_read", "route": row, "path": map[string]any{"kind": "desk", "handle": "sre", "lane": "desk"},
 					"field": "/status", "cond": map[string]any{"op": "equals", "value": "in_sync"}}}}}),
 		evals.Say("The invitation is next."), evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -456,7 +456,7 @@ func TestARunIsToldHowAnAgentStandsAtAModule(t *testing.T) {
 		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
 	asked := len(f.Model.Requests())
-	runStep(t, f, card, "run", "invite", &wire.BrowserReport{URL: metaUsersURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+	runStep(t, f, card, "run", "invite", &wire.BrowserReport{URL: cloudKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	if told := requestsText(f.Model.Requests()[asked]); !strings.Contains(told, "What Crewlet reads of SRE's Acme Desk row now: ") {
 		t.Errorf("the run was told\n%s", told)
 	}
