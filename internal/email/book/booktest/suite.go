@@ -216,6 +216,26 @@ func says(a email.Arrival, word email.Word) email.Arrival {
 
 func fine(a email.Arrival) email.Arrival { return says(a, email.WordFine) }
 
+// proven is how an email came, the higher the surer that its writer himself sent it: by a signature
+// alone, by a server that his domain lists, or by that and as his own come ([email.Arrival.Own]).
+type proven int
+
+const (
+	signed proven = iota
+	listed
+	himself
+)
+
+func (p proven) String() string {
+	return [...]string{signed: "a signature alone", listed: "a server of his domain's", himself: "he himself"}[p]
+}
+
+// brings is an email as it comes in this way.
+func (p proven) brings(a email.Arrival) email.Arrival {
+	a.SPF, a.Own = p >= listed, p == himself
+	return a
+}
+
 // silent is an email after a model that works gave no word.
 func silent(a email.Arrival) email.Arrival {
 	a.Word, a.Looks = "", []email.Look{{Entry: "a"}}

@@ -850,19 +850,28 @@ func (t *arriving) inThread(agent string) (email.Room, error) {
 // at his domain. AN EMAIL IS ONE OF THE DAY on which a model was asked about it, and of the day on
 // which it was taken or refused, so a day that is full stays full however often one is brought.
 // Asked about under two names it is two.
+//
+// A DAY IS ONE DAY HOWEVER ITS EMAILS ARE PROVEN. But what is less sure to be an outsider's own has a part
+// of it alone, together with all that is no surer ([sureQuarters]). Nobody else can bring anything that
+// counts for one of the company's people or for what it listed, so their day has no parts.
 func (t *arriving) perDay() (email.Room, error) {
+	midnight, most, least, isOutsider := t.l.Windows[0], fromKnown, himself, t.a.Writer.Who == email.WhoOutsider
+	if isOutsider {
+		most, least = fromOutsider, howSure(t.a.SPF, t.a.Own)
+	}
 	full := func(rows []Row, most int) bool {
-		today := map[[2]string]bool{{t.sameKey, t.wordKey}: true}
-		for _, r := range rows {
-			if !r.Out && t.speaks(r) && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
-				today[[2]string{r.Keys.Same, r.Keys.Word}] = true
+		for sure := least; sure <= himself; sure++ {
+			today := map[[2]string]bool{{t.sameKey, t.wordKey}: true}
+			for _, r := range rows {
+				if !r.Out && howSure(r.SPF, r.Own) <= sure && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
+					today[[2]string{r.Keys.Same, r.Keys.Word}] = true
+				}
+			}
+			if int64(len(today)) > partOf(int64(most), sureQuarters[sure], 4) {
+				return true
 			}
 		}
-		return len(today) > most
-	}
-	midnight, most, isOutsider := t.l.Windows[0], fromKnown, t.a.Writer.Who == email.WhoOutsider
-	if isOutsider {
-		most = fromOutsider
+		return false
 	}
 	his, err := t.pick(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer)), Since: midnight.Start})
 	if err != nil {
@@ -899,13 +908,32 @@ var stoppedStates = []email.State{email.StateChecked, email.StateRefused, email.
 
 func stops(w email.Word) bool { return w == email.WordSpam || w == email.WordAttack }
 
-// speaks is whether r counts against the writer of this email, for his day and for shutting him
-// out. WHAT SOMEBODY CAN HAVE SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM. A
-// signature holds on every copy, and SPF where a server of his domain's sends it on, so whoever
-// has three bad ones, such as automatic answers that quote him, would shut out everybody there.
-// SPF counts beside his own return address, or it would be so for everybody who writes under
-// another one, as help desks and shops do. Against what is no surer everything counts.
-func (t *arriving) speaks(r Row) bool { return r.Own || !t.a.Own && (r.SPF || !t.a.SPF) }
+// sureness is how sure an email is to come from its writer himself, the higher the surer. A signature
+// holds on every copy that anybody sends on, and SPF where a server of his domain's sends it on. That is a
+// step of its own, since what a help desk or a shop sends under another return address is never surer.
+type sureness int
+
+const (
+	signed  sureness = iota // by a signature alone
+	listed                  // by a server that his domain lists
+	himself                 // as his own come ([email.Arrival.Own])
+)
+
+func howSure(spf, own bool) sureness {
+	switch {
+	case own:
+		return himself
+	case spf:
+		return listed
+	}
+	return signed
+}
+
+// speaks is whether r counts against the writer of this email for shutting him out. WHAT SOMEBODY CAN HAVE
+// SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM, or whoever has three bad ones, such as
+// automatic answers that quote him, would shut out everybody there. Against what is no surer everything
+// counts.
+func (t *arriving) speaks(r Row) bool { return howSure(r.SPF, r.Own) >= howSure(t.a.SPF, t.a.Own) }
 
 // stop notes on an email that the check stopped whether it shuts its writer out: whether it
 // is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the

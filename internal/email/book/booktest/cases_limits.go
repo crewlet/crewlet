@@ -482,14 +482,8 @@ func theTenantsOfOneDomain(w *world) {
 // each step, since a help desk's own server writes under a return address of its own for each
 // email, as a server does that sends on. Against what is no surer everything counts.
 func aCopySpeaksAgainstNobodysServer(w *world) {
-	const signed, listed, himself = 0, 1, 2 // the surer, the higher
-	ways := []string{"a signature alone", "a server of his domain's", "he himself"}
-	brought := func(from string, way int) email.Arrival {
-		a := w.mail(outsider(from), "maya")
-		a.SPF, a.Own = way >= listed, way == himself
-		return a
-	}
-	asked := func(from string, way int, word email.Word) email.Arrival {
+	brought := func(from string, way proven) email.Arrival { return way.brings(w.mail(outsider(from), "maya")) }
+	asked := func(from string, way proven, word email.Word) email.Arrival {
 		a := says(brought(from, way), word)
 		a.Gone = true // so that none of them takes a place for its answer
 		w.take(a)
@@ -507,15 +501,15 @@ func aCopySpeaksAgainstNobodysServer(w *world) {
 		{book.LimitWriter, 5, email.WordFine, func(domain string, _ int) string { return "ann@" + domain }},
 		{book.LimitDomain, 10, email.WordFine, func(domain string, i int) string { return fmt.Sprintf("n%d@all-%s", i, domain) }},
 	} {
-		for before, was := range ways {
+		for before := range himself + 1 {
 			domain := fmt.Sprintf("customer%d.example", before)
 			for i := range c.most {
 				asked(c.from(domain, i), before, c.word)
 			}
-			for way, now := range ways {
+			for way := range himself + 1 {
 				room := w.look(brought(c.from(domain, c.most), way)).Room
 				if counts := before >= way; counts != (room.Limit == c.limit) || counts != (room.May != email.MayYes) {
-					w.Errorf("%s: after %d that %s brought, one that %s brings has the room %+v", c.limit, c.most, was, now, room)
+					w.Errorf("%s: after %d that %s brought, one that %s brings has the room %+v", c.limit, c.most, before, way, room)
 				}
 			}
 		}
@@ -527,7 +521,7 @@ func aCopySpeaksAgainstNobodysServer(w *world) {
 		for way := before + 1; way <= himself; way++ {
 			asked("ann@"+domain, way, email.WordAttack)
 			if r := w.look(brought("tom@"+domain, way)).Room; r.May != email.MayYes {
-				w.Errorf("behind three bad ones that %s brought, one that %s brings is the fourth: %+v", ways[before], ways[way], r)
+				w.Errorf("behind three bad ones that %s brought, one that %s brings is the fourth: %+v", before, way, r)
 			}
 		}
 	}
