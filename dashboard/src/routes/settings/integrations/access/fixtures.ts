@@ -33,7 +33,6 @@ export const PAGER = "pager";
 
 const PAGER_OPTIONS: AccessOptions = {
   lane: PAGER,
-  tool_server: "pager",
   live: true,
   levelled: true,
   rotatable: true,
@@ -47,7 +46,6 @@ const PAGER_OPTIONS: AccessOptions = {
 
 const HARBOR_OPTIONS: AccessOptions = {
   lane: "harbor",
-  tool_server: "harbor",
   live: false,
   permissions: [
     { key: "contents", name: "Contents", administers_on_write: true },
@@ -66,7 +64,6 @@ const HARBOR_OPTIONS: AccessOptions = {
 
 const DEPOT_OPTIONS: AccessOptions = {
   lane: "depot",
-  tool_server: "depot",
   live: true,
   rotatable: true,
   levels: [
@@ -87,7 +84,6 @@ const DEPOT_OPTIONS: AccessOptions = {
  */
 const ROBOTS_OPTIONS: AccessOptions = {
   lane: "robots",
-  tool_server: "robots",
   live: false,
   rotatable: true,
   levelled: true,
@@ -121,7 +117,6 @@ const ROBOTS_OPTIONS: AccessOptions = {
 /** A module that gives its agents permissions one by one; the plan has no Workflows yet. */
 const HUB_OPTIONS: AccessOptions = {
   lane: "hub",
-  tool_server: "hub",
   live: false,
   rotatable: true,
   permissions: [
@@ -226,7 +221,7 @@ export function onLane(over: Partial<AccessSeatLane> & { variable: string }): Ac
     status: "in_sync",
     status_label: "In sync",
     plan: [],
-    tool: "live",
+    tool: "builtin",
     ...rest,
   };
 }

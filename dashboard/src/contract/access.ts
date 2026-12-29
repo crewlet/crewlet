@@ -25,11 +25,10 @@ type AccessManaged = "external";
 type AccessManagedBy = "operator";
 
 /**
- * Whether Crewlet minted and sealed a seat's credential, it was provided from
- * outside Crewlet, or Crewlet issues it at use and never seals it (a token
+ * Whether Crewlet minted and sealed a seat's credential, or issues it at use and never seals it (a token
  * that lasts an hour, issued by each node for its own runs).
  */
-type AccessCredentialSource = "minted" | "external" | "issued";
+type AccessCredentialSource = "minted" | "issued";
 
 /** Who turned an account off: this engine, or somebody at the vendor by hand. */
 type AccessDisabledBy = "crewlet" | "hand";
@@ -207,11 +206,6 @@ export interface AccessOptions {
   /** The account, organization or team the company connected, as the vendor shows it. */
   vendor_account?: string;
   /**
-   * The `mcp_servers` entry a per-seat tool server for this lane is started
-   * from, where one takes the seat's credential; absent where none does.
-   */
-  tool_server?: string;
-  /**
    * "external" where the engine does not provision this lane for the company:
    * a seat's switch still binds its tool to the credential, and its access is
    * managed outside Crewlet.
@@ -378,9 +372,8 @@ interface AccessSync {
   error?: AccessFailure;
 }
 
-/** Whether the seat can use its credential through a tool right now.
- *  `server_off`: every tool server reading the credential is turned off. */
-type AccessToolState = "live" | "builtin" | "waiting" | "no_server" | "server_off" | "off";
+/** Whether the seat can use its credential through a tool right now. */
+type AccessToolState = "builtin" | "waiting" | "off";
 
 /**
  * One seat's lane as one word, computed by the engine once so the Agents tab

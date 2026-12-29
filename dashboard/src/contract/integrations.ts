@@ -333,7 +333,7 @@ export interface LinkHost {
    */
   owners?: string[];
   /** The app itself, as its module says it. */
-  app?: LinkApp;
+  app: LinkApp;
 }
 
 /** The `link_hosts` answer. */

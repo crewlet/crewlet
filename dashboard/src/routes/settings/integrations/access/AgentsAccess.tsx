@@ -102,11 +102,9 @@ import {
   managedOutside,
   MANAGED_OUTSIDE,
   levelsHeading,
-  noToolRemedy,
   offSentence,
   permissionCount,
   permissionWords,
-  providedExternally,
   refusedLevel,
   refusedScope,
   sameDesired,
@@ -833,21 +831,9 @@ export const AgentsAccess = memo(function AgentsAccess({
     );
   }
 
-  const withoutTool = seats.filter((s) =>
-    Object.values(s.lanes).some((l) => l.tool === "no_server"),
-  );
-
   return (
     <div className="agent-access" ref={box}>
       {readOnly && <p className="t-caption">{readOnly}</p>}
-      {withoutTool.length > 0 && (
-        <Callout
-          variant="warning"
-          title={`No ${name} tool for ${only ? "this agent" : "its agents"}`}
-        >
-          {`${withoutTool.map((s) => s.name).join(", ")} ${withoutTool.length === 1 ? "has" : "have"} an account at ${name} and nothing to use it with: ${noToolRemedy(lanes[0]!)}`}
-        </Callout>
-      )}
 
       {/* ONE KEY PER INTEGRATION: an agent's Access tab draws a grid for each
           integration it reaches, and one shared `access` key re-sorted them all. */}
@@ -1468,7 +1454,7 @@ function Details({
                         <span className="mono">{o.credential.variable}</span>
                         <Clocked text={(now) => credentialNote(lane, o, now)} />
                       </span>
-                    ) : providedExternally(lane, o) ? (
+                    ) : managedOutside(lane) ? (
                       "Provided externally"
                     ) : saved?.identity?.holds === "company" ? (
                       "The company's, held by Crewlet"

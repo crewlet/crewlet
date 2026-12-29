@@ -244,7 +244,6 @@ export function OverviewTab({
           data={data}
           onFlow={onFlow}
           server={server.name}
-          integration={detail.resolved?.binding?.vendor ?? ""}
         />
       ) : null}
       {admin?.auto_accept_changes ? (

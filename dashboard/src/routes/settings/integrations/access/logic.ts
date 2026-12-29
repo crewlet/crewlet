@@ -69,11 +69,6 @@ export function managedOutside(lane: Lane): boolean {
   return lane.managed === "external";
 }
 
-/** Whether a seat's credential was provided from outside Crewlet, which Crewlet never rotates. */
-export function providedExternally(lane: Lane, o: AccessObserved): boolean {
-  return o.credential?.source === "external" || managedOutside(lane);
-}
-
 /** What the access cell and the details say for a lane managed outside Crewlet. */
 export const MANAGED_OUTSIDE = "Managed outside Crewlet";
 
@@ -518,7 +513,7 @@ export function credentialNote(
   now: number,
   words: LaneWords = laneWords(lane),
 ): string {
-  if (providedExternally(lane, o)) return ", provided externally";
+  if (managedOutside(lane)) return ", provided externally";
   if (o.credential?.source === "issued")
     return words.issued ? `, issued for ${words.issued} at a time, at use` : ", issued at use";
   return o.credential?.minted_at ? `, minted ${ago(o.credential.minted_at, now)}` : "";
@@ -527,10 +522,7 @@ export function credentialNote(
 /** The tool, as one value: whether it works, and what it works through. */
 export function toolWords(lane: Lane, saved: AccessSeatLane): string {
   const through = laneWords(lane).tool;
-  const server = lane.tool_server ? `${lane.tool_server} tool server` : "tool server";
   switch (saved.tool) {
-    case "live":
-      return `Live, ${through}`;
     case "builtin":
       return through;
     case "waiting":
@@ -539,25 +531,9 @@ export function toolWords(lane: Lane, saved: AccessSeatLane): string {
       return saved.tool_reason
         ? `Waiting: ${saved.tool_reason}, ${through}`
         : `Waiting for the credential, ${through}`;
-    case "no_server":
-      return `Not set up: no ${server} is declared`;
-    case "server_off":
-      return `Not running: the ${server} is turned off`;
     case "off":
       return "None while off";
   }
-}
-
-/**
- * What agents with an account and no tool lack, and how to give them one, said
- * once above the table after "... nothing to use it with: ". Crewlet sets a box
- * tool's credentials itself, so what is missing is always a tool server.
- */
-export function noToolRemedy(lane: Lane): string {
-  const where = "under Settings › MCP & tools as one instance per agent";
-  return lane.tool_server
-    ? `the company declares no ${lane.tool_server} tool server. Add it ${where}, and each agent's own credential is sent with it.`
-    : `the company declares no tool server for it. Add one ${where}, and each agent's own credential is sent with it.`;
 }
 
 /**
@@ -628,7 +604,7 @@ export function availableActions(
   if (held || syncing) return [];
   const out: SeatAction[] = [];
   const o = saved.observed;
-  if (lane.rotatable && o.credential && !providedExternally(lane, o)) out.push("rotate");
+  if (lane.rotatable && o.credential && !managedOutside(lane)) out.push("rotate");
   // NOTHING OF CREWLET'S IS LEFT THERE where it only signs in: the sync forgets the rest.
   if (!saved.desired.enabled && o.exists && !lane.signed_in) out.push("remove");
   return out;

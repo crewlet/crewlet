@@ -291,9 +291,7 @@ function AddressCheck({
             client: found.oauth?.client ?? "",
           }
         : null,
-      ...(entry?.integration
-        ? { signIn: "integration" as const, shared: false }
-        : found.auth === "oauth"
+      ...(found.auth === "oauth"
           ? { signIn: "oauth" as const, oauthClient: found.oauth?.client || "cimd" }
           : found.auth === "headers"
             ? {
