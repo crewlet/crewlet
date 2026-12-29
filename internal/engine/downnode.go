@@ -287,7 +287,7 @@ func (n *DownNode) entry(before coord.NodeAway, state coord.AwayState, failed co
 		entry = before
 	}
 	entry.Boot, entry.State, entry.Failed, entry.Until = n.process, state, &failed, until
-	entry.InFlight, entry.Waits = 0, ""
+	entry.InFlight, entry.Files, entry.Waits = 0, nil, "" // What the engine did ended with it.
 	return &entry
 }
 

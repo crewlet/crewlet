@@ -71,6 +71,9 @@ func TestEverySettingHasARule(t *testing.T) {
 			t.Errorf("%s has the rule %+v: one that no change of a node's file is for says where to read how it is changed, "+
 				"and no other does", path, rule)
 		}
+		if person := rule.Class == SettingPerson || OfFiles(path); rule.Person != person {
+			t.Errorf("%s has the rule %+v: only a person changes it, or not, by what it says (%v)", path, rule, person)
+		}
 	}
 	named := slices.Concat(openSettings, personSettings, fleetSettings)
 	for _, paths := range procedureSettings {
@@ -97,7 +100,7 @@ func TestASettingIsHeldToTheNearestRule(t *testing.T) {
 		"node.new_one":            SettingPerson,
 		"nothing":                 SettingPerson,
 	} {
-		if got := RuleOf(path); got.Class != want {
+		if got := RuleOf(path); got.Class != want || got.Person != (want == SettingPerson) {
 			t.Errorf("%s is held to %+v, want %s", path, got, want)
 		}
 	}

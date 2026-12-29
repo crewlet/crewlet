@@ -88,6 +88,10 @@ type NodeAway struct {
 	// holds none. Empty where no engine of it has said so, or it is stopped.
 	Roles string `json:"roles,omitempty"`
 
+	// Files is how far the node is with where the company's files are, as its status says it while
+	// it takes work: files go through it while it takes none as well. Nil unless its engine runs.
+	Files *FilesStatus `json:"files,omitempty"`
+
 	// Until is when the entry lapses unless its node writes it again.
 	Until fleettime.Deadline `json:"until"`
 
@@ -340,6 +344,8 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: it doesn't say what keeps %s's engine from running", ErrInvalidNodesAway, n.Node)
 	case n.Failed != nil && n.Waits != "":
 		return fmt.Errorf("%w: %s has nothing left to wait for once its engine failed", ErrInvalidNodesAway, n.Node)
+	case n.Files != nil && (!n.Runs() || n.Failed != nil):
+		return fmt.Errorf("%w: %s runs no engine that files could go through", ErrInvalidNodesAway, n.Node)
 	case n.stopped() && (n.Reason != AwayStop || !n.Ordered()):
 		return fmt.Errorf("%w: it doesn't say who stopped %s", ErrInvalidNodesAway, n.Node)
 	case n.stopped() && (n.Mode != "" || n.Roles != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
@@ -468,6 +474,10 @@ func (a NodesAway) held(stopped bool) (nodes, most int, are string) {
 func (a NodesAway) With(entry NodeAway, now fleettime.Clock) (NodesAway, error) {
 	if err := entry.Validate(); err != nil {
 		return a, err
+	}
+	if entry.Files != nil {
+		files := fitFiles(*entry.Files, MaxAwayUnopenedWhyBytes)
+		entry.Files = &files
 	}
 	out := a.trimmed(now, "")
 	if i := slices.IndexFunc(out.Nodes, func(n NodeAway) bool { return n.Node == entry.Node }); i >= 0 {

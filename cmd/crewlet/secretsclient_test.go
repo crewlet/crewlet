@@ -638,6 +638,54 @@ func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 	}
 }
 
+// A VALUE THAT THE FILES' BUCKET IS REACHED WITH SAYS SO, whatever else reads it: that nothing the company reads names it isn't the whole of it, and
+// a re-activation has no part in it. Of any other nothing is said of the files.
+//
+// Mutations, each red: drop what reads it; say it of every value; say that nothing reads this one; leave the re-activation out.
+func TestASecretOfTheFilesBucketSaysWhatNeedsIt(t *testing.T) {
+	t.Parallel()
+	const inBucket, reload = `"store.objects.s3.secret_access_key"`, `{"revision_id":"r-9","epoch":12}`
+	applied := &configapi.Reloaded{RevisionID: "r-9", Epoch: 12}
+	for name, tc := range map[string]struct {
+		sub, body  string
+		says, less []string
+	}{
+		"set": {"set", `{"read_by":[` + inBucket + `],"reload":null}`, []string{filesSecretNote}, []string{secretsUnreadNote}},
+		"set, for a model too": {"set", `{"read_by":["providers.llm.main.auth.api_key",` + inBucket + `],"reload":` + reload + `}`,
+			[]string{reloadNote(applied), filesSecretNote}, nil},
+		"set, for a model alone": {"set", `{"read_by":["providers.llm.main.auth.api_key"],"reload":` + reload + `}`,
+			[]string{reloadNote(applied)}, []string{filesSecretNote}},
+		"unset": {"unset", `{"removed":true,"read_by":[` + inBucket + `],"reload":null}`, []string{filesSecretRemovalNote}, []string{secretsUnreadRemovalNote}},
+		"unset, for a model too": {"unset", `{"removed":true,"read_by":["providers.llm.main.auth.api_key",` + inBucket + `],"reload":` + reload + `}`,
+			[]string{removalReloadNote(applied), filesSecretRemovalNote}, nil},
+		"unset, for nothing": {"unset", `{"removed":true,"read_by":[],"reload":null}`, []string{secretsUnreadRemovalNote}, []string{filesSecretRemovalNote}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			node := newFakeSecretsNode(t)
+			node.body = tc.body
+			args := []string{"secrets", tc.sub, "FILES_KEY", "-config", bootstrapWithKeyring(t, "k1"), "-api", node.server.URL}
+			if tc.sub == "set" {
+				args = append(args, "-value", "example-secret")
+			}
+			var out, errs bytes.Buffer
+			if err := runIn(invocation{environ: tokenEnviron("ops-token")}, args, &out, &errs); err != nil {
+				t.Fatalf("%v\n%s", err, errs.String())
+			}
+			for _, want := range tc.says {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("it says %q, want %q in it", out.String(), want)
+				}
+			}
+			for _, not := range tc.less {
+				if strings.Contains(out.String(), not) {
+					t.Errorf("it says %q, with %q in it", out.String(), not)
+				}
+			}
+		})
+	}
+}
+
 // THE WHOLE COMMAND GOES THROUGH THE NODE when -api names one, and never
 // touches this machine's database.
 //

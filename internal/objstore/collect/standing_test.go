@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -281,6 +282,47 @@ func TestARequiredRowSaysWhatItsObjectHasToBe(t *testing.T) {
 	}
 }
 
+// spared is a source whose expendable rows name key, or can't be read.
+type spared struct {
+	*fakeSource
+	key   objstore.Key
+	fails error
+}
+
+func (s *spared) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return map[objstore.Key]struct{}{s.key: {}}, s.fails
+}
+
+// ONLY AN EXPENDABLE ROW SAYS THAT A READER GOES ON WITHOUT ITS OBJECT, whichever source it is in. A source that can't say leaves the whole
+// unanswered, since a move would copy what it has no place for.
+//
+// Mutations: read every table, or each that isn't required; ask one source alone; pass over one that fails.
+func TestOnlyAnExpendableRowNamesWhatAReaderGoesOnWithout(t *testing.T) {
+	t.Parallel()
+	h := newStandingHarness(t)
+	other := &spared{fakeSource: &fakeSource{}, key: objstore.KeyAt(time.Now())}
+	among, want := []objstore.Key{other.key}, map[objstore.Key]struct{}{other.key: {}}
+	for _, table := range []objstore.ReferenceTable{liveRefs, retiredRefs, derivedRefs, expendableRefs} {
+		o := h.putObject("the bytes of " + table.Table)
+		h.name(table, o, table.Table+".md")
+		if among = append(among, o.Key); table.Standing == objstore.Expendable {
+			want[o.Key] = struct{}{}
+		}
+	}
+	waits := Records("waiting", func(context.Context) ([]objstore.Key, error) { return among, nil })
+	refs := append(slices.Clone(h.c.opts.References), waits, other)
+	if got, err := refs.Expendable(t.Context(), among); err != nil || !maps.Equal(got, want) {
+		t.Errorf("a reader goes on without %v, %v; want %v", got, err, want)
+	}
+	if got, err := refs.Expendable(t.Context(), among[1:2]); err != nil || len(got) != 1 {
+		t.Errorf("of a file alone it goes on without %v, %v; want no more than the other source names", got, err)
+	}
+	other.fails = errors.New("the log is closed")
+	if _, err := refs.Expendable(t.Context(), among); !errors.Is(err, other.fails) {
+		t.Errorf("with a source that can't say: %v", err)
+	}
+}
+
 // barred is a source whose log stands at one position, and which keeps what it was asked at.
 type barred struct {
 	*fakeSource
@@ -439,5 +481,35 @@ func TestAnExpendableReferenceKeepsItsObjectOnlyWhileItStands(t *testing.T) {
 	}
 	if h.held(box.Key) {
 		t.Fatal("an object only a removed expendable row named outlived it")
+	}
+}
+
+// WHAT THE ROWS HAVE IN THE STORE IS COUNTED BY STANDING, each object once: the company's storage limit is held to the required ones alone, and a
+// store that all of it goes into has to take what is kept beside them too.
+//
+// Mutations: count every table whatever is asked; the required ones whatever is asked; an object once for each row that names it.
+func TestEachStandingIsCountedWhereItIsAskedFor(t *testing.T) {
+	t.Parallel()
+	h := newStandingHarness(t)
+	file, old := h.putObject("a live file's bytes"), h.putObject("one that was replaced")
+	index, box := h.putObject("an index over them"), h.putObject("a box sealed for its conversation's next turn")
+	h.name(liveRefs, file, "live.md")
+	h.name(liveRefs, file, "its version before.md")
+	h.name(retiredRefs, old, "old.md")
+	h.name(derivedRefs, old, "the index of it")
+	h.name(derivedRefs, index, "index")
+	h.name(expendableRefs, box, "box")
+	for name, tc := range map[string]struct {
+		of   []objstore.Standing
+		want objstore.Amount
+	}{
+		"what the company is owed":      {of: []objstore.Standing{objstore.Required}, want: objstore.Amount{Objects: 1, Bytes: file.Size}},
+		"what is kept beside it":        {of: []objstore.Standing{objstore.Retired, objstore.Derived}, want: objstore.Amount{Objects: 2, Bytes: old.Size + index.Size}},
+		"what a reader goes on without": {of: []objstore.Standing{objstore.Expendable}, want: objstore.Amount{Objects: 1, Bytes: box.Size}},
+		"nothing":                       {},
+	} {
+		if got, complete, err := h.c.opts.References.Stored(t.Context(), tc.of...); err != nil || !complete || got != tc.want {
+			t.Errorf("%s is %+v (complete %v, %v), want %+v", name, got, complete, err, tc.want)
+		}
 	}
 }

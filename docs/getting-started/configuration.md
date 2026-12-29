@@ -1296,14 +1296,18 @@ store:
                                     #   dashboard's query timeout; see
                                     #   guides/replication.md
   # objects:                        # where the company's FILES are kept — see
-                                    #   concepts/object-store.md. EVERY node
-                                    #   carries the same block, a node without
-                                    #   `data` included: an upload or a download
-                                    #   goes to the store from the node serving
-                                    #   it. The first node to boot records the
-                                    #   store in the coordination store, and a
-                                    #   node configured with another refuses to
-                                    #   boot, naming both
+                                    #   concepts/object-store.md. What a new
+                                    #   company begins with: the first node to
+                                    #   boot records it for all of them. Later,
+                                    #   move the files for the whole fleet,
+                                    #   without a restart (`crewlet fleet set
+                                    #   store.objects.backend=s3 …`): once they
+                                    #   are all there this block says nothing
+                                    #   any more. Until then EVERY node carries
+                                    #   the same one, a node without `data`
+                                    #   included, and where the files are in a
+                                    #   bucket a node that names another refuses
+                                    #   to boot, naming both
   #   backend: nats                 #   nats (the default, and what an absent
                                     #   block means): a JetStream object store
                                     #   bucket, `crewlet_files`, on the fleet's
