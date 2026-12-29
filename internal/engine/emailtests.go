@@ -179,7 +179,8 @@ func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest,
 	// goes is what goes on, or begins: with a yes of each test that counts, until one of them that
 	// shuts says no.
 	goes := func(on bool, counts func(emailTest) bool) bool {
-		return s.allYes(tests, c, counts) || on && !(counts(t) && t.shuts && got.Answer == coord.MailNo)
+		ends := counts(t) && t.shuts && got.Answer == coord.MailNo
+		return s.allYes(tests, c, counts) || on && !ends
 	}
 	s.works = goes(s.works, func(t emailTest) bool { return t.safe })
 	if goes(s.state == coord.MailOpen, func(t emailTest) bool { return !t.out }) {
