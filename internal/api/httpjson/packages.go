@@ -42,7 +42,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issuercheck": true, "issuereport": true, "jobsupervisor": true,
 		"integrationtest": true, "jetstream": true, "jetstreamtest": true,
 		"jsapi": true, "jsapitest": true, "jsinflight": true, "jsoncarry": true, "jsonform": true, "jsonscan": true, "jsonwhole": true,
-		"jsprovision": true, "kept": true, "keyset": true,
+		"jsprovision": true, "kept": true, "keylock": true, "keyset": true,
 		"knowledge": true, "kubetest": true, "kubemsg": true, "kv": true, "kvtest": true,
 		"ledger": true, "ledgerstore": true,
 		"livestate": true, "llm": true, "llmtest": true, "loggate": true, "logging": true, "machine": true, "mailcheck": true, "mailout": true, "mailread": true, "mailready": true, "mailproof": true, "mailserver": true, "mailtext": true, "maintenance": true,

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/walled"
 	"github.com/crewlet/crewlet/internal/words"
@@ -76,7 +77,7 @@ var nobodyThere = [...]netip.Addr{netip.MustParseAddr("192.0.2.25"), netip.MustP
 
 // emailPort is what this node knows of its way to other mail servers, and of its containers'.
 type emailPort struct {
-	turn emailTurn // one asks at a time, and whoever waits gets what it heard
+	turn keylock.Lock[struct{}] // one asks at a time, and whoever waits gets what it heard
 
 	mu        sync.Mutex
 	witnesses [len(emailWitnesses)]emailWitness
@@ -164,7 +165,7 @@ var _ [mailserver.Greetings - len(emailWitnesses)]struct{}
 // them then.
 func (e *Engine) greetWitnesses(ctx context.Context, c *Company) [len(emailWitnesses)]emailWitness {
 	p := &e.email.port
-	if done, ok := p.turn.take(ctx); ok {
+	if done, err := p.turn.Take(ctx, struct{}{}); err == nil {
 		var all sync.WaitGroup
 		before, _ := p.known()
 		for i, was := range before {

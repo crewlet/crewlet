@@ -9,11 +9,11 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/keylock"
 )
 
 // What one try may take of a domain with many mail servers, each what Postfix has by itself.
@@ -43,7 +43,7 @@ type Road struct {
 	// judges the address once more where the connection is made.
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 
-	turns turns // by the domain that an email is on its way to
+	turns keylock.Lock[string] // by the domain that an email is on its way to
 }
 
 // Try takes a signed email to the receiver's mail server once, and says what became of it.
@@ -56,7 +56,7 @@ type Road struct {
 // is [smtptalk.Unsure], and there is no error.
 func (r *Road) Try(ctx context.Context, d smtptalk.Delivery, message []byte, ahead func(context.Context) error) (smtptalk.Result, error) {
 	domain := d.To.Domain()
-	done, err := r.turns.take(ctx, domain)
+	done, err := r.turns.Take(ctx, domain)
 	if err != nil {
 		return smtptalk.Result{}, err
 	}
@@ -141,40 +141,6 @@ func unfinished(result smtptalk.Result) smtptalk.Result {
 // aboutUs is whether a server ended the talk before it knew anything of the email.
 func aboutUs(said smtptalk.Result) bool {
 	return slices.Contains([]smtptalk.Step{smtptalk.StepGreeting, smtptalk.StepHello, smtptalk.StepEncrypt}, said.Step)
-}
-
-// turns has one at a time of those who come for the same thing.
-type turns struct {
-	mu   sync.Mutex
-	busy map[string]chan struct{} // what somebody has come for, until they are done
-}
-
-// take waits until nobody else is at what of. Whoever has the turn ends it with what it returns.
-func (t *turns) take(ctx context.Context, of string) (done func(), err error) {
-	for {
-		t.mu.Lock()
-		over, busy := t.busy[of]
-		if !busy {
-			over = make(chan struct{})
-			if t.busy == nil {
-				t.busy = map[string]chan struct{}{}
-			}
-			t.busy[of] = over
-			t.mu.Unlock()
-			return func() {
-				t.mu.Lock()
-				delete(t.busy, of)
-				t.mu.Unlock()
-				close(over)
-			}, nil
-		}
-		t.mu.Unlock()
-		select {
-		case <-over:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
 }
 
 // hosts are the mail servers of domain in the order to try them, and what the try comes to

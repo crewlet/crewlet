@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/keylock"
 )
 
 const (
@@ -55,7 +56,7 @@ type Relay struct {
 	// NAME THE HOST and no stranger, so it may be one on the company's own network (ADR-0072).
 	Dial func(ctx context.Context, address string) (net.Conn, error)
 
-	turns turns // one login at a time
+	turns keylock.Lock[string] // one login at a time to each host
 
 	mu   sync.Mutex
 	last refusal
@@ -170,7 +171,7 @@ func (r *Relay) Shut(a Account) *smtptalk.NoLogin {
 // wait for one minute.
 func (r *Relay) logIn(ctx context.Context, name string, a Account) (net.Conn, error) {
 	came := time.Now()
-	done, err := r.turns.take(ctx, a.Host)
+	done, err := r.turns.Take(ctx, a.Host)
 	if err != nil {
 		return nil, err
 	}

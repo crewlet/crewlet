@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/keylock"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/testbinary"
@@ -233,7 +234,7 @@ func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, err
 
 // emailJudged is the last answer of the DNS about the company's entries.
 type emailJudged struct {
-	turn emailTurn // one asks at a time, and whoever waits gets what it heard
+	turn keylock.Lock[struct{}] // one asks at a time, and whoever waits gets what it heard
 
 	mu      sync.Mutex
 	at      time.Time
@@ -262,7 +263,8 @@ func (e *Engine) judgeEmail(ctx context.Context, c *Company, own netip.Addr, fre
 	}
 	want.Own = own
 	j, names := &e.email.judged, e.emailOutside().names
-	done, asks := j.turn.take(ctx)
+	done, err := j.turn.Take(ctx, struct{}{})
+	asks := err == nil
 	if asks {
 		defer done()
 	}
@@ -280,23 +282,6 @@ func (e *Engine) judgeEmail(ctx context.Context, c *Company, own netip.Addr, fre
 	defer j.mu.Unlock()
 	j.at, j.of, j.entries, j.answers = time.Now(), want, entries, answers
 	return entries, answers, nil
-}
-
-// emailTurn lets one through at a time.
-type emailTurn struct {
-	once sync.Once
-	free chan struct{}
-}
-
-// take waits for the turn as long as ctx lasts, and done ends it.
-func (t *emailTurn) take(ctx context.Context) (done func(), ok bool) {
-	t.once.Do(func() { t.free = make(chan struct{}, 1) })
-	select {
-	case t.free <- struct{}{}:
-		return func() { <-t.free }, true
-	case <-ctx.Done():
-		return nil, false
-	}
 }
 
 // EmailEntry is one entry that the company's email needs in the DNS, and whether it stands.
