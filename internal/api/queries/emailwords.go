@@ -137,7 +137,8 @@ func (w *emailWords) turns(ctx context.Context, turns []store.Turn) []store.Turn
 	return out
 }
 
-// live counts the calls of a seat's live state that its reader is shown without their words ([livestate.Reach.Reads]).
+// live has the answer say that calls of a seat's live state are in it without their words: the state is masked where
+// it is read ([livestate.Reach.Reads]), so nothing here leaves them out.
 func (w *emailWords) live(ctx context.Context, handle string, calls []*livestate.LiveCall) {
 	for _, call := range calls {
 		w.shown(ctx, handle, call.Emails)

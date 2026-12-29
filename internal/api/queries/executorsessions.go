@@ -735,16 +735,9 @@ func executorRefusal(err error) error {
 	return refusedBy(err, errorTail(err, executordomain.ErrInvalid))
 }
 
-// sessionRowOf is a row as this surface shows it: through the row's one
-// redaction ([executordomain.Session.Redacted]), which every reader of a row
-// shows it through, so what the turn was asked and the ending's prose are
-// redacted here exactly as they are wherever else a row is shown — and what a
-// reader is told of the session it keeps is the domain's own sentences of that
-// form ([executordomain.Session.InProgressNote],
-// [executordomain.Session.WentOnNote]), as a seat's own reads are told them.
-func sessionRowOf(s executordomain.Session) SessionRow { return redactedRow(s.Redacted()) }
-
-// session is a row as its reader is shown it, and whether with its words: the turn holds held of its agent's emails.
+// session is a row as its reader is shown it, and whether with its words: the turn holds held of its agent's
+// emails. Through the row's one redaction ([executordomain.Session.Redacted]), which every reader of a row shows it
+// through, so what the turn was asked and the ending's prose are redacted here as wherever else a row is shown.
 func (w *emailWords) session(ctx context.Context, s executordomain.Session, held executorkeep.EmailHeld) (SessionRow,
 	bool) {
 
@@ -769,7 +762,9 @@ func withoutTexts(entries []executor.TranscriptEntry) []executor.TranscriptEntry
 	return out
 }
 
-// redactedRow is [sessionRowOf] of a row in the form it is shown in.
+// redactedRow is a redacted row as this surface shows it. What a reader is told of the session it keeps is the
+// domain's own sentences ([executordomain.Session.InProgressNote], [executordomain.Session.WentOnNote]), as a
+// seat's own reads are told them.
 func redactedRow(s executordomain.Session) SessionRow {
 	row := SessionRow{
 		Turn: s.Turn, ConversationKey: s.ConversationKey, WorkKey: s.WorkKey,
