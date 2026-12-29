@@ -52,7 +52,7 @@ An email is from the address that SPF or DKIM proves. The name beside it proves 
 
 They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known, but for the [systems and sites](#systems-and-sign-ups) that you listed.
 
-So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, and where it came through a forwarding address such as `help@example.com`. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service signs no `To`, as at Microsoft 365. So list none there that you wouldn't trust with that.
+So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, and where it came through a forwarding address such as `help@example.com`. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service doesn't sign `To`. So list none there that you wouldn't trust with that.
 
 **A stray is an outsider's email of which nothing shows that they sent it to the company.** Whoever gets an email can send a copy on to an agent, and SPF or DKIM still proves who wrote it. One of these shows that its writer sent it here:
 
@@ -61,11 +61,11 @@ So a colleague's own email counts as an outsider's where the agent is only in `B
 
 The checks read a stray like any other email, and its agent may answer it. But Crewlet itself never writes to its writer, who may not know that the company exists. A stray is a [conversation](conversation-sessions.md) of its own, and the checks read it as one, so what becomes of it changes nothing for what its writer did send here.
 
-**That has a price.** Some who did write to the company hear nothing if no agent answers: their email came through an address that sends it on to an agent, and that address is at a domain that is none of the company's own, or stands in a `Cc` that no signature covers while one covers `To`, as from iCloud. Another domain of yours becomes one of the company's own once one of its active people has an address there.
+**That has a price.** Some who did write to the company hear nothing if no agent answers: their email came through an address that sends it on to an agent, and that address is at a domain that is none of the company's own, or stands in a `Cc` that no signature covers while one covers `To`.
 
 **All strays together share [ten a day](#limits-that-always-hold).** They are one pot, so one sender can use them up for all, and what comes after them is told to come again the next day.
 
-**A copy can still pass for an email to the company.** Where the writer's mail service signs no `To`, as Microsoft 365 doesn't, whoever has the email can write one of the company's addresses there. And a server that the writer's SPF entry lists can keep their return address when it sends an email on.
+**A copy can still pass for an email to the company.** Where the writer's mail service doesn't sign `To`, whoever has the email can write one of the company's addresses there. And a server that the writer's SPF entry lists can keep their return address when it sends an email on.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 
