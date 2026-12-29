@@ -171,7 +171,7 @@ type MCPApproval struct {
 	// Args are left out for it: they can repeat an email that the reader may
 	// not read.
 	Emails       executorkeep.EmailHeld `json:"emails,omitempty"`
-	ArgsWithheld bool                   `json:"args_withheld,omitempty"`
+	ArgsWithheld bool                   `json:"args_withheld,omitempty"` //wiregate:absent-is-false a mark the card draws only when set
 	// Status is `waiting` while the run waits on the answer, and
 	// `answered` once one is recorded and the run is carried on with it.
 	Status MCPApprovalStatus `json:"status"`

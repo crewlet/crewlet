@@ -222,7 +222,7 @@ type Turn struct {
 
 	// Emails is whether the turn held any of its agent's emails: Summary, Trigger
 	// and Error can then say what one says ([Turn.WithoutEmailWords]).
-	Emails bool `json:"emails,omitempty"`
+	Emails bool `json:"emails,omitempty"` //wiregate:absent-is-false a turn whose row says nothing of emails held none
 
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
