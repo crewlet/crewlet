@@ -23,9 +23,12 @@ import (
 // be, what the streams have, what one waits for, and who asked last. Where the store that keeps them can't be read, nothing is
 // printed as if nobody had set any.
 //
+// WHERE THE COMPANY'S FILES ARE IS SAID ONCE, however many settings that takes, with whatever no store had any more.
+//
 // Mutations: say of one that all have that it is partly there, or the other way round; print a null; leave out what one waits
 // for, or who; print an empty table where nothing could be read; ask for every setting there is; print a size in bytes; say of
-// one that no stream has that nobody knows yet, or the other way round.
+// one that no stream has that nobody knows yet, or the other way round; list the settings of a bucket that nobody speaks of, or none
+// of them; say what the files wait for with each setting; leave out how many were lost.
 func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 	t.Parallel()
 	var answer, asked string
@@ -39,6 +42,8 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 	const set = `{"settings": [{"path": "stream.event_retention_hours", "class": "fleet", "fleet": {"value": null, "looked": true, "is": %s,
 		"streams": %d, "done": %d, "met": true}}, {"path": "stream.replicas", "class": "fleet", "fleet": {"value": 3, "looked": true, "is": %s,
 		"streams": 48, "done": %d, "met": %t%s}}], "fleet": %s}`
+	const files = `{"settings": [{"path": "store.objects.backend", "fleet": {"value": %s}}, {"path": "store.objects.s3.bucket", "fleet": {"value": %s}}],
+		"fleet": {"tag": "0", "by": "", "at": null}, "files": {%s}}`
 	const by = `{"tag": "4", "by": "ada", "at": "2026-04-01T09:00:00Z"}`
 	const how = "\nThe whole fleet has one value of each, and takes another without a restart: crewlet fleet set <setting>=<value>\n" +
 		"What a node has of its own: crewlet fleet settings <node-id>\n"
@@ -67,6 +72,20 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 				"stream.pages_log_max_bytes    not set   not known yet\n" +
 				"stream.tracker_log_max_bytes  16 GiB    32 GiB, and 16 GiB in 0 of 1 streams\n" +
 				"stream.usage_log_max_bytes    not set   12.8 GiB\n" + how},
+		{fmt.Sprintf(files, `null, "looked": true, "is": "nats", "met": true`, `null, "looked": true, "is": null, "met": true`,
+			`"in": "nats", "also": [], "met": true, "count": {"files": 3, "bytes": 3221225472}`),
+			"SETTING                IS TO BE  IS\nstore.objects.backend  not set   nats\n" +
+				"\nThe company's files are in the fleet's own NATS bucket (OBJ_crewlet_files): 3 files, 3 GiB.\n" + how},
+		{fmt.Sprintf(files, `"s3", "looked": true, "is": "nats", "waits": "node-c is away"`, `"acme", "looked": true, "is": null, "waits": "node-c is away"`,
+			`"in": "nats", "also": [], "next": "s3:https://s3.example.com/acme/", "count": {"files": 3, "bytes": 3221225472}, "waits": "node-c is away"`),
+			"SETTING                  IS TO BE  IS\nstore.objects.backend    s3        nats\nstore.objects.s3.bucket  acme      not set\n" +
+				"\nThe company's files stay in the fleet's own NATS bucket (OBJ_crewlet_files) until every node that runs can use an S3 bucket " +
+				"(https://s3.example.com/acme/). It waits: node-c is away.\n" + how},
+		{fmt.Sprintf(files, `null, "looked": true, "is": "s3", "met": true`, `null, "looked": true, "is": "acme", "met": true`,
+			`"in": "s3:/acme/", "also": [], "met": true, "count": {"files": 1, "bytes": 6}, "pass": {"lost": {"count": 3, "first": ["ENG/a", "ENG/b"]}}`),
+			"SETTING                  IS TO BE  IS\nstore.objects.backend    not set   s3\nstore.objects.s3.bucket  not set   acme\n" +
+				"\nThe company's files are in an S3 bucket (/acme/): 1 file, 6 bytes.\n" +
+				"No store had 3 files any more that the company's records name:\n  ENG/a\n  ENG/b\n  and 1 more\n" + how},
 	} {
 		answer = tc.answer
 		out, stderr, err := cli(t, "fleet", "settings", "-config", conf)
@@ -79,7 +98,7 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 	}
 	out, _, err := cli(t, "fleet", "settings", "-json", "-config", conf)
 	var is struct{ Settings []struct{ Path string } }
-	if err != nil || json.Unmarshal([]byte(out), &is) != nil || len(is.Settings) != 4 {
+	if err != nil || json.Unmarshal([]byte(out), &is) != nil || len(is.Settings) != 2 {
 		t.Errorf("a script is answered (%v):\n%s", err, out)
 	}
 	answer = `{"settings": [{"path": "stream.replicas", "fleet": null}], "fleet": null, "fleet_error": "The store doesn't answer."}`
@@ -96,7 +115,8 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 // word of a restart.
 //
 // Mutations: name a node, or ask for a confirmation; make a check a change; say of a check that it is so, or that nobody knows
-// what became of it; say nothing where the answer is lost; leave out what goes for good by it; don't wait where asked to.
+// what became of it; say nothing where the answer is lost; leave out what goes for good by it, or what becomes of the company's
+// files; don't wait where asked to.
 func TestASettingOfTheWholeFleetIsSent(t *testing.T) {
 	t.Parallel()
 	var (
@@ -117,9 +137,9 @@ func TestASettingOfTheWholeFleetIsSent(t *testing.T) {
 	})))
 	defer server.Close()
 	conf := bootstrapForURL(t, server.URL)
-	const moves = `{"changed": true, "moves": [{"path": "stream.replicas", "class": "fleet", "after": 3}], "deletes": "What is older goes.",
+	const moves = `{"changed": true, "moves": [{"path": "stream.replicas", "class": "fleet", "after": 3}], "files": "The files stay.", "deletes": "What is older goes.",
 		"warnings": [{"path": "stream.replicas", "message": "only two servers run", "introduced": true}]}`
-	const table = "SETTING          WAS      IS\nstream.replicas  not set  3\n\nWhat is older goes.\n" +
+	const table = "SETTING          WAS      IS\nstream.replicas  not set  3\n\nThe files stay.\nWhat is older goes.\n" +
 		"warning: stream.replicas: only two servers run\n"
 	const unknown = "whether the fleet's settings were changed is unknown: `crewlet fleet settings` says."
 	for _, tc := range []struct {
@@ -156,6 +176,53 @@ func TestASettingOfTheWholeFleetIsSent(t *testing.T) {
 		}
 		mu.Unlock()
 	}
+}
+
+// -wait SAYS OF THE FILES HOW FAR THEY ARE, IN ONE LINE FOR ALL THE SETTINGS OF THAT, and another once a tenth more of them is
+// there: thousands may go by within a second.
+//
+// Mutations: a line for each of the settings; one for each file; leave out what it waits for; count more than there are; say it is over with one of them.
+func TestWaitingForTheFilesSaysHowFarTheyAre(t *testing.T) {
+	t.Parallel()
+	const next, on = `"in": "nats", "also": [], "next": "s3:/acme/"`, `"in": "s3:/acme/", "also": ["nats"], "count": {"files": 50, "bytes": 1}`
+	came := func(held, copied int) string {
+		return fmt.Sprintf(`%s, "pass": {"held": {"files": %d}, "copied": {"files": %d}}`, on, held, copied)
+	}
+	answers := []string{`"in": "nats", "also": [], "waits": "no node has taken this up yet"`, next, next + `, "waits": "node-c is away"`, on, came(0, 0),
+		came(5, 1), came(5, 3), came(5, 40), came(60, 1) + `, "waits": "an upload is still going"`, `"in": "s3:/acme/", "also": [], "met": true`}
+	want := []string{
+		"The company's files are in the fleet's own NATS bucket (OBJ_crewlet_files). It waits: no node has taken this up yet.",
+		"The company's files stay in the fleet's own NATS bucket (OBJ_crewlet_files) until every node that runs can use an S3 bucket (/acme/).",
+		"The company's files stay in the fleet's own NATS bucket (OBJ_crewlet_files) until every node that runs can use an S3 bucket (/acme/). It waits: node-c is away.",
+		"New files go into an S3 bucket (/acme/), and the older ones are copied there.",
+		"New files go into an S3 bucket (/acme/), and the older ones are copied there: the engine is through about 0 % of them.",
+		"New files go into an S3 bucket (/acme/), and the older ones are copied there: the engine is through about 10 % of them.",
+		"New files go into an S3 bucket (/acme/), and the older ones are copied there: the engine is through about 90 % of them.",
+		"New files go into an S3 bucket (/acme/), and the older ones are copied there: the engine is through about 100 % of them. It waits: an upload is still going.",
+		"The whole fleet has that."}
+	synctest.Test(t, func(t *testing.T) {
+		looks := 0
+		node := inProcess{asEngine(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			files := answers[min(looks, len(answers)-1)]
+			met := strings.Contains(files, `"met": true`)
+			looks++
+			fmt.Fprintf(w, `{"settings": [{"path": "store.objects.backend", "fleet": {"value": "s3", "met": %t}}, {"path": "store.objects.s3.bucket",
+				"fleet": {"value": "acme", "met": %t}}], "fleet": {"tag": "2", "by": "ada", "at": "2026-04-01T09:00:00Z"}, "files": {%s}}`, met, met, files)
+		}))}
+		client := &nodeClient{base: "http://node-a.example", token: cliFixtureToken, http: &http.Client{Transport: node}}
+		var change settingsChangedView
+		if err := json.Unmarshal([]byte(`{"moves": [{"path": "store.objects.backend", "after": "s3"}, {"path": "store.objects.s3.bucket", "after": "acme"}]}`),
+			&change); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		if err := followFleetWide(t.Context(), client, change, followEvery, &out); err != nil {
+			t.Errorf("it ends with %v", err)
+		}
+		if got := strings.Join(want, "\n") + "\n"; out.String() != got {
+			t.Errorf("it says\n%s\nwant\n%s", out.String(), got)
+		}
+	})
 }
 
 // -wait FOLLOWS THE FLEET UNTIL IT HAS WHAT WAS ASKED FOR, a line for each step it takes, past a node that restarts meanwhile. It ends
