@@ -138,6 +138,30 @@ func ActorApps(p Principal) []Grant {
 	return AppsOf(p.Grants)
 }
 
+// PrincipalOf is whom a was written down for, holding grants: who something is done for that they asked for earlier, by what was
+// kept of them. [ActorFor] of it is a. An agent asks for nothing that outlasts its turn, and is refused, as nobody is.
+func PrincipalOf(a Actor, grants ...Grant) (Principal, error) {
+	p := Principal{Login: a.Name, Via: a.OperatorID, Grants: grants}
+	switch {
+	case a.Name == "":
+		return Principal{}, fmt.Errorf("%w: nobody is named, so nothing can be done for them", ErrInvalidPrincipal)
+	case a.Kind == ActorHuman:
+		p.Kind, p.Seat, p.Login, p.Via = KindPerson, a.Name, a.OperatorID, ""
+	case a.Kind == ActorOperator && ValidLogin(a.Name):
+		p.Kind = KindPerson
+	case a.Kind == ActorOperator:
+		p.Kind = KindMachine
+	case a.Kind == ActorSystem:
+		p.Kind = KindEngine
+	default:
+		return Principal{}, fmt.Errorf("%w: nothing is done later for %s, which is a %s", ErrInvalidPrincipal, a.Name, a.Kind)
+	}
+	if p.Via == p.Login {
+		p.Via = ""
+	}
+	return p, nil
+}
+
 // RecordOwner is the name a principal's OWN RECORD (inbox, pins, priorities,
 // personal views) is kept under, and every write they make is attributed to.
 //

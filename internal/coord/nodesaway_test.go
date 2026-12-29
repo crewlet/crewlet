@@ -275,7 +275,9 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 	failing(func(*coord.NodeFailure) {})(&failed)
 	nobodyThere := stoppedNode("node-a", whole.Until) // Its engine ended, and nothing stands in for it yet.
 	nobodyThere.Boot = ""
-	for _, good := range []coord.NodeAway{whole, failed, stoppedNode("node-a", whole.Until), nobodyThere} {
+	atWork := whole
+	atWork.Roles = strings.Repeat("r", coord.MaxNodeRolesBytes)
+	for _, good := range []coord.NodeAway{whole, failed, stoppedNode("node-a", whole.Until), nobodyThere, atWork} {
 		if with, err := (coord.NodesAway{}).With(good, clock); err != nil || len(with.Nodes) != 1 {
 			t.Fatalf("a whole entry = %s (%v), want it on the record", nodesOf(with.Nodes), err)
 		}
@@ -286,6 +288,8 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"an unknown reason":     func(n *coord.NodeAway) { n.Reason = "nap" },
 		"an unknown state":      func(n *coord.NodeAway) { n.State = "asleep" },
 		"a long mode":           func(n *coord.NodeAway) { n.Mode = strings.Repeat("m", 17) },
+		"more roles than any":   func(n *coord.NodeAway) { n.Roles = strings.Repeat("r", coord.MaxNodeRolesBytes+1) },
+		"roles that are none":   func(n *coord.NodeAway) { n.Roles = "<data>" },
 		"an unknown author":     func(n *coord.NodeAway) { n.ByKind = "ghost" },
 		"a long name":           func(n *coord.NodeAway) { n.By = strings.Repeat("n", coord.MaxActorBytes+1) },
 		"less than no work":     func(n *coord.NodeAway) { n.InFlight = -1 },
@@ -301,6 +305,7 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"nobody who had it stopped": func(n *coord.NodeAway) { n.Reason, n.State = coord.AwayStop, coord.AwayStopped },
 		"a restart that is stopped": func(n *coord.NodeAway) { n.State, n.ByKind = coord.AwayStopped, iam.ActorHuman },
 		"a stop to start in a mode": stopped(func(n *coord.NodeAway) { n.Mode = "maintenance" }),
+		"a stop that has a role":    stopped(func(n *coord.NodeAway) { n.Roles = "data" }),
 		"a stop that has work left": stopped(func(n *coord.NodeAway) { n.InFlight = 1 }),
 		"a stop that still waits":   stopped(func(n *coord.NodeAway) { n.Waits = "for node-b" }),
 		"a stop that failed":        stopped(func(n *coord.NodeAway) { n.Failed = failure() }),

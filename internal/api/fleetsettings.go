@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -171,13 +170,6 @@ func fleetSettingsAskedOf(w http.ResponseWriter, r *http.Request) (change engine
 
 // renderFleetSettingsRefusal renders err, for which the fleet's settings weren't changed.
 func renderFleetSettingsRefusal(err error) FleetRefusal {
-	refuse := func(status int, code httpjson.Code, detail, hint string) FleetRefusal {
-		out := FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"detail": detail, "hint": hint}}
-		if status == http.StatusServiceUnavailable {
-			out.RetryAfter = httpjson.RetrySeconds(statelog.ElectionRetryHint)
-		}
-		return out
-	}
 	var invalid *engine.SettingsInvalid
 	var own *config.NodeSettingError
 	var rests *engine.CopiesRestedOn
@@ -185,31 +177,31 @@ func renderFleetSettingsRefusal(err error) FleetRefusal {
 	case err == nil:
 		return FleetRefusal{}
 	case errors.As(err, &invalid):
-		out := refuse(http.StatusBadRequest, httpjson.CodeValidationError, invalid.Why(),
+		out := refusedFor(http.StatusBadRequest, httpjson.CodeValidationError, invalid.Why(),
 			"nothing was changed. Put that right in the change and send it again")
 		out.Fields["problems"] = invalid.Problems
 		return out
 	case errors.As(err, &own):
-		out := refuse(http.StatusConflict, httpjson.CodeFleetSettingsNode, own.Error(),
+		out := refusedFor(http.StatusConflict, httpjson.CodeFleetSettingsNode, own.Error(),
 			"leave that out, or change it on one node after another, each by its own PATCH /fleet/settings/{node}")
 		out.Fields["settings"] = own.Paths
 		return out
 	case errors.As(err, &rests):
-		out := refuse(http.StatusConflict, httpjson.CodeFleetSettingsNeeded, rests.Why(),
+		out := refusedFor(http.StatusConflict, httpjson.CodeFleetSettingsNeeded, rests.Why(),
 			"set `stream.sync: always` on each of them first, or keep that many copies")
 		out.Fields["nodes"] = rests.Nodes
 		return out
 	case errors.Is(err, engine.ErrFleetSettingsMoved):
-		return refuse(http.StatusPreconditionFailed, httpjson.CodeVersionMoved, "somebody has changed the fleet's settings since "+
+		return refusedFor(http.StatusPreconditionFailed, httpjson.CodeVersionMoved, "somebody has changed the fleet's settings since "+
 			"they were read", "read them again, and send the change if it still holds")
 	case errors.Is(err, engine.ErrFleetSettingsUnread):
-		return refuse(http.StatusServiceUnavailable, httpjson.CodeUnavailable, fleetSettingsUnread+", so nothing was changed",
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, fleetSettingsUnread+", so nothing was changed",
 			"ask again in a moment")
 	case errors.Is(err, engine.ErrFleetSettingsUnanswered):
-		return refuse(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "the store gave no answer to the change, which "+
+		return refusedFor(http.StatusServiceUnavailable, httpjson.CodeUnavailable, "the store gave no answer to the change, which "+
 			"may have been made all the same", "read the settings before you ask again")
 	}
-	return refuse(http.StatusInternalServerError, httpjson.CodeFleetSettingsFailed, err.Error(), "look at this node's log")
+	return refusedFor(http.StatusInternalServerError, httpjson.CodeFleetSettingsFailed, err.Error(), "look at this node's log")
 }
 
 // auditFleetSettings puts on record what became of a change by by of what the whole fleet has, which names settings and

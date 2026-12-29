@@ -72,6 +72,17 @@ func trimCounts() []string {
 	return out
 }
 
+// carryEvictions is every registered domain whose log says whom it evicted.
+func carryEvictions() []string {
+	var out []string
+	for _, d := range registeredDomains() {
+		if d.ClaimsIdentity() {
+			out = append(out, d.Name())
+		}
+	}
+	return out
+}
+
 // collectorReferences is the collector's references as the engine builds them,
 // from the declared tables over every estate a data node offers
 // ([collectorEstates]).
@@ -115,6 +126,17 @@ func TestADutyDeclinesWhileACopyItDecidesFromIsOutOfService(t *testing.T) {
 			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
 				e.collectorTurn(t.Context(), claim.claim,
 					newCollectorDuty(nil, copiesNamedBy(refs), claim.giveBack))
+			},
+		},
+		"the nodes' removals": {
+			decidesFrom: carryEvictions(),
+			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
+				d, records := (&removalFleet{}).duty()
+				d.claim, d.giveBack, d.declines = claim.claim, claim.giveBack, e.declinesRemovals
+				asksFor(t, records, nil, "node-c")
+				if _, err := d.look(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			},
 		},
 		"the code-retention duty": {
