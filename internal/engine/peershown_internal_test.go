@@ -839,9 +839,19 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 		if _, err := p.removesX(NodeRemovalAsk{WithoutCopies: true}); err != nil {
 			t.Fatalf("the removal with somebody's word for the loss is refused: %v", err)
 		}
+		// A NODE THAT ASKS ABOUT A LOG LEAVES THE REMOVAL TO ANOTHER ([Engine.declinesRemovals]), and here there is none. So the test ends it
+		// as one that serves does, once this node has seen that it doesn't: before that it may still end it itself.
+		waitUntil(t, time.Minute, "this node to leave the removal to another", func() bool {
+			return p.e.declinesRemovals(t.Context()).key != ""
+		})
 		waitUntil(t, time.Minute, "the removal to be over", func() bool {
 			is, _, err := p.back.Fleet.NodeRemoval(t.Context(), "node-x")
-			return err == nil && is.Step == coord.RemovalOut
+			if err != nil || is.Step == coord.RemovalOut {
+				return err == nil
+			}
+			is.Step, is.StaysOut = coord.RemovalOut, true
+			_, ok, err := p.back.Fleet.SetNodeRemoval(t.Context(), is)
+			return err == nil && ok
 		})
 		p.beats()
 		p.refuses("once it is removed", false)
