@@ -87,6 +87,7 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	if err != nil {
 		return registerRows{}, err
 	}
+	unread = s.stillCounted(ctx, unread)
 	s.rowsRead.Lock()
 	defer s.rowsRead.Unlock()
 	out, known := registerRows{read: rows, unread: unread}, make(map[string]coord.NodePositions, len(rows))
@@ -118,10 +119,23 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	for _, node := range was {
 		if node != s.nodeID && !slices.Contains(unread, node) {
 			log.InfoContext(ctx, "statelog_peer_row_readable", "node", s.nodeID, "peer", node,
-				"detail", node+"'s row in the positions register can be read again, or is gone")
+				"detail", node+"'s row in the positions register can be read again, or is gone, or its node was removed")
 		}
 	}
 	return out, nil
+}
+
+// stillCounted is unread without each node whose removal is over, WHICH ENDS ALL THAT IS KEPT OF ITS ROW. The row stays, since nothing but a
+// restore of the register takes one out, but every log has let go of its node, and nobody is going to write it again. A node whose removal
+// can't be read stays among them: this one goes on as it did beside that row.
+func (s *stateLog) stillCounted(ctx context.Context, unread []string) []string {
+	return slices.DeleteFunc(unread, func(node string) bool {
+		if node == s.nodeID {
+			return false
+		}
+		is, found, err := s.fleet.NodeRemoval(ctx, node)
+		return err == nil && found && is.Step == coord.RemovalOut
+	})
 }
 
 // lastRow is node's row as this node last read it, or else as far as it keeps it. Under rowsRead.

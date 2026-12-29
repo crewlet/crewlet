@@ -48,6 +48,7 @@ type seenFleet struct {
 	lacks   map[string][]string // by state log, the nodes that haven't all of it
 	unread  map[string]error    // by state log, why nobody could tell who has
 	more    map[string]readMore // what a node had read that the logs don't hold
+	badRows map[string]bool     // whose rows can't be read, and whether node-a had read them before
 	asks    []string            // the nodes that serve nothing of a log until somebody answers them
 	report  time.Time           // when each wrote its row, where a case goes by that
 	stood   uint64              // how far it had read then
@@ -64,7 +65,7 @@ func (f seenFleet) sight() *fleetSight {
 		f.data = fleetServers
 	}
 	out := &fleetSight{self: member(f.data[0], everyRole...), streams: f.streams, needs: f.needs, evicted: map[string]int{}, more: f.more,
-		known: map[string]bool{}, counted: map[string]int{},
+		known: map[string]bool{}, unread: map[string]bool{}, counted: map[string]int{},
 		needed: func(role placement.NodeRole) bool { return slices.Contains(f.needed, role) },
 		where:  fleetWhere{nodes: map[string]whereabouts{}, stopped: map[string]coord.NodeAway{}, now: clockHere()}}
 	for _, node := range f.heardOf {
@@ -73,7 +74,8 @@ func (f seenFleet) sight() *fleetSight {
 	for _, name := range dataLogs {
 		has := map[string]bool{}
 		for _, node := range f.data {
-			has[node] = f.unread[name] == nil && !slices.Contains(f.lacks[name], node) && !slices.Contains(f.rowless, node)
+			_, bad := f.badRows[node]
+			has[node] = f.unread[name] == nil && !slices.Contains(f.lacks[name], node) && !slices.Contains(f.rowless, node) && !bad
 		}
 		out.data = append(out.data, logHolders{log: name, nodes: has, unread: f.unread[name]})
 	}
@@ -120,8 +122,15 @@ func (f seenFleet) sight() *fleetSight {
 		stands(profile)
 		if out.evicted[node] = f.evicted[node]; !slices.Contains(f.rowless, node) {
 			asks := map[string]coord.DomainPosition{"chat": {Asks: new(false)}, "kb": {Asks: new(slices.Contains(f.asks, node))}, "tracker": {Stood: coord.StoodIn{Seq: f.stood}}}
-			out.rows = append(out.rows, coord.NodePositions{NodeID: node, At: f.report, Domains: asks})
+			row := coord.NodePositions{NodeID: node, At: f.report, Domains: asks}
 			out.known[node], out.counted[node] = true, len(dataLogs)
+			if last, bad := f.badRows[node]; bad {
+				out.unread[node] = true
+				if row = (coord.NodePositions{NodeID: node}); last {
+					out.last = append(out.last, coord.NodePositions{NodeID: node, At: f.report, Domains: asks})
+				}
+			}
+			out.rows = append(out.rows, row)
 		}
 		if counted, is := f.counted[node]; is {
 			out.counted[node] = counted
@@ -179,7 +188,8 @@ func finishes(node, waits string) map[string]coord.NodeAway {
 // not heard, or say nothing of it, or say it of one that is down; leave out the logs; let one that runs again stay, or go as it did before,
 // whatever it has since, or as one that judged that itself; ask what the others need as it is asked for alone; let either loss go past the
 // other, past a role that nobody was told of, or past what one that runs has; have one that is out start again as it is; have one that went by
-// itself wait; pass what it had read that no log holds, or go past that by the word for its roles; take one whose engine can't run for one that runs, or say nothing as that starts once more; know roles only while it takes work.
+// itself wait; pass what it had read that no log holds, or go past that by the word for its roles; take one whose engine can't run for one that runs, or say nothing as that starts once more; know roles only while it takes work;
+// take one whose row can't be read for one that has none of the data, or another for one that has all of it or surely hasn't.
 func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
@@ -187,11 +197,13 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 	stops := func(is coord.NodeRemoval) NodeOrder { return removalOrder(is, NodeStop) }
 	small, large := keptOn("SMALL", 10, goes), keptOn("LARGE", 500, goes)
 	const (
-		hangs = "node-c says nothing any more, though its broker still runs: if it hangs, end it on its machine"
-		alone = "no other node that runs has all of the company's data yet: another has to be given it first, by one of its own version"
-		start = ": start it, or remove it without that"
-		read  = "it had read CREWLET_KB_LOG up to record 90 of generation 1, which the log doesn't hold"
-		role  = `no other node that takes work has the role "ingress": give another one that first, or remove node-c without it`
+		hangs  = "node-c says nothing any more, though its broker still runs: if it hangs, end it on its machine"
+		alone  = "no other node that runs has all of the company's data yet: another has to be given it first, by one of its own version"
+		start  = ": start it, or remove it without that"
+		badRow = "no other node that runs has all of the company's data, and how much node-c has can't be told: the position register's row of " +
+			"node-c can't be read"
+		read = "it had read CREWLET_KB_LOG up to record 90 of generation 1, which the log doesn't hold"
+		role = `no other node that takes work has the role "ingress": give another one that first, or remove node-c without it`
 	)
 	readOn := func(logs ...words.Said) map[string]readMore { return map[string]readMore{goes: {logs: logs}} }
 	oneLog := readOn("CREWLET_KB_LOG up to record 90 of generation 1")
@@ -277,6 +289,30 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 			lacks: map[string][]string{"kb": {"node-b"}}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalStops, deed: removalStops}},
 		"nobody can tell who has all of the data": {fleet: seenFleet{unread: map[string]error{"kb": errors.New("engine: no answer")}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, waits: "whether another node has all of the company's data can't be told: no answer"}},
+		"its row can't be read, and another has all of the data": {fleet: seenFleet{badRows: map[string]bool{goes: true},
+			lacks: map[string][]string{"kb": {"node-a"}}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalStops, deed: removalStops}},
+		"its row can't be read, and no other has all of the data": {fleet: seenFleet{badRows: map[string]bool{goes: true},
+			lacks: map[string][]string{"kb": {"node-a", "node-b"}}}, step: coord.RemovalMoves, gives: coord.RemovalLosses,
+			want: removalNext{step: coord.RemovalMoves, waits: badRow + ", so upgrade node-a if a newer build runs there"}},
+		"it is down with a row that can't be read, and another has all of the data": {fleet: seenFleet{badRows: map[string]bool{goes: false},
+			silent: []string{goes}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
+		"the same with a row that can't be read, once the broker counts it no more": {fleet: seenFleet{badRows: map[string]bool{goes: false}, silent: []string{goes},
+			left: []string{goes}}, step: coord.RemovalLeaves, want: removalNext{step: coord.RemovalLeaves, deed: removalEvicts}},
+		"it is down with a row that can't be read, and no other has all of the data": {fleet: seenFleet{badRows: map[string]bool{goes: false},
+			silent: []string{goes}, lacks: map[string][]string{"kb": {"node-a", "node-b"}}}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies, waits: "node-c is down, and " + badRow + start}},
+		"the same, without that": {fleet: seenFleet{badRows: map[string]bool{goes: false}, silent: []string{goes},
+			lacks: map[string][]string{"kb": {"node-a", "node-b"}}}, step: coord.RemovalMoves, gives: []coord.RemovalLoss{coord.LosesCopies},
+			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
+		"another that may have all of the data has a row that can't be read": {fleet: seenFleet{badRows: map[string]bool{"node-b": true},
+			lacks: map[string][]string{"kb": {"node-a"}}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves,
+			waits: "whether another node has all of the company's data can't be told: the position register's row of node-b can't be read, so " +
+				"upgrade node-a if a newer build runs there"}},
+		"the same of one that is down": {fleet: seenFleet{data: []string{"node-a", "node-b", goes, "node-d"}, silent: []string{"node-b"},
+			badRows: map[string]bool{"node-b": true}, lacks: map[string][]string{"kb": {"node-a", "node-d"}}}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalMoves, waits: alone}},
+		"another's row can't be read, and a third has all of the data": {fleet: seenFleet{badRows: map[string]bool{"node-b": true}}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalStops, deed: removalStops}},
 		"the only one with a role that is needed": {fleet: onlyIngress, step: coord.RemovalMoves, gives: []coord.RemovalLoss{coord.LosesCopies},
 			want: removalNext{step: coord.RemovalMoves, unless: coord.LosesRoles, waits: role}},
 		"the last with a role, without it": {fleet: onlyIngress, step: coord.RemovalMoves, gives: []coord.RemovalLoss{coord.LosesRoles},
@@ -543,7 +579,8 @@ func TestWhatComesNextForANodeThatComesBack(t *testing.T) {
 // nothing could finish or undo, or past the other one; go past one without naming it, or naming only some of it; keep one that there isn't, or
 // forget one that was given up before; refuse one that is down, or can't run its engine, for what it did, or say that it runs; know a role only of
 // one that takes work; let one go by whose copies another goes, or keep one for its own sake; leave a warning out; name an agent that another node may run, that none may or that goes with another one, or none that the
-// node's labels alone take; not know one that only a clock tells of.
+// node's labels alone take; not know one that only a clock tells of; say nothing of what one had read whose row can't be read, or say that
+// nobody knows where the row was read before.
 func TestWhatRemovingANodeComesTo(t *testing.T) {
 	t.Parallel()
 	const goes = "node-c"
@@ -707,7 +744,17 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 				"there says, and it goes on.", steps}},
 		"one that is down, while one of the others asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"}},
 			down: true, warns: []string{steps}},
-		"one that runs, while the others ask":        {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
+		"one that runs, while the others ask": {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
+		"one that is down, and last said what it had read in a row that can't be read any more": {fleet: seenFleet{data: four, silent: []string{goes},
+			badRows: map[string]bool{goes: true}, stood: 90, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, down: true,
+			warns: []string{"What it had read of the logs is known by its report of 2031-04-02T03:00:00Z: whatever it read after that and they don't " +
+				"hold is lost with it.", steps}},
+		"one that is down, and last said that it had read nothing": {fleet: seenFleet{data: four, silent: []string{goes},
+			badRows: map[string]bool{goes: true}}, down: true, warns: []string{steps}},
+		"one that is down, whose row was never read": {fleet: seenFleet{data: four, silent: []string{goes}, badRows: map[string]bool{goes: false}},
+			down: true, warns: []string{"Whether it had read anything that the logs don't hold can't be told, since its row in the position register " +
+				"can't be read: whatever that is is lost with it.", steps}},
+		"one that runs with such a row":              {fleet: seenFleet{data: four, badRows: map[string]bool{goes: false}}, warns: []string{steps}},
 		"one that runs says itself what it had read": {fleet: seenFleet{data: four, stood: 90, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, warns: []string{steps}},
 		"one that is down with the only copy": {fleet: seenFleet{data: four, silent: []string{goes}, streams: []jetstream.FleetStream{keptOn("A", 10, goes)}},
 			whys: []string{`node-c is down, and nothing else has a copy of A.`}, unless: coord.LosesCopies},

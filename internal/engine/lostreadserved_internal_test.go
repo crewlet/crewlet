@@ -1063,7 +1063,7 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 // generation that is open, or in a later one, is named, and so is what it had read of a log that nobody re-anchored.
 //
 // Mutations: name what stood in an earlier generation; pass over what stood in this one; judge by this node's rows alone;
-// name what was read of the log before this one.
+// name what was read of the log before this one; pass over what a row said that can't be read since.
 func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 	t.Parallel()
 	n, a, _ := oneChosen(t)
@@ -1110,6 +1110,14 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 		}
 		if loses, what := losesOnceDown(t, a, "node-gone"); (loses == coord.LosesCopies) != c.named {
 			t.Errorf("what it had read %s: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
+		}
+		// THE SAME ONCE THAT ROW CAN'T BE READ, by what it last said.
+		if _, err := s.readRegister(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		unreadRow(t, a.backends, "node-gone", false)
+		if loses, what := losesOnceDown(t, a, "node-gone"); (loses == coord.LosesCopies) != c.named {
+			t.Errorf("what it had read %s, by a row gone bad since: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
 		}
 	}
 	// THE OTHER NODE RUNS ON ITS ROWS FROM BEFORE, which hold what no log does.

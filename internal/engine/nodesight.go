@@ -31,9 +31,12 @@ type fleetSight struct {
 	// needed is whether the company needs a node with a role.
 	needed func(placement.NodeRole) bool
 	// rows is what each node that keeps the company's data, or once did, says it has of it, and known every node that ever kept
-	// a record.
-	rows  []coord.NodePositions
-	known map[string]bool
+	// a record. ONE WHOSE ROW CAN'T BE READ is among them with no place in any log: it keeps data and counts on each log that hasn't
+	// evicted it. unread is those, and last what each of them last said, where this node ever read it.
+	rows   []coord.NodePositions
+	known  map[string]bool
+	unread map[string]bool
+	last   []coord.NodePositions
 	// counted and evicted are by how many of the state logs each is counted and evicted, once whoever sees to a removal asked for that
 	// ([Engine.countedByLogs]).
 	counted, evicted map[string]int
@@ -60,13 +63,19 @@ func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
 		return nil, fmt.Errorf("engine: read what the nodes say of themselves: %w", err)
 	}
 	// A NODE WITHOUT THE COMPANY'S DATA says nothing of it, and is known by its other records.
-	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true})
+	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Unread: true, Clocks: true, CaptureStamps: true})
 	if err != nil {
 		return nil, fmt.Errorf("engine: read what the fleet keeps of its nodes: %w", err)
 	}
-	out.rows = records.Positions
-	for _, row := range records.Positions {
+	out.rows, out.unread = withUnread(records.Positions, records.Unread), map[string]bool{}
+	for _, row := range out.rows {
 		out.known[row.NodeID] = true
+	}
+	for _, row := range records.Unread {
+		out.unread[row.NodeID] = true
+	}
+	if s, none := e.stateLogOf(); none == nil {
+		out.last = s.lastSaid(idsOf(records.Unread))
 	}
 	for _, clock := range records.Clocks {
 		out.known[clock.NodeID] = true
@@ -118,8 +127,8 @@ func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string)
 		keep = keep || n.keepsData()
 	}
 	if keep {
-		data.Go(func() { fleet.data = e.holdersOfData(ctx, fleet.rows) })
-		data.Go(func() { fleet.more = e.readMoreOf(ctx, fleet.rows, ids) })
+		data.Go(func() { fleet.data = e.holdersOfData(ctx, fleet.readable()) })
+		data.Go(func() { fleet.more = e.readMoreOf(ctx, fleet.said(), ids) })
 	}
 	broker, is := e.backends.Queue.(copyMover)
 	if !is || len(peers) == 0 {
@@ -140,6 +149,14 @@ func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string)
 	fleet.streams, fleet.servers = streams, servers
 	return nil
 }
+
+// readable is the rows that can be read: what another one's node has now nobody can tell, whatever it said last.
+func (f *fleetSight) readable() []coord.NodePositions {
+	return slices.DeleteFunc(slices.Clone(f.rows), func(row coord.NodePositions) bool { return f.unread[row.NodeID] })
+}
+
+// said is those and what the others last said: what a node had read by then it had, whatever became of its row.
+func (f *fleetSight) said() []coord.NodePositions { return slices.Concat(f.readable(), f.last) }
 
 // nodeSight is one node of it.
 type nodeSight struct {
@@ -423,6 +440,9 @@ func (n *nodeSight) unseen(went map[string]bool) string {
 // dataAlone is that no other node which runs and stays has all of the company's data where this one does, "" where another has, and whether
 // that is known, or only can't be told. WHAT A NODE LACKS OF A LOG that was trimmed it can't read on from there: it has to be given another
 // one's data as a whole, and only a node with all of it can.
+//
+// OF ONE WHOSE ROW CAN'T BE READ nobody can tell how much it has. So it may have all, where nobody who stays has, and it is never the one
+// that has all beside a node that goes.
 func (n *nodeSight) dataAlone(went map[string]bool) (why string, known bool) {
 	if !n.keepsData() {
 		return "", true
@@ -430,16 +450,36 @@ func (n *nodeSight) dataAlone(went map[string]bool) (why string, known bool) {
 	stays := func(id string) bool {
 		return !went[id] && (id == n.self.ID && n.self.HoldsData() || n.where.nodes[id].liveData())
 	}
+	var untold []words.Said // that stay, and may have all
+	for _, id := range slices.Sorted(maps.Keys(n.unread)) {
+		if stays(id) {
+			untold = append(untold, words.Said(id))
+		}
+	}
 	for _, on := range n.data {
 		switch {
 		case slices.ContainsFunc(slices.Sorted(maps.Keys(on.nodes)), func(id string) bool { return on.nodes[id] && stays(id) }):
 		case on.unread != nil:
 			why = cmp.Or(why, "whether another node has all of the company's data can't be told: "+removalSays(on.unread))
+		case len(untold) > 0 && (on.nodes[n.id] || n.unread[n.id]):
+			why = cmp.Or(why, "whether another node has all of the company's data can't be told: "+n.rowsUnread(untold))
 		case on.nodes[n.id]:
 			return "no other node that runs has all of the company's data", true
+		case n.unread[n.id]:
+			return "no other node that runs has all of the company's data, and how much " + n.id + " has can't be told: " +
+				n.rowsUnread([]words.Said{words.Said(n.id)}), false
 		}
 	}
 	return why, why == ""
+}
+
+// rowsUnread says that the rows of nodes can't be read, and what helps where one of them runs. One that is down writes its row as it starts.
+func (n *nodeSight) rowsUnread(nodes []words.Said) string {
+	why := fmt.Sprintf("the position register's %s of %s can't be read", oneOf(len(nodes), "row", "rows"), words.And(nodes))
+	if slices.ContainsFunc(nodes, func(id words.Said) bool { return n.where.nodes[string(id)].liveData() }) {
+		why += ", so upgrade " + n.self.ID + " if a newer build runs there"
+	}
+	return why
 }
 
 // rolesAlone is the node's roles that the company needs and no other node which stays has, but for those that its removal gives up. It is

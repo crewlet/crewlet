@@ -539,9 +539,10 @@ Whichever of these fits ends it:
 
 - **The node is down**: start it once. It writes its row as it starts.
 - **It runs a newer build than the node you ask**: upgrade that one.
-- **It is gone for good**: `crewlet retention evict <node> -confirm <node>`. The eviction
-  doesn't need the row, and the trim stops counting the node a fence window later, as after
-  any [eviction](#eviction).
+- **It is gone for good**: [remove it](fleet.md#removing-a-node), which evicts it from every
+  log as well, or only evict it: `crewlet retention evict <node> -confirm <node>`. Neither
+  needs the row, and the trim stops counting the node a fence window after its eviction, as
+  after any [eviction](#eviction).
 
 ### Anchors below the log are removed by a record
 
