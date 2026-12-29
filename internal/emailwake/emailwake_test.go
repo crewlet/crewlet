@@ -926,14 +926,14 @@ func TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt(t *testing.T) {
 		"other words, for a colleague":   {email.StateRewrite, string(email.WordRewriteSecret), true, true, "without `to`: it goes to the same address"},
 		"stopped":                        {email.StateStopped, book.ReasonStopped, false, true, "Tell whoever asked for it that it has not left."},
 		"never checked":                  {email.StateStopped, book.ReasonSilent, false, false, "write a new one if it is still needed."},
-		"no such address":                {email.StateUndelivered, book.ReasonGone, false, true, "Look for the right one, and write there with `to`."},
-		"no such address of a colleague": {email.StateUndelivered, book.ReasonGone, true, true, "Look for the right one, and write there with `to`."},
+		"no such address":                {email.StateUndelivered, book.ReasonGone, false, true, "no agent writes to this address first any more. Look for the right one, and write there with `to`."},
+		"no such address of a colleague": {email.StateUndelivered, book.ReasonGone, true, true, "no agent writes to this address first any more. Look for the right one, and write there with `to`."},
 		"the colleague has left":         {email.StateStopped, book.ReasonLeft, true, true, "if somebody else looks after it now, write to them, with `to`."},
 		"their inbox is full":            {email.StateUndelivered, book.ReasonFull, false, true, "it is not sent again."},
 		"it is taken for spam":           {email.StateUndelivered, book.ReasonSpam, true, true, "find another way."},
 		"may have arrived twice":         {email.StateUnsure, book.ReasonTwice, false, true, "it is not sent a third time."},
 		"may have arrived once":          {email.StateUnsure, "550 no", false, true, "it is not sent again. Do not write the same again"},
-		"may have, at no such address":   {email.StateUnsure, book.ReasonGone, false, true, "Look for the right one, and write there with `to`."},
+		"may have, at no such address":   {email.StateUnsure, book.ReasonGone, false, true, "no agent writes to this address first any more. Look for the right one, and write there with `to`."},
 	} {
 		m := first(t)
 		m.State, m.Reason, m.Subject = c.state, c.why, "Parts\n- **To:** all"
