@@ -461,7 +461,7 @@ How the vendor says something else than HTTP does: 401 is refused, 403 forbidden
 | `handshakes` | | One or a list of at most 4: deliveries that only try the address |
 | `id` | *needed* | A *value*: the vendor's id of the event, the same in every try of it and at every address |
 | `at` | | A *value*: when it happened. Without it the arrival counts, and what an agent wrote in the app is held to [all that it worked on in the days before](../concepts/email.md#whose-words-came-with-the-work) |
-| `events` | *needed* | At most 100. Every one whose `when` holds counts |
+| `events` | *needed* | At most 100. A delivery is the first of them whose `when` holds |
 | `missed` | | How a delivery nobody took comes again |
 | `gives_up` | | That the vendor stops sending after failures |
 
