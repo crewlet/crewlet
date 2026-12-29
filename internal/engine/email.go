@@ -288,7 +288,7 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 	c := e.Company()
 	state := EmailState{Off: e.emailOffs(), Systems: e.emailSystems(ctx, c)}
 	if c != nil && c.Config != nil {
-		state.Enabled, state.Domain = c.Config.Email.Enabled, c.Config.Email.Domain
+		state.Enabled, state.Domain = c.Config.Email.Enabled, string(c.Config.Email.Domain)
 	}
 	if stands {
 		state.Stop = &stop

@@ -48,7 +48,7 @@ func (e *Engine) emailReceiver(ctx context.Context, to mailtext.Address) (email.
 	switch {
 	case c == nil || c.Config == nil:
 		return email.Party{}, errors.New("engine: this server runs no company yet")
-	case strings.EqualFold(to.Domain(), c.Config.Email.Domain):
+	case to.Domain() == string(c.Config.Email.Domain):
 		return email.Party{}, nil
 	}
 	_, seat, err := e.emailPeople().At(ctx, to)

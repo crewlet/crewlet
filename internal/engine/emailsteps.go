@@ -409,7 +409,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 	if relay := c.Config.Email.Relay; relay.On() {
 		// IT IS THE RELAY THAT IS SLOW, and none of the receivers behind it. So it has the whole try
 		// the next time, and every place, since no email gets past it.
-		receiver = relay.Host
+		receiver = string(relay.Host)
 	}
 	if slices.Contains(e.email.slow.receivers(), receiver) {
 		soon = emailTryTime
@@ -476,7 +476,7 @@ func (e *Engine) signedEmail(ctx context.Context, emails allEmails, m email.Mess
 
 // emailHouse is the company as its agents' emails show it.
 func emailHouse(c *Company) mailout.House {
-	return mailout.House{Company: c.Config.Name, Domain: c.Config.Email.Domain, Contact: c.Config.Email.Contact,
+	return mailout.House{Company: c.Config.Name, Domain: string(c.Config.Email.Domain), Contact: c.Config.Email.Contact,
 		Footer: c.Config.Email.Footer, Agent: func(handle string) string {
 			if seat := c.Org.AgentSeatByHandle(handle); seat != nil {
 				return seat.Name

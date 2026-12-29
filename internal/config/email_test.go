@@ -519,6 +519,42 @@ email:
 	}
 }
 
+// A NAME OF EMAIL'S SERVERS HAS ONE SPELLING, HOWEVER SOMEBODY WROTE IT AND WHICHEVER WAY IT IS READ:
+// in a company's document, in the stored form, which an older version may have written, and in a part
+// that is sent on its own. Nothing else that is written loses its capitals, and a text that is no name
+// is refused as it was written.
+//
+// Mutation: drop DomainName's UnmarshalText, or have one of these settings be a string.
+func TestANameOfEmailsServersHasOneSpelling(t *testing.T) {
+	t.Parallel()
+	const block = `{"domain": "Agents.Example.COM", "server_name": "MX.Agents.Example.com", "outgoing_name": "OUT.agents.example.com",
+		"contact": "https://Example.com/Contact", "relay": {"host": "SMTP.Example.net", "username": "Crewlet", "password": "Word"},
+		"systems": [{"name": "Bills", "from": "Billing.Example.NET", "agent": "maya", "task": "File this Bill."}],
+		"signups": ["Tool.Example.com", "example.org"]}`
+	want := config.Email{Domain: "agents.example.com", ServerName: "mx.agents.example.com", OutgoingName: "out.agents.example.com",
+		Contact: "https://Example.com/Contact", Relay: config.EmailRelay{Host: "smtp.example.net", Username: "Crewlet", Password: "Word"},
+		Systems: []config.EmailSystem{{Name: "Bills", From: "billing.example.net", Agent: "maya", Task: "File this Bill."}},
+		Signups: []config.DomainName{"tool.example.com", "example.org"}}
+	stored, err := config.DecodeCompany([]byte(`{"name": "Acme", "email": ` + block + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alone config.Email
+	if err := config.ParseMember([]byte(block), &alone); err != nil {
+		t.Fatal(err)
+	}
+	for read, got := range map[string]config.Email{
+		"a document": parsed(t, "name: Acme\nemail: "+block).Email, "a stored revision": stored.Email, "a part on its own": alone,
+	} {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s is read as\n%+v\nwant\n%+v", read, got, want)
+		}
+	}
+	for _, text := range []string{"https://Agents.Example.com", "${MAIL_DOMAIN}", "Agents.Example.com."} {
+		oneProblem(t, emailProblems(t, "name: Acme\nemail: {domain: '"+text+"'}"), "email.domain", "shape", strconv.Quote(text))
+	}
+}
+
 // unset is every setting that says nothing in v, email's block or the checks' or the relay's in it.
 func unset(v reflect.Value) []string {
 	var out []string

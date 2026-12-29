@@ -104,7 +104,7 @@ func (e *Engine) openEmailPort(ctx, _ context.Context) error {
 func (e *Engine) emailDoorOptions(book door.Book) door.Options {
 	return door.Options{
 		Mail: e.emailProcesses(), Checks: emailChecker{e: e}, Company: newEmailWho(e), Book: book,
-		Domain:  func() string { return e.emailSettings().Domain },
+		Domain:  func() string { return string(e.emailSettings().Domain) },
 		Contact: func() string { return e.emailSettings().Contact },
 		Broken:  func(err error) bool { return errors.As(err, new(*mailserver.Broken)) },
 		Count:   e.countEmailAtDoor,

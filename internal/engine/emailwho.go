@@ -120,7 +120,7 @@ func (w *emailWho) target(ctx context.Context, c *Company, to mailtext.Address) 
 	if c == nil || c.Config == nil || c.Org == nil {
 		return email.Target{}, errors.New("engine: this server runs no company yet")
 	}
-	if !strings.EqualFold(to.Domain(), c.Config.Email.Domain) {
+	if to.Domain() != string(c.Config.Email.Domain) {
 		return email.Target{}, errors.New("engine: the address is at another domain than this server's settings have")
 	}
 	handle := strings.ToLower(to.Local())
@@ -369,14 +369,15 @@ func (w *emailWho) Own(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("engine: which domains the company's people write from can't be read: %w", err)
 	}
-	return ownDomains(append([]string{c.Config.Email.Domain}, people...)), nil
+	return ownDomains(append([]string{string(c.Config.Email.Domain)}, people...)), nil
 }
 
-// ownDomains is whose domain each is, once, without the mail services.
+// ownDomains is whose domain each is, once, without the mail services. Each is in small letters, as
+// [mailtext.Address.Domain] is.
 func ownDomains(domains []string) []string {
 	var own []string
 	for _, domain := range domains {
-		if domain = mailtext.Owner(strings.ToLower(domain)); !book.MailService(domain) {
+		if domain = mailtext.Owner(domain); !book.MailService(domain) {
 			own = append(own, domain)
 		}
 	}

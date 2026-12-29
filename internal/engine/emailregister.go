@@ -148,7 +148,7 @@ func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Lim
 		return book.Limits{}, err
 	}
 	caps := func(c config.EmailCeilings) (received, sent coord.Caps) { return c.Received, c.Sent }
-	limits := book.Limits{Now: now, Space: room, Domain: company.Config.Email.Domain,
+	limits := book.Limits{Now: now, Space: room, Domain: string(company.Config.Email.Domain),
 		Agent: func(handle string) (coord.Caps, coord.Caps) {
 			return caps(company.Config.SeatEmailCeilings(handle))
 		},

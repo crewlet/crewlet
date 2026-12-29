@@ -57,8 +57,9 @@ type emailServer struct {
 // emailLeavesBy is what emails leave by: with another of these they need another entry, or reach
 // somebody else, and what was proven says nothing any more.
 type emailLeavesBy struct {
-	domain, server, sendsAs string
-	relay                   config.EmailRelay
+	domain, server config.DomainName
+	sendsAs        string
+	relay          config.EmailRelay
 }
 
 // leavesBy is by what the emails of c leave.

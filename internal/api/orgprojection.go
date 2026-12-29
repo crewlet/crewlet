@@ -154,7 +154,7 @@ func servicesOf(c *config.Company, emailOn bool, awaiting func(*config.Company) 
 		Code:      string(c.CodeBackendFor()),
 	}
 	if emailOn {
-		services.Email = c.Email.Domain
+		services.Email = string(c.Email.Domain)
 	}
 	if awaiting != nil {
 		services.Restart = slices.Clone(awaiting(c))

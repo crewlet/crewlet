@@ -49,7 +49,7 @@ func (e *Engine) relayAccount(c *Company) (mailout.Account, bool) {
 	if !r.On() {
 		return mailout.Account{}, false
 	}
-	a := mailout.Account{Port: r.Dialled(), Account: smtptalk.Account{Host: r.Host}}
+	a := mailout.Account{Port: r.Dialled(), Account: smtptalk.Account{Host: string(r.Host)}}
 	if len(e.relayLacks(c)) == 0 {
 		a.User, a.Password = e.Resolve(r.Username), e.Resolve(r.Password)
 	}
@@ -104,7 +104,7 @@ func (e *Engine) testEmailRelay(ctx context.Context, c *Company, a mailout.Accou
 		// containers would ask for it once in two hours, and lose it in between.
 		e.greetWitnesses(ctx, c)
 	}
-	relay, p, domain := e.emailRelay(), &e.email.port, c.Config.Email.Domain
+	relay, p, domain := e.emailRelay(), &e.email.port, string(c.Config.Email.Domain)
 	yes := coord.MailTest{Answer: coord.MailYes, Said: "Your relay, " + a.Host + ", takes the login, and email from " + domain + "."}
 	p.mu.Lock()
 	took := p.took
@@ -190,6 +190,6 @@ func (e *Engine) relayFault(c *Company, no *smtptalk.NoLogin) string {
 	if no.Code != 0 {
 		said = " (" + strings.TrimSpace(strconv.Itoa(no.Code)+" "+no.Enhanced) + ")"
 	}
-	return strings.NewReplacer("{relay}", r.Host, "{port}", strconv.Itoa(r.Dialled()), "{domain}", c.Config.Email.Domain, "{said}", said).
-		Replace(relayFaults[no.Why])
+	return strings.NewReplacer("{relay}", string(r.Host), "{port}", strconv.Itoa(r.Dialled()), "{domain}", string(c.Config.Email.Domain),
+		"{said}", said).Replace(relayFaults[no.Why])
 }

@@ -46,7 +46,7 @@ func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 	for _, is := range []struct{ on, listed bool }{{false, true}, {true, false}, {true, true}, {false, false}} {
 		on, settings := is.on, companyWithEmail(t, is.on)
 		if is.listed {
-			settings.Email.Signups = []string{"tool.example.com"}
+			settings.Email.Signups = []config.DomainName{"tool.example.com"}
 		}
 		if status, stages, err := e.Apply(t.Context(), settings, time.Now()); err != nil || status != configplane.StatusOK {
 			t.Fatalf("Apply = (%s, %v, %v), want ok", status, stages, err)

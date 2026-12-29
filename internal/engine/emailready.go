@@ -195,8 +195,9 @@ func (e *Engine) emailSendsFrom() string {
 // in it with its address, since any node may be asked for the entries, and all of them have to
 // say the same.
 func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, error) {
-	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Outgoing: c.Config.Email.OutgoingName,
-		Relay: c.Config.Email.Relay.Host, Key: e.emailKey()}
+	s := c.Config.Email
+	want := mailready.Want{Domain: string(s.Domain), Server: string(s.ServerName), Outgoing: string(s.OutgoingName),
+		Relay: string(s.Relay.Host), Key: e.emailKey()}
 	if want.Domain == "" || want.Key == nil {
 		return want, nil
 	}
@@ -340,7 +341,8 @@ func (e *Engine) testEmailAddress(ctx context.Context) coord.MailTest {
 
 // emailHere is what [mailready.Here] is asked with for a server of c's whose addresses are own.
 func emailHere(c *Company, own []netip.Addr) mailready.Want {
-	return mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Outgoing: c.Config.Email.OutgoingName, Addresses: own}
+	s := c.Config.Email
+	return mailready.Want{Domain: string(s.Domain), Server: string(s.ServerName), Outgoing: string(s.OutgoingName), Addresses: own}
 }
 
 // emailUnheard is the answer of a test that can't know which servers the company has.
