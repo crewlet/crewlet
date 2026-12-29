@@ -206,7 +206,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 
 **An answer is one to what the agent has read**: the email that started its turn, or a newer one that `read_email` showed it. One that came meanwhile and that it doesn't know stays open, and starts a turn of its own. A turn that something else started, as a colleague who hands work back, reads the conversation before it answers or closes. A turn that starts over, as after a server has stopped, answers once.
 
-**`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, that is an automatic reply, or that came back, the agent sees nothing, not even that there is one.
+**`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, of an automatic reply and of the notice that one came back the agent sees nothing, not even that there is one. Its own email that came back stands there with the word that it did not arrive.
 
 **When email is turned off** a turn that begins has none of these tools. One under way hears it at its next call, or within seconds where it waits for the check, and so does any turn while email is [stopped](#stopping-it-at-once). What an agent wrote is saved, and leaves once there is email again.
 
