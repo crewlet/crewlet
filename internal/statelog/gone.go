@@ -264,6 +264,12 @@ func (s *SpokeAgainst) Eviction(stream, node string) time.Time {
 	return s.at[peerOn{stream, node}]
 }
 
+// Stands is whether tomb, on stream, lets others go on without what its node had: whoever made it was told what it gives up, and
+// the node's row, as it last read, doesn't speak against it. By the log's last eviction of that node, which a new one replaces.
+func (s *SpokeAgainst) Stands(stream string, tomb Tombstone) bool {
+	return !sameEviction(s.Eviction(stream, tomb.NodeID), tomb.At)
+}
+
 // Remember notes that node's row on stream speaks against the eviction stored at at, or none where that is zero.
 func (s *SpokeAgainst) Remember(stream, node string, at time.Time) {
 	if s == nil {

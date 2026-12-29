@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -761,4 +762,89 @@ func TestAHealthyFleetKeepsNothingOfItsPeersRows(t *testing.T) {
 		t.Errorf("a start and a hundred beats read what is kept %d times and write it %d times, want once and never", reads, writes)
 	}
 	p.refuses("beside a level peer", false)
+}
+
+// readsTo writes node-x's row on the tracker's log at at, as a node that read it to there does, asking what becomes of more as asks says.
+func (p *besidePeer) readsTo(at coord.DomainPosition, asks *bool) {
+	p.t.Helper()
+	at.Asks = asks
+	at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
+	row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): at}}
+	if err := p.back.Fleet.PutPositions(p.t.Context(), row); err != nil {
+		p.t.Fatal(err)
+	}
+	p.beats()
+}
+
+// removesX asks for node-x's removal, and has what comes of it.
+func (p *besidePeer) removesX(ask NodeRemovalAsk) (NodeRemovalSaid, error) {
+	ask.Node, ask.By = "node-x", ada
+	return p.e.NodeRemovals().Remove(p.t.Context(), ask)
+}
+
+// A REMOVAL GIVES NOTHING UP THAT NOBODY NAMED: of a node that went on after its eviction it says what that had read and the log doesn't
+// hold, and takes somebody's word for it, whether the node's row reads, went bad, or went bad before this node was started again. Every log
+// has that node evicted already, so no new eviction gives it up. Once the word is given and the removal is over beside a row that can't be
+// read, the refusal that rested on it ends. What a new eviction gave up is named to nobody again.
+//
+// Mutations: pass over each log that has the node evicted; name what an eviction gave up that stands.
+func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
+	t.Parallel()
+	went := func(t *testing.T) *besidePeer {
+		t.Helper()
+		p := startsBesideAPeer(t, rowRefusals[1])
+		p.readsTo(p.level, nil)
+		evictsX(t, p.e)
+		p.beats()
+		p.refuses("beside a level peer that is evicted", false)
+		at := p.level
+		at.Generation++
+		at.Seq += 10
+		at.CheckpointStoredAt = at.CheckpointStoredAt.Add(-time.Hour) // a record that the log lost is one of some time ago
+		p.readsTo(at, nil)
+		p.refuses("once the peer went on", true)
+		return p
+	}
+	named := func(p *besidePeer, when string, want bool) {
+		t.Helper()
+		loss, what := losesOnceDown(p.t, p.e, "node-x")
+		of := fmt.Sprintf("it had read %s up to record %d of generation 1", worklet.Domain{}.Stream().Name, p.level.Seq+10)
+		if (loss == coord.LosesCopies) != want || strings.Contains(fmt.Sprint(what), of) != want {
+			p.t.Errorf("%s its removal loses %q: %q, want it to name that %s: %v", when, loss, what, of, want)
+		}
+		if _, err := p.removesX(NodeRemovalAsk{Check: true}); err == nil == want {
+			p.t.Errorf("%s its removal without a word for that is answered %v, want a refusal: %v", when, err, want)
+		}
+	}
+	t.Run("given up by the removal", func(t *testing.T) {
+		t.Parallel()
+		p := went(t)
+		named(p, "while its row reads", true)
+		unreadRow(t, p.back, "node-x", true)
+		p.beats()
+		named(p, "once its row can't be read", true)
+		p.starts()
+		named(p, "started again beside that row", true)
+		p.refuses("started again beside that row", true)
+
+		if _, err := p.removesX(NodeRemovalAsk{WithoutCopies: true}); err != nil {
+			t.Fatalf("the removal with somebody's word for the loss is refused: %v", err)
+		}
+		waitUntil(t, time.Minute, "the removal to be over", func() bool {
+			is, _, err := p.back.Fleet.NodeRemoval(t.Context(), "node-x")
+			return err == nil && is.Step == coord.RemovalOut
+		})
+		p.beats()
+		p.refuses("once it is removed", false)
+		p.keeps("once it is removed")
+	})
+	t.Run("given up by a new eviction", func(t *testing.T) {
+		t.Parallel()
+		p := went(t)
+		unreadRow(t, p.back, "node-x", true)
+		p.beats()
+		evictsX(t, p.e)
+		p.beats()
+		named(p, "evicted again", false)
+	})
 }

@@ -1835,7 +1835,7 @@ func (e *Engine) readMoreOf(ctx context.Context, rows []coord.NodePositions, ids
 	if err != nil {
 		return nil
 	}
-	return s.ReadMore(ctx, rows, e.readEvictions(ctx), ids)
+	return s.ReadMore(ctx, rows, e.standingEvictions(ctx, s), ids)
 }
 
 // holdersOfData is [stateLog.Holders], and the one answer that nobody can tell on a node that keeps no state logs.

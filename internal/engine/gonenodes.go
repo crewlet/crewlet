@@ -88,10 +88,21 @@ func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (m
 
 // readEvictions is whom each state log has evicted, as this node has it now.
 func (e *Engine) readEvictions(ctx context.Context) logEvictions {
+	return e.evictionsBut(ctx, func(string, statelog.Tombstone) bool { return false })
+}
+
+// standingEvictions is that without each eviction that its node's row spoke against: the node had gone on after it, so nobody
+// was told of what it read and wrote since ([statelog.SpokeAgainst]).
+func (e *Engine) standingEvictions(ctx context.Context, s *stateLog) logEvictions {
+	return e.evictionsBut(ctx, func(stream string, tomb statelog.Tombstone) bool { return !s.against.Stands(stream, tomb) })
+}
+
+// evictionsBut is whom each state log has evicted, leaving out those that out names, by the log's stream.
+func (e *Engine) evictionsBut(ctx context.Context, out func(stream string, tomb statelog.Tombstone) bool) logEvictions {
 	evicted := logEvictions{}
 	for _, domain := range registeredDomains() {
 		if tombs, read := logTombstones(ctx, e.backends.Store, domain, e.runningOf(domain), 0); read {
-			evicted.landed(domain.Name(), tombs)
+			evicted.landed(domain.Name(), slices.DeleteFunc(tombs, func(tomb statelog.Tombstone) bool { return out(domain.Stream().Name, tomb) }))
 		}
 	}
 	return evicted
