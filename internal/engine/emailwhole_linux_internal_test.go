@@ -110,9 +110,8 @@ func (m lenient) Complete(ctx context.Context, req llm.Request) (*llm.Completion
 // look like one are ordinary ones in both. Of the two signs that nobody sees, the one that a heart needs
 // reaches her and the other one doesn't, and the check is told of each.
 //
-// Everything of it is real but the models, the DNS, and where the other server stands.
-//
-// The settings write the company's names in capitals, which makes them no other names.
+// Everything of it is real but the models, the DNS, and where the other server stands. The settings write the
+// company's names in capitals, which makes them no other names.
 func TestAStrangersEmailIsAnswered(t *testing.T) {
 	t.Parallel()
 	const (
