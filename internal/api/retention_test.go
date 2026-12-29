@@ -1068,14 +1068,26 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	// So is how much evicted nodes had written in the generations it skipped.
 	node.plan.GivenUp, node.plan.VoidOfEvicted = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}, 7
 	node.plan.OpenerGone = 2
+	node.plan.NewestVoid, node.plan.VoidWriters = &statelog.TailRecord{Seq: 9}, []string{"node-d"}
 	_, body = call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
 		"&confirm=2023-11-14T22:13:20Z&force=true")
 	past, _ := body["given_up"].([]any)
 	if len(past) != 1 || past[0].(map[string]any)["node"] != "node-c" {
 		t.Errorf("a forced reanchor answers %v, want node-c named as gone past", body)
 	}
+	if body["rows_unread"] != nil {
+		t.Errorf("a reanchor that read every row answers %v as unread", body["rows_unread"])
+	}
+	node.plan.Unread = []string{"node-x"}
+	if _, unread := call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+		"&confirm=2023-11-14T22:13:20Z&force=true"); fmt.Sprint(unread["rows_unread"]) != "[node-x]" {
+		t.Errorf("a reanchor past a node whose row can't be read answers %v, want it named", unread)
+	}
 	if body["void_of_evicted"] != float64(7) {
 		t.Errorf("a reanchor that skipped 7 records of evicted nodes answers %v", body)
+	}
+	if writers, _ := body["void_writers"].([]any); len(writers) != 1 || writers[0] != "node-d" {
+		t.Errorf("a reanchor that skipped records of node-d's answers %v, want it named", body["void_writers"])
 	}
 	if body["opener_gone"] != float64(2) {
 		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)

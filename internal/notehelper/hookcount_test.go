@@ -2,9 +2,10 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,18 +19,21 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
+// museAnswered is the line of a Muse Code session's record that a request was answered.
+const museAnswered = `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_completed"}}}` + "\n"
+
 // EACH HARNESS REPORTS WHAT ITS RUN HAS LEFT UNDER ITS CAP, off the record it is
-// counted by: agy's stream's responses done, never a checkpoint; Muse's traces, never
-// its summaries, past each record's lines at the launch, its sub-agents' too, a
-// line past the engine's bound by either end, unknown where a session event's show
-// none; Grok's agents' steps past each daemon log's size at the launch, a subagent's
-// too, never a request, an unlisted log whole, one gone passed over; none uncapped.
+// counted by: agy's requests, its hooks' own count of them; Muse's traces, never its
+// summaries, past each record's lines at the launch, its sub-agents' and theirs too,
+// unknown where a session event's show none; Grok's agents' steps past each daemon log's
+// size at the launch, never a request, an unlisted log whole, one gone passed over; none
+// uncapped. THE LAST REQUEST ALLOWED leaves one until it is answered.
 //
-// Mutations: agy's or Muse's line past the bound uncounted, one within it skipped,
-// or Muse's showing no trace counted as none; agy's checkpoints counted, or a
-// step not done, past the bound too; a long line read off its head; Grok's requests counted, a
-// subagent's not, no step as 0, a log read whole or one gone failing; Muse's
-// earlier lines or summaries counted, its child not.
+// Mutations: a line past the bound uncounted, one within it skipped, or read off its
+// head; agy's count unknown before its first request; Grok's requests counted, a
+// subagent's not, a log read whole or one gone failing; Muse's earlier lines or summaries
+// counted, its child not, or whole where nothing counted its lines, or no trace as none;
+// none left as the last is asked, one past the cap, or as another agent is answered.
 func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 	t.Parallel()
 	trace := `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_input_trace_recorded"}}}` + "\n"
@@ -37,6 +41,53 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 		`"diagnostics":[{"reason":"summary_call_metrics","message":"{\"provider_calls\":2}"}]}}}` + "\n"
 	step := `@anysphere/agent: Running step {"loop":"local_loop","action":"userMessageAction"}` + "\n"
 	subagentStep := `@anysphere/agent: Running step {"loop":"local_loop","toolName":"TASK","toolId":"call_1"}` + "\n"
+	answered := func(who string) string { return `xai-grok-agent-host usage {"conversationId":"` + who + `"}` + "\n" }
+	// Two agents of a Grok run, both asked once and the main one answered.
+	both := grokTurnPrefix + `{"conversationId":"main"}` + "\n" + grokTurnPrefix + `{"toolId":"call_1","conversationId":"sub"}` + "\n" +
+		step + subagentStep + answered("main")
+	grokOf := func(limit int, log string) func(t *testing.T, ask stopAsk) {
+		return func(t *testing.T, ask stopAsk) {
+			b := newGrokBox(t)
+			logs := t.TempDir()
+			write(t, filepath.Join(logs, "daemon-1.log"), log)
+			b.f.limit, b.f.daemonLogs, b.f.home, b.f.daemonStart = limit, logs, logs, filepath.Join(t.TempDir(), "daemon-start")
+			write(t, b.f.daemonStart, "")
+			b.fire(t.Context(), ask, b.stop)
+		}
+	}
+	// A Muse run whose main agent was answered once and whose sub-agent's record is own,
+	// its records' lines at the launch counted or not.
+	museOf := func(limit int, own string, counted bool) func(t *testing.T, ask stopAsk) {
+		return func(t *testing.T, ask stopAsk) {
+			f, dir := museStopBox(t), t.TempDir()
+			main := filepath.Join(dir, "session.jsonl")
+			write(t, main, trace+museAnswered)
+			write(t, f.pointer, main+"\n0\n")
+			write(t, filepath.Join(dir, "subagent", "c1", "session.jsonl"), own)
+			f.limit, f.childLines = limit, filepath.Join(dir, "child-lines")
+			if counted {
+				write(t, f.childLines, "")
+			}
+			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
+		}
+	}
+	// An Antigravity CLI run of three requests, the last of them id's, whose transcript is
+	// own, the sub-agents in killed killed since.
+	agyOf := func(limit int, id, own string, killed ...string) func(t *testing.T, ask stopAsk) {
+		return func(t *testing.T, ask stopAsk) {
+			b := newAgyBox(t)
+			b.capped(t, limit, 3)
+			b.starts(t, b.kept, agySub, "helper", 1, 0)
+			b.starts(t, agyKept(b.f.dir, agySub), agyNested, "its own", 1, 0)
+			b.said(t, id, agyTurn{Asking: true, From: 1}, 0)
+			write(t, agyKept(b.f.dir, id).transcript(), own)
+			for _, sub := range killed {
+				b.kills(t, b.kept, sub)
+			}
+			b.fire(t.Context(), ask, b.stop)
+		}
+	}
+	agyReply := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"words"}` + "\n"
 	usage := `xai-grok-agent-host usage {"usage":{"invocationId":"t","usage":{"inputTokens":9,"outputTokens":1}}}` + "\n"
 	compacting := `summarization-handler: [summarization-handler] Attempt started {"loop":"local_loop"}` + "\n"
 	for _, tc := range []struct {
@@ -45,24 +96,14 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 		want *int
 	}{
 		{name: "agy", want: new(6), fire: func(t *testing.T, ask stopAsk) {
-			if engineLineBytes != sandbox.MaxFileBytes {
-				t.Errorf("agy's count reads a line whole within %d bytes, the engine's within %d",
-					engineLineBytes, sandbox.MaxFileBytes)
-			}
-			f, stop, _ := agyStopBox(t, 7)
-			f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
-			write(t, f.stream, strings.Join([]string{agyStreamLine("user_input", "DONE", ""),
-				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("tool", "ACTIVE", ""),
-				agyStreamLine("tool", "DONE", ""), agyStreamLine("agent_response", "ERROR", ""),
-				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("checkpoint", "DONE", ""),
-				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", engineLineBytes)),
-				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", engineLineBytes*2/3)),
-				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", engineLineBytes)),
-				`{"event":"step_update","step_update":{"text_delta":"` + strings.Repeat("x", engineLineBytes) +
-					`","step_type":"agent_response"}}` + "\n",
-				agyStreamLine("agent_response", "DONE", ""), `{"event":"result","result":{"status":"SUCCESS"}}` + "\n"},
-				""))
-			fireOn(t.Context(), agyHook, f, ask, stop, hookEnv)
+			b := newAgyBox(t)
+			b.capped(t, 10, 4)
+			b.fire(t.Context(), ask, b.stop)
+		}},
+		{name: "agy, before any request", want: new(10), fire: func(t *testing.T, ask stopAsk) {
+			b := newAgyBox(t)
+			b.f.stepCap = 10
+			b.fire(t.Context(), ask, b.stop)
 		}},
 		{name: "grok", want: new(7), fire: func(t *testing.T, ask stopAsk) {
 			b := newGrokBox(t)
@@ -110,7 +151,22 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 			b := newGrokBox(t)
 			b.fire(t.Context(), ask, b.stop)
 		}},
-		{name: "muse", want: new(6), fire: func(t *testing.T, ask stopAsk) {
+		{name: "agy, its last request being answered", want: new(1), fire: agyOf(3, agySub, "")},
+		{name: "agy, its last request answered", want: new(0), fire: agyOf(3, agySub, agyReply)},
+		{name: "agy, one past its cap being answered", want: new(0), fire: agyOf(2, agySub, "")},
+		{name: "agy, its last request a sub-agent's sub-agent's", want: new(1), fire: agyOf(3, agyNested, "")},
+		{name: "agy, its last request a killed sub-agent's", want: new(0), fire: agyOf(3, agySub, "", agySub)},
+		{name: "grok, its last request being answered", want: new(1), fire: grokOf(2, both)},
+		{name: "grok, its last request answered", want: new(0), fire: grokOf(2, both+answered("sub"))},
+		{name: "grok, one past its cap being answered", want: new(0), fire: grokOf(1, both)},
+		{name: "muse, its last request being answered", want: new(1), fire: museOf(2, trace, true)},
+		{name: "muse, its last request answered", want: new(0), fire: museOf(2, trace+museAnswered, true)},
+		{name: "muse, one past its cap being answered", want: new(0), fire: museOf(1, trace, true)},
+		{name: "muse, its sub-agents' lines not counted", want: new(9), fire: museOf(10, trace, false)},
+		{name: "muse", want: new(5), fire: func(t *testing.T, ask stopAsk) {
+			if engineLineBytes != sandbox.MaxFileBytes {
+				t.Errorf("a count reads a line whole within %d bytes, the engine's within %d", engineLineBytes, sandbox.MaxFileBytes)
+			}
 			f := museStopBox(t)
 			dir := t.TempDir()
 			main := filepath.Join(dir, "session.jsonl")
@@ -126,8 +182,12 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 			write(t, f.pointer, main+"\n1\n")
 			child := filepath.Join(dir, "subagent", "c1", "session.jsonl")
 			write(t, child, trace+trace)
-			f.limit, f.children = 10, filepath.Join(dir, "children")
-			write(t, f.children, "1 "+child+"\n")
+			// ITS OWN SUB-AGENT'S, begun since, and what is no record.
+			write(t, filepath.Join(filepath.Dir(child), "subagent", "c2", "session.jsonl"), trace)
+			write(t, filepath.Join(filepath.Dir(child), "notes.jsonl"), trace)
+			f.limit, f.childLines = 10, filepath.Join(dir, "child-lines")
+			// ITS PATH AS THE SCRIPT SPELLS IT, by the home's own name, a slash doubled in it.
+			write(t, f.childLines, "       1 "+dir+"//subagent/c1/session.jsonl\n       1 total\n")
 			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
 		}},
 		{name: "muse, an event past the bound showing no trace", fire: func(t *testing.T, ask stopAsk) {
@@ -201,7 +261,7 @@ func TestTheHookCountsEveryRecordedGrokLogsStepsAsTheEngineDoes(t *testing.T) {
 		logs, start := t.TempDir(), filepath.Join(t.TempDir(), "daemon-start")
 		write(t, filepath.Join(logs, "daemon-1.log"), string(log))
 		write(t, start, "")
-		if n, err := newGrokDaemonCount(start, logs, logs, "s").count(); n != want || err != nil {
+		if n, _, err := newGrokDaemonCount(start, logs, logs, "s").count(); n != want || err != nil {
 			t.Errorf("%s: the hook counted %d (%v), want its %d steps", name, n, err, want)
 		}
 	}
@@ -212,53 +272,56 @@ func TestTheHookCountsEveryRecordedGrokLogsStepsAsTheEngineDoes(t *testing.T) {
 	}
 }
 
-// AN AGY STOP COUNTS THE REQUESTS ITS STREAM HAS NOT WRITTEN YET: while a
-// background command runs, agy's stream stops at the command's `tool ACTIVE`
-// step (measured on 1.5.30), so the Stop counts the PreInvocation firings
-// whose requests were sent, over the run's turns (invocationNum runs on), or
-// the stream's own steps where that is larger, a checkpoint counted by
-// neither; a firing the cap stops is no request.
+// EVERY RECORDED STEP IS BEING ANSWERED FROM ITS OWN LINE TO ITS ANSWER'S, and over
+// before its agent's next, in each Grok Build log and Muse Code session recorded: so a run
+// at its cap has a step left for as long as its last one takes.
 //
-// Mutations: the stream alone counted; the firings alone; a capped firing
-// recorded, or none; the checkpoints counted beside the firings.
-func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
+// Mutations, each red: open no step, or close none; close a Muse step at its answer alone,
+// or at its thread's end alone; take the call a Grok sub-agent was started by for its
+// conversation.
+func TestEveryRecordedStepIsBeingAnsweredUntilItsAnswer(t *testing.T) {
 	t.Parallel()
-	frozen := agyStreamLine("user_input", "DONE", "") + agyStreamLine("checkpoint", "DONE", "") +
-		agyStreamLine("agent_response", "DONE", "") + agyStreamLine("tool", "ACTIVE", "")
-	for _, tc := range []struct {
-		name    string
-		stream  string
-		invoked []int // each PreInvocation's invocationNum, in turn
-		want    int
-	}{
-		{name: "three sent, one stopped at the cap, the stream frozen", stream: frozen,
-			invoked: []int{0, 1, 2, 10}, want: 10 - 3},
-		{name: "fewer recorded than the stream shows", stream: frozen + agyStreamLine("agent_response", "DONE", ""),
-			invoked: []int{0}, want: 10 - 2},
+	type steps interface {
+		line([]byte)
+	}
+	grok := func() (steps, func() (int, bool)) {
+		g := newGrokDaemonCount("", "", "", "s")
+		return g, func() (int, bool) { return g.steps, len(g.open) > 0 }
+	}
+	muse := func() (steps, func() (int, bool)) {
+		m := &museThreadSteps{}
+		return m, func() (int, bool) { return m.n, m.open }
+	}
+	for pattern, count := range map[string]func() (steps, func() (int, bool)){
+		"grok/*/*.daemon-log.txt": grok, "muse/*/*.jsonl.gz": muse, "muse/*/*/*.jsonl.gz": muse,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
-				ask := (&stopRig{}).ask(e)
-				f, stop, _ := agyStopBox(t, 7)
-				f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
-				f.fired = filepath.Join(t.TempDir(), "agy-fired")
-				write(t, f.stream, tc.stream)
-				for _, n := range tc.invoked {
-					fireOn(t.Context(), agyHook, f, ask,
-						`{"hookEventName":"PreInvocation","invocationNum":`+strconv.Itoa(n)+`}`, hookEnv)
+		recorded, err := filepath.Glob(filepath.Join("..", "sandbox", "executor", "testdata", filepath.FromSlash(pattern)))
+		if err != nil || len(recorded) == 0 {
+			t.Fatalf("no recording matches %s (%v)", pattern, err)
+		}
+		for _, path := range recorded {
+			raw, err := os.ReadFile(path)
+			if err == nil && strings.HasSuffix(path, ".gz") {
+				var zr *gzip.Reader
+				if zr, err = gzip.NewReader(bytes.NewReader(raw)); err == nil {
+					raw, err = io.ReadAll(zr)
 				}
-				fireOn(t.Context(), agyHook, f, ask, stop, hookEnv)
-				tries := e.all()
-				if len(tries) != 1 {
-					t.Fatalf("the Stop reported %d times, want once", len(tries))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			read, now := count()
+			was, seen := false, ""
+			for line := range bytes.Lines(raw) {
+				read.line(line)
+				if _, open := now(); open != was {
+					was, seen = open, seen+map[bool]string{true: "+", false: "-"}[open]
 				}
-				if got := tries[0].report.StepsLeft; leftOf(got) != tc.want {
-					t.Errorf("the report has %v steps left, want %d", leftOf(got), tc.want)
-				}
-			})
-		})
+			}
+			if n, _ := now(); n == 0 || seen != strings.Repeat("+-", n) {
+				t.Errorf("%s: its %d steps open and close as %q, want each closed before the next", path, n, seen)
+			}
+		}
 	}
 }
 
@@ -268,6 +331,31 @@ func leftOf(n *int) any {
 		return "none"
 	}
 	return *n
+}
+
+// THE ENGINE HEARS AT ONCE THAT THE LAST REQUEST UNDER THE CAP WAS ANSWERED: a report says
+// one step is left until then, since to end the run would cut that answer, and while the
+// engine holds nothing else brings it another.
+//
+// Mutations, each red: look by the exact count, none left from the start; report by it.
+func TestTheEngineHearsThatTheLastRequestWasAnswered(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":3600}`), told(`{"do":"end","why":"spent"}`)}}
+		start := time.Now()
+		steps := &capSteps{limit: 3, made: func() (int, bool, error) { return 3, time.Since(start) < time.Minute, nil }}
+		look := func(context.Context) ([]heldWork, error) { return []heldWork{{ID: "1", Kind: "subagent"}}, nil }
+		word, _ := (&stopRig{}).ask(e).ask(t.Context(), hookFlags(t, t.TempDir()), takeConfig{}, io.Discard, "grok-hook", look, steps)
+		var left []any
+		var heard time.Duration
+		for _, try := range e.all() {
+			left, heard = append(left, leftOf(try.report.StepsLeft)), try.at.Sub(start)
+		}
+		if word.Do != "end" || !reflect.DeepEqual(left, []any{1, 0}) || heard > time.Minute+10*time.Second {
+			t.Errorf("told %q after reports of %v steps left, the last %v in; want the end after 1 and 0, within a look of "+
+				"the answer, a minute in", word.Do, left, heard)
+		}
+	})
 }
 
 // A COUNT THAT NEVER READS GIVES THE ASK UP, as a look that never reads does:
@@ -292,16 +380,16 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
 				f := hookFlags(t, t.TempDir())
 				counts := 0
-				left := hookLeft(10, func() (int, error) {
+				steps := &capSteps{limit: 10, made: func() (int, bool, error) {
 					if counts++; counts <= tc.failing {
-						return 0, errors.New("no record yet")
+						return 0, false, errors.New("no record yet")
 					}
-					return 3, nil
-				})
+					return 3, false, nil
+				}}
 				look := func(context.Context) ([]heldWork, error) { return []heldWork{{ID: "1", Kind: "shell"}}, nil }
 				var errs bytes.Buffer
 				start := time.Now()
-				word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, takeConfig{}, &errs, "grok-hook", look, left)
+				word, _ := (&stopRig{}).ask(e).ask(t.Context(), f, takeConfig{}, &errs, "grok-hook", look, steps)
 				tries := e.all()
 				switch {
 				case !tc.asked && (word.Do != "none" || len(tries) != 0 ||
@@ -318,14 +406,6 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 			})
 		})
 	}
-}
-
-// agyStreamLine is one line of an agy job's stream: a step of type and state, its
-// text delta text.
-func agyStreamLine(typ, state, text string) string {
-	line, _ := json.Marshal(map[string]any{"event": "step_update", "step_update": map[string]any{
-		"conversation_id": "c0ffee00", "state": state, "step_type": typ, "text_delta": text}})
-	return string(line) + "\n"
 }
 
 // THE HOOK COUNTS THE GROK LOGS THE ENGINE CHARGES, where ~/.grok leads out of the
@@ -388,7 +468,7 @@ func TestTheHookCountsTheGrokLogsOfItsBoxsHome(t *testing.T) {
 				sizes = strconv.Itoa(len(log)) + " daemon-2.log\n"
 			}
 			write(t, start, sizes)
-			n, err := newGrokDaemonCount(start, logs, filepath.Join(root, "linked", "h1", "home"), "s").count()
+			n, _, err := newGrokDaemonCount(start, logs, filepath.Join(root, "linked", "h1", "home"), "s").count()
 			if errors.Is(err, errCountUnknown) != tc.unknown || !tc.unknown && (n != tc.want || err != nil) {
 				t.Errorf("the hook counted %d (%v), want %d, unknown: %v", n, err, tc.want, tc.unknown)
 			}

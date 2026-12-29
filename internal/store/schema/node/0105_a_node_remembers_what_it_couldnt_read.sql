@@ -1,0 +1,14 @@
+-- Which witness couldn't be read, where nobody can say how far this node had read a log.
+--
+-- # What was missing
+--
+-- unread says why, and not whose word is missing. So a node that asks because its own row in the positions register
+-- couldn't be read dropped the question at its next start wherever a snapshot of its reads, which answers for a manifest
+-- alone, and spoke of a snapshot where there is none.
+--
+-- # The shape
+--
+-- unread_of names it, by statelog.ReadWitness, beside a word in unread and empty otherwise.
+--
+-- WHO HAS TO AGREE ON IT: this node alone, as on all of statelog_read_to.
+ALTER TABLE statelog_read_to ADD COLUMN unread_of TEXT NOT NULL DEFAULT '';

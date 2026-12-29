@@ -1,0 +1,10 @@
+# codex 0.180.0 on gpt-6.3-astra, its first model, against a stand-in that answers each request with a usage of its
+# own, run as the runner's script runs it. Such a model's sub-agents (v2) are named by a path, and a rollout of theirs
+# opens with a copy of their caller's lines up to the call that started them, then a turn_aborted of the caller's turn,
+# though that goes on: `subagent_history_start_ordinal`, in the first line, is where its own begin. The copy leaves out
+# the call's result and every token_usage_record. 0.171.0 writes the same of its own first model, gpt-6.2-sol.
+stopped	the main agent stops its sub-agent (interrupt_agent) 1.1 s into `sleep 20`: the call's result is `aborted by user
+	after 1.1s`, then turn_aborted, and nothing is asked past either; the command ends with the run
+left	the main agent leaves `sleep 2` running, which ends by itself in the next turn, and starts a sub-agent that leaves
+	`sleep 1000`, which ends with the run; the next turn is the runner's, on what the sub-agent answered
+# Trimmed to the lines the runner's readers look at; ids and paths made plain.

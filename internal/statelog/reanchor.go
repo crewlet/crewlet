@@ -290,10 +290,13 @@ type ReanchorInputs struct {
 	// which its record says ([Decided.From]).
 	Through []uint32
 
-	// RegisterReadable reports whether the register could be listed at
-	// all. When it could not, the comparison above cannot be made and only
-	// an explicit force proceeds.
+	// RegisterReadable reports whether every row of the register could be
+	// read. Where not, the comparison above leaves out UnreadRows, or
+	// everybody where the store didn't answer, and only an explicit force proceeds.
 	RegisterReadable bool
+
+	// UnreadRows is the other nodes whose row is there and can't be read. Everybody else's counts as ever.
+	UnreadRows []string
 
 	// FloorUnread is why the trim's floor couldn't be read, nil where it was: whether the trim removed the
 	// record of a later generation isn't known then, and only an explicit force opens the next.
@@ -1068,8 +1071,9 @@ type ReanchorPlan struct {
 	// VoidOfEvicted is how many records of evicted nodes it makes void as well, where the
 	// facts counted them to the end ([SkippedRecords.Evicted]).
 	VoidOfEvicted int
-	// NewestVoid is the newest of those, also where they weren't counted to the end.
-	NewestVoid *TailRecord
+	// NewestVoid is the newest of those and VoidWriters whose they are, also where they weren't counted to the end.
+	NewestVoid  *TailRecord
+	VoidWriters []string
 
 	// Refused is the refused writes that it leaves out behind an earlier reanchor's record that a trim took,
 	// nil for none ([VoidBehind.Refused]). Nobody was asked, so the answer is what says it.
@@ -1110,6 +1114,10 @@ type ReanchorPlan struct {
 	// [ReanchorGuard.Force]. Each adopts though nobody else holds what it does
 	// ([GivenUp.Covers]). A peer whose rows the log holds needs no naming ([DecidedBy]).
 	GivenUp []GivenUp
+
+	// Unread is who else it went past there, by a row that can't be read ([ReanchorInputs.UnreadRows]): nobody can say how far
+	// such a node had read.
+	Unread []string
 
 	// StaleAfter is, for the RESTORED case, the sequence of the generation
 	// record the transition appended, else zero. A record after it written
@@ -1659,6 +1667,9 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		return ReanchorPlan{}, in.losing(discards)
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
+		if in.goesOn() {
+			refusal = in.besideUnread(refusal, in.surpassed())
+		}
 		return ReanchorPlan{}, refusal
 	}
 	if which == ReanchorReplaced {
@@ -1669,9 +1680,16 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		return ReanchorPlan{}, in.losing(discards)
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, in.withReadElsewhere(refusal)
+		return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal), in.surpassed())
 	}
 	if in.ClaimsIdentity && !guard.Force {
+		if len(in.UnreadRows) > 0 {
+			var floor error
+			if in.FloorUnread != nil {
+				floor = in.unnumbered()
+			}
+			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(in.surpassed()), floor)
+		}
 		if !in.RegisterReadable {
 			return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, " +
 				"so whether this is the most caught-up node is unknown, and " +
@@ -1720,11 +1738,48 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	if !in.Skipped.AtLeast {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
-	plan.NewestVoid = in.Skipped.NewestEvicted
+	plan.NewestVoid, plan.VoidWriters = in.Skipped.NewestEvicted, in.Skipped.EvictedWriters
 	if guard.Force {
-		plan.GivenUp = in.givenUp()
+		plan.GivenUp, plan.Unread = in.givenUp(), in.UnreadRows
 	}
 	return plan, nil
+}
+
+// besideUnread is refusal, which the force flag accepts and which may be nil, with what that flag gives up besides where rows of
+// the register can't be read: what more says, and what only the nodes of those rows hold. ONE ANSWER NAMES EVERYBODY, or
+// whoever passed the flag for a row that can't be read would learn afterwards of a node whose row reads.
+func (in ReanchorInputs) besideUnread(refusal error, more ...error) error {
+	if len(in.UnreadRows) == 0 || !in.ClaimsIdentity {
+		return refusal
+	}
+	for _, also := range more {
+		if said, told := Tell(also); told {
+			refusal = joined(refusal, said)
+		}
+	}
+	had, hold := "it", "it holds"
+	if len(in.UnreadRows) > 1 {
+		had, hold = "each of them", "they hold"
+	}
+	return joined(refusal, fmt.Sprintf("%s, so nobody can say how far %s had read this log. %s. Re-run with the force flag if "+
+		"it's accepted that what only %s is lost", rowsUnread(in.UnreadRows), had, rowsReadAgain(in.UnreadRows), hold))
+}
+
+// rowsUnread is that the rows of nodes can't be read.
+func rowsUnread(nodes []string) string {
+	if len(nodes) == 1 {
+		return nodes[0] + "'s row in the positions register can't be read"
+	}
+	return fmt.Sprintf("the rows of %s in the positions register can't be read", words.And(nodes))
+}
+
+// rowsReadAgain is how they read again.
+func rowsReadAgain(nodes []string) string {
+	if len(nodes) == 1 {
+		return fmt.Sprintf("Start %s, which writes it again. If it runs already, it is a newer build than this node: upgrade this one", nodes[0])
+	}
+	return fmt.Sprintf("Start each of %s, which writes its row again. One that runs already is a newer build than this node: "+
+		"upgrade this one", words.And(nodes))
 }
 
 // served is whether these facts are the [ReanchorServed] case.
@@ -1736,8 +1791,13 @@ func (in ReanchorInputs) served() bool {
 // permitServed is [PermitReanchor] for the SERVED case. A PEER THAT MAY HOLD MORE COMES FIRST all the same: going on here
 // gives that up on this node. Nothing else a reanchor asks about is lost, since no record becomes void.
 func (in ReanchorInputs) permitServed(guard ReanchorGuard) (ReanchorPlan, error) {
-	if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, refusal
+	if refusal := in.withReadElsewhere(in.surpassed()); !guard.Force {
+		if len(in.UnreadRows) > 0 {
+			return ReanchorPlan{}, in.losing(in.besideUnread(refusal))
+		}
+		if refusal != nil {
+			return ReanchorPlan{}, refusal
+		}
 	}
 	if !in.RegisterReadable && !guard.Force {
 		return ReanchorPlan{}, in.losing(refuseReanchor("the positions register couldn't be read whole, so whether another node " +
@@ -1747,7 +1807,7 @@ func (in ReanchorInputs) permitServed(guard ReanchorGuard) (ReanchorPlan, error)
 		return ReanchorPlan{}, in.losing(nil)
 	}
 	return ReanchorPlan{Generation: in.Generation, Case: ReanchorServed, Cursor: in.Position, From: in.Generation,
-		ReadBefore: in.ReadBefore, ServedBy: in.servedBy(), WritesWaitOn: in.waitsOn}, nil
+		ReadBefore: in.ReadBefore, ServedBy: in.servedBy(), WritesWaitOn: in.waitsOn, Unread: in.UnreadRows}, nil
 }
 
 // through is the generations the rows of plan's went through: those of the one it opens another over, and 0,
@@ -1818,11 +1878,14 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	if (in.Followed.Unseen || in.Followed.Asks()) && !guard.Force {
 		// WHAT IT ASKS ABOUT may be in the rows of a peer that counts.
 		if refusal := in.heldFurther(); refusal != nil {
-			return ReanchorPlan{}, in.withReadElsewhere(refusal)
+			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal))
 		}
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {
-		return ReanchorPlan{}, in.withReadElsewhere(refusal)
+		return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal))
+	}
+	if len(in.UnreadRows) > 0 && !guard.Force {
+		return ReanchorPlan{}, in.besideUnread(in.ReadElsewhere())
 	}
 	if !in.RegisterReadable && !guard.Force {
 		return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, so whether another node " +
@@ -1844,7 +1907,10 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	if !in.Skipped.AtLeast {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
-	plan.NewestVoid = in.Skipped.NewestEvicted
+	plan.NewestVoid, plan.VoidWriters = in.Skipped.NewestEvicted, in.Skipped.EvictedWriters
+	if guard.Force {
+		plan.Unread = in.UnreadRows
+	}
 	if !in.opensOver() {
 		plan.Evicted = in.Followed.Evicted
 		if in.Abandoned > plan.Generation {
@@ -2289,6 +2355,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 				"%d: %w", d.Domain.Name(), gen, err)
 		}
 		plan.VoidOfEvicted, plan.NewestVoid = plan.VoidOfEvicted+landed.Evicted, newerOf(plan.NewestVoid, landed.NewestEvicted)
+		plan.VoidWriters = eachOnce(plan.VoidWriters, landed.EvictedWriters)
 	}
 
 	// FROM HERE ON, NOT THE CALLER'S CONTEXT: the record is on the log, so

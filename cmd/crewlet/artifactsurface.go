@@ -117,10 +117,10 @@ func artifactsGate(e *engine.Engine, boot *config.Bootstrap, arts estate.Artifac
 // ASKED PER REQUEST, for the reason the human write surface asks for its
 // halves per request: Worklet comes up with the node's first company, which a
 // node that booted with none meets after this surface is serving.
-// [engine.Engine.NativeStarted] first, because it is monotonic, so a Worklet
-// read as absent after it is one this company does not run.
+// [engine.Engine.ServesCompany] first, so a Worklet read as absent after it is
+// one this company does not use.
 func companyWorklet(e *engine.Engine) (artifactsapi.WorkItems, error) {
-	if !e.NativeStarted() {
+	if !e.ServesCompany() {
 		return nil, artifactsapi.ErrWorkletNotUp
 	}
 	work, ok := engine.OperatorWork(e)

@@ -483,7 +483,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
 		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "opener_gone", plan.OpenerGone, "gone", plan.Gone.String(), "lost", plan.Lost.String(),
-		"given_up", words.And(givenUpNodes(plan.GivenUp)))
+		"given_up", words.And(givenUpNodes(plan.GivenUp)), "rows_unread", words.And(plan.Unread))
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
 		"cursor": plan.Cursor,
@@ -508,7 +508,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	if plan.NewestVoid != nil {
 		// NOBODY WAS ASKED, since evicting its writer gave it up, so the answer is what says it.
-		answer["newest_void"] = plan.NewestVoid
+		answer["newest_void"], answer["void_writers"] = plan.NewestVoid, plan.VoidWriters
 	}
 	if plan.Refused != nil {
 		answer["refused_behind"] = plan.Refused
@@ -552,6 +552,10 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// WHOM IT WENT PAST, as it stood when the reanchor ran: one can have come after the
 		// refusal the operator read.
 		answer["given_up"] = plan.GivenUp
+	}
+	if len(plan.Unread) > 0 {
+		// WHOM IT WENT PAST UNSEEN: how far these had read, nobody can say.
+		answer["rows_unread"] = plan.Unread
 	}
 	writeJSON(w, http.StatusOK, answer)
 }

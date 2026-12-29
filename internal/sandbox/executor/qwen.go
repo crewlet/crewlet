@@ -586,7 +586,8 @@ type qwenHelperConfig struct {
 	Kept string `json:"kept"`
 	// Hold is where the helper asks the engine how the run ends, nil for a
 	// run that asks nothing ([holdSettings]); TurnCap the run's cap on its
-	// model requests (0 none), which a report's steps_left counts down.
+	// model requests (0 none), off which the helper tells the steps left: a
+	// report's, and whether a turn Qwen Code opens itself has enough.
 	Hold    *holdSettings `json:"hold,omitempty"`
 	TurnCap int           `json:"turnCap,omitempty"`
 	// Defaults is Crewlet's defaults file ([Paths.QwenSystemDefaults]), which
@@ -740,9 +741,7 @@ func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 		c.Skills = req.SkillLoads.URL
 	}
 	c.Hold = holdSettingsOf(req.Hold, paths.QwenNoteHelper(), paths)
-	if c.Hold != nil {
-		c.TurnCap = max(req.Limits.MaxTurns, 0)
-	}
+	c.TurnCap = max(req.Limits.MaxTurns, 0)
 	return c
 }
 

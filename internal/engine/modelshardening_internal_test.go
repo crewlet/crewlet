@@ -109,7 +109,6 @@ type slowWriter struct {
 	reloads atomic.Int32
 }
 
-func (w *slowWriter) Apply(context.Context, []byte, string, iam.Actor) error { return nil }
 func (w *slowWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor) ([]string, error) {
 	return nil, nil
 }

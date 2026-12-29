@@ -309,6 +309,8 @@ export interface IntegrationsAnswer {
 export interface LinkForm {
   address: string;
   shown: string;
+  /** Whether it is a change's to a repository, which a room previews. */
+  change: boolean;
 }
 
 /** An app that a module connects, as links to it are drawn (`queries.LinkApp`). */
@@ -343,7 +345,18 @@ export interface LinkHost {
   app: LinkApp;
 }
 
+/** The app of an installed module that the company connects (`queries.ModuleApp`). */
+interface ModuleApp {
+  title: string;
+  /** An SVG file somebody else wrote: drawn as an image alone (`ModuleLogo`).
+   *  Empty where the serving node could not read it. */
+  logo: string;
+}
+
 /** The `link_hosts` answer. */
 export interface LinkHostsAnswer {
   hosts: LinkHost[];
+  /** Every connected module's app, with links or without, by the word it goes
+   *  by: its name, or its product's. The atlas's vendors are these words. */
+  apps: Readonly<Record<string, ModuleApp>>;
 }

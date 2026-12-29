@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -52,8 +50,9 @@ const (
 	// that is not the vendor's API.
 	VerifyUnreachable VerifyOutcome = "unreachable"
 
-	// VerifyUnchecked is a credential that cannot be checked ahead without
-	// acting on it. See [Requirement.CheckNote].
+	// VerifyUnchecked is neither a yes nor a no: a credential that cannot be
+	// checked ahead without acting on it ([Requirement.CheckNote]), or a form
+	// that a module's program had nothing to ask the vendor about yet.
 	VerifyUnchecked VerifyOutcome = "unchecked"
 )
 
@@ -147,9 +146,10 @@ type Said string
 
 func (s Said) addTo(v *Verdict) { v.Said = strings.TrimSpace(string(s)) }
 
-// NothingStored is the fact every unreachable verdict ends on: a check stores
-// nothing, and a person reading that the vendor did not answer is owed that.
-var NothingStored = Fact{Label: "Stored", Value: "Nothing"}
+// NothingSaved is what every unreachable verdict's summary ends on: a check stores
+// nothing, and a person reading that the vendor did not answer is owed that, and
+// what to do.
+const NothingSaved = " Nothing was saved. Try again."
 
 // Expiry is a credential's expiry as a verdict says it: the date or "Never",
 // and a warning inside the window every reconcile pass warns in
@@ -191,15 +191,6 @@ type Check struct {
 	// requirement's [Requirement.Default]. Value(Field) is the credential
 	// under check. A field the list does not have answers "".
 	Value func(field string) string
-}
-
-// Secret is the credential under check, for a probe that must keep it out
-// of what it reports.
-func (c Check) Secret() string {
-	if c.Value == nil {
-		return ""
-	}
-	return c.Value(c.Field)
 }
 
 // Probe checks one credential at its vendor with a read-only call.
@@ -249,22 +240,22 @@ func Partly(summary string, details ...Detail) Verdict {
 	return verdict(VerifyPartly, summary, details)
 }
 
-// Refused is the verdict for a credential the vendor answered and refused
-// for a reason the vendor's status cannot carry: a token that authenticates
-// as an account without the role or the scope this integration needs.
+// Refused is the verdict for a credential the vendor answered and refused. Only
+// the vendor's own no is one: a 404 from a wrong address, a 429, a 5xx or a dead
+// connection said nothing about it ([Unreachable]).
 func Refused(summary string, details ...Detail) Verdict {
 	return verdict(VerifyRefused, summary, details)
 }
 
 // Unreachable is the verdict for a vendor that gave no answer about the
-// credential, its facts ending on [NothingStored].
+// credential, its summary ending on [NothingSaved].
 func Unreachable(summary string, details ...Detail) Verdict {
-	return verdict(VerifyUnreachable, summary, append(details, NothingStored))
+	return verdict(VerifyUnreachable, strings.TrimSpace(summary)+NothingSaved, details)
 }
 
-// Unchecked is the verdict for a field that cannot be checked ahead.
-func Unchecked(summary string) Verdict {
-	return verdict(VerifyUnchecked, summary, nil)
+// Unchecked is the verdict for what no vendor was asked about.
+func Unchecked(summary string, details ...Detail) Verdict {
+	return verdict(VerifyUnchecked, summary, details)
 }
 
 // verdict sorts details into their kinds, in the order the probe gave them.
@@ -276,23 +267,6 @@ func verdict(outcome VerifyOutcome, summary string, details []Detail) Verdict {
 	return v
 }
 
-// Failure is how a vendor call ended without an answer to act on, as the
-// vendor package can describe it.
-type Failure struct {
-	// App is the vendor's name as a person reads it: "Linear".
-	App string
-	// Err is what the client returned.
-	Err error
-	// Status is the HTTP status of the vendor's refusal, 0 when there was none
-	// (a transport failure, or a vendor that refuses inside a 200).
-	Status int
-	// Refused is the vendor's own refusal where it carries no status:
-	// a reason in a 200's body. A 401 or 403 needs no help here.
-	Refused bool
-	// Reason is the vendor's own words about the refusal, when it gave any.
-	Reason string
-}
-
 // maxReasonRunes is how much of a vendor's reason a verdict repeats.
 //
 // A reason is shown under a button as part of one sentence, so past a
@@ -302,44 +276,17 @@ type Failure struct {
 // phrase ("Invalid API key", `invalid_auth`, "401 Unauthorized").
 const maxReasonRunes = 200
 
-// checkAddress is what to do about an answer from the wrong address.
-const checkAddress = "Check the address, then test again."
+// Unanswered is the verdict for a vendor that gave no answer, app its name and err
+// what the transport reported.
+func Unanswered(app string, err error) Verdict { return Unreachable(Silence(app, err)) }
 
-// Judge turns a failed vendor call into a verdict.
-//
-// THE CLASSIFICATION IS [integration.Reject]'s, the rule every reconcile pass
-// already applies: 401 and 403 are the vendor refusing the credential, and
-// everything else (a 404 from a wrong address, a 429, a 5xx, a dead
-// connection, an answer that is not the vendor's API) is the vendor not
-// having said anything about it. Reporting those as refusals would send a
-// working key for rotation.
-//
-// secret is the value that was checked, and a reason that repeats it is
-// dropped: a vendor echoing a submitted token into its error is rare and
-// the one place this would put a credential back on a screen.
-func Judge(f Failure, secret string) Verdict {
-	app := f.App
-	switch {
-	case errors.Is(f.Err, context.DeadlineExceeded):
-		return Unreachable(fmt.Sprintf("%s did not answer within %s.", app, statelog.Spoken(VerifyBudget)))
-	case f.Refused || errors.Is(integration.Reject(f.Err, f.Status), integration.ErrCredentialRejected):
-		// THE VENDOR'S OWN WORDS ARE A FACT: they can run to a couple of
-		// hundred characters, and the answer a person needs first is that
-		// the credential was refused.
-		return Refused(app+" refused it.", SaidBy(app, f.Reason, secret))
-	case f.Status == http.StatusTooManyRequests || f.Status >= http.StatusInternalServerError:
-		return Unreachable(fmt.Sprintf("%s answered %s, so it could not say whether this works.",
-			app, statusText(f.Status)))
-	case f.Status != 0:
-		return Unreachable(fmt.Sprintf("%s answered %s at this address.", app, statusText(f.Status)),
-			Warning{Title: "That usually means the address is wrong rather than the credential.", Action: checkAddress})
+// Silence is a sentence about a vendor that gave a check no answer, app its name
+// and err what the transport reported.
+func Silence(app string, err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Sprintf("%s did not answer within %s.", app, statelog.Spoken(VerifyBudget))
 	}
-	var transport *url.Error
-	if errors.As(f.Err, &transport) {
-		return Unreachable(fmt.Sprintf("%s could not be reached: %s.", app, connectionCause(f.Err)))
-	}
-	return Unreachable(app+" answered with something that is not its API.",
-		Warning{Title: "That usually means the address is wrong.", Action: checkAddress})
+	return fmt.Sprintf("%s could not be reached: %s.", app, connectionCause(err))
 }
 
 // sayable is a vendor's reason fit to repeat in a verdict, or "": its
@@ -364,13 +311,6 @@ func sayable(reason string, secrets ...string) string {
 // or an empty fact where it gave none fit to repeat ([sayable]).
 func SaidBy(app, reason string, secrets ...string) Fact {
 	return Fact{Label: app + " said", Value: strings.TrimRight(sayable(reason, secrets...), ".")}
-}
-
-func statusText(status int) string {
-	if text := http.StatusText(status); text != "" {
-		return fmt.Sprintf("%d %s", status, text)
-	}
-	return fmt.Sprint(status)
 }
 
 // connectionCause names why a connection failed in words a person can act

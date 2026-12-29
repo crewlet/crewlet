@@ -359,12 +359,14 @@ export function limitPlan(
   return (document): SettingChange | null => {
     const held = documentLimit(document, row.key);
     if (value === null ? held === undefined : held === value) return null;
+    const done =
+      value === null
+        ? `${label} back to the default`
+        : `${label} set to ${row.unit === "seconds" ? fmtSetting(value) : limitText(row, value)}`;
     return {
       patch: limitPatch(row.key, value),
-      summary:
-        value === null
-          ? `${area}: ${label} back to the default (${row.key})`
-          : `${area}: ${label} set to ${row.unit === "seconds" ? fmtSetting(value) : limitText(row, value)} (${row.key})`,
+      summary: `${area}: ${done} (${row.key})`,
+      done,
     };
   };
 }

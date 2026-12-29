@@ -115,8 +115,8 @@ export const SERVERS: McpServerStatus[] = [
   server({
     name: "github",
     title: "GitHub",
-    catalogue: "github",
-    vendor: "github",
+    catalogue: "",
+    vendor: "",
     shared: false,
     transport: "stdio",
     command: "github-mcp-server",

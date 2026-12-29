@@ -363,7 +363,7 @@ type unservedReason string
 
 const (
 	// unservedNoBackend: this node runs no native backend for the op's half
-	// (a vendor serves it, or the runtime is not up), OR a half it runs
+	// (the company hosts no code, or the runtime is not up), OR a half it runs
 	// DECLINED before running anything ([declined], [ranNothing]): a code half
 	// refusing gitlet.ErrNotServing, or an identity directory asked to MAC a
 	// machine token's answer under a key it lacks ([opIdentityMachineToken]).

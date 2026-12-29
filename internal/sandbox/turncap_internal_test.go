@@ -78,3 +78,54 @@ func TestAnOlderBuildsRelaunchHoldsItsJobToNoCap(t *testing.T) {
 			run.Launch, run.Handle())
 	}
 }
+
+// WHAT A RUN'S END LETS PAST ITS CAP REACHES ITS COLLECTION OFF ITS ROW, for the job
+// told to end alone: the next one of its turn is held to its cap from its first request.
+//
+// Mutations, each red: leave it off the handle; keep it on the row under no key; take it
+// off another job's hold.
+func TestARunToldToEndIsCollectedWithWhatItsEndLetsPastItsCap(t *testing.T) {
+	t.Parallel()
+	ended, _ := wantHold(t, RunHold{Launch: "job-1"}, HoldReport{Work: []HeldWork{subWork, otherSub, shellWork}}, 0,
+		HoldStop, WhySpent)
+	raw, err := json.Marshal(PendingRun{TurnID: "t1", LaunchID: "job-1", Hold: &ended, Launch: LaunchRecord{TurnCap: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run PendingRun
+	if err := json.Unmarshal(raw, &run); err != nil {
+		t.Fatal(err)
+	}
+	if h := run.Handle(); h.TurnCap != 3 || h.Straggling != 2*stragglerRequests {
+		t.Errorf("the row %s is collected by %+v, want its cap and two requests for each of two sub-agents", raw, h)
+	}
+	run.LaunchID = "job-2"
+	if h := run.Handle(); h.Straggling != 0 {
+		t.Errorf("the turn's next job is let %d requests past its cap, want none", h.Straggling)
+	}
+}
+
+// NO CAP IS PAST BY ANY COUNT, whatever is in flight or its end lets through, and a
+// count within its cap by what its end lets through is no overrun.
+//
+// Mutation: take either allowance for a cap where there is none.
+func TestARunWithNoCapIsNeverPastOne(t *testing.T) {
+	t.Parallel()
+	for _, count := range []RequestCount{{Requests: 9}, {Requests: 9, InFlight: 1}, {Requests: 9, Straggling: 2},
+		{Requests: 9, InFlight: 1, Straggling: 2, Undecided: 4}, {Unjudgeable: true}} {
+		if !count.Within(0) || count.Exceeds(0) || count.PastCap(0) {
+			t.Errorf("%+v with no cap: within %v, exceeds %v, past %v; want within it", count, count.Within(0),
+				count.Exceeds(0), count.PastCap(0))
+		}
+	}
+	for made, past := range map[int]bool{3: false, 5: false, 6: true} {
+		count := RequestCount{Requests: made, Straggling: 2}
+		if count.Within(3) == past || count.Exceeds(3) != past || count.PastCap(3) != past {
+			t.Errorf("%+v under a cap of 3: within %v, exceeds %v, past %v; want past: %v", count, count.Within(3),
+				count.Exceeds(3), count.PastCap(3), past)
+		}
+	}
+	if inFlight := (RequestCount{Requests: 6, InFlight: 1, Straggling: 2}); inFlight.Within(3) || inFlight.Exceeds(3) {
+		t.Errorf("%+v under a cap of 3 is within it or exceeds it, want past it by the one in flight", inFlight)
+	}
+}

@@ -302,7 +302,7 @@ func answerOrderParties() notify.Parties {
 	}}
 	o.Normalize()
 	nobody := func(string) (string, bool) { return "", false }
-	reg := notify.NewRegistry(o, nobody)
+	reg := notify.NewRegistry(o)
 	reg.ReconcileHumanContacts(o, nobody, notify.StandingOf([]notify.Holder{
 		{Seat: "ana", Stage: iam.StageActive}}))
 	return reg

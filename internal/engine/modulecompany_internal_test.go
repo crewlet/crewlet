@@ -105,7 +105,7 @@ func TestAConnectedAppsWakeIsOnItsItem(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
 	runs(t, e, strings.Replace(supported("ada", "U-1"), "{desk: {}}", "{desk_eu: {module: desk}}", 1), deskFile)
-	reg := partyRegistry(e.Company().Org, e.LookupSecret)
+	reg := partyRegistry(e.Company().Org)
 	reg.SetAccounts(nil) // read, and nobody has one
 	routed, err := parserOf(t, e).Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(deskTicket)}, reg)
 	if err != nil || len(routed) != 1 {

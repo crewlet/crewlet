@@ -1,0 +1,1 @@
+{"conversationId":"23c8d2eb-8c6a-4d02-a2e7-eb7c0f759fae", "subagentDescriptor":{"typeName":"self", "role":"Probe two"}, "state":"SUBAGENT_STATE_ALIVE", "spawnStepIndex":4, "workspaceUris":["file:///box/.tmp/crewlet-agy-run", "file:///box"]}

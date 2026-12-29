@@ -38,7 +38,7 @@ atlas:
   does: [tracker, alerting]        # its capabilities
 ```
 
-Two connections that name one account are one entry. A second connection that names none goes by its own name. Such a vendor enters the atlas only from its connection: a person or an agent picks one the engine knows.
+Two connections that name one account are one entry. A second connection that names none goes by its own name. The atlas shows the vendor by the module's title and logo. Such a vendor enters the atlas only from its connection: a person or an agent picks one the engine knows.
 
 **Relations** point from the thing that relies to the thing relied on, so "what depends on X" is one walk against the arrows. Drawn at rest: `runs_on`, `depends_on`, `exposes`, `resolves_to`, `in_zone`, `fronted_by`. Shown when an entry is selected: `served_by`, `built_from`, `deployed_by`, `monitored_by`, `belongs_to`, `documented_in` (a Doclet page), `owned_by` (a seat or a unit).
 

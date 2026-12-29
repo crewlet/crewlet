@@ -99,5 +99,5 @@ func chart(t *testing.T, handles ...string) *notify.Registry {
 		o.Roles = append(o.Roles, role)
 	}
 	o.Normalize()
-	return notify.NewRegistry(o, nil, doclet.Source)
+	return notify.NewRegistry(o, doclet.Source)
 }

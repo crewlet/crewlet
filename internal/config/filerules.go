@@ -10,15 +10,14 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/envref"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
 // THE RULES ONLY A WHOLE DOCUMENT CAN CHECK.
 //
 // Every other rule here is a property of the thing it is written beside. The
-// five here compare one part of the document against another, or one seat
-// against every other, so they run together over the document whole.
+// four here compare one part of the document against another, so they run
+// together over the document whole.
 //
 // They are ADMISSION rules: none stops a company running, so a stored revision
 // from a build that never checked may carry any of them and must keep running
@@ -26,13 +25,12 @@ import (
 // [Company.AdmissionWarnings], the class every rule added after companies
 // existed belongs to. See [Company.ValidateRunnable].
 
-// validateFileRules is the five whole-document rules, run together.
+// validateFileRules is the four whole-document rules, run together.
 func (c *Company) validateFileRules() error {
 	return errors.Join(
 		c.validateMCPServerReferences(),
 		c.validateOptionalKeys(),
 		c.validateHeaderSpellings(),
-		c.validateSeatEmails(),
 		c.validateReferenceShapes(),
 	)
 }
@@ -534,65 +532,6 @@ func listOrNone(names []string, none string) string {
 		return none
 	}
 	return strings.Join(names, ", ")
-}
-
-// validateSeatEmails refuses two seats declaring one email address.
-//
-// THE PARTY REGISTRY INDEXES SEATS BY EMAIL AND THE FIRST ONE WINS
-// (internal/notify/registry.go): a second seat claiming an address is dropped
-// from that index, so mail for one person reaches another and the shadowed one
-// has no symptom. [Company.contactFaults] is the same rule for a person's accounts
-// at connected apps. Compared IN THE FORM THE REGISTRY MATCHES ON,
-// [iam.NormalizeEmail] (lower-cased, plus tag dropped), so `Ada@example.com` and
-// `ada+ops@example.com` do not pass a document the registry collapses onto one
-// mailbox; a whole `${VAR}` is compared as written, as validation resolves
-// nothing. REPORTED AT EVERY SEAT THAT HOLDS THE ADDRESS: an operator must
-// decide which keeps it, and a message naming one tells them nothing of the other.
-func (c *Company) validateSeatEmails() error {
-	type holder struct {
-		name string
-		path Path
-	}
-	// The order seats were met in, kept separately, so the report follows
-	// the document rather than a map.
-	var order []string
-	byEmail := map[string][]holder{}
-	for role, path := range c.EachRole() {
-		email := strings.TrimSpace(role.Email)
-		if _, isRef := envref.Whole(email); !isRef {
-			email = iam.NormalizeEmail(email)
-		}
-		if email == "" {
-			continue
-		}
-		if _, seen := byEmail[email]; !seen {
-			order = append(order, email)
-		}
-		byEmail[email] = append(byEmail[email], holder{name: role.Name, path: path})
-	}
-
-	var p problems
-	for _, email := range order {
-		holders := byEmail[email]
-		if len(holders) < 2 {
-			continue
-		}
-		names := make([]string, 0, len(holders))
-		for _, h := range holders {
-			names = append(names, h.name)
-		}
-		for _, h := range holders {
-			p.add(at(h.path, "email"), ErrConflict,
-				"%d seats declare the email %q (%s; compared lower-cased with "+
-					"any plus tag dropped). The party registry keys on that "+
-					"form and the first seat wins, so all but one of these "+
-					"silently stops being findable by address, and mail meant for "+
-					"one person resolves to another. Give each seat its own "+
-					"address",
-				len(holders), email, strings.Join(names, ", "))
-		}
-	}
-	return p.err()
 }
 
 // validateReferenceShapes refuses a `lead:`, `unit:` or `manages:` value that

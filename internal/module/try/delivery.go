@@ -294,7 +294,7 @@ func newCompany(d *module.Definition, set *Settings, agents map[string]notify.Ac
 	if err != nil {
 		return nil, err
 	}
-	c := &company{d: d, set: set, reg: notify.NewRegistry(o, func(string) (string, bool) { return "", false }), parser: parser,
+	c := &company{d: d, set: set, reg: notify.NewRegistry(o), parser: parser,
 		prompts: notify.NewPrompts(prompt), order: order, of: agents, up: up}
 	c.reg.SetAccounts(notify.Accounts{d.Name: agents})
 	return c, nil

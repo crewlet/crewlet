@@ -308,7 +308,8 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	if len(own) == 0 {
 		return own, own
 	}
-	fleet, _, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
+	on := r.state.fleetGenerations(ctx, registerRows{read: rows}, floors, r.state.openLogs(), own)
+	fleet, unread := on.newest, on.unread
 	present, upTo = make(map[string]uint32, len(own)), make(map[string]uint32, len(own))
 	for name, generation := range own {
 		present[name] = max(generation, fleet[name])

@@ -546,7 +546,7 @@ func (s *session) look(
 		return s.refusal(refused)
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", s.Module.Title, err)
+		return s.told(fmt.Errorf("%s: %w", s.Module.Title, err))
 	}
 	lane := seataccess.Lane(s.Name)
 	for _, seat := range seats {
@@ -737,7 +737,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 		if _, unfinished := errors.AsType[*ask.Unfinished](err); unfinished {
 			err = fmt.Errorf("%w: %w", seataccess.ErrUnanswered, err)
 		}
-		return res, fmt.Errorf("%s: %w", s.Module.Title, err)
+		return res, s.told(fmt.Errorf("%s: %w", s.Module.Title, err))
 	}
 	res.CredentialID, res.Did = answer.Made, answer.Did
 	if answer.ID != "" && !in.Record.Held() {

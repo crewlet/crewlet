@@ -35,7 +35,6 @@ func TestEverySurfaceHasADisconnector(t *testing.T) {
 // surface is never what a case's disconnect stops on.
 type noopWriter struct{}
 
-func (noopWriter) Apply(context.Context, []byte, string, iam.Actor) error { return nil }
 func (noopWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor) ([]string, error) {
 	return nil, nil
 }
@@ -96,10 +95,14 @@ func TestATeardownThatCannotReachTheAccountsItMustRemoveRefuses(t *testing.T) {
 	}
 	by := iam.Actor{Name: "founder", Kind: iam.ActorOperator}
 
-	if err := e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, true); err == nil ||
-		!strings.Contains(err.Error(), "1 agent account(s) to remove") {
+	err = e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, true)
+	if err == nil || !strings.Contains(err.Error(), "1 agent account(s) to remove") {
 		t.Fatalf("tearDownSeatAccess with remove_seats = %v; want a refusal naming the "+
 			"account it cannot reach", err)
+	}
+	if plain, ok := errors.AsType[*integration.Plain](err); !ok || !strings.HasPrefix(plain.Says,
+		"SSH is not connected, so Crewlet can't remove the agents' accounts there. ") {
+		t.Errorf("a person is told %#v", err)
 	}
 	if err := e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, false); err != nil {
 		t.Errorf("a disconnect that keeps the accounts refused: %v", err)
@@ -117,7 +120,7 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, "desk", true, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, "desk", "Acme Desk", true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
 	off := seataccess.LaneRecord{Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK}}
@@ -128,11 +131,11 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, "desk", true, nil); err == nil ||
+	if err := accountsLeft(t.Context(), ledger, "desk", "Acme Desk", true, nil); err == nil ||
 		!strings.Contains(err.Error(), "swe") {
 		t.Errorf("an account still held answered %v, want a refusal naming it", err)
 	}
-	if err := accountsLeft(t.Context(), ledger, "desk", false, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, "desk", "Acme Desk", false, nil); err != nil {
 		t.Errorf("one that is off held a disconnect that removes nothing: %v", err)
 	}
 }
@@ -154,7 +157,7 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	if got := e.Resolve("${SRE_DESK_TOKEN}"); got == "" {
+	if got := e.resolver().Value("${SRE_DESK_TOKEN}"); got == "" {
 		t.Fatal("precondition: the seat's token was never sealed")
 	}
 
@@ -170,13 +173,13 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 
 	e.refreshSecrets(t.Context())
 	for _, gone := range []string{"SRE_DESK_TOKEN", "SRE_DESK_EMAIL"} {
-		if got := e.Resolve("${" + gone + "}"); got != "" {
+		if got := e.resolver().Value("${" + gone + "}"); got != "" {
 			t.Errorf("%s still resolves to %q after its account was removed", gone, got)
 		}
 	}
 	// AND ONLY THE SEAT'S OWN: a company-level credential may be shared
 	// with another deployment, so it survives and is reported instead.
-	if got := e.Resolve("${SHARED_ADMIN}"); got == "" {
+	if got := e.resolver().Value("${SHARED_ADMIN}"); got == "" {
 		t.Error("a credential no removed account held was deleted too")
 	}
 }
@@ -203,7 +206,7 @@ func TestATeardownThatRemovedNothingDeletesNothing(t *testing.T) {
 	}
 
 	e.refreshSecrets(t.Context())
-	if got := e.Resolve("${KEEP_ME}"); got != "value" {
+	if got := e.resolver().Value("${KEEP_ME}"); got != "value" {
 		t.Errorf("KEEP_ME = %q over a teardown that removed no account", got)
 	}
 }
@@ -226,8 +229,8 @@ func TestATeardownWithNoSecretStoreFailsRatherThanDroppingTheBlock(t *testing.T)
 		t.Fatal("forgetRemoved = nil over credentials it could not delete, so the " +
 			"block would drop with them still sealed and nothing would retry")
 	}
-	if !strings.Contains(err.Error(), "desk teardown") {
-		t.Errorf("the failure does not name the teardown it failed: %v", err)
+	if !strings.Contains(err.Error(), "secret store") {
+		t.Errorf("the failure does not say what this engine lacks: %v", err)
 	}
 }
 
@@ -265,7 +268,7 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	if e.Resolve("${SRE_DESK_TOKEN}") == "" {
+	if e.resolver().Value("${SRE_DESK_TOKEN}") == "" {
 		t.Fatal("precondition: nothing was sealed")
 	}
 
@@ -283,7 +286,7 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 	}
 
 	e.refreshSecrets(t.Context())
-	if got := e.Resolve("${SRE_DESK_TOKEN}"); got != "" {
+	if got := e.resolver().Value("${SRE_DESK_TOKEN}"); got != "" {
 		t.Errorf("SRE_DESK_TOKEN = %q after its account was removed: the "+
 			"seat still maps to an account that no longer exists", got)
 	}

@@ -215,6 +215,10 @@ type Run struct {
 	// maps it before it lands here.
 	Error string `json:"error,omitempty"`
 
+	// Problem is what Error comes to in a person's words, empty where nobody
+	// said that ([integration.Problem]).
+	Problem string `json:"problem,omitempty"`
+
 	// Report is what the findings classify to, so a caller renders the
 	// same phase and actor the reconcile status carries.
 	Report *integration.Report `json:"report,omitempty"`
@@ -440,7 +444,7 @@ func (r *Runner) run(ctx context.Context, pass Pass, in PassInput, id string) (R
 	run.Findings = findings
 	if err != nil {
 		run.State = RunFailed
-		run.Error = err.Error()
+		run.Error, run.Problem = err.Error(), integration.Problem(err)
 	} else {
 		run.State = RunDone
 		report := integration.Classify(findings)

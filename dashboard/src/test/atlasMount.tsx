@@ -10,6 +10,7 @@ import { Announcer, LayerHost, ToastProvider } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import type { AtlasEntryAnswer } from "~/contract/atlas.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
+import { LinkHostsProvider } from "~/lib/linkHosts.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
@@ -64,6 +65,8 @@ export function mountAtlas(
     const id = String(params.id ?? "");
     const from = fixture.nodes.find((node) => node.id === id);
     switch (what) {
+      case "link_hosts":
+        return Promise.resolve({ hosts: [], apps: fixture.apps ?? {} });
       case "atlas_facets":
         return Promise.resolve(facetsAnswer(fixture));
       case "atlas_map": {
@@ -133,7 +136,9 @@ export function mountAtlas(
         <ClientContext.Provider value={{ store, socket }}>
           <SessionReading>
             <ViewerProvider>
-              <Router>{children}</Router>
+              <LinkHostsProvider>
+                <Router>{children}</Router>
+              </LinkHostsProvider>
             </ViewerProvider>
           </SessionReading>
         </ClientContext.Provider>

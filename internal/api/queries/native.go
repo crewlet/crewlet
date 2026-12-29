@@ -204,9 +204,10 @@ func (s Sources) workItems(ctx context.Context, p Params) (any, error) {
 		// day from the one a seat's own `list_work_items` resolved.
 	}, now, s.zone())
 	switch {
-	case unavailableHere(err):
+	case unavailableHere(err), errors.Is(err, ErrUnavailable), errors.Is(err, ErrUnknown):
 		// NOT A REFUSAL OF THE REQUEST: the expansion is read through
-		// the estate router, and no copy could answer it yet.
+		// the estate router, and no copy could answer it yet, this node
+		// serves no company yet, or its company has Worklet off.
 		return nil, err
 	case err != nil:
 		return nil, refusedBy(err, builtin.ReadRefusalSentence(err))

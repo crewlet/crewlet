@@ -58,14 +58,14 @@ describe("the map's notch of open work", () => {
   // A CARD HAS ONE NOTCH, AND HEALTH KEEPS IT. Mutation: let open work take
   // the notch first and an alerting entry reads as merely being worked on.
   test("a quiet entry with open work carries the info notch, and an alerting one keeps its health", () => {
-    const quiet = cardOf(summary("datastore", "orders-db"), 0, 2);
+    const quiet = cardOf(summary("datastore", "orders-db"), 0, {}, 2);
     expect(quiet.attention).toEqual({ tone: "info", label: "Being worked on, 2 open tasks" });
-    const alerting = cardOf(summary("datastore", "orders-db", { health: "alerting" }), 0, 2);
+    const alerting = cardOf(summary("datastore", "orders-db", { health: "alerting" }), 0, {}, 2);
     expect(alerting.attention).toEqual({ tone: "danger", label: "Alerting" });
-    const looked = cardOf(summary("host", "web-1", { health: "needs_look" }), 0, 1);
+    const looked = cardOf(summary("host", "web-1", { health: "needs_look" }), 0, {}, 1);
     expect(looked.attention).toEqual({ tone: "warning", label: "Needs a look" });
-    expect(cardOf(summary("host", "web-2"), 0).attention).toBeUndefined();
-    expect(cardOf(summary("host", "web-2"), 0, 1).attention?.label).toBe(
+    expect(cardOf(summary("host", "web-2"), 0, {}).attention).toBeUndefined();
+    expect(cardOf(summary("host", "web-2"), 0, {}, 1).attention?.label).toBe(
       "Being worked on, 1 open task",
     );
   });

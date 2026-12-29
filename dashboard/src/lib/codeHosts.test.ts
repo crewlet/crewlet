@@ -36,6 +36,7 @@ function moduleHost(
   const at = ([path, shown]: readonly [string, string]): LinkForm => ({
     address: `${url}/${path}`,
     shown,
+    change: path.includes("/changes/"),
   });
   return {
     url,
@@ -221,7 +222,7 @@ describe("where a repository points", () => {
       app: {
         title: "Acme Tracker",
         logo: "<svg/>",
-        forms: [{ address: "https://j.example.com/browse/{key}", shown: "{key}" }],
+        forms: [{ address: "https://j.example.com/browse/{key}", shown: "{key}", change: false }],
       },
     };
     expect(codeHostOwners([GITHUB, tracker, FORGE])).toEqual(new Set(["acme", "labs/web"]));
