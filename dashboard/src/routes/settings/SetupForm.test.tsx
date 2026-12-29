@@ -245,6 +245,35 @@ test("a value in the wrong form is marked once its field is left, and can still 
   await vi.waitFor(() => expect(String(sent(spy)?.body)).toContain('"acme"'));
 });
 
+// A MARK IS NO ANSWER LEFT OUT, which is what the banner counts after a press on
+// Save. Mutation: put the mark among the errors that a save left.
+test("a value in the wrong form is not counted among the answers not filled in", () => {
+  const org = req({
+    field: "org",
+    label: "Organization ID",
+    config_path: "modules.cloud.settings.org",
+    format: "three small letters",
+    pattern: "(?:[a-z]){3,3}",
+  });
+  const region = req({ field: "region", label: "Region", config_path: "modules.cloud.region" });
+  render(
+    <SetupForm
+      sections={[{ name: "Pager", tool: { ...tool, requirements: [org, region] } }]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/Organization ID/), { target: { value: "abc" } });
+  fireEvent.click(screen.getByRole("button", { name: /^(Save|Connect)/ }));
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
+  const box = screen.getByLabelText(/Organization ID/);
+  fireEvent.change(box, { target: { value: "acme" } });
+  fireEvent.blur(box);
+  expect(screen.getByText("Organization ID has to be three small letters.")).toBeTruthy();
+  expect(screen.getByText("One answer is not filled in yet.")).toBeTruthy();
+});
+
 // A MINTABLE SECRET HAS NO INPUT. Asking a person to invent a shared token is
 // asking them to invent a password.
 test("a mintable secret is not on the form at all", () => {
