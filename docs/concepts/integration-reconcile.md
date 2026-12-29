@@ -280,7 +280,7 @@ The tool takes one surface's verdict: a **teardown** first, whatever else is wro
 
 Every state is the roll-up's (the phase labels above and its own words: **Connecting**, **Paused**, **Action needed**, **Credential expiring**, **Status unavailable**, **Not in use**); the screen adds none. While it has not read the `integrations` answer (loading, refused for want of `admin`, or failed) it draws **no state** at all, on the page and in the peek, and once the read is refused or failed the banner says why: a refusal names the access that would admit the reader (Admin), a failure offers to ask again. None of these claims the integration works. A reader without Admin is never asked: the page shows Crewlet's own services and lists the apps with no state.
 
-A tool's page holds everything else in the object: each faulted surface with its `detail`, named; the actor, link, fault and findings the phase was not derived from; each agent's row with its own step at the vendor; the settings form, Disconnect, the provisioning passes and each surface's deliveries. A line is *drawn* by the `actor`, not the phase: amber only where a person owes the next step (`admin` or `operator`) or ingress is broken.
+A tool's page holds everything else in the object: each faulted surface with its `detail`, named; the actor, link, fault and findings the phase was not derived from; each agent's row with its own step at the vendor; the settings form, Disconnect, the [provisioning passes](#the-passes-a-node-remembers) and each surface's deliveries. A line is *drawn* by the `actor`, not the phase: amber only where a person owes the next step (`admin` or `operator`) or ingress is broken.
 
 **A failed disconnect says what holds it.** `teardown_held_by` is `vendor` where the app's half of a teardown failed, `settings` where that half finished and the company's settings refused the revision that removes the block, and empty where no teardown pass failed. A vendor that will not let go is forced past; a settings refusal is moved by changing the setting `last_error` names, since forcing writes the same revision. The disconnect's revision turns off every agent that was on at the integration as it removes the block, so the rule refusing an agent turned on where the company has no connection cannot trip it.
 
@@ -289,6 +289,13 @@ A tool's page holds everything else in the object: each faulted surface with its
 A fault is normally reported as `activating`, owned by the engine, since almost every fault is an app briefly unreachable. **One fault is not a wait.** When the app answers `401` or `403` it looked and refused the credential, and every later pass is refused identically until a person changes it. That is reported as `credential_rejected`, making the surface `unconfigured` and the operator's to fix. Rate limits, timeouts, `404`s and `5xx`es stay waits.
 
 ---
+
+### The passes a node remembers
+
+The status says how a surface stands; the list of passes says how it got there. A look right after a save finds a webhook still to be made, since a look makes nothing, and the loop's pass behind it makes it: the list has both, the later on top.
+
+- **Each node remembers its own**, in its process, the last ten of each surface. The loop runs on one node at a time, so on the others the list lacks its passes, and says that it is this node's.
+- **A pass of the loop's that found what its last one did takes that one's row**, so ten rows are ten changes rather than an hour and a half of "nothing outstanding". A pass that a person started always has a row of its own.
 
 ## Adding a surface to the loop
 
