@@ -325,8 +325,8 @@ const WriterSeparator = " by "
 // first-party notice's writer by the kind its record names (a seat by its
 // handle, a credential acting as no seat by its login, the engine as itself;
 // an agent's or the engine's writer also names whom it wrote for), and anything
-// else by the actor every parser stamps ([ActorField]), else its sender. Empty
-// for an event that is no external notification.
+// else by the id of whoever caused it ([CausedBy]). Empty for an event that is no
+// external notification.
 //
 // THE SAME IDENTITY THE TURN IS THEN WORKED FOR: the requester a turn's reads
 // are decided for is composed from these fields (the engine's turnRequesters,
@@ -353,10 +353,7 @@ func writerOf(ev *events.Event) string {
 	}
 	// A VENDOR'S NOTICE BY WHOSE WORDS ITS WRITER WORKED WITH TOO ([types.ExternalNotification.SentFor]):
 	// a turn has the words of every message in it, or of none.
-	if actor := strings.TrimSpace(n.Metadata[ActorField]); actor != "" {
-		return "actor:" + url.PathEscape(actor) + WorkingForKey(n.SentFor)
-	}
-	if sender := strings.TrimSpace(n.Sender); sender != "" {
+	if sender := CausedBy(n.Sender, n.Metadata); sender != "" {
 		return "sender:" + url.PathEscape(sender) + WorkingForKey(n.SentFor)
 	}
 	return ""

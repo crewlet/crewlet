@@ -965,22 +965,17 @@ func (s *Service) sentFor(ctx context.Context, reg *Registry, r Routed, to Party
 	return types.WithWords(nil, wrote, words)
 }
 
-// agentBehind is the agent seat that caused a vendor's notice, by the actor its parser stamped, else its
-// sender: "" for a person, for anybody the company doesn't know, and on a notice of the engine's own,
-// whose writer carries whom it was written for.
+// agentBehind is the agent seat that caused a vendor's notice ([CausedBy]): "" for a person, for anybody
+// the company doesn't know, and on a notice of the engine's own, whose writer carries whom it was written for.
 func agentBehind(reg *Registry, in Inbound) string {
 	if reg == nil || in.Writer != nil {
 		return ""
 	}
-	for _, id := range []string{ActorOf(in.Metadata), in.Sender} {
-		if party, ok := reg.ByExternalID(in.Source, strings.TrimSpace(id)); ok {
-			if party.Human {
-				return ""
-			}
-			return party.Handle
-		}
+	party, ok := reg.ByExternalID(in.Source, CausedBy(in.Sender, in.Metadata))
+	if !ok || party.Human {
+		return ""
 	}
-	return ""
+	return party.Handle
 }
 
 // DeliveryWakeID is the id of the wake delivery makes for the seat handle

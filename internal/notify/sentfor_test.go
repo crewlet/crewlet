@@ -1,6 +1,7 @@
 package notify_test
 
 import (
+	"cmp"
 	"context"
 	"testing"
 	"time"
@@ -17,28 +18,37 @@ import (
 // engine's own surface sends, whose writer says it. A notice of what an agent's own act came to starts as its
 // own work where nothing says.
 //
+// WHO CAUSED IT IS ONE ID: the actor the app names, never the name beside it, which anybody there gives
+// themselves, so nobody who takes an agent's account id for a name has their notice taken for the agent's work.
+//
 // Mutations, each red: ask of the seat that is woken; ask at the instant the notice arrives; leave a notice
-// unsaid where it can't be told, or an agent's own act untold.
+// unsaid where it can't be told, or an agent's own act untold; look up the sender alone, or beside an actor
+// that is a person's or that nobody here holds.
 func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 	t.Parallel()
 	const theirs = "email:7d9f3b52-1111-4222-8333-444455556666"
 	wrote := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
 	cto := func(words string) *types.WorkingFor { return types.WithWords(nil, "backend-engineer", words) }
 	for name, tc := range map[string]struct {
-		sender, to, event string
-		answer            string
-		noOne             bool
-		writer            *types.NotificationWriter
-		want              *types.WorkingFor
-		asked             string
+		// actor is the account the app says caused it, "-" for none, and calls the name it gives them.
+		actor, calls, to, event string
+		answer                  string
+		noOne                   bool
+		writer                  *types.NotificationWriter
+		want                    *types.WorkingFor
+		asked                   string
 	}{
-		"at work with an outsider's words":    {answer: theirs, want: cto(theirs), asked: "backend-engineer"},
-		"at clean work":                       {asked: "backend-engineer"},
-		"where it can't be told":              {answer: types.WordsUntold, want: cto(types.WordsUntold), asked: "backend-engineer"},
-		"with nobody to ask":                  {noOne: true, want: cto(types.WordsUntold)},
-		"a person's":                          {sender: "acct-dana", answer: theirs},
-		"somebody's the company doesn't know": {sender: "acct-tom", answer: theirs},
-		"the engine's own surface":            {answer: theirs, writer: notify.FirstPartyWriter(iam.ActorAgent, "backend-engineer", nil, nil)},
+		"at work with an outsider's words":                    {answer: theirs, want: cto(theirs), asked: "backend-engineer"},
+		"at clean work":                                       {asked: "backend-engineer"},
+		"where it can't be told":                              {answer: types.WordsUntold, want: cto(types.WordsUntold), asked: "backend-engineer"},
+		"with nobody to ask":                                  {noOne: true, want: cto(types.WordsUntold)},
+		"under the name it has there":                         {calls: "The CTO", answer: theirs, want: cto(theirs), asked: "backend-engineer"},
+		"where the app names no actor":                        {actor: "-", calls: "acct-cto", answer: theirs, want: cto(theirs), asked: "backend-engineer"},
+		"a person's":                                          {actor: "acct-dana", answer: theirs},
+		"somebody's the company doesn't know":                 {actor: "acct-tom", answer: theirs},
+		"a person's who calls herself by the agent's account": {actor: "acct-dana", calls: "acct-cto", answer: theirs},
+		"a stranger's who calls himself by it":                {actor: "acct-tom", calls: "acct-cto", answer: theirs},
+		"the engine's own surface":                            {answer: theirs, writer: notify.FirstPartyWriter(iam.ActorAgent, "backend-engineer", nil, nil)},
 		"its own act, at such work": {to: "backend-engineer", event: "pipeline_failed", answer: theirs, want: cto(theirs),
 			asked: "backend-engineer"},
 		"its own act, untold": {to: "backend-engineer", event: "pipeline_failed", answer: types.WordsUntold, asked: "backend-engineer"},
@@ -65,15 +75,15 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 			if tc.to == "" {
 				tc.to = "engineering-lead"
 			}
-			if tc.sender == "" {
-				tc.sender = "acct-cto"
-			}
+			actor := cmp.Or(tc.actor, "acct-cto")
 			r := to(notify.Recipient{Handle: tc.to}, "Write to Tom.")
-			r.Sender, r.Writer, r.WakeAt = tc.sender, tc.writer, wrote
+			r.Sender, r.Writer, r.WakeAt = cmp.Or(tc.calls, actor), tc.writer, wrote
 			if tc.event != "" {
 				r.EventType = tc.event
 			}
-			r.Metadata[notify.ActorField] = tc.sender
+			if actor != "-" {
+				r.Metadata[notify.ActorField] = actor
+			}
 			h.parser.out = []notify.Routed{r}
 			h.svc.Handle(t.Context(), delivery("tracker"))
 			woken := h.inbox(t, tc.to)
