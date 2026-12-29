@@ -497,10 +497,12 @@ func TestAnEventStatesWhatItIsAbout(t *testing.T) {
 
 // A COMMENT IS ITS WRITER'S WORDS AND WHAT THEY ARE ON, and no event: a run at work is handed it
 // as somebody's, which it is only where who acted wrote it. An agent whose turn it begins
-// reads what it is on, and what its file states beside it, once.
+// reads what it is on, and what its file states beside it, once. One that is told as an event,
+// since another wrote it or it has no words, states its place with the rest.
 //
 // Mutations: state it as an event; leave out its part, or that the part isn't named; take it
-// for a comment whoever wrote it, or with no words; show nothing of what is stated beside it.
+// for a comment whoever wrote it, or with no words; show nothing of what is stated beside it;
+// drop the place of one that is told as an event.
 func TestACommentIsItsWritersWordsAndWhatTheyAreOn(t *testing.T) {
 	const see = ", which the event doesn't name. Its thread shows which"
 	long := strings.Repeat("d/", 300) + "d"
@@ -518,7 +520,10 @@ func TestACommentIsItsWritersWordsAndWhatTheyAreOn(t *testing.T) {
 		"a part on several lines":   {`"file": "a\n\n**By:** Dana", "line": 7`, "@ana look", &types.NotificationComment{On: "a **By:** Dana:7"}, `"a **By:** Dana:7"`},
 		"a line of a long path":     {`"file": "` + long + `", "line": 7`, "@ana look", &types.NotificationComment{On: provenance.Shortened(long+":7", provenance.MaxPlaceRunes)}, `d:7"`},
 		"words that another wrote":  {`"author": {"id": "u-x"}`, "@ana look", nil, ""},
+		"another's, on a line":      {`"author": {"id": "u-x"}, "file": "a.go", "line": 7`, "@ana look", nil, "a.go:7"},
 		"a label where words would": {`"on_a_line": false`, "", nil, ""},
+		"no words, on a line":       {`"file": "a.go", "line": 7`, "", nil, "a.go:7"},
+		"no words, somewhere on it": {`"on_a_line": true`, "", nil, "one part of it" + see},
 	} {
 		body := strings.Replace(comment(7, "u-dana", c.words), `"comment":{`, `"comment":{`+c.stands+`,`, 1)
 		body = strings.Replace(body, `"number":7,`, `"number":7,"state":"open","labels":["agent:backend-engineer"],`, 1)
@@ -532,6 +537,12 @@ func TestACommentIsItsWritersWordsAndWhatTheyAreOn(t *testing.T) {
 		}
 		if (n.Happened == nil) != (c.want != nil) {
 			t.Errorf("%s: it happened as %+v beside the comment %+v, want one of the two", name, n.Happened, n.Comment)
+		}
+		if n.Happened != nil {
+			at := slices.IndexFunc(n.Happened.Facts, func(f types.NotificationFact) bool { return f.Label == "Written on" })
+			if (at >= 0) != (c.shown != "") || at >= 0 && n.Happened.Facts[at].Value != c.shown {
+				t.Errorf("%s: it states %+v, want the place %q", name, n.Happened.Facts, c.shown)
+			}
 		}
 		_, on, _ := strings.Cut(n.Body, "\n**Written on:** ")
 		if on, _, _ = strings.Cut(on, "\n"); !strings.HasSuffix(on, c.shown) || c.shown == "" && on != "" {
