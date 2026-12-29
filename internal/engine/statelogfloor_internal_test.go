@@ -674,7 +674,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	// what it still holds alone, since each node numbers it by itself. unread is the one that nobody could judge.
 	holds := func(lacks, unread string) {
 		t.Helper()
-		rows, err := back.Fleet.Positions(t.Context())
+		rows, _, err := back.Fleet.ReadablePositions(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}

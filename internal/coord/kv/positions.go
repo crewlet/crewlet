@@ -34,34 +34,13 @@ func (f *FleetStore) PutPositions(ctx context.Context, p coord.NodePositions) er
 	return nil
 }
 
-// Positions reads every node's row.
+// ReadablePositions reads every node's row that decodes, and names the nodes of the others, IN ORDER AND NEVER SKIPPED:
+// the trim takes a minimum across these rows, so a row left out unsaid raises it and deletes records a node still needs.
 //
-// A DECODE FAILURE IS RAISED, not skipped: the trim takes a minimum across
-// these rows, so a dropped row raises it and silently deletes records a node
-// still needs.
-//
-// Each row carries the instant the broker stored it
-// ([coord.NodePositions.StoredAt]), the entry's leader-stamped timestamp the
-// walk already holds: the fleet's one reading of a node's clock against its
-// broker's. Never the row's own At, which is the writer's clock it is
-// compared against.
-func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	var out []coord.NodePositions
-	// The bucket holds many key classes, so the class filter is
-	// load-bearing: a hold decoded as a positions row has an EMPTY node id
-	// and zero domains, which the trim reads as a node that applied
-	// nothing, pinning the floor at zero forever. Hence
-	// [FleetStore.eachPositionKey], the filter's one copy.
-	err := f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
-		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {
-			row, err := positionRow(key, value, stored)
-			out = append(out, row)
-			return err
-		})
-	return out, err
-}
-
-// ReadablePositions reads every node's row that decodes, and names the nodes of the others.
+// Each row carries the instant the broker stored it ([coord.NodePositions.StoredAt]), the entry's leader-stamped timestamp
+// the walk already holds: the fleet's one reading of a node's clock against its broker's. Never the row's own At, which is
+// the writer's clock it is compared against. The walk's class filter is load-bearing: a hold decoded as a row would be a
+// node that applied nothing ([FleetStore.eachPositionKey]).
 func (f *FleetStore) ReadablePositions(ctx context.Context) (rows []coord.NodePositions, unread []string, err error) {
 	err = f.eachPositionKey(ctx, coord.PositionClass, "the log positions",
 		func(key string, value []byte, stored coord.Stored[coord.InPositions]) error {

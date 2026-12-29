@@ -622,13 +622,6 @@ type readBetween struct {
 	happens atomic.Pointer[func()]
 }
 
-func (r *readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	if happens := r.happens.Load(); happens != nil {
-		(*happens)()
-	}
-	return r.fleetRegister.Positions(ctx)
-}
-
 func (r *readBetween) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	if happens := r.happens.Load(); happens != nil {
 		(*happens)()

@@ -437,7 +437,7 @@ func reanchorForced(t *testing.T, e *Engine, running *runningLog) {
 // is never behind it, and a position that only a test holds would be.
 func registered(t *testing.T, back *Backends) []coord.NodePositions {
 	t.Helper()
-	rows, err := back.Fleet.Positions(t.Context())
+	rows, _, err := back.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read where the nodes stand: %v", err)
 	}

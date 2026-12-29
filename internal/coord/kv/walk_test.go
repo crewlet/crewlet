@@ -975,7 +975,7 @@ func TestAPositionsListingNeverMissesOrRepeatsARowBeingHeartbeated(t *testing.T)
 	stop := churnFor(t, []string{"n0", "n2", "n4"}, heartbeat)
 	var wrong []string
 	for range churnListings {
-		rows, err := reader.Positions(ctx)
+		rows, _, err := reader.ReadablePositions(ctx)
 		if err != nil {
 			_, _ = stop()
 			t.Fatalf("Positions: %v", err)

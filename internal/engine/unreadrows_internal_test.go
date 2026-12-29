@@ -443,11 +443,6 @@ type countedRegister struct {
 	lists, rows atomic.Int64
 }
 
-func (c *countedRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	c.lists.Add(1)
-	return c.sharedFleet.Positions(ctx)
-}
-
 func (c *countedRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
 	c.lists.Add(1)
 	return c.sharedFleet.ReadablePositions(ctx)

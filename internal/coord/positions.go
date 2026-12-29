@@ -152,7 +152,7 @@ type NodePositions struct {
 
 	// StoredAt is the instant the store took the row this one was read from,
 	// by the STORE's clock (on the KV backend the stream leader's), filled by
-	// every [PositionRegister.Positions] and never written, so no writer can
+	// every [PositionRegister.ReadablePositions] and never written, so no writer can
 	// claim what the broker's clock read. Beside At (the writer's clock at the
 	// same write) every row says how far its writer's clock stands from the
 	// broker's, and since one broker clock stores every row, how far nodes'
@@ -244,19 +244,16 @@ type PositionRegister interface {
 	// would only fail a heartbeat on a value no other process changes.
 	PutPositions(ctx context.Context, p NodePositions) error
 
-	// Positions reads every node's row, each with the instant the store took
-	// it ([NodePositions.StoredAt]). The whole register, because most callers
-	// want it (the trim's minimum, the fleet view, a donor search); per-node
-	// reads would be N round trips for one answer.
-	Positions(ctx context.Context) ([]NodePositions, error)
-
-	// ReadablePositions is Positions with the nodes whose row doesn't decode named in unread,
-	// in order: for a backup, which one damaged row may not keep from being taken.
+	// ReadablePositions reads every node's row, each with the instant the store took
+	// it ([NodePositions.StoredAt]), and names the nodes whose row doesn't decode in unread,
+	// in order: NO ROW ENDS THE READ OF THE OTHERS, and what an unread one means is the
+	// caller's to say. The whole register, because most callers want it (the fleet view, a
+	// donor search); per-node reads would be N round trips for one answer.
 	ReadablePositions(ctx context.Context) (rows []NodePositions, unread []string, err error)
 
 	// PositionsOf reads one node's row, false where the register has none: what a write
 	// that names one node asks, which may not wait on a listing. A row that doesn't decode
-	// matches [ErrPositionsUnreadable], here and in Positions; a silent store, [ErrUnavailable].
+	// matches [ErrPositionsUnreadable]; a silent store, [ErrUnavailable].
 	PositionsOf(ctx context.Context, nodeID string) (NodePositions, bool, error)
 }
 

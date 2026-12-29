@@ -148,7 +148,7 @@ func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			rows, err := r.backends.Fleet.Positions(ctx)
+			rows, _, err := r.backends.Fleet.ReadablePositions(ctx)
 			has := func(node string) bool {
 				return slices.ContainsFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == node })
 			}

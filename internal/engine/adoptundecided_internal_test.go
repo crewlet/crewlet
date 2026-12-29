@@ -154,7 +154,7 @@ func keepsWhatOnlyThisNodeHolds(t *testing.T, alarmKept bool) {
 
 	// A REANCHOR OF EACH SUCH LOG IS THE DECISION: one lifts that log alone, and after
 	// the last nothing keeps B out.
-	rows, err := back.Fleet.Positions(t.Context())
+	rows, _, err := back.Fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}

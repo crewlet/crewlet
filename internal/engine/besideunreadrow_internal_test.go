@@ -46,14 +46,8 @@ func (f rowUnread) fault(unread []coord.NodePositions) error {
 	return &coord.UnreadableRow{Node: f.node, Err: errRowDamaged}
 }
 
-func (f rowUnread) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	rows, err := f.wholeFleet.Positions(ctx)
-	read, unread := f.parted(rows)
-	return read, errors.Join(err, f.fault(unread))
-}
-
 func (f rowUnread) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
-	rows, err := f.wholeFleet.Positions(ctx)
+	rows, _, err := f.wholeFleet.ReadablePositions(ctx)
 	read, unread := f.parted(rows)
 	return read, idsOf(unread), err
 }
