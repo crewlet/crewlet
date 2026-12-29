@@ -102,7 +102,7 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 		return lost != nil && len(lost.ServedBy) > 0
 	})
 	unreadRow(t, back, "node-0", false)
-	served, err := b.core.Load().log.servedElsewhere(t.Context(), running.domain, running.runner, running.log, statsOf(t, running))
+	served, err := b.core.Load().log.servedElsewhere(t.Context(), running.domain, running.runner, running.log, logNow(t, running))
 	if err != nil || !slices.Equal(served, []string{a.id}) {
 		t.Errorf("beside node-0's row the question names %v as serving the log (%v), want %s", served, err, a.id)
 	}
@@ -298,8 +298,8 @@ func TestWhoReadsAReanchorsRecordIsAskedBesideAnUnreadRow(t *testing.T) {
 	asked("once it is evicted", false)
 }
 
-// statsOf is running's log as it is now.
-func statsOf(t *testing.T, running *runningLog) jetstream.LogStats {
+// logNow is running's log as it is now.
+func logNow(t *testing.T, running *runningLog) jetstream.LogStats {
 	t.Helper()
 	stats, err := running.log.Stats(t.Context())
 	if err != nil {
