@@ -1068,6 +1068,42 @@ func TestTheRightAddressIsWrittenToAfterTheWrongOne(t *testing.T) {
 	}
 }
 
+// WHERE AN OUTSIDER'S WORDS CAME WITH THE WORK A PERSON'S WORD IS FOR THE ONE EMAIL. On the news of that one
+// the agent writes it again without another word, and somebody else only after one, in this very run.
+//
+// Mutation: ask for a word also where the same email goes again, or for none on the news of an email.
+func TestAPersonsWordIsForTheOneEmail(t *testing.T) {
+	t.Parallel()
+	for name, whom := range map[string]*types.WorkingFor{"for a colleague": {Kind: types.WorkingForSeat, Seat: "lena"}, "of its own accord": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				turn := m.workOf("Work pickup: your next ready item is ENG-7.")
+				turn.ConversationKey, turn.WorkingFor = "worklet:ENG-7", types.WithWords(whom, "agent-cto", types.EmailConversation(uuid.New()))
+				m.said = map[string][]builtin.Said{turn.RunID: {{By: []string{"founder"}, Orders: true, Question: "Shall I write to Tom?", Words: "Yes, at " + tom + "."}}}
+				m.checkedAs(email.WordRewriteAdvertising, turn, firstTo(tom, "Our ladder is the best."))
+				told, ann := m.turnOf(m.ours()[0]), firstTo("ann@parts.example", "We need forty rungs.")
+				told.Title = "Our ladder is the best."
+				told.Answers().Note(turnctx.Answer{Tool: "read_page", Output: "Ann sells rungs: ann@parts.example"})
+				if told.WorkingFor == nil || told.WorkingFor.WordsOf != turn.WorkingFor.WordsOf {
+					t.Fatalf("premise: its news is told for %+v", told.WorkingFor)
+				}
+				if res := m.call(told, builtin.SendEmailTool, ann); tools.RefusalOf(res) != tools.RefusalForbidden || !strings.Contains(res.Output, "are in this work") {
+					t.Errorf("an email to somebody else answers %+v", res)
+				}
+				if res := m.checkedAs(email.WordSend, told, map[string]any{"text": "We need forty rungs."}); statusOf(t, res) != "on_its_way" {
+					t.Errorf("other words to the same address answer %+v", res)
+				}
+				m.said[told.RunID] = []builtin.Said{{By: []string{"founder"}, Orders: true, Words: "Ask Ann as well."}}
+				if res := m.checkedAs(email.WordSend, told, ann); statusOf(t, res) != "on_its_way" {
+					t.Errorf("after a person's word an email to somebody else answers %+v", res)
+				}
+			})
+		})
+	}
+}
+
 // NOTHING IS WRITTEN FOR SOMEBODY FOR WHOM NO EMAIL IS BEGUN, also in the turn that hears of one that was:
 // neither other words to the same address nor an email to another one. Whoever asked can have left while
 // the turn ran.
