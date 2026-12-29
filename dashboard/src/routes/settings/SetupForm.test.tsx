@@ -3489,6 +3489,47 @@ test("the shared test waits for both keys and says which are missing", () => {
   expect(reasonOf(button())).toBe("");
 });
 
+// A QUESTION THAT MAY BE LEFT OUT HOLDS NO TEST BACK, not even its own, and a box somebody
+// emptied is tested as empty. Mutations: wait for every box; leave an emptied one out of the
+// request, and the engine tests what is stored for it.
+test("a test of optional answers can be made with none of them given", async () => {
+  const { checks } = stubCheck({ outcome: "unchecked", summary: "Nothing to test yet." });
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            configured: true,
+            requirements: [
+              req({ field: "team", label: "Team", required: false, value: "acme", present: true }),
+              req({
+                field: "projects",
+                label: "Projects",
+                required: false,
+                checkable: true,
+                connect: true,
+              }),
+            ],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Test connection" });
+  expect(button.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.change(screen.getByLabelText(/^Team/), { target: { value: "" } });
+  fireEvent.click(button);
+  await screen.findByText("Nothing to test yet.");
+  expect(checks.map((c) => c.body)).toEqual([
+    { field: "projects", value: "", values: { team: "" } },
+  ]);
+});
+
 // ONE CLICK, ONE CHECK OF BOTH KEYS, ONE RESULT. Mutation: send only the
 // application key and the body loses the API key.
 test("the shared test checks both keys in one request and shows one result", async () => {

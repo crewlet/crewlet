@@ -4,8 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -153,37 +155,118 @@ func (b *grokBox) capped(t *testing.T, limit, made int) {
 	write(t, filepath.Join(b.f.daemonLogs, "daemon-1.log"), strings.Repeat(grokStepPrefix+"{}\n", made))
 }
 
-// AN END WHOSE TURN HAS NO STEPS TO ACT IN IS THE ENGINE'S TO JUDGE: a turn opened with one
-// step left would end an answered run at its cap, so the hook holds on, and the engine is
-// told at once that the piece ended with its agent told nothing.
+// A GROK RUN THE ENGINE ENDED IS GIVEN NO FURTHER TURN: Grok opens one on an end once its
+// Stop hook returns, past the engine's end, and past the cap where fewer steps are left than
+// it takes. So an end with no steps for its turn is told to the engine at once, as untold,
+// one Grok's log alone tells included, and the hook stays, the run's end marked, until the
+// script has ended Grok, as it does where a notice came with the engine's word. Steps are
+// counted at each look, since a sub-agent at work spends them. Any other end lets it go at
+// once: Grok saves the turn's memory only after. The words the run ended on are kept.
 //
-// Mutations, each red: let go whatever steps are left; list an ended piece as one at work;
-// leave it out unsaid.
-func TestAnEndWithNoStepsLeftForItsTurnIsTheEnginesToJudge(t *testing.T) {
+// Mutations, each red: let go whatever steps are left; count them as the hook starts alone;
+// stay at every end, or at none; look at no notice once told to end; leave out an end the
+// Stop's list does not name; list an ended piece as at work; keep a later turn's words.
+func TestAGrokRunTheEngineEndedIsGivenNoFurtherTurn(t *testing.T) {
+	t.Parallel()
+	const over = `{"do":"end","why":"chosen"}`
+	for name, tc := range map[string]struct {
+		limit, made int
+		spends      bool   // the sub-agent takes one more step before it ends
+		ends        string // when the sub-agent ends, "" for never
+		want        []holdReport
+		stays       bool
+	}{
+		"an end while it holds, one step left": {limit: 5, made: 4, ends: "later", stays: true,
+			want: []holdReport{{Work: grokBoth, Tells: true}, {Work: grokBoth[1:], Untold: []string{grokSub}, Tells: true}}},
+		"an end while it holds, its steps spent meanwhile": {limit: 5, made: 3, spends: true, ends: "later", stays: true,
+			want: []holdReport{{Work: grokBoth, Tells: true}, {Work: grokBoth[1:], Untold: []string{grokSub}, Tells: true}}},
+		"an end as it answered, no step left": {limit: 5, made: 5, ends: "before", stays: true,
+			want: []holdReport{{Work: []heldWork{}, Untold: []string{grokSub}, Tells: true}}},
+		"nothing ended, one step left":            {limit: 5, made: 4, stays: true, want: []holdReport{{Work: grokBoth, Tells: true}}},
+		"nothing ended, two steps left":           {limit: 5, made: 3, want: []holdReport{{Work: grokBoth, Tells: true}}},
+		"nothing ended, no cap":                   {want: []holdReport{{Work: grokBoth, Tells: true}}},
+		"an end with the engine's word, no cap":   {ends: "with it", stays: true, want: []holdReport{{Work: grokBoth, Tells: true}}},
+		"an end with the engine's word, one left": {limit: 5, made: 4, ends: "with it", stays: true, want: []holdReport{{Work: grokBoth, Tells: true}}},
+	} {
+		for _, release := range grokReleases {
+			t.Run(name+", "+release, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					b, log := newGrokBox(t), grokLog(t, release)
+					b.noticed(t, release)
+					b.f.report = b.f.log
+					if tc.limit > 0 {
+						b.capped(t, tc.limit, tc.made)
+					}
+					b.logs(t, log[grokFirstTurn])
+					ends := func() {
+						b.logs(t, log[grokSubEnded])
+						grow(t, b.sub, `{"type":"turn_ended","status":"success"}`+"\n")
+					}
+					e, stop := &bubbleEngine{answers: []engineAnswer{told(over)}}, b.stop
+					switch tc.ends {
+					case "before":
+						ends()
+						stop = regexp.MustCompile(`"backgroundTasks":\[[^]]*\]`).ReplaceAllString(stop, `"backgroundTasks":[]`)
+					case "later":
+						e.answers = []engineAnswer{told(`{"do":"hold","wait_seconds":300}`), told(over)}
+						if tc.spends {
+							time.AfterFunc(30*time.Second, func() { grow(t, filepath.Join(b.f.daemonLogs, "daemon-1.log"), grokStepPrefix+"{}\n") })
+						}
+						time.AfterFunc(time.Minute, ends)
+					case "with it":
+						e.as = sync.OnceFunc(ends)
+					}
+					start := time.Now()
+					out := b.fire(t.Context(), (&stopRig{}).ask(e), stop)
+					tries := e.all()
+					heard := tries[len(tries)-1].at
+					if stayed := time.Since(heard) >= hookEndWait; out != "" || stayed != tc.stays {
+						t.Errorf("told to end, the hook answered %q and stayed %v, want nothing, and still there: %v", out, time.Since(heard), tc.stays)
+					}
+					if at := heard.Sub(start); tc.ends == "later" && (at < time.Minute || at > time.Minute+10*time.Second) {
+						t.Errorf("the engine heard of the end %v in, want within a look of it, a minute in", at)
+					}
+					var got []holdReport
+					for _, try := range tries {
+						got = append(got, withoutSteps(try.report))
+					}
+					if !reflect.DeepEqual(got, tc.want) {
+						t.Errorf("the engine was told %+v, want %+v", got, tc.want)
+					}
+					mark, _ := os.ReadFile(b.f.ended)
+					size, _, _ := strings.Cut(string(mark), "\n")
+					if n, err := strconv.Atoi(size); err != nil || n == 0 || !strings.HasSuffix(string(mark), "\nchosen\n") {
+						t.Errorf("the end marked %q, want the size of Grok's log and the engine's why", mark)
+					}
+					// A turn that came all the same, and ended.
+					b.fire(t.Context(), (&stopRig{}).ask(e), strings.ReplaceAll(stop, "MAIN-DONE", "LATER"))
+					if said, _ := os.ReadFile(b.f.out); string(said) != `"MAIN-DONE"` {
+						t.Errorf("the run's last words are kept as %s, want those it was ended on", said)
+					}
+				})
+			})
+		}
+	}
+}
+
+// A HOOK THAT COULD NOT MARK ITS RUN'S END LETS ITS HARNESS GO: the script ends a run by
+// that mark alone, so nobody would come for one that stayed.
+//
+// Mutation: stay whatever was marked.
+func TestAHookThatCouldNotMarkItsRunsEndLetsItsHarnessGo(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newGrokBox(t)
 		b.noticed(t, grokReleases[0])
 		b.capped(t, 5, 4)
-		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":300}`), told(`{"do":"end","why":"finished"}`)}}
-		done := make(chan string, 1)
-		go func() { done <- b.fire(t.Context(), (&stopRig{}).ask(e), b.stop) }()
-		time.Sleep(time.Minute)
-		b.logs(t, grokLog(t, grokReleases[0])[grokSubEnded])
-		grow(t, b.sub, `{"type":"turn_ended","status":"success"}`+"\n")
-		came := time.Now()
-		if out := cameWithin(t, done); out != "" {
-			t.Errorf("told to end, the hook answered %q, want nothing", out)
-		}
-		if took := time.Since(came); took > 10*time.Second {
-			t.Errorf("the engine's word came %v after the end, want within a look", took)
-		}
-		tries := e.all()
-		if len(tries) != 2 {
-			t.Fatalf("the engine was told %d times, want at rest and once more", len(tries))
-		}
-		if got, want := withoutSteps(tries[1].report), (holdReport{Work: grokBoth[1:], Untold: []string{grokSub}, Tells: true}); !reflect.DeepEqual(got, want) {
-			t.Errorf("the engine was told %+v, want %+v", got, want)
+		b.f.ended = filepath.Join(t.TempDir(), "gone", "hold-ended")
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
+		start := time.Now()
+		out := b.fire(t.Context(), (&stopRig{}).ask(e), b.stop)
+		if took := time.Since(start); out != "" || took > 10*time.Second || len(e.all()) != 1 {
+			t.Errorf("told to end %d times, the hook answered %q and left after %v, want once, nothing, and at once",
+				len(e.all()), out, took)
 		}
 	})
 }

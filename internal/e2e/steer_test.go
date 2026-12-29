@@ -116,7 +116,8 @@ func TestAPersonSteersALiveExecutor(t *testing.T) {
 // filed in its session, a `notifications/cancelled` sent over the bridge. The
 // bridge's front hands the cancel to the run's inbox, which loses the serve,
 // so the run's finish is served the note again; its session shows that hook
-// took it, and the collection records it delivered there, by the job.
+// took it, and the collection records it delivered there, by the job. The run has
+// no turn cap: a capped one's finish is served by the hook that counts its steps.
 //
 // Mutation: hear no cancel at the bridge's front, and the finish is served
 // nothing, the review reading the note instead.
@@ -128,7 +129,7 @@ func TestAHookCallItsHarnessGaveUpServesItsNoteAtTheNextStep(t *testing.T) {
 	env := map[string]string{standintest.ModeEnv: standintest.ModeHeld, standintest.ReleaseEnv: release, standintest.ArgvEnv: argv,
 		standintest.CancelEnv: "1"}
 	model := newScriptedModel(t)
-	n := &codingNode{node: bootCompany(t, sandboxCompany(t, model, stateDir), model, env),
+	n := &codingNode{node: bootCompany(t, uncapped(t, sandboxCompany(t, model, stateDir)), model, env),
 		stateDir: stateDir, argvPath: argv}
 	waitFor(t, "the seat to be claimed", func() bool {
 		return slices.Contains(n.engine.Node().Host().Held(), "swe")

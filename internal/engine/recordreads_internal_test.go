@@ -498,6 +498,13 @@ func (f *silentStore) Positions(ctx context.Context) ([]coord.NodePositions, err
 	return f.stampedStore.Positions(ctx)
 }
 
+func (f *silentStore) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if f.step == "join" {
+		return nil, nil, fmt.Errorf("%w: %w", coord.ErrUnavailable, errNoAnswer)
+	}
+	return f.stampedStore.ReadablePositions(ctx)
+}
+
 // refusedReads is a fleet store that refuses to record what a node reads while
 // it is down, counting the asks it refused, a position row while rows is set, and
 // to read any node's record while unread is, and does everything else.

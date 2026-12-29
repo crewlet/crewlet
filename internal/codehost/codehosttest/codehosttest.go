@@ -157,6 +157,9 @@ func addresses(t *testing.T, open Open) {
 	if again, ok := h.Change(change.Address); !ok || again != change {
 		t.Errorf("%s is %+v (%v), want %+v", change.Address, again, ok, change)
 	}
+	if home, ok := h.Repository(change.RepositoryPage); !ok || home != web {
+		t.Errorf("change 41 is in the repository at %q, which is %+v (%v)", change.RepositoryPage, home, ok)
+	}
 	shouted := h.ChangeOf(codehost.Repository{Host: web.Host, Path: "Acme/WEB"}, 41)
 	if shouted.Ref() != change.Ref() {
 		t.Errorf("Acme/WEB's change 41 is kept as %s, and acme/web's as %s", shouted.Ref(), change.Ref())

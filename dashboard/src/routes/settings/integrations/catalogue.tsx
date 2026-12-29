@@ -1183,7 +1183,7 @@ function passState(run: SetupRun): { glyph: string; label: string; tone: Tone; t
         glyph: "✕",
         label: "failed",
         tone: "danger",
-        title: run.error || "The app refused this pass",
+        title: run.error || "This pass failed",
       };
     case "done": {
       const phase = run.report?.phase ?? "";

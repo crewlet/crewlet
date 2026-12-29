@@ -117,10 +117,11 @@ func (Grok) readMainThread(ctx context.Context, box sandbox.Sandbox, paths Paths
 // it (grok_helper.mjs): Cursor's ConversationHistory shape, the transcript's
 // ([Grok.transcript]), one of its three members set; Hook names the event of
 // a hook's answer the helper took out of the message that carried it, and
-// Take the take token that ended it.
+// Take the take token that ended it; Own says Grok wrote the prompt itself.
 type grokRecordLine struct {
 	Hook      string       `json:"hook"`
 	Take      string       `json:"take"`
+	Own       bool         `json:"own"`
 	User      *grokMessage `json:"user"`
 	Assistant *grokMessage `json:"assistant"`
 	Tool      *grokMessage `json:"tool"`

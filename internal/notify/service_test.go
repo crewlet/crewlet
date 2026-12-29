@@ -347,7 +347,7 @@ func TestAWakeCarriesItsSendersName(t *testing.T) {
 	h := newService(t, func(_ *notify.Options, h *harness) {
 		o := company()
 		o.Normalize()
-		h.reg = notify.NewRegistry(o, nil, "tracker")
+		h.reg = notify.NewRegistry(o, "tracker")
 	})
 	colleague := to(notify.Recipient{Handle: "engineering-lead"}, "please look")
 	colleague.Sender = "backend-engineer"
@@ -810,39 +810,13 @@ func TestADisconnectedSourceIsRecordedAsDisconnected(t *testing.T) {
 func TestARecipientNobodyMatchesIsRecorded(t *testing.T) {
 	h := newService(t, nil)
 	h.parser.out = []notify.Routed{
-		to(notify.Recipient{Handle: "nobody-here", Email: "who@example.com"}, "hello"),
+		to(notify.Recipient{Handle: "nobody-here"}, "hello"),
 	}
 
 	h.svc.Handle(t.Context(), delivery("tracker"))
 	skips := h.skips(t)
 	if len(skips) != 1 || notify.SkipReason(skips[0].Reason) != notify.ReasonNoSeat {
 		t.Fatalf("skips = %+v", skips)
-	}
-}
-
-// Handle, then email: an address is a guess the handle did not need to make.
-func TestTheRecipientCascadeTriesEveryForm(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		to     notify.Recipient
-		handle string
-	}{
-		{"handle", notify.Recipient{Handle: "engineering-lead"}, "engineering-lead"},
-		{"email", notify.Recipient{Email: "lead@example.com"}, "engineering-lead"},
-		{"plus-address", notify.Recipient{Email: "notif+backend-engineer@x.com"}, "backend-engineer"},
-		// A handle wins over a contradicting address.
-		{"handle beats email", notify.Recipient{
-			Handle: "backend-engineer", Email: "lead@example.com",
-		}, "backend-engineer"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h := newService(t, nil)
-			h.parser.out = []notify.Routed{to(c.to, "hello")}
-			h.svc.Handle(t.Context(), delivery("tracker"))
-			if woken := h.inbox(t, c.handle); len(woken) != 1 {
-				t.Fatalf("%s resolved to %d wakes for %s", c.name, len(woken), c.handle)
-			}
-		})
 	}
 }
 
@@ -933,7 +907,7 @@ func TestASeatWithNoIDIsSkippedAsUnaddressable(t *testing.T) {
 	nameless.Name = ""
 	nameless.Normalize()
 	h := newService(t, func(_ *notify.Options, h *harness) {
-		h.reg = notify.NewRegistry(nameless, nil)
+		h.reg = notify.NewRegistry(nameless)
 	})
 	h.parser.out = []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, "hi")}
 
@@ -1116,7 +1090,7 @@ func TestTheServiceResolvesAgainstTheLiveRegistry(t *testing.T) {
 	o := company()
 	o.Roles = append(o.Roles, &org.Role{Name: "New Seat"})
 	o.Normalize()
-	h.reg = notify.NewRegistry(o, nil)
+	h.reg = notify.NewRegistry(o)
 
 	h.svc.Handle(t.Context(), delivery("tracker"))
 	if woken := h.inbox(t, "new-seat"); len(woken) != 1 {
@@ -1293,12 +1267,10 @@ func TestTheServiceNeedsItsHalves(t *testing.T) {
 	}
 }
 
-// The resolved handle is the one fact about a notification a parser cannot
-// know — which seat an account id or an email belongs to is answered by the
-// org, not by the payload — so the service stamps it after the cascade.
+// A wake says which seat it is for, so the service stamps the handle it resolved.
 func TestTheResolvedRecipientIsStamped(t *testing.T) {
 	h := newService(t, nil)
-	h.parser.out = []notify.Routed{to(notify.Recipient{Email: "lead@example.com"}, "hi")}
+	h.parser.out = []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, "hi")}
 
 	h.svc.Handle(t.Context(), delivery("tracker"))
 	woken := h.inbox(t, "engineering-lead")

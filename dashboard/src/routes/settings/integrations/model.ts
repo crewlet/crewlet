@@ -784,13 +784,16 @@ export function useIntegrations(): Model {
       try {
         for (const kind of kinds)
           await rest.post(`/setup/integrations/${pathSegment(kind)}/check`, {});
-        watch();
         return "";
       } catch (err) {
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
         return err instanceof RestError && !err.unanswered
           ? err.detail || err.sentence || "Refused."
           : refusalText(err);
+      } finally {
+        // A CHECK THAT FAILED IS RECORDED TOO, and took away what the one before it
+        // found: left unread, that stands under this one's answer as if it were its own.
+        watch();
       }
     },
     [setup.byKey, watch],

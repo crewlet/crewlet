@@ -423,10 +423,10 @@ func ValidLoginFor(k Kind, s string) bool {
 // LOWER-CASED AND PLUS-TAG STRIPPED, because people sign a vendor up with a
 // sub-addressed form (`sarah.chen+jira@example.com`) naming the same mailbox.
 //
-// IN THE LEAF because TWO PLACES MATCH ON IT and must never fold differently:
-// the party registry (internal/notify) resolves a payload to a SEAT, and the
-// identity estate derives a person's keyed BLIND at the write. Two rules would
-// send one address to a seat and a different person.
+// IN THE LEAF because SEVERAL PLACES MATCH ON IT and must never fold
+// differently: the identity estate derives a person's keyed BLIND at the write,
+// a sign-in is counted against what was typed, and agents' email knows a
+// colleague by it. Two rules would make one address two people.
 //
 // IT DOES NOT VALIDATE: a non-address comes back folded and unchanged; the
 // caller that must refuse one says so where the field is named.
