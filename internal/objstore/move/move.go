@@ -313,6 +313,10 @@ func (p *pass) hand(ctx context.Context, window map[string]found, lacking chan<-
 			lacks = append(lacks, name)
 		}
 	}
+	// IN THE ORDER OF THEIR NAMES, about that in which they were stored: to find one object the broker reads a whole block
+	// of its log, up to 8 MiB, and keeps it in memory for ten seconds. In any other order it would soon hold most of them.
+	slices.Sort(lacks)
+	slices.Sort(differs)
 	p.note(func(r *Report) { r.Held.add(held.Objects, held.Bytes) })
 	for names := range slices.Chunk(lacks, objstore.WalkPage) {
 		rows, _, err := p.named(ctx, names, false)
