@@ -30,8 +30,8 @@
 // crosses. Sign-in is served only where `ingress` is: 503 when behind, never
 // 401, no cache.
 //
-// Every node has Worklet, Doclet and Chatlet, whatever its company uses
-// (ADR-NNNN). Not Gitlet: its git holds a share of the node's memory, divided
+// A data node has Worklet, Doclet and Chatlet, whatever its company uses
+// (ADR-4278). Not Gitlet: its git holds a share of the node's memory, divided
 // once a process. So it starts and stops with the node.
 //
 // # Maintenance mode
