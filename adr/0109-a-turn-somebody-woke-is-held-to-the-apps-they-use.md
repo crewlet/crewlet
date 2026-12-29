@@ -777,8 +777,8 @@ would have to be refused. That is the node's failure whatever its cause: what wo
 often as after any other one, and is then kept for a replay. A seat that a meet started leaves the meet.
 
 Another agent works in that conversation where a meet brought it in. No tool shows it the emails, so it has
-the words that it was handed and no others: those that its wake's carrier says, and those that a run of its
-own had which is over (`sandbox.PendingStore.RunsOver`), whose session it may go on with.
+the words that it was handed and no others: those that its wake's carrier says, and those that its own runs
+had that are over (`sandbox.PendingStore.RunsOver`), since it may go on with the session of one.
 
 **A person's word goes along with a follow-up that fires once** (`types.Asked.Freed`), since nobody can
 write to its turn before that runs. It counts for that turn alone, for the emails that it begins and not
