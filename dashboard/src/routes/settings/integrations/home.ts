@@ -57,9 +57,13 @@ const onAt = (tool: Tool) => tool.seats.filter((s) => s.seat?.enrolled);
 /** Whether the app gives each agent an account and none has one: connected, and used by nobody. */
 const unused = (tool: Tool) => tool.seats.length > 0 && onAt(tool).length === 0;
 
-/** An app's agents in a card's words, or nothing for an app that gives them no account. */
+/**
+ * An app's agents in a card's words, or nothing for an app that gives them no account.
+ * NOR FOR ONE OUT OF REACH OR LEAVING: what each agent has there was read before, and
+ * none of them is ready to work there now.
+ */
 export function agentsFigure(tool: Tool): string {
-  if (tool.seats.length === 0) return "";
+  if (tool.seats.length === 0 || tool.bucket === "away" || tool.bucket === "leaving") return "";
   if (unused(tool)) return "No agent on it yet";
   const on = onAt(tool);
   const ready = on.filter((s) => s.status === "ready").length;
