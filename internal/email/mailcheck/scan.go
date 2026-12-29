@@ -1,11 +1,14 @@
 package mailcheck
 
 import (
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // The signs around a remark of the engine's in a text, those of a reading copy. A text that
@@ -34,16 +37,25 @@ func plain(text string) string {
 	}, strings.ToValidUTF8(text, "\ufffd"))
 }
 
-// unseenIn is how many signs in a text nobody sees and nothing needs, and what those say that are
-// letters: a model reads Unicode's tag letters, and no program shows them.
-func unseenIn(text string) (count int, said string) {
-	needless := mailtext.UnseenIn(text).Needless
-	return utf8.RuneCountInString(needless), strings.Map(func(c rune) rune {
+// inLetters is what signs that nobody sees say where they are letters, at most as much as is shown of
+// an order: a model reads Unicode's tag letters, and no program shows them.
+func inLetters(unseen string) string {
+	return textcut.Within(strings.Map(func(c rune) rune {
 		if letter := c - 0xe0000; ' ' <= letter && letter <= '~' {
 			return letter
 		}
 		return -1
-	}, needless)
+	}, unseen), maxOrder)
+}
+
+// unseenIn is how many signs of a text nobody sees though they leave, by what needs them, or nothing.
+func unseenIn(text string) string {
+	var in []string
+	needed := mailtext.UnseenIn(text).Needed
+	for _, by := range slices.Sorted(maps.Keys(needed)) {
+		in = append(in, fmt.Sprintf("%d in %s", needed[by], by))
+	}
+	return strings.Join(in, ", ")
 }
 
 // legible is what a tool answered as a question has it, and the links in the tags of a page.

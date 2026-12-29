@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -326,9 +327,14 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	}
 	// A run that was asked for other words read its own first ones in a fence, and may send that
 	// along.
-	text := strings.TrimSpace(unfence(turn, argString(args, "text")))
-	if !strings.ContainsFunc(text, isSeen) {
+	written := unfence(turn, argString(args, "text"))
+	text := mailtext.PlainText(written)
+	if text == "" {
 		return failedArg("text", tool+": `text` is empty. Write the whole "+m.called()+" there."), nil
+	}
+	if line, sign := controlIn(written); line > 0 {
+		return failedArg("text", fmt.Sprintf("%s: nothing was sent. Line %d of `text` has the control character U+%04X in it, which "+
+			"no email needs. Write it again without that.", tool, line, sign)), nil
 	}
 	quoted, err := quotedSources(args)
 	if err != nil {
@@ -357,11 +363,13 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		read.sources = append(read.sources, email.Source{Tool: "its own note from when it planned this", Text: note})
 	}
 	draft := email.Draft{ID: id, Thread: m.in.Thread, Answers: m.in.ID, Given: m.talk.woke, Another: argBool(args, "another"),
-		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Order: mailcheck.Order(said, m.ask.Order),
+		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Unseen: mailtext.UnseenIn(written).Needless,
+			Order:     mailcheck.Order(said, m.ask.Order),
 			Forwarded: mailcheck.Forwarded(said, m.ask.forwarded), Proposed: mailcheck.Order(said, m.ask.Proposed),
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
+		draft.Body.Unseen = mailtext.UnseenIn(argString(args, "subject")).Needless + draft.Body.Unseen
 	}
 	stands, err := t.deps.Book.Write(ctx, draft)
 	switch {
@@ -397,9 +405,15 @@ func quotedSources(args map[string]any) ([]email.Source, error) {
 	return quoted, nil
 }
 
-// isSeen is whether a sign shows where a text does.
-func isSeen(c rune) bool {
-	return !unicode.IsSpace(c) && !unicode.IsControl(c) && !mailtext.IsUnseen(c)
+// controlIn is the first control character in a text that is neither a line's end nor a tab, and the
+// line that it stands in, counted from 1. Without one the line is 0.
+func controlIn(text string) (line int, sign rune) {
+	at := strings.IndexFunc(text, func(c rune) bool { return unicode.IsControl(c) && !strings.ContainsRune("\r\n\t", c) })
+	if at < 0 {
+		return 0, 0
+	}
+	sign, _ = utf8.DecodeRuneInString(text[at:])
+	return 1 + strings.Count(text[:at], "\n"), sign
 }
 
 // readings are what an agent read before it wrote an email.

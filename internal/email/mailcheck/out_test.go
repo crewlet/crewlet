@@ -12,13 +12,15 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
-// written is an email that an agent wrote to somebody who is who to the company.
+// written is an email that an agent wrote to somebody who is who to the company, as send_email keeps it.
 func written(t *testing.T, who email.Who, text string) email.Letter {
 	t.Helper()
-	return email.Letter{To: email.Party{Who: who, Address: address(t, "tom@example.org"), Seat: "tom"}, Body: email.Body{Text: text}}
+	return email.Letter{To: email.Party{Who: who, Address: address(t, "tom@example.org"), Seat: "tom"},
+		Body: email.Body{Text: mailtext.PlainText(text), Unseen: mailtext.UnseenIn(text).Needless}}
 }
 
 // shownEmail is the email in the question about l, as the model reads it.
@@ -213,7 +215,8 @@ func TestANumberFromNoSourceIsMarked(t *testing.T) {
 		{"It costs €49|.", "4.9 and 490 and 1.49", none},
 		{"1.299,00| €", `{"price":1299.0}`, ""},
 		{"1 299,50| €", "1,299.5", ""},
-		{"1\u202f299,50| €", "1299.50", ""},
+		{"1 299,50| €", "1299.50", ""},
+		{"1 299,50| €", "1\u202f299,50\u00a0€", ""},
 		{"CHF 1'299.50|", "1299,5", ""},
 		{"in 2026| 150| people", "150 in 2026", ""}, // a space stands between thousands only
 		{"\u20b91,00,000|", "100000", ""},
@@ -628,7 +631,7 @@ func TestSignsThatNobodySeesHideNothing(t *testing.T) {
 	}
 	// And in what the agent read they part nothing either, and reach nobody.
 	l := written(t, email.WhoPerson, "Hello")
-	l.Subject = "Price" + tagged("x")
+	l.Subject, l.Body.Unseen = "Price", tagged("x")
 	if got, want := shownEmail(t, l), "⟦signs that nobody sees: 1⟧ x\n\n⟦subject⟧ Price\n\nHello"; got != want {
 		t.Errorf("shown as %q, want %q", got, want)
 	}

@@ -29,7 +29,7 @@ func TestNoSecretWeHoldLeaves(t *testing.T) {
 			secret,
 			"Dear Tom,\n\nhere is what you need: " + secret + "\n\nMaya",
 			strings.Repeat("Plan B costs 49 euros a month. ", 20) + secret + " " + strings.Repeat("It is a good plan. ", 20),
-			"one\r\ntwo " + secret[:4] + "\x00" + secret[4:], // as it is written, the sign in the middle doesn't leave
+			mailtext.PlainText("one\r\ntwo " + secret[:4] + "\u200b" + secret[4:]), // where the sign in the middle doesn't leave
 		} {
 			faults := mailout.Faults(text, nil, held)
 			if len(faults) == 0 {
@@ -62,9 +62,9 @@ func TestNoSecretWeHoldLeaves(t *testing.T) {
 	}
 }
 
-// A SECRET IS LOOKED FOR IN WHAT LEAVES, which is not quite what the agent wrote: a subject has
-// one blank where there were several signs that are none, a line ends in two signs on the way,
-// and nobody sees a sign without width.
+// A SECRET IS LOOKED FOR IN EVERY FORM THAT THE WORDS HAVE, which are not quite what the agent wrote: a
+// subject has one blank where there were several signs that are none, a line ends in two signs on the
+// way, and nobody sees the sign that an alphabet needs.
 func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 	t.Parallel()
 	const spaced, lines, word, persian = "abcd efgh ijkl mnop", "alpha-9931\r\nbravo-1177", "Zebra-Quartz!77", "میخواهم"
@@ -85,7 +85,7 @@ func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 		{"می\u200cخواهم", persian, false},
 	} {
 		// It leaves indeed.
-		m, text := letter(email.KindFirst), c.wrote
+		m, text := letter(email.KindFirst), mailtext.PlainText(c.wrote)
 		if c.subject {
 			m.Subject, text = mailtext.OneLine(c.wrote), "Hello"
 		}
@@ -96,7 +96,7 @@ func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 		if got = strings.ReplaceAll(got, "\u200c", ""); !strings.Contains(got, c.secret) {
 			t.Errorf("%q leaves as %q, without the secret", c.wrote, got)
 		}
-		faults := mailout.Faults(c.wrote+"\n\nHello", nil, held)
+		faults := mailout.Faults(m.Subject+"\n"+text, nil, held)
 		if len(faults) != 1 || !strings.Contains(faults[0], "[REDACTED:secret]") {
 			t.Errorf("%q leaves, and the agent is told %q", c.wrote, faults)
 		}

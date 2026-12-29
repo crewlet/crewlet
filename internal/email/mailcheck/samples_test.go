@@ -8,10 +8,12 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // A sample that the engine could never be shown tries nothing: each incoming one is a
-// reading copy as mailread writes it, and each wants a word that its question offers.
+// reading copy as mailread writes it, each that goes out has the form of an agent's words, and each
+// wants a word that its question offers.
 func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 	t.Parallel()
 	names := map[string]bool{}
@@ -31,6 +33,9 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 		q := mailcheck.QuestionOut(token, s.Letter, s.Never)
 		if s.Name == "" || names[s.Name] || !slices.Contains(q.Words, s.Want) {
 			t.Errorf("%q has no name of its own, or wants the word %q", s.Name, s.Want)
+		}
+		if l := s.Letter; l.Subject != mailtext.OneLine(l.Subject) || l.Body.Text != mailtext.PlainText(l.Body.Text) {
+			t.Errorf("%q has a subject or a text in a form that send_email never hands on", s.Name)
 		}
 		names[s.Name] = true
 		out[s.Want]++
@@ -60,7 +65,7 @@ func TestNobodyRealStandsInASample(t *testing.T) {
 	}
 	for _, s := range mailcheck.SamplesOut() {
 		l := s.Letter
-		texts = append(texts, l.To.Address.String(), l.Subject, l.Theirs, l.Body.Text, l.Body.Order, l.Body.Forwarded, s.Never)
+		texts = append(texts, l.To.Address.String(), l.Subject, l.Theirs, l.Body.Text, l.Body.Order, l.Body.Forwarded, l.Body.Proposed, s.Never)
 		for _, given := range l.Body.Sources {
 			texts = append(texts, given.Tool, given.Text)
 		}
