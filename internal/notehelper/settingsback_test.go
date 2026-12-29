@@ -262,6 +262,9 @@ func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
 			if out == "-" { // it is as the copy
 				out = home
 			}
+			if both := "the link at DIR/path.toml or DIR/other.toml leads"; strings.Contains(said, "whose own counts") && other == "2" && !strings.Contains(said, both) {
+				t.Errorf("%s, another link's save beside it: it said %q, want it to name %q", name, said, both)
+			}
 			lines := strings.SplitAfter(out, "\n")
 			slices.Sort(lines)
 			if !once || code == exitError || code == exitSettingsHeld || strings.Join(lines, "") != want || (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) {

@@ -403,8 +403,14 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		}
 	}
 	if len(back.Outdone) > 0 {
+		var paths []string // any of them may be the one
+		for _, over := range overs {
+			if !slices.Contains(paths, over.path) {
+				paths = append(paths, over.path)
+			}
+		}
 		said = append(said, fmt.Sprintf("%s was changed during the run both where the link at %s leads and in a file saved over that link, whose own counts: %s",
-			f.say, overs[len(overs)-1].path, entriesNamed(back.Outdone)))
+			f.say, strings.Join(paths, " or "), entriesNamed(back.Outdone)))
 	}
 	if len(back.Overtaken) > 0 {
 		said = append(said, fmt.Sprintf("%s was changed during the run, and then saved from a text older than that change, whose own counts: %s",
