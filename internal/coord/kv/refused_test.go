@@ -63,7 +63,7 @@ func (r *refusedReads) begin(t *testing.T) coord.NodesAway {
 // stored is the newest message of the positions.
 func (r *refusedReads) stored(t *testing.T) uint64 {
 	t.Helper()
-	info, err := jsprovision.LookupStream(t.Context(), r.js, bucketStream(r.positions))
+	info, err := jsapi.LookupStream(t.Context(), r.js, bucketStream(r.positions))
 	if err != nil {
 		t.Fatal(err)
 	}

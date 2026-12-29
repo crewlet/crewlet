@@ -102,7 +102,7 @@ func (q *Queue) FleetStreams(ctx context.Context) ([]FleetStream, error) {
 		looks.Go(func() error {
 			look, cancel := context.WithTimeout(ctx, lookTerm)
 			defer cancel()
-			info, err := jsprovision.LookupStream(look, q.js, out[i].Name)
+			info, err := jsapi.LookupStream(look, q.js, out[i].Name)
 			if err != nil {
 				out[i].Unread = err
 				return nil
@@ -124,7 +124,7 @@ func (q *Queue) FleetStreams(ctx context.Context) ([]FleetStream, error) {
 
 // FleetStream is the one called name, or [jetstream.ErrStreamNotFound].
 func (q *Queue) FleetStream(ctx context.Context, name string) (FleetStream, error) {
-	info, err := jsprovision.LookupStream(ctx, q.js, name)
+	info, err := jsapi.LookupStream(ctx, q.js, name)
 	if err != nil {
 		return FleetStream{}, fmt.Errorf("jetstream: read %s: %w", name, err)
 	}
@@ -345,7 +345,7 @@ func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64, le
 func (q *Queue) setStream(ctx context.Context, name string, left bool,
 	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
 
-	info, err := jsprovision.LookupStream(ctx, q.js, name)
+	info, err := jsapi.LookupStream(ctx, q.js, name)
 	if err != nil {
 		return fmt.Errorf("read what it has: %w", err)
 	}

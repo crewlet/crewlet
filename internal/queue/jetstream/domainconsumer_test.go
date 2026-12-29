@@ -2367,22 +2367,17 @@ type slowInfoJS struct {
 	state jetstream.StreamState
 }
 
-func (f slowInfoJS) Stream(ctx context.Context, _ string) (jetstream.Stream, error) {
+func (f slowInfoJS) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if !strings.Contains(subject, ".STREAM.INFO.") {
+		return f.Conn().RequestWithContext(ctx, subject, req)
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-time.After(f.takes): //fixedwait:simulated the time a stream's info takes
-		return heldStream{state: f.state}, nil
+		return reply(&jetstream.StreamInfo{State: f.state})
 	}
 }
-
-// heldStream is a stream whose info states what it holds.
-type heldStream struct {
-	jetstream.Stream
-	state jetstream.StreamState
-}
-
-func (s heldStream) CachedInfo() *jetstream.StreamInfo { return &jetstream.StreamInfo{State: s.state} }
 
 // A PLACE THE LOG HAS NOT REACHED IS WAITED FOR, by a reader moved there as by one made
 // there: what is written below it is never handed over, so a node whose rows are past the
@@ -3152,7 +3147,7 @@ func TestAReaderIsPutBackThoughTheMetadataGroupLostItsLeader(t *testing.T) {
 // silentJS is a broker holding one consumer, which may answer its lookup, its stream's or
 // its move with an error alone. A move that times out is one nobody answers.
 type silentJS struct {
-	jetstream.JetStream
+	ledFake
 	held                    *jetstream.ConsumerInfo
 	lookup, first, move     error
 	moves, deletes, creates int
@@ -3182,11 +3177,11 @@ func (f *silentJS) Consumer(context.Context, string, string) (jetstream.Consumer
 	return reportingConsumer{info: f.held}, nil
 }
 
-func (f *silentJS) Stream(context.Context, string) (jetstream.Stream, error) {
+func (f *silentJS) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
 	if f.first != nil {
 		return nil, f.first
 	}
-	return firstSurvivorStream{first: 1}, nil
+	return holdsFrom(1)
 }
 
 func (f *silentJS) ResetConsumerToSequence(ctx context.Context, _, _ string,
@@ -3437,7 +3432,7 @@ func TestAResetBesideADeleteStillAtWorkEndsAtItsPlaceOrSaysWhere(t *testing.T) {
 // slowDeleteJS is a broker whose first delete takes the consumer off its stream at once and
 // is at its files until they are gone, which a create meanwhile takes for its own.
 type slowDeleteJS struct {
-	jetstream.JetStream
+	ledFake
 	gone             func() bool
 	halt             context.CancelFunc
 	deletes, creates int
@@ -3463,8 +3458,8 @@ func (f *slowDeleteJS) CreateConsumer(_ context.Context, _ string,
 	return reportingConsumer{info: info}, nil
 }
 
-func (f *slowDeleteJS) Stream(context.Context, string) (jetstream.Stream, error) {
-	return firstSurvivorStream{first: 1}, nil
+func (f *slowDeleteJS) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
+	return holdsFrom(1)
 }
 
 // A READER WHOSE PLACE COULD NOT BE JUDGED IS MADE ONCE AND LOOKED AT AGAIN: on a trimmed log
@@ -3519,7 +3514,7 @@ func TestAReaderWhosePlaceIsUnreadIsMadeOnceAndLookedAtAgain(t *testing.T) {
 // trimmedJS is a broker whose log holds nothing below 5, which a reader made there starts
 // at, and which answers what it holds once unreadable is nil.
 type trimmedJS struct {
-	jetstream.JetStream
+	ledFake
 	unreadable              error
 	deletes, creates, reads int
 }
@@ -3546,11 +3541,11 @@ func (f *trimmedJS) CreateConsumer(_ context.Context, _ string,
 	return f.at4(cfg), nil
 }
 
-func (f *trimmedJS) Stream(context.Context, string) (jetstream.Stream, error) {
+func (f *trimmedJS) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
 	if f.reads++; f.unreadable != nil {
 		return nil, f.unreadable
 	}
-	return firstSurvivorStream{first: 5}, nil
+	return holdsFrom(5)
 }
 
 // A CONSUMER LOST BEFORE IT DELIVERED ANYTHING COMES BACK: its reader's pull is refused

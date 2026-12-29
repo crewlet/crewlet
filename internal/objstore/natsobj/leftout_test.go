@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -271,7 +272,7 @@ func TestANameTheBrokerDroppedIsReadFromTheLeader(t *testing.T) {
 				}
 			}
 			writer := open(t, client)
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
 					counted: c.counted, meanwhile: func(ctx context.Context) error { return c.meanwhile(ctx, writer) }}
 			})
@@ -315,7 +316,7 @@ func TestANamePutAfterTheCountNeverMakesUpForOneLeftOut(t *testing.T) {
 	if err := put("second"); err != nil {
 		t.Fatal(err)
 	}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject(first)}}
 	})
 	held := jsapitest.Hold(t, srv, jsapitest.MsgGet(natsobj.Stream))
@@ -355,7 +356,7 @@ func TestAListingWhosePullsRunOutNamesEveryObject(t *testing.T) {
 	natsobj.SetExpiry(b, time.Millisecond)
 	// Only the newest name is waited for, where that is the one lost.
 	natsobj.SetStall(b, 2*natsobj.QuietWait)
-	lists := watch(b)
+	lists := watch(t, b)
 	for ctx, short := deadline(t), false; !short; {
 		if ctx.Err() != nil {
 			t.Fatal("no pull of a millisecond ran out in the middle of a listing")
@@ -372,12 +373,18 @@ func TestAListingWhosePullsRunOutNamesEveryObject(t *testing.T) {
 // consumer.
 type watched struct{ walking, short atomic.Bool }
 
-func watch(b *natsobj.Backend) *watched {
+func watch(t *testing.T, b *natsobj.Backend) *watched {
+	t.Helper()
 	w := &watched{}
-	natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream {
-		return watchedClient{JetStream: inner, w: w}
+	natsobj.SwapLeader(t, b, func(inner jetstream.JetStream) jetstream.JetStream {
+		return &statedClient{JetStream: inner, asked: func(context.Context) error {
+			if w.walking.Load() {
+				w.short.Store(true)
+			}
+			return nil
+		}}
 	})
-	natsobj.SwapStream(b, func(inner jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(inner jetstream.Stream) jetstream.Stream {
 		return &slowMakingStream{Stream: inner, making: func() { w.walking.Store(true) }}
 	})
 	return w
@@ -389,18 +396,6 @@ func (w *watched) run(t *testing.T, b *natsobj.Backend) (names []string, short b
 	w.walking.Store(false)
 	w.short.Store(false)
 	return listed(t, b), w.short.Load()
-}
-
-type watchedClient struct {
-	jetstream.JetStream
-	w *watched
-}
-
-func (c watchedClient) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	if c.w.walking.Load() {
-		c.w.short.Store(true)
-	}
-	return c.JetStream.Stream(ctx, name)
 }
 
 // MORE NAMES LEFT OUT THAN A PULL'S WORTH FAIL THE LISTING, whether the broker
@@ -428,7 +423,7 @@ func TestAListingShortOfMoreThanAPullsWorthFails(t *testing.T) {
 			b := open(t, client)
 			before := lastSeq(t, client)
 			want := publishMetadata(t, client, c.left+2)
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				switch c.how {
 				case "behind":
 					lag := &laggingStream{Stream: s, holds: before + 2}
@@ -493,10 +488,10 @@ func TestAListingWhoseLeaderChangedMeanwhileFails(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			led := &ledClient{}
-			natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream { led.JetStream = inner; return led })
+			led := &leading{}
+			led.by(t, b)
 			var walks atomic.Int64
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
 					meanwhile: func(context.Context) error {
 						if n := walks.Add(1); n <= c.moves {
@@ -571,7 +566,7 @@ func TestAPassStartedOverTakesNothingFromItsFirstRun(t *testing.T) {
 	later := since.Add(time.Second)
 	var walked atomic.Bool
 	var between sync.Once
-	led := &ledClient{}
+	led := &leading{}
 	led.lead.Store(&jetstream.ClusterInfo{Leader: "a", LeaderSince: &since})
 	led.asked = func(ctx context.Context) (err error) {
 		if !walked.Load() {
@@ -585,8 +580,8 @@ func TestAPassStartedOverTakesNothingFromItsFirstRun(t *testing.T) {
 		})
 		return err
 	}
-	natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream { led.JetStream = inner; return led })
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	led.by(t, b)
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &omittingStream{Stream: s, meanwhile: func(context.Context) error { walked.Store(true); return nil }}
 	})
 
@@ -619,36 +614,19 @@ func TestAPassStartedOverTakesNothingFromItsFirstRun(t *testing.T) {
 	}
 }
 
-// ledClient is a client whose streams say lead leads them, asked, where set, run
-// before each is looked up.
-type ledClient struct {
-	jetstream.JetStream
+// leading has a bucket hear from its stream's leader that lead leads it, asked, where
+// set, run before each time it asks.
+type leading struct {
 	lead  atomic.Pointer[jetstream.ClusterInfo]
 	asked func(context.Context) error
 }
 
-func (c *ledClient) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	if c.asked != nil {
-		if err := c.asked(ctx); err != nil {
-			return nil, err
-		}
-	}
-	s, err := c.JetStream.Stream(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	return ledStream{Stream: s, lead: c.lead.Load()}, nil
-}
-
-type ledStream struct {
-	jetstream.Stream
-	lead *jetstream.ClusterInfo
-}
-
-func (s ledStream) CachedInfo() *jetstream.StreamInfo {
-	info := *s.Stream.CachedInfo()
-	info.Cluster = s.lead
-	return &info
+func (l *leading) by(t *testing.T, b *natsobj.Backend) {
+	t.Helper()
+	natsobj.SwapLeader(t, b, func(inner jetstream.JetStream) jetstream.JetStream {
+		return &statedClient{JetStream: inner, asked: l.asked,
+			states: func(info *jetstream.StreamInfo) { info.Cluster = l.lead.Load() }}
+	})
 }
 
 // A DELETED NAME NEVER MAKES UP FOR ONE LEFT OUT where an upload's pieces are
@@ -665,7 +643,7 @@ func TestADeletedNameNeverMakesUpForOneLeftOut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
 			deleted: natsobj.MetaSubject("deleted")}
 	})
@@ -709,7 +687,7 @@ func TestAnObjectPutAgainIsNotJudgedByItsOlderMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	put("newer")
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { return olderStream{Stream: s, older: older} })
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { return olderStream{Stream: s, older: older} })
 	if names := listed(t, b); !slices.Equal(names, []string{"asked"}) {
 		t.Errorf("a listing named %q, want the one object once", names)
 	}
@@ -779,12 +757,12 @@ func TestAListingsSortOfEveryNameIsGivenPastItsClientsBound(t *testing.T) {
 			natsobj.SetBeginPace(b, 4*bound)
 			natsobj.SetWriteTerm(b, bound)
 			// THE BUCKET'S SIZE IS KNOWN, so the first stream info held is the sort.
-			natsobj.SwapClient(b, func(inner jetstream.JetStream) jetstream.JetStream {
+			natsobj.SwapLeader(t, b, func(inner jetstream.JetStream) jetstream.JetStream {
 				s, err := inner.Stream(t.Context(), natsobj.Stream)
 				if err != nil {
 					t.Fatal(err)
 				}
-				return knownClient{JetStream: inner, stream: s}
+				return knownClient{JetStream: inner, info: s.CachedInfo()}
 			})
 			held := jsapitest.Hold(t, srv, jsapitest.StreamInfo(natsobj.Stream))
 			answered := make(chan error, 1)
@@ -809,13 +787,19 @@ func TestAListingsSortOfEveryNameIsGivenPastItsClientsBound(t *testing.T) {
 	}
 }
 
-// knownClient is a client that answers stream without asking the broker.
+// knownClient is a client that answers for the stream's info without asking the broker.
 type knownClient struct {
 	jetstream.JetStream
-	stream jetstream.Stream
+	info *jetstream.StreamInfo
 }
 
-func (c knownClient) Stream(context.Context, string) (jetstream.Stream, error) { return c.stream, nil }
+func (c knownClient) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if len(req) > 0 || !strings.Contains(subject, ".STREAM.INFO.") {
+		return c.Conn().RequestWithContext(ctx, subject, req)
+	}
+	body, err := json.Marshal(c.info)
+	return &nats.Msg{Data: body}, err
+}
 
 // publishMetadata stores the metadata of n objects of no pieces, and answers
 // their names, sorted and in the order they were stored.
@@ -988,7 +972,7 @@ func TestAListingWaitsForANameNoLongerThanItsStall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &skippingStream{Stream: s, after: 1, forever: true}
 	})
 	natsobj.SetStall(b, 2*natsobj.QuietWait)
@@ -1057,7 +1041,7 @@ func TestAListingsStallCountsOnlyItsWaitForAName(t *testing.T) {
 				}
 				natsobj.SetWindow(b, one)
 			}
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				return &slowMakingStream{Stream: s, making: c.making}
 			})
 			var names []string
