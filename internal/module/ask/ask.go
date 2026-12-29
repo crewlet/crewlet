@@ -201,6 +201,10 @@ func New(o Options) (*Asker, error) {
 	if o.Definition == nil || o.Definition.Program == nil {
 		return nil, errors.New("ask: the module has no program")
 	}
+	// A nil caller is a sender that is there, and none all the same.
+	if caller, is := o.Sender.(*call.Caller); is && caller == nil {
+		o.Sender = nil
+	}
 	if o.Connection == "" || o.Runner == nil || o.Sender == nil || o.Stored == nil {
 		return nil, errors.New("ask: an asker needs the connection's name, what runs its program, what sends its requests " +
 			"and what is stored for it")
