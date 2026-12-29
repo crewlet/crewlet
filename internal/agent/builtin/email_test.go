@@ -941,6 +941,34 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 	}
 }
 
+// WHERE AN ANSWER TO A STRAY IS STOPPED THE AGENT HEARS THAT NOBODY GETS A WORD, since nobody does, and
+// it can still write one that may leave.
+//
+// Mutation: say of every stop that the fixed sentence goes out.
+func TestAStoppedAnswerToAStrayIsSaidToLeaveNoWord(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		a := m.written(email.WhoOutsider, "Where is my order?", "agent-cto")
+		a.Stray = true
+		in := m.takes(a)
+		turnNow := m.turnOf(in)
+		res := m.checkedAs(email.WordStop, turnNow, map[string]any{"text": "Our plan for January."})
+		if got := statusOf(t, res); got != "stopped" ||
+			!strings.Contains(res.Output, "For this email nobody gets one, since nothing shows that its writer sent it to the company.") {
+			t.Errorf("the call answers %+v", res)
+		}
+		all, _, err := m.List(t.Context(), email.Filter{Thread: in.Thread})
+		m.must(err)
+		if slices.ContainsFunc(all, func(e email.Message) bool { return e.Kind == email.KindSentence }) {
+			t.Error("premise: the fixed sentence goes out")
+		}
+		if res := m.checkedAs(email.WordSend, turnNow, map[string]any{"text": "It is on its way."}); statusOf(t, res) != "on_its_way" {
+			t.Errorf("after that another answer is told as %+v", res)
+		}
+	})
+}
+
 // answerArrives has another run answer the email in, and that answer arrive.
 //
 //fixedwait:bubble

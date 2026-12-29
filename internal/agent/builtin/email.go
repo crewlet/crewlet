@@ -622,8 +622,12 @@ func (m mailing) standing(s email.Standing) emailStanding {
 		if m.begins() {
 			return emailStanding{"stopped", is + " will not leave, and nobody gets it: " + emailwake.Stopped(s) + tellWhoAsked}
 		}
-		return emailStanding{"stopped", is + " will not leave, and nobody gets it: " + emailwake.Stopped(s) + " Whoever still waits " +
-			"for an answer gets a fixed sentence of the company's instead."}
+		is += " will not leave, and nobody gets it: " + emailwake.Stopped(s) + " Whoever still waits for an answer gets a fixed " +
+			"sentence of the company's instead."
+		if m.in.Stray {
+			is += " For this email nobody gets one, since nothing shows that its writer sent it to the company."
+		}
+		return emailStanding{"stopped", is}
 	}
 	return emailStanding{"over", is + " does not leave any more, and nobody waits for it."}
 }
