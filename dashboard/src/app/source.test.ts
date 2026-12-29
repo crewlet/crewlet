@@ -1799,7 +1799,9 @@ test("what a dialog's button came to is said on its foot, never in its body", ()
   for (const m of modules()) {
     const line = lineOf(m.text);
     for (const [at, words] of saidInTheBody(m)) {
-      if (NO_ANSWER[m.path]?.[words]) excused.add(`${m.path} ${words}`);
+      const one = `${m.path} ${words}`;
+      // ONE ENTRY EXCUSES ONE PLACE: another dialog of its file may say the same of its press.
+      if (NO_ANSWER[m.path]?.[words] && !excused.has(one)) excused.add(one);
       else offenders.push(`${m.path}:${line(at)} ${words}`);
     }
   }
