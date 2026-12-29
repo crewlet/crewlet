@@ -313,7 +313,7 @@ func TestAConversationGoesOnWithTheTurnsItsNextOneMaySee(t *testing.T) {
 // way to show it to everybody.
 //
 // Mutation: write a record's word over the row's, leave the conversation out of a row, don't keep the word with the
-// end that is taken, or drop the sight from takenOf, and a case goes red.
+// end that is taken, or drop the sight from takenOf or from the turn that it names, and a case goes red.
 func TestWhatATurnHoldsOfEmailsStaysOnItsRow(t *testing.T) {
 	t.Parallel()
 	n := newWriteNode(t, openExecutorLog(t), "n1")
@@ -370,6 +370,22 @@ func TestWhatATurnHoldsOfEmailsStaysOnItsRow(t *testing.T) {
 		At: before.EndedAt.Add(-time.Second), Sight: noEmail}, stale)
 	if err != nil || slices.Contains(turnsOf(since.Turns), was) {
 		t.Errorf("a run that sees none is told of the taken turn: %v (%v)", turnsOf(since.Turns), err)
+	}
+	// WHERE ITS SESSION WENT ON is said only to whoever sees that turn too, though they see the taken one.
+	plain, holds := n.keptHolding("chat:e", ""), newTurnID()
+	head, err := n.reader().Head(t.Context(), "ana", "chat:e", stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = newCaptureOf("ana", "chat:e", holds, 1, 1<<20, 64<<20)
+	c.ReadThrough, c.Absorbs, c.Emails = head.Position, head.Absorbs(), bobsThread
+	n.recorded(c)
+	n.endedHolding(holds, "chat:e", bobsThread)
+	for sight, want := range map[executorkeep.EmailSight]string{noEmail: "", bobsEmail: holds} {
+		if _, err := n.reader().SeenSession(t.Context(), "ana", plain, sight, stale); !errors.As(err, &taken) ||
+			taken.Turn != plain || taken.CarriedIn != want {
+			t.Errorf("a turn that sees %+v is answered %v, want the taken turn, carried on in %q", sight, err, want)
+		}
 	}
 }
 
