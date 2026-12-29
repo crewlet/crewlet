@@ -1,6 +1,7 @@
 package book
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +90,16 @@ func TestAThreadIsKeptByItsEnds(t *testing.T) {
 	}
 	if thread(nil) != nil {
 		t.Error("an email that names none has a thread")
+	}
+}
+
+// WHOEVER GOES BY THE LONGEST PAUSE BETWEEN TWO TRIES has the one there is: a server remembers for twice
+// as long that a receiver is slow, so that each try finds it.
+//
+// Mutation: let a later try wait for longer than the book says.
+func TestNoPauseBetweenTwoTriesIsLongerThanTheBookSays(t *testing.T) {
+	t.Parallel()
+	if longest := slices.Max(waits); longest != TriedAgainWithin {
+		t.Errorf("two tries are up to %s apart, and the book says %s", longest, TriedAgainWithin)
 	}
 }
