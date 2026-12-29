@@ -127,7 +127,7 @@ func taken(why Why) string {
 	case WhyLeft:
 		return once + "Nobody active in the company has this address any more."
 	case WhyUnread:
-		return once + "It can't be read any more."
+		return once + "After that Crewlet could not read it."
 	case WhyDomain:
 		return once + "The company's mail domain was changed since."
 	}
@@ -201,7 +201,7 @@ func checked(why Why) string {
 	case WhyLeft:
 		return "it is for a colleague, and nobody active in the company has this address any more."
 	case WhyUnread:
-		return "what it says, or what it answers, can't be read any more."
+		return "Crewlet could not read what it says, what it answers or who gets it."
 	}
 	return "it holds something that must not leave."
 }

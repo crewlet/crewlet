@@ -67,7 +67,8 @@ const (
 
 	// emailUnreadFor is how long an email may wait that can't be read, until it goes no further:
 	// what a file that somebody restores from a backup may take. A server that can read it, as a
-	// newer one may, has taken it by then. Nobody has measured it.
+	// newer one may, has taken it by then. Nobody has measured it. WHOEVER HAS WAITED FOR A DAY WAITS
+	// NO SECOND ONE for that ([emailTextAwaited]).
 	emailUnreadFor = 24 * time.Hour
 
 	// emailEndAsk is what one attempt at writing down how a step ended may take: several times
@@ -121,9 +122,6 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 	ready func(ctx context.Context) error, do func(by string) (email.Outcome, error)) error {
 	reading, read := context.WithTimeout(ctx, emailReadTime)
 	defer read()
-	if m.Due.After(since) {
-		since = m.Due
-	}
 	// WHAT IS GIVEN UP IS SO WITHOUT A CLAIM: whoever waits for it gets the fixed sentence.
 	givesUp := func(reason string) error {
 		return emails.End(work, m.ID, "", email.Outcome{State: email.StateStopped, Reason: reason})
@@ -136,12 +134,14 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 		err = ready(reading)
 	}
 	switch {
-	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
-		return givesUp(book.ReasonUnread)
-	case err != nil:
-		return err
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case err != nil:
+		lost, unasked := e.unreadForGood(ctx, emails, since, m, err)
+		if lost {
+			return givesUp(book.ReasonUnread)
+		}
+		return errors.Join(err, unasked)
 	}
 	by := uuid.NewString()
 	// UNDER WORK, or a claim that was broken off could stand with nobody at it.
@@ -153,6 +153,26 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 		return err
 	}
 	return errors.Join(err, e.endEmail(work, emails, m.ID, by, o))
+}
+
+// unreadForGood is whether m goes no further because it can't be read, which err says why. WHOEVER HAS WAITED
+// FOR A DAY WAITS AN HOUR MORE AND NO LONGER, whatever fails, since the fixed sentence needs no file and
+// nobody's account. Where that couldn't leave either no such hour begins: one outage can shut the way out
+// and keep an email from being read. What nobody waits for so long has a day from since, or from when it
+// was due, and only a file that is lost ends it.
+func (e *Engine) unreadForGood(ctx context.Context, emails allEmails, since time.Time, m email.Message, err error) (bool, error) {
+	if m.Due.After(since) {
+		since = m.Due
+	}
+	switch {
+	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
+		return true, nil
+	case m.Kind == email.KindSentence, errors.Is(err, email.ErrLost), e.emailSendingShut() != nil,
+		e.email.unread.awaited(m.ID, e.now()):
+		return false, nil
+	}
+	waiting, _, err := emails.List(ctx, email.Filter{Thread: m.Thread, States: []email.State{email.StateAccepted, email.StateHanded}})
+	return slices.ContainsFunc(waiting, func(in email.Message) bool { return in.Late }), err
 }
 
 // hasLeft is whether m was written for a colleague at an address that nobody active in the company

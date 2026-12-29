@@ -34,7 +34,7 @@ const (
 	// ReasonUnfit is one that no server can take as it is written.
 	ReasonUnfit = "unfit"
 	// ReasonLeft is one to a colleague at an address that nobody active in the company has any
-	// more, and ReasonUnread one that no server could read for a day.
+	// more, and ReasonUnread one that couldn't be read for as long as it may wait.
 	ReasonLeft   = "left"
 	ReasonUnread = "unread"
 	// ReasonDomain is one from an address that the company has no longer.
@@ -502,10 +502,10 @@ func (d *decision) sentence(in Row) error {
 }
 
 // dayOver is for in, whose writer has waited for a day. AN ANSWER THAT MAY LEAVE IS NOT GIVEN UP FOR
-// THE FIXED SENTENCE, which leaves by the same way out and so no sooner: in stays open for it, and is
-// looked at again. Without one the sentence ends the promise, and every answer that no check has let
-// leave. WHOEVER WROTE HEARS ONE WORD, so where such an answer is for more of his emails than in,
-// the one sentence is for all of them that have no better one.
+// THE FIXED SENTENCE (the package doc): in stays open for it, and is looked at again. Without one the
+// sentence ends the promise, and every answer that no check has let leave. WHOEVER WROTE HEARS ONE
+// WORD, so where such an answer is for more of his emails than in, the one sentence is for all of them
+// that have no better one.
 func (d *decision) dayOver(in Row) error {
 	ready, err := d.ready(in)
 	if err != nil {

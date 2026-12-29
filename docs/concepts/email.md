@@ -291,7 +291,8 @@ What an agent wrote waits until [the check](#the-checks) says that it may leave.
 - three checks had [no word](#without-a-word) for it from a model that works, or none came to a word for a day. A time in which no model could be asked is no part of that day;
 - it has ended the server that was checking it, four times in a row;
 - it is for one of your people, and nobody active in the company has that address any more;
-- for a day no server could read it, or an email in its thread that the check needs, because a file is gone. Until then it waits, and goes on once the file is back.
+- for a day no server could read it, or an email in its thread that the check needs, because a file is gone. Until then it waits, and goes on once the file is back;
+- whoever waits for it has waited for 24 hours, and for an hour a server that could send it hasn't been able to read it, whatever the reason.
 
 **Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours, unless there is one that [only can't leave yet](#what-holds-email-up): `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it and nobody can change it, so no model checks it.
 
@@ -329,7 +330,7 @@ The agent is told once, and may write another email. A notice that is wrong or f
 
 **When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once, and is made anew as soon as email is on. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on.
 
-**An answer that a check has let leave is not given up after a day** in which nothing could. It leaves once something can, and is checked once more before, for which it has twelve hours. The fixed sentence goes only to whoever has no such answer.
+**An answer that a check has let leave is not given up after a day** in which nothing could. It leaves once something can, and is checked once more before, for which it has twelve hours. The fixed sentence goes only to whoever has no such answer, or one that [can't be read](#until-it-may-leave).
 
 **A shut door holds up nothing that was taken**, unless [the work itself isn't safe](#a-servers-tests) on that server.
 

@@ -54,7 +54,8 @@
 // out that is shut, or email that is off, and the sentence would leave no sooner. So the email
 // stays open, and keeps its place, until that answer goes or can't go any more. One whose word
 // grew old by then is checked once more as it is claimed, and has twelve hours to be let leave
-// again before the sentence goes after all.
+// again before the sentence goes after all. WHETHER A SERVER CAN READ IT THE BOOK DOESN'T KNOW:
+// one that can't has to give it up ([ReasonUnread]), or the email would stay open for good.
 //
 // One answer is for the email it was written to and for the earlier ones of its thread that
 // the agent had when it wrote, whether an email woke the run that wrote it or work that came
