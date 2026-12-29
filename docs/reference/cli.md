@@ -1360,9 +1360,9 @@ process derives the same numbers. Only usage is shared.
 `show` names the company clock, then prints **one row per window**: the
 company's day, week and month, then each seat's. Where the
 [checks of agents' email](../concepts/email.md#the-checks) spent something or
-have a ceiling, `email_checks` is what both spent, and `email_checks_new` the
-part of it spent on writers no agent has answered yet, against the half they may
-have.
+have a ceiling, `email_checks` is what both spent, `email_checks_outsiders` the
+part of it spent on outsiders, against the three quarters they may have, and
+`email_checks_new` that on writers no agent has answered yet, against their half.
 
 ```
 Windows on the company clock: Europe/Berlin
@@ -2265,7 +2265,7 @@ Between the two stand [the DNS entries](../concepts/email.md#the-dns-entries) th
 
 Below them stands the address of each [system](../concepts/email.md#systems-and-sign-ups) that you listed, to enter there, once the settings name a mail `domain`. Give it to nobody else: it is what lets an email start the system's job.
 
-With email on in the settings, the last two parts say [whether anybody gets in](../concepts/email.md#whether-anybody-gets-in) from outside, and what is left of [the budgets](../concepts/email.md#email-budgets): the company's, those that a role has for its agent, and any other that is nearly used up. `KEPT` is how many places are held for answers still to come.
+With email on in the settings, the last two parts say [whether anybody gets in](../concepts/email.md#whether-anybody-gets-in) from outside, and what is left of [the budgets](../concepts/email.md#email-budgets): the company's, those that a role has for its agent, and any other that is nearly used up. `KEPT` is how many places are held for answers still to come. `FOR OUTSIDERS` and `FOR NEW WRITERS` say how much [each of them](../concepts/email.md#limits-that-always-hold) has left of it.
 
 **`on`** turns the switch on, and prints first what is known to keep every server's door shut: a stop that stands, no running node with the role `mail`, and a server's name that leads to none. Then come the other DNS entries that aren't right yet, which keep no door shut and hold back what agents send, and those that nobody can judge yet. None of that stops it, since a server opens its door, and sends, by itself once the last thing is mended. What the settings themselves refuse does: then nothing is changed, and each rule is printed on its line, all at once. Where email is on already and no server takes any, `on` prints what is missing all the same. **`off`** turns the switch off, and each server stops as soon as it has the new settings. To end all email at once, use `stop`. Both change that one setting, as a [revision](../concepts/configuration.md) of its own, and nothing where somebody else changed the settings in the middle of it. If you keep the settings in a file, write the same `enabled` there: the next [`crewlet config import`](#crewlet-config-import) takes what the file says. They don't work where [another system writes the settings](../concepts/configuration.md#managed-configuration).
 

@@ -114,7 +114,7 @@ An entry runs as many checks at once as its [`max_concurrent`](llm-backends.md#c
 
 `checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well. Both are asked before a model is.
 
-Anybody can write to an agent, so **a writer no agent has answered yet never gets the last of anything**: not the last free slot of a model that has two or more, and no more than half of `checks.token_budget`. The other half is there for whoever else needs it, an answer that wants to leave among them. [`crewlet budgets show`](../reference/cli.md) says what is spent of the whole and of that half.
+Anybody can write to an agent, so **a writer no agent has answered yet never gets the last of anything**: not the last free slot of a model that has two or more, and no more than half of `checks.token_budget`. All outsiders together get three quarters of it at most. The rest is there for whoever else needs it, an answer that wants to leave among them. [`crewlet budgets show`](../reference/cli.md) says what is spent of the whole and of either part.
 
 ### Without a word
 
@@ -150,7 +150,7 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 **Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one that is work for a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
 
-**A burst holds up nobody else.** An agent is given the emails of outsiders whom no agent has answered yet three at a time, and one it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
+**A burst holds up nobody else.** An agent is given the emails of the outsiders at [one domain](#limits-that-always-hold) three at a time, and those of all writers no agent has answered yet three at a time as well. One it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
 **An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server. If what it wrote can't be read for an hour, it is told without it. Whom that turn works for depends on the email:
 
@@ -360,7 +360,7 @@ Told to come again for weeks, the other server would try for some days and then 
 
 An email that an agent wrote and that waits for room says so, and until when, wherever [people read it](#who-can-read-it).
 
-[`crewlet email status`](../reference/cli.md#crewlet-email) and [email's page](../guides/email.md#in-the-dashboard-or-on-the-command-line) say what is left. Once nothing is left of a budget, or of the half for [writers no agent has answered yet](#limits-that-always-hold), every administrator finds [a notice](../guides/advisor.md#platform-notices) in the Inbox, once for each window, with what it stops and the setting that raises the limit.
+[`crewlet email status`](../reference/cli.md#crewlet-email) and [email's page](../guides/email.md#in-the-dashboard-or-on-the-command-line) say what is left. Once nothing is left of a budget, or of [the part of it](#limits-that-always-hold) that outsiders have or writers no agent has answered yet, every administrator finds [a notice](../guides/advisor.md#platform-notices) in the Inbox, once for each window, with what it stops and the setting that raises the limit.
 
 ### Limits that always hold
 
@@ -368,8 +368,9 @@ These come on top of the budgets and are no settings.
 
 | | At most |
 |---|---|
-| One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one |
-| Everybody at a domain that nobody knows | 10 emails a day |
+| One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one, and at Gmail so is every way to set the dots |
+| The outsiders at one domain together | 10 emails a day from writers no agent has answered yet. From the others a fifth of what the company may receive or send that day, whichever is less, and never under 10 |
+| All outsiders together | three quarters of each budget, and writers no agent has answered yet half |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
 | First emails, to outsiders who have not written | 5 a day for each agent, 20 for the company, one to the same person until they answer |
@@ -377,11 +378,15 @@ These come on top of the budgets and are no settings.
 
 An email that its server brings again counts once. If the writer's name, the subject or the text has changed, the checks have to read it anew, and it counts as another one.
 
-**A domain that nobody knows** is one where nobody is a person of the company, a system or a site it listed, or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people, or to a system or a site it listed.
+**An answer makes known whoever got it, and nobody else at their domain**, since an agent gives it by itself. So the outsiders at one domain share a limit. A mail service that gives anybody an address, such as Gmail, is no such domain: there each address stands for itself. One that hands out addresses by the dozen, such as `duck.com`, is one, and nobody is known by it. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself.
+
+**A firm that writes more waits until the next day**: one from which more than ten emails a day come from writers no agent has answered yet, or more than a fifth of the day's emails from the others, 40 where the company sets no budget. Its mail server is told to come again. A larger `email.budget` raises the fifth: `received.day`, and `sent.day` where that is less. Nothing raises the ten. A program of theirs that writes a lot is no outsider once it is [on your list](#systems-and-sign-ups).
+
+**Whoever writes what the checks stop is shut out.** After three different emails in 30 days that the checks stopped, a writer is refused for seven days. Writers at one domain whom no agent has answered yet are counted together for that, and refused together, unless one of the company's people, a system or a site it listed is there. Nobody else pays for them, and it never happens to the company's own people, or to a system or a site it listed.
 
 **A signature holds on every copy**, and anybody can send one on. So what no server of the writer's domain brought never counts against what one of them brings: no stranger can use up a writer's day with copies of their emails, or have a whole domain refused. Nor does what such a server may have sent on count against what the writer was [seen to send here](#who-wrote) themselves. Where a domain's SPF entry doesn't list its own servers, nobody can tell a copy from the email, and both count alike.
 
-**Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
+**The last quarter of each budget is the company's**: of what may be received, and of what may be sent with the [places for an answer](#room-for-the-answer). All outsiders together use at most three quarters, whether an agent has answered them or not, and those it hasn't at most half. Of 200 emails a day that is 150 and 100. The rest is there for the company's own people, for the systems and sites it listed, and for what an agent [writes first](#writing-first). An answer that has its place goes in any case.
 
 ## What opens an email
 
@@ -446,9 +451,9 @@ The engine deletes them by itself, by the hour, also while email is off. The row
 
 ### How much room the files have
 
-A fifth of the file store: of what the fleet's own bucket [reserves](object-store.md#its-byte-reservation), or of [the company's storage limit](object-store.md#the-companys-storage-limit) where that is less. On an S3-compatible bucket, in a company without such a limit, it is 10 GiB. Outsiders whom no agent has answered yet can fill half of it.
+A fifth of the file store: of what the fleet's own bucket [reserves](object-store.md#its-byte-reservation), or of [the company's storage limit](object-store.md#the-companys-storage-limit) where that is less. On an S3-compatible bucket, in a company without such a limit, it is 10 GiB. Outsiders can fill three quarters of it together, and those no agent has answered yet half.
 
-**Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of the outsiders' half, the alarm `email_space_near_limit` says so, with the largest email and its agent. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation) with `crewlet fleet set`, or have the company's storage limit raised. On an S3-compatible bucket without a limit, setting one sets the room. `crewlet email list -largest` shows which emails take the most, and [erasing](#erasing) gives room back at once.
+**Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of either part, the alarm `email_space_near_limit` says so, with the largest email and its agent. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation) with `crewlet fleet set`, or have the company's storage limit raised. On an S3-compatible bucket without a limit, setting one sets the room. `crewlet email list -largest` shows which emails take the most, and [erasing](#erasing) gives room back at once.
 
 ## Who can read it
 

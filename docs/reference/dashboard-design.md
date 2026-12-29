@@ -3994,8 +3994,8 @@ refusing it, since when.
 - **Checking emails**, on the same tracks: what the models that
   [check email](../concepts/email.md#the-checks) spend against
   `email.checks.token_budget`, once there is such a ceiling or any spend, and
-  only while email is on. It says when writers no agent has answered yet have
-  used up their half.
+  only while email is on. It says when outsiders have used up their three
+  quarters, or writers no agent has answered yet their half.
 
 A window's bar is a kit `Meter` handed the engine's `state`; the page divides
 nothing. A window with no ceiling draws no bar (nothing to be a fraction of). A
