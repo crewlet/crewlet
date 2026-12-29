@@ -138,6 +138,10 @@ func TestACallIsShownAsItWouldGoOut(t *testing.T) {
 
 	c.Answer = []byte("HTTP/1.1 200 Connection established\r\nVia: proxy\r\n\r\nHTTP/1.1 404 Not Found\n\n" + `{"error": {"message": "no such team"}}`)
 	has(t, called(t, c), "The agent reads, as a call that wasn't done:\n", "no such team")
+
+	// The level is the one that the call is shown for.
+	c.Answer = []byte("HTTP/2 403 \n\n" + `{"error": {"message": "not yours"}}`)
+	has(t, called(t, c), "not yours", "Crewlet has you at", "Read")
 }
 
 // WHAT AN ADMINISTRATOR IS ASKED is the engine's own question, with that nobody can undo it.

@@ -125,6 +125,14 @@ func (a *app) Uses(context.Context, string, string) (builtin.ModuleUse, error) {
 	return builtin.ModuleUse{Of: a.of, On: true, Level: a.def.From}, nil
 }
 
+// LevelName is the name in the module's file, and empty for a level that its program lists.
+func (a *app) LevelName(context.Context, string, string) (string, error) {
+	if a.of.ListsLevels() {
+		return "", nil
+	}
+	return a.of.LevelLabel(a.def.From), nil
+}
+
 // Send answers from the recording.
 func (a *app) Send(ctx context.Context, _ string, r *module.Request, to call.For) (*call.Answer, error) {
 	said, err := answerOf(a.answer)
