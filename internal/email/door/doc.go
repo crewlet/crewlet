@@ -144,8 +144,10 @@
 // connections, and its places at the check. They are counted by network, since whoever has
 // one address of a block has them all.
 //
-// UNTIL AN EMAIL IS PROVEN ITS NETWORK STANDS FOR WHOEVER WROTE IT. So a few places are kept for
-// the networks from which somebody known has written since this server began. And a network
-// pays for the time in which its emails held a place and no model was asked: a stranger
-// chooses the DNS servers that a proof waits for, and none of those emails counts in the book.
+// UNTIL AN EMAIL IS PROVEN ITS NETWORK STANDS FOR WHOEVER WROTE IT. So a part of both is kept for the
+// networks from which one of the company's people, or a system or a site that it listed, has written
+// since the door was opened. NOT FOR THOSE OF AN OUTSIDER, also where an agent has answered him: whoever
+// wants to fill a server can have that first, from each network that he has. And a network pays for
+// the time in which its emails held a place and no model was asked: a stranger chooses the DNS
+// servers that a proof waits for, and none of those emails counts in the book.
 package door

@@ -15,9 +15,13 @@ const (
 	// MaxConnections is how many connections there may be: as many as smtptalk was
 	// measured with, which hold 70 MB together at most.
 	MaxConnections = 200
-	// maxOfNetwork is how many of them one network may have, so that nobody keeps everybody
-	// else out from fewer than twenty, or from ten wide ones.
+	// maxOfNetwork is how many of them one network may have, so that nobody keeps all other
+	// strangers out from fewer than eighteen, or from nine wide ones.
 	maxOfNetwork = 10
+	// keptConnections is how many of them are for networks that are known ([crowd.know]), so that
+	// strangers never keep out those the company wants to hear from. Twenty are two known networks
+	// with all that each may have, as keptPlaces are.
+	keptConnections = 2 * maxOfNetwork
 	// newOfNetwork is how many one network may open at once, and in each minute behind that.
 	// Ten messages fit into each, and a company takes 200 a day where it says nothing.
 	newOfNetwork = 30
@@ -30,7 +34,7 @@ const (
 	// keptPlaces is how many of them are for networks that are known ([crowd.know]). Before a
 	// message is proven nobody can tell whether a stranger wrote it, so its network stands for
 	// him: strangers never have all, and four are two known networks beside each other.
-	keptPlaces = 4
+	keptPlaces = 2 * placesOfNetwork
 	// maxWrong is how many addresses that aren't there a client may name. Stalwart hangs up
 	// after as many, and whoever tries names one by one needs a connection for each five.
 	maxWrong = 5
@@ -119,24 +123,25 @@ func (c *crowd) room(n email.Network) bool {
 	return one
 }
 
-// counted is whether one more from n may come in, and full whether nobody may.
+// counted is whether one more from n may come in. If not, full is whether others have all that n
+// could have, and else n has as much as one network may.
 func (c *crowd) counted(n email.Network) (one, full bool) {
-	if c.in >= c.most {
-		return false, true
-	}
-	if !c.known[n.Near] && c.strange >= c.most-c.kept {
-		return false, false
-	}
 	for part, share := range n.Parts() {
 		if c.networks[part] >= share*c.each || time.Until(c.owes[part]) > credit {
 			return false, false
 		}
 	}
+	if c.in >= c.most || !c.known[n.Near] && c.isShort() {
+		return false, true
+	}
 	return true, false
 }
 
+// isShort is whether strangers find no room now. Whoever is known may still have some.
+func (c *crowd) isShort() bool { return c.in >= c.most || c.strange >= c.most-c.kept }
+
 // enter lets one more in, until [place.leave]. Without room for it there is no place, and
-// full is whether that is so for everybody.
+// full is what [crowd.counted] has.
 func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -155,8 +160,7 @@ func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	return p, false
 }
 
-// know says that somebody writes from n who is no stranger: one of the company's own, or
-// whom an agent has answered.
+// know says that somebody has written from n who is no stranger ([Talk.letter]).
 func (c *crowd) know(n email.Network) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

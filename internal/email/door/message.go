@@ -314,8 +314,10 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	v := d.take(ctx, a, Accepted)
-	if v.Outcome == Accepted && !a.New && fromOwn { // or a stranger sends on what somebody known wrote
-		d.places.know(t.network)
+	// NOT WHOMEVER AN AGENT HAS ANSWERED, since anybody can bring that about, from as many networks as he
+	// has. And only where the writer's own server came: anybody can send on what one of these wrote.
+	if v.Outcome == Accepted && a.Writer.Who != email.WhoOutsider && fromOwn {
+		d.know(t.network)
 	}
 	return v
 }

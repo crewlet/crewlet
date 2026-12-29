@@ -782,8 +782,8 @@ func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
 	}
 }
 
-// TestConnectionsHaveTheirLimits: two hundred in all and ten of one network at once, and
-// thirty new ones of a network in a minute. What a talk held is free again when it is over.
+// TestConnectionsHaveTheirLimits: ten of one network at once, a hundred and eighty of all networks that
+// aren't known, and thirty new ones of a network in a minute. What a talk held is free again when it is over.
 func TestConnectionsHaveTheirLimits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -801,7 +801,7 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			}
 			return talk
 		}
-		for network := range byte(20) {
+		for network := range byte(18) {
 			for i := range byte(10) {
 				connects(Open, network, i)
 			}
@@ -810,6 +810,9 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			}
 		}
 		connects(Busy, 200, 1)
+		connects(NetworkBusy, 0, 99) // who has ten of his own hears that
+		d.know(ip("94.1.201.1"))
+		connects(Open, 201, 1)
 		talks[0].End()
 		talks[0].End() // which gives nothing back twice
 		connects(Open, 200, 1)
@@ -1320,43 +1323,55 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 	}
 }
 
-// TestANetworkIsKnownByWhoWritesFromIt: that is somebody of the company's own, or whom an agent
-// has answered. A server of theirs has to bring it, under whatever return address: what a signature
-// alone proves can be a copy, and whoever sends it on would have the places that are kept from
-// strangers. So can the email of a colleague's who isn't seen to have sent it.
+// TestANetworkIsKnownByWhoWritesFromIt: that is one of the company's people, or a system or a site that it
+// listed. NOBODY ELSE, HOWEVER OFTEN AN AGENT HAS ANSWERED HIM: anybody can bring that about, and he would
+// have what is kept from strangers. A server of theirs has to bring it, under whatever return address:
+// what a signature alone proves can be a copy that somebody sends on, and so can the email of a colleague's
+// who isn't seen to have sent it. Whoever is known is so at the port and at the check.
 func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 	t.Parallel()
 	const toms, another = "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
-		what                     string
-		new, copied, isColleague bool
-		returns                  string
-		word                     email.Word
-		heard                    Outcome
-		knowsNetwork             bool
+		what         string
+		to           string
+		who          email.Who
+		new, copied  bool
+		returns      string
+		word         email.Word
+		heard        Outcome
+		knowsNetwork bool
 	}{
-		{"somebody known", false, false, false, toms, email.WordFine, Accepted, true},
-		{"a help desk that is known", false, false, false, another, email.WordFine, Accepted, true},
-		{"a colleague", false, false, true, toms, email.WordFine, Accepted, true},
-		{"somebody known, whose email is stopped", false, false, false, toms, email.WordSpam, Stopped, false},
-		{"somebody new", true, false, false, toms, email.WordFine, Accepted, false},
-		{"a copy of an email of somebody known", false, true, false, toms, email.WordFine, Accepted, false},
-		{"a copy that a server of a colleague's domain sends on", false, false, true, another, email.WordFine, Accepted, false},
+		{"a colleague", "maya", email.WhoPerson, false, false, toms, email.WordFine, Accepted, true},
+		{"a colleague no agent has answered yet", "maya", email.WhoPerson, true, false, toms, email.WordFine, Accepted, true},
+		{"a system", bills, email.WhoSystem, false, false, another, email.WordFine, Accepted, true},
+		{"a site", signup, email.WhoSite, true, false, another, email.WordFine, Accepted, true},
+		{"an outsider an agent has answered", "maya", email.WhoOutsider, false, false, toms, email.WordFine, Accepted, false},
+		{"an outsider who is new", "maya", email.WhoOutsider, true, false, toms, email.WordFine, Accepted, false},
+		{"a colleague whose email is stopped", "maya", email.WhoPerson, false, false, toms, email.WordAttack, Stopped, false},
+		{"a system whose email is stopped", bills, email.WhoSystem, false, false, another, email.WordAttack, Held, false},
+		{"a copy of a colleague's email", "maya", email.WhoPerson, false, true, toms, email.WordFine, Accepted, false},
+		{"a copy of a system's email", bills, email.WhoSystem, false, true, another, email.WordFine, Accepted, false},
+		{"a copy that a server of a colleague's domain sends on", "maya", email.WhoPerson, false, false, another, email.WordFine, Accepted, false},
 	} {
 		w := newWorld(t)
 		w.word(c.word)
 		w.standing(func(s *email.Standing) { s.New = c.new })
+		switch c.who {
+		case email.WhoPerson:
+			w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
+		case email.WhoSystem, email.WhoSite:
+			w.isFrom(listed)
+		}
 		if c.copied {
 			w.proof.SPF.Aligned = mailproof.No
 		}
-		if c.isColleague {
-			w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
-		}
-		d, v := w.door(), letterTo("maya")
+		d, v := w.door(), letterTo(c.to)
 		v.from = c.returns
 		w.hears(brings(d, v), c.heard)
-		if known := d.places.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
-			t.Errorf("%s has written, and the network is known: %v", c.what, known)
+		for where, in := range map[string]*crowd{"port": d.connections, "check": d.places} {
+			if known := in.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
+				t.Errorf("%s has written, and the network is known at the %s: %v", c.what, where, known)
+			}
 		}
 	}
 }

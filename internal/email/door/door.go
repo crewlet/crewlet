@@ -109,7 +109,7 @@ func New(o Options) *Door {
 	}
 	return &Door{
 		asks:        o,
-		connections: newCrowd(MaxConnections, maxOfNetwork, 0),
+		connections: newCrowd(MaxConnections, maxOfNetwork, keptConnections),
 		places:      newCrowd(maxPlaces, placesOfNetwork, keptPlaces),
 		pace:        newPace(newOfNetwork, email.WideShare),
 		lines:       newPace(1, 1),
@@ -119,6 +119,12 @@ func New(o Options) *Door {
 // Talk is what answers for one new connection. Whoever took that connection calls
 // [Talk.End] once it is over.
 func (d *Door) Talk() *Talk { return &Talk{door: d} }
+
+// know has whoever writes from n find room that strangers can't use up, at the port and at the check.
+func (d *Door) know(n email.Network) {
+	d.connections.know(n)
+	d.places.know(n)
+}
 
 // Close ends the checks that are under way, and returns once they have ended. A message
 // that waits for one hears "later", and so do each connection and each message that come

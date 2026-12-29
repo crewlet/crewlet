@@ -28,7 +28,8 @@ const (
 	// UnlistedProxy is one that says it, and that nobody has listed, so that it isn't believed.
 	NoProxyLine   Outcome = "no_proxy_line"
 	UnlistedProxy Outcome = "unlisted_proxy"
-	// Busy is one too many for all, and NetworkBusy one too many from its network.
+	// Busy is one that finds no room beside those of others, and NetworkBusy one too many from its
+	// network.
 	Busy        Outcome = "busy"
 	NetworkBusy Outcome = "network_busy"
 )
@@ -63,8 +64,8 @@ const (
 	LaterChecks    Outcome = "later_checks"
 	LaterBook      Outcome = "later_book"
 	LaterServer    Outcome = "later_server"
-	// LaterPlace is that no place at the check is free, LaterRoom that a limit is used up
-	// that opens again within a day, and LaterDNS that a DNS server was silent.
+	// LaterPlace is that no place at the check is free that it could have, LaterRoom that a limit is
+	// used up that opens again within a day, and LaterDNS that a DNS server was silent.
 	LaterPlace Outcome = "later_place"
 	LaterRoom  Outcome = "later_room"
 	LaterDNS   Outcome = "later_dns"
