@@ -82,7 +82,7 @@ func (r *seatRig) answering(access func() seataccess.Answer) {
 func cloudAccess() seataccess.Answer {
 	lane := cloudLane
 	return seataccess.Answer{Kind: integration.Kind("acme_cloud"), Name: "Acme Cloud", Revision: "r1",
-		Options: []seataccess.Options{{Lane: lane, Scoped: true, ScopeRequired: true, ScopeLive: true,
+		Options: []seataccess.Options{{Lane: lane, Scoped: true, ScopeRequired: true, ScopeLive: true, Levelled: true,
 			Scope: []string{"acme-prod"}, ScopeNames: map[string]string{"acme-prod": "Acme production"},
 			Levels: []seataccess.Level{{ID: "viewer", Name: "Viewer"}, {ID: "operator", Name: "Operator"},
 				{ID: "administer", Name: "Administer"}}}},
@@ -354,7 +354,7 @@ func TestASeatGoalTheLaneCannotExpressIsRefused(t *testing.T) {
 		}, "operator", "permission by permission"},
 		{"no levels", func() seataccess.Answer {
 			a := cloudAccess()
-			a.Options[0].Levels = nil
+			a.Options[0].Levelled, a.Options[0].Levels = false, nil
 			return a
 		}, "operator", "has no levels; leave access out"},
 	} {
