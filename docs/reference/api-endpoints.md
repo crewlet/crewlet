@@ -2942,6 +2942,8 @@ What the route does, in this order:
 
 Answers `201 {"revision_id", "epoch", "wrote_secrets", "reloaded", "state"}`. Refusals: `400 invalid_input`, `400 validation_error`, `404 unknown_kind`, `409 revision_advanced` (the body's `if_match` is stale), `409 literal_in_config`, `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it), naming what the submission sealed before it as `wrote_secrets`; `503 unavailable` with a `Retry-After` when the coordination store cannot be read, or did not answer a credential's own write in step 2 (the body then names that credential as **`unanswered_secret`**, since its write may have landed), with a `detail` in a person's words for any other node condition (a store too busy to take the revision, one closed for a snapshot, a request out of time) and a `Retry-After` exactly where waiting clears it, and with `"outcome": "unknown"`, `stored_revision_id` and `node` when the document was stored and its activation went unanswered, as on [the config surface](#status-codes). A `409 revision_advanced` from a write that lost at its activation names the revision it kept, inert, as `stored_revision_id`, beside the `node` whose history alone holds it.
 
+**What an agent signs in with at a module is asked about at the app first**, before anything is sealed. One the app refuses is `400 invalid_input`, and one it gave no answer about is `502` under the same code: `field` is the credential's, `detail` what a [check](#checking-a-credential-before-it-is-stored) of it says, and `action_url` the page where it is put right, where the module's program names one.
+
 **A refusal after the first credential is sealed names what it sealed** as `wrote_secrets` (a lost race, an unanswered activation, an unreadable pointer, a later credential's failed write, a rotation's reload): the credentials are in the store whatever became of the document, nothing may point at them yet, and a resend overwrites them by name. So a `503` **without** `outcome` is sent again as it stands, whatever `wrote_secrets` and `unanswered_secret` it names: the document was not changed, and the resend writes every credential again, the unanswered one included. Only the `503` with `"outcome": "unknown"` is not, because its document may already be the company.
 
 ### Checking a credential before it is stored
@@ -2970,7 +2972,7 @@ Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape eve
 |---|---|
 | `summary` | The answer in one sentence: that it works, or what failed |
 | `facts` | What the check read, each a `label` and a `value`: who the credential is, what it reaches, when it expires, what the vendor said. Absent where none |
-| `warnings` | What to act on, each a `title` (the risk) and an `action` (what to do). A failed check may omit `title` when `summary` already says what is wrong; `action` is always there. Absent where none |
+| `warnings` | What to act on, each a `title` (the risk), an `action` (what to do) and, where the module's program names a page for it, an `action_url`: an `https://` address, as on a finding. A failed check may omit `title` when `summary` already says what is wrong; `action` is always there. Absent where none |
 | `said` | What the vendor, or the module's program, said word for word, for whoever looks for the cause: a request's whole line, a failed connection. The dashboard folds it under **Details**. Absent where `summary` says it all |
 
 | `outcome` | Meaning |

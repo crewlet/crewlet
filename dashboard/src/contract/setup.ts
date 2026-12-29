@@ -294,6 +294,8 @@ export interface SetupVerdictFact {
 export interface SetupVerdictWarning {
   title?: string;
   action: string;
+  /** Where at the vendor it is done, as a finding's. Absent where nobody said. */
+  action_url?: string;
 }
 
 /** A Test's answer: one sentence, the facts it read and the warnings it raises. */

@@ -8,6 +8,23 @@ import (
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
+// A REFUSED SAVE HAS ONE BUTTON: of the warnings that say where they are put right the first
+// one counts, and none is made up where no warning says it.
+func TestARefusedSaveNamesTheFirstAddress(t *testing.T) {
+	t.Parallel()
+	silent := setup.Warning{Title: "It is short.", Action: "Look at it."}
+	first := setup.Warning{Title: "It is a person's.", Action: "Paste a robot's.", ActionURL: "https://robots.example.com/keys"}
+	second := setup.Warning{Title: "It ends soon.", Action: "Renew it.", ActionURL: "https://robots.example.com/ends"}
+	for want, v := range map[string]setup.Verdict{
+		first.ActionURL: setup.Refused("Refused.", silent, first, second),
+		"":              setup.Refused("Refused.", silent),
+	} {
+		if got := linkOf(v); got != want {
+			t.Errorf("of %+v it names %q, want %q", v.Warnings, got, want)
+		}
+	}
+}
+
 // AN EMPTY CREDENTIAL IS NEVER A REQUEST, whether or not the field is
 // required.
 //
