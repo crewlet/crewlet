@@ -236,7 +236,7 @@ export const FAILURE: Record<McpFailureClass, FailureWords> = {
     title: "Credential rejected or expired",
     short: "Credential rejected",
     remedy:
-      "Replace the value, and check the header name: Sentry reads Sentry-Bearer, and Atlassian personal tokens use Basic.",
+      "Replace the value, and check the header's name and how the value is written: Sentry reads Sentry-Bearer, and some vendors take Basic.",
   },
   missing_permission: {
     title: "Missing permission",
@@ -248,7 +248,7 @@ export const FAILURE: Record<McpFailureClass, FailureWords> = {
     title: "No MCP endpoint at this address",
     short: "No MCP endpoint",
     remedy:
-      "The path answers 404 or 405. Retired SSE addresses (Atlassian's /v1/sse) fail this way; use the server's /mcp address.",
+      "The path answers 404 or 405. Retired SSE addresses (/v1/sse) fail this way; use the server's /mcp address.",
   },
   not_mcp: {
     title: "This address did not answer as an MCP server",

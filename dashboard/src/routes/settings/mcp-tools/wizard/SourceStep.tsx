@@ -249,7 +249,7 @@ function Curated({
 /** What the address check walks, in the order it says them while it runs. */
 const CHECKS = ["Reach the address", "Discover the server", "Read its sign-in metadata"] as const;
 
-const EXAMPLES = ["mcp.linear.app/mcp", "mcp.stripe.com", "mcp.cloudflare.com/mcp"];
+const EXAMPLES = ["mcp.linear.app/mcp", "mcp.stripe.com", "mcp.notion.com/mcp"];
 
 type Probe =
   | { kind: "idle" }

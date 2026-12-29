@@ -30,6 +30,7 @@ var stays = map[string]map[string]string{
 		"dashboard/src/routes/settings/models/wizard/examples.ts":           "github",
 		"dashboard/src/routes/settings/models/wizard/steps/HarnessStep.tsx": "github",
 		"dashboard/src/routes/settings/models/wizard/steps/SignInStep.tsx":  "github",
+		"internal/atlas/derive/settings.go":                                 "github",
 		"internal/engine/agentrun.go":                                       "github",
 		"internal/engine/githubmirrors.go":                                  "github",
 		"internal/sandbox/executor/copilot.go":                              "github",
@@ -58,6 +59,9 @@ var stays = map[string]map[string]string{
 		"internal/objstore/s3obj/retry.go":     "aws",
 		"internal/objstore/s3obj/s3obj.go":     "aws",
 	},
+	"the signature that any module's file can ask for": {
+		"internal/sigv4/sigv4.go": "aws",
+	},
 	"a credential is known by its shape, whoever has the integration": {
 		"internal/redact/growth.go": "aws",
 		"internal/redact/redact.go": "aws digitalocean github gitlab slack",
@@ -72,11 +76,12 @@ var stays = map[string]map[string]string{
 		"internal/issuereport/relay.go":                 "github",
 	},
 	"what a repository's files say of what it uses": {
-		"dashboard/src/contract/atlas.ts":     "datadog",
-		"dashboard/src/routes/atlas/words.ts": "datadog",
-		"internal/atlas/codescan/tables.go":   "aws cloudflare datadog digitalocean github gitlab googlecloud scaleway slack",
-		"internal/atlas/vendor.go":            "datadog",
-		"internal/delegated/paths.go":         "gitlab",
+		"dashboard/src/contract/atlas.ts":      "aws cloudflare datadog digitalocean github gitlab googlecloud scaleway slack",
+		"dashboard/src/routes/atlas/words.ts":  "aws cloudflare datadog digitalocean github gitlab googlecloud scaleway slack",
+		"dashboard/src/routes/atlas/writes.ts": "cloudflare",
+		"internal/atlas/codescan/tables.go":    "aws cloudflare datadog digitalocean github gitlab googlecloud scaleway slack",
+		"internal/atlas/vendor.go":             "aws cloudflare datadog digitalocean github gitlab googlecloud scaleway slack",
+		"internal/delegated/paths.go":          "gitlab",
 	},
 	"an address on the open web that is no integration": {
 		"internal/artifactupload/lint/allowlist.go": "cloudflare",
@@ -92,25 +97,21 @@ var stays = map[string]map[string]string{
 // named are the apps that each file named when the gate arrived, and still does. It only
 // shrinks.
 var named = map[string]string{
-	"dashboard/src/contract/atlas.ts":                               "atlassian aws cloudflare digitalocean github gitlab googlecloud scaleway slack",
-	"dashboard/src/lib/codeHosts.ts":                                "github",
-	"dashboard/src/lib/inlineTokens.ts":                             "atlassian confluence jira slack",
-	"dashboard/src/routes/advisor/rows.tsx":                         "github",
-	"dashboard/src/routes/atlas/words.ts":                           "atlassian aws cloudflare digitalocean github gitlab googlecloud scaleway slack",
-	"dashboard/src/routes/atlas/writes.ts":                          "cloudflare",
-	"dashboard/src/routes/chatlet/Attach.tsx":                       "github",
-	"dashboard/src/routes/settings/integrations/ServicePane.tsx":    "github gitlab",
-	"dashboard/src/routes/settings/mcp-tools/fixtures.ts":           "github",
-	"dashboard/src/routes/settings/mcp-tools/wizard/SourceStep.tsx": "cloudflare",
-	"dashboard/src/routes/settings/mcp-tools/words.ts":              "atlassian",
-	"internal/advisor/stalls.go":                                    "github",
-	"internal/agent/builtin/codeimport.go":                          "github",
-	"internal/api/queries/advisorstalls.go":                         "github",
-	"internal/atlas/derive/settings.go":                             "github",
-	"internal/atlas/vendor.go":                                      "atlassian aws cloudflare digitalocean github gitlab googlecloud scaleway slack",
-	"internal/config/code.go":                                       "github gitlab",
-	"internal/config/coderemotes.go":                                "github",
-	"internal/config/delegated.go":                                  "github",
-	"internal/mcp/catalogue/curated.go":                             "atlassian cloudflare confluence datadog digitalocean expo github jira scaleway",
-	"internal/sigv4/sigv4.go":                                       "aws",
+	// The vendors of the atlas.
+	"dashboard/src/contract/atlas.ts":     "atlassian",
+	"dashboard/src/routes/atlas/words.ts": "atlassian",
+	"internal/atlas/vendor.go":            "atlassian",
+
+	// The changes at a code host.
+	"dashboard/src/routes/advisor/rows.tsx":   "github",
+	"dashboard/src/routes/chatlet/Attach.tsx": "github",
+	"internal/advisor/stalls.go":              "github",
+	"internal/api/queries/advisorstalls.go":   "github",
+
+	// The links in a text.
+	"dashboard/src/lib/codeHosts.ts":    "github",
+	"dashboard/src/lib/inlineTokens.ts": "atlassian confluence jira slack",
+
+	// The curated tool servers.
+	"internal/mcp/catalogue/curated.go": "atlassian cloudflare confluence datadog digitalocean expo github jira scaleway",
 }
