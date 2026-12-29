@@ -37,7 +37,11 @@ func Read(d *module.Definition, given []string) (*Settings, error) {
 		case !ok || !dotted || name == "":
 			return nil, fmt.Errorf("-set %s: write it as NAME=VALUE, such as company.plan=free", place)
 		case party == nil:
-			return nil, fmt.Errorf("-set %s: %s has no settings of that name. A setting's name begins with company or agent", place, d.Title)
+			begins := "company or agent"
+			if d.Base != nil {
+				begins = "company, agent or base (what " + d.Base.Title + " asks, which it rests on)"
+			}
+			return nil, fmt.Errorf("-set %s: %s has no settings of that name. A setting's name begins with %s", place, d.Title, begins)
 		}
 		if _, kept := of.Find(own(place)); kept != nil {
 			if of.Secret(own(place)) {

@@ -86,7 +86,7 @@ subcommand below is served by it.
 | `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
-| `crewlet module try <dir> <tool>` or `<dir> -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
+| `crewlet module try <dir> <tool>` or `<dir> [product] -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
 | `crewlet module push <dir\|file> <address> [-check]` | Publish a module to a container registry, under its own version |
 | `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
 | `crewlet knowledge import <folder>` | Publish a folder of Markdown, knowledge pages and [tool skills](../concepts/tool-skills.md), into the app that is the company's knowledge base, through a running node. See [below](#crewlet-knowledge-import) |
@@ -1065,7 +1065,7 @@ It writes nothing where the engine would refuse the module, and names all that i
 
 ```
 crewlet module try DIR TOOL [-args JSON] [-answer FILE] [-set NAME=VALUE]...
-crewlet module try DIR -delivery FILE [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
+crewlet module try DIR [PRODUCT] -delivery FILE [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
 ```
 
 It sends nothing and opens no store: it needs no node, no company and no key. It shows what a module's file makes of one call of a tool, or of one delivery of the app's, by the engine's own code. `DIR` is the module's folder, which needs no logo and no program yet, or its package file.
@@ -1078,12 +1078,13 @@ It sends nothing and opens no store: it needs no node, no company and no key. It
 
 **A delivery** is a file with the request as it came: its header lines, an empty line and its body. The request's own line may stand first, and has to where the proof or an event is read from the address. The command says which event it is, whom it wakes and why, why it wakes nobody else, and what the agent reads. A handshake is shown as one.
 
+- `PRODUCT` is the name of the [product](module-format.md#products) that the delivery is for, or of the module itself. It is needed where several of them have a webhook.
 - `-account ada=u-81` gives an agent and the account of that agent at the app, once for each. A second one for the same agent is the name of the account there, for an app whose mentions have names.
 - `-to` is the agent whose own address it came to, where the app has [one for each agent](module-format.md#webhook).
-- **Whether the app sent it is never answered with yes**, since that takes the secret. It says no where no secret could prove it: a header that isn't there, or a signature that is written otherwise.
+- **Whether the app sent it is never answered with yes**, since that takes the secret. It says no where no secret could prove it: a header that isn't there, or a signature that is written otherwise. It exits with 0 then too, so read the line and not the exit code.
 - **A recorded delivery may hold the app's real token.** What proves it is named and never printed, and so is a secret that a handshake brings. The event's own text is printed.
 
-`-set company.region=eu` answers a setting of the module's forms, for both. A setting that is a secret is refused.
+`-set company.region=eu` answers a setting of the module's forms, for both. For a product, `base.` begins what the module that it rests on asks. A setting that is a secret is refused.
 
 It can't show whether the app takes the request, whether the key may do it, or whether the app still sends such a delivery: its last line says so. What the module's [program](../guides/writing-an-integration.md#test-it) answers is left to the test kit, and refused here. It exits with 1 where the file, the arguments or the recording are refused, and with 0 where it could show the call or the delivery, also one that wakes nobody.
 

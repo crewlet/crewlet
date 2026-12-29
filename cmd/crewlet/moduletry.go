@@ -17,11 +17,12 @@ import (
 )
 
 const moduleTryUsage = `crewlet module try DIR TOOL [-args JSON] [-answer FILE] [-set NAME=VALUE]...
-crewlet module try DIR -delivery FILE [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
+crewlet module try DIR [PRODUCT] -delivery FILE [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
 
 Sends nothing and opens no store: it needs no node, no company and no key.
 Shows what a module's file makes of one call of a tool, or of one delivery of
-the app's. DIR is the module's folder, or its package file.
+the app's. DIR is the module's folder, or its package file. PRODUCT is needed
+where several of the module's products take deliveries.
 
   -args JSON          what the agent says, as an object
   -answer FILE        a recorded answer of the app's, as curl -i prints it, or its body alone
@@ -47,7 +48,7 @@ func (r *repeated) Set(v string) error {
 // NO ENVIRONMENT REACH IT, so that it has no key to send with and no node to ask.
 func moduleTry(args []string, stdout, stderr io.Writer) error {
 	dir, args := splitSubject(args)
-	tool, args := splitSubject(args)
+	name, args := splitSubject(args) // a tool's, or with -delivery a product's
 	fs := flag.NewFlagSet("module try", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, moduleTryUsage) }
@@ -65,11 +66,11 @@ func moduleTry(args []string, stdout, stderr io.Writer) error {
 	switch {
 	case dir == "" || fs.NArg() > 0:
 		return errors.New("name the module's folder, then one tool or -delivery FILE, then the flags")
-	case (tool == "") == (*delivery == ""):
-		return errors.New("name one tool to call, or a recorded delivery with -delivery FILE, and not both")
-	case tool != "" && ofDelivery:
+	case name == "" && *delivery == "":
+		return errors.New("name one tool to call, or a recorded delivery with -delivery FILE")
+	case *delivery == "" && ofDelivery:
 		return errors.New("-account and -to are for a delivery, and a call of a tool has neither")
-	case tool == "" && ofCall:
+	case *delivery != "" && ofCall:
 		return errors.New("-args and -answer are for a call of a tool, and a delivery has neither")
 	}
 	d, err := looked(dir)
@@ -78,13 +79,13 @@ func moduleTry(args []string, stdout, stderr io.Writer) error {
 	}
 	// WHOLE OR NOTHING, so that a refusal never stands under half of what it refuses.
 	var out bytes.Buffer
-	if tool == "" {
+	if *delivery != "" {
 		var raw []byte
 		if raw, err = os.ReadFile(*delivery); err == nil {
-			err = try.Delivery{Raw: raw, Accounts: accounts, To: *to, Set: set}.Show(context.Background(), &out, d)
+			err = try.Delivery{Raw: raw, Of: name, Accounts: accounts, To: *to, Set: set}.Show(context.Background(), &out, d)
 		}
 	} else {
-		c := try.Call{Tool: tool, Set: set}
+		c := try.Call{Tool: name, Set: set}
 		if *said != "" {
 			if err = json.Unmarshal([]byte(*said), &c.Args); err != nil {
 				return fmt.Errorf(`-args is no JSON object, such as {"id": "t-81"}: %w`, err)

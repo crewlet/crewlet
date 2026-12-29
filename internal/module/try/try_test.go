@@ -2,6 +2,7 @@ package try_test
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -288,6 +289,111 @@ func TestAHandshakeIsShownAsOne(t *testing.T) {
 	raw := strings.Replace(given, given[strings.Index(given, "{"):], `{"type": "ping", "challenge": "abc123"}`, 1)
 	has(t, delivered(t, desk, try.Delivery{Raw: []byte(raw)}), "A handshake: it tries the address, and wakes nobody.",
 		"Once that is told, the node answers as text: abc123")
+}
+
+// house is a module whose two products take deliveries, each by a proof and events of its own.
+func house(t *testing.T, listen ...string) *module.Definition {
+	t.Helper()
+	const own = `format: 1
+name: house
+version: 1.0.0
+title: Acme House
+summary: A house nobody runs.
+category: support
+hosts: ["{company.region}.house.example.com"]
+products: [house_desk, house_wiki]
+company:
+  settings:
+    region: {kind: choice, label: Region, options: [{value: eu, label: Europe}, {value: us, label: America}]}
+  check:
+    get: https://{company.region}.house.example.com/up
+    as: nobody
+`
+	const product = `title: Acme NAME
+summary: A part of the house nobody runs.
+category: support
+hosts: ["house.example.com"]
+agent:
+  settings:
+    token: {kind: secret, label: Personal token}
+  check:
+    get: https://house.example.com/NAME/me
+    account: {id: id}
+auth:
+  agent: {headers: {Authorization: "Bearer {agent.token}"}}
+`
+	const webhook = `company:
+  settings:
+    signing_secret: {kind: secret, label: Signing secret}
+webhook:
+  steps: [Add the address.]
+  proof: {kind: token, header: X-NAME-Token, secret: "{company.signing_secret}"}
+  id: id
+  events:
+    - when: {type: NAME.given}
+      did: Something of NAME was given
+      by: {account: actor, name: actor}
+      for: {account: to}
+      about: on
+`
+	products := map[string][]byte{}
+	for _, name := range []string{"desk", "wiki"} {
+		file := product
+		if slices.Contains(listen, name) {
+			file += webhook
+		}
+		products["house_"+name] = []byte(strings.ReplaceAll(file, "NAME", name))
+	}
+	d, err := module.ParseAll([]byte(own), products)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// ONE PRODUCT'S DELIVERY IS NEVER HELD TO ANOTHER'S PROOF AND EVENTS: where several listen,
+// the author says which.
+func TestADeliveryIsOfTheProductThatWasNamed(t *testing.T) {
+	t.Parallel()
+	const raw = "X-wiki-Token: t\n\n" + `{"id": "ev-1", "type": "wiki.given", "actor": "u-7", "to": "u-81", "on": "p-1"}`
+	shows := func(d *module.Definition, of string, set ...string) (string, error) {
+		var out strings.Builder
+		err := (try.Delivery{Raw: []byte(raw), Of: of, Accounts: []string{"ada=u-81"}, Set: set}).Show(t.Context(), &out, d)
+		return out.String(), err
+	}
+	both := house(t, "desk", "wiki")
+	shown, err := shows(both, "house_wiki", "base.region=eu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, shown, "Something of wiki was given", "X-wiki-Token is there", "Wakes ada")
+
+	if shown, err = shows(both, "house_desk"); err != nil {
+		t.Fatal(err)
+	}
+	has(t, shown, "it has no header X-desk-Token", "none of webhook.events")
+
+	if shown, err = shows(house(t, "wiki"), ""); err != nil {
+		t.Fatal(err)
+	}
+	has(t, shown, "Something of wiki was given")
+
+	for name, c := range map[string]struct {
+		d    *module.Definition
+		of   string
+		set  []string
+		want string
+	}{
+		"none named":         {both, "", nil, "several that take deliveries: name house_desk or house_wiki before -delivery"},
+		"one it hasn't":      {both, "house_shop", nil, "nothing called house_shop that takes deliveries. It has house_desk and house_wiki"},
+		"one without a hook": {house(t, "wiki"), "house_desk", nil, "nothing called house_desk that takes deliveries. It has house_wiki"},
+		"no hook at all":     {house(t), "", nil, "no webhook"},
+		"an unknown half":    {both, "house_wiki", []string{"house.region=eu"}, "company, agent or base (what Acme House asks, which it rests on)"},
+	} {
+		if shown, err := shows(c.d, c.of, c.set...); err == nil || !strings.Contains(err.Error(), c.want) || shown != "" {
+			t.Errorf("%s: it says %v, want %q\n%s", name, err, c.want, shown)
+		}
+	}
 }
 
 // A RECORDING THAT CAN'T BE READ IS REFUSED BY ITS LINE, whose text may be a token.

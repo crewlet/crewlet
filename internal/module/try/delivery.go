@@ -24,6 +24,9 @@ import (
 type Delivery struct {
 	Raw []byte
 
+	// Of is the module or the product that it is for, empty where one alone takes deliveries.
+	Of string
+
 	// Accounts are HANDLE=ID, the account that each agent has at the app. A second one of an
 	// agent is what its account goes by there, as a mention has it.
 	Accounts []string
@@ -36,7 +39,7 @@ type Delivery struct {
 // Show writes what the engine makes of r. Its error is one of the file, the arguments or
 // the recording, and says what to change.
 func (r Delivery) Show(ctx context.Context, w io.Writer, d *module.Definition) error {
-	d, err := listening(d)
+	d, err := listening(d, r.Of)
 	if err != nil {
 		return err
 	}
@@ -94,14 +97,28 @@ func unshownDelivery(d *module.Definition) string {
 	return "Not shown: whether " + at(d) + " sends it like this today, and whether the address gets it."
 }
 
-// listening is the definition that takes deliveries: d, or its one product that does.
-func listening(d *module.Definition) (*module.Definition, error) {
+// listening is the definition that takes the delivery: d or one of its products, by its name
+// where several do. ONE IS NEVER TAKEN FOR ANOTHER, whose proof and events are not its own.
+func listening(d *module.Definition, name string) (*module.Definition, error) {
+	var of []*module.Definition
+	var has []string
 	for _, one := range append([]*module.Definition{d}, d.Products...) {
 		if one.Webhook != nil {
-			return one, nil
+			of, has = append(of, one), append(has, one.Name)
 		}
 	}
-	return nil, fmt.Errorf("%s has no webhook, so nothing is delivered to it", d.Title)
+	i := slices.Index(has, name)
+	switch {
+	case len(of) == 0:
+		return nil, fmt.Errorf("%s has no webhook, so nothing is delivered to it", d.Title)
+	case name == "" && len(of) == 1:
+		return of[0], nil
+	case name == "":
+		return nil, fmt.Errorf("%s has several that take deliveries: name %s before -delivery", d.Title, words.Or(said(has)))
+	case i < 0:
+		return nil, fmt.Errorf("%s has nothing called %s that takes deliveries. It has %s", d.Title, name, words.And(said(has)))
+	}
+	return of[i], nil
 }
 
 func accounts(given []string) (map[string]notify.Account, []string, error) {
@@ -265,9 +282,12 @@ func (c *company) show(ctx context.Context, w io.Writer, event int, doc module.D
 			return fmt.Errorf("%s is woken and is none of the agents that were given", r.To.Handle) // Never, while both ask [deliver].
 		}
 		woken[r.To.Handle] = true
-		if may, _ := notify.Deliverable(c.prompts, c.reg, r.Inbound, party); !may {
-			fmt.Fprintf(w, "Doesn't wake %s: account %s acted, which is %s, and the event has no tell_author\n",
-				party.Handle, reading.By, party.Handle)
+		if may, reason := notify.Deliverable(c.prompts, c.reg, r.Inbound, party); !may {
+			why := string(reason)
+			if reason == notify.ReasonSelfAction {
+				why = fmt.Sprintf("account %s acted, which is %s, and the event has no tell_author", reading.By, party.Handle)
+			}
+			fmt.Fprintf(w, "Doesn't wake %s: %s\n", party.Handle, why)
 			continue
 		}
 		why := ""

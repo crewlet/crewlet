@@ -67,7 +67,7 @@ tools:
 		"a delivery":         {[]string{dir, "-delivery", delivery, "-account", "ada=u-1", "-account", "bob=u-2"}, "Wakes ada", ""},
 		"nobody":             {[]string{dir, "-delivery", delivery, "-account", "bob=u-2"}, "Doesn't wake bob", ""},
 		"neither":            {[]string{dir}, "", "name one tool"},
-		"both":               {[]string{dir, "add", "-delivery", delivery}, "", "not both"},
+		"both":               {[]string{dir, "add", "-delivery", delivery}, "", "nothing called add that takes deliveries"},
 		"another's flag":     {[]string{dir, "add", "-account", "ada=u-1"}, "", "are for a delivery"},
 		"no object":          {[]string{dir, "add", "-args", "text=hi"}, "", "-args is no JSON object"},
 		"an argument wanted": {[]string{dir, "add"}, "", "text"},
