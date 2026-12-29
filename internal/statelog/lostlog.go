@@ -120,16 +120,19 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 			first = len(out) - 1
 		}
 	}
-	if first < 0 {
-		return nil
-	}
 	unread := false
 	for _, id := range in.Unread {
 		if !slices.ContainsFunc(d.Tombstones, func(t Tombstone) bool { return t.NodeID == id }) {
 			out, unread = append(out, RowsReach{NodeID: id, Rows: RowsUnread}), true
 		}
 	}
-	out[first].Furthest = !unread && out[first].Seq >= read
+	switch {
+	case unread: // It may be the one that holds what the log lost, by what its row last said even the only one.
+	case first < 0:
+		return nil
+	default:
+		out[first].Furthest = out[first].Seq >= read
+	}
 	slices.SortFunc(out, func(a, b RowsReach) int { return cmp.Compare(a.NodeID, b.NodeID) })
 	return out
 }

@@ -320,7 +320,7 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	if !regexp.MustCompile(`node-d +\? +unknown, its row can't be read\n`).MatchString(said) {
 		t.Errorf("the prompt doesn't show that nobody knows how far node-d's rows reach:\n%s", said)
 	}
-	if !strings.Contains(said, "may reach further than every other here. Start it") {
+	if !strings.Contains(said, "may reach further than every other here. Start it") || !strings.Contains(said, "gone for good, evict it") {
 		t.Errorf("the prompt doesn't say how node-d's row reads again:\n%s", said)
 	}
 	node.report.Domains[0].LostRecords = lost

@@ -503,7 +503,8 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 		}
 		if unread {
 			fmt.Fprintln(w, "A node whose row can't be read may reach further than every other here. Start it if it is down, "+
-				"which writes that row again, or upgrade this node if a newer build runs there.")
+				"which writes that row again, or upgrade this node if a newer build runs there. If it is gone for good, evict it "+
+				"(`crewlet retention evict <node>`), which gives up what only its rows hold.")
 		}
 	}
 }
