@@ -199,20 +199,10 @@ func TestALossIsSaidOnceAndDatedWhenItWasNoticed(t *testing.T) {
 		t.Errorf("a loss that goes further leaves %+v", got)
 	}
 
-	const minute = "2 January 2006, 15:04 UTC"
-	dated := func(s coord.EmailStop) time.Time {
-		t.Helper()
-		_, last, _ := strings.Cut(s.Reason, " lost more records by ")
-		at, err := time.Parse(minute, strings.TrimSuffix(last, "."))
-		if err != nil {
-			t.Fatalf("the sentence of a later loss has no date: %s", s.Reason)
-		}
-		return at
-	}
-	re := lostAgain(stop, byReanchor, time.Now())
 	older := coord.EmailLoss{After: lost.Add(-72 * time.Hour), Upto: lost.Add(-48 * time.Hour), Stopped: true}
-	if got := lossStops(older)(re); dated(got).Before(dated(re)) {
-		t.Errorf("after a reanchor, a loss of older records takes its date back from %s to %s", dated(re), dated(got))
+	got, day := lossStops(older)(lostAgain(stop, byReanchor, lost)), older.Upto.Format("2 January 2006")
+	if !strings.Contains(got.Reason, lookAnew+"a reanchor and the broker lost more records by ") || strings.Contains(got.Reason, day) {
+		t.Errorf("after a reanchor of today, a loss of records up to %s is said so: %s", day, got.Reason)
 	}
 }
 
