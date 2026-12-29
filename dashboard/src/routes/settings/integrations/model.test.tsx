@@ -19,7 +19,12 @@ import type {
   ReconcileStatus,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
-import { FindingSubjects, HELD_BY_A_FAULT, stuckDisconnecting } from "./catalogue.tsx";
+import {
+  disconnectLabel,
+  FindingSubjects,
+  HELD_BY_A_FAULT,
+  stuckDisconnecting,
+} from "./catalogue.tsx";
 import { CATALOG, type Entry } from "./entries.ts";
 import { BUCKET_WORDS, STORIES, deriveTool, type ToolInputs } from "./model.ts";
 import { IssueRow } from "./parts.tsx";
@@ -138,6 +143,17 @@ test("a surface's own fault is an issue naming the surface", () => {
   ]);
   expect(tool.issues[0]!.problem).toMatch(/^A secret Acme Wiki needs is not set/);
   expect(tool.bucket).toBe("attention");
+});
+
+// THE ENGINE'S WORD THAT A PERSON HAS TO ACT STANDS with no reason beside it: the sidebar
+// counts the app. Mutation: call it "Setting up", which asks nobody.
+test("an app the engine says waits for a person says so without a reason too", () => {
+  const rows = rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "degraded" } });
+  const as = (state: IntegrationToolState) =>
+    deriveTool(acme, inputs({ rows, rollups: rolled("acme", state, "Action needed") }));
+  expect(as("attention").issues).toEqual([]);
+  expect(as("attention").bucket).toBe("attention");
+  expect(as("not_connected").bucket).toBe("working");
 });
 
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
@@ -275,6 +291,25 @@ test("an app being taken away says so, unless the settings hold it", () => {
   expect(
     standsAs({ disconnecting: true, last_error: "refused", teardown_held_by: "settings" }),
   ).toBe("Needs attention");
+});
+
+// A DISCONNECT UNDER WAY ISN'T ASKED FOR AGAIN, and one that is held keeps its way out.
+// Mutation: leave the button whatever the app is doing, or take it from a held one.
+test("the button to disconnect goes with what the disconnect is doing", () => {
+  const going = { phase: "disconnecting", disconnecting: true };
+  const label = (crm: ReconcileStatus, ...others: IntegrationRow[]) =>
+    disconnectLabel(acme, rowsOf({ key: "acme_crm", configured: true, reconcile: crm }, ...others));
+  expect(label({ phase: "ready" })).toBe("Disconnect");
+  expect(label(going)).toBe("");
+  expect(label({ ...going, last_error: "401", teardown_held_by: "vendor" })).toBe(
+    "Disconnect anyway",
+  );
+  expect(label({ ...going, last_error: "refused", teardown_held_by: "settings" })).toBe(
+    "Disconnect again",
+  );
+  const wiki = { key: "acme_wiki", configured: true };
+  expect(label(going, { ...wiki, reconcile: { phase: "ready" } })).toBe("Disconnect");
+  expect(label(going, { ...wiki, reconcile: going })).toBe("");
 });
 
 // NOTHING IS BEING SET UP while an app gives no answer, on a first connection too. What a

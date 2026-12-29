@@ -774,6 +774,28 @@ test("disconnecting the app the company keeps its tasks in says to choose anothe
   expect(screen.getByRole("link", { name: "Choose another" })).toBeTruthy();
 });
 
+// AN APP THAT IS LEAVING offers no second disconnect, until the first is held. Mutation:
+// draw the button from the connection alone.
+test("an app being disconnected offers no Disconnect until something holds it", async () => {
+  const seen = structuredClone(answer);
+  seen.integrations[0]!.reconcile = { phase: "disconnecting", disconnecting: true };
+  const at = () => mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { integrations: seen });
+  at();
+  // In the list and on the page.
+  expect(await screen.findAllByText("Disconnecting")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+  cleanup();
+  seen.integrations[0]!.reconcile = {
+    phase: "disconnecting",
+    disconnecting: true,
+    last_error: "dial tcp: connection refused",
+    teardown_held_by: "vendor",
+  };
+  at();
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect anyway" }));
+  expect(await screen.findByText("Disconnecting Acme Ads hasn’t finished yet")).toBeTruthy();
+});
+
 // A CHECK THAT FAILED IS READ LIKE ONE THAT DID NOT: the engine recorded it, and dropped
 // what the check before it had found. Mutation: read the page again only after a success,
 // and the earlier check's finding stands below this one's answer.

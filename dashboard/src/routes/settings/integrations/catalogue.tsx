@@ -850,6 +850,20 @@ export function stuckOn(
 }
 
 /**
+ * What the button that disconnects says, "" for no button: a disconnect that is
+ * running has been asked for. A HELD ONE KEEPS IT, since its question holds the
+ * only way out where an app never answers again. So does an app with a surface
+ * nobody asked to disconnect yet.
+ */
+export function disconnectLabel(entry: Entry, rows: Map<string, IntegrationRow>): string {
+  const held = stuckOn(entry, rows);
+  if (held !== "") return held === "settings" ? "Disconnect again" : "Disconnect anyway";
+  const here = entry.surfaces.flatMap((s) => rows.get(s.key) ?? []);
+  const leaving = here.length > 0 && here.every((row) => row.reconcile?.disconnecting);
+  return leaving ? "" : "Disconnect";
+}
+
+/**
  * What actually arrived on one surface, newest first.
  *
  * FROM THE LISTING, never one payload per row. The event list returns a row's
