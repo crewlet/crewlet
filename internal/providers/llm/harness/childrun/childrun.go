@@ -318,8 +318,9 @@ type Child struct {
 // Start is THE ONE PLACE a harness child is built and started, the operator's
 // terminal commands aside: its captures made, the command built with them as
 // its stdout and stderr, its group set and recorded, and the reader and the
-// watcher started. Its context's end ends it: its group is signalled, and what
-// is left of it killed a grace later. An error means no child ran.
+// watcher started. Its context's end ends it: its group is asked to go, and what
+// is left of it killed a grace later, or killed at once where the cause is a
+// [Cut]. An error means no child ran.
 func Start(ctx context.Context, spec Spec) (*Child, error) {
 	switch {
 	case spec.Env == nil:
@@ -393,10 +394,16 @@ func Start(ctx context.Context, spec Spec) (*Child, error) {
 		// window of one system call in which nothing has waited on the
 		// harness.
 		ask = func() error {
-			if g := recorded.Load(); g != nil && g.signal(logCtx, "its call ended", "SIGTERM", procgroup.Terminate) {
+			name, send, alone := "SIGTERM", procgroup.Terminate, syscall.SIGTERM
+			// NOT ASKED WHERE ITS OUTPUT ENDED THE RUN: os/exec comes here the moment
+			// [Child.endRun] cancels the call, which can be before that has killed it.
+			if _, cut := errors.AsType[*Cut](context.Cause(ctx)); cut {
+				name, send, alone = "SIGKILL", procgroup.Kill, syscall.SIGKILL
+			}
+			if g := recorded.Load(); g != nil && g.signal(logCtx, "its call ended", name, send) {
 				return nil
 			}
-			return cmd.Process.Signal(syscall.SIGTERM)
+			return cmd.Process.Signal(alone)
 		}
 	}
 	ended := new(atomic.Bool)
@@ -641,7 +648,10 @@ func (c *Child) watch() {
 // grace would let a runaway writer write the grace times its rate more.
 //
 // THE CAUSE BEFORE THE KILL: a killed child can be gone before the next line runs,
-// and its run would then say that it exited by itself and that nothing ended it.
+// and its run would then say that it exited by itself and that nothing ended it. The
+// cancellation has os/exec end the child as well, so that goes by the cause too
+// ([Start]); this kill is for a child that was asked to go before it passed its bound,
+// and for one whose run has nothing to cancel.
 func (c *Child) endRun(cut *Cut) {
 	if !c.cut.CompareAndSwap(nil, cut) {
 		return
@@ -649,6 +659,9 @@ func (c *Child) endRun(cut *Cut) {
 	c.stopping()
 	if c.cancel != nil {
 		c.cancel(cut)
+		if c.hooks != nil && c.hooks.cancelled != nil {
+			c.hooks.cancelled()
+		}
 	}
 	reason := "its " + cut.Stream + " passed its bound"
 	if c.foreground {
