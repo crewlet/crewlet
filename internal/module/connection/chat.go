@@ -1,7 +1,9 @@
 package connection
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -32,6 +34,25 @@ var (
 	_ notify.StatusPoster = (*Chat)(nil)
 	_ notify.ThreadReader = (*Chat)(nil)
 )
+
+// Messages are how links to the messages of an app that people talk on are drawn
+// ([module.Chat.Forms]), and none for any other. WHERE THEY ARE MAY BE WHAT THE APP SAID TO AN
+// AGENT, and two agents may be in two workspaces: each place counts once.
+func (c *Connection) Messages(read Lookup) (base string, forms []module.Form) {
+	if c.Module.Jobs.Chat == nil {
+		return "", nil
+	}
+	for _, agent := range slices.Sorted(maps.Keys(c.agents())) {
+		at, own := c.Module.Jobs.Chat.Forms(c.values(read, agent))
+		base = cmp.Or(base, at)
+		for _, form := range own {
+			if !slices.Contains(forms, form) {
+				forms = append(forms, form)
+			}
+		}
+	}
+	return base, forms
+}
 
 // ChatOptions is what a [Chat] sends and reads with.
 type ChatOptions struct {

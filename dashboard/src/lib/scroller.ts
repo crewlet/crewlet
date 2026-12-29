@@ -91,7 +91,12 @@ export function reveal(el: HTMLElement | null, { focus = false }: { focus?: bool
   const view = screenScroller()?.getBoundingClientRect();
   const top = view ? view.top : 0;
   const bottom = view ? view.bottom : window.innerHeight;
-  if (box.top >= top && box.bottom <= bottom) return;
+  // WHAT COVERS THE VIEW'S EDGE THERE, a bar docked to the foot, as the element's
+  // own scroll margin says it: behind one is not in view either.
+  const margin = getComputedStyle(el);
+  const over = parseFloat(margin.scrollMarginTop) || 0;
+  const under = parseFloat(margin.scrollMarginBottom) || 0;
+  if (box.top - over >= top && box.bottom + under <= bottom) return;
   el.scrollIntoView({ block: "start" });
   if (focus) el.focus({ preventScroll: true });
 }

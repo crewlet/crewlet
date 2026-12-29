@@ -1,6 +1,5 @@
-/** The mark of an app, wherever one stands: its vendor's own, or the logo of the module that connects it. */
+/** The mark of an app, wherever one stands: the logo of the module that connects it. */
 
-import { VendorMark } from "@crewlethq/icons";
 import { cssLength, PlugGlyph, type GlyphSize } from "@crewlethq/icons/glyphs";
 import type { LinkedApp } from "~/lib/codeHosts.ts";
 
@@ -39,9 +38,5 @@ export function ModuleLogo({
  * sentence (`InlineRef`). Decoration: the app's name is said beside it.
  */
 export function AppMark({ app, size = "100%" }: { app: LinkedApp; size?: GlyphSize }) {
-  return app.vendor === null ? (
-    <ModuleLogo logo={app.logo} size={size} />
-  ) : (
-    <VendorMark vendor={app.vendor} size={size} data-vendor={app.vendor} />
-  );
+  return <ModuleLogo logo={app.logo} size={size} />;
 }

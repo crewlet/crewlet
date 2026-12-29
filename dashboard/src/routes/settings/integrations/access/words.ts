@@ -118,6 +118,13 @@ export function laneWords(
   };
 }
 
+/**
+ * What the details call the access the last sync found: the lane's own word,
+ * else the product's name beside it, since the choice above it is the Access.
+ */
+export const accessThere = (lane: { key: string; name: string }): string =>
+  LANE_WORDS[lane.key]?.access ?? `Access at ${lane.name}`;
+
 /** Whose account an agent works with, as the choice names each. */
 export const IDENTITY_NAMES: Record<AccessIdentityMode, string> = {
   own: "Its own account",

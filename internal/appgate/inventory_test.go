@@ -96,11 +96,3 @@ var stays = map[string]map[string]string{
 		"internal/notehelper/claudestart.go":   "github",
 	},
 }
-
-// named are the apps that each file named when the gate arrived, and still does. It only
-// shrinks.
-var named = map[string]string{
-	// The links in a text.
-	"dashboard/src/lib/codeHosts.ts":    "github",
-	"dashboard/src/lib/inlineTokens.ts": "atlassian confluence jira slack",
-}
