@@ -42,7 +42,7 @@ import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import type { ToolRow } from "~/contract/tools.ts";
-import { ADMIN_STATUS } from "~/routes/settings/mcp-tools/fixtures.ts";
+import { ADMIN_STATUS } from "~/routes/settings/mcp-tools/testkit.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;

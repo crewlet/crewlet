@@ -124,11 +124,11 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// dropped. See [maintenance.KeptHomeJobs].
 		jobs = append(jobs, maintenance.KeptHomeJobs(fleet, sandbox.KeptBoxMaxAge)...)
 		// The NATIVE backends' records: only some of their classes age out,
-		// so no bucket age expresses the retention. Contributed only where
-		// THIS node runs the backend; the duty is a singleton, so one node's
-		// list runs per tick, and a node without the backend adds nothing.
+		// so no bucket age expresses the retention. Worklet's jobs are listed on
+		// every data node and due only while the company uses it
+		// ([Engine.whileWorkletIsUsed]).
 		core := e.core.Load()
-		if n := e.native.Load(); n != nil && n.writer != nil && core != nil {
+		if n := e.native.Load(); n != nil && core != nil {
 			// THE REPLICATED ESTATE WITH ITS WRITE SIDE, for the tracker's
 			// two exceptions to the applier-only rule (the duty's probe
 			// clear and the inbox sweep, argued at internal/store's applier
@@ -139,17 +139,18 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 			// walk, an abandoned merge or cross-project move, a one-sided
 			// dependency) and tell the tasks a close unblocked. Each is
 			// GATED, so an idle tick costs one indexed read.
-			jobs = append(jobs, worklet.Jobs(e.trackerDuty(n, trackerEstate, core.nodeID))...)
+			tracker := worklet.Jobs(e.trackerDuty(n, trackerEstate, core.nodeID))
 			// AND THE POLL OF THE CHANGES TASKS WAIT ON, for what no
 			// webhook delivered (ADR-0121).
-			jobs = append(jobs, maintenance.Job{Name: "tracker_linked_changes", Scope: maintenance.Fleet,
+			tracker = append(tracker, maintenance.Job{Name: "tracker_linked_changes", Scope: maintenance.Fleet,
 				Gate: e.openChangesPending, Run: e.pollChanges})
 			// AND THE INBOX'S OWN SWEEP, a range delete outside
 			// worklet.Jobs' duty and so PER NODE: `tracker_notifications`
 			// is Divergent, and a singleton would tidy one node's rows and
 			// let the rest grow. Its horizon is the published company's,
 			// asked at every sweep (see [worklet.InboxJobs]).
-			jobs = append(jobs, worklet.InboxJobs(trackerEstate, e.inboxRetention)...)
+			tracker = append(tracker, worklet.InboxJobs(trackerEstate, e.inboxRetention)...)
+			jobs = append(jobs, e.whileWorkletIsUsed(tracker)...)
 		}
 		if core != nil {
 			// AND THE BROWSERS PEOPLE ARE TOLD ON, whose bucket has no age:
@@ -216,6 +217,22 @@ func (e *Engine) retryKeptLogins(ctx context.Context) error {
 		}
 	}
 	return sandbox.RetryKeptLogins(ctx, stateDir)
+}
+
+// whileWorkletIsUsed is jobs, each due only while the company uses Worklet: what a
+// company left there stays as it was, its inboxes included, and nobody is told of a
+// task that they can't open.
+func (e *Engine) whileWorkletIsUsed(jobs []maintenance.Job) []maintenance.Job {
+	for i := range jobs {
+		due := jobs[i].Gate
+		jobs[i].Gate = func(ctx context.Context) (bool, error) {
+			if reader, _ := e.usedTracker(); reader == nil || due == nil {
+				return reader != nil, nil
+			}
+			return due(ctx)
+		}
+	}
+	return jobs
 }
 
 // trackerDuty is what the tracker's duty runs on this node: its estate, n's

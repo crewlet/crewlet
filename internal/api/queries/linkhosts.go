@@ -34,10 +34,12 @@ type LinkApp struct {
 // `{repository}` two or more, or both of those where Address has them;
 // `{number}` is an issue's or a change's and `{commit}` a commit's whole id. An item of an
 // app that keeps work is `{key}` in both, one part of the path, and so are a page's
-// `{space}` and `{id}` of one that keeps pages.
+// `{space}` and `{id}` of one that keeps pages. Change is a change's to a repository, which
+// a room previews.
 type LinkForm struct {
 	Address string `json:"address"`
 	Shown   string `json:"shown"`
+	Change  bool   `json:"change"`
 }
 
 // linkHosts answers where the company's own apps live in a browser: the base

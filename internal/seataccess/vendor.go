@@ -566,38 +566,22 @@ type BoxDefaulter interface {
 // [ReadOptions] applies it over that answer, so the sync and the access routes
 // judge a seat's scope by one reach.
 type DocumentReach interface {
-	// Reach is what the company's connection reaches on lane, as the
-	// document and its roster write it.
-	Reach(c *config.Company, roster *org.Organization, lane Lane) Reach
-}
-
-// Reach is a lane's reach as the company document writes it: the entries a
-// seat's scope must be within, or Open where it lists none and so reaches
-// whatever the vendor accepts.
-type Reach struct {
-	Scope []string
-	Open  bool
+	// Reach is every entry the company's connection reaches on lane, as the
+	// document and its roster write it, which a seat's scope must be within:
+	// none is a connection that reaches nothing.
+	Reach(c *config.Company, roster *org.Organization, lane Lane) []string
 }
 
 // WithReach is o with its reach from the document where v writes it there
-// ([DocumentReach]), marked as read: a list the document holds is known even
-// while the vendor cannot be asked. o unchanged for any other vendor.
-//
-// AN OPEN REACH KEEPS WHAT THE VENDOR LISTED: where the document names no
-// entries, any entry the vendor accepts is within reach ([Options.ScopeOpen]),
-// and the entries its session read live (the apps a team's keys reach) stay in
-// Scope as what a picker offers. A list the document names is the reach whole.
+// ([DocumentReach]), whole and marked as read: a list the document holds is known
+// even while the vendor cannot be asked. o unchanged for any other vendor.
 func WithReach(o Options, v Vendor, c *config.Company, roster *org.Organization) Options {
 	doc, ok := v.(DocumentReach)
 	if !ok || !o.Scoped {
 		return o
 	}
-	r := doc.Reach(c, roster, o.Lane)
-	if !r.Open {
-		o.ScopeListed, o.ScopeDocument = o.Scope, true
-		o.Scope = slices.Clone(r.Scope)
-	}
-	o.ScopeOpen, o.ScopeLive = r.Open, true
+	o.ScopeListed, o.ScopeDocument = o.Scope, true
+	o.Scope, o.ScopeOpen, o.ScopeLive = slices.Clone(doc.Reach(c, roster, o.Lane)), false, true
 	return o
 }
 

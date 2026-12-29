@@ -93,7 +93,7 @@ func leadEngine(t *testing.T, standing notify.Standing) (*Engine, *runRig) {
 			MaxIterations: 1, DelegationDepthLimit: 3,
 		}},
 	})
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	reg.ReconcileHumanContacts(o, func(string) (string, bool) { return "", false }, standing)
 	e.notify.registry = reg
 	return e, rigRuns(t, e, nil)

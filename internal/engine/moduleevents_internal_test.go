@@ -96,7 +96,7 @@ func TestAnEventIsRoutedByTheSettingsOfToday(t *testing.T) {
 	parser := parserOf(t, e)
 	for _, handle := range []string{"ada", "sam"} {
 		runs(t, e, triage(handle), moduletest.Desk)
-		reg := partyRegistry(e.Company().Org, e.LookupSecret)
+		reg := partyRegistry(e.Company().Org)
 		reg.SetAccounts(nil) // read, and nobody has one
 		routed, err := parser.Parse(t.Context(), types.RawWebhook{
 			BodyRaw: []byte(`{"type": "ticket", "ticket": {"id": 7}}`)}, reg)
@@ -113,7 +113,7 @@ func TestTheCopiesOfAnEventWakeAnAgentOnce(t *testing.T) {
 	e := connectedEngine(t, "")
 	runs(t, e, deskAgents+"integrations: {desk: {}}\n", moduletest.Apps())
 	parser := parserOf(t, e)
-	reg := partyRegistry(e.Company().Org, e.LookupSecret)
+	reg := partyRegistry(e.Company().Org)
 	reg.SetAccounts(notify.Accounts{"desk": {"ada": {IDs: []string{"u-ada"}, Name: "ada"}, "sam": {IDs: []string{"u-sam"}, Name: "sam"}}})
 	woken := func(at, event string) (handles []string) {
 		t.Helper()
