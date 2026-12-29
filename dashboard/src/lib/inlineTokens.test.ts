@@ -327,6 +327,98 @@ describe("what an address is", () => {
     expect(describeLink("https://work.example.com/other/browse/MOB-12", own)?.app).toBeNull();
   });
 
+  // TWO APPS AT ONE HOST: the code at its root, and others under a path of it.
+  test("an address below another app's on a code host's own host is no repository of it", () => {
+    const tracker = {
+      ...browsed("https://forge.example.com/jira"),
+      url: "https://forge.example.com/jira/browse",
+    };
+    const app = { name: "Acme Tracker", vendor: null, logo: "<svg/>" };
+    for (const hosts of [
+      [FORGE, tracker],
+      [tracker, FORGE],
+    ]) {
+      expect(describeLink("https://forge.example.com/jira/browse/ENG-42", hosts)?.label).toBe(
+        "ENG-42",
+      );
+      // Its other pages begin with less than its items do.
+      for (const path of ["jira/browse", "jira/projects/ENG", "jira/boards/issues/7"]) {
+        const url = `https://forge.example.com/${path}`;
+        expect(describeLink(url, hosts), path).toEqual({
+          app,
+          label: `forge.example.com/${path}`,
+          code: false,
+          canonical: null,
+          place: null,
+        });
+        // SO A BARE NUMBER BESIDE IT is no issue of a repository `jira/projects`.
+        expect(messageScope([`See ${url}`], hosts), path).toBe(NO_SCOPE);
+      }
+      // Everything else there is the code host's still, another's repository too.
+      for (const [path, label] of [
+        ["acme/web/issues/7", "acme/web#7"],
+        ["other/web", "other/web"],
+        ["jirafans/web", "jirafans/web"],
+      ]) {
+        expect(describeLink(`https://forge.example.com/${path}`, hosts), path).toMatchObject({
+          app: { name: "Acme Forge" },
+          label,
+          code: true,
+        });
+      }
+    }
+  });
+
+  test("a tracker inside one of the company's own groups takes its own addresses alone", () => {
+    const inside: LinkHost = {
+      url: "https://forge.example.com/acme/web/tickets",
+      app: {
+        ...TRACKER.app,
+        forms: [{ address: "https://forge.example.com/acme/web/tickets/{key}", shown: "{key}" }],
+      },
+    };
+    const said = (path: string, hosts = [FORGE, inside]) =>
+      describeLink(`https://forge.example.com/${path}`, hosts);
+    expect(said("acme/web/tickets/ENG-42")?.label).toBe("ENG-42");
+    expect(said("acme/web/tickets")?.app?.name).toBe("Acme Tracker");
+    expect(said("acme/web")?.label).toBe("acme/web");
+    expect(said("acme/web/changes/41")?.label).toBe("acme/web!41");
+    // A host that names no owners can't tell a folder from a group.
+    const unnamed = { ...FORGE, owners: [] };
+    expect(said("acme/app", [unnamed, inside])?.label).toBe("acme/app");
+  });
+
+  test("the deepest of the apps at one host has an address, whatever they keep", () => {
+    const at = (root: string, title: string, form: string, owners?: string[]): LinkHost => ({
+      url: `https://work.example.com${root}`,
+      owners,
+      app: {
+        title,
+        logo: "<svg/>",
+        forms: [
+          { address: `https://work.example.com${root}/${form}`, shown: form.replace("/", " ") },
+        ],
+      },
+    });
+    const hosts = [
+      at("", "Wiki", "{space}/{id}"),
+      at("", "Forge", "{repository}", ["acme"]),
+      at("/git", "Second forge", "{repository}", ["acme"]),
+      at("/desk/item", "Desk", "{key}"),
+      at("/desk/shelf", "Shelf", "{id}"),
+    ];
+    for (const order of [hosts, hosts.toReversed()]) {
+      const name = (path: string) =>
+        describeLink(`https://work.example.com/${path}`, order)?.app?.name;
+      expect(name("git/acme/web")).toBe("Second forge");
+      expect(name("desk/item/ENG-42")).toBe("Desk");
+      // No item of either, and both begin with `/desk`: the one it is below.
+      expect(name("desk/item")).toBe("Desk");
+      expect(name("desk/shelf")).toBe("Shelf");
+      expect(name("ENG/7")).toBe("Wiki");
+    }
+  });
+
   test("Slack and Atlassian Cloud are theirs on their own domains", () => {
     expect(
       describeLink("https://acme.slack.com/archives/C07LQ2V4K/p1729950000123456", []),

@@ -2057,6 +2057,7 @@ Whether the reader may open each ref, and its current name, is one `references` 
 - A code host whose row names no owners links no reference at all.
 - With several code hosts whose people write a reference the same way, it goes to the host whose owners hold it; one that none or several hold is words.
 - Where a host has no groups, as GitHub has none, a repository is exactly `owner/repo`; a longer path is words.
+- **Two apps at one host**: an address is the app's whose own addresses go deepest in it, so with the code at `/` and a tracker at `/jira`, `/jira/projects/ENG` is the tracker's and no repository. A first folder that another app's addresses begin with is that app's, unless the code host's row names it as an owner; where the row names no owners, only what is below those addresses is.
 - With no code host configured, `owner/repo#14` keeps GitHub's mark and links nowhere.
 - Project keys are the reader's own `work_projects`, read once by the frame where Worklet is served to them. Room names are the reader's own `chat_room_names` (every room they may read, joined or not), read once by the frame where Chatlet is served to them as a seat, plus any room this tab has seen a live frame for since.
 - No mark is ever fetched from anywhere: every mark is the design system's, or the logo in a module's row. A logo is its author's file, so it is always drawn as an image, in which nothing runs (`components/AppMark.tsx`).
