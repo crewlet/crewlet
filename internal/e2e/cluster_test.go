@@ -441,7 +441,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// keeps companyDoc unless it opts in with [withCode], as the restore
 	// case does: Gitlet is a git pool and a cache on every node, which
 	// a case that pushes nothing would pay for nothing.
-	cfg, err := config.ParseCompany([]byte(fleetCompanyDoc(model)))
+	cfg, err := config.ParseCompany([]byte(fleetCompanyDoc(model, false)))
 	if err != nil {
 		// THE SAME FILE PARSES THE SAME WAY on every attempt.
 		return fail(fmt.Errorf("%w: company config: %w", errNotRetryable, err))
@@ -722,6 +722,7 @@ var fleetClaims = []struct {
 	{"PersonsPushAndFetchAcrossTheFleet", claimPersonsPushAndFetchAcrossTheFleet},
 	{"AnEmailToAFleetIsAnsweredOnce", claimAnEmailToAFleetIsAnsweredOnce},
 	{"TheFleetTakesOtherSettingsWhileItWorks", claimTheFleetTakesOtherSettingsWhileItWorks},
+	{"TheFilesGoToABucketAndBack", claimTheFilesGoToABucketAndBack},
 	{"ANodeWhoseFileSaysOtherwiseComesBack", claimANodeWhoseFileSaysOtherwiseComesBack},
 	{"ANodeIsTakenOutAndHadBack", claimANodeIsTakenOutAndHadBack},
 	{"AFleetAgreesAboutOneCompany", claimAFleetAgreesAboutOneCompany},

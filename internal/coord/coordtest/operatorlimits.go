@@ -182,21 +182,25 @@ var operatorLimitsCases = []fleetCase{{
 		}
 		east := time.FixedZone("east", 3600)
 		for _, c := range []coord.StorageCount{
-			{Node: "node-a", Bytes: 10, CountedAt: h.now().In(east)},
-			{Node: "node-b", Bytes: 20, BackupBytes: 5, CountedAt: h.now().Add(time.Minute).In(east)},
+			{Node: "node-a", Files: 1, Bytes: 10, CountedAt: h.now().In(east)},
+			{Node: "node-b", Files: 2, Bytes: 20, OtherFiles: 3, OtherBytes: 30, BackupBytes: 5,
+				CountedAt: h.now().Add(time.Minute).In(east)},
 		} {
 			if err := h.f.RecordStorageCount(h.ctx, c); err != nil {
 				h.t.Fatalf("RecordStorageCount(%+v) = %v", c, err)
 			}
 		}
 		got, found, err := h.f.StorageCount(h.ctx)
-		if err != nil || !found || got.Node != "node-b" || got.Bytes != 20 || got.BackupBytes != 5 ||
-			got.CountedAt.Location() != time.UTC {
+		if err != nil || !found || got.Node != "node-b" || got.Files != 2 || got.Bytes != 20 || got.OtherFiles != 3 ||
+			got.OtherBytes != 30 || got.BackupBytes != 5 || got.CountedAt.Location() != time.UTC {
 			h.t.Fatalf("StorageCount = (%+v, %v, %v), want node-b's count in UTC", got, found, err)
 		}
 		for _, bad := range []coord.StorageCount{
 			{Bytes: 1, CountedAt: h.now()},
 			{Node: "a", Bytes: -1, CountedAt: h.now()},
+			{Node: "a", Files: -1, CountedAt: h.now()},
+			{Node: "a", OtherFiles: -1, CountedAt: h.now()},
+			{Node: "a", OtherBytes: -1, CountedAt: h.now()},
 			{Node: "a", Bytes: 1},
 		} {
 			if err := h.f.RecordStorageCount(h.ctx, bad); !errors.Is(err, coord.ErrInvalidStorageCount) {
