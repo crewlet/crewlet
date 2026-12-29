@@ -101,10 +101,10 @@ func (s *CoordStore) GrantRepo(ctx context.Context, turnID, launchID string, g R
 		}
 		// WHOM THE JOB WORKS FOR: the first grant's, then the row's, narrowed
 		// by a later grant for the same credential ([sameRequester]).
-		working := g.WorkingFor
+		working := run.withItsWords(g.WorkingFor)
 		if len(run.Repos) > 0 {
 			var same bool
-			working, same = sameRequester(run.CodeWorkingFor, g.WorkingFor)
+			working, same = sameRequester(run.CodeWorkingFor, working)
 			if run.CodeCeiling != g.Ceiling || !same {
 				outcome = GrantConflict
 				return false
