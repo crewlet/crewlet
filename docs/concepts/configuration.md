@@ -123,7 +123,7 @@ Subtracting a role subtracts it from **this node, never from the company**, so t
 
 **A node that lists its roles serves git only if it names `gitlet`, and is a mail server only if it names `mail`.** An undeclared node has every role, so a single-node deployment, and every fleet that never wrote `node.roles`, serves git as soon as its company sets `code.backend: gitlet`; a node whose list leaves `gitlet` out serves none.
 
-**`data` is the one role that promises something about the disk.** A node without it keeps nothing that must outlive it, and Tier A holds it to that whatever its broker: `store.scratch: true` is required (its store is deleted at every boot), and `store.replicated_path` and `store.snapshot_dir` are refused. `store.objects` is not refused: it names the one store the whole fleet keeps its files in, and a node without `data` uploads and downloads through it directly. See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data).
+**`data` is the one role that promises something about the disk.** A node without it keeps nothing that must outlive it, and Tier A holds it to that whatever its broker: `store.scratch: true` is required (its store is deleted at every boot), and `store.replicated_path` and `store.snapshot_dir` are refused. `store.objects` is not refused: a node without `data` uploads to the store of the company's files, and downloads from it, directly. See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data).
 
 **The broker is not a role.** A node's *broker kind* is derived from the `stream` block and nothing else:
 

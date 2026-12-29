@@ -726,11 +726,12 @@ a company's files, and of the sessions its seats' executors leave (sealed, one
 object per capture, each named by its turn's row of the executor log). The row naming a file — its path, its version, its size and
 SHA-256, and the key of the one object holding its bytes — is in the replicated
 store like every other tracker row. The object itself, stored once per upload
-under a key minted for it, is kept in **one store the whole fleet shares**,
-named by every node's Tier A `store.objects`:
+under a key minted for it, is kept in **one store the whole fleet shares**
+(`store.objects`):
 by default a JetStream object store bucket on the fleet's own broker,
 `crewlet_files`, backed by the stream **`OBJ_crewlet_files`** at
 `stream.replicas` copies like every other stream, or an S3-compatible bucket.
+The files [go from one to another](object-store.md#moving-the-files-to-a-bucket) while the company works.
 Every node reaches it directly, a node without `data` included. Nothing here is
 derived by replay, and the engine places nothing: the store keeps its own
 copies, and the one thing the engine runs beside it is the `object-collector`

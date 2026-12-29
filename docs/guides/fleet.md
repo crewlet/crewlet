@@ -444,9 +444,9 @@ the broker:
   goes to a data node's event log, where `GET /events` on that node shows it.
 - **Its files go straight to the object store.** Bytes travel to and from the
   one [object store](../concepts/object-store.md) the fleet shares (the
-  broker's bucket across its leaf link, or the S3 bucket directly), so it
-  carries the same `store.objects` block as every other node; none are kept on
-  the stateless node.
+  broker's bucket across its leaf link, or the S3 bucket directly), so it needs
+  to reach that store as every other node does; none are kept on the stateless
+  node.
 - **It is never counted as a copy.** The trim waits on data nodes' positions
   only, and the search fan-out divides its buckets between data nodes only (a
   stateless node publishes to no state log).
