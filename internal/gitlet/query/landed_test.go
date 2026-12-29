@@ -223,7 +223,7 @@ func TestTheLandingSearchIsBoundedAndSaysSo(t *testing.T) {
 	case a.LandedBy != nil:
 		t.Errorf("past its bound the search named push %s", a.LandedBy.PushID)
 	case a.Probes != 3:
-		t.Errorf("the search ran %d checks, want its bound of 3", a.Probes)
+		t.Errorf("the search ran %d checks, want its bound of 3: %s", a.Probes, a.Detail)
 	case !strings.Contains(a.Detail, "landed at or before push "+reached.PushID) ||
 		!strings.Contains(a.Detail, "3 forced moves of refs/heads/main were not searched past"):
 		t.Errorf("the answer's detail is %q, want it to name push %s, the third rewrite, and the 3 forced "+
@@ -271,7 +271,7 @@ func TestALandingSearchTheBudgetEndsSaysHowFarItReached(t *testing.T) {
 		case a.LandedBy != nil:
 			t.Errorf("a search its budget ended named push %s", a.LandedBy.PushID)
 		case a.Probes != 3:
-			t.Errorf("the search ran %d checks, want the 3 the budget ended it on", a.Probes)
+			t.Errorf("the search ran %d checks, want the 3 the budget ended it on: %s", a.Probes, a.Detail)
 		case !strings.Contains(a.Detail, "landed at or before push "+reached.PushID) ||
 			!strings.Contains(a.Detail, "4 forced moves of refs/heads/main were not searched past within "+
 				"the read's 10s of git"):
@@ -355,7 +355,7 @@ func TestALandingSearchItsAnswerFallingDueOrABusyLaneEndsSaysHowFarItReached(t *
 			case a.LandedBy != nil:
 				t.Errorf("a search that ended so named push %s", a.LandedBy.PushID)
 			case a.Probes != 3:
-				t.Errorf("the search ran %d checks, want the 3 it ended on", a.Probes)
+				t.Errorf("the search ran %d checks, want the 3 it ended on: %s", a.Probes, a.Detail)
 			case !strings.Contains(a.Detail, "landed at or before push "+reached.PushID) ||
 				!strings.Contains(a.Detail, "4 forced moves of refs/heads/main were not searched past within "+
 					end.within):

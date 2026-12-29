@@ -145,8 +145,8 @@ func TestEveryOpenCodeRunLoadsThePluginThatSaysItIsOver(t *testing.T) {
 			t.Fatal(err)
 		}
 		var over struct {
-			Package string            `json:"package"`
-			Options map[string]string `json:"options"`
+			Package string         `json:"package"`
+			Options map[string]any `json:"options"`
 		}
 		for _, entry := range cfg.Plugins {
 			if strings.Contains(string(entry), p.OpenCodeOverPlugin()+`"`) {

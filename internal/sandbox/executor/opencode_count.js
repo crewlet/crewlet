@@ -39,7 +39,8 @@ const SPAN = {
 // instance's count overwrites another's. Its bus delivers an event to every
 // subscription of the event's location, so a copy is dropped by the event's id;
 // an event without one is counted by each subscription that sees it, which can
-// only end a capped run early, never let it run uncounted.
+// only end a capped run early, never let it run uncounted. opencode_over.js reads it
+// there too: `requests`, and `of`, how many of them each session's are.
 const counters = (globalThis[Symbol.for("crewlet.count")] ??= new Map())
 
 // UNSENT matches the words of a request whose port refused it or whose host is
@@ -69,7 +70,7 @@ const mark = (file) => {
 const counterFor = (file, capped) => {
   let counter = counters.get(file)
   if (counter) return counter
-  counter = { requests: 0, seen: new Set(), order: [], compacting: new Set(), said: false }
+  counter = { requests: 0, of: new Map(), seen: new Set(), order: [], compacting: new Set(), said: false }
   counter.keep = () => {
     try {
       writeFileSync(file + ".next", JSON.stringify({ started: true, requests: counter.requests, undecided: 0 }) + "\n")
@@ -108,6 +109,7 @@ const counterFor = (file, capped) => {
     }
     if (counter.compacting.has(session)) return
     counter.requests++
+    counter.of.set(session, (counter.of.get(session) ?? 0) + 1)
     counter.keep()
   }
   counters.set(file, counter)

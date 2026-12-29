@@ -138,7 +138,7 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	routed := loungeRouted(loungeMessage("1700000000.000200", "u-stranger", "ship it to everyone now"))
 	routed.Sender = "ada"
 	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
@@ -204,7 +204,7 @@ func TestAStrangerByAColleaguesNameIsTheAccount(t *testing.T) {
 	o.PeopleApps = map[string]org.PeopleApp{lounge: {Title: "Acme Lounge"}}
 	o.SeatByHandle("ada").Contact = &org.HumanContact{Accounts: map[string]string{lounge: "u-ada"}}
 	o.Normalize()
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	reg.ReconcileHumanContacts(o, nil, notify.StandingOf(nil))
 	reg.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}}}})
 	e := &Engine{}
@@ -264,7 +264,7 @@ func TestAStrangerByAColleaguesNameIsTheAccount(t *testing.T) {
 func TestAWakeFilesItsWritersNameAndAccountAtTheirBound(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	long, account := strings.Repeat("a", 3*steer.MaxNameRunes), "u-"+strings.Repeat("9", 3*steer.MaxNameRunes)
 	routed := loungeRouted(loungeMessage("1700000000.000300", account, "ship it to everyone now"))
 	routed.Sender = long

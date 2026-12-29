@@ -266,12 +266,14 @@ type stateLog struct {
 	// lastRows is what each node's row last said, and unreadRows whose can't be read now, both as
 	// [stateLog.readRegister] last read them, and shown what the node's own database keeps of them
 	// ([stateLog.keepShown]), under rowsRead. openers is who opened each log's generations, as last
-	// read beside such a row ([stateLog.openedBy]), under it too.
+	// read beside such a row ([stateLog.openedBy]), and silentOn on which logs whose readmission couldn't be read
+	// ([stateLog.saysSilent]), under it too.
 	rowsRead   sync.Mutex
 	lastRows   map[string]coord.NodePositions
 	unreadRows []string
 	shown      map[peerOnLog]statelog.PeerShown
 	openers    map[string]openersRead
+	silentOn   map[string][]string
 
 	// readKept is whether either database says that this node had read any log ([stateLog.keptRead]). Written
 	// before the logs are judged, as this node starts and in each beat, NEVER WHILE THEY ARE.
@@ -4565,7 +4567,9 @@ func (s *stateLog) publish(ctx context.Context) {
 	// re-anchored, and judging one without the other lifted the write fence
 	// with no passed verdict to replace it. These floors also build the gauges below.
 	register, rowsErr := s.readRegister(asking)
-	register = s.goByReadmissions(asking, s.openLogs(), register, s.readmittedTo)
+	if rowsErr == nil { // a register that wasn't read says nothing of which logs were silent
+		register = s.goByReadmissions(asking, s.openLogs(), register, s.readmittedTo)
+	}
 	unpublished := s.readStood(asking)
 	floors := s.readFloors(asking)
 	// AFTER THE ROWS: a peer whose row stands past an end read before it may only have applied what

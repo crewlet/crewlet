@@ -1071,8 +1071,9 @@ type ReanchorPlan struct {
 	// VoidOfEvicted is how many records of evicted nodes it makes void as well, where the
 	// facts counted them to the end ([SkippedRecords.Evicted]).
 	VoidOfEvicted int
-	// NewestVoid is the newest of those, also where they weren't counted to the end.
-	NewestVoid *TailRecord
+	// NewestVoid is the newest of those and VoidWriters whose they are, also where they weren't counted to the end.
+	NewestVoid  *TailRecord
+	VoidWriters []string
 
 	// Refused is the refused writes that it leaves out behind an earlier reanchor's record that a trim took,
 	// nil for none ([VoidBehind.Refused]). Nobody was asked, so the answer is what says it.
@@ -1737,7 +1738,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	if !in.Skipped.AtLeast {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
-	plan.NewestVoid = in.Skipped.NewestEvicted
+	plan.NewestVoid, plan.VoidWriters = in.Skipped.NewestEvicted, in.Skipped.EvictedWriters
 	if guard.Force {
 		plan.GivenUp, plan.Unread = in.givenUp(), in.UnreadRows
 	}
@@ -1906,7 +1907,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	if !in.Skipped.AtLeast {
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
-	plan.NewestVoid = in.Skipped.NewestEvicted
+	plan.NewestVoid, plan.VoidWriters = in.Skipped.NewestEvicted, in.Skipped.EvictedWriters
 	if guard.Force {
 		plan.Unread = in.UnreadRows
 	}
@@ -2354,6 +2355,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 				"%d: %w", d.Domain.Name(), gen, err)
 		}
 		plan.VoidOfEvicted, plan.NewestVoid = plan.VoidOfEvicted+landed.Evicted, newerOf(plan.NewestVoid, landed.NewestEvicted)
+		plan.VoidWriters = eachOnce(plan.VoidWriters, landed.EvictedWriters)
 	}
 
 	// FROM HERE ON, NOT THE CALLER'S CONTEXT: the record is on the log, so

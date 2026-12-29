@@ -23,7 +23,7 @@ import (
 // cannot decode is refused already.) Two witnesses:
 //   - THE POSITION REGISTER: a node the fleet counts ([Engine.countedOn]) running a
 //     log this build does not register. An evicted node holds nothing back; an
-//     offline one does, as it holds the trim.
+//     offline one does, as it holds the trim, and so does one whose row can't be read.
 //   - THIS NODE'S OWN COPY, migrated by a newer build before a rollback: its register
 //     row names only the logs it runs now, so with one data node it is the only witness.
 
@@ -37,7 +37,7 @@ func (e *Engine) unseen(ctx context.Context) (string, error) {
 	if e.backends == nil || e.backends.Fleet == nil || e.backends.Coord == nil {
 		return "", errors.New("this node has no coordination store to read the fleet's logs from")
 	}
-	rows, err := e.backends.Fleet.Positions(ctx)
+	rows, unread, err := e.backends.Fleet.ReadablePositions(ctx)
 	if err != nil {
 		return "", fmt.Errorf("read the position register: %w", err)
 	}
@@ -49,9 +49,9 @@ func (e *Engine) unseen(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("list the live data nodes: %w", err)
 	}
 	var why []string
-	if logs := foreignLogs(rows, e.countedOn(ctx, rows, live, e.domainLogReading), registeredNames()); len(logs) > 0 {
-		why = append(why, logs...)
-	}
+	counted := e.countedOn(ctx, slices.Concat(rows, mayHoldEveryLog(unread)), live, e.domainLogReading)
+	why = append(why, foreignLogs(rows, counted, registeredNames())...)
+	why = append(why, hiddenLogs(unread, counted)...)
 	if e.backends.Store != nil {
 		versions, err := e.backends.Store.Replicated().Reader().ForeignMigrations(ctx)
 		if err != nil {
@@ -65,6 +65,23 @@ func (e *Engine) unseen(ctx context.Context) (string, error) {
 		}
 	}
 	return strings.Join(why, "; "), nil
+}
+
+// hiddenLogs is the sentence the collector reports of the nodes in counted among unread, whose rows can't be read: each
+// may run a log that this build doesn't. None where every one of them is evicted.
+func hiddenLogs(unread []string, counted map[string]bool) []string {
+	var nodes []string
+	for _, node := range unread {
+		if counted[node] {
+			nodes = append(nodes, node)
+		}
+	}
+	if len(nodes) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("the position register's row of data node %s can't be read, so which logs run there can't be told, and a "+
+		"newer build's may name objects: upgrade this node if a newer build runs there, start a node that is down once, which "+
+		"writes its row again, or evict one that is gone for good (`crewlet retention evict`)", words.And(nodes))}
 }
 
 // foreignLogs is every state log a node in counted runs that known does not

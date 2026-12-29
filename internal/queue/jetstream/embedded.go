@@ -108,13 +108,14 @@ const (
 )
 
 // readiness bounds the wait for the fleet to serve this broker: its length,
-// its re-check interval, one question's reply and how long it looks for a
-// member it could do without. The zero value is production
+// its re-check interval, one question's reply, how long it looks for a
+// member it could do without, and how long for the metadata group to count
+// this one ([countedWithin]). The zero value is production
 // ([embeddedServer.readiness]); it is a value so a case can reach the branch
 // that names what to fix, which only the whole sixty-second wait running out
 // takes.
 type readiness struct {
-	timeout, poll, ask, grace time.Duration
+	timeout, poll, ask, grace, counted time.Duration
 }
 
 // embeddedServer is a nats-server running inside this process. Solo and fleet
@@ -159,6 +160,9 @@ type embeddedServer struct {
 	// ready bounds the waits for the fleet to serve this broker; set only by
 	// this package's tests, zero is production ([readiness]).
 	ready readiness
+	// asksCounted is whether this server's start has waited for the metadata group to
+	// count it ([embeddedServer.awaitCounted]), which is done once and not by each client.
+	asksCounted *atomic.Bool
 	// tunnel is a leaf's way to the members, whose upstream socket its meter
 	// reads ([tunnel], [LinkMeter]); nil on a member. Started before the
 	// server and closed after it.
@@ -223,7 +227,7 @@ func (e *embeddedServer) readiness() readiness {
 		return e.ready
 	}
 	return readiness{timeout: clusterReadyTimeout, poll: clusterReadyPoll, ask: clusterReadyAsk,
-		grace: lostMemberGrace}
+		grace: lostMemberGrace, counted: countedWithin}
 }
 
 // holdsStreams reports whether this process's broker is where its streams
@@ -1115,7 +1119,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	e := &embeddedServer{
 		ns: ns, started: started, death: death,
 		scratch: scratch, dirLock: dirLock, clustered: clustered, metaGroup: metaGroup, leaf: leaf,
-		auth: auth, tunnel: tun, pings: pings, removed: removed,
+		auth: auth, tunnel: tun, pings: pings, removed: removed, asksCounted: &atomic.Bool{},
 	}
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
@@ -1350,6 +1354,7 @@ func (l *listenerSpecs) bound(addr *net.TCPAddr) *listenerSpec {
 //     Asked every [clusterReadyAsk] through js, the path the creates will take.
 //   - Its copies led ([embeddedServer.held]): a start that gives a stream its majority
 //     back starts an election too, and a read that meets one ends the boot.
+//   - The metadata group counting it, under a bound of its own ([embeddedServer.awaitCounted]).
 func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.JetStream, replicas int) error {
 	if e == nil || !e.clustered {
 		return nil
@@ -1398,7 +1403,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 			return err
 		}
 		if ready(false) {
-			return stopped()
+			return e.awaitCounted(ctx, stopped)
 		}
 		select {
 		case <-ctx.Done():
@@ -1412,7 +1417,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		return err
 	}
 	if ready(true) {
-		return stopped()
+		return e.awaitCounted(ctx, stopped)
 	}
 	// Each condition named, for its own remedy: never current is a metadata
 	// group that could not form; too few peers is routing (a firewall, an

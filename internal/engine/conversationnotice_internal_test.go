@@ -97,7 +97,7 @@ func TestANoticesOperationIsTheVerdictsFacts(t *testing.T) {
 func TestATurnsEndAskedTwiceTellsItsConversationOnce(t *testing.T) {
 	t.Parallel()
 	e, _, _ := trimmedTracker(t)
-	rooms, ok := e.chatHalves()
+	rooms, ok := e.chatUsedOrNot()
 	if !ok {
 		t.Fatal("a data node running Chatlet hands out no chat writer")
 	}

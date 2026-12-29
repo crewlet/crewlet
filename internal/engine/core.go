@@ -618,7 +618,7 @@ func (e *Engine) StateLogHydrated(ctx context.Context) bool {
 			return false
 		}
 	}
-	run := e.nativeHalves()
+	run := e.halvesAtStart()
 	if !run.any() || e.router == nil {
 		return true
 	}
@@ -659,7 +659,7 @@ func (e *Engine) SeatsServiceable(ctx context.Context) (bool, string) {
 
 // serviceable is [Engine.SeatsServiceable] at now.
 func (e *Engine) serviceable(ctx context.Context, now time.Time) (bool, string) {
-	if run := e.nativeHalves(); !run.any() {
+	if run := e.halvesAtStart(); !run.any() {
 		return true, ""
 	}
 	if e.local != nil && e.local.servesUnasked(ctx) {

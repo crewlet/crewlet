@@ -153,7 +153,7 @@ func TestARunIsListedUnderNoSecretItsTurnsAskCarried(t *testing.T) {
 	swe := o.AgentSeatByHandle("swe")
 	swe.LLM = seat.LLM
 	c.Org = o
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for _, p := range planted(t) {
 		// EACH SHAPE IS A TURN OF ITS OWN on an engine of its own: every one is
 		// asked in one conversation, which a seat's run holding it refuses a
