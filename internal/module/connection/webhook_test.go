@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -225,7 +226,8 @@ func TestWhatAWebhookBringsHasToReachTheEngine(t *testing.T) {
 }
 
 // TestAWebhookGoesWithItsConnection holds when a disconnect asks the program to take the
-// webhook away, and that it does not end before the program did.
+// webhook away, and that it does not end before the program did, whatever is in its way, and
+// says that in a person's words. Mutation: hand the page the fault's own line.
 func TestAWebhookGoesWithItsConnection(t *testing.T) {
 	const address = "https://crewlet.example.com/webhooks/desk"
 	for name, c := range map[string]struct {
@@ -233,8 +235,9 @@ func TestAWebhookGoesWithItsConnection(t *testing.T) {
 		settings string
 		says     ask.WebhookAnswer
 		fails    error
+		silent   bool // the vendor, for what the program asks it
 		asked    bool
-		want     string
+		want     string // a person's words, of which none is the engine's
 	}{
 		"one it registered":       {file: registers(t, true), settings: ready, asked: true},
 		"one a person set up":     {file: programmed(t), settings: ready},
@@ -243,8 +246,17 @@ func TestAWebhookGoesWithItsConnection(t *testing.T) {
 		"a setup nobody finished": {file: registers(t, true), settings: `url: "${DESK}"`},
 		"one that may not go": {file: registers(t, true), settings: ready, asked: true,
 			says: ask.WebhookAnswer{Refused: &ask.Refused{Said: "The key may not.", Remedy: "Remove it at the desk."}},
-			want: "desk: its webhook is still there: The key may not. Remove it at the desk"},
-		"one nobody can say": {file: registers(t, true), settings: ready, asked: true, fails: errors.New("nobody there"), want: "nobody there"},
+			want: "Acme Desk's webhook is still there: The key may not. Remove it at the desk, then disconnect again."},
+		"one the program says nothing to do about": {file: registers(t, true), settings: ready, asked: true,
+			says: ask.WebhookAnswer{Refused: &ask.Refused{Said: "The key may not."}},
+			want: "Acme Desk's webhook is still there: The key may not. Look at Acme Desk, then disconnect again."},
+		"one nobody can say": {file: registers(t, true), settings: ready, asked: true, fails: errors.New("nobody there."),
+			want: "Acme Desk's webhook may still be there: The Acme Desk module failed: nobody there."},
+		"a vendor that is silent": {file: registers(t, true), settings: ready, asked: true, silent: true,
+			want: "Acme Desk's webhook may still be there: Acme Desk could not be reached: the connection was refused or timed out."},
+		"a program that is not ready": {file: registers(t, true), settings: ready, asked: true,
+			fails: &host.RunError{Module: "desk", Reason: host.NotReady, Why: "it is still getting ready"},
+			want:  "Acme Desk's webhook may still be there: Acme Desk is still getting ready on this server."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked []string
@@ -252,26 +264,35 @@ func TestAWebhookGoesWithItsConnection(t *testing.T) {
 			l := lookAt(t, c.file, c.settings, variables{"KEY": "sk-1"}, fine)
 			var asker *ask.Asker
 			if l.Module.Program != nil {
-				var err error
-				asker, err = askerOf(asktest.Program{"webhook": func(_ context.Context, q asktest.Question) (any, error) {
+				sender, err := call.New(call.Options{Definition: l.Module, Connection: l.Name, Stored: l.Stored(l.kept.read),
+					HTTP: &http.Client{Transport: shut{}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				asker, err = askerOf(asktest.Program{"webhook": func(ctx context.Context, q asktest.Question) (any, error) {
 					asked = append(asked, "webhook")
 					if err := q.Into(&hook); err != nil {
 						return nil, err
 					}
+					if c.silent {
+						_, err := q.Send(ctx, get(q, "/api/team"))
+						return nil, err
+					}
 					return c.says, c.fails
-				}}, l.Connection, l.pass.Sender, l.Stored(l.kept.read))
+				}}, l.Connection, sender, l.Stored(l.kept.read))
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			err := l.Unregister(t.Context(), asker, l.kept.read, address)
-			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
-				t.Errorf("it says %v, want %q", err, c.want)
+			plain, ok := errors.AsType[*integration.Plain](err)
+			if ok != (c.want != "") || !ok && err != nil || ok && (plain.Says != c.want || plain.Unreached != c.silent) {
+				t.Errorf("it says %#v, want %q", err, c.want)
 			}
 			if (len(asked) > 0) != c.asked || c.asked && (hook.Want != ask.WantGone || hook.Address != address || hook.Test) {
 				t.Errorf("the program was asked %v: %+v", asked, hook)
 			}
-			if _, ok := errors.AsType[*host.RunError](err); ok != (c.fails != nil) {
+			if _, ok := errors.AsType[*host.RunError](err); ok != (c.fails != nil || c.silent) {
 				t.Errorf("it fails as %T", err)
 			}
 		})

@@ -325,7 +325,7 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	case errors.Is(err, connection.ErrNone):
 		return provision.Removed{}, nil
 	case err != nil:
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	seal, err := p.engine.sealer(in.By)
 	if err != nil {
@@ -337,12 +337,12 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 		return provision.Removed{}, err
 	}
 	if err = c.Unregister(ctx, by.asker, p.engine.LookupSecret, p.engine.ConnectionAddress(p.name, "")); err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	names := c.Sealed("")
 	held, err := seal.store.List(ctx)
 	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	for _, secret := range held {
 		if module.AgentSecret(p.name, secret.Name) {
@@ -353,21 +353,21 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 		return provision.Removed{}, err
 	}
 	if err = p.engine.dropRenewed(ctx, p.name); err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	// LAST, once nothing is sealed for them: an agent's record is all that says
 	// there was an account to forget.
 	ledger, err := p.engine.SeatAccessLedger()
 	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	records, err := ledger.Records(ctx, p.Kind())
 	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+		return provision.Removed{}, err
 	}
 	for handle := range records {
 		if err := ledger.Drop(ctx, p.Kind(), handle); err != nil {
-			return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
+			return provision.Removed{}, err
 		}
 	}
 	return provision.Removed{}, nil

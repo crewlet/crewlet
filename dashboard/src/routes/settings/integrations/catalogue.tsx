@@ -785,7 +785,10 @@ export function useSetup(): {
 }
 
 /**
- * Why a disconnect this tool has already been asked for has not finished.
+ * Why a disconnect this tool has already been asked for has not finished, in a
+ * person's words where the engine has them. A fault nobody knows the meaning of
+ * is on the tool's page, word for word; what the settings refused is its paths,
+ * which the question marks.
  *
  * Empty when it is not disconnecting, or when it is and nothing has failed
  * yet — a teardown in flight is not a teardown stuck, and offering the way
@@ -796,11 +799,16 @@ export function stuckDisconnecting(entry: Entry, rows: Map<string, IntegrationRo
   for (const surface of entry.surfaces) {
     const reconcile = rows.get(surface.key)?.reconcile;
     if (reconcile?.disconnecting && reconcile.last_error) {
-      return reconcile.last_error;
+      if (reconcile.teardown_held_by === "settings") return reconcile.last_error;
+      return reconcile.last_problem || HELD_BY_A_FAULT;
     }
   }
   return "";
 }
+
+/** What is said of a disconnect held by a fault that the engine has no words for. */
+export const HELD_BY_A_FAULT =
+  "Something went wrong on the way, and Crewlet tries again by itself.";
 
 /**
  * What holds a disconnect [stuckDisconnecting] reports: `settings` where the

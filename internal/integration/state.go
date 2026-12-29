@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -533,6 +534,16 @@ func (p *Plain) Error() string { return p.Err.Error() }
 
 // Unwrap is the fault.
 func (p *Plain) Unwrap() error { return p.Err }
+
+// Because is err as the cause of what, a clause: "Acme's webhook is still there". Where err
+// says what it comes to ([Plain]), so does this.
+func Because(what string, err error) error {
+	chain := fmt.Errorf("%s: %w", what, err)
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		return &Plain{Says: what + ": " + plain.Says, Err: chain, Unreached: plain.Unreached}
+	}
+	return chain
+}
 
 // TeardownHold is what a failed teardown pass was held by.
 type TeardownHold string

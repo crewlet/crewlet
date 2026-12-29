@@ -18,7 +18,7 @@ import type {
   ReconcileFinding,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
-import { FindingSubjects } from "./catalogue.tsx";
+import { FindingSubjects, HELD_BY_A_FAULT, stuckDisconnecting } from "./catalogue.tsx";
 import { CATALOG, type Entry } from "./entries.ts";
 import { STORIES, deriveTool, type ToolInputs } from "./model.ts";
 import { IssueRow } from "./parts.tsx";
@@ -222,6 +222,34 @@ test("a fault the engine has words for is said in them, word for word beside", (
   expect(tool.issues.map((i) => [i.problem, i.said, i.owner])).toEqual([
     [last_problem, last_error, "crewlet"],
   ]);
+});
+
+// WHAT HOLDS A DISCONNECT IS SAID IN THOSE WORDS TOO, in the question as on the page, and
+// without them as no more than is known: no check failed, and the engine's own line is a
+// detail. Mutation: hand the question the fault.
+test("a held disconnect is told in a person's words", () => {
+  const last_error = "engine: acme_crm teardown: read the ledger: it is away";
+  const last_problem =
+    "Acme CRM's webhook is still there: Acme CRM refused the key. Enter a new one, then disconnect again.";
+  for (const [reconcile, problem, asked] of [
+    [{ last_error, last_problem }, last_problem, last_problem],
+    [{ last_error }, "Disconnecting Acme CRM hasn’t finished yet.", HELD_BY_A_FAULT],
+  ] as const) {
+    const rows = rowsOf({
+      key: "acme_crm",
+      configured: true,
+      reconcile: {
+        phase: "disconnecting",
+        disconnecting: true,
+        teardown_held_by: "vendor",
+        ...reconcile,
+      },
+    });
+    expect(deriveTool(acme, inputs({ rows })).issues.map((i) => [i.problem, i.said])).toEqual([
+      [problem, last_error],
+    ]);
+    expect(stuckDisconnecting(acme, rows)).toBe(asked);
+  }
 });
 
 // A KEY AMONG SEVERAL IS REPLACED WHERE IT IS HELD: a finding that names the setting of one
