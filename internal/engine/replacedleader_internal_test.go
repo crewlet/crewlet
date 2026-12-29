@@ -8,6 +8,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -15,11 +16,12 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 )
 
-// aReplacedLeadersLog is a state log of two records on which a leader answers first that was
-// replaced before the second.
-func aReplacedLeadersLog(t *testing.T) *runningLog {
+const twoRecordLog = "CREWLET_TWO_RECORDS"
+
+// aLogOf is a state log on an external broker, and what adds a record to it.
+func aLogOf(t *testing.T) (srv *externaltest.Server, log *jetstream.DomainLog, put func(id string)) {
 	t.Helper()
-	srv := externaltest.Start(t, queue.MaxPayloadBytes)
+	srv = externaltest.Start(t, queue.MaxPayloadBytes)
 	q, err := jetstream.Open(t.Context(), jetstream.Config{URL: srv.URL(), Token: externaltest.Token})
 	if err != nil {
 		t.Fatalf("open the queue: %v", err)
@@ -29,23 +31,28 @@ func aReplacedLeadersLog(t *testing.T) *runningLog {
 			t.Errorf("stop the queue: %v", err)
 		}
 	})
-	const stream = "CREWLET_REPLACED_LEADER"
-	if err = q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: stream, Subjects: []string{"replaced.>"},
+	if err = q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: twoRecordLog, Subjects: []string{"replaced.>"},
 		MaxBytes: 1 << 20, Duplicates: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	log, err := q.DomainLog(t.Context(), stream)
-	if err != nil {
+	if log, err = q.DomainLog(t.Context(), twoRecordLog); err != nil {
 		t.Fatal(err)
 	}
-	put := func(id string) {
+	return srv, log, func(id string) {
 		t.Helper()
 		if _, _, err := log.Append(t.Context(), "replaced."+id, id, nil, []byte(id)); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// aReplacedLeadersLog is one of two records on which a leader answers first that was replaced before
+// the second.
+func aReplacedLeadersLog(t *testing.T) *runningLog {
+	t.Helper()
+	srv, log, put := aLogOf(t)
 	put("before")
-	old := jsapitest.CopyOf(t, srv.NATS(), stream, nats.Token(externaltest.Token))
+	old := jsapitest.CopyOf(t, srv.NATS(), twoRecordLog, nats.Token(externaltest.Token))
 	put("since")
 	// A REFUSED WRITE has the log go by no word it has heard from the leader.
 	never := uint64(1 << 20)
@@ -78,5 +85,28 @@ func TestAPeerPastAReplacedLeaderIsNotPastTheLog(t *testing.T) {
 		truncationReading{first: 1, last: 1})
 	if err != nil || found != nil || !settled {
 		t.Errorf("a peer at the log's second record = %+v, %v, %v; want nothing found, for good", found, settled, err)
+	}
+}
+
+// A FEED'S GROUP IS OPENED ON A LOG WITHOUT A LEADER, after the floor that the fleet recorded: any
+// member's copy says that the log goes that far.
+//
+// Mutation: in [feedPosition.endsBefore] ask the leader for it.
+func TestAMarkIsFollowedOnALogWithoutALeader(t *testing.T) {
+	t.Parallel()
+	srv, log, put := aLogOf(t)
+	put("one")
+	put("two")
+	at := feedPosition{log: log, marks: memory.NewFleet(), stream: twoRecordLog, group: "readers",
+		generation: func() (uint32, bool) { return 0, true }}
+	if _, err := at.marks.RaiseFeedMark(t.Context(), coord.FeedMark{Stream: at.stream, Group: at.group, Floor: 1}); err != nil {
+		t.Fatal(err)
+	}
+	jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(twoRecordLog), nats.Token(externaltest.Token))
+	// HALF of what a lookup waits for a leader.
+	opening, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if from := at.start(opening); from != 2 || opening.Err() != nil {
+		t.Errorf("a group would start at %d (%v), want 2 before a lookup gives a leader up", from, opening.Err())
 	}
 }
