@@ -360,7 +360,7 @@ type Finding struct {
 	// directory says somebody is waiting.
 	Seat bool `json:"seat,omitempty"`
 	// Title is the finding's lead: a few words naming it, which a reader
-	// scans before the sentence ("Jira can't reach this engine").
+	// scans before the sentence ("The tracker can't reach this engine").
 	//
 	// A FIELD OF ITS OWN, so a list can set it in bold ahead of [Detail]
 	// without reading the sentence apart in the client. Set on every

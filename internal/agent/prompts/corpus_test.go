@@ -85,7 +85,7 @@ func richSeat() Seat {
 					Name:           "Sarah Chen",
 					DeclaredHandle: "sarah-chen",
 					Kind:           org.KindHuman,
-					Contact:        &org.HumanContact{AtlassianAccountID: "acc-human"},
+					Contact:        &org.HumanContact{Accounts: map[string]string{"desk": "acc-human"}},
 					Availability:   "CET business hours",
 				},
 			},

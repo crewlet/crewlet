@@ -19,8 +19,8 @@ import (
 //     unconnected integration;
 //   - access the vendor does not offer where its set is fixed; live-listed ids are the sync's;
 //   - a scope wider than the company's reach, or none on a lane whose agents must name one;
-//   - a seat credential written where the engine owns it, shared, reading another seat's, or
-//     handed to a tool under a name its executor signs in by (seatcredentialrules.go).
+//   - a seat's credential that another seat reads, or one handed to its box under a name its
+//     executor signs in by (seatcredentialrules.go).
 
 // seatAccessOnHuman is the refusal of a per-seat access block on a human seat.
 const seatAccessOnHuman = "a human seat holds no account the engine manages"
@@ -37,7 +37,6 @@ func (c *Company) validateSeatAccess() error {
 // validateSeatBlocks checks every seat's per-integration blocks.
 func (c *Company) validateSeatBlocks() error {
 	var p problems
-	projects, spaces := c.namedContainers()
 	for role, path := range c.EachRole() {
 		in := role.Integrations
 		base := at(path, "integrations")
@@ -89,33 +88,22 @@ func (c *Company) validateSeatBlocks() error {
 		if role.Kind == org.KindHuman {
 			continue
 		}
-		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
-		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
 	}
 	return p.err()
 }
 
 // connected reports whether the company holds the connection a lane cannot
-// work without, where there is one: Jira's and Confluence's sites, which the
-// engine's own tools read (a Data Center site included, whose seats'
-// credentials are external, D4b), and the company's SSH block.
+// work without: its SSH block, or the lane's own connection.
 func (c *Company) connected(lane string) bool {
-	in := c.Integrations
-	switch lane {
-	case "jira":
-		return in.Jira != nil
-	case "confluence":
-		return in.Confluence != nil
-	case "ssh":
-		return in.SSH != nil
-	default:
-		return slices.Contains(SeatAccessLanes(), lane) || c.connects(lane)
+	if lane == "ssh" {
+		return c.Integrations.SSH != nil
 	}
+	return c.connects(lane)
 }
 
 // namedContainers is every tracker project and knowledge space the document
-// names, which is the company's reach at Jira and Confluence.
+// names.
 func (c *Company) namedContainers() (projects, spaces []string) {
 	add := func(list []string, v string) []string {
 		if v = strings.TrimSpace(v); v != "" && !slices.Contains(list, v) {
@@ -139,71 +127,4 @@ func (c *Company) UnitsName(of module.Units) []string {
 		return spaces
 	}
 	return projects
-}
-
-// withinReach refuses every scope entry outside reach, where the company lists
-// a reach at all: an empty list is a connection that does not narrow, so any
-// entry the vendor accepts is within it. Both sides are compared under key,
-// the vendor's spelling of an entry ([JiraProjectKey], [ConfluenceSpaceKey]).
-func withinReach(p *problems, path Path, scope, reach []string, key func(string) string, noun, where string) {
-	if len(reach) == 0 {
-		return
-	}
-	for i, entry := range scope {
-		k := key(entry)
-		if !slices.ContainsFunc(reach, func(r string) bool { return key(r) == k }) {
-			p.add(idx(path, i), ErrConflict,
-				"%q is outside the company's reach: a seat cannot widen it. Add the "+
-					"%s to %s first, or remove it here", entry, noun, where)
-		}
-	}
-}
-
-func (c *Company) checkJira(p *problems, path Path, b *RoleJira, projects []string) {
-	if b == nil {
-		return
-	}
-	// NO ROLE IS PRODUCT ACCESS ONLY: the account has Jira and the site's
-	// permission schemes decide what it sees. A project list names where a
-	// role is held, so it needs one.
-	if SeatAccessOn(b.Enabled) && strings.TrimSpace(b.ProjectRole) == "" && len(b.Projects) > 0 {
-		p.add(at(path, "project_role"), ErrMissing,
-			"required with a projects list: the Jira project role id it holds in "+
-				"them, as the site's GET /rest/api/3/role lists it. Leave both out "+
-				"for product access only")
-	}
-	withinReach(p, at(path, "projects"), b.Projects, projects, JiraProjectKey, "project",
-		"a unit's or a root seat's `project`")
-}
-
-func (c *Company) checkConfluence(p *problems, path Path, b *RoleConfluence, spaces []string) {
-	if b == nil {
-		return
-	}
-	role, ops := strings.TrimSpace(b.SpaceRole), b.Operations
-	if role != "" && len(ops) > 0 {
-		p.add(at(path, "operations"), ErrConflict,
-			"a Confluence seat holds a space role or space permissions, not both: "+
-				"remove space_role or operations")
-	}
-	// NEITHER IS PRODUCT ACCESS ONLY: the account has Confluence and the
-	// site's and each space's permissions decide what it sees. A space list
-	// names where access is held, so it needs one.
-	if SeatAccessOn(b.Enabled) && role == "" && len(ops) == 0 && len(b.Spaces) > 0 {
-		p.add(at(path, "space_role"), ErrMissing,
-			"required with a spaces list: its Confluence space role in them, or "+
-				"its space permissions where the site has no space roles. Leave "+
-				"all three out for product access only")
-	}
-	for i, op := range ops {
-		operation, target, ok := strings.Cut(strings.TrimSpace(op), ":")
-		if !ok || operation == "" || target == "" || strings.ContainsAny(op, " \t") {
-			p.add(idx(at(path, "operations"), i), ErrUnknownValue,
-				"%q is not a Confluence space permission; give it as "+
-					"<operation>:<target>, as Confluence names them (read:space, "+
-					"create:page)", op)
-		}
-	}
-	withinReach(p, at(path, "spaces"), b.Spaces, spaces, ConfluenceSpaceKey, "space",
-		"a unit's or a root seat's `space`")
 }

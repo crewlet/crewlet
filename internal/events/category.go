@@ -733,9 +733,9 @@ func Excluded(eventType string) string { return excluded[eventType].Reason }
 // and the one inbound_delivery alone carries.
 //
 // Its rows are the one family whose type column is not the event's type: an
-// inbound_delivery is filed under the delivery's own label (`webhook:push`,
-// `forge:avi:jira:created:issue`) with the provider's bytes as its payload —
-// see internal/observe — because that is what an operator matches against
+// inbound_delivery is filed under the delivery's own label
+// (`webhook:desk`) with the provider's bytes as its payload — see
+// internal/observe — because that is what an operator matches against
 // their provider's console. Named rather than spelled in the map, since
 // the integration counts (internal/api/queries) and the dashboard's delivery
 // panels select on this value.

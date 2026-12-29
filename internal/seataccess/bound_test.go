@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 )
@@ -63,56 +62,6 @@ func TestALaneIsSizedInItsVendorsWords(t *testing.T) {
 	if got := rec.Lanes[robots].Sync; got == nil || got.Error == nil ||
 		got.Error.Step != seataccess.VerbScope {
 		t.Fatalf("the lane's sync = %+v, want a scope failure", got)
-	}
-}
-
-// A HELD LANE HOLDS ONLY ITSELF: an Atlassian seat whose Jira scope outgrows
-// its record while Confluence is turned off still has its Confluence access
-// taken away, since taking access away is what a person asked for, and only
-// Jira carries the failure.
-//
-// Mutation: hold the whole seat when one lane does not fit, and Confluence
-// stays on at the vendor.
-func TestAHeldLaneHoldsOnlyItself(t *testing.T) {
-	t.Parallel()
-	projects := manyProjects(5000, 60)
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	v.Scope[seataccess.LaneJira] = projects
-	ledger := seataccesstest.NewLedger()
-	sync := func(jira *config.RoleJira, confluence *bool) {
-		t.Helper()
-		c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
-			Integrations: config.RoleIntegrations{Jira: jira,
-				Confluence: &config.RoleConfluence{Enabled: confluence, SpaceRole: "a"}}}}}
-		if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
-			Fleet:  fleettime.New(func() time.Time { return at }, nil),
-			Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
-			Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
-		}); err != nil {
-			t.Fatalf("Sync: %v", err)
-		}
-	}
-	sync(&config.RoleJira{Enabled: yes(), ProjectRole: "a", Projects: projects[:1]}, yes())
-	if acct := v.Account("sre"); acct == nil || !acct.Enabled[seataccess.LaneConfluence] {
-		t.Fatalf("premise: the first sync left Confluence off: %+v", acct)
-	}
-	before := len(v.Applied)
-	sync(&config.RoleJira{Enabled: yes(), ProjectRole: "a", Projects: projects}, no())
-	took := v.Applied[before:]
-	for _, step := range took {
-		if strings.HasPrefix(step, "sre/jira/") {
-			t.Errorf("Jira, whose record cannot be kept, took %s", step)
-		}
-	}
-	if v.Account("sre").Enabled[seataccess.LaneConfluence] {
-		t.Fatalf("Confluence is still on at the vendor after it was turned off (took %v)", took)
-	}
-	rec, _ := ledger.Record(integration.KindAtlassian, "sre")
-	if got := rec.Lanes[seataccess.LaneJira].Sync; got == nil || got.Error == nil || got.Error.Step != seataccess.VerbScope {
-		t.Errorf("Jira's sync = %+v, want its scope failure", got)
-	}
-	if got := rec.Lanes[seataccess.LaneConfluence].Sync; got == nil || got.Outcome != seataccess.OutcomeOK {
-		t.Errorf("Confluence's sync = %+v, want it taken", got)
 	}
 }
 

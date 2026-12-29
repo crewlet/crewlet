@@ -254,8 +254,6 @@ type OfferRefusal struct {
 	Field  RefusalField `json:"field"`
 	Detail string       `json:"detail"`
 
-	// Offered is what the vendor offers instead, where a list says it;
-	// Required is the level a set must hold ([Options.RequiredLevel]).
-	Offered  []string `json:"offered,omitempty"`
-	Required string   `json:"required,omitempty"`
+	// Offered is what the vendor offers instead, where a list says it.
+	Offered []string `json:"offered,omitempty"`
 }

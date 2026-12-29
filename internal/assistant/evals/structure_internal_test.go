@@ -26,7 +26,7 @@ func TestALinkIsJudgedByRootAndPathSegments(t *testing.T) {
 		"acme_cloud:console/iam/accounts": true,
 		"acme_cloud:console/iam/account":  false,
 		"acme_cloud:home/iam/accounts":    false,
-		"atlassian:console/iam/accounts":  false,
+		"acme_desk:console/iam/accounts":  false,
 	} {
 		if got := len(judged(Expect{Links: []string{want}}, "", []*wire.OpenOutsideCard{pages}, nil)) == 0; got != ok {
 			t.Errorf("links %s passed %v, want %v", want, got, ok)

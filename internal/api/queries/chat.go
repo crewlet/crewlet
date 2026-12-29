@@ -720,7 +720,7 @@ func (s Sources) chatVendor() (ServiceVendor, bool) {
 }
 
 // trackerVendor is the connection the company keeps its work in, and false where it keeps
-// it in Worklet, in the engine's own Jira integration or nowhere, and with no company.
+// it in Worklet or nowhere, and with no company.
 func (s Sources) trackerVendor() (ServiceVendor, bool) {
 	c := s.company()
 	if c == nil {

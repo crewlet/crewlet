@@ -62,8 +62,8 @@ func TestAPersonsAccountIsHeldToItsApp(t *testing.T) {
 			[]string{at0, at1}, `"u-a" at stripe is given to Jane and Sam`},
 		"no connection": {peopled("u-[a-z]+"), []string{"{accounts: {desk: u-a}}", "{}"},
 			[]string{"roles[0].contact.accounts.desk"}, "desk is no connection to an installed module"},
-		"the engine's own integration": {peopled("u-[a-z]+"), []string{"{accounts: {jira: jane}}", "{}"},
-			[]string{"roles[0].contact.accounts.jira"}, "jira is no connection to an installed module"},
+		"the engine's own integration": {peopled("u-[a-z]+"), []string{"{accounts: {ssh: jane}}", "{}"},
+			[]string{"roles[0].contact.accounts.ssh"}, "ssh is no connection to an installed module"},
 		"an app that knows nobody": {stripeDefinition(), []string{"{accounts: {stripe: u-a}}", "{}"}, []string{at0},
 			"Stripe knows nobody by an account"},
 	} {

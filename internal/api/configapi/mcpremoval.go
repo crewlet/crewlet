@@ -24,13 +24,11 @@ import (
 // write; without it a server anything names is refused naming all of it, each
 // at its field, so the person sees the whole of what goes with it.
 //
-// A FIELD IS CLEARED WHOLE, never repointed. One the engine also reads by the
-// server's name (a seat's `mcp_env.atlassian`, its own token) stays
-// ([config.Company.MCPServerDependants]).
+// A FIELD IS CLEARED WHOLE, never repointed.
 
 // MCPRemovalRequest is the body `DELETE /config/mcp-servers/{id}` reads.
 type MCPRemovalRequest struct {
-	// Clear clears every field that names the server alone, in the same
+	// Clear clears every field that names the server, in the same
 	// revision. Without it, a server anything names is refused naming all of
 	// it.
 	Clear bool `json:"clear"`
@@ -323,7 +321,7 @@ func (s *Service) serverDependants(ctx context.Context, prior *config.Company, n
 	if err != nil {
 		return MCPDependants{}, fmt.Errorf("configapi: read the server's OAuth grant: %w", err)
 	}
-	return MCPDependants{MCPCleared: clearedOf(prior.MCPServerDependants(name)),
+	return MCPDependants{MCPCleared: clearedOf(prior.MCPServerReferences(name)),
 		RemovalSecrets: values, OAuth: signedIn}, nil
 }
 
@@ -333,7 +331,7 @@ func (s *Service) serverDependants(ctx context.Context, prior *config.Company, n
 func (m *mcpRemoval) written(ctx context.Context, p *prepared, by iam.Actor) map[string]any {
 	return map[string]any{
 		"removed": m.name,
-		"cleared": clearedOf(p.prior.MCPServerDependants(m.name)),
+		"cleared": clearedOf(p.prior.MCPServerReferences(m.name)),
 		"oauth":   m.revokeGrant(ctx, p.prior, by),
 	}
 }

@@ -120,11 +120,11 @@ func (apps) Definition(context.Context, string, config.Module) (*module.Definiti
 }
 
 // vendors are the vendors whose pages a case's company can open. A company that does not
-// hold leaves this build's own, and [Company] says why.
+// hold leaves none, and [Company] says why.
 var vendors = sync.OnceValue(func() outside.Set {
 	company, err := Company(context.Background(), true)
 	if err != nil {
-		return outside.BuiltIn()
+		return nil
 	}
 	c, _ := company()
 	return outside.Of(c)

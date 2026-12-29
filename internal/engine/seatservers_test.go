@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -178,11 +179,10 @@ func TestASeatChildWhoseCredentialIsSealedAfterTheClaimStartsOnceItIs(t *testing
 	}
 }
 
-// provisioningCompany is a company that PROVISIONS its seats' Atlassian
-// identities: the reconcile loop's pass mints each agent's account and seals
-// its address and token into the variables the seat's mcp_env names. The
-// CEO's per-role server refuses to start without its token and records every
-// launch in starts.
+// provisioningCompany is a company whose agents have their own tokens at a
+// connected desk: its pass finds each agent's account and seals the token into
+// the variable the seat's mcp_env names. The CEO's per-role server refuses to
+// start without its token and records every launch in starts.
 func provisioningCompany(starts string) string {
 	return fmt.Sprintf(`
 name: Acme
@@ -191,35 +191,27 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
-integrations:
-  atlassian:
-    org_id: "${ATLASSIAN_ORG_ID}"
-    api_key: "${ATLASSIAN_ORG_KEY}"
-  jira:
-    url: https://acme.atlassian.net
-    token: "${JIRA_ORG_TOKEN}"
+%sintegrations: {desk: {settings: {url: "https://desk.example.com", key: "${DESK_KEY_NOBODY_SET}"}}}
 mcp_servers:
-  - name: atlassian
+  - name: tracker
     shared: false
     command: %q
-    tool_prefix: "atlassian_"
+    tool_prefix: "tracker_"
     env:
       %s: "server"
-      %s: "JIRA_API_TOKEN"
-      %s: "JIRA_API_TOKEN"
+      %s: "SEAT_TOKEN"
+      %s: "SEAT_TOKEN"
       %s: %q
       %s: %q
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
+    integrations: {desk: {enabled: true}}
     mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ATLASSIAN_EMAIL_CEO}"
-        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_CEO}"
-`, os.Args[0],
+      tracker:
+        SEAT_TOKEN: "${MODULE_DESK__TOKEN__CEO}"
+`, moduletest.Installed, os.Args[0],
 		toolServerModeEnv, toolServerEchoEnv, toolServerRequireEnv,
 		toolServerLaunchesEnv, starts,
 		procgrouptest.GORACE, procgrouptest.StandInRaceOptions())
@@ -243,29 +235,28 @@ func TestASeatChildWaitsForItsProvisionedCredentialUnstarted(t *testing.T) {
 		t.Fatalf("the seat's server was launched %d time(s) before the credential "+
 			"provisioning mints for it was sealed: it ran with the token empty", got)
 	}
-	// Waiting, or failed naming the pass (its organization key is unset here,
+	// Waiting, or failed naming the pass (the company's key is unset here,
 	// so once it reports the wait has no end); which one is a race this case
 	// need not win. Never a start, launched or failed.
-	// TestAWaitingChildIsReportedFailedWhileThePassThatMintsItWaitsOnAPerson
+	// TestAWaitingChildIsReportedFailedWhileItsIntegrationWaitsOnAPerson
 	// holds that judgement.
 	var row coord.MCPServerStatus
 	for _, r := range engine.MCPStatus(e) {
-		if r.Server == "atlassian" {
+		if r.Server == "tracker" {
 			row = r
 		}
 	}
 	heldBack := row.Waiting == 1 ||
-		(row.Failed == 1 && strings.Contains(row.Error, "atlassian integration will not mint"))
+		(row.Failed == 1 && strings.Contains(row.Error, "desk integration will not"))
 	if row.Started != 0 || row.Waiting+row.Failed != 1 || !heldBack {
-		t.Fatalf("the atlassian row is %+v before the seal: want the CEO's child "+
+		t.Fatalf("the tracker's row is %+v before the seal: want the CEO's child "+
 			"held back for its credential, waiting or failed naming the pass", row)
 	}
 
-	seal(t, e, "ATLASSIAN_EMAIL_CEO", "agent-ceo@example.com")
-	seal(t, e, "ATLASSIAN_TOKEN_CEO", "ceo-minted")
+	seal(t, e, "MODULE_DESK__TOKEN__CEO", "ceo-minted")
 	reactivateAndSettle(t, e, doc)
 
-	if got := describes(t, e, "ceo", "atlassian_probe"); got != "JIRA_API_TOKEN=ceo-minted" {
+	if got := describes(t, e, "ceo", "tracker_probe"); got != "SEAT_TOKEN=ceo-minted" {
 		t.Errorf("the seat's child reports %q, want the credential that was sealed", got)
 	}
 	if got := launches(t, starts); got != 1 {

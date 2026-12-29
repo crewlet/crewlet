@@ -442,7 +442,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	}
 	// THE LEXICAL INDEX COVERS BOTH CORPORA, so it is built under EITHER backend,
 	// BEFORE the wiki block whose searcher takes it: gated on the wiki, a
-	// Worklet-and-Confluence company would index none of its work items. It
+	// company on Worklet with a connected wiki would index none of its work items. It
 	// derives backlinks from the same bodies ([search.Backlinks]).
 	n.indexer = search.NewIndexerOver(e.backends.Store, e.domainEstate(),
 		lexicalSources(runTracker, wiki)).WithLinks(doclet.Links)
@@ -1494,7 +1494,7 @@ func (skillDetector) IsSkill(body string) bool { return skills.IsSkill(body) }
 
 // workDeps is the tracker half of a seat's builtin surface, per epoch.
 //
-// Both halves nil omits every tracker tool, as on a company on Jira: a tool
+// Both halves nil omits every tracker tool, as on a company with a connected tracker: a tool
 // against a tracker the company does not run would fail at the call.
 func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 	halves, ok := e.trackerHalves()
@@ -2278,7 +2278,7 @@ func (m seatMentions) Mentions(text string) []string {
 // page walk; the node's one sync loop coalesces nudges.
 //
 // NAMED AS DOCLET'S, because the pages applier outlives an apply that moves the
-// skills to Confluence, and the loop ignores a refresh from a backend its
+// skills to a connected wiki, and the loop ignores a refresh from a backend its
 // source is not on.
 func (e *Engine) nudgeSkills() { e.skillSync.Announce(skillBackend(config.KnowledgeDoclet)) }
 

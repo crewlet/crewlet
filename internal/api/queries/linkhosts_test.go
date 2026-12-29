@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // forgeLinks are what the engine says of links to a module's code host.
@@ -35,28 +36,17 @@ func forgeLinks(context.Context) []queries.LinkHost {
 //
 // `link_hosts` is everybody's because it is the least a reader needs to link a
 // reference; one more field and it is a second `integrations` answer without
-// the administrator's gate. So the fixture configures every app with
-// everything a reader must not read (credentials, repositories, addresses) and a credential, query and fragment in an instance URL, and the case
-// fails on any of them reaching the wire, on any field a row's kind doesn't
-// have, and on any kind outside the closed set. The owners (an organization, a
-// group, the owner part of every repository named) stand only on a code host,
-// and an app only on a module's.
+// the administrator's gate. So the fixture's connection holds what a reader must
+// not read (a credential, the repositories), and the case fails on any of it
+// reaching the wire, on any field a row's kind doesn't have, and on any kind outside
+// the closed set.
 func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	const secret = "SECRETMARK"
-	cfg := company(t)
-	cfg.Integrations.Jira = &config.Jira{
-		CloudID: "CLOUDMARK", SiteURL: "${JIRA_SITE}", Token: secret + "-jira", Email: "EMAILMARK@example.com",
-		WebhookSecret: secret + "-jira-hook",
-	}
-	cfg.Integrations.Confluence = &config.Confluence{
-		URL:   "https://deploy:" + secret + "@Wiki.Example.com/confluence/?private_token=" + secret + "#frag",
-		Token: secret + "-wiki", WebhookSecret: secret + "-wiki-hook",
-	}
-	env := map[string]string{"JIRA_SITE": "https://acme.atlassian.net"}
+	cfg := attached(t, moduletest.Installed+`integrations: {desk: {settings: {key: "`+secret+"\"}}}\n",
+		moduletest.Packages{moduletest.Digest: moduletest.Desk})
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company:     companySource(t, cfg),
-		Env:         func(name string) (string, bool) { v, ok := env[name]; return v, ok },
 		ModuleLinks: forgeLinks,
 	}, "link_hosts", nil))
 
@@ -64,7 +54,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{secret, "REPOMARK", "SEATREPOMARK", "CLOUDMARK", "EMAILMARK", "frag", "private_token", "deploy", "${", "GROUPBELOWMARK"} {
+	for _, mark := range []string{secret, "REPOMARK", "GROUPBELOWMARK"} {
 		if strings.Contains(string(raw), mark) {
 			t.Errorf("the answer every reader gets carries %q: %s", mark, raw)
 		}
@@ -76,13 +66,8 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	var got []string
 	for _, row := range rows {
 		kind, _ := row["kind"].(string)
-		fields := 2
-		switch kind {
-		case "module":
-			fields = 4
-		}
-		if len(row) != fields {
-			t.Errorf("a %s row carries %d fields, want %d: %v", kind, len(row), fields, row)
+		if len(row) != 4 {
+			t.Errorf("a %s row carries %d fields, want 4: %v", kind, len(row), row)
 		}
 		if !queries.LinkHostKind(kind).Valid() {
 			t.Errorf("a host row names kind %q, outside the closed set", kind)
@@ -96,13 +81,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 		got = append(got, line)
 	}
 	want := []string{
-		// RESOLVED, and a cloud id's site, never its API gateway.
-		"jira https://acme.atlassian.net",
-		// The credential, query and fragment gone; the host lowercased and
-		// the path prefix kept, since a wiki can live under one.
-		"confluence https://wiki.example.com/confluence",
-		// As the engine says it, after the ones the dashboard knows, and its
-		// owners no further than their first part.
+		// As the engine says it, and its owners no further than their first part.
 		"module https://forge.example.com/code acme other",
 	}
 	if !slices.Equal(got, want) {
@@ -110,7 +89,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	}
 }
 
-// A MODULE'S APP IS ONE THAT NOTHING ELSE KNOWS, so its row says all that
+// THE DASHBOARD KNOWS NO APP, so a connection's row says all that
 // drawing a link to it takes, its forms in the order the engine has them: the
 // first with a sign is where a reference with that sign goes.
 func TestAModulesRowSaysHowItsAppsLinksAreDrawn(t *testing.T) {
@@ -143,50 +122,14 @@ func TestAModulesRowSaysHowItsAppsLinksAreDrawn(t *testing.T) {
 	}
 }
 
-// AN ADDRESS A BROWSER CANNOT OPEN IS NO HOST: a cloud id with no site URL
-// has only an API gateway, and a URL with no http scheme is not a link a
-// reader should be handed. Neither adds a row, and a company with no apps
-// answers an empty list rather than nothing.
-func TestALinkHostIsOnlyAnAddressABrowserOpens(t *testing.T) {
+// A COMPANY WITH NO APPS ANSWERS AN EMPTY LIST, never nothing.
+func TestACompanyWithNoAppsHasNoLinkHosts(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		set  func(*config.Integrations)
-		want []string
-	}{
-		{"no apps", func(*config.Integrations) {}, nil},
-		{"a site's own address", func(in *config.Integrations) {
-			in.Jira = &config.Jira{CloudID: "abc", SiteURL: "https://acme.atlassian.net"}
-		}, []string{"jira https://acme.atlassian.net"}},
-		{"a cloud id with no site", func(in *config.Integrations) {
-			in.Jira = &config.Jira{CloudID: "abc"}
-		}, nil},
-		{"a scheme no browser follows", func(in *config.Integrations) {
-			in.Jira = &config.Jira{URL: "javascript:alert(1)"}
-			in.Confluence = &config.Confluence{URL: "ftp://wiki.example.com"}
-		}, nil},
-		{"a reference nothing resolves", func(in *config.Integrations) {
-			in.Jira = &config.Jira{URL: "${UNSET_JIRA_URL}"}
-		}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := company(t)
-			// FROM NOTHING: the shared fixture configures apps of its own.
-			cfg.Integrations = config.Integrations{}
-			tc.set(&cfg.Integrations)
-			body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
-				Company: companySource(t, cfg),
-				Env:     func(string) (string, bool) { return "", false },
-			}, "link_hosts", nil))
-			var got []string
-			for _, row := range rowsOf(t, body["hosts"]) {
-				got = append(got, row["kind"].(string)+" "+row["url"].(string))
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("hosts = %q, want %q", got, tc.want)
-			}
-		})
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Company: companySource(t, company(t)), ModuleLinks: func(context.Context) []queries.LinkHost { return nil },
+	}, "link_hosts", nil))
+	if hosts, sent := body["hosts"].([]any); !sent || len(hosts) != 0 {
+		t.Errorf("hosts = %v, want an empty list", body["hosts"])
 	}
 }
 

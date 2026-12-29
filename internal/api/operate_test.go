@@ -574,12 +574,13 @@ roles:
     handle: founder
     email: jane.founder@example.com
     contact:
-      atlassian_account_id: acc-janefounder
+      accounts: {desk: acc-janefounder}
 integrations:
-  jira:
-    url: https://acme-example.atlassian.net
-    token: ${JIRA_TOKEN}
-    email: ops-bot@example.com
+  ssh:
+    hosts:
+      - id: web-1
+        address: ssh.acme.example
+        host_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdop"]
 `)
 	opts := api.Options{}
 	world.mount(&opts)
@@ -598,7 +599,7 @@ integrations:
 		}
 		for _, secret := range []string{operateCredential, digestOf(operateCredential),
 			fixtureToken, literal, "jane.doe", "Jane Founder", "jane.founder@example.com",
-			"acc-janefounder", "ops-bot@example.com", "acme-example.atlassian.net"} {
+			"acc-janefounder", "ssh.acme.example"} {
 			if strings.Contains(got.body, secret) {
 				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
 			}

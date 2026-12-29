@@ -466,9 +466,7 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 // the server that consumes them. Nothing in this block scopes knowledge
 // reads either; read scope is the org-wide knowledge block only.
 type RoleIntegrations struct {
-	Jira       *RoleJira       `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
-	Confluence *RoleConfluence `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
-	SSH        *RoleSSH        `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
+	SSH *RoleSSH `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
 
 	// Connections are this seat's parts in the modules the company connected,
 	// by the connection's name. See [RoleConnection].
@@ -477,8 +475,7 @@ type RoleIntegrations struct {
 
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
-	return r.Jira == nil && r.Confluence == nil &&
-		r.SSH == nil && len(r.Connections) == 0
+	return r.SSH == nil && len(r.Connections) == 0
 }
 
 // RoleCode is a seat's code access on Gitlet (`code.backend: gitlet`): the

@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -35,10 +36,10 @@ import (
 
 var atlasNow = time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)
 
-// atlasCompany is acme as its settings declare it: Jira, two servers, a tool server, a model, and Gitlet.
+// atlasCompany is acme as its settings declare it: a desk, two servers, a tool server, a model, and Gitlet.
 func atlasCompany() *config.Company {
 	c := &config.Company{Name: "acme"}
-	c.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
+	moduletest.ConnectDesk(c)
 	c.Integrations.SSH = &config.SSH{Enabled: true, Hosts: []config.SSHHost{
 		{ID: "web-1", Address: "9.9.9.9"}, {ID: "db-1", Address: "10.0.0.5"}}}
 	c.MCPServers = []config.MCPServer{{Name: "tickets", Transport: config.TransportHTTP,
@@ -141,12 +142,12 @@ var (
 	atlasCheckout = atlas.MustRef(atlas.KindService, "checkout-api")
 	atlasWWW      = atlas.MustRef(atlas.KindHostname, "www.acme.example")
 	atlasGuess    = atlas.MustRef(atlas.KindHost, "addr/8.8.8.8")
-	atlasAccount  = atlas.MustRef(atlas.KindAccount, "atlassian/acme.atlassian.net")
+	atlasAccount  = atlas.MustRef(atlas.KindAccount, "desk")
 )
 
 // acmeLog is what people, an integration and an agent recorded about acme:
 // ada's purpose and owner for a server, her purpose for the Gitlet
-// repository and the service she added as built from it, Jira's host
+// repository and the service she added as built from it, the desk's host
 // name (seen three weeks ago, its proxying withdrawn this morning), and a
 // server an agent reported with nothing to check.
 func acmeLog(t *testing.T) *atlasLog {
@@ -158,7 +159,7 @@ func acmeLog(t *testing.T) *atlasLog {
 		}
 		return c
 	}
-	ada, cf := atlas.PersonSource("ada"), atlas.IntegrationSource("jira")
+	ada, cf := atlas.PersonSource("ada"), atlas.IntegrationSource("desk")
 	agent := atlas.AgentSource("sre", "turn-1", atlas.EvidenceNone)
 	hours := func(n int) time.Time { return atlasNow.Add(-time.Duration(n) * time.Hour) }
 	log := &atlasLog{}
@@ -205,7 +206,7 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 				}
 				return gather.Sources{
 					Log: recorded,
-					Integrations: atlasStates{{Kind: integration.KindJira, Endpoint: "https://crewlet.acme.example",
+					Integrations: atlasStates{{Kind: "desk", Endpoint: "https://crewlet.acme.example",
 						Outcome: integration.OutcomeBlocked, LastAttemptAt: atlasNow.Add(-time.Hour)}},
 					Alarms: atlasAlarms{{Kind: statelog.KindLLMSignInRefused,
 						Entries: []statelog.AlarmEntry{{Key: "main", Since: atlasNow.Add(-time.Hour)}}}},
@@ -216,14 +217,14 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 }
 
 // atlasDesk is acme's sources as the coordination store holds them: its
-// servers read with one part refused, Jira read whole and asked for
-// again, the cloud's last read failed, and Confluence and a module's connection never read.
+// servers read with one part refused, the desk read whole and asked for
+// again, the cloud's last read failed, and two other connections never read.
 type atlasDesk struct{}
 
 func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
 	read := now.Add(-10 * time.Minute)
 	standings := map[integration.Kind]collect.Status{
-		integration.KindJira: {LastAttemptAt: read, Completed: true, LastCompleteAt: read, Entries: 12,
+		"desk": {LastAttemptAt: read, Completed: true, LastCompleteAt: read, Entries: 12,
 			Calls: 5, Withheld: 2, Recorded: 1, Retired: 1, Purged: 1,
 			Missed: 1},
 		"cloud": {LastAttemptAt: now.Add(-time.Minute), LastCompleteAt: read,
@@ -233,9 +234,9 @@ func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 			UnreadOverflow: 1,
 			Scopes:         []collect.Scope{{ID: "web-1", LastReadAt: read}, {ID: "web-2", Unread: 1}}},
 	}
-	asked := map[integration.Kind]collect.Request{integration.KindJira: {RequestedAt: now.Add(-time.Minute), By: "ada"}}
-	return titled(collect.Describe([]integration.Kind{integration.KindJira, "cloud",
-		integration.KindConfluence, integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
+	asked := map[integration.Kind]collect.Request{"desk": {RequestedAt: now.Add(-time.Minute), By: "ada"}}
+	return titled(collect.Describe([]integration.Kind{"desk", "cloud",
+		"desk_eu", integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
 }
 
 // titled names the module's connection among r's sources, as the engine does.
@@ -347,7 +348,7 @@ func entryID(k atlas.Kind, key string) string { return atlas.MustRef(k, key).ID(
 // is every holder's, as the Models screen is.
 func TestTheAtlasIsNeverAWayRoundAnotherPermission(t *testing.T) {
 	t.Parallel()
-	cf := entryID(atlas.KindAccount, "atlassian/acme.atlassian.net")
+	cf := entryID(atlas.KindAccount, "desk")
 	model := entryID(atlas.KindModel, "llm/main")
 	member := atlasCode()
 	s := atlasSources(member)
@@ -377,7 +378,7 @@ func TestTheAtlasIsNeverAWayRoundAnotherPermission(t *testing.T) {
 	s = atlasSources(admin)
 	ctx = asAtlasReader(t, iam.GrantAdmin, iam.GrantGitlet)
 	if got := signals(ctx, s, cf); len(got) != 1 || got[0]["kind"] != string(atlas.SignalIntegrationBlocked) {
-		t.Errorf("an administrator reads Jira's standing as %v", got)
+		t.Errorf("an administrator reads the desk's standing as %v", got)
 	}
 	answer = askAtlas(ctx, t, s, "atlas_entries", map[string]any{"kind": "repository"})
 	if answer["total"] != float64(1) || len(admin.asked) == 0 {
@@ -438,7 +439,7 @@ func rich(t *testing.T) atlas.View {
 		return c
 	}
 	ada, sre := atlas.PersonSource("ada"), atlas.AgentSource("sre", "turn-1", atlas.EvidenceCall)
-	cf, settings := atlas.IntegrationSource("jira"), atlas.SettingsSource("r9")
+	cf, settings := atlas.IntegrationSource("desk"), atlas.SettingsSource("r9")
 	db := atlas.MustRef(atlas.KindHost, "ssh/db-1")
 	svc := atlas.MustRef(atlas.KindService, "checkout-api")
 	tool := atlas.MustRef(atlas.KindToolServer, "mcp/tickets")
@@ -484,7 +485,7 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	cutLog.cut = true
 	cutActivity := askAtlas(ctx, t, atlasSourcesWith(atlasCode(), cutLog), "atlas_activity", nil)
 	cf := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindAccount,
-		"atlassian/acme.atlassian.net")})
+		"desk")})
 	model := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindModel, "llm/main")})
 	host := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindHostname, "crewlet.acme.example")})
 	// A repository, whose visibility is a fact of its host and says which.
@@ -1054,7 +1055,7 @@ func TestTheAdvisorNamesAnAtlasEntryOnlyToAHolderOfTheAtlasApp(t *testing.T) {
 	}
 }
 
-// staleDesk is acme's sources four hours on: Jira read whole ten
+// staleDesk is acme's sources four hours on: the desk read whole ten
 // minutes ago, and SSH and a module's connection not since four hours ago, on an
 // hourly read.
 type staleDesk struct{ atlasDesk }
@@ -1062,12 +1063,12 @@ type staleDesk struct{ atlasDesk }
 func (staleDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
 	recent, old := now.Add(-10*time.Minute), now.Add(-4*time.Hour)
 	standings := map[integration.Kind]collect.Status{
-		integration.KindJira: {LastAttemptAt: recent, Completed: true, LastCompleteAt: recent},
-		integration.KindSSH:  {LastAttemptAt: recent, LastCompleteAt: old, LastError: "ssh: 503 from the vendor"},
-		"meter_eu":           {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
+		"desk":              {LastAttemptAt: recent, Completed: true, LastCompleteAt: recent},
+		integration.KindSSH: {LastAttemptAt: recent, LastCompleteAt: old, LastError: "ssh: 503 from the vendor"},
+		"meter_eu":          {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
 	}
-	return titled(collect.Describe([]integration.Kind{integration.KindJira, integration.KindSSH,
-		integration.KindConfluence, "meter_eu"}, standings, nil, time.Hour, now)), true, nil
+	return titled(collect.Describe([]integration.Kind{"desk", integration.KindSSH,
+		"desk_eu", "meter_eu"}, standings, nil, time.Hour, now)), true, nil
 }
 
 // A SOURCE THAT STOPPED READING IS THE ADVISOR'S ONCE THREE READS HAVE PASSED,

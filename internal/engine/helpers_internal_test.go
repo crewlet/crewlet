@@ -224,3 +224,15 @@ advisor: {model: "fleet:team"}
 		t.Error("Ask Crewlet on an empty fleet offers a search")
 	}
 }
+
+// waitFor polls until cond holds, and fails the test rather than hanging.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

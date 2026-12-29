@@ -98,9 +98,9 @@ type OrgProjection struct {
 // NAMES A POSTURE, NOT A PRODUCT: which app it is, the `viewer` answer tells a holder of
 // the service whose place it has (`chat_vendor`, `tracker_vendor`, `knowledge_vendor`).
 type OrgServices struct {
-	// Tracker is `worklet`, `jira`, `none`, or `vendor` for a connection to a module.
+	// Tracker is `worklet`, `none`, or `vendor` for a connection to a module.
 	Tracker string `json:"tracker"`
-	// Knowledge is `doclet`, `confluence`, `none`, or `vendor` for a connection to a module.
+	// Knowledge is `doclet`, `none`, or `vendor` for a connection to a module.
 	Knowledge string `json:"knowledge"`
 	// Chat is `chatlet`, `vendor` or `none`.
 	Chat string `json:"chat"`

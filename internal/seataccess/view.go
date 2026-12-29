@@ -257,15 +257,11 @@ func unusedWords(offer Options, grant, ceiling Permissions) string {
 	return strings.Join(parts, ", ")
 }
 
-// levelName is a stored level by the vendor's names for it: one level, or
-// each of a set; the id where the offer names none.
+// levelName is a stored level by the vendor's name for it, or its id where the
+// offer names none.
 func levelName(offer Options, id string) string {
-	if levels, ok := offer.LevelsOf(id); ok {
-		names := make([]string, 0, len(levels))
-		for _, l := range levels {
-			names = append(names, l.Name)
-		}
-		return strings.Join(names, ", ")
+	if level, _, ok := offer.Level(id); ok {
+		return level.Name
 	}
 	return id
 }

@@ -34,10 +34,6 @@ providers:
         mode: api-key
         api_key: "${OPENAI_API_KEY}"
 integrations:
-  confluence:
-    url: "${CONFLUENCE_URL}"
-    webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"
-    token: "${CONFLUENCE_TOKEN}"
   ssh: {}
 chat:
   typing_status: addressed
@@ -45,7 +41,7 @@ roles:
   - name: Founder
     kind: human
     contact:
-      atlassian_account_id: acc-founder
+      accounts: {desk: acc-founder}
   - name: CEO
     handle: ceo
     llm: fast
@@ -63,6 +59,7 @@ mcp_servers:
     shared: false
     command: glab
     args: [mcp, serve]
+    env: {GITLAB_HOST: "${GITLAB_HOST}"}
 `
 
 func TestCompanyRoundTripsThroughYAML(t *testing.T) {
@@ -77,8 +74,7 @@ func TestCompanyRoundTripsThroughYAML(t *testing.T) {
 	// A resolved secret in an export is the leak that keeping references
 	// verbatim exists to prevent.
 	for _, ref := range []string{
-		"${ANTHROPIC_API_KEY}", "${CONFLUENCE_URL}",
-		"${CONFLUENCE_WEBHOOK_SECRET}", "${CONFLUENCE_TOKEN}",
+		"${ANTHROPIC_API_KEY}", "${OPENAI_API_KEY}", "${GITLAB_HOST}",
 	} {
 		if !strings.Contains(string(encoded), ref) {
 			t.Fatalf("the export lost %s:\n%s", ref, encoded)

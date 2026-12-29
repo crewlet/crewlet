@@ -568,7 +568,7 @@ func estateLogs() int { return len(register()) }
 // holdEstate opens this node's replicated estate for the node's life; a node
 // without `data` ([HoldsEstate]) opens nothing. At boot, before any company is
 // applied, not by the state-log runtime: a company that moved its tracker to
-// Jira still leaves the file on disk, and a backup must not leave it out.
+// a connected app still leaves the file on disk, and a backup must not leave it out.
 // Idempotent.
 func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {

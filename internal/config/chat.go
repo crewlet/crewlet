@@ -60,9 +60,9 @@ const (
 	// ChatVendor is somebody else's chat, read and written through the
 	// module that is connected to it.
 	//
-	// A POSTURE RATHER THAN A PRODUCT, which is where this axis differs from
-	// `tracker.backend: jira` and `knowledge.backend: confluence`: it is any
-	// connection to a module that does the job. What the engine decides on is
+	// A POSTURE RATHER THAN A NAME, which is where this axis differs from
+	// `tracker.backend` and `knowledge.backend`: it is any connection to a
+	// module that does the job. What the engine decides on is
 	// "people are reached on a vendor's chat", which [Company.vendorChats]
 	// answers and [Company.VendorChat] names.
 	ChatVendor ChatBackend = "vendor"

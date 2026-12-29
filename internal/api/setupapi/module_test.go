@@ -30,8 +30,7 @@ import (
 func installed(t *testing.T, rest string) *surface {
 	t.Helper()
 	s := newSurface(t)
-	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", `+rest+`
-	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},`, 1))
+	s.seedDocument(t, strings.Replace(deskDoc, `"name": "Acme",`, `"name": "Acme", `+rest, 1))
 	return s
 }
 
@@ -170,7 +169,7 @@ func TestASecondConnectionsNameIsJudgedFirst(t *testing.T) {
 	t.Parallel()
 	s := installed(t, `"integrations": {"desk": {}},`)
 	for name, says := range map[string]string{
-		"desk": "taken already", "jira": "taken already", "desk-eu": "small letters",
+		"desk": "taken already", "ssh": "taken already", "desk-eu": "small letters",
 	} {
 		for _, res := range []*httptest.ResponseRecorder{
 			s.do(t, http.MethodGet, "/setup/integrations/"+name+"?module=desk", "", nil),

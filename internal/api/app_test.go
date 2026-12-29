@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/api/webhooks"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -547,14 +546,8 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.Claims == nil {
 		opts.Inbound.Claims = fleet
 	}
-	if opts.Inbound.Secrets == nil {
-		opts.Inbound.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
-	}
 	if opts.Inbound.SettingsAt == nil {
 		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
-	}
-	if opts.Inbound.CloudIDs == nil {
-		opts.Inbound.CloudIDs = atlassian.NewCloudIDs(atlassian.CloudIDOptions{})
 	}
 	if opts.Config == nil {
 		opts.Config = noRoutes{}

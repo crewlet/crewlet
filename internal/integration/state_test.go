@@ -150,8 +150,8 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 //
 // The findings on a row are statements about a world the operator is
 // dismantling, and an actor is not owed a step in it. Measured: pressing
-// Disconnect on Confluence left the card carrying that pass's "re-enable it at
-// Confluence: this pass will not" underneath the word Disconnecting — so the one
+// Disconnect on a desk left the card carrying that pass's "re-enable it at
+// the desk: this pass will not" underneath the word Disconnecting — so the one
 // thing on the screen told the operator they had work to do at a third-party
 // app they had just asked to be let go of.
 //

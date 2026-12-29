@@ -214,12 +214,12 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at.
-func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil {
-		return state.Module.of.Ingress()
+// ingress says who keeps the address the integration's events arrive at.
+func (s ToolState) ingress() integration.Ingress {
+	if s.Module != nil {
+		return s.Module.of.Ingress()
 	}
-	return kind.Ingress()
+	return integration.IngressNone
 }
 
 // refuseUnread answers for a module this node has not read yet, which works

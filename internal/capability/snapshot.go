@@ -70,7 +70,9 @@ func WordsOf(c *config.Company, kind integration.Kind, lane seataccess.Lane) Wor
 func RecordedWords(c *config.Company, kind integration.Kind, lane seataccess.Lane, rec *seataccess.GrantWords) Words {
 	w := WordsOf(c, kind, lane)
 	if rec != nil {
-		w.Levels = append(slices.Clone(rec.Levels), w.Levels...)
+		if rec.Level != nil {
+			w.Levels = append([]seataccess.Level{*rec.Level}, w.Levels...)
+		}
 		w.ScopeNames = maps.Clone(rec.ScopeNames)
 	}
 	return w
@@ -283,7 +285,7 @@ func Take(in Input) Snapshot {
 	role := roleOf(c, in.Handle)
 	for _, lane := range seataccess.LanesIn(c) {
 		kind := lane.Kind()
-		if !laneConnected(c, lane) {
+		if !c.SeatAccessConnected(string(lane.Kind())) {
 			continue
 		}
 		if !lane.Valid() {
@@ -323,18 +325,6 @@ func roleOf(c *config.Company, handle string) *config.Role {
 		}
 	}
 	return nil
-}
-
-// laneConnected reports whether the company connects lane at all: Jira and
-// Confluence each by its own block, every other lane by its kind's.
-func laneConnected(c *config.Company, lane seataccess.Lane) bool {
-	switch lane {
-	case seataccess.LaneJira:
-		return c.Integrations.Jira != nil
-	case seataccess.LaneConfluence:
-		return c.Integrations.Confluence != nil
-	}
-	return c.SeatAccessConnected(string(lane.Kind()))
 }
 
 // integrationOf is one granted lane.
@@ -434,30 +424,13 @@ func grantLines(want, have []seataccess.Grant) []string {
 	return out
 }
 
-// levelWords is a stored level's name and note in the vendor's words: the
-// level it is, or the names of each level of a set; the id where the words
-// hold none.
+// levelWords is a stored level's name and note in the vendor's words, or its id
+// where the words hold none.
 func levelWords(level string, levels []seataccess.Level) (name, note string) {
-	if level == "" {
-		return "", ""
+	if found, _, ok := (seataccess.Options{Levels: levels}).Level(level); ok {
+		return found.Name, found.Note
 	}
-	// THE VENDOR'S OWN READING of a stored level: one level, or a set of
-	// them where the lane grants several ([seataccess.Options.LevelsOf]).
-	found, ok := seataccess.Options{Levels: levels}.LevelsOf(level)
-	if !ok {
-		found, ok = seataccess.Options{Levels: levels, Multiple: true}.LevelsOf(level)
-	}
-	switch {
-	case !ok:
-		return level, ""
-	case len(found) == 1:
-		return found[0].Name, found[0].Note
-	}
-	names := make([]string, 0, len(found))
-	for _, l := range found {
-		names = append(names, l.Name)
-	}
-	return strings.Join(names, ", "), ""
+	return level, ""
 }
 
 // toolServers is the seat's servers, each list sorted and deduplicated.

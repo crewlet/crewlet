@@ -9,11 +9,11 @@ import (
 
 // The shared-token rule, and the one place that decides what a usable one is.
 //
-// Confluence Cloud, and an installed module's app, may offer no signature, so a shared token IS the whole authentication, and an accepted
-// delivery drives a turn on content the sender chose. A token has no shape
-// ([whsec] holds the signing-secret rule), so the only check is that there is
-// enough of it to be worth guessing; the dashboard mints 26 base32 characters
-// ([MinSharedTokenChars]).
+// An app may offer no signature, so a shared token IS the whole authentication,
+// and an accepted delivery drives a turn on content the sender chose. A token has
+// no shape ([whsec] holds the signing-secret rule), so the only check is that
+// there is enough of it to be worth guessing; the dashboard mints 26 base32
+// characters ([MinSharedTokenChars]).
 //
 // Enforced in TWO places, for [whsec]'s reason: config refuses a short
 // literal, and the webhook edge refuses a short RESOLVED value, so a `${VAR}`

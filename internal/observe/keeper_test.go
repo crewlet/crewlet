@@ -438,7 +438,7 @@ func TestAStatelessNodesDeliveryIsKeptAsADelivery(t *testing.T) {
 
 	body := []byte(`{"type":"event_callback","event_id":"Ev1","event":{"type":"app_mention","channel":"C1"}}`)
 	ev := events.New(types.InboundDelivery{
-		Label: "webhook:app_mention", Route: "slack", Text: "mention of @agent-swe in channel C1",
+		Label: "webhook:slack", Text: "mention of @agent-swe in channel C1",
 		Recipient: "swe", DeliveryKey: "Ev1", Body: body,
 	}, events.TraceContext{})
 	ev.Source = "slack"

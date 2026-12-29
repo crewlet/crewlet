@@ -76,8 +76,7 @@ func (o *Organization) Declares(s Scope) []Declared {
 // LeadReport is what a walk found besides the mapping.
 //
 // RETURNED rather than logged, so the org model owes nothing to a logger and
-// each integration reports the finding in its own vocabulary, so an operator
-// grepping for "jira" finds the Jira warning.
+// each caller reports the finding in its own vocabulary.
 type LeadReport struct {
 	// Unled names the units that declare a scope and have nobody leading
 	// them. LOUD for the caller, because the consequence is invisible:

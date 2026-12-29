@@ -65,10 +65,14 @@ providers:
       auth:
         token: sk-literal
         credential_bundle: "${ROTATED}"
+      env:
+        SIGNING_KEY: ` + signingSecret + `
 integrations:
-  jira:
-    url: https://acme.atlassian.net
-    token: ` + signingSecret + `
+  ssh:
+    hosts:
+      - id: web-1
+        address: ssh.acme.example
+        host_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdop"]
 `
 
 // surface is the service plus everything a test needs to look at.
@@ -768,7 +772,7 @@ func TestAMaskedDocumentCanBeSentBack(t *testing.T) {
 	if got := stored.Providers.LLM["zulu"].Auth.Token; got != "sk-literal" {
 		t.Errorf("token = %q, want the one the previous revision held", got)
 	}
-	if got := stored.Integrations.Jira.Token; got != signingSecret {
+	if got := stored.Providers.LLM["zulu"].Env["SIGNING_KEY"]; got != signingSecret {
 		t.Errorf("signing secret = %q", got)
 	}
 }

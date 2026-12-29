@@ -89,8 +89,7 @@ func mixedAcme() *org.Organization {
 					Name: "Sarah Chen",
 					Kind: org.KindHuman,
 					Contact: &org.HumanContact{
-						Accounts:           map[string]string{"lounge": "u-sarah"},
-						AtlassianAccountID: "5b10-s",
+						Accounts: map[string]string{"lounge": "u-sarah", "desk": "5b10-s"},
 					},
 					Availability: "CET business hours; replies within ~4h",
 					Backstory:    "20 years in infrastructure.",
@@ -181,7 +180,7 @@ func profiledReports(n int) *org.Organization {
 		}
 		if i%2 == 1 {
 			report.Kind = org.KindHuman
-			report.Contact = &org.HumanContact{AtlassianAccountID: fmt.Sprintf("5b1REPORT%03d", i)}
+			report.Contact = &org.HumanContact{Accounts: map[string]string{"desk": fmt.Sprintf("5b1REPORT%03d", i)}}
 			report.Availability = "CET business hours; replies within about four hours"
 		} else {
 			report.DeclaredHandle = fmt.Sprintf("report-%03d", i)

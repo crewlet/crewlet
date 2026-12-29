@@ -171,7 +171,6 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 			return s.report, err
 		}
 	}
-	s.report.Findings = append(s.report.Findings, unboundTools(in.Open.Config, kind)...)
 	if r, ok := sess.(Reporter); ok {
 		s.report.Findings = append(s.report.Findings, r.Findings()...)
 	}
@@ -194,25 +193,6 @@ func (s *syncer) working(unread SeatFaults) map[string]Record {
 		if on && !settling {
 			out[h] = rec
 		}
-	}
-	return out
-}
-
-// unboundTools is the finding for each per-seat server named after kind that
-// reads no seat's credential: it declares no `seat_credentials` and is not a
-// server this build recognises, so every agent's instance of it starts and
-// acts as nobody (D15).
-func unboundTools(c *config.Company, kind integration.Kind) []integration.Finding {
-	var out []integration.Finding
-	for _, name := range c.UnboundSeatServers(string(kind)) {
-		out = append(out, integration.Finding{
-			Kind:    integration.FindingCredentialMissing,
-			Subject: "mcp_servers." + name,
-			Detail: "tool declared but no credential binding: the per-seat server " + name +
-				" reads no agent's credential, so every agent's instance acts as nobody",
-			Remedy: "Declare the variable or header it reads under seat_credentials on " +
-				"the mcp_servers entry, or run a server this engine recognises",
-		})
 	}
 	return out
 }
@@ -365,7 +345,7 @@ func (s *syncer) seat(
 			if unread[lane] {
 				kind = integration.FindingIdentityFailed
 			}
-			s.finding(kind, h, lane, f)
+			s.finding(kind, h, f)
 			return laneEffect{}
 		}
 		sealsShared := sharedFailure != nil && slices.ContainsFunc(steps, func(st Step) bool { return st.Op.Seals() })
@@ -377,15 +357,15 @@ func (s *syncer) seat(
 			lr.Observed, lr.ObservedAt = hv, s.now
 			rec.Lanes[lane] = lr
 			if sealsShared {
-				s.report.Findings = append(s.report.Findings, s.seatFinding(
-					integration.FindingIdentityFailed, h, lane, sharedFailure, false))
+				s.report.Findings = append(s.report.Findings, seatFinding(
+					integration.FindingIdentityFailed, h, sharedFailure, false))
 			}
 			return laneEffect{}
 		}
 		if sealsShared {
 			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed,
 				Steps: []StepOutcome{}, Error: sharedFailure})
-			s.finding(integration.FindingIdentityFailed, h, lane, sharedFailure)
+			s.finding(integration.FindingIdentityFailed, h, sharedFailure)
 			return laneEffect{}
 		}
 		// A LANE WHOSE RECORD WOULD OUTGROW ITS KEY takes no step: a step
@@ -395,7 +375,7 @@ func (s *syncer) seat(
 		if w.Enabled && !s.fits(rec, lane, w, hv, steps, GrantWordsOf(s.options[lane], want[lane])) {
 			f := s.outgrown(h, lane, want[lane])
 			s.finish(&rec, lane, w, hv, SyncResult{At: s.now, Outcome: OutcomeFailed, Steps: []StepOutcome{}, Error: f})
-			s.finding(integration.FindingIdentityFailed, h, lane, f)
+			s.finding(integration.FindingIdentityFailed, h, f)
 			held[lane] = true
 			return laneEffect{}
 		}
@@ -613,11 +593,9 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 		s.options[lane] = opts
 	}
 	if spec.Levels {
-		_, offered := opts.LevelsOf(d.Level)
+		_, _, offered := opts.Level(d.Level)
 		switch {
-		case d.Level == "" && !offered:
-			// AN EMPTY LEVEL IS UNSET, except where the vendor offers it as
-			// a level of its own (product access only).
+		case d.Level == "":
 			return &Failure{
 				Step: VerbGrant, Actor: ByYou,
 				Said:   fmt.Sprintf("no %s access is set for this agent", LaneNameIn(s.in.Open.Config, lane)),
@@ -628,24 +606,6 @@ func (s *syncer) offered(ctx context.Context, lane Lane, d Desired) (*Failure, e
 				Step: VerbGrant, Actor: ByYou,
 				Said:   fmt.Sprintf("%s does not offer the access %q any more", LaneNameIn(s.in.Open.Config, lane), d.Level),
 				Remedy: "Choose one it offers on the integration's Agents tab",
-			}, nil
-		case d.Level == "" && len(d.Scope) > 0:
-			// PRODUCT ACCESS ONLY HOLDS NOTHING IN A PROJECT OR SPACE, so a
-			// list beside it has nothing to apply; the document's rules
-			// refuse it on submit and this holds a stored one to the same.
-			return &Failure{
-				Step: VerbScope, Actor: ByYou,
-				Said: fmt.Sprintf("%s's product access only holds no role, so the list %s "+
-					"has nothing to apply", LaneNameIn(s.in.Open.Config, lane), strings.Join(d.Scope, ", ")),
-				Remedy: "Choose a role for that list on the integration's Agents tab, or clear the list",
-			}, nil
-		}
-		if required, missing := opts.MissingRequired(d.Level); missing {
-			return &Failure{
-				Step: VerbGrant, Actor: ByYou,
-				Said: fmt.Sprintf("%s grants nothing else without %s, and this agent's "+
-					"access leaves it out", LaneNameIn(s.in.Open.Config, lane), required.Name),
-				Remedy: fmt.Sprintf("Add %s to its access on the integration's Agents tab", required.Name),
 			}, nil
 		}
 	}
@@ -717,7 +677,7 @@ func (s *syncer) take(
 		}
 		result.Outcome, result.Error = OutcomeWaiting, f
 		s.finish(rec, lane, want, have, result)
-		s.finding(integration.FindingIdentityFailed, ref.Handle, lane, f)
+		s.finding(integration.FindingIdentityFailed, ref.Handle, f)
 		return eff
 	}
 	sinks := SinkNames(s.cat, ref.Handle)
@@ -782,10 +742,10 @@ func (s *syncer) take(
 	switch result.Outcome {
 	case OutcomeFailed:
 		eff.removed = false
-		s.finding(integration.FindingIdentityFailed, ref.Handle, lane, result.Error)
+		s.finding(integration.FindingIdentityFailed, ref.Handle, result.Error)
 	case OutcomeWaiting:
 		eff.removed = false
-		s.finding(integration.FindingApprovalRequired, ref.Handle, lane, result.Error)
+		s.finding(integration.FindingApprovalRequired, ref.Handle, result.Error)
 	case OutcomeOK:
 		s.drifted(ctx, ref.Handle, lane, want, have, result.Steps)
 	}
@@ -1102,7 +1062,7 @@ func (s *syncer) failAll(rec *Record, lanes []Lane, f *Failure) {
 		lr.Sync = &SyncResult{At: s.now, Outcome: OutcomeFailed, Steps: []StepOutcome{}, Error: f}
 		rec.Lanes[lane] = lr
 	}
-	s.finding(integration.FindingIdentityFailed, rec.Handle, "", f)
+	s.finding(integration.FindingIdentityFailed, rec.Handle, f)
 }
 
 // faultAll is failAll for a fault rather than a refusal.
@@ -1112,30 +1072,20 @@ func (s *syncer) faultAll(rec *Record, lanes []Lane, verb StepVerb, err error) {
 
 // finding adds one seat's finding to the report.
 //
-// THE LANE IS NAMED ONLY WHERE THE KIND HAS SEVERAL. Every kind but Atlassian
-// grants one lane named after itself, and every list that draws a finding
-// already names its integration, so a lead of "SSH: " on an SSH finding
-// read as "SSH: SSH: ..." on the Integrations landing. Jira and
-// Confluence are two lanes over one Atlassian account, and there the lane is
-// what tells a reader which product refused.
-func (s *syncer) finding(kind integration.FindingKind, h string, lane Lane, f *Failure) {
+// IT DOESN'T NAME THE INTEGRATION, which every list that draws a finding already
+// does: a lead of "SSH: " read as "SSH: SSH: ..." on the Integrations landing.
+func (s *syncer) finding(kind integration.FindingKind, h string, f *Failure) {
 	// SEAT, because the seat's own record carries the same failure, which
 	// its agent's row draws with the step's own control; see
 	// [integration.Finding.Seat].
-	s.report.Findings = append(s.report.Findings, s.seatFinding(kind, h, lane, f, true))
+	s.report.Findings = append(s.report.Findings, seatFinding(kind, h, f, true))
 }
 
 // seatFinding is one seat's failure as a finding; seat is whether its record
 // carries the failure too.
-func (s *syncer) seatFinding(kind integration.FindingKind, h string, lane Lane, f *Failure,
-	seat bool) integration.Finding {
-
-	detail := f.Said
-	if lane != "" && len(LanesOf(s.kind)) > 1 {
-		detail = LaneNameIn(s.in.Open.Config, lane) + ": " + f.Said
-	}
+func seatFinding(kind integration.FindingKind, h string, f *Failure, seat bool) integration.Finding {
 	return integration.Finding{
-		Kind: kind, Subject: h, Detail: detail, Remedy: f.Remedy, ActionURL: f.ActionURL,
+		Kind: kind, Subject: h, Detail: f.Said, Remedy: f.Remedy, ActionURL: f.ActionURL,
 		Seat: seat,
 	}
 }
@@ -1207,7 +1157,7 @@ func observedFor(lanes []Lane, got map[Lane]Observed, rec Record, now time.Time)
 				o.DisabledBy = DisabledByHand
 			}
 		}
-		if o.Enabled && applied != nil && applied.Enabled && !applied.NormalizedFor(lane).SameAccess(o.Access()) {
+		if o.Enabled && applied != nil && applied.Enabled && !applied.Keyed().SameAccess(o.Access()) {
 			o.ChangedByHandAt = prior.Observed.ChangedByHandAt
 			if o.ChangedByHandAt.IsZero() {
 				o.ChangedByHandAt = now
@@ -1249,10 +1199,6 @@ func firstNonEmpty(values ...string) string {
 // LaneName is a lane as its vendor names itself, for a sentence.
 func LaneName(lane Lane) string {
 	switch lane {
-	case LaneJira:
-		return "Jira"
-	case LaneConfluence:
-		return "Confluence"
 	case LaneSSH:
 		return "SSH"
 	default:

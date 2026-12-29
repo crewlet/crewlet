@@ -770,47 +770,26 @@ func TestASeatTheVendorCouldNotReadFaultsAlone(t *testing.T) {
 	}
 }
 
-// A FINDING NAMES ITS LANE ONLY WHERE THE KIND HAS SEVERAL: the robots' one
-// lane is the integration the list already names, and Jira is one of the two
-// products an Atlassian account is granted.
-func TestSyncNamesTheLaneOnlyWhereTheKindHasSeveral(t *testing.T) {
+// A FINDING IS THE VENDOR'S SENTENCE ALONE, since the list it is drawn in already names
+// the integration.
+func TestAFindingIsTheVendorsSentenceAlone(t *testing.T) {
 	t.Parallel()
-	refusal := func() *seataccess.Refusal {
-		return &seataccess.Refusal{Said: "the key may not manage users", Actor: seataccess.ByYou}
-	}
 	h := newHarness()
-	h.v.Refuse[seataccess.OpCreate] = refusal()
+	h.v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{Said: "the key may not manage users", Actor: seataccess.ByYou}
 	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(report.Findings) != 1 || report.Findings[0].Detail != "the key may not manage users" {
 		t.Fatalf("findings = %+v, want the vendor's sentence alone", report.Findings)
-	}
-
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	v.Refuse[seataccess.OpCreate] = refusal()
-	c := &config.Company{Name: "Acme", Roles: []config.Role{{
-		Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "a"}},
-	}}}
-	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
-		Fleet:  fleettime.New(func() time.Time { return at }, nil),
-		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: seataccesstest.NewLedger(),
-		Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
-	})
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	if len(report.Findings) != 1 || report.Findings[0].Detail != "Jira: the key may not manage users" {
-		t.Fatalf("findings = %+v, want the sentence led by its lane", report.Findings)
 	}
 }
 
 // A GRANT ITS VENDOR IS STILL APPLYING HOLDS THE TOOL, NEVER THE SYNC. The sync
 // ends OK with no finding, since a waiting sync means a person's step; the
 // lane's record keeps the settling, fleet-wide; the tool reads waiting with
-// its reason until the settling ends and live after; and the first sync past
+// its reason until the settling ends and builtin after; and the first sync past
 // its end clears it from the record.
 //
 // Mutation: record the settling as a Waiting, and the sync raises the approval
-// finding; drop it from the record, or ToolOf's check, and the tool reads live.
+// finding; drop it from the record, or ToolOf's check, and the tool reads builtin.
 func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
@@ -818,9 +797,6 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	until := at.Add(10 * time.Minute)
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{seataccess.OpCreate: {Reason: why, Until: until}}
 	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
-	c.MCPServers = []config.MCPServer{{Name: "tracker", Transport: config.TransportHTTP,
-		URL: "https://mcp.example.com/", Shared: org.Off(),
-		SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}}}
 	if report := h.sync(t, c, nil); len(report.Findings) != 0 {
 		t.Fatalf("findings = %+v, want none: nobody owes a step", report.Findings)
 	}
@@ -836,11 +812,9 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		reason string
 	}{
 		"while it settles":    {at, seataccess.ToolWaiting, why},
-		"once it has settled": {until, seataccess.ToolLive, ""},
+		"once it has settled": {until, seataccess.ToolBuiltin, ""},
 	} {
-		// READ AS JIRA'S, whose tool is a server's here: a module's is
-		// always the engine's own.
-		tool, reason := seataccess.ToolOf(c, seataccess.LaneJira, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		tool, reason := seataccess.ToolOf(c, robots, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}
@@ -873,13 +847,11 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 	for i := range projects {
 		projects[i] = fmt.Sprintf("P%063d", i)
 	}
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	v.Levels[seataccess.LaneJira] = []seataccess.Level{{ID: "30", Name: "Developer"}}
-	v.Scope[seataccess.LaneJira] = projects
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	v.Levels[robots] = []seataccess.Level{{ID: "30", Name: "Developer"}}
+	v.Scope[robots] = projects
 	ledger := seataccesstest.NewLedger()
-	c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
-		Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "30",
-			Projects: projects}}}}}
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "30", Scope: projects})
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
@@ -891,16 +863,16 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 	if len(v.Applied) != 0 {
 		t.Fatalf("the vendor was asked %v for a seat whose record cannot be kept", v.Applied[:min(len(v.Applied), 3)])
 	}
-	rec, ok := ledger.Record(integration.KindAtlassian, "sre")
+	rec, ok := ledger.Record(robotsKind, "sre")
 	if !ok {
 		t.Fatal("the ledger holds no record for sre")
 	}
-	got := rec.Lanes[seataccess.LaneJira].Sync
+	got := rec.Lanes[robots].Sync
 	if got == nil || got.Outcome != seataccess.OutcomeFailed || got.Error == nil ||
 		got.Error.Step != seataccess.VerbScope || got.Error.Actor != seataccess.ByYou {
 		t.Fatalf("the seat's sync = %+v, want a scope failure for a person to narrow", got)
 	}
-	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "Jira") ||
+	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "access on robots") ||
 		!strings.Contains(report.Findings[0].Detail, "5000 scope entries") {
 		t.Fatalf("findings = %+v, want one naming the lane and its scope", report.Findings)
 	}

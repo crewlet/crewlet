@@ -82,21 +82,17 @@ func employFounder(t *testing.T, on *node, also ...*node) {
 }
 
 // wakeAsFounder is [wakeWithMessage] from the founder rather than from a
-// stranger: a direct message from the Atlassian account the company document
-// gives her seat (`acc-founder`), which the party registry resolves to it, so the turn
-// it wakes is worked for her — with the apps she uses once employed
+// stranger: a direct message whose writer is her seat, so the turn it wakes is
+// worked for her — with the apps she uses once employed
 // ([employFounder]), where a stranger's uses none.
 func wakeAsFounder(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "can you send the weekly numbers, plainly, no preamble"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "jira", SourceEventType: "message",
-		Sender: "Jane Doe", Subject: "weekly numbers",
+		NotificationSource: "memo", SourceEventType: "message",
+		Writer: notify.FirstPartyWriter(iam.ActorHuman, janeSeat, nil, nil), Sender: "Jane Doe", Subject: "weekly numbers",
 		Body: body, SalientBody: &body,
-		Metadata: map[string]string{
-			notify.ActorField:       "acc-founder",
-			notify.ChannelKindField: string(types.ChannelDM),
-		},
+		Metadata: map[string]string{notify.ChannelKindField: string(types.ChannelDM)},
 	}, events.TraceContext{})
 	if err := n.engine.Backends().Queue.Publish(t.Context(),
 		seatInbox(t, n, handle), ev); err != nil {

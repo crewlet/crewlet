@@ -4,8 +4,8 @@ import "sync"
 
 // Curated is every server the catalogue offers, in the order the add flow
 // lists them: the vendors' own remote servers first, then the local servers
-// the engine binds an agent's own credential to, then the rest. A copy: the
-// table itself is read-only.
+// that act as an agent's own account, then the rest. A copy: the table itself
+// is read-only.
 func Curated() []Entry {
 	table := curated()
 	out := make([]Entry, len(table))
@@ -18,7 +18,6 @@ func Curated() []Entry {
 // Each entry's facts are what its vendor's own page said on ReadAt, and a
 // local server's what its Release did.
 var (
-	mcpAtlassianKeys  = []SeatKey{{Field: "TOKEN", Env: "JIRA_API_TOKEN"}, {Field: "EMAIL", Env: "JIRA_USERNAME"}, {Field: "TOKEN", Env: "CONFLUENCE_API_TOKEN"}, {Field: "EMAIL", Env: "CONFLUENCE_USERNAME"}}
 	tavilyReads       = []string{"tavily_search", "tavily_extract", "tavily_crawl", "tavily_map", "tavily_research"}
 	readsTheOpenWorld = Hints{ReadOnly: yes(), OpenWorld: yes()}
 )
@@ -53,7 +52,7 @@ var curated = sync.OnceValue(func() []Entry {
 			Auth:      []AuthMethod{AuthHeaders},
 			Docs:      "https://github.com/github/github-mcp-server",
 			ReadAt:    "2026-11-01",
-			recognise: []recognition{{match: either(hostIs("api.githubcopilot.com"), launches("github-mcp-server"))}},
+			recognise: either(hostIs("api.githubcopilot.com"), launches("github-mcp-server")),
 		},
 		{
 			// NO SEAT BINDING: an agent of its own at Datadog is the module's,
@@ -74,7 +73,7 @@ var curated = sync.OnceValue(func() []Entry {
 			Docs:   "https://docs.datadoghq.com/mcp_server/setup/",
 			ReadAt: "2026-11-01",
 			// datadoghq.com covers every commercial site but EU1's.
-			recognise: []recognition{{match: hostUnder("datadoghq.com", "datadoghq.eu", "ddog-gov.com")}},
+			recognise: hostUnder("datadoghq.com", "datadoghq.eu", "ddog-gov.com"),
 		},
 		{
 			ID: "rovo", Name: "rovo", Title: "Atlassian Rovo", Vendor: "atlassian",
@@ -91,7 +90,7 @@ var curated = sync.OnceValue(func() []Entry {
 				"organization's IP allowlist.",
 			Docs:      "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/",
 			ReadAt:    "2026-11-01",
-			recognise: []recognition{{match: hostIs("mcp.atlassian.com")}},
+			recognise: hostIs("mcp.atlassian.com"),
 		},
 		{
 			ID: "linear", Name: "linear", Title: "Linear", Vendor: "linear",
@@ -103,7 +102,7 @@ var curated = sync.OnceValue(func() []Entry {
 			OAuthClient: ClientCIMD,
 			Docs:        "https://linear.app/docs/mcp",
 			ReadAt:      "2026-11-01",
-			recognise:   []recognition{{match: hostIs("mcp.linear.app")}},
+			recognise:   hostIs("mcp.linear.app"),
 		},
 		{
 			ID: "notion", Name: "notion", Title: "Notion", Vendor: "notion",
@@ -114,7 +113,7 @@ var curated = sync.OnceValue(func() []Entry {
 			OAuthClient: ClientCIMD,
 			Docs:        "https://developers.notion.com/docs/mcp",
 			ReadAt:      "2026-11-01",
-			recognise:   []recognition{{match: hostIs("mcp.notion.com")}},
+			recognise:   hostIs("mcp.notion.com"),
 		},
 		{
 			ID: "sentry", Name: "sentry", Title: "Sentry", Vendor: "sentry",
@@ -125,7 +124,7 @@ var curated = sync.OnceValue(func() []Entry {
 			OAuthClient: ClientCIMD,
 			Docs:        "https://mcp.sentry.dev/",
 			ReadAt:      "2026-11-01",
-			recognise:   []recognition{{match: hostIs("mcp.sentry.dev")}},
+			recognise:   hostIs("mcp.sentry.dev"),
 		},
 		{
 			ID: "stripe", Name: "stripe", Title: "Stripe", Vendor: "stripe",
@@ -139,7 +138,7 @@ var curated = sync.OnceValue(func() []Entry {
 			OAuthClient: ClientDCR,
 			Docs:        "https://docs.stripe.com/mcp",
 			ReadAt:      "2026-11-01",
-			recognise:   []recognition{{match: hostIs("mcp.stripe.com")}},
+			recognise:   hostIs("mcp.stripe.com"),
 		},
 		{
 			ID: "cloudflare", Name: "cloudflare", Title: "Cloudflare", Vendor: "cloudflare",
@@ -151,7 +150,7 @@ var curated = sync.OnceValue(func() []Entry {
 			OAuthClient: ClientCIMD,
 			Docs:        "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
 			ReadAt:      "2026-11-01",
-			recognise:   []recognition{{match: hostIs("mcp.cloudflare.com")}},
+			recognise:   hostIs("mcp.cloudflare.com"),
 		},
 		{
 			ID: "digitalocean", Name: "digitalocean", Title: "DigitalOcean", Vendor: "digitalocean",
@@ -165,7 +164,7 @@ var curated = sync.OnceValue(func() []Entry {
 			Docs:        "https://docs.digitalocean.com/reference/mcp/configure-mcp/",
 			ReadAt:      "2026-11-03",
 			// THE ROUTER AND EVERY SERVICE'S OWN SERVER sit under one domain.
-			recognise: []recognition{{match: hostUnder("mcp.digitalocean.com")}},
+			recognise: hostUnder("mcp.digitalocean.com"),
 		},
 		{
 			// OAUTH ONLY, AND NO SEAT BINDING: the server is its own
@@ -182,7 +181,7 @@ var curated = sync.OnceValue(func() []Entry {
 				"search_documentation needs an Expo paid plan, and the simulator tools start billed sessions.",
 			Docs:      "https://docs.expo.dev/eas/ai/mcp/",
 			ReadAt:    "2026-11-02",
-			recognise: []recognition{{match: hostIs("mcp.expo.dev")}},
+			recognise: hostIs("mcp.expo.dev"),
 		},
 		{
 			// THESE PRODUCTS AND NO OTHER, since each costs an agent its tools'
@@ -206,7 +205,7 @@ var curated = sync.OnceValue(func() []Entry {
 				"policy reaches only its own projects.",
 			Docs:      "https://github.com/scaleway/scaleway-cli/blob/v" + scalewayCLIRelease + "/docs/commands/mcp.md",
 			ReadAt:    "2026-11-03",
-			recognise: []recognition{{match: scwServe}},
+			recognise: scwServe,
 		},
 		{
 			ID: "atlassian", Name: "atlassian", Title: "Jira and Confluence", Vendor: "atlassian",
@@ -218,26 +217,21 @@ var curated = sync.OnceValue(func() []Entry {
 					Description: "The Jira site's address; leave it out for a company on Confluence alone."},
 				{Name: "CONFLUENCE_URL", Format: "https://example.atlassian.net/wiki",
 					Description: "The Confluence site's address; leave it out for a company on Jira alone."},
-				{Name: "JIRA_USERNAME", FromIntegration: true,
-					Description: "Each agent's account email, which the Atlassian integration hands it."},
-				{Name: "JIRA_API_TOKEN", Secret: true, FromIntegration: true,
-					Description: "Each agent's own API token, which the Atlassian integration hands it."},
-				{Name: "CONFLUENCE_USERNAME", FromIntegration: true,
-					Description: "Each agent's account email, which the Atlassian integration hands it."},
-				{Name: "CONFLUENCE_API_TOKEN", Secret: true, FromIntegration: true,
-					Description: "Each agent's own API token, which the Atlassian integration hands it."},
+				{Name: "JIRA_USERNAME", Description: "The account's email, each agent's own."},
+				{Name: "JIRA_API_TOKEN", Secret: true, Description: "That account's API token."},
+				{Name: "CONFLUENCE_USERNAME", Description: "The account's email, each agent's own."},
+				{Name: "CONFLUENCE_API_TOKEN", Secret: true, Description: "That account's API token."},
 			},
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "atlassian",
-			Docs:        "https://github.com/sooperset/mcp-atlassian",
-			ReadAt:      "2026-10-13",
-			// Read at this release: the tools the Jira, Confluence and turn
-			// engine pages name, the variables a seat sets, the five tools that
+			Auth:   []AuthMethod{AuthNone},
+			Docs:   "https://github.com/sooperset/mcp-atlassian",
+			ReadAt: "2026-10-13",
+			// Read at this release: the tools the turn engine's page
+			// names, the variables a seat sets, the five tools that
 			// read a file on the engine host, what an unset TOOLSETS serves,
 			// and the browse_url on an issue it returns.
 			Release:   "0.23.1",
 			Package:   "mcp-atlassian",
-			recognise: []recognition{{match: launches("mcp-atlassian"), keys: mcpAtlassianKeys}},
+			recognise: launches("mcp-atlassian"),
 		},
 		{
 			ID: "tavily", Name: "tavily", Title: "Tavily",
@@ -257,7 +251,7 @@ var curated = sync.OnceValue(func() []Entry {
 			// them advertises an annotation.
 			Release:   "0.2.22",
 			Package:   "tavily-mcp",
-			recognise: []recognition{{match: launches("tavily-mcp")}},
+			recognise: launches("tavily-mcp"),
 		},
 		{
 			ID: "postgres", Name: "postgres", Title: "PostgreSQL", Vendor: "postgresql",
@@ -275,7 +269,7 @@ var curated = sync.OnceValue(func() []Entry {
 			// name, DATABASE_URI and the restricted access mode.
 			Release:   "0.3.0",
 			Package:   "postgres-mcp",
-			recognise: []recognition{{match: launches("postgres-mcp")}},
+			recognise: launches("postgres-mcp"),
 		},
 	}
 })

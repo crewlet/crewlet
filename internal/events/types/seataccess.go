@@ -23,8 +23,8 @@ func init() {
 // vendor's own terms, exactly as the document stores them, and carry no
 // credential.
 type SeatAccessDriftRestored struct {
-	// Integration is the account's integration (`atlassian` for Jira and
-	// Confluence) and Lane the block the setting lives in.
+	// Integration is the account's integration and Lane the block the
+	// setting lives in.
 	Integration string `json:"integration"`
 	Lane        string `json:"lane"`
 

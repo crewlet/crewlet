@@ -37,9 +37,6 @@ func (e *Engine) KnowledgeBase() publish.Base {
 		out.Closed = "This company's pages are in Doclet, where your own assistant publishes a folder: connect it to /operator/mcp, " +
 			"and have it write each file with " + doclet.WritePageTool + "."
 	default:
-		if e.builtInWiki(backend, &out) {
-			break
-		}
 		wiki := e.moduleWiki()
 		if wiki == nil || wiki.Backend() != out.Backend {
 			out.Closed = "The connection " + out.Backend + " isn't ready on this node: finish connecting it."

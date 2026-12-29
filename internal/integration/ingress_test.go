@@ -1,7 +1,6 @@
 package integration_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
@@ -16,10 +15,7 @@ import (
 // healthy integration over deliveries that go nowhere.
 func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 	want := map[integration.Kind]integration.Ingress{
-		integration.KindJira:       integration.IngressEngine,
-		integration.KindConfluence: integration.IngressEngine,
-		integration.KindAtlassian:  integration.IngressNone,
-		integration.KindSSH:        integration.IngressNone,
+		integration.KindSSH: integration.IngressNone,
 	}
 	for _, kind := range integration.Kinds {
 		expect, listed := want[kind]
@@ -31,20 +27,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		}
 		if got := kind.Ingress(); got != expect {
 			t.Errorf("%s: ingress is %q, want %q", kind, got, expect)
-		}
-	}
-}
-
-// ONLY A SURFACE WHOSE DELIVERIES BECOME WORK IS ASKED FOR A PARSER: one that
-// only takes credentials sends nothing, and judged as ingesting it would read
-// as broken for ever on its integration's page.
-//
-// Mutation: take a kind out of Ingests' list, and it is asked for a parser.
-func TestOnlyASurfaceThatSendsWorkIngests(t *testing.T) {
-	sends := []integration.Kind{integration.KindJira, integration.KindConfluence}
-	for _, kind := range integration.Kinds {
-		if got, want := kind.Ingests(), slices.Contains(sends, kind); got != want {
-			t.Errorf("%s: ingests is %v, want %v", kind, got, want)
 		}
 	}
 }

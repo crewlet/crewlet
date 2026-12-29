@@ -124,14 +124,12 @@ func atlasAgentAnnotations(name string) (tools.Annotations, bool) {
 // evidenceOf is what a cited call is evidence of, read off its tool and where
 // the tool came from. THE CLOSED END IS NONE: a tool nobody listed here shows
 // text anybody could have written.
-func evidenceOf(c *config.Company, a turnctx.Answer) atlas.Evidence {
+func evidenceOf(c *config.Company, seat string, a turnctx.Answer) atlas.Evidence {
 	if server, ok := mcp.OriginServer(a.Origin); ok {
 		// A VENDOR'S OWN ANSWER, read with the seat's credential there: a
-		// per-seat server the company bound to a seat credential. Any other
-		// tool server may fetch a web page as readily as a fact.
-		if c != nil && slices.ContainsFunc(c.MCPServers, func(s config.MCPServer) bool {
-			return s.Name == server && len(s.SeatBindings()) > 0
-		}) {
+		// per-seat server that reads one of them. Any other tool server may
+		// fetch a web page as readily as a fact.
+		if c != nil && c.MCPCredentialIssuer(server, seat) != "" {
 			return atlas.EvidenceCall
 		}
 		return atlas.EvidenceNone
@@ -716,7 +714,7 @@ func (o *observing) ground(turn *turnctx.Turn, c *config.Company, seenIn string)
 		if len(missing) == 0 {
 			// THE CALL'S OWN TOOL, as the turn recorded it, never the name
 			// the agent typed: kept where it is a name a record keeps.
-			seen.Evidence = evidenceOf(c, answer)
+			seen.Evidence = evidenceOf(c, o.seat, answer)
 			if atlas.CitableTool(answer.Tool) {
 				seen.Tool = answer.Tool
 			}

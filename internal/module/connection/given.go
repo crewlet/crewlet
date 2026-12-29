@@ -67,7 +67,7 @@ func within(lane seataccess.Lane, want seataccess.Desired, seen seataccess.Obser
 	if len(seen.Scope) > 0 || reach != nil && reach.Required {
 		want.Scope = slices.DeleteFunc(slices.Clone(want.Scope), func(entry string) bool {
 			return !slices.ContainsFunc(seen.Scope, func(has string) bool {
-				return seataccess.ScopeKey(lane, has) == seataccess.ScopeKey(lane, entry)
+				return seataccess.ScopeKey(has) == seataccess.ScopeKey(entry)
 			})
 		})
 	}

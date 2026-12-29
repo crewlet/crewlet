@@ -189,13 +189,11 @@ func TestARefusedDocumentCarriesLocatedProblems(t *testing.T) {
 // refuses, so it is judged, and each judgement is checked for the value.
 func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 	t.Parallel()
-	const literal = "CONFLUENCELITERAL"
+	const literal = "AUTHORITYLITERAL"
 	s := newSurface(t)
 	s.seedStored(t, companyDoc, func(document map[string]any) {
-		integrations := document["integrations"].(map[string]any)
-		integrations["confluence"] = map[string]any{
-			"url": "https://example.atlassian.net/wiki", "webhook_token": literal,
-		}
+		ssh := document["integrations"].(map[string]any)["ssh"].(map[string]any)
+		ssh["provisioning"] = map[string]any{"certificate_authority": literal}
 	})
 	read := s.do(t, http.MethodGet, "/config", "", nil)
 	if read.Code != http.StatusOK {
@@ -215,7 +213,7 @@ func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 		for _, p := range body.Problems {
 			judged[p.Path] = true
 		}
-		if path := "integrations.confluence.webhook_token"; !judged[path] {
+		if path := "integrations.ssh.provisioning.certificate_authority"; !judged[path] {
 			t.Errorf("%s: nothing judged %s, so its message was never checked: %s", name, path, res.Body)
 		}
 		text := res.Body.String()
