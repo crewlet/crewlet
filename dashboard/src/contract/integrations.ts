@@ -175,7 +175,10 @@ export interface ReconcileStatus {
 export interface IntegrationRow {
   key: string;
   configured: boolean;
-  /** Where its app's events arrive, or null for a surface that is sent none, now or ever. */
+  /**
+   * Where its app's events arrive, or null for a surface that is sent none, now or
+   * ever. Left out where this node has not read its module, so cannot say.
+   */
   inbound_path?: string | null;
   /**
    * Deliveries that arrived at this row's own ingress — one delivery presented
