@@ -72,9 +72,9 @@ it asks about too, each domain's key on its own, so the floor class is never
 listed: a write waits for one request, where a listing is an index, a consumer
 and its deliveries. What one read of each kind costs is
 `BenchmarkAFloorRead`'s (`internal/coord/kv`): measured on a busy machine, one key
-is one API request, 0.12–0.13 ms at the median on a member and 0.22–0.26 ms through a
-leaf; a listing of the class is two and its deliveries, 0.98–1.15 ms and
-1.62–2.18 ms. The register's other classes are listed —
+is one API request, 0.10–0.18 ms at the median on a member and 0.24–0.29 ms through a
+leaf; a listing of the class is three and its deliveries, 1.02–1.17 ms and
+1.69–2.30 ms. The register's other classes are listed —
 by the node's own loops on their own clocks, and by the operator's gestures
 (the retention report, a readmission, a backup, a retirement), each once per
 gesture rather than once per request.
@@ -92,22 +92,32 @@ answering as the leader for up to twenty seconds, while they elect another after
 store on. Its answer to the index says when it last heard from each copy, and one that heard
 from no majority within three seconds is asked for again, as if there were no leader.
 
-**Until the leader hears from every member, another may answer beside it**: one back from
-such a cut does for a moment, and one replaced while its disk hangs for as long as that
-lasts. So while a member is away, a pass is taken only once its copy reaches the revision the
-index ended at, which an older leader's doesn't, and no key is read by itself unless its
-answer is newer than that. Such a pass takes up to a tenth of a second longer.
+**A pass shows that its copy is whole.** A leader that was replaced can answer beside the new
+one: for a moment once it is back from such a cut, and while its disk hangs for as long as
+that lasts, also when its copy was taken out of the stream meanwhile and no answer names it
+any more. So a pass counts only once its copy reaches the revision the index ended at, which
+an older leader's doesn't, and a key read by itself only where its answer is newer than that,
+or where an index that reaches as far no longer names it. Asked for a pass, both servers may
+deliver to its one listener. Each numbers its deliveries from one, so a number that goes back
+is a second server's, and that pass doesn't count either.
+A listing of the whole bucket meets the bucket's newest message anyway. One of some keys asks
+beside the index which key that message is on, and reads it along. Where it was removed since,
+another was written as the two were asked, or its value may be large and would cross a link,
+the consumer's heartbeat shows the end, a tenth of a second later.
 
 **Up to about two seconds are left.** Where only the link between the leader and the member elected
 in its place is cut, the old leader still hears from a majority, and leads on until a member
 that reaches both refuses its next heartbeat. One whose machine was paused leads on for its
-first moment. A listing then can lack what was written since the election.
+first moment. A listing then can lack what was written since the election. So can one whose keys
+were read one by one (below) while an older leader answered that no pass had met: the answer for
+one key doesn't say whose copy it is.
 
 **Nothing is mended in a pass.** One that did not come to its end, because its consumer was
 refused, went silent or lost a delivery, or because the leader moved, is thrown away and
 another is made. After three of those every key the index names is read from the leader by
 itself, sixteen at a time, and the log says so once a bucket
-(`coordination_listing_read_key_by_key`). While a member is away more passes are made instead,
+(`coordination_listing_read_key_by_key`). Where a pass met an older leader or a member is away,
+the answer for one key may be that leader's, so more passes are made instead,
 for as long as a read nobody answers is asked (below), and a listing still without one is
 **unavailable**. A broker whose server makes no such pass has every key read by
 itself then too, each as current as a read by key is.
@@ -417,7 +427,8 @@ needed. So:
 - **A listing is read from the leader's copy and certified against its key index.** The
   stream's per-subject index is read from the leader before the pass, and every key it
   names that the pass did not deliver is read with that leader get, before any row is
-  handed to the caller (see [the listing](#the-three-valued-answer) above). An index
+  handed to the caller (see [the listing](#the-three-valued-answer) above). One that holds
+  nothing by then has gone (aged, removed) since. An index
   a leaderless member answers from its own store names no leader, and is asked
   for again the same way: the third value once the election outlasts the bound,
   never a short list.
