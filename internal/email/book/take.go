@@ -40,7 +40,7 @@ const (
 // the door, the words of the checks and the lines of other mail servers.
 func Reasons(out bool) []string {
 	if out {
-		return []string{ReasonStopped, ReasonSilent, ReasonBroken, ReasonNotRewritten, ReasonTries, ReasonUnfit, ReasonLeft,
+		return []string{ReasonStopped, ReasonSilent, ReasonBroken, ReasonNotRewritten, ReasonTries, ReasonTwice, ReasonUnfit, ReasonLeft,
 			ReasonUnread, ReasonDomain, ReasonGone, ReasonFull, ReasonSpam, ReasonUnsaid, ReasonNoRoom, ReasonNoAnswer,
 			ReasonSentence}
 	}

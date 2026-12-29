@@ -882,7 +882,12 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 		"deleted":  {before: "somebody deleted it", want: "deleted", over: true},
 		"one that did not arrive": {before: "the same call has run, and it did not arrive", want: "not_delivered", over: true,
 			says: "passed its check and did not arrive"},
-		"one that may have": {before: "the same call has run, and nobody can tell", want: "unsure", over: true, says: "may have arrived"},
+		"one that may have": {before: "the same call has run, and nobody can tell", want: "unsure", over: true,
+			says: "may have arrived, and nobody can tell: the mail server it went to took all of it twice"},
+		"one whose next copy was refused": {before: "the same call has run, and its second copy was refused", want: "unsure", over: true,
+			says: "took all of it once, and gave no answer. At the next try the answer was no. It is not sent again."},
+		"one that stands there and may have": {before: "another call has run, and its second copy was refused", want: "unsure", over: true,
+			says: "That answer may have arrived, and nobody can tell: a mail server took all of it, and gave no answer. It is not sent again."},
 		// Who has an answer gets no sentence, and who gets it got it because one was stopped.
 		"one more that is stopped": {word: email.WordStop, before: "it is one more", want: "stopped", over: true,
 			says: "Whoever still waits for an answer gets a fixed sentence"},
@@ -903,15 +908,21 @@ func TestStoppedAndSavedEndTheTurn(t *testing.T) {
 					args["another"] = true
 				case "other words were stopped":
 					m.checkedAs(email.WordStop, turnNow, map[string]any{"text": "Our plan for January."})
-				case "the same call has run, and it did not arrive", "the same call has run, and nobody can tell":
+				case "the same call has run, and it did not arrive", "the same call has run, and nobody can tell",
+					"the same call has run, and its second copy was refused", "another call has run, and its second copy was refused":
 					m.checkedAs(email.WordSend, turnNow, args)
 					o := email.Outcome{State: email.StateUndelivered, Reason: "550"}
 					if c.want == "unsure" {
-						o = email.Outcome{Unsure: true}
-						m.leaves(m.ours()[0].ID, o)
+						m.leaves(m.ours()[0].ID, email.Outcome{Unsure: true})
 						m.set(func(m *mails) { m.ahead += time.Hour }) // by when it is tried once more
 					}
+					if strings.HasSuffix(c.before, "nobody can tell") {
+						o = email.Outcome{Unsure: true}
+					}
 					m.leaves(m.ours()[0].ID, o)
+					if strings.HasPrefix(c.before, "another call") {
+						args = map[string]any{"text": "It left on Monday."}
+					}
 				case "a day has gone by":
 					time.Sleep(24*time.Hour + time.Minute)
 					m.must(m.End(t.Context(), in.ID, "", email.Outcome{State: email.StateClosed}))

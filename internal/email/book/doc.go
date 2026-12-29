@@ -85,7 +85,9 @@
 //
 // A connection that breaks behind the last byte leaves open whether the email arrived. It
 // goes once more then, since a lost answer is worse than one that comes twice, and never a
-// third time. [Ahead] counts a copy before it goes, so that is so whatever dies.
+// third time. [Ahead] counts a copy before it goes, so that is so whatever dies. WHERE ONE MAY
+// HAVE ARRIVED, NOBODY SAYS THAT NONE DID: whatever ends the email then leaves it unsure, their
+// server's no to the next copy too, and its agent hears why no other one goes.
 //
 // # What comes back
 //

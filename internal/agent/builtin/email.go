@@ -616,8 +616,7 @@ func (m mailing) standing(s email.Standing) emailStanding {
 	case email.StateUndelivered:
 		return emailStanding{"not_delivered", is + " passed its check and did not arrive. It is not sent again."}
 	case email.StateUnsure:
-		return emailStanding{"unsure", is + " may have arrived, and nobody can tell: the mail server it went to gave no answer. It is " +
-			"not sent again."}
+		return emailStanding{"unsure", is + " may have arrived, and nobody can tell: " + emailwake.Taken(s) + " It is not sent again."}
 	case email.StateStopped:
 		if m.begins() {
 			return emailStanding{"stopped", is + " will not leave, and nobody gets it: " + emailwake.Stopped(s) + tellWhoAsked}

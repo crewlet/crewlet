@@ -27,8 +27,10 @@ const (
 	ReasonBroken = "broken"
 	// ReasonNotRewritten is one whose agent wrote no other words for a day.
 	ReasonNotRewritten = "not_rewritten"
-	// ReasonTries is one that was tried until nobody would try any longer.
+	// ReasonTries is one that was tried until nobody would try any longer, and ReasonTwice one of
+	// which two copies may have arrived.
 	ReasonTries = "tries"
+	ReasonTwice = "twice"
 	// ReasonUnfit is one that no server can take as it is written.
 	ReasonUnfit = "unfit"
 	// ReasonLeft is one to a colleague at an address that nobody active in the company has any
@@ -281,7 +283,7 @@ func (d *decision) claimTry(r *Row, by string) error {
 		// Its text, its signature and its return address are of a domain that is no longer
 		// the company's. The fixed sentence has none of that before it is tried.
 		r.Reason = ReasonDomain
-		return lost(d.over(r, email.StateDropped))
+		return lost(d.over(r, r.orUnsure(email.StateDropped)))
 	case r.spent():
 		return lost(d.over(r, r.end()))
 	case written && r.Sent.IsZero() && (r.Word != email.WordSend || !d.l.fresh(r.Asked, wordSends)):
@@ -339,13 +341,21 @@ func (d *decision) mayGo(r Row) (promises []Row, room email.Room, err error) {
 // spent is whether r is not tried again.
 func (r Row) spent() bool { return r.Copies >= maxCopies || r.Tries >= maxTries }
 
-// end is what became of a spent r. Where a copy may have arrived, nobody says that none did.
+// end is what became of a spent r.
 func (r *Row) end() email.State {
+	if r.Reason = ReasonTries; r.Copies >= maxCopies {
+		r.Reason = ReasonTwice
+	}
+	return r.orUnsure(email.StateUndelivered)
+}
+
+// orUnsure is none, which says that no copy of r arrived, or unsure. WHERE ONE MAY HAVE, NOBODY SAYS
+// THAT NONE DID: its agent would write the same again.
+func (r *Row) orUnsure(none email.State) email.State {
 	if r.Copies > 0 {
 		return email.StateUnsure
 	}
-	r.Reason = ReasonTries
-	return email.StateUndelivered
+	return none
 }
 
 // wait is how long after so many tries the next one is.
@@ -794,6 +804,7 @@ func (d *decision) givenUp(r *Row, _ string, o email.Outcome) error {
 	case !d.l.due(*r):
 		return email.ErrLost // Somebody has claimed it since.
 	case r.Copies > 0:
+		r.Reason = o.Reason
 		return d.over(r, email.StateUnsure)
 	}
 	return d.stopped(r, o.Reason)
@@ -884,7 +895,7 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) (err error) {
 			r.Reason = ReasonGone
 			d.block = append(d.block, Block{Address: r.Keys.Address, Why: ReasonGone})
 		}
-		return d.over(r, email.StateUndelivered)
+		return d.over(r, r.orUnsure(email.StateUndelivered))
 	case o.State != "" && o.State != email.StateWaiting:
 		return errors.New("book: a try to deliver ends delivered or undelivered, or is made again")
 	case r.spent():

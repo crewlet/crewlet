@@ -454,6 +454,7 @@ var saidOut = map[string]string{
 	book.ReasonSilent:       "The check gave no word about it, however often it was asked.",
 	book.ReasonBroken:       "Each server that checked it broke off.",
 	book.ReasonTries:        "It was tried for five days.",
+	book.ReasonTwice:        "A mail server took two copies of it and gave no answer, and a third never goes.",
 	book.ReasonDomain:       "It was written from a mail domain that the agents have no longer.",
 	book.ReasonUnfit:        "Crewlet can't send it as it is written.",
 	book.ReasonLeft:         "It was for a colleague who has left the company since, or has another address.",

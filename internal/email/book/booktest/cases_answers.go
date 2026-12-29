@@ -40,6 +40,7 @@ var answerCases = []suiteCase{
 	{"ARewriteNobodyTakesUpEnds", aRewriteNobodyTakesUpEnds},
 	{"AStoppedAnswerIsTheSentenceAtOnce", aStoppedAnswerIsTheSentence},
 	{"AThirdCopyNeverLeaves", aThirdCopyNeverLeaves},
+	{"WhereACopyMayHaveArrivedNobodySaysThatNoneDid", whereACopyMayHaveArrived},
 	{"ACheckWithoutAWordIsAskedAgainAndThenStops", aCheckWithoutAWord},
 	{"WhatIsCheckedInVainIsAskedLessAndLessAndThenStops", whatIsCheckedInVain},
 	{"WhatNobodyCanReadOrGetIsGivenUp", whatNobodyCanReadOrGet},
@@ -965,6 +966,83 @@ func aThirdCopyNeverLeaves(w *world) {
 	w.is(id, email.StateWaiting)
 	if m := w.message(in.ID); m.AnswerBy.IsZero() {
 		w.Error("its writer is owed nothing any more")
+	}
+}
+
+// WHERE A COPY MAY HAVE ARRIVED, NOBODY SAYS THAT NONE DID, whatever keeps the next one from going:
+// their server says no to it, the company has moved to another mail domain, or a colleague has left.
+// Its agent hears that with the reason, and writes the same again only where it is asked to. An
+// address that does not exist is still one that nobody writes to first.
+func whereACopyMayHaveArrived(w *world) {
+	at := 0
+	broke := func(from email.Party) (in email.Message, id uuid.UUID) {
+		in = w.taken(from, "maya")
+		id = w.written(w.draft(in))
+		w.check(id, email.WordSend)
+		_, by := w.claim(id)
+		w.must(w.book.Ahead(w.Context(), id, by), "the last bytes")
+		w.end(id, by, email.Outcome{Unsure: true})
+		w.pass(5 * time.Minute)
+		return in, id
+	}
+	refused := func(o email.Outcome, ahead bool) func(id uuid.UUID) {
+		return func(id uuid.UUID) {
+			_, by := w.claim(id)
+			if ahead {
+				w.must(w.book.Ahead(w.Context(), id, by), "the last bytes")
+			}
+			w.end(id, by, o)
+		}
+	}
+	no := email.Outcome{State: email.StateUndelivered, Reason: "550 5.7.1 a duplicate"}
+	dead := email.Outcome{State: email.StateUndelivered, Dead: true, Reason: "550 no such user"}
+	for name, c := range map[string]struct {
+		next   func(id uuid.UUID)
+		reason string
+	}{
+		"a no behind its last bytes":     {refused(no, true), no.Reason},
+		"a no before them":               {refused(no, false), no.Reason},
+		"an address that does not exist": {refused(dead, false), book.ReasonGone},
+		"another mail domain": {func(id uuid.UUID) {
+			w.set(func(l *book.Limits) { l.Domain = "new.example.com" })
+			w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "late")), "a claim of an email from the old domain")
+			w.set(func(l *book.Limits) { l.Domain = domain })
+		}, book.ReasonDomain},
+		"a colleague who has left": {func(id uuid.UUID) {
+			w.end(id, "", email.Outcome{State: email.StateStopped, Reason: book.ReasonLeft})
+		}, book.ReasonLeft},
+	} {
+		at++
+		from := outsider(fmt.Sprintf("w@broke%d.example", at))
+		in, id := broke(from)
+		c.next(id)
+		if m := w.message(id); m.State != email.StateUnsure || m.Reason != c.reason || !w.isDue(id) {
+			w.Errorf("%s: it is %q for %q, and its agent hears of it: %v", name, m.State, m.Reason, w.isDue(id))
+		}
+		if s := w.write(w.draft(in)); s.ID != id || s.Reason != book.ReasonStands {
+			w.Errorf("%s: its agent writes the same again: %s", name, words(s))
+		}
+		if s := w.write(w.unasked("ben", from)); (s.Reason == book.ReasonGone) != (c.reason == book.ReasonGone) {
+			w.Errorf("%s: an email that nobody asked for goes there: %s", name, words(s))
+		}
+	}
+
+	// THE SAME WHERE NO ONE IS LEFT TO SAY SO: it was tried in vain for days, or both copies went.
+	_, id := broke(tom)
+	for w.message(id).State == email.StateWaiting {
+		_, by := w.claim(id)
+		w.end(id, by, email.Outcome{Reason: "busy"})
+		w.pass(3 * time.Hour)
+	}
+	if m := w.message(id); m.State != email.StateUnsure || m.Reason != book.ReasonTries {
+		w.Errorf("tried for days, with one copy out, it is %q for %q", m.State, m.Reason)
+	}
+	_, id = broke(eve)
+	_, by := w.claim(id)
+	w.must(w.book.Ahead(w.Context(), id, by), "the last bytes")
+	w.end(id, by, email.Outcome{Unsure: true})
+	if m := w.message(id); m.State != email.StateUnsure || m.Reason != book.ReasonTwice {
+		w.Errorf("with two copies out it is %q for %q", m.State, m.Reason)
 	}
 }
 
