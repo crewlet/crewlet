@@ -7,11 +7,8 @@ import (
 )
 
 // KindName is an integration as its vendor names itself, for a sentence a
-// person reads: Atlassian for the account Jira and Confluence share.
+// person reads.
 func KindName(kind integration.Kind) string {
-	if kind == integration.KindAtlassian {
-		return "Atlassian"
-	}
 	if lanes := LanesOf(kind); len(lanes) == 1 {
 		return LaneName(lanes[0])
 	}

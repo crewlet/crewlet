@@ -312,11 +312,12 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 			[]coord.NodePositions{holder("")}, statelog.StopNotInstalled},
 		"one that did not, and a donor at its limit": {&statelog.NoOffer{Unfit: true, Busy: true}, nil, ""},
 
-		"the peer's loop has not said":     {unready("holder"), []coord.NodePositions{holder("")}, ""},
-		"it is catching up":                {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
-		"it is starting":                   {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
-		"it counted nobody to donate to":   {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
-		"it holds one too young to retake": {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
+		"the peer's loop has not said":      {unready("holder"), []coord.NodePositions{holder("")}, ""},
+		"it is catching up":                 {unready("holder"), []coord.NodePositions{holder(statelog.SkipLagging)}, ""},
+		"it is starting":                    {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnhydrated)}, ""},
+		"a beat hasn't judged its new rows": {unready("holder"), []coord.NodePositions{holder(statelog.SkipUnjudged)}, ""},
+		"it counted nobody to donate to":    {unready("holder"), []coord.NodePositions{holder(statelog.SkipSoleNode)}, ""},
+		"it holds one too young to retake":  {unready("holder"), []coord.NodePositions{holder(statelog.SkipRecent)}, ""},
 		"a later reanchor passed it, and it adopts by itself": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipGenerationPassed)}, ""},
 		// OF ANOTHER LOG: the reanchor that brought it here dropped the reason it
@@ -344,8 +345,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 	}
 	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
-	if got := len(statelog.SkipReasons); got != 12 {
-		t.Errorf("%d reasons a node takes no snapshot, want the 12 judged here", got)
+	if got := len(statelog.SkipReasons); got != 13 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 13 judged here", got)
 	}
 	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
 		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)

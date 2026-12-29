@@ -79,6 +79,11 @@ var (
 	codexAnswered  = codexLine(`"token_usage_record","payload":{"turn_id":"t","response_id":"r","session_id":"` + fixtureSession + `","root_turn_id":"t","usage":{"input_tokens":5,"output_tokens":1}}`)
 	codexCompacted = codexLine(`"compacted","payload":{"message":""}`)
 	codexFinished  = codexLine(`"event_msg","payload":{"type":"task_complete","turn_id":"t"}`)
+	codexStopped   = codexLine(`"event_msg","payload":{"type":"turn_aborted","turn_id":"t"}`)
+	codexTold      = codexNotification(codexSubAgent) + "\n"
+	codexMessaged  = codexDelivery("/root/kid") + "\n"
+	codexCutOff    = codexLine(`"response_item","payload":{"type":"custom_tool_call_output","id":"o","call_id":"c","output":"aborted by user after 1.1s"}`)
+	codexCutOffRun = codexLine(`"response_item","payload":{"type":"function_call_output","id":"o","call_id":"c","output":"Wall time: 1.1 seconds\naborted by user"}`)
 )
 
 // qwenLifecycle is Qwen Code's word of one request's start or end in its stream.
@@ -112,15 +117,26 @@ var endedRows = map[string]endedRow{
 	}, open: map[string]string{"asked": codexContext + codexAsked, "asked after a tool": codexContext + codexAsked + codexCalls + codexAnswered + codexOutput,
 		"asked after its last tool": codexContext + codexCalls + codexCalls + codexAnswered + codexOutput + codexOutput,
 		"asked for a message":       codexContext + codexAsked + codexAnswered + codexAsked,
+		"asked for a sub-agent":     codexContext + codexAsked + codexAnswered + codexTold,
+		"asked for its message":     codexContext + codexAsked + codexAnswered + codexMessaged,
+		"asked once stopped":        codexContext + codexCalls + codexAnswered + codexCutOff + codexStopped + codexStarted + codexContext + codexMessaged,
 		"asked after a compaction":  codexContext + codexAsked + codexAnswered + codexCompacted + codexContext,
 		// All Codex 0.171.0 recorded of a turn killed as it waited on that request.
 		"in a compaction before its turn": codexStarted + codexContext + codexAsked + codexAnswered + codexFinished + codexStarted},
 		over: map[string]string{"in a tool": codexContext + codexAsked + codexCalls + codexAnswered,
-			"in one of two tools":       codexContext + codexCalls + codexCalls + codexAnswered + codexOutput,
-			"stopped in a tool":         codexContext + codexCalls + codexAnswered + codexAborted,
-			"compacted, then in a tool": codexStarted + codexAnswered + codexCompacted + codexContext + codexAsked + codexCalls + codexAnswered,
-			"stopped once answered":     codexContext + codexAsked + codexAnswered + codexAborted,
-			"refused":                   codexContext + codexAsked + codexFinished, "answered": codexContext + codexAsked + codexAnswered}},
+			"in one of two tools":         codexContext + codexCalls + codexCalls + codexAnswered + codexOutput,
+			"stopped in a tool":           codexContext + codexCalls + codexAnswered + codexAborted,
+			"stopped by its caller":       codexContext + codexCalls + codexAnswered + codexCutOff + codexStopped,
+			"its command stopped":         codexContext + codexCalls + codexAnswered + codexCutOffRun + codexStopped,
+			"stopped beside a tool's end": codexContext + codexCalls + codexCalls + codexAnswered + codexCutOff + codexOutput + codexStopped,
+			"compacted, then in a tool":   codexStarted + codexAnswered + codexCompacted + codexContext + codexAsked + codexCalls + codexAnswered,
+			"stopped once answered":       codexContext + codexAsked + codexAnswered + codexAborted,
+			// Codex writes a sub-agent's end into its caller's rollout as it comes, a turn of it open or not.
+			"told of a sub-agent past its turn": codexStarted + codexContext + codexAsked + codexAnswered + codexFinished + codexTold,
+			"told of a sub-agent past its stop": codexContext + codexAsked + codexAnswered + codexAborted + codexStopped + codexTold,
+			"messaged as its turn ends":         codexContext + codexAsked + codexAnswered + codexMessaged + codexFinished,
+			"messaged past its turn":            codexStarted + codexContext + codexAsked + codexAnswered + codexFinished + codexMessaged,
+			"refused":                           codexContext + codexAsked + codexFinished, "answered": codexContext + codexAsked + codexAnswered}},
 	executor.KimiName: {in: func(p executor.Paths) []string {
 		agents := p.KimiSessions() + "/wd_1/session_1/agents"
 		return []string{agents + "/main/wire.jsonl", agents + "/agent-0/wire.jsonl"}
@@ -549,6 +565,52 @@ func TestACodexSubAgentInAToolLeavesItsRunsSpendExact(t *testing.T) {
 			res.SubagentGap != types.SubagentCut {
 			t.Errorf("%s: charged %d in, %d out, marked %q (%q), sub-agents %q; want 15510, 307, %q (%q), cut", name, res.InputTokens,
 				res.OutputTokens, res.SpendGap, res.SpendGapWhy, res.SubagentGap, c.gap, c.why)
+		}
+	}
+}
+
+// A CODEX SUB-AGENT'S OWN LINES ALONE SAY WHAT IT ASKED, off what 0.180.0 wrote of two of its
+// own models' (v2): their rollouts open with a copy of their caller's, the messages it asked
+// on among them. One its caller stopped in a tool asked nothing past it, nor did one with no
+// line of its own: either run is charged exactly.
+//
+// Mutations, each red: read the rollout whole; take a stopped tool's result for one asked on.
+func TestACodexSubAgentsOwnLinesAloneSayWhatItAsked(t *testing.T) {
+	t.Parallel()
+	h := harnessOf(t, executor.CodexName)
+	// Its recorded first line stands, [recordsAdded] putting one before codexSubAgent's alone.
+	const kid = "0b5e0000-0000-4000-8000-00000000000d"
+	for name, c := range map[string]struct {
+		recorded string
+		own      bool
+		in, out  int
+	}{
+		"stopped in a tool by its caller": {"stopped", true, 29000, 290},
+		"with no line of its own":         {"left", false, 28000, 280},
+	} {
+		read := func(kind string) []string {
+			raw, err := os.ReadFile(filepath.Join("testdata", "codex", "0.180.0", "copied", c.recorded+"."+kind+".rollout.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.SplitAfter(string(raw), "\n")
+		}
+		sub := read("subagent")
+		if begins := slices.IndexFunc(sub, func(l string) bool { return strings.Contains(l, `"turn_id":"u"`) }); begins < 2 {
+			t.Fatalf("%s: its own turn begins at line %d, with no copy before it", name, begins)
+		} else if !c.own {
+			sub = sub[:begins]
+		}
+		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+			in := endedRows[executor.CodexName].in(p)
+			return map[string]string{in[0]: strings.Join(read("main"), ""), strings.ReplaceAll(in[1], codexSubAgent, kid): strings.Join(sub, ""),
+				p.CodexServerLog(): codexStepped("t", "t", "t")}
+		})
+		runner, b := reportedRun(t, h, statedStream(executor.CodexName)+"\n"+subagentsWant(1, 0, 0)+"\n"+added)
+		res, _ := collectedFrom(t, runner, b, nil)
+		if res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGap != "" || res.SubagentGap != "" {
+			t.Errorf("%s: charged %d in, %d out, marked %q (%q), sub-agents %q; want %d, %d and no mark", name, res.InputTokens,
+				res.OutputTokens, res.SpendGap, res.SpendGapWhy, res.SubagentGap, c.in, c.out)
 		}
 	}
 }

@@ -112,6 +112,7 @@ import { matchesRow } from "~/app/keymap.ts";
 import { useToastClearOf } from "~/app/toastInset.tsx";
 import { MAX_BODY_BYTES } from "~/contract/chat.ts";
 import { textBudget, type TextBudget } from "~/lib/format.ts";
+import { useLinkHosts } from "~/lib/linkHosts.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useQuiet } from "~/lib/useQuiet.ts";
 import { STORAGE_KEYS } from "~/lib/storage.ts";
@@ -274,6 +275,7 @@ export function Composer({
   statusBusy = false,
 }: ComposerProps) {
   const scope = useRoomScope();
+  const hosts = useLinkHosts();
   const nav = useChatNav();
   const names = useChatNames();
   const assistant = useAssistantControl();
@@ -339,7 +341,7 @@ export function Composer({
       channelID,
       ...(threadRoot ? { threadRoot } : {}),
       body,
-      links: previewLinks(body),
+      links: previewLinks(body, hosts),
     });
     setValue("");
     onTyping?.(false);

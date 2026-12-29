@@ -26,7 +26,7 @@ func encodedRawWebhookSize(t *testing.T, filler string) int {
 		t.Fatalf("fixture is not a JSON object: %v", err)
 	}
 	ev := events.New(types.RawWebhook{Body: body, BodyRaw: raw}, events.NewTrace())
-	ev.Source = "jira"
+	ev.Source = "tracker"
 	encoded, err := json.Marshal(ev)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -49,7 +49,7 @@ func TestAnOversizedDeliveryIsRefusedPermanently(t *testing.T) {
 	e := newEdge(t)
 	e.published.fail(fmt.Errorf("publish: %w", queue.ErrTooLarge))
 
-	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
+	res := e.post(t, "/webhooks/tracker", commentBody, signed(commentBody))
 	if res.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("got %d, want 413: a delivery too large to publish must not be "+
 			"reported as a transient outage, or the provider retries it forever",
@@ -69,7 +69,7 @@ func TestATransientPublishFailureStillAsksForARetry(t *testing.T) {
 	e := newEdge(t)
 	e.published.fail(errors.New("nats: connection closed"))
 
-	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
+	res := e.post(t, "/webhooks/tracker", commentBody, signed(commentBody))
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503 — a broker that is down comes back", res.Code)
 	}
@@ -122,18 +122,18 @@ func TestBothOversizeRefusalsAnswerTheOneCode(t *testing.T) {
 	}{
 		{"too large to publish", func(e *edge) ([]byte, map[string]string) {
 			e.published.fail(fmt.Errorf("publish: %w", queue.ErrTooLarge))
-			return issueBody, jiraDelivery(issueBody, "jira-secret")
+			return commentBody, signed(commentBody)
 		}},
 		{"too large to read", func(*edge) ([]byte, map[string]string) {
 			big := []byte(strings.Repeat("x", webhooks.MaxBodyBytes+1))
-			return big, jiraDelivery(big, "jira-secret")
+			return big, signed(big)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEdge(t)
 			body, headers := tc.body(e)
-			res := e.post(t, "/webhooks/jira", body, headers)
+			res := e.post(t, "/webhooks/tracker", body, headers)
 			if res.Code != http.StatusRequestEntityTooLarge {
 				t.Fatalf("got %d, want 413: %s", res.Code, res.Body.String())
 			}

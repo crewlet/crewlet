@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // Coordination is a connection to the fleet's broker for a process that needs
@@ -27,6 +28,10 @@ type Coordination struct {
 	js    jetstream.JetStream
 	owned *embeddedServer
 	where string
+
+	// timing and memory are what it asks a stream's room by ([Coordination.StreamBudget]).
+	timing jsprovision.Timing
+	memory bool
 }
 
 // OpenCoordination reaches the broker cfg describes for its coordination store
@@ -52,7 +57,7 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 			conn.Close()
 			return nil, fmt.Errorf("open jetstream: %w", err)
 		}
-		return &Coordination{conn: conn, api: cfg.API(), js: js,
+		return &Coordination{conn: conn, api: cfg.API(), js: js, timing: cfg.Clustered().Timing(),
 			where: "the external broker at " + serverAddresses(cfg.URL)}, nil
 	}
 
@@ -60,7 +65,8 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start embedded nats: %w", err)
 	}
-	c := &Coordination{owned: e, api: cfg.API(), where: "this node's broker on " + cfg.StoreDir}
+	c := &Coordination{owned: e, api: cfg.API(), where: "this node's broker on " + cfg.StoreDir,
+		timing: cfg.Clustered().Timing(), memory: storageFor(cfg) == jetstream.MemoryStorage}
 	if err := c.connect(); err != nil {
 		c.Close()
 		return nil, err

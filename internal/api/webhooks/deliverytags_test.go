@@ -12,10 +12,9 @@ import (
 // rowOf files one delivery's record exactly as the node's publish listener
 // does, so these cases assert the ROW a listing returns rather than the record
 // on its way to becoming one.
-func rowOf(t *testing.T, route, source, label, handle, key string, raw []byte) store.EventRecord {
+func rowOf(t *testing.T, source, handle, key string, raw []byte) store.EventRecord {
 	t.Helper()
-	ev := events.New(webhooks.DeliveryRecordForTest(route, label, handle, key, raw),
-		events.TraceContext{})
+	ev := events.New(webhooks.DeliveryRecordForTest(source, handle, key, raw), events.TraceContext{})
 	ev.Source = source
 	row, ok := observe.Record(ev)
 	if !ok {
@@ -32,7 +31,7 @@ func rowOf(t *testing.T, route, source, label, handle, key string, raw []byte) s
 // one payload fetch per row.
 func TestADeliveryRowNamesTheSeatItWasFor(t *testing.T) {
 	t.Parallel()
-	got := rowOf(t, "slack", "slack", "webhook:message", "agent-swe", "d-42", []byte(`{"a":1}`)).Tags
+	got := rowOf(t, "slack", "agent-swe", "d-42", []byte(`{"a":1}`)).Tags
 	// `recipient` is one of the four keys the event store indexes as a
 	// PARTY, so this is also what makes `events?agent=agent-swe` return
 	// what reached that seat from outside.
@@ -51,13 +50,13 @@ func TestADeliveryRowNamesTheSeatItWasFor(t *testing.T) {
 // the party index under the empty string.
 func TestADeliveryAddressedToNobodyCarriesNoEmptyTag(t *testing.T) {
 	t.Parallel()
-	got := rowOf(t, "gitlab", "gitlab", "webhook:push", "", "", []byte(`{}`)).Tags
+	got := rowOf(t, "gitlab", "", "", []byte(`{}`)).Tags
 	for _, key := range []string{"recipient", "delivery_key"} {
 		if _, present := got[key]; present {
 			t.Errorf("tags = %v, want no %s key at all", got, key)
 		}
 	}
-	got = rowOf(t, "gitlab", "gitlab", "webhook:push", "", "d-7", []byte(`{}`)).Tags
+	got = rowOf(t, "gitlab", "", "d-7", []byte(`{}`)).Tags
 	if _, present := got["recipient"]; present {
 		t.Errorf("tags = %v, want no recipient key at all", got)
 	}
@@ -66,35 +65,32 @@ func TestADeliveryAddressedToNobodyCarriesNoEmptyTag(t *testing.T) {
 	}
 }
 
-// A HASH THIS EDGE DERIVED IS NOT THE PROVIDER'S ID. The Forge relay
-// and an Atlassian build without the identifier header send no id, and the edge
-// dedupes on a hash of the bytes instead; tagged as the provider's id, that
+// A HASH THIS EDGE DERIVED IS NOT THE PROVIDER'S ID. Some apps
+// send no id, and the edge dedupes on a hash of the bytes instead; tagged as the provider's id, that
 // hash drew under "Provider id" on the deliveries panel as though the provider
 // had minted it.
 func TestABodyHashIsNotTheProvidersID(t *testing.T) {
 	t.Parallel()
-	got := rowOf(t, "forge", "jira", "forge:avi:jira:created:issue", "", "body:0123abcd", []byte(`{}`)).Tags
+	got := rowOf(t, "tracker", "", "body:0123abcd", []byte(`{}`)).Tags
 	if _, present := got["delivery_key"]; present {
 		t.Errorf("tags = %v, want no delivery_key: a body hash is the edge's dedupe key", got)
 	}
 }
 
 // THE ROW IS THE DELIVERY AS IT HAS ALWAYS BEEN — filed under the provider's
-// own label, with the provider's exact bytes as its payload — and it names the
-// ROUTE that authenticated it, which on the Forge relay is not its source.
+// own label, with the provider's exact bytes as its payload.
 func TestADeliveryRowIsFiledUnderItsLabelWithTheProvidersBytes(t *testing.T) {
 	t.Parallel()
 	raw := []byte(`{ "issue" : {"key":"ENG-1"} }`)
-	row := rowOf(t, "forge", "jira", "forge:avi:jira:created:issue", "", "", raw)
-	if row.Type != "forge:avi:jira:created:issue" {
+	row := rowOf(t, "tracker", "", "", raw)
+	if row.Type != "webhook:tracker" {
 		t.Errorf("row type = %q, want the delivery's label", row.Type)
 	}
 	if string(row.Payload) != string(raw) {
 		t.Errorf("row payload = %s, want the provider's exact bytes %s", row.Payload, raw)
 	}
-	if row.Source != "jira" || row.Tags["route"] != "forge" {
-		t.Errorf("source %q, route %q: want the payload's integration and the relay that "+
-			"authenticated it", row.Source, row.Tags["route"])
+	if row.Source != "tracker" {
+		t.Errorf("source = %q, want the connection's name", row.Source)
 	}
 	if row.Category != events.WebhookCategory {
 		t.Errorf("category = %q, want %q", row.Category, events.WebhookCategory)

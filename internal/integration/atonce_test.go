@@ -214,21 +214,18 @@ func TestNoMoreThanAFewSurfacesAreVisitedTogether(t *testing.T) {
 }
 
 // WHAT RESTS ON ONE SURFACE IS VISITED ONE AFTER ANOTHER, that one first, whatever their names
-// say: Atlassian makes the accounts that Jira and Confluence sign in as, and a module's
-// products share a guard with the connection they rest on. Nothing else waits for them, and
-// a sweep passes over all of them while one is at work.
+// say: a module's products share a guard with the connection they rest on. Nothing else
+// waits for them, and a sweep passes over all of them while one is at work.
 //
 // Mutation: give each a place of its own, keep the order of their names, or begin a visit
 // beside a row at work, and this goes red.
 func TestWhatRestsOnOneSurfaceIsVisitedOneAfterAnother(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		p := holding("suite", "mail", KindAtlassian)
-		p.rests = map[Kind]Kind{
-			"ads": "suite", "docs": "suite", "mail": "suite", KindJira: KindAtlassian, KindConfluence: KindAtlassian,
-		}
+		p := holding("suite", "mail")
+		p.rests = map[Kind]Kind{"ads": "suite", "docs": "suite", "mail": "suite"}
 		store := newStore(State{Kind: "docs", Module: "app", NextAttemptAt: time.Now().Add(time.Minute)})
-		w := looped(t, p, store, nil, []Kind{"ads", "desk", "docs", "mail", "suite"}, KindConfluence, KindJira, KindAtlassian)
+		w := looped(t, p, store, nil, []Kind{"ads", "desk", "docs", "mail", "suite"}, KindSSH)
 		w.Start(t.Context())
 		defer w.Stop()
 		visited := func(when string, want ...Kind) {
@@ -243,8 +240,8 @@ func TestWhatRestsOnOneSurfaceIsVisitedOneAfterAnother(t *testing.T) {
 			}
 		}
 		visited("at first", "suite")
-		if p.begun("desk") != 1 || p.begun(KindAtlassian) != 1 || p.begun(KindJira)+p.begun(KindConfluence) != 0 {
-			t.Errorf("while the first of each row is at work the passes began at %v", p.order)
+		if p.begun("desk") != 1 || p.begun(KindSSH) != 1 {
+			t.Errorf("while the suite is at work the passes began at %v", p.order)
 		}
 		p.hold["suite"] <- nil
 		visited("with the suite done", "suite", "ads", "mail")
@@ -273,8 +270,8 @@ func TestWhatRestsOnOneSurfaceIsVisitedOneAfterAnother(t *testing.T) {
 // Mutation: drop what the stopped sweep had left, at either place it stops, and this goes red.
 func TestASavesLookOutlivesASweepThatStops(t *testing.T) {
 	t.Parallel()
-	own, connected := []Kind{KindAtlassian, KindJira}, []Kind{"app-1", "app-2"}
-	all := slices.Concat(own, connected)
+	connected := apps(3)
+	all := append([]Kind{KindSSH}, connected...)
 	for lost := 2; lost <= 5; lost++ {
 		synctest.Test(t, func(t *testing.T) {
 			var claims int
@@ -289,8 +286,8 @@ func TestASavesLookOutlivesASweepThatStops(t *testing.T) {
 				rows = append(rows, State{Kind: kind, NextAttemptAt: time.Now().Add(24 * time.Hour)})
 			}
 			p := holding()
-			p.rests = map[Kind]Kind{KindJira: KindAtlassian}
-			w := looped(t, p, newStore(rows...), claim, connected, own...)
+			p.rests = map[Kind]Kind{connected[1]: connected[0]}
+			w := looped(t, p, newStore(rows...), claim, connected, KindSSH)
 			w.MarkStale()
 			for range 3 {
 				w.Tick(t.Context())

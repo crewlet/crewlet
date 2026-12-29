@@ -62,8 +62,6 @@ func TestTheServerPageReadsWhatTheDetailSends(t *testing.T) {
 	holdShape(t, "McpInstanceNodeView", rowsOf(t, admin["instance_nodes"]), false)
 	holdShape(t, "McpResolved", one(admin["resolved"]), false)
 	holdShape(t, "McpTimeouts", one(at(admin, "resolved", "timeouts")), false)
-	holdShape(t, "McpBinding", one(at(admin, "resolved", "binding")), false)
-	holdShape(t, "McpBoundKey", rowsOf(t, at(admin, "resolved", "binding", "keys")), false)
 	holdShape(t, "McpBoxSeat", rowsOf(t, at(admin, "resolved", "box_seats")), false)
 	holdShape(t, "McpPlacementWarning", rowsOf(t, at(admin, "resolved", "warnings")), false)
 	holdShape(t, "McpServerUsage", one(admin["usage"]), false)
@@ -96,7 +94,6 @@ func TestTheServerPageReadsWhatTheDetailSends(t *testing.T) {
 		one(held[0]["last_failure"]), one(member["last_failure"])), false)
 	holdShape(t, "McpMemberInstanceNodeView", rowsOf(t, member["instance_nodes"]), false)
 	holdShape(t, "McpMemberResolved", one(member["resolved"]), false)
-	holdShape(t, "McpMemberBinding", one(at(member, "resolved", "binding")), false)
 	holdShape(t, "McpMemberServerUsage", one(member["usage"]), false)
 	holdShape(t, "McpMemberToolUsage", rowsOf(t, at(member, "usage", "tools")), false)
 

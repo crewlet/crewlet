@@ -263,12 +263,14 @@ type stateLog struct {
 	// lastRows is what each node's row last said, and unreadRows whose can't be read now, both as
 	// [stateLog.readRegister] last read them, and shown what the node's own database keeps of them
 	// ([stateLog.keepShown]), under rowsRead. openers is who opened each log's generations, as last
-	// read beside such a row ([stateLog.openedBy]), under it too.
+	// read beside such a row ([stateLog.openedBy]), and silentOn on which logs whose readmission couldn't be read
+	// ([stateLog.saysSilent]), under it too.
 	rowsRead   sync.Mutex
 	lastRows   map[string]coord.NodePositions
 	unreadRows []string
 	shown      map[peerOnLog]statelog.PeerShown
 	openers    map[string]openersRead
+	silentOn   map[string][]string
 
 	// readKept is whether either database still said, as this node started, that it had read any log
 	// ([stateLog.keptRead]). Written once, before the logs start.
@@ -613,7 +615,7 @@ func estateLogs() int { return len(register()) }
 // holdEstate opens this node's replicated estate for the node's life; a node
 // without `data` ([HoldsEstate]) opens nothing. At boot, before any company is
 // applied, not by the state-log runtime: a company that moved its tracker to
-// Jira still leaves the file on disk, and a backup must not leave it out.
+// a connected app still leaves the file on disk, and a backup must not leave it out.
 // Idempotent.
 func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
@@ -782,6 +784,13 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 		return nil, err
 	}
 
+	// What this node keeps of its peers' rows, before the join goes by them: beside a row
+	// that can't be read it would take an older word of a log for that peer's last.
+	if err = s.readShown(ctx); err != nil {
+		s.Stop()
+		return nil, err
+	}
+
 	// Adopt before any applier runs: a join replaces the replicated file,
 	// which needs no transaction holding it open (an applier mid-batch would
 	// write into an unnamed inode). Each runner is built after this. A fault of
@@ -895,7 +904,8 @@ type applierRun struct {
 // from base, at boot and after every adoption, over the same runners
 // ([statelog.Runner.Run] resumes from the file's checkpoint). base is the state
 // log's own lifetime ([stateLog.run]), never the caller's, which would stop the
-// loop when the boot call or heartbeat tick returned.
+// loop when the boot call or heartbeat tick returned. A no-op while the set is
+// launched, one loop of it halted or not: [stateLog.resumeApplier] is that one's.
 func (s *stateLog) launchAppliers(base context.Context) {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
@@ -1453,8 +1463,8 @@ func ofAnotherStream(floor coord.TrimFloor, created time.Time) bool {
 // publishedFloors is one read of the fleet's published trim floors for every
 // domain a caller judges at one instant ([stateLog.judgeCopy], ADR-0079): per
 // domain, its row, no row, or why it could not be read. Each domain by its key
-// ([readFloorsOf]), never a listing of the register, whose ordered consumer is
-// two metadata-group proposals on a clustered broker and timed out under load
+// ([readFloorsOf]), never a listing of the register, which is an index and a pass
+// over every row beside one request a key, and fails whole where one part of it does
 // (`BenchmarkAFloorRead`, internal/coord/kv). A bad row or a timed-out request
 // fails that key alone ([publishedFloors.row]); only a reader needing every
 // domain at once (the join) refuses on any unread.
@@ -2222,6 +2232,11 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// recreation half only: a checkpoint past the end is decided above from
 	// this health's own end, or a broker back from an older copy would be
 	// named a rebuild.
+	//
+	// THE MARK BEFORE THE QUESTION. A beat opens the question of what this node had read, and takes the mark back
+	// after that ([stateLog.judgesReadAgain]). Read the other way round, both can look settled in between, and a
+	// snapshot of the new rows would replace the one copy of what the question is about.
+	health.Unjudged = running.unjudged.Load()
 	identity := running.runner.Identity()
 	health.Identity = identity.Err
 	health.StreamRecreated = errors.Is(identity.Err, statelog.ErrStreamRecreated)
@@ -2618,7 +2633,7 @@ func takesOne(row coord.NodePositions) bool {
 	// Empty is a node that has not concluded since its reanchor
 	// ([stateLog.forgetSkip]).
 	switch statelog.SkipReason(row.SnapshotSkip) {
-	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging,
+	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging, statelog.SkipUnjudged,
 		// Of a later reanchor, which this node is about to learn of: it adopts too.
 		statelog.SkipGenerationPassed:
 		return true
@@ -3076,6 +3091,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			"fleet's published positions to establish which generation each "+
 			"domain is on: %w", err)
 	}
+	rows = s.goByReadmissions(ctx, logs, rows, s.readmittedTo)
 	held := map[string]jetstream.LogStats{}
 	floors := s.readFloors(ctx)
 	on := s.fleetGenerations(ctx, rows, floors, logs, above)
@@ -3676,8 +3692,11 @@ func (s *stateLog) registered() map[string]statelog.Registered {
 			if err != nil {
 				// An unreadable health is not a healthy one: the zero value
 				// (Drained false, unread floor, no first sequence) reads at
-				// every gate as "cannot vouch for this".
-				return statelog.Health{}
+				// every gate as "cannot vouch for this". What this process
+				// knows by itself stays, for a take's second look: the mark
+				// first, for [stateLog.observeWith]'s reason.
+				unjudged := running.unjudged.Load()
+				return statelog.Health{Unjudged: unjudged, ReadBefore: running.runner.LostRead() != nil}
 			}
 			return health
 		}
@@ -3947,8 +3966,8 @@ func snapshotWaitsFor(interval time.Duration) snapshotWaits {
 //   - A taken snapshot waits the interval.
 //   - `recent` waits until its artefact ages past the interval, when the
 //     gate's answer next changes; a nudge covers a generation moving.
-//   - `unhydrated`, `sole_node` and `lagging` clear as a boot settles, so
-//     they double from [snapshotSkipFirstRetry] to [snapshotSkipRetry].
+//   - `unhydrated`, `sole_node` and `lagging` clear as a boot settles, and
+//     `unjudged` with the next heartbeat, so they double from [snapshotSkipFirstRetry] to [snapshotSkipRetry].
 //   - Every other skip, and a failed take, waits flat at the ceiling: each
 //     waits on something outside the boot.
 func (w snapshotWaits) after(err error, held snapshotHeld, streak int,
@@ -3972,11 +3991,11 @@ func (w snapshotWaits) after(err error, held snapshotHeld, streak int,
 	}
 }
 
-// clearsAtBoot reports a skip that ends by itself as a node's boot settles
+// clearsAtBoot reports a skip that ends by itself as a node's boot settles, or its next beat
 // ([snapshotWaits.after]).
 func clearsAtBoot(reason statelog.SkipReason) bool {
 	switch reason {
-	case statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging:
+	case statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging, statelog.SkipUnjudged:
 		return true
 	}
 	return false
@@ -4339,11 +4358,12 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 	read map[string]coord.StoodIn) coord.StoodIn {
 
 	name := running.domain.Name()
-	if s.stood == nil || unread != nil || running.unjudged.Load() || running.runner.LostRead() != nil {
-		return s.stood[name] // what it had read is asked about by this alone
+	if s.stood == nil || unread != nil {
+		return s.stood[name]
 	}
-	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
+	now, own, err := s.readsNow(ctx, running)
 	switch {
+	case err == nil && !own: // what it had read is asked about by this alone
 	case err == nil:
 		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
 		read[running.spec.Name] = s.stood[name]
@@ -4403,6 +4423,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// peers could not be read waits while the others are judged
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
 	register, rowsErr := s.readRegister(ctx)
+	if rowsErr == nil { // a register that wasn't read says nothing of which logs were silent
+		register = s.goByReadmissions(ctx, s.openLogs(), register, s.readmittedTo)
+	}
 	rows := register.judged()
 	unpublished := s.readStood(ctx)
 	floors := s.readFloors(ctx)

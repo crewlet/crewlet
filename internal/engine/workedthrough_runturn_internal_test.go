@@ -90,7 +90,7 @@ func threadedEngine(t *testing.T, thread ...ask.ChatMessage) *Engine {
 			MaxIterations: 1, DelegationDepthLimit: 1,
 		}},
 	})
-	e.notify.registry = notify.NewRegistry(organization, nil)
+	e.notify.registry = notify.NewRegistry(organization)
 	e.notify.chats = []*connection.Chat{loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...))}
 	return e
 }

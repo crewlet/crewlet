@@ -718,9 +718,6 @@ func (o *Organization) Validate() error {
 	if err := o.validateLeadSchedules(); err != nil {
 		errs = append(errs, err)
 	}
-	if err := o.validateContactIdentities(); err != nil {
-		errs = append(errs, err)
-	}
 	return errors.Join(errs...)
 }
 
@@ -966,48 +963,6 @@ func describeUnits(units []placedUnit) string {
 			strings.TrimSpace(u.unit.Key()))
 	}
 	return strings.Join(parts, "; ")
-}
-
-// validateContactIdentities enforces chart-wide uniqueness of every external
-// account a seat is reachable at: ONE message per identity, naming every seat.
-//
-// Consumers resolve a duplicate DIFFERENT WAYS (the registry registers it for
-// neither seat, every chart walk answers the first). Checked on the DECLARED
-// values, as [HumanContact.Identities] explains; two references resolving to
-// one value are the registry's ([notify.SharedIdentity]). COMPARED AS THE
-// VALUES SIT, which [HumanContact.Normalize] folded where a platform ignores
-// case. Per FIELD, not transport. A RUNNABLE rule (class note above
-// [Organization.Validate]), so of the typed fields alone: what makes two
-// accounts at a connection one is its module's to say, and a module that
-// changed must not stop a stored company from running.
-func (o *Organization) validateContactIdentities() error {
-	seats := o.placedSeats()
-	var errs []error
-	for _, f := range contactFields {
-		// One group per value of THIS field. A seat with no contact, and a
-		// field it left empty, key to "" and are skipped by groupBy: an
-		// identity that is missing is not a collision, the rule every
-		// duplicate here follows (see validateHandles above).
-		for _, g := range groupBy(seats, func(s placedSeat) string {
-			if s.role.Contact == nil {
-				return ""
-			}
-			return strings.TrimSpace(*f.value(s.role.Contact))
-		}) {
-			errs = append(errs, &DuplicateError{
-				Kind: DuplicateIdentity, Key: g.key, Seats: seatsOf(g.members),
-				Err: fmt.Errorf(
-					"%w %s=%q: %d seats claim it (%s). An inbound message finds "+
-						"whichever seat a reader resolved first and notification "+
-						"registration takes the other, so all but one of these "+
-						"seats silently stops being reachable. Give each of them "+
-						"its own account",
-					ErrDuplicateIdentity, f.key, g.key, len(g.members),
-					describeSeats(g.members)),
-			})
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // validateLeadSchedules rejects an enabled lead-targeted schedule whose

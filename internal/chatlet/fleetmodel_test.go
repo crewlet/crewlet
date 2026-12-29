@@ -146,14 +146,17 @@ func (n *fleetNode) beat(adopt bool, up map[string]bool) {
 func (n *fleetNode) stuck() bool { return n.stands().stopped || n.pastEnd() }
 
 // fleetLives is one history.
-func fleetLives(t *testing.T, seed int64) *fleetWorld {
+func fleetLives(t *testing.T, seed int64) *fleetWorld { return fleetLivesAs(t, seed, false) }
+
+// fleetLivesAs is [fleetLives], in which every node asks what it had read ([fleetAsks]) where asks says so: only a seed
+// from seven million up has copies to put back.
+func fleetLivesAs(t *testing.T, seed int64, asks bool) *fleetWorld {
 	if seed >= 7_000_000 {
 		alone, parts := seed >= 10_000_000, seed >= 9_000_000 && seed < 10_000_000
 		if seed >= 11_000_000 {
 			alone, parts = seed%3 == 0 && seed < 12_000_000, seed%3 == 1 && seed < 12_000_000
 		}
-		fleetCopiesLive(t, seed, seed >= 8_000_000 && (!alone || seed%2 == 0), alone, parts)
-		return nil
+		return fleetCopiesLive(t, seed, seed >= 8_000_000 && (!alone || seed%2 == 0), alone, parts, asks)
 	}
 	r := rand.New(rand.NewSource(seed))
 	w := newFleetWorld(t, "a", "b", "c")

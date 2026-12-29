@@ -136,7 +136,7 @@ func World() map[string]any {
 		// AN INSTALLED APP'S AGENTS TAB: the QA engineer off, and the roles it
 		// offers, under the company revision's tag.
 		"/setup/integrations/hub/access": Entity(`"rev-4"`, map[string]any{
-			"kind": "hub", "name": "Hub", "revision": "rev-4", "syncing": false,
+			"kind": "hub", "name": "Hub", "revision": "rev-4", "unconnected": false, "syncing": false,
 			"options": []any{map[string]any{"lane": "hub", "live": true, "levelled": true, "levels": []any{
 				map[string]any{"id": "20", "name": "Reporter"},
 				map[string]any{"id": "40", "name": "Maintainer",

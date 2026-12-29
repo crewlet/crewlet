@@ -151,7 +151,8 @@ func breakOff(w http.ResponseWriter, out written) {
 	panic(http.ErrAbortHandler)
 }
 
-// words is a text an API writes as a string or as a list of parts, joined.
+// words is a text an API writes as a string or as a list of parts, joined: a part Codex
+// marks as sealed by its provider too, which nothing here seals.
 type words string
 
 func (t *words) UnmarshalJSON(raw []byte) error {
@@ -161,13 +162,14 @@ func (t *words) UnmarshalJSON(raw []byte) error {
 		return nil
 	}
 	var parts []struct {
-		Text string `json:"text"`
+		Text   string `json:"text"`
+		Sealed string `json:"encrypted_content"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
 		return err
 	}
 	for _, part := range parts {
-		*t += words(part.Text)
+		*t += words(part.Text + part.Sealed)
 	}
 	return nil
 }
@@ -187,8 +189,11 @@ func (r *Request) say(role, text string) {
 	case "assistant", "model":
 		add(&r.Answers, text)
 	case "tool":
-		add(&r.Results, text)
+		r.Results = append(r.Results, text) // one that brought nothing is a call answered
 	default:
+		if text != "" {
+			r.worked = append(r.worked, len(r.Results))
+		}
 		add(&r.Prompts, text)
 	}
 }
@@ -464,6 +469,8 @@ func readResponses(body []byte) (Request, error) {
 				req.say(item.Role, string(item.Content))
 			case "function_call_output", "custom_tool_call_output":
 				req.say("tool", string(item.Output))
+			case "agent_message": // another agent's: the work it hands on, or what came of it
+				req.say("user", string(item.Content))
 			case "additional_tools": // beside the conversation, as Codex sends its own models'
 				in.Tools = append(in.Tools, item.Tools...)
 			}

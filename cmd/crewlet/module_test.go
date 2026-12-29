@@ -511,3 +511,13 @@ func TestAVersionIsLookedAtBeforeItIsPublished(t *testing.T) {
 		t.Error("the look published it")
 	}
 }
+
+// A TOOL'S WORDS MAY HAVE LINES OF THEIR OWN in the file, and each tool is one line of the list.
+func TestEachThingAModuleAsksForIsOneLine(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	section(&out, "Lets agents read with", []string{"find: Search the notes.\nNewest first.\n\nAt most 50.\n Only from Read up.", "  a scope"})
+	if want := "\nLets agents read with\n  find: Search the notes. Newest first. At most 50. Only from Read up.\n    a scope\n"; out.String() != want {
+		t.Errorf("it prints %q, want %q", out.String(), want)
+	}
+}

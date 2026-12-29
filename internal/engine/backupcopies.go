@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backup"
@@ -59,6 +60,7 @@ func (e *Engine) backupCopies(schedule *backupschedule.Schedule, now func() time
 	return backupschedule.CopierOptions{
 		Schedule: schedule,
 		Where:    address,
+		Apart:    e.copiesApart,
 		Open: func(ctx context.Context) (backupschedule.Offsite, error) {
 			// COUNTED NOWHERE: the node's figures of a bucket are of the one the
 			// company's files are in.
@@ -74,6 +76,34 @@ func (e *Engine) backupCopies(schedule *backupschedule.Schedule, now func() time
 		Now:  now,
 		Log:  log,
 	}
+}
+
+// copiesApart is what keeps this node from copying its backups to the bucket that its file names, nil for nothing: one of the stores that the
+// fleet's record names is in the same place, or can't be told from it.
+func (e *Engine) copiesApart() error {
+	if e.backends == nil || e.backends.Objects == nil {
+		return nil
+	}
+	for _, store := range e.backends.Objects.Record().Named() {
+		files, err := storeObjectsOf(store)
+		if err == nil {
+			err = e.apartFromBackups(files)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// apartFromBackups is what keeps the company's files from being in files where this node's backups are copied to a bucket, nil for nothing: in
+// the same place it would take them for its own and remove them ([config.BackupOffsite.Holds]).
+func (e *Engine) apartFromBackups(files config.StoreObjects) error {
+	if !e.boot.BacksUp() || !e.boot.Backup.Offsite.Holds(files) {
+		return nil
+	}
+	return fmt.Errorf("this node copies its backups to where the company's files are to be (%s), and would remove those there. Give "+
+		"backup.offsite.s3 in its own file a prefix beside the files', such as backups/, or better another bucket", files.Identity())
 }
 
 // copyStatus is where this node's copies stand, as its status record carries it, nil

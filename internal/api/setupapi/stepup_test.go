@@ -61,8 +61,8 @@ func TestConnectingAnIntegrationAsksForARecentProof(t *testing.T) {
 	writes := 0
 	for _, pattern := range mux.patterns {
 		method, path, _ := strings.Cut(pattern, " ")
-		path = strings.NewReplacer("{kind}", "jira", "{id}", "a-run", "{handle}", "sre",
-			"{lane}", "jira", "{action}", "retry").Replace(path)
+		path = strings.NewReplacer("{kind}", "desk", "{id}", "a-run", "{handle}", "sre",
+			"{lane}", "desk", "{action}", "retry").Replace(path)
 		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
 		req = req.WithContext(iam.WithPrincipal(req.Context(), stale))
 		rec := httptest.NewRecorder()

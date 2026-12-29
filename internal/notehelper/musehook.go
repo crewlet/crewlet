@@ -19,7 +19,8 @@ import (
 //   - with -skill-loads, a PostToolUse of `read_skill` first reports the skill
 //     loaded to the skill route; with -loads-only, the firing takes nothing;
 //   - a subagent's firing (MUSE_THREAD_ID is not MUSE_SESSION_ID) answers
-//     nothing: a note handed to it would bind one delegated piece of work.
+//     nothing: a note handed to it would bind one delegated piece of work;
+//   - PreLLMCall refuses a request past the run's end ([museRefuses]).
 
 // museAnswerBytes is Muse Code's ceiling on a hook's stdout: past 16,384 bytes
 // it kills the hook and parses nothing (measured on 1.4.25), so an answer past
@@ -64,6 +65,9 @@ func runMuseHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr i
 func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	getenv func(string) string, ask stopAsk) int {
 
+	if f.ended != "" && !hookHoldWired(f) {
+		return museRefuses(f, stdin, stdout)
+	}
 	logger := log.New(stderr, "notehelper: ", 0)
 	raw, err := io.ReadAll(io.LimitReader(stdin, museInputBytes))
 	if err != nil {
@@ -105,9 +109,9 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	default:
 		return exitDone
 	}
-	left := hookLeft(f.limit, newMuseStepCount(f.pointer, f.children).made)
+	steps := &capSteps{limit: f.limit, made: newMuseStepCount(f.pointer, f.childLines).made}
 	answer, token := "", ""
-	if cfg.Endpoint != "" && (boundary != boundaryFinish || !stepsSpent(took, left)) {
+	if cfg.Endpoint != "" && (boundary != boundaryFinish || !stepsSpent(took, steps.left)) {
 		if answer, token, err = ask.take(took, cfg, boundary); err != nil {
 			logger.Printf("no note was taken: %v", err)
 		}
@@ -129,11 +133,14 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	case in.Event != "Stop" || !hookHoldWired(f):
 		return exitDone
 	}
-	// TELLS IS FALSE: Muse starts a run of its own once a sub-agent's result
-	// arrives after its last ended (measured), but not while its agent rests in
-	// this hook, so the engine says it.
-	word, said := ask.ask(ctx, f, cfg, stderr, "muse-hook", newMuseWatch(f.pointer).look, left)
+	// MUSE TELLS ITS AGENT ITSELF, in a run it starts once this hook returned
+	// ([museWatch]), so the hook answers nothing and lets it.
+	watch, g := newMuseWatch(f.pointer), f
+	g.tells = true
+	word, said := ask.ask(ctx, g, cfg, stderr, "muse-hook", byStepsLeft(steps.left, watch.asked, watch.short), steps)
 	switch {
+	case word.Do == doLet:
+		ask.given(ctx, f, said, stderr)
 	case word.Do == doNote && len(word.note.answer) > museAnswerBytes:
 		logger.Printf("the take's answer is %d bytes, past the %d Muse Code reads of a hook", len(word.note.answer),
 			museAnswerBytes)
@@ -141,6 +148,19 @@ func museHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		ask.given(ctx, f, said, stderr)
 	case word.Do == "say" && writeBlock(stdout, "block", word.Say, museAnswerBytes):
 		ask.handed(ctx, f, word, said, stderr)
+	}
+	return exitDone
+}
+
+// museRefuses is the hook before a request (PreLLMCall, given -ended and no -hold-file): it
+// refuses each of a run whose end is marked, whichever of its agents makes it. MUSE STARTS A
+// RUN OF ITS OWN ON WORK THAT ENDED, once the Stop hook returned (measured on 1.4.25 and
+// 1.5.5), whose request would count toward the turn cap for nobody. Its input, the request
+// whole, says nothing here, and is read to its end, which Muse writes before it reads.
+func museRefuses(f flags, stdin io.Reader, stdout io.Writer) int {
+	_, _ = io.Copy(io.Discard, stdin)
+	if endMarked(f) {
+		writeBlock(stdout, "block", overWords, museAnswerBytes)
 	}
 	return exitDone
 }

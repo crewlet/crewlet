@@ -961,7 +961,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	if s.conn != nil {
 		// THE OBJECT STREAM LAST (`nats`), after every log: see
 		// [snapshotStreams].
-		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, stream)
+		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, stream, s.objects.leftOut(stream))
 		if err != nil {
 			return Manifest{}, err
 		}

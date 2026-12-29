@@ -308,8 +308,8 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 			lacks: map[string][]string{"kb": {"node-a"}}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves,
 			waits: "whether another node has all of the company's data can't be told: the position register's row of node-b can't be read, so " +
 				"upgrade node-a if a newer build runs there"}},
-		"the same of one that is down": {fleet: seenFleet{data: []string{"node-a", "node-b", goes, "node-d"}, silent: []string{"node-b"},
-			badRows: map[string]bool{"node-b": true}, lacks: map[string][]string{"kb": {"node-a", "node-d"}}}, step: coord.RemovalMoves,
+		"the same of one that is down": {fleet: seenFleet{data: []string{"node-a", "node-b", goes, "node-d", "node-e"}, silent: []string{"node-b"},
+			badRows: map[string]bool{"node-b": true}, lacks: map[string][]string{"kb": {"node-a", "node-d", "node-e"}}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, waits: alone}},
 		"another's row can't be read, and a third has all of the data": {fleet: seenFleet{badRows: map[string]bool{"node-b": true}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalStops, deed: removalStops}},

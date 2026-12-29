@@ -54,9 +54,6 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// wrote one down. That gap is the silent outage the whole
 		// secret_usable family exists to surface.
 		Resolve: e.LookupSecret,
-		// The engine's one reader of a url-named site's cloud id, so a
-		// write's lookup is the one the node's route then reuses.
-		CloudIDs: e.AtlassianCloudIDs(),
 		// What a module's connection has, which its pages may be one for each of.
 		OnAtlas: e.OnAtlas,
 		// WHERE A VENDOR REACHES THIS DEPLOYMENT (the public listener's
@@ -78,10 +75,9 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		Sink:   e.SetupSink,
 		Status: status,
 		// AND THE CHECK A PERSON CAN MAKE BEFORE ANY OF THAT: one
-		// read-only identity call per vendor, with a credential typed and
-		// not yet stored, and what an installed module asks for its own.
-		Probes: engine.SetupProbes(),
-		Means:  connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
+		// read-only call to the vendor, with a credential typed and not yet
+		// stored, made as its module says.
+		Means: connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
 		// AN INTEGRATION'S CONSENT GRANT, signed in by a person at the
 		// vendor and kept by the engine (ADR-0178).
 		Consents: consentSignIns{e: e},
@@ -99,7 +95,6 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		SSHTests: e.Backends().Fleet,
 		// Test connection and the SSH audit, over this node's access log.
 		SSH: e.SSHAccess(),
-		// App Store analytics, turned on with an Admin key pasted once.
 	})
 	if err != nil {
 		return nil, err

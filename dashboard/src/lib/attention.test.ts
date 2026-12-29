@@ -144,7 +144,7 @@ function mcpAlarm(
     detail: `the engine's measurement of ${key}`,
     since: "2026-01-01T11:50:00Z",
     seat: "",
-    fix: { kind: "retry" as const, server: key, seat: "" },
+    fix: { kind: "retry" as const, server: key, seat: "", integration: "" },
     ...over,
   };
   return {
@@ -921,7 +921,7 @@ describe("an MCP server's alarms", () => {
       input({
         mcpAlarms: [
           mcpAlarm("mcp_oauth_needs_sign_in", "linear", {
-            fix: { kind: "sign_in", server: "linear", seat: "" },
+            fix: { kind: "sign_in", server: "linear", seat: "", integration: "" },
           }),
           mcpAlarm("mcp_server_failing", "github"),
         ],
@@ -939,8 +939,8 @@ describe("an MCP server's alarms", () => {
       input({
         mcpAlarms: [
           mcpAlarm("mcp_server_failing", "github"),
-          mcpAlarm("mcp_server_partial", "jira", { seat: "backend-dev" }),
-          mcpAlarm("mcp_server_waiting_long", "atlassian", { seat: "pm" }),
+          mcpAlarm("mcp_server_partial", "crm", { seat: "backend-dev" }),
+          mcpAlarm("mcp_server_waiting_long", "robots", { seat: "pm" }),
           mcpAlarm("mcp_tools_refused", "linear", { since: null }),
         ],
       }),
@@ -949,8 +949,8 @@ describe("an MCP server's alarms", () => {
     expect(decided.map((i) => i.id).sort()).toEqual(
       [
         "alarm-mcp_server_failing-github",
-        "alarm-mcp_server_partial-jira",
-        "alarm-mcp_server_waiting_long-atlassian",
+        "alarm-mcp_server_partial-crm",
+        "alarm-mcp_server_waiting_long-robots",
         "alarm-mcp_tools_refused-linear",
       ].sort(),
     );
@@ -968,13 +968,13 @@ describe("an MCP server's alarms", () => {
     expect(failing?.path).toEqual(["settings", "mcp-tools", "servers", "github"]);
     expect(failing?.technical).toBe("the engine's measurement of github");
     expect(failing?.at).toBe("2026-01-01T11:50:00Z");
-    const partial = byKey.get("alarm-mcp_server_partial-jira");
+    const partial = byKey.get("alarm-mcp_server_partial-crm");
     expect(partial?.severity).toBe("critical");
-    expect(partial?.title).toBe("jira is not running for backend-dev");
+    expect(partial?.title).toBe("crm is not running for backend-dev");
     expect(partial?.who).toBe("backend-dev");
-    const waiting = byKey.get("alarm-mcp_server_waiting_long-atlassian");
+    const waiting = byKey.get("alarm-mcp_server_waiting_long-robots");
     expect(waiting?.severity).toBe("caution");
-    expect(waiting?.title).toBe("atlassian is still waiting for pm's credential");
+    expect(waiting?.title).toBe("robots is still waiting for pm's credential");
     const refused = byKey.get("alarm-mcp_tools_refused-linear");
     expect(refused?.severity).toBe("caution");
     expect(refused?.at).toBeUndefined();

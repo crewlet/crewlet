@@ -299,13 +299,16 @@ func agesEvictions(t *testing.T, e *Engine, by time.Duration) {
 // over the row.
 func TestATrimWaitsForANodeWhoseRowCantBeReadUntilItIsEvicted(t *testing.T) {
 	t.Parallel()
-	e, _ := aRunningNode(t)
+	var fleet rowUnread // there before the start: the node's own loops read the field from then on
+	e, _ := aRunningNodeOver(t, nativeCleanupCompany, Options{}, func(back *Backends) {
+		fleet = rowUnread{back.Fleet, "node-x"}
+		back.Fleet = fleet
+	})
 	e.stopRetention()
 	s := e.core.Load().log
 	if err := e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x"}); err != nil {
 		t.Fatal(err)
 	}
-	fleet := rowUnread{e.backends.Fleet, "node-x"}
 	r := onDutysClock(&retention{fleet: fleet, state: s, db: e.backends.Store, nodeID: s.nodeID,
 		estate: func() statelog.ReadEstate { return s.estate().Reader() }, cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
 	check := func(when string, onLog time.Time, want bool) {
@@ -365,7 +368,6 @@ func TestATrimWaitsForANodeWhoseRowCantBeReadUntilItIsEvicted(t *testing.T) {
 	now := time.Now().UTC()
 	past := now.Add(statelog.EvictionFenceWindow + time.Minute)
 	check("before any eviction", past, true)
-	e.backends.Fleet = fleet
 	waits("before any eviction", len(registeredNames()))
 	evictsX(t, e)
 	for _, running := range identityLogs(t, s) {

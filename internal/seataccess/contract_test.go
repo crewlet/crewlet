@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -20,10 +19,9 @@ import (
 func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 	t.Parallel()
 	cases := map[seataccess.Lane]seataccess.Desired{
-		robots:                    {Enabled: true, Level: "role-1"},
-		seataccess.LaneJira:       {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
-		seataccess.LaneConfluence: {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
-		seataccess.LaneSSH:        {Enabled: true, Level: "operate", Scope: []string{"db-1", "web-1"}},
+		robots:             {Enabled: true, Level: "role-1"},
+		"desk":             {Enabled: false, Level: "10101", Scope: []string{"OPS"}},
+		seataccess.LaneSSH: {Enabled: true, Level: "operate", Scope: []string{"db-1", "web-1"}},
 	}
 	for lane, want := range cases {
 		role := &config.Role{Name: "SRE", Handle: "sre"}
@@ -59,7 +57,7 @@ func TestSinkNameIsTheConnectFormsName(t *testing.T) {
 			t.Errorf("%s: SinkName %q, connect form %q", handle, got, want)
 		}
 	}
-	if got := seataccess.SinkName(integration.KindAtlassian, "TOKEN", "sre"); got != "ATLASSIAN_TOKEN_SRE" {
+	if got := seataccess.SinkName("desk", "TOKEN", "sre"); got != "DESK_TOKEN_SRE" {
 		t.Errorf("SinkName = %q", got)
 	}
 }
@@ -137,48 +135,33 @@ func TestTheStepUpFailsClosedOnALevelTheOfferCannotVouchFor(t *testing.T) {
 	}
 }
 
-// THE TOOL STATE THE TAB REPORTS PER SEAT (D15).
+// THE TOOL STATE THE TAB REPORTS PER SEAT: the engine's own tools reach every lane,
+// whether or not a credential was sealed, and none for a seat, an account or an
+// integration that is off.
 func TestToolStateOf(t *testing.T) {
 	t.Parallel()
-	perSeat := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "tracker", Transport: config.TransportHTTP, URL: "https://mcp.example.com/", Shared: org.Off(),
-			SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}},
-	}}
-	none := &config.Company{}
-	// TURNED OFF, the server reads nobody's credential: the lane is on the
-	// engine's own tools, as with none declared.
-	turnedOff := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "tracker", Transport: config.TransportHTTP, URL: "https://mcp.example.com/",
-			Shared: org.Off(), Enabled: org.Off(), SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}},
-	}}
-	live := held("a")
-	waiting := held("a")
-	waiting.Credential = nil
-	cases := []struct {
-		name string
-		c    *config.Company
-		lane seataccess.Lane
+	c := &config.Company{Integrations: config.Integrations{SSH: &config.SSH{Enabled: true, Provisioning: &config.SSHProvisioning{}}}}
+	unsealed, disabled := held("a"), held("a")
+	unsealed.Credential, disabled.Enabled = nil, false
+	for name, tc := range map[string]struct {
 		want seataccess.Desired
 		have seataccess.Observed
 		tool seataccess.ToolState
 	}{
-		{"off", perSeat, seataccess.LaneJira, seataccess.Desired{}, live, seataccess.ToolOff},
-		{"builtin", none, seataccess.LaneJira, on("a"), live, seataccess.ToolBuiltin},
-		{"a module's", none, robots, on("a"), waiting, seataccess.ToolBuiltin},
-		// SSH'S TOOLS ARE THE ENGINE'S OWN, its certificate issued at use and
-		// never sealed: never a server to declare, nor a credential to wait on.
-		{"ssh, with no server", none, seataccess.LaneSSH, on("read"), waiting, seataccess.ToolBuiltin},
-		{"ssh, beside a server", perSeat, seataccess.LaneSSH, on("operate"), waiting, seataccess.ToolBuiltin},
-		{"ssh, off", none, seataccess.LaneSSH, seataccess.Desired{}, live, seataccess.ToolOff},
-		{"waiting for its key", perSeat, seataccess.LaneJira, on("a"), waiting, seataccess.ToolWaiting},
-		{"live", perSeat, seataccess.LaneJira, on("a"), live, seataccess.ToolLive},
-		{"its only server turned off", turnedOff, seataccess.LaneJira, on("a"), live, seataccess.ToolBuiltin},
-		{"its only server turned off, still off", turnedOff, seataccess.LaneJira, seataccess.Desired{}, live, seataccess.ToolOff},
-	}
-	for _, tc := range cases {
-		if got := seataccess.ToolStateOf(tc.c, tc.lane, tc.want, tc.have); got != tc.tool {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.tool)
+		"on":                 {on("a"), held("a"), seataccess.ToolBuiltin},
+		"on, with no key":    {on("a"), unsealed, seataccess.ToolBuiltin},
+		"off":                {seataccess.Desired{}, held("a"), seataccess.ToolOff},
+		"its account is off": {on("a"), disabled, seataccess.ToolOff},
+		"it has no account":  {on("a"), seataccess.Observed{}, seataccess.ToolOff},
+	} {
+		for _, lane := range []seataccess.Lane{robots, seataccess.LaneSSH} {
+			if got := seataccess.ToolStateOf(c, lane, tc.want, tc.have); got != tc.tool {
+				t.Errorf("%s at %s: %q, want %q", name, lane, got, tc.tool)
+			}
 		}
+	}
+	if got := seataccess.ToolStateOf(&config.Company{}, seataccess.LaneSSH, on("a"), held("a")); got != seataccess.ToolOff {
+		t.Errorf("on at SSH that the company does not have: %q, want %q", got, seataccess.ToolOff)
 	}
 }
 
@@ -206,8 +189,8 @@ func TestCoordLedgerRoundTrips(t *testing.T) {
 	if string(a) != string(b) {
 		t.Fatalf("read back %s, want %s", b, a)
 	}
-	if other, _ := ledger.Records(t.Context(), integration.KindAtlassian); len(other) != 0 {
-		t.Fatalf("atlassian listed %v", other)
+	if other, _ := ledger.Records(t.Context(), "desk"); len(other) != 0 {
+		t.Fatalf("the desk listed %v", other)
 	}
 	if err := ledger.Drop(t.Context(), robotsKind, "sre"); err != nil {
 		t.Fatal(err)
@@ -232,16 +215,15 @@ func TestRegisterRefusesAMismatchedCatalog(t *testing.T) {
 		}()
 		seataccess.Register(v)
 	}
-	mustPanic("is not a kind that manages per-seat access", seataccesstest.NewVendor(integration.KindJira))
+	mustPanic("is not a kind that manages per-seat access", seataccesstest.NewVendor("desk"))
 	mustPanic("names no credential field", &seataccesstest.Vendor{KindValue: integration.KindSSH})
 }
 
-// KINDS AND LANES: Atlassian is the one kind with two lanes.
+// EVERY KIND HAS A LANE, and a connection the one of its own name.
 func TestLanesOfEveryKind(t *testing.T) {
 	t.Parallel()
-	if got := seataccess.LanesOf(integration.KindAtlassian); !slices.Equal(got,
-		[]seataccess.Lane{seataccess.LaneJira, seataccess.LaneConfluence}) {
-		t.Fatalf("atlassian lanes = %v", got)
+	if got := seataccess.LanesOf("desk"); !slices.Equal(got, []seataccess.Lane{"desk"}) {
+		t.Fatalf("a connection's lanes = %v", got)
 	}
 	for _, kind := range seataccess.Kinds() {
 		if !kind.Valid() {

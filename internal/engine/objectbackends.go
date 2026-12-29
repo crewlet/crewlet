@@ -7,6 +7,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // WHERE THE COMPANY'S FILES ARE, as the fleet's record says it ([coord.ObjectBackends]) and as a node's `store.objects`
@@ -45,6 +48,116 @@ func objectStoreNamed(b coord.ObjectBackend) (string, error) {
 	return o.Identity(), err
 }
 
+// reachedBy is the settings by which a node whose own file says own reaches store: what every node is told of it
+// ([coord.ObjectBackend.Told]), or else what the file says, which has to name the same store, since the record leaves the credentials out.
+func reachedBy(store coord.ObjectBackend, own config.StoreObjects) (config.StoreObjects, error) {
+	is, err := storeObjectsOf(store)
+	switch configured, fleet := own.Identity(), is.Identity(); {
+	case err != nil:
+		return config.StoreObjects{}, err
+	case !store.Told && configured != fleet:
+		return config.StoreObjects{}, &ObjectStoreMismatchError{Configured: configured, Fleet: fleet}
+	case !store.Told:
+		return own, nil
+	case is.BackendOrDefault() == config.ObjectBackendNATS:
+		is.NatsMaxBytes = own.NatsMaxBytes // How much it may hold there is a setting of its own.
+	}
+	return is, nil
+}
+
+// filesAt is store as a node whose own file says own reaches it, or as the record has it where such a node doesn't.
+func filesAt(store coord.ObjectBackend, own config.StoreObjects) (config.StoreObjects, error) {
+	if is, err := reachedBy(store, own); err == nil {
+		return is, nil
+	}
+	return storeObjectsOf(store)
+}
+
+// filesIn is each store that the company's files may be in ([filesAt]): those that the fleet's record names, but for one that they only go into
+// next, or own itself where none was opened yet. One that this build can't read isn't among them.
+func (b *Backends) filesIn(own config.StoreObjects) []config.StoreObjects {
+	if b == nil || b.Objects == nil {
+		return []config.StoreObjects{own}
+	}
+	var out []config.StoreObjects
+	record := b.Objects.Record()
+	for _, store := range append([]coord.ObjectBackend{record.In}, record.Also...) {
+		if is, err := filesAt(store, own); err == nil {
+			out = append(out, is)
+		}
+	}
+	return out
+}
+
+// Over is boot with the store that the company's files go into in the place of the one that it names, which the fleet's record may have told every
+// node of since: what this node says of itself is what it does.
+func (b *Backends) Over(boot *config.Bootstrap) *config.Bootstrap {
+	if b == nil || b.Objects == nil || boot == nil {
+		return boot
+	}
+	is, err := filesAt(b.Objects.Record().In, boot.Store.Objects)
+	if err != nil {
+		return boot
+	}
+	out := *boot
+	out.Store.Objects = is
+	return &out
+}
+
+// bucketKeys is a bucket's credentials by the names that they are kept under, both empty for one that names none.
+type bucketKeys struct {
+	id, secret string
+	kept       *fleetsecrets.Store
+}
+
+// bucketKeysOf is the credentials that is, a store that every node is told of, names ([config.StoreObjects.KeyNames]), of which rows are the
+// company's own.
+func bucketKeysOf(b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets) (bucketKeys, error) {
+	id, secret, err := is.KeyNames()
+	if err != nil || id == "" {
+		return bucketKeys{}, err
+	}
+	cipher, err := openCipher(b)
+	if err != nil {
+		return bucketKeys{}, err
+	}
+	return bucketKeys{id: id, secret: secret, kept: fleetsecrets.New(rows, cipher)}, nil
+}
+
+// read is what they are now.
+func (k bucketKeys) read(ctx context.Context) (id, secret string, err error) {
+	if k.id == "" {
+		return "", "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, jsprovision.LookupBudget)
+	defer cancel()
+	if id, err = k.value(ctx, k.id); err != nil {
+		return "", "", err
+	}
+	if secret, err = k.value(ctx, k.secret); err != nil {
+		return "", "", err
+	}
+	return id, secret, nil
+}
+
+// value is what is kept under name: the company's own, or this node's environment's where that has none, as for every `${NAME}`
+// ([config.WithStore]). A SECRET STORE THAT DOESN'T ANSWER HAS NONE THAT IS KNOWN OF, so that what the environment has isn't used for it.
+func (k bucketKeys) value(ctx context.Context, name string) (string, error) {
+	value, err := k.kept.Resolve(ctx, name)
+	if errors.Is(err, secrets.ErrNotFound) {
+		value, _ = config.EnvSource{}.Lookup(name)
+		err = nil
+	}
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("read the secret %s, which the company's files are reached with: %w", name, err)
+	case value == "":
+		return "", fmt.Errorf("the company's files are reached with the secret %s, which neither the company's secret store nor this "+
+			"node's environment holds: set it with `crewlet secrets set %s`", name, name)
+	}
+	return value, nil
+}
+
 // objectsOnBroker is what the broker's own bucket is called where the company's files are in it.
 var objectsOnBroker = config.StoreObjects{}.Identity()
 
@@ -75,8 +188,8 @@ func agreeObjects(ctx context.Context, fleet coord.ObjectStores, o config.StoreO
 	return coord.ObjectBackends{}, errRecordContended
 }
 
-// pointObjects has the record say that the company's files are where to says. It must say that they are in from until
-// then, or where to says already.
+// pointObjects has the record say that the company's files are where to says, and nowhere else. It must say that new ones
+// go into from until then, or where to says already.
 func pointObjects(ctx context.Context, fleet coord.ObjectStores, from string, to config.StoreObjects) error {
 	next, err := objectBackendOf(to)
 	if err != nil {
@@ -94,13 +207,11 @@ func pointObjects(ctx context.Context, fleet coord.ObjectStores, from string, to
 		if err != nil {
 			return err
 		}
-		switch in.Identity() {
-		case to.Identity():
+		switch is := in.Identity(); {
+		case held.In.Same(next) && len(held.Also) == 0 && held.Next == nil && !held.Closed:
 			return nil
-		case from:
-		default:
-			return fmt.Errorf("the fleet's record says by now that the company's files are in %s, no longer in %s",
-				in.Identity(), from)
+		case is != from && is != to.Identity():
+			return fmt.Errorf("the fleet's record says by now that the company's files are in %s, no longer in %s", is, from)
 		}
 		held.In, held.Also, held.Next, held.Closed = next, nil, nil, false
 		if _, ok, err := fleet.SetObjectBackends(ctx, held); err != nil || ok {

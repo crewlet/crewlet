@@ -16,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // ONE RECORD THAT DOES NOT DECODE FAILS THE WHOLE LISTING OF WHAT THE REGISTER
@@ -332,7 +333,7 @@ func TestAPositionClassWalkSeesOnlyItsOwnClass(t *testing.T) {
 			t.Fatalf("seed %s: %v", class, err)
 		}
 	}
-	spy := &watchSpy{KeyValue: store.positions}
+	spy := &passSpy{settledBucket: store.positions.(settledBucket)}
 	store.positions = spy
 
 	for _, class := range classes {
@@ -411,136 +412,74 @@ func TestAClassFilterMatchesAKeyOfAnyDepth(t *testing.T) {
 	}
 }
 
-// watchSpy is the positions register as a listing reaches it, keeping the
-// filter each pass asks the broker to watch.
-type watchSpy struct {
-	jetstream.KeyValue
-	mu      sync.Mutex
-	watched []string
+// passSpy is the positions register as a listing reaches it, keeping the
+// filters each pass asks the leader for.
+type passSpy struct {
+	settledBucket
+	mu     sync.Mutex
+	passed []string
 }
 
-func (s *watchSpy) Watch(ctx context.Context, keys string, opts ...jetstream.WatchOpt) (
-	jetstream.KeyWatcher, error) {
-
+func (s *passSpy) passUnder(ctx context.Context, keys []string, headers bool, index jsapi.Index) (map[string]jetstream.KeyValueEntry, error) {
 	s.mu.Lock()
-	s.watched = append(s.watched, keys)
+	s.passed = append(s.passed, keys...)
 	s.mu.Unlock()
-	return s.KeyValue.Watch(ctx, keys, opts...)
+	return s.settledBucket.passUnder(ctx, keys, headers, index)
 }
 
 // handedBack is how many records the broker hands back for the one filter the
-// listing since the last call watched: a walk of the register over that same
+// listing since the last call passed over: a walk of the register over that same
 // filter, counted from inside the walk, before any class test of the
 // listing's could drop one.
-func (s *watchSpy) handedBack(ctx context.Context, t *testing.T, store *FleetStore) int {
+func (s *passSpy) handedBack(ctx context.Context, t *testing.T, store *FleetStore) int {
 	t.Helper()
 	s.mu.Lock()
-	watched := s.watched
-	s.watched = nil
+	passed := s.passed
+	s.passed = nil
 	s.mu.Unlock()
-	if len(watched) != 1 {
-		t.Fatalf("the listing watched %q, want exactly one filter", watched)
+	if len(passed) != 1 {
+		t.Fatalf("the listing passed over %q, want exactly one filter", passed)
 	}
 	var reached int
-	if err := store.eachUnder(ctx, s.KeyValue, watched[0], "the spy's count",
+	if err := store.eachUnder(ctx, s.settledBucket, passed[0], "the spy's count",
 		func(jetstream.KeyValueEntry) error {
 			reached++
 			return nil
 		}); err != nil {
-		t.Fatalf("walk %q: %v", watched[0], err)
+		t.Fatalf("walk %q: %v", passed[0], err)
 	}
 	return reached
 }
 
-// holdFor is the hold owner holds in holds, and whether there is one.
-func holdFor(holds []coord.TrimHold, owner string) (coord.TrimHold, bool) {
-	for _, h := range holds {
-		if h.Owner == owner {
-			return h, true
+// A TRIM HOLD IS LISTED AT ITS NEWEST WRITE, by that write's revision: the trim ignores a
+// hold whose one write it has watched stand unrenewed past its bound, so one listed at an
+// older write is a live pin ignored. And one released is not listed.
+func TestATrimHoldIsListedAtItsNewestWrite(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := openFleet(t, embeddedNATS(t))
+	owner := coord.HoldOwner("n0", "backup")
+	for _, reason := range []string{"first", "second"} {
+		if err := f.PutHold(ctx, coord.TrimHold{Owner: owner, Reason: reason,
+			Streams: map[string]coord.Position{"S": {Stream: "S", Seq: 1}}}); err != nil {
+			t.Fatalf("put the hold (%s): %v", reason, err)
 		}
 	}
-	return coord.TrimHold{}, false
-}
-
-// putHoldReason writes owner's hold on one stream, saying why.
-func putHoldReason(ctx context.Context, t *testing.T, f *FleetStore, owner, reason string) {
-	t.Helper()
-	if err := f.PutHold(ctx, coord.TrimHold{Owner: owner, Reason: reason,
-		Streams: map[string]coord.Position{"S": {Stream: "S", Seq: 1}},
-	}); err != nil {
-		t.Fatalf("put %s's hold (%s): %v", owner, reason, err)
-	}
-}
-
-// A TRIM HOLD A MEMBER HANDS BACK STALE IS READ FROM THE LEADER.
-//
-// The pass reads one random member's copy, and the listing trusts a live Put
-// it delivers. The trim ignores a hold whose one write it has watched stand
-// unrenewed past its bound, so a member still holding a write the holder has
-// since renewed would have it ignore a live pin. Each listed hold is read
-// again from the leader: its newest write, with that write's revision.
-func TestATrimHoldAMemberHandsBackStaleIsReadFromTheLeader(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	nc := embeddedNATS(t)
-	f := openFleet(t, nc)
-	owner := coord.HoldOwner("n0", "backup")
-	putHoldReason(ctx, t, f, owner, "first")
-	behind := recordPass(ctx, t, f.positions)
-	putHoldReason(ctx, t, f, owner, "second")
-	read, err := newLeaderReader(f.js, f.positions)
+	newest, err := getLatest(ctx, f.js, f.positions, coord.HoldKey(owner))
 	if err != nil {
-		t.Fatalf("address the leader: %v", err)
+		t.Fatal(err)
 	}
-	newest, err := read.live(ctx, coord.HoldKey(owner))
-	if err != nil {
-		t.Fatalf("read the renewal from the leader: %v", err)
-	}
-
-	f.positions = replayKV{KeyValue: f.positions, pass: behind}
 	holds, err := f.Holds(ctx)
-	if err != nil {
-		t.Fatalf("Holds: %v", err)
+	if err != nil || len(holds) != 1 {
+		t.Fatalf("Holds = %+v, %v; want the one", holds, err)
 	}
-	got, ok := holdFor(holds, owner)
-	if !ok || got.Reason != "second" {
-		t.Fatalf("the listing holds %+v, want %s's renewal (\"second\"): the "+
-			"write a member that is behind handed back is one the holder has "+
-			"since replaced", holds, owner)
+	if got := holds[0]; got.Reason != "second" || got.Revision != newest.Revision() {
+		t.Errorf("the hold is listed as %q at revision %d, want its renewal at %d", got.Reason, got.Revision, newest.Revision())
 	}
-	if got.Revision != newest.Revision() {
-		t.Fatalf("the renewal was listed at revision %d, want the leader's %d: "+
-			"the trim names a write by its revision, and an older one reads as "+
-			"a pin left unrenewed", got.Revision, newest.Revision())
-	}
-}
-
-// A TRIM HOLD RELEASED SINCE A MEMBER'S COPY IS NOT LISTED.
-//
-// A released hold a member still hands back as live is the holder's last
-// write standing unrenewed for ever: the trim would watch it and ignore it,
-// or pin on it, but either way it reads a pin nobody holds. The leader's
-// answer, that the key holds no live value, is the listing's.
-func TestATrimHoldReleasedSinceAMembersCopyIsNotListed(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	nc := embeddedNATS(t)
-	f := openFleet(t, nc)
-	owner := coord.HoldOwner("n0", "backup")
-	putHoldReason(ctx, t, f, owner, "copying the log")
-	behind := recordPass(ctx, t, f.positions)
 	if err := f.ReleaseHold(ctx, owner); err != nil {
-		t.Fatalf("ReleaseHold: %v", err)
+		t.Fatal(err)
 	}
-
-	f.positions = replayKV{KeyValue: f.positions, pass: behind}
-	holds, err := f.Holds(ctx)
-	if err != nil {
-		t.Fatalf("Holds: %v", err)
-	}
-	if len(holds) != 0 {
-		t.Fatalf("the listing holds %+v after %s released its hold: the live "+
-			"Put a member that is behind handed back is not the leader's answer",
-			holds, owner)
+	if holds, err := f.Holds(ctx); err != nil || len(holds) != 0 {
+		t.Errorf("Holds after its release = %+v, %v; want none", holds, err)
 	}
 }

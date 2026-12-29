@@ -30,13 +30,13 @@ test("the engine's word decides what runs, and every service runs until it has s
   } as const;
   expect(servicesRun(null)).toEqual({ tracker: true, knowledge: true, chat: true, code: true });
   expect(servicesRun(every)).toEqual({ tracker: true, knowledge: true, chat: true, code: true });
-  expect(servicesRun({ ...every, tracker: "jira" })).toEqual({
+  expect(servicesRun({ ...every, tracker: "vendor" })).toEqual({
     tracker: false,
     knowledge: true,
     chat: true,
     code: true,
   });
-  expect(servicesRun({ ...every, knowledge: "confluence" })).toEqual({
+  expect(servicesRun({ ...every, knowledge: "vendor" })).toEqual({
     tracker: true,
     knowledge: false,
     chat: true,
@@ -56,10 +56,8 @@ test("the engine's word decides what runs, and every service runs until it has s
     code: false,
   });
   // ONE OBJECT PER ANSWER, so a memo keyed on it moves only when it changes.
-  const bare = { tracker: "jira", knowledge: "none", chat: "chatlet", code: "none" } as const;
-  expect(servicesRun(bare)).toBe(
-    servicesRun({ ...bare, tracker: "none", knowledge: "confluence" }),
-  );
+  const bare = { tracker: "vendor", knowledge: "none", chat: "chatlet", code: "none" } as const;
+  expect(servicesRun(bare)).toBe(servicesRun({ ...bare, tracker: "none", knowledge: "vendor" }));
   expect(servicesRun(bare)).not.toBe(servicesRun({ ...bare, code: "gitlet" }));
 });
 
@@ -94,15 +92,15 @@ test("a company hosting no code in the engine is offered no Gitlet", () => {
 // arrive whatever runs the tracker, and My work, for its Reviews, where the
 // engine hosts its code (navServices.test.ts holds My work to either service).
 test("a company on another tracker is offered nothing of Worklet", () => {
-  const jira = { tracker: false, knowledge: true, chat: true, code: true } as const;
-  const rows = WORKSPACES.filter((w) => w.place !== "menu" && serviceShown(w, jira)).map(
+  const elsewhere = { tracker: false, knowledge: true, chat: true, code: true } as const;
+  const rows = WORKSPACES.filter((w) => w.place !== "menu" && serviceShown(w, elsewhere)).map(
     (w) => w.key,
   );
   expect(rows).not.toContain("worklet");
   expect(rows).toContain("me");
   expect(rows).toContain("inbox");
   expect(rows).toContain("doclet");
-  const places = DESTINATIONS.filter((d) => !serviceShown(d, jira)).map((d) => d.key);
+  const places = DESTINATIONS.filter((d) => !serviceShown(d, elsewhere)).map((d) => d.key);
   expect(places).toEqual(
     expect.arrayContaining(["me", "worklet", "worklet-tasks", "settings-spend-tasks"]),
   );
@@ -110,23 +108,23 @@ test("a company on another tracker is offered nothing of Worklet", () => {
   // only its Ask an agent waits on Worklet.
   expect(places).not.toContain("artifacts-new-design");
   // AN ADDRESS UNDER ONE IS NOT OFFERED EITHER, an item's included.
-  expect(pathShown(["worklet", "ENG-42"], jira)).toBe(false);
+  expect(pathShown(["worklet", "ENG-42"], elsewhere)).toBe(false);
   expect(serviceOfPath(["me", "asked-of-me"])).toBe("tracker");
-  expect(pathShown(["inbox"], jira)).toBe(true);
-  expect(offeredKinds(jira)).toEqual([...MAKE_ORDER]);
+  expect(pathShown(["inbox"], elsewhere)).toBe(true);
+  expect(offeredKinds(elsewhere)).toEqual([...MAKE_ORDER]);
   expect(offeredKinds({ tracker: true, knowledge: true, chat: true, code: true })).toEqual([
     ...MAKE_ORDER,
   ]);
 });
 
 test("a company on another knowledge base is offered no Doclet", () => {
-  const confluence = { tracker: true, knowledge: false, chat: true, code: true } as const;
-  const places = DESTINATIONS.filter((d) => !serviceShown(d, confluence)).map((d) => d.key);
+  const elsewhere = { tracker: true, knowledge: false, chat: true, code: true } as const;
+  const places = DESTINATIONS.filter((d) => !serviceShown(d, elsewhere)).map((d) => d.key);
   expect(places.sort()).toEqual(["doclet", "doclet-skills"]);
-  expect(pathShown(["doclet", "pages", "0f0f0f0f-1111-4222-8333-444455556666"], confluence)).toBe(
+  expect(pathShown(["doclet", "pages", "0f0f0f0f-1111-4222-8333-444455556666"], elsewhere)).toBe(
     false,
   );
-  expect(pathShown(["worklet"], confluence)).toBe(true);
+  expect(pathShown(["worklet"], elsewhere)).toBe(true);
 });
 
 // A COMPANY TALKING ON A VENDOR'S CHAT, or on none, is offered no Chatlet at all:

@@ -539,7 +539,7 @@ export function kindOf(data: ConfigRole): SeatKind {
   return data.kind === "human" ? "human" : "agent";
 }
 
-/** The authored name of a field path: `integrations.jira`. */
+/** The authored name of a field path: `integrations.ssh`. */
 export function fieldName(path: readonly string[]): string {
   return path.join(".");
 }

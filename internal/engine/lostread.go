@@ -17,15 +17,12 @@ import (
 )
 
 // readKnown takes over what this node knows of how far it read its logs, as it starts: by its row in the register,
-// by its own database, and whether either database says anything at all; and what it keeps of its peers' rows. BY THE BOOT ALONE, which fails without it:
-// a beat writes its row whatever that database answers.
+// by its own database, and whether either database says anything at all. BY THE BOOT ALONE, which fails without it: a beat
+// writes its row whatever that database answers.
 func (s *stateLog) readKnown(ctx context.Context) error {
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
 	if err := s.readStood(ctx); err != nil {
-		return err
-	}
-	if err := s.readShown(ctx); err != nil {
 		return err
 	}
 	readTo, err := statelog.ReadTo(ctx, s.db)
@@ -590,6 +587,21 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 	}
 }
 
+// readsNow is how far this node has read running's log by its rows, and whether that is its own word: not while it asks
+// about more, nor of rows a swap put in place that no beat has judged ([runningLog.unjudged]). The donor's newest record can
+// be stored later than what this node had read, so written over that it would end the question before anybody asked it.
+//
+// WHOEVER WRITES IT DOWN asks here, the beat and the stop. The mark is read after the rows too, since a swap can begin while
+// they are read: it marks them before it replaces any. Nor is it judged by then: only a beat does that, under the
+// [stateLog.publishing] that the one reading here holds, and the heartbeat has ended where the stop reads.
+func (s *stateLog) readsNow(ctx context.Context, running *runningLog) (now coord.StoodIn, own bool, err error) {
+	if running.unjudged.Load() || running.runner.LostRead() != nil {
+		return coord.StoodIn{}, false, nil
+	}
+	now, err = statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
+	return now, err == nil && !running.unjudged.Load(), err
+}
+
 // remembersReads writes in this node's own database that it read each stream up to read's word, where that moved or the
 // node asked about it until now. ONE TRANSACTION, since a beat may have to wait for the file as long as each takes.
 func (s *stateLog) remembersReads(ctx context.Context, read map[string]coord.StoodIn) error {
@@ -615,7 +627,8 @@ func (s *stateLog) remembersReads(ctx context.Context, read map[string]coord.Sto
 // and one that is held is worth no more of the grace a stop has: what is lost then is what a crash loses.
 const stopReadBudget = 2 * time.Second
 
-// remembersLast writes how far this node read each log since its last beat, once its appliers have ended.
+// remembersLast writes how far this node read each log since its last beat, once its appliers have ended. Of rows that
+// nobody has judged yet its last word stands, and the next start holds them to that before it serves.
 func (s *stateLog) remembersLast(ctx context.Context) {
 	if s.db == nil {
 		return
@@ -624,12 +637,9 @@ func (s *stateLog) remembersLast(ctx context.Context) {
 	defer cancel()
 	read := map[string]coord.StoodIn{}
 	for _, running := range s.running() {
-		if running.runner.LostRead() != nil {
-			continue // what it had read is asked about by what is written already
-		}
-		now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
-		if err != nil {
-			continue // its last beat's word stands
+		now, own, err := s.readsNow(ctx, running)
+		if err != nil || !own {
+			continue // what is written already stands
 		}
 		stream := running.spec.Name
 		read[stream] = statelog.StoodSince(s.ownRead(stream).Stood, now, now.StreamCreatedAt)

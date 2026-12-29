@@ -63,7 +63,7 @@ func TestACompliantReconcilerWithFindingsPasses(t *testing.T) {
 				Kind: integration.FindingGrantShort, Subject: "ceo",
 				Detail: "ceo needs maintainer",
 			},
-			integration.Finding{Kind: integration.FindingGrantPending, Subject: "cto"},
+			integration.Finding{Kind: integration.FindingIngressPending, Subject: "cto"},
 		),
 		Mutations: func() int { return writes },
 	})
@@ -153,7 +153,7 @@ func violations() []violation {
 			rec: integrationtest.Reconciler{
 				Converged: func(integrationtest.TB) integration.Reconciler { return compliant{} },
 				Outstanding: world(
-					integration.Finding{Kind: integration.FindingGrantPending, Subject: "cto"},
+					integration.Finding{Kind: integration.FindingIngressPending, Subject: "cto"},
 				),
 				Mutations: func() int { return 0 },
 			},
@@ -377,7 +377,7 @@ func (c *churner) Reconcile(ctx context.Context) ([]integration.Finding, error) 
 	}
 	c.n++
 	if c.n%2 == 0 {
-		return []integration.Finding{{Kind: integration.FindingGrantPending, Subject: "ceo"}}, nil
+		return []integration.Finding{{Kind: integration.FindingIngressPending, Subject: "ceo"}}, nil
 	}
 	return nil, nil
 }

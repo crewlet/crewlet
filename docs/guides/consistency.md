@@ -282,7 +282,7 @@ them:
    `linearizable` establishes a position past it and still cannot show what it
    would have written.
 3. **What another company's system did.** A level is a statement about this
-   log. A Jira issue that changed a second ago is not in it.
+   log. An issue at a connected tracker that changed a second ago is not in it.
 
 ## Read-your-trigger is a floor, not the mechanism
 
@@ -317,7 +317,7 @@ yet, and finds it by listing or by its id. `search_messages` is half of each:
 which rooms it may rank over is a chat read and carries the chat log's floor,
 while its ranking index is the node's own and carries none, so a seat woken by a
 message may not find it by search yet and finds it by reading the room. A
-vendor's wake (a chat message, a Jira issue) carries no position, because what
+vendor's wake (a chat message, an issue) carries no position, because what
 changed is in another company's system.
 
 So a seat's `linearizable` reads do not make it see its own trigger. They buy
@@ -338,8 +338,9 @@ began: read-your-writes, whichever node made the write.
 
 It is not `linearizable` in this page's sense, for the reason [How
 `linearizable` actually works](#how-linearizable-actually-works) gives: a leader
-cut off from its quorum answers from its own copy until it notices (ten seconds
-without a quorum, checked every ten) while every write through it fails.
+cut off from its quorum answers a read of one key from its own copy until it notices
+(ten seconds without a quorum, checked every ten), and one whose disk hangs for as long as
+that lasts, while every write through it fails.
 [Coordination § What a leader read does not
 promise](../concepts/coordination.md#what-a-leader-read-does-not-promise) says
 why no coordination read pays a barrier to close that window.

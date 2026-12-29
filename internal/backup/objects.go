@@ -69,6 +69,12 @@ type Objects struct {
 	// ASKED ONCE, AS A BACKUP BEGINS, and still once the snapshot is taken: its
 	// error, as [ErrObjectsMoved], is that the snapshot may lack some.
 	Stream func() (name string, still func(ctx context.Context) error)
+
+	// Bucket is the broker's stream that they may ride, "" where they never do. Where
+	// some object is elsewhere the backup leaves it out: each is copied by itself then,
+	// and a restore of what the bucket still has would take the bucket's whole
+	// reservation of the broker for nobody.
+	Bucket string
 }
 
 // ride is which stream every object is in as a backup begins, "" where it copies
@@ -80,6 +86,15 @@ func (o *Objects) ride() (stream string, still func(context.Context) error) {
 		}
 	}
 	return "", func(context.Context) error { return nil }
+}
+
+// leftOut is the stream that a backup doesn't copy whose objects ride stream: the bucket
+// that they may ride, and don't, every one of them.
+func (o *Objects) leftOut(stream string) string {
+	if o == nil || o.Bucket == stream {
+		return ""
+	}
+	return o.Bucket
 }
 
 // ErrObjectsMoved is a backup that began while every object was in one stream, and

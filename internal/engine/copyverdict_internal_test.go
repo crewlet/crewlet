@@ -28,7 +28,8 @@ func TestAFaultInADomainThatGatesNoSeatShedsNone(t *testing.T) {
 	e := dataNodeOver(t, view, now, func(context.Context, *core) copyVerdict {
 		return *verdict.Load()
 	})
-	e.native.Store(&native{trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{}})
+	e.native.Store(&native{built: onOurs(true, true, false),
+		trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{}})
 	rejudge := func() {
 		e.local.mu.Lock()
 		e.local.slot = verdictSlot{}
@@ -85,7 +86,8 @@ func TestALaggingDomainHoldsBackOnlyItsOwnOperations(t *testing.T) {
 	t.Parallel()
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
-	e.native.Store(&native{trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{}})
+	e.native.Store(&native{built: onOurs(true, true, false),
+		trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{}})
 	l := localWith(e, time.Now, func(context.Context, *core) copyVerdict {
 		return laggingOn(pagesName)
 	})
@@ -145,7 +147,8 @@ func TestABlipOnOneDomainKeepsOnlyThatDomainsVerdict(t *testing.T) {
 	verdict := wrongOn(trackerName)
 	e := &Engine{backends: &Backends{}}
 	withCore(e)
-	e.native.Store(&native{trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{}})
+	e.native.Store(&native{built: onOurs(true, true, false),
+		trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{}})
 	l := localWith(e, func() time.Time { return now },
 		func(context.Context, *core) copyVerdict { return verdict })
 	serves := func(domain string) bool {

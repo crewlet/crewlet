@@ -39,7 +39,7 @@ const isWrite = (r: SentRequest) =>
  * Fills the create form and starts the company from a template, then lets the
  * check's debounce run out on the mount's clock, so the start is checked. The
  * form offers the operator's own seat ticked, named "Founder": `seat: false`
- * unticks it, and `seat: true` gives it a contact identity besides.
+ * unticks it.
  */
 async function startCompany(
   checkChange: () => Promise<void>,
@@ -53,11 +53,6 @@ async function startCompany(
   }
   if (options.seat === false) {
     fireEvent.click(screen.getByRole("checkbox", { name: /^Add a seat for yourself/ }));
-  }
-  if (options.seat === true) {
-    fireEvent.change(screen.getByLabelText(/^Your Atlassian account ID/), {
-      target: { value: "acc-founder" },
-    });
   }
   fireEvent.click(screen.getByRole("button", { name: "Start the company" }));
   await checkChange();
@@ -78,14 +73,13 @@ test("the form starts the company from a template, and the check is create-only"
   // the company exists, and the next steps below open it.
   expect(screen.queryByLabelText("Mission")).toBeNull();
   expect(sent).not.toHaveProperty("mission");
-  // The operator's own seat, with the one identity they gave, and the
+  // The operator's own seat, and the
   // template's neutral titles below it.
   // Every node carries its identity from the start, minted from its name.
   expect(sent.roles?.[0]).toMatchObject({
     name: "Founder",
     handle: "founder",
     kind: "human",
-    contact: { atlassian_account_id: "acc-founder" },
     manages: ["chief-executive"],
   });
   expect(sent.roles?.[1]).toMatchObject({ name: "Chief Executive", handle: "chief-executive" });
