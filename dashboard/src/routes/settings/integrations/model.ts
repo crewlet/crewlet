@@ -43,7 +43,6 @@ import {
   credentialFindings,
   disconnectOrder,
   formBlocked,
-  heldProducts,
   rosterOf,
   sectionsFor,
   stuckDisconnecting,
@@ -61,7 +60,6 @@ import {
   type EntryState,
 } from "./entries.ts";
 import { useInstalled } from "./store/modules.ts";
-import type { HeldSurface } from "../SetupForm.tsx";
 import type { ModulesAnswer } from "~/contract/modules.ts";
 import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
@@ -87,14 +85,6 @@ export interface ToolStory {
 }
 
 export const STORIES: Record<string, ToolStory> = {
-  atlassian: {
-    does: [
-      "Work Jira issues they are assigned",
-      "Read and write Confluence pages",
-      "Hear about changes as they happen",
-    ],
-    identity: "Crewlet makes an Atlassian account for each agent.",
-  },
   ssh: {
     does: [
       "Run each server's allowlisted read commands, such as service status, disk and logs",
@@ -142,7 +132,7 @@ export interface SeatRow {
 export type Intent = "connect" | "continue" | "rotate" | "settings" | "agents";
 
 /** Who the next move belongs to. */
-export type Owner = "you" | "crewlet" | "vendor";
+export type Owner = "you" | "crewlet";
 
 /** What a finding is about, as the page names it: an issue's and a note's alike. */
 export interface About {
@@ -258,17 +248,13 @@ export interface Tool {
   delivered: number | null;
   /** What to have ready to connect, when the setup listing says: see [haveReadyOf]. */
   haveReady: string[];
-  /** Every product the tool reaches, where something else holds each: nothing is left to connect. */
-  held: HeldSurface[];
 }
 
 /** What does a built-in service's work instead. */
 export interface ReplacedBy {
-  /** How a sentence names it: "Jira", or "a vendor's chat" where nobody named it. */
+  /** How a sentence names it: "Slack", or "a vendor's chat" where nobody named it. */
   name: string;
-  /** Its line in the directory, by key. Absent where nobody named it. */
-  line?: string;
-  /** The integration it is connected by: Jira and Confluence ride the one Atlassian connection. */
+  /** The connection it is, whose name is its line in the directory. Absent where nobody named it. */
   connection?: string;
 }
 
@@ -276,8 +262,8 @@ export interface BuiltInService {
   key: "worklet" | "doclet" | "chat" | "gitlet";
   name: string;
   /**
-   * Who makes it, where the directory names a product beside its maker (Jira
-   * beside Atlassian): Crewlet, for Worklet, Doclet, Chatlet and Gitlet.
+   * Who makes it, as the directory says beside its name: Crewlet, for Worklet,
+   * Doclet, Chatlet and Gitlet.
    */
   vendor?: string;
   /** Whether the engine has said what the company runs: false on a node running no company. */
@@ -346,16 +332,8 @@ function seatFindingsOf(issuesSource: ReconcileFinding[]): Map<string, Reconcile
 }
 
 function ownerOf(actor: string | undefined): Owner {
-  if (actor === "engine") return "crewlet";
-  if (actor === "provider") return "vendor";
-  return "you";
+  return actor === "engine" ? "crewlet" : "you";
 }
-
-export const OWNER_WORDS: Record<Owner, string> = {
-  you: "You",
-  crewlet: "Crewlet",
-  vendor: "The app",
-};
 
 /** What a finding kind is called in a sentence, when the engine sends no detail. */
 const KIND_WORDS: Record<string, string> = {
@@ -365,9 +343,7 @@ const KIND_WORDS: Record<string, string> = {
   approval_required: "Something is waiting on a person",
   ingress_blocked: "Deliveries cannot reach this engine",
   ingress_pending: "Deliveries are being set up",
-  identity_missing: "An agent has no account yet",
   identity_failed: "An agent's account could not be made",
-  grant_pending: "A permission is waiting on approval",
   grant_short: "An agent has less access than it needs",
 };
 
@@ -598,14 +574,11 @@ export function builtIns(
       known: tracker !== undefined,
       on: tracker === "worklet",
       sentence: tracker === undefined ? NO_COMPANY : "Projects, tasks, your inbox and My work.",
-      ...(tracker === "jira"
-        ? { replacedBy: { name: "Jira", line: "jira", connection: "atlassian" } }
-        : {}),
       ...(tracker === "vendor"
         ? {
             replacedBy: {
               name: trackerVendorName(trackerVendor),
-              ...(trackerVendor && { line: trackerVendor.name, connection: trackerVendor.name }),
+              ...(trackerVendor && { connection: trackerVendor.name }),
             },
           }
         : {}),
@@ -618,17 +591,11 @@ export function builtIns(
       known: knowledge !== undefined,
       on: knowledge === "doclet",
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
-      ...(knowledge === "confluence"
-        ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
-        : {}),
       ...(knowledge === "vendor"
         ? {
             replacedBy: {
               name: knowledgeVendorName(knowledgeVendor),
-              ...(knowledgeVendor && {
-                line: knowledgeVendor.name,
-                connection: knowledgeVendor.name,
-              }),
+              ...(knowledgeVendor && { connection: knowledgeVendor.name }),
             },
           }
         : {}),
@@ -647,7 +614,7 @@ export function builtIns(
           {
             replacedBy: {
               name: chatVendorName(chatVendor),
-              ...(chatVendor && { line: chatVendor.name, connection: chatVendor.name }),
+              ...(chatVendor && { connection: chatVendor.name }),
             },
           }
         : {}),
@@ -710,7 +677,6 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const present = presentSurfaces(entry, what.rows);
   const configured = present.length > 0;
   const sections = sectionsFor(entry, what.setup);
-  const held = heldProducts(entry, sections);
   const setupTools = sections.map((s) => s.tool);
   const state = entryState(entry, what.rows, what.rollups);
   const credentials = credentialFindings(present);
@@ -745,12 +711,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
         .filter(advisory)
         .map((f) => ({ ...f, ...aboutOf(f, what.seatOf) })),
     ),
-    blocked:
-      formBlocked(sections, what.guarded) ??
-      (held.length > 0
-        ? `Crewlet's own services run in ${entry.name}'s place, so there is nothing to connect.`
-        : undefined),
-    held,
+    blocked: formBlocked(sections, what.guarded),
     delivered: what.trafficKnown ? total(present, (r) => r.inbound) : null,
     haveReady,
   };

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -91,6 +92,11 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
 			},
 		}
+		if !c.Made {
+			// Nothing reads what an agent holds for an app the company is not
+			// connected to.
+			state.Satisfied, state.Detail = false, "Waiting for "+c.Module.Title+" to be connected"
+		}
 		if s.webhookBase != "" && state.InboundPath != "" {
 			state.PublicURL = s.webhookBase + state.InboundPath
 		}
@@ -131,6 +137,8 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
 		verdict = setup.Verdict{Summary: err.Error()}
+	case refuseUnready(w, err):
+		return false
 	case err != nil:
 		log.ErrorContext(r.Context(), "setup_probe_failed", "kind", state.Kind, "field", field, "seat", seat, "error", err.Error())
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
@@ -144,6 +152,17 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 		"outcome", string(verdict.Outcome), "said", verdict.Said, "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
 	return false
+}
+
+// refuseUnready answers w for err where a module's program had not begun as whoever asked it
+// stopped waiting: a 503 to ask again after, since nothing typed is at fault.
+func refuseUnready(w http.ResponseWriter, err error) bool {
+	run, _ := errors.AsType[*host.RunError](err)
+	if !host.Unready(err) {
+		return false
+	}
+	httpjson.UnavailableWith(w, httpjson.CodeModuleNotReady, 1, httpjson.Detail{"reason": run.Why})
+	return true
 }
 
 // setAside keeps what an agent of a module's signs in with until its vendor has ended it,
@@ -218,12 +237,12 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at.
-func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil {
-		return state.Module.of.Ingress()
+// ingress says who keeps the address the integration's events arrive at.
+func (s ToolState) ingress() integration.Ingress {
+	if s.Module != nil {
+		return s.Module.of.Ingress()
 	}
-	return kind.Ingress()
+	return integration.IngressNone
 }
 
 // refuseUnread answers for a module this node has not read yet, which works

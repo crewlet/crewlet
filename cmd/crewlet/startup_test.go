@@ -134,7 +134,7 @@ roles:
 	// valid credential and a webhook delivery alike, with the headers every
 	// answer of the node's carries.
 	for _, route := range [][2]string{
-		{http.MethodGet, "/agents"}, {http.MethodPost, "/webhooks/jira"},
+		{http.MethodGet, "/agents"}, {http.MethodPost, "/webhooks/desk"},
 		{http.MethodGet, "/dashboard"}, {http.MethodPut, "/config"},
 	} {
 		status, header, body := askNode(t, client, route[0], base+route[1], drainProbeToken)

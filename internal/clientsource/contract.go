@@ -253,9 +253,6 @@ var contract = []Entry{
 	{"McpMemberInstanceNodeView", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpInstanceNodeView", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpTimeouts", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
-	{"McpMemberBinding", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
-	{"McpBinding", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
-	{"McpBoundKey", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpBoxSeat", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpPlacementWarning", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpMemberResolved", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
@@ -479,7 +476,6 @@ var contract = []Entry{
 	{"LinkApp", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
 	{"LinkForm", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
 	{"LinkHostsAnswer", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
-	{"LinkHostKind", ReadUnion, "internal/api/queries.TestTheDashboardKnowsExactlyTheLinkHostKinds"},
 	{"OperatorNotice", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticesAnswer", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticeKind", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
@@ -493,7 +489,6 @@ var contract = []Entry{
 	// setup.ts
 	{"SetupRequirementKind", ReadUnion, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupStep", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
-	{"SetupCaution", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupRequirement", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupToolState", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupModule", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
@@ -1356,7 +1351,6 @@ var contract = []Entry{
 	{"AccessOutcome", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessDisabledBy", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessCredentialSource", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
-	{"AccessManaged", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	// The company's atlas (contract/atlas.ts, ADR-0126): its closed sets and
 	// the shapes its questions answer.
 	{"AtlasKind", ReadUnion, "internal/api/queries.TestTheDashboardNamesEveryAtlasWord"},

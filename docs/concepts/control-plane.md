@@ -284,8 +284,7 @@ Re-activating an unchanged revision is the documented gesture for picking up a r
 | Holder | Rotated by a re-activation? |
 |---|---|
 | LLM providers | **Yes**: constructed from the fresh resolver. |
-| Jira / Confluence / GitHub | **Yes**: each tracker is reconciled against the new epoch and re-resolves the engine credential. |
-| Atlassian | **Yes**: nothing holds its credential between uses. The [integration pass](integration-reconcile.md) resolves the organization API key at the start of every pass. |
+| A module's connection | **Yes**: it is built again on every apply, with the company's credential resolved afresh. |
 | Shared MCP children | **Yes, selectively**: see below. |
 | Per-role MCP children | **Yes, selectively**, on the node holding each seat, just after the apply. They belong to a seat's *lease*, not the epoch, but the `seat_tools` step of the [convergence](configuration.md#what-follows-a-published-company) reconciles every held seat's children over resolved values, so a rotated `mcp_env` value restarts that seat's one child and leaves the rest running. |
 | A module's chat | **Yes.** Its connection is built again on every apply: an HTTP client and the working-status driver, no socket to drop. |
@@ -402,7 +401,7 @@ curl -s -H "Authorization: Bearer $CREWLET_API_TOKEN" \
 }
 ```
 
-`applied_subsystems` is the ordered list of what this node had rebuilt when it stopped, out of `secrets`, `company`, `native`, `sandbox_runtime`, `tools`, `sandbox`, `integrations`, `epoch`, `maintenance`, then the [convergence](configuration.md#what-follows-a-published-company) every published company runs: `parties`, `seat_identities`, `seat_tools`, `tracker_projects`, `knowledge_containers`, `chat_rooms`, `mailboxes`, `scheduler`, `published` (the example refused the revision's `providers.sandbox`, whose catalogue is built straight after the company). It tells "refused before anything changed" from "torn down halfway", which decides whether the node needs a restart. An `error` with **no** `applied_subsystems` (absent, not an empty array) means the apply changed nothing and the node still serves the previous epoch; at most it recorded the revision as the fleet's, which it does before validating. Two causes:
+`applied_subsystems` is the ordered list of what this node had rebuilt when it stopped, out of `secrets`, `company`, `native`, `sandbox_runtime`, `tools`, `sandbox`, `integrations`, `epoch`, `maintenance`, then the [convergence](configuration.md#what-follows-a-published-company) every published company runs: `parties`, `seat_tools`, `tracker_projects`, `knowledge_containers`, `chat_rooms`, `code_repos`, `founder_seed`, `mailboxes`, `scheduler`, `published` (the example refused the revision's `providers.sandbox`, whose catalogue is built straight after the company). It tells "refused before anything changed" from "torn down halfway", which decides whether the node needs a restart. An `error` with **no** `applied_subsystems` (absent, not an empty array) means the apply changed nothing and the node still serves the previous epoch; at most it recorded the revision as the fleet's, which it does before validating. Two causes:
 
 - The node was stopping and refused before the first stage (`engine: apply: this node is stopping and applies no revision`).
 - The revision never reached the apply: its body is in no store this node can reach, or could not be fetched, read, opened or parsed, or is not a runnable company. A storage, transport or authoring fault; the `error` text says which: `engine: store: no such config revision: …` (the activation pointer names a revision neither this node's database nor the coordination store holds), `engine: fetch revision …`, `engine: read revision …`, one of the refusals of a body that does not open under this node's keyring (stored without a seal, sealed under a key this keyring lacks, or sealed in a form this build does not read, from this node's own copy or the fleet's pointer), each naming the revision and the remedy, `engine: parse revision …`, `engine: revision … is not a runnable company`.
@@ -433,14 +432,14 @@ Each node builds its native runtime once (Worklet, Doclet and Chatlet, and Gitle
   "component": "engine",
   "field": "tracker.backend",
   "running": "worklet",
-  "activated": "jira",
-  "detail": "this node's native runtime was built with Worklet (tracker.backend: worklet) and keeps serving it until the process restarts; restart each node (one at a time is fine) to serve tracker.backend: jira"
+  "activated": "acme_tracker",
+  "detail": "this node's native runtime was built with Worklet (tracker.backend: worklet) and keeps serving it until the process restarts; restart each node (one at a time is fine) to serve tracker.backend: acme_tracker"
 }
 ```
 
 A person reading through such a node is told the same: the org answer names each service the node serves only once restarted in [`services.restart`](../reference/api-endpoints.md#get-org), every question about it is refused as `native_backend_needs_restart` rather than as a service the company does not run, and the dashboard drops that service's places and says at its address that the node starts it when it restarts.
 
-Restart each node (a rolling restart is fine) to serve the new choice. Moving between two vendors (`jira` to `none`, say) is not such a switch and takes effect at the apply, because a vendor's half is rebuilt by its own reconciler. A node that runs no native runtime at all (it booted with no company) builds one at the apply of its first company, whatever backends it names, so it has nothing to restart for; from then on a backend a revision turns native, `code.backend: gitlet` among them, waits for a restart, including on a node whose first company kept every half on a vendor (its runtime was built without that half). A re-activation of a revision that still asks for the switch says it again.
+Restart each node (a rolling restart is fine) to serve the new choice. Moving between two vendors (one connection to another, or to `none`) is not such a switch and takes effect at the apply, because a vendor's half is rebuilt by its own reconciler. A node that runs no native runtime at all (it booted with no company) builds one at the apply of its first company, whatever backends it names, so it has nothing to restart for; from then on a backend a revision turns native, `code.backend: gitlet` among them, waits for a restart, including on a node whose first company kept every half on a vendor (its runtime was built without that half). A re-activation of a revision that still asks for the switch says it again.
 
 A restart serves the switch because a node boots on the revision its own store holds, never on a stale `-company` file, which is ignored once a company exists ([Two equivalent bootstrap entry points](configuration.md#two-equivalent-bootstrap-entry-points)), so the first apply after it says nothing. The exception is a node that did not hold the switch when it restarted: one **down while it was activated**, or a data node **joining** with an empty store. Before its engine is up it cannot read the fleet's pointer, so it boots on the company it had (or its file), applies the switch at its first reconcile, says the line once more, and serves the switch after one more restart, by which point its store holds that revision.
 

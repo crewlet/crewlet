@@ -121,9 +121,6 @@ func (s *Sink) Record(_ context.Context, name, value string) error {
 	return nil
 }
 
-// Discard implements provision.TokenSink.
-func (s *Sink) Discard(context.Context) error { return nil }
-
 // Forget implements provision.TokenSink.
 func (s *Sink) Forget(_ context.Context, names ...string) error {
 	s.mu.Lock()
@@ -148,12 +145,6 @@ func (s *Sink) Value(_ context.Context, name string) (string, bool, error) {
 	v, ok := s.values[name]
 	return v, ok, nil
 }
-
-// Describe implements provision.TokenSink.
-func (s *Sink) Describe() string { return "the test sink" }
-
-// NextStep implements provision.TokenSink.
-func (s *Sink) NextStep() string { return "nothing" }
 
 // Held is the value sealed under name, or false.
 func (s *Sink) Held(name string) (string, bool) {

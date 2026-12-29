@@ -377,8 +377,8 @@ describe("routing", () => {
       ["chatlet", "88888888-8888-4888-8888-888888888888"],
       ["settings", "nodes", "node-a"],
       ["settings", "nodes", "node-a", "settings"],
-      ["company", "integrations", "atlassian"],
-      ["settings", "secrets", "JIRA_WEBHOOK_SECRET"],
+      ["company", "integrations", "desk"],
+      ["settings", "secrets", "DESK_WEBHOOK_SECRET"],
       ["settings", "config", "revisions", "77777777-7777-4777-8777-777777777777"],
     ];
     for (const path of routes) {

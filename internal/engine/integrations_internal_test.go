@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -26,8 +27,7 @@ type countingPass struct {
 	runs int
 }
 
-func (p *countingPass) Kind() integration.Kind  { return p.kind }
-func (*countingPass) Needs() *setup.Requirement { return nil }
+func (p *countingPass) Kind() integration.Kind { return p.kind }
 
 func (p *countingPass) Run(context.Context, setup.PassInput) ([]integration.Finding, error) {
 	p.runs++
@@ -83,8 +83,7 @@ type capturingPass struct {
 	in   setup.PassInput
 }
 
-func (p *capturingPass) Kind() integration.Kind  { return p.kind }
-func (*capturingPass) Needs() *setup.Requirement { return nil }
+func (p *capturingPass) Kind() integration.Kind { return p.kind }
 
 func (p *capturingPass) Run(_ context.Context, in setup.PassInput) ([]integration.Finding, error) {
 	p.in = in
@@ -124,22 +123,15 @@ func TestTheConvergerReportsThePassesKind(t *testing.T) {
 	}
 }
 
-// WHICH SURFACES A PASS CONVERGES IS A PROPERTY OF THE BUILD, answered on a
-// node with no coordination store as on any other: the roll-up reads it to
-// tell a surface awaiting its first report from the Forge relay, which never
-// gets one.
-//
-// EVERY SURFACE HAS A PASS, and has to: the loop knows a surface by its pass,
-// so a disconnect asked for one without would never be carried out.
-func TestConvergesIsTheBuildsPassList(t *testing.T) {
+// EVERY SURFACE OF THE BUILD HAS A PASS, on a node with no coordination store as on
+// any other: the loop knows a surface by its pass, so a disconnect asked for one
+// without would never be carried out.
+func TestEverySurfaceHasAPass(t *testing.T) {
 	t.Parallel()
-	e := &Engine{}
+	passes := (&Engine{}).setupPasses()
 	for _, kind := range integration.Kinds {
-		if !e.Converges(kind) {
-			t.Errorf("Converges(%s) = false, want every surface converged", kind)
+		if !slices.ContainsFunc(passes, func(p setup.Pass) bool { return p.Kind() == kind }) {
+			t.Errorf("no pass converges %s", kind)
 		}
-	}
-	if e.Converges("forge") {
-		t.Error("the Forge relay is a delivery path no pass converges")
 	}
 }

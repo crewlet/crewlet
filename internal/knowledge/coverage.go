@@ -11,7 +11,7 @@ import "slices"
 // a short corpus.
 //
 // ONE TYPE for the knowledge search and the tracker's item search, which are one
-// fan-out underneath. A backend that is one live service (Confluence) reports no
+// fan-out underneath. A backend that is one live service (a connection's wiki) reports no
 // nodes, and complete when the call succeeded.
 type Coverage struct {
 	// Nodes is every participant the search was divided across, sorted by

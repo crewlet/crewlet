@@ -87,12 +87,12 @@ describe("json", () => {
   });
 
   test("setPath removes and prunes the objects a removal emptied, and shares untouched branches", () => {
-    const record = { integrations: { jira: { scope: ["API"] } }, keep: { deep: true } };
-    const removed = setPath(record, ["integrations", "jira", "scope"], undefined);
+    const record = { integrations: { desk: { scope: ["API"] } }, keep: { deep: true } };
+    const removed = setPath(record, ["integrations", "desk", "scope"], undefined);
     expect(removed).toEqual({ keep: { deep: true } });
     expect(removed.keep).toBe(record.keep);
-    const added = setPath({}, ["integrations", "jira", "scope"], ["API"]);
-    expect(added).toEqual({ integrations: { jira: { scope: ["API"] } } });
+    const added = setPath({}, ["integrations", "desk", "scope"], ["API"]);
+    expect(added).toEqual({ integrations: { desk: { scope: ["API"] } } });
     expect(setPath(record, ["missing", "x"], undefined)).toBe(record);
   });
 

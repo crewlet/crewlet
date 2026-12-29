@@ -43,10 +43,8 @@ import type {
   McpCheckAnswer,
   McpMemberServerStatus,
   McpValueRefusal,
-  McpValueState,
 } from "~/contract/mcp.ts";
 import { listed } from "~/lib/format.ts";
-import { useAccess } from "~/lib/seatAccess/api.ts";
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
 import { findOpener, firstInvalid, focusWhenShown, openerNow } from "~/lib/wizardFocus.ts";
 import {
@@ -86,7 +84,6 @@ import {
   ReviewStep,
   SignInStep,
   TestStep,
-  testersOf,
   testFailure,
   type ReviewCheck,
   type TestState,
@@ -116,14 +113,12 @@ const LEADS: Record<Step, string> = {
 };
 
 /**
- * A server as it is saved, for an edit: its entry as read and what it is
- * sent. A write re-reads the entry's tag as it is sent, so it is decided
+ * A server as it is saved, for an edit: its entry as read. A write re-reads the entry's tag as it is sent, so it is decided
  * against the revision it lands on.
  */
 export interface Saved {
   server: McpMemberServerStatus;
   entity: Record<string, unknown>;
-  values: readonly McpValueState[];
   entry: McpCatalogueEntry | null;
   signIn: McpAuthMethod;
 }
@@ -174,7 +169,7 @@ export function ServerWizard({
   // THE CONTROL THAT OPENED THE WIZARD is read while its page is still on screen.
   const [opener] = useState(openerNow);
   const [initial] = useState<Draft>(() =>
-    saved ? fromServer(saved.entity, saved.values, saved.entry, saved.signIn) : emptyDraft(),
+    saved ? fromServer(saved.entity, saved.entry, saved.signIn) : emptyDraft(),
   );
   const [draft, setDraft] = useDraftState<Draft>(initial);
   const [step, setStep] = useState<Step>(start && steps.includes(start) ? start : steps[0]!);
@@ -197,22 +192,7 @@ export function ServerWizard({
   const [storedFor, setStoredFor] = useState<Readonly<Record<string, string>>>({});
   const reach = saved ? (data.reaches(saved.server.name) ?? []) : [];
   const [seat, setSeat] = useState(() => reach[0]?.handle ?? data.agents[0]?.handle ?? "");
-  // A SERVER AN INTEGRATION SIGNS IN is tested only as an agent the integration
-  // has turned on: as any other, the engine refuses it, so the test could only
-  // fail. The seat moves to the first of them, and nothing runs while none is.
-  const bound = draft.signIn === "integration" ? draft.catalogue?.integration || null : null;
-  const access = useAccess(bound);
-  const testers = useMemo(
-    () => testersOf(data.agents, bound, access),
-    // `access` is a new object each render; what it says is its data and error.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data.agents, bound, access.data, access.error],
-  );
-  useEffect(() => {
-    if (draft.shared || !testers || testers.length === 0) return;
-    if (!testers.some((s) => s.handle === seat)) setSeat(testers[0]!.handle);
-  }, [draft.shared, testers, seat]);
-  const testable = draft.shared || (testers?.some((s) => s.handle === seat) ?? false);
+  const testable = draft.shared || data.agents.some((s) => s.handle === seat);
   const root = useRef<HTMLDivElement>(null);
   const inflight = useRef<AbortController | null>(null);
 
@@ -648,7 +628,7 @@ export function ServerWizard({
               draft={draft}
               test={test}
               current={signature}
-              agents={testers}
+              agents={data.agents}
               seat={seat}
               onSeat={setSeat}
               ofDraft={!testsSaved}

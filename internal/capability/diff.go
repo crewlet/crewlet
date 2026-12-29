@@ -536,14 +536,7 @@ func setupChanges(old, now []SetupStep) []Change {
 // toolSentence says what a tool state means for the seat, as a clause; first
 // is whether it opens a change line, which a state the seat can use says too.
 func toolSentence(state seataccess.ToolState, first bool, v voice) string {
-	switch state {
-	case seataccess.ToolServerOff:
-		return v.your + " tool server is off, so its tools are unavailable."
-	case seataccess.ToolNoServer:
-		return "no tool server is set up for it, so it has no tools yet."
-	case seataccess.ToolWaiting:
-		return v.your + " credential is not set up yet, so its tools are unavailable."
-	case seataccess.ToolOff:
+	if state == seataccess.ToolOff {
 		return "its tools are unavailable."
 	}
 	if first {

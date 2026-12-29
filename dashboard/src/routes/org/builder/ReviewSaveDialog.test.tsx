@@ -772,7 +772,7 @@ describe("a human seat with no contact identity", () => {
   test("is listed in the engine's own words where the check warns about it", async () => {
     const engine = new Engine(withPerson());
     const advisory =
-      'the human seat "founder" has no account on Jira, so nothing addressed to it there reaches anybody.';
+      'the human seat "founder" has no account at Acme Desk, so nothing addressed to it there reaches anybody.';
     engine.script = (r, e) =>
       r.query.get("dry_run") !== "true" ? null : withAdvisory(e.answer(r));
     const withAdvisory = async (answered: Response) => {

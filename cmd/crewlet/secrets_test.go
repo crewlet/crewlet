@@ -435,7 +435,7 @@ func TestTheProvenanceOfAWriteIsRecorded(t *testing.T) {
 	cfg := bootstrapWithKeyring(t, "k1")
 	t.Setenv("CREWLET_OPERATOR", "sam")
 	if _, _, err := secretsCmd(t, cfg, "set", "TOKEN",
-		"-value", "v", "-source", "jira-provision"); err == nil ||
+		"-value", "v", "-source", "setup"); err == nil ||
 		!strings.Contains(err.Error(), "-source") {
 		t.Fatalf("set -source answered %v, want the flag refused as one the "+
 			"command does not take", err)
@@ -486,7 +486,7 @@ func TestAnAuthorNoRecordKeepsIsRefusedNamingItsVariable(t *testing.T) {
 	fleet := coordmem.NewFleet()
 	direct := fleetBackend{fleetsecrets.New(fleet, cipher)}
 	_, err = direct.SetMany(t.Context(), map[string]string{"A": "1", "B": "2"}, hostAuthor(),
-		secrets.SourceCLI, time.Now().UTC(), false)
+		secrets.SourceCLI, time.Now().UTC())
 	if !errors.Is(err, fleetsecrets.ErrInvalidAuthor) || !strings.Contains(err.Error(), "$CREWLET_OPERATOR") {
 		t.Fatalf("a set of several = %v, want it refused naming $CREWLET_OPERATOR", err)
 	}
@@ -535,12 +535,12 @@ func TestALockedStoreIsRoutedThroughTheRunningNode(t *testing.T) {
 // The lock alone reads as "blocked, no way forward"; the API's complaint alone as
 // though nothing held the store. What next depends on the run: a `crewlet secrets`
 // command is offered stopping the engine (stopped, it reaches the fleet's store
-// itself); a run reading the company for a vendor or a login is not (a node taken
+// itself); a run reading the company for a login is not (a node taken
 // down to read a value is an outage to save a token). None is told the environment
 // will stand in (the store outranks it in the resolver). All are sent to a node
 // whose api.auth.admin is serve: each /secrets route is admin's. Mutation: name the
 // admin posture only for a run that reveals, and the write, the listing and the
-// unset go red; offer stopping the engine to every run, and the provisioners' do.
+// unset go red; offer stopping the engine to every run, and the login's does.
 func TestARoutedStoreThatCannotReachTheNodeSaysBothWhy(t *testing.T) {
 	t.Parallel()
 	// api.port 0 is a node that serves no HTTP at all, which is the one
@@ -557,7 +557,6 @@ func TestARoutedStoreThatCannotReachTheNodeSaysBothWhy(t *testing.T) {
 			wantStop: true, alsoWant: []string{"reaches the fleet's store itself",
 				"member of a cluster"}},
 		{run: storeRun{command: "crewlet secrets unset", offline: true}, wantStop: true},
-		{run: storeRun{command: "crewlet jira provision", reveals: true}},
 		{run: storeRun{command: "crewlet llm login", reveals: true}},
 	} {
 		t.Run(tc.run.command, func(t *testing.T) {
@@ -599,9 +598,8 @@ func TestARoutedStoreThatCannotReachTheNodeSaysBothWhy(t *testing.T) {
 
 // A RUN THAT REVEALS ASKS FOR THE ONE BEARER THE REVEAL TAKES.
 //
-// Every value a provisioning command reads, and every seat credential its sink
-// reads back, is the node's break-glass read, which refuses a machine token
-// from `crewlet iam token` on every arm. "An API token or an access token" —
+// Every value `crewlet llm` reads is the node's break-glass read, which refuses a
+// machine token from `crewlet iam token` on every arm. "An API token or an access token" —
 // right for a write — sent an operator to mint one, and then to a 403.
 func TestARunThatRevealsAsksForATierAToken(t *testing.T) {
 	t.Parallel()
@@ -609,7 +607,7 @@ func TestARunThatRevealsAsksForATierAToken(t *testing.T) {
 	locked := fmt.Errorf("%w: held by pid 41", store.ErrLocked)
 
 	_, err := secretsThroughTheRunningNode(noEnviron, boot, "crewlet.yaml",
-		storeRun{command: "crewlet jira provision", reveals: true}, locked)
+		storeRun{command: "crewlet llm list", reveals: true}, locked)
 	if err == nil {
 		t.Fatal("a run with no bearer was routed through the node")
 	}
@@ -660,7 +658,7 @@ func TestOnlyALockedStoreIsRoutedThroughTheAPI(t *testing.T) {
 // `crewlet secrets` and every command that reads the company's values go the
 // way routeSecretStore decides, so a locked file answered there is answered
 // for all of them — and a path that returned store.ErrLocked raw there would
-// be the symptom this replaced: a rotation, a provisioning run or a dry run an
+// be the symptom this replaced: a rotation, a sign-in or a listing an
 // operator is told to stop the engine for, when the engine is exactly what
 // should have carried it. The lock itself is driven across a real process
 // boundary in companystore_test.go; this holds the source to the route.

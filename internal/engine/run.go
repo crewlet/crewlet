@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/backup"
@@ -1034,11 +1033,6 @@ type Engine struct {
 	mcpShared []mcpOutcome
 	mcpSeats  map[string][]mcpOutcome
 
-	// cloudIDs reads the cloud id of a Cloud site the company names by url,
-	// once per process, for the Forge route, the passes and setup. The
-	// integrations answer reads the passes' shared findings instead.
-	cloudIDs *atlassian.CloudIDs
-
 	// maintenance is the retention sweep for the short-horizon tables. On the
 	// engine like the sandbox machinery: a loop this process runs, which an
 	// apply would churn for nothing new to sweep.
@@ -1083,11 +1077,6 @@ type Engine struct {
 	// roster, every irreversible judgement against the active revision, and
 	// this node's lag). An apply is handed a document, not an epoch.
 	reconciler atomic.Pointer[Reconciler]
-
-	// rewired remembers what the last seat-identity retry resolved on each
-	// surface, so recovery is logged on the transition, not every pass
-	// ([rewireLog]).
-	rewired rewireLog
 
 	// retention is the state log's trim: the fleet singleton that decides how
 	// far each domain's log may be purged and publishes what it concluded. On
@@ -1996,7 +1985,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e := &Engine{
 		fleetTime: fleetTime,
 		mint:      mint,
-		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,
 		refusals:  newRefusalLatch(),
@@ -2368,7 +2356,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
+	if err := e.startObjects(ctx, opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
 	}
 	if opts.programs != nil {
@@ -2827,14 +2815,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// service consumes: started after, changes committed in between would reach
 	// the record and wake nobody.
 	e.startNativeFeeds(ctx)
-	// Before notifications too: the Confluence parser hands it every page change
-	// it hears ([Engine.startSkillSync]).
+	// Before notifications too, which hand it every page change they hear
+	// ([Engine.startSkillSync]).
 	e.startSkillSync(ctx)
 	if err := e.startNotifications(ctx, e.Company()); err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
 	}
-	// The source after them, because the Confluence source is read off the
-	// wiring startNotifications just built. This is the boot walk; an apply
+	// The source after them, because a connected knowledge base's source is read
+	// off the wiring startNotifications just built. This is the boot walk; an apply
 	// calls the same for every later epoch.
 	e.reconcileSkills(e.Company())
 
@@ -3771,6 +3759,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	// store a copy reads and whose broker a snapshot counts the fleet over and a
 	// backup lets its trim hold go on.
 	e.waitCopies(ctx)
+	// Once nothing reads or writes a file any more, as a backup's copy does.
+	e.stopFollowingObjects()
 	if e.ownsBackends {
 		e.backends.Close(ctx)
 	}

@@ -81,15 +81,20 @@ function mount(
   );
 }
 
-const JIRA: OrgServices = { tracker: "jira", knowledge: "doclet", chat: "chatlet", code: "gitlet" };
+const ELSEWHERE: OrgServices = {
+  tracker: "vendor",
+  knowledge: "doclet",
+  chat: "chatlet",
+  code: "gitlet",
+};
 
 // THE SERVICES' PAGES ARE EVERY READER'S: a reader holding only Worklet who
 // followed a link to Worklet is told in place and offered the page about the
 // service that is off, not the directory's front. Mutation: gate the link on
 // Admin again and the first case finds none.
 test("a reader without Admin is told in place and offered the service's own page", async () => {
-  mount("tracker", ["worklet"], JIRA, ["worklet"]);
-  expect(await screen.findByText("This company keeps its work in Jira")).toBeTruthy();
+  mount("tracker", ["worklet"], ELSEWHERE, ["worklet"]);
+  expect(await screen.findByText("This company keeps its work in another app")).toBeTruthy();
   expect(screen.getByText("Worklet is not in use here.")).toBeTruthy();
   const link = await screen.findByRole("link", { name: "See what is built into Crewlet" });
   expect(link.getAttribute("href")).toBe("#/company/integrations/worklet");
@@ -99,7 +104,7 @@ test("a hidden knowledge base offers Doclet's page", async () => {
   mount(
     "knowledge",
     ["doclet"],
-    { tracker: "worklet", knowledge: "confluence", chat: "chatlet", code: "gitlet" },
+    { tracker: "worklet", knowledge: "vendor", chat: "chatlet", code: "gitlet" },
     ["admin"],
   );
   const link = await screen.findByRole("link", { name: "See what is built into Crewlet" });
@@ -154,7 +159,7 @@ test("a company hosting no code is told so in place, with the step a reader can 
 });
 
 // WHAT THE READER ASKED FOR IS NAMED: a New design address says why design is
-// unavailable, not only that Jira handles work.
+// unavailable, not only that Acme Desk handles work.
 test("each hidden place says why it is not here", () => {
   expect(noticeText("tracker", ["artifacts", "new", "design"])).toMatch(
     /^A new design is made by an agent working a task/,
@@ -179,13 +184,13 @@ test("each hidden place says why it is not here", () => {
   expect(
     noticeTitle("knowledge", {
       tracker: "worklet",
-      knowledge: "confluence",
+      knowledge: "vendor",
       chat: "chatlet",
       code: "gitlet",
     }),
-  ).toBe("This company keeps its pages in Confluence");
+  ).toBe("This company keeps its pages in another app");
   expect(
-    noticeTitle("code", { tracker: "jira", knowledge: "confluence", chat: "none", code: "none" }),
+    noticeTitle("code", { tracker: "vendor", knowledge: "vendor", chat: "none", code: "none" }),
   ).toBe("Crewlet is not hosting git repositories for this company");
 });
 

@@ -1784,14 +1784,8 @@ export interface ConfigRole {
   [key: string]: unknown;
 }
 
-/**
- * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: an Atlassian account ID.
- */
-export type HumanContactKey = "atlassian_account_id";
-
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
-export type HumanContact = { [K in HumanContactKey]?: string } & {
+export type HumanContact = {
   /** The account at each connection to an installed module, by the connection. */
   accounts?: Record<string, string>;
 };
@@ -3306,7 +3300,7 @@ export interface KnowledgeAnswer {
 // Worklet and Doclet
 // ---------------------------------------------------------------------------
 //
-// These are the engine's OWN backends. A company on Jira or Confluence has
+// These are the engine's OWN backends. A company on other apps has
 // none of these questions registered at all, and the screens say so rather
 // than drawing an empty board. Every field here is the Go type's own JSON
 // tag; the wire shape is the `worklet` and `doclet` packages' own types (for
@@ -4749,7 +4743,6 @@ export interface PageDetail {
  */
 export type { LogPosition };
 export type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,
@@ -6540,7 +6533,7 @@ export interface SecretRow {
  * One `${VAR}` the active company document names, and the field that names it.
  *
  * `GET /config/references` answers a list of these. `path` is the operator's
- * own spelling of the field — `roles[0].mcp_env.atlassian.JIRA_API_TOKEN` — so it
+ * own spelling of the field — `roles[0].mcp_env.notes.NOTES_API_TOKEN` — so it
  * is something they can find, and a credential with several readers appears
  * once per reader.
  */
@@ -7428,7 +7421,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | (string & {});
+  backend: "native" | (string & {});
   id: string;
   key: string;
   project: string;

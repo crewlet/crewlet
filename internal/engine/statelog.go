@@ -363,7 +363,8 @@ type stateLog struct {
 	// heartbeatNudge wakes the position heartbeat early when this node has
 	// just taken an artefact: the trim's snapshot term and a joiner count
 	// donors from the register, and a row up to [statelog.PositionHeartbeat]
-	// late is a donor the fleet could have counted. Buffered by one.
+	// late is a donor the fleet could have counted; and once its rows were
+	// replaced ([stateLog.asksForABeat]). Buffered by one.
 	heartbeatNudge chan struct{}
 
 	// live is who the live data nodes are, off the watched presence view
@@ -598,7 +599,7 @@ func estateLogs() int { return len(register()) }
 // holdEstate opens this node's replicated estate for the node's life; a node
 // without `data` ([HoldsEstate]) opens nothing. At boot, before any company is
 // applied, not by the state-log runtime: a company that moved its tracker to
-// Jira still leaves the file on disk, and a backup must not leave it out.
+// a connected app still leaves the file on disk, and a backup must not leave it out.
 // Idempotent.
 func holdEstate(ctx context.Context, db *store.DB, b *config.Bootstrap) error {
 	if !HoldsEstate(b) {
@@ -2704,8 +2705,10 @@ func namesArtefact(row coord.NodePositions) bool {
 //     ([stateLog.resetConsumers]), even after a CURRENT join: the file may be
 //     an artefact an earlier rejoin installed and could not open.
 //  4. The appliers start again whatever happened: none is worse than one below
-//     the floor. The next beat judges adopted rows ([runningLog.unjudged]).
+//     the floor. A beat asked for then judges adopted rows ([runningLog.unjudged]).
 func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
+	adopted := false
+	defer s.asksForABeat(&adopted)
 	// One recovery at a time: a reanchor moving a checkpoint in the file this
 	// is about to replace would write into a file with no name.
 	s.recovering.Lock()
@@ -2781,7 +2784,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 				"`statelog_records_lost`, and a heartbeat that finds a peer holding them asks again")
 		return nil
 	}
-	replaced = true
+	replaced, adopted = true, true
 	s.forgetSkip()
 	s.nudgeSnapshot()
 	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID)
@@ -2817,6 +2820,8 @@ func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
 // ([statelog.Rows.LostBefore]). A failed reopen is
 // [statelog.ErrEstateNotRestored].
 func (s *stateLog) restoreEstate(ctx context.Context) error {
+	reopened := false
+	defer s.asksForABeat(&reopened)
 	// One recovery at a time: a reanchor between this reopen and the re-key
 	// below would be re-keyed back and see its halted applier relaunched.
 	s.recovering.Lock()
@@ -2826,7 +2831,6 @@ func (s *stateLog) restoreEstate(ctx context.Context) error {
 	// ctx is the state log's run context, for [Engine.rejoin]'s reason. A
 	// file that opened may be the donor's, so it is announced replaced
 	// ([stateLog.estateReplaced]).
-	reopened := false
 	defer func() {
 		s.launchAppliers(ctx)
 		if reopened {

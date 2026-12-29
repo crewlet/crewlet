@@ -136,7 +136,8 @@ func (s *Service) intend(ctx context.Context, c artifactsdomain.Call, id artifac
 	if !id.IsZero() {
 		r.Artifact = id.String()
 	}
-	direct := s.presign != nil && reachesBucket(c.Authority.Origin)
+	direct, _ := s.objects.DirectUpload()
+	direct = direct && reachesBucket(c.Authority.Origin)
 	for _, d := range plan.Upload {
 		t := transportEngine
 		if direct {
@@ -316,9 +317,13 @@ func (s *Service) intentFor(ctx context.Context, r *record) (artifacts.UploadInt
 		switch f.Transport {
 		case transportDirect:
 			term := min(objstore.PresignTerm(f.Size), left)
-			signed, err := s.presign.PresignPut(ctx, f.Key, objstore.PresignRequest{
+			signed, err := s.objects.PresignPut(ctx, f.Key, objstore.PresignRequest{
 				Size: f.Size, ContentType: f.ContentType, SHA256: f.SHA256, Expires: term,
 			})
+			if errors.Is(err, objstore.ErrDirectUnavailable) {
+				// THE FILES GO INTO ANOTHER STORE since the upload began, which takes none from a client.
+				return artifacts.UploadIntent{}, fmt.Errorf("%w: %s", ErrUploadExpired, r.ID)
+			}
 			if err != nil {
 				return artifacts.UploadIntent{}, fmt.Errorf("artifactupload: sign the put of %q: %w", f.Path, err)
 			}

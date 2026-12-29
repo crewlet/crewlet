@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"context"
 	"fmt"
 	"slices"
 
@@ -47,18 +46,14 @@ type Deps struct {
 	// reads, so none disagrees about scope, exclusions or credentials.
 	Knowledge KnowledgeSearcher
 
-	// GrantHeld reads whether the engine's grant to a seat on an access lane
-	// is in place, as the seat access ledger observed it; known is false where
-	// the ledger cannot be read. Nil knows nothing.
-	GrantHeld func(ctx context.Context, handle, lane string) (held, known bool)
-
 	// Pages is Doclet. Both halves nil omits all five tools, as a company
-	// running Confluence has.
+	// whose wiki is a connected app has.
 	Pages PageDeps
 
 	// Work is Worklet. Both halves nil omits every one of its tools, as a
-	// company running Jira has: a seat offered a tracker tool for a tracker
-	// the company does not run would reach for it and fail at the call.
+	// company whose tracker is a connected app has: a seat offered a tracker
+	// tool for a tracker the company does not run would reach for it and fail
+	// at the call.
 	Work WorkDeps
 
 	// Artifacts are the artifacts tools' dependencies; ArtifactData are the
@@ -198,7 +193,7 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		{&listFollowUps{deps: deps.FollowUps}, deps.FollowUps.serves()},
 		{&cancelFollowUp{deps: deps.FollowUps.cancelDeps(), authorize: deps.Authorize}, deps.FollowUps.serves()},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},
-		{&searchKnowledge{search: deps.Knowledge, events: deps.Events, granted: deps.GrantHeld},
+		{&searchKnowledge{search: deps.Knowledge, events: deps.Events},
 			deps.Knowledge != nil},
 		{&listWorkItems{deps: deps.Work}, deps.Work.Reader != nil},
 		{&getWorkItem{deps: deps.Work}, deps.Work.Reader != nil},

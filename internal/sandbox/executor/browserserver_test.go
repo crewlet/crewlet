@@ -95,11 +95,12 @@ var browserReads = map[string]browserRead{
 		if profile := readFile(t, box, profiles[0]); strings.Contains(profile, "\ntools:") || strings.Contains(profile, "mcp__") {
 			t.Errorf("Kimi's profile does not admit the browser's tools:\n%s", profile)
 		}
-		return jsonServer(t, box, p.KimiMCPConfig(), "mcpServers", browser.ServerName)
+		// The run's script has the home's file hold it, which a box that runs none does not.
+		return jsonServer(t, box, p.LaunchedSettings(), "mcpServers", browser.ServerName)
 	},
 	executor.GrokName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
-		_ executor.Paths, config string) handedServer {
-		return grokServer(t, box, config)
+		p executor.Paths, _ string) handedServer {
+		return grokServer(t, box, p.LaunchedSettings())
 	},
 	executor.HermesName: func(t *testing.T, _ executor.Harness, _ sandbox.RunRequest, box *sandbox.FakeSandbox,
 		p executor.Paths, _ string) handedServer {

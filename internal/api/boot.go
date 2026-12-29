@@ -253,7 +253,7 @@ func (b *Boot) serveReady(w http.ResponseWriter, _ *http.Request) {
 func (b *Boot) refuse(w http.ResponseWriter, r *http.Request, orders bool) {
 	// DEBUG, not info: a vendor holding a delivery retries it, and a line per
 	// retry for the whole of a long boot is noise. The path only, never the
-	// query, which is where a Confluence Cloud delivery carries its token —
+	// query, which is where an app that signs nothing carries its token —
 	// and not all of the path where a credential rides in it ([loggedRoute]).
 	code, detail := b.refusal(r)
 	log.DebugContext(r.Context(), "api_refused_before_serving", "code", code, "method", r.Method,
