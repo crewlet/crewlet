@@ -1709,8 +1709,10 @@ func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }
 // the log from one replaying to the floor. The last end says this node is on
 // this log at all: a checkpoint past it is refused. Unreadable refuses. It also
 // hands the stream's identity and the end to the runner, which the publisher
-// asks before appending, so a log rebuilt since the last heartbeat is refused
-// within a zero-expectation write ([statelog.Fence.ClearForZero]).
+// asks before appending, and compares the record at the runner's checkpoint, so
+// a log rebuilt, or restored and written past these rows, since the last
+// heartbeat is refused within a zero-expectation write
+// ([statelog.Fence.ClearForZero]).
 func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 	runner *statelog.Runner) func(context.Context) (statelog.LogEnds, error) {
 
@@ -1723,6 +1725,15 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 			return statelog.LogEnds{}, fmt.Errorf("engine: read the log's ends: %w", err)
 		}
 		s.observeStream(ctx, domain, runner, stance, stats)
+		// A restored log written past this node's rows has ends that say nothing.
+		established, err := runner.VerifyCheckpoint(ctx)
+		if established != nil {
+			s.logDiverged(ctx, domain, established)
+		}
+		if err != nil {
+			return statelog.LogEnds{}, fmt.Errorf("engine: compare the log with the record at this node's "+
+				"checkpoint: %w", err)
+		}
 		return statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil
 	}
 }

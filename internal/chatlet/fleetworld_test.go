@@ -538,6 +538,9 @@ func (n *fleetNode) build() {
 	}
 	fence.Ends = func(ctx context.Context) (statelog.LogEnds, error) {
 		first, last, err := w.log.Bounds(ctx)
+		if err == nil {
+			_, err = n.runner.VerifyCheckpoint(ctx) // as internal/engine's read of a log's ends has it
+		}
 		return statelog.LogEnds{First: first, Last: last}, err
 	}
 	fence.Committed = n.runner.Committed

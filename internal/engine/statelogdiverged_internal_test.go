@@ -405,3 +405,75 @@ func TestADivergedNodeKeepsItsVerdictAfterTheRecordItWasFoundByIsGone(t *testing
 		}
 	}
 }
+
+// unreadableAt is a log that answers where it ends, and not what stands on it.
+type unreadableAt struct{ statelog.CheckpointLog }
+
+func (unreadableAt) At(context.Context, uint64) (string, []byte, time.Time, bool, error) {
+	return "", nil, time.Time{}, false, errors.New("the broker didn't answer")
+}
+
+// A WRITE AT ZERO COMPARES THE RECORD AT THE CHECKPOINT, within the call. A log restored and
+// written past this node's rows ends above its checkpoint, so its ends say nothing, and until the
+// next beat a write decided from rows that the log lost would land on it, where the nodes that
+// don't hold those rows can't apply it. The runner here has no loop, which would find it as well.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: leave the comparison out; clear a log that couldn't be compared; don't log the finding.
+func TestAWriteAtZeroComparesTheRecordAtTheCheckpoint(t *testing.T) {
+	logs := captureLogs(t)
+	e, _ := aRunningNode(t)
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	at := mustEvict(t, e, "the record at the checkpoint", "op-evict-x", "node-x").Position
+	mustEvict(t, e, "one past it", "op-evict-y", "node-y")
+	_, _, stored, held, err := running.log.At(t.Context(), at.Seq)
+	if err != nil || !held {
+		t.Fatalf("read the record at %s (held %v): %v", at, held, err)
+	}
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	created := running.runner.StreamCreatedAt()
+
+	for name, c := range map[string]struct {
+		consumed time.Time
+		log      statelog.CheckpointLog
+		identity error
+		unread   bool
+	}{
+		"the record these rows applied": {consumed: stored, log: running.log},
+		"another record":                {consumed: stored.Add(-time.Second), log: running.log, identity: statelog.ErrLogDiverged},
+		"a log that can't be read":      {consumed: stored, log: unreadableAt{running.log}, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := seamsStateLog(t)
+			s.nodeID = "node-" + strings.ReplaceAll(name, " ", "-")
+			deps := seamsRunnerDeps(t, s, entry)
+			deps.Log, deps.Checkpoint, deps.CheckpointStoredAt = c.log, at, c.consumed
+			deps.CheckpointKeyedTo, deps.StreamCreatedAt = created, created
+			runner, err := statelog.NewRunner(deps)
+			if err != nil {
+				t.Fatalf("build the runner: %v", err)
+			}
+			ends, err := s.logEndsOf(entry.Domain.Name(), running.log, runner)(t.Context())
+			if (err != nil) != c.unread {
+				t.Fatalf("the log's ends = %+v, %v, want an error only where the record can't be read", ends, err)
+			}
+			if err == nil && ends.Last <= at.Seq {
+				t.Fatalf("the log ends at %d, want it past the checkpoint %s", ends.Last, at)
+			}
+			if got := runner.StreamIdentity(); !errors.Is(got, c.identity) {
+				t.Errorf("the publisher is told %v after it, want %v", got, c.identity)
+			}
+			found := false
+			for _, line := range logs.records(t) {
+				found = found || line["msg"] == "statelog_log_diverged" && line["node"] == s.nodeID
+			}
+			if want := c.identity != nil; found != want {
+				t.Errorf("statelog_log_diverged was logged: %v, want %v", found, want)
+			}
+		})
+	}
+}
