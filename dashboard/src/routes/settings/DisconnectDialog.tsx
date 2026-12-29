@@ -43,6 +43,7 @@ import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { marked } from "~/ui/Problems.tsx";
 import { storedUnconfirmedSentence } from "~/lib/configRefusal.ts";
+import { asSentence } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError, retryAfterMs } from "~/protocol/index.ts";
 import type { SetupConsentRevocation } from "~/contract/setup.ts";
@@ -586,7 +587,7 @@ export function DisconnectDialog({
             )
           }
         >
-          {error}
+          {asSentence(error)}
           {!first && " Disconnecting anyway leaves anything still there for you to remove."}
         </Callout>
       )}

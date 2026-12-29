@@ -18,7 +18,7 @@ import type {
   ReconcileFinding,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
-import { FindingSubjects } from "./catalogue.tsx";
+import { FindingSubjects, stuckDisconnecting } from "./catalogue.tsx";
 import { CATALOG, type Entry } from "./entries.ts";
 import { STORIES, deriveTool, type ToolInputs } from "./model.ts";
 import { IssueRow } from "./parts.tsx";
@@ -222,6 +222,20 @@ test("a fault the engine has words for is said in them, word for word beside", (
   expect(tool.issues.map((i) => [i.problem, i.said, i.owner])).toEqual([
     [last_problem, last_error, "crewlet"],
   ]);
+});
+
+// THE DISCONNECT QUESTION SAYS IT IN THE SAME WORDS. Mutation: hand it the error, and it
+// opens on the engine's own chain of what called what.
+test("a disconnect that failed is said in the engine's words for a person, where it has them", () => {
+  const last_error = "engine: acme_crm teardown: its webhook is still there: 401";
+  const last_problem = "Acme CRM refused the token.";
+  const said = (reconcile: IntegrationRow["reconcile"]) =>
+    stuckDisconnecting(acme, rowsOf({ key: "acme_crm", configured: true, reconcile }));
+  expect(said({ phase: "activating", disconnecting: true, last_error, last_problem })).toBe(
+    last_problem,
+  );
+  expect(said({ phase: "activating", disconnecting: true, last_error })).toBe(last_error);
+  expect(said({ phase: "activating", disconnecting: true })).toBe("");
 });
 
 // A KEY AMONG SEVERAL IS REPLACED WHERE IT IS HELD: a finding that names the setting of one

@@ -810,7 +810,8 @@ export function stuckDisconnecting(entry: Entry, rows: Map<string, IntegrationRo
   for (const surface of entry.surfaces) {
     const reconcile = rows.get(surface.key)?.reconcile;
     if (reconcile?.disconnecting && reconcile.last_error) {
-      return reconcile.last_error;
+      // In a person's words where the engine has them: the error alone is its log's.
+      return reconcile.last_problem || reconcile.last_error;
     }
   }
   return "";

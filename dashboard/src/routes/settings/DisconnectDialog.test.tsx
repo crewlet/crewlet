@@ -130,7 +130,9 @@ test("a disconnect stuck at the app offers the way out immediately", async () =>
   expect(screen.getByText(/401: Client must be authenticated/)).toBeTruthy();
   expect(screen.getByText("Acme CRM hasn’t let the disconnect finish")).toBeTruthy();
   expect(
-    screen.getByText(/Disconnecting anyway leaves anything still there for you to remove\.$/),
+    screen.getByText(
+      /authenticated\. Disconnecting anyway leaves anything still there for you to remove\.$/,
+    ),
   ).toBeTruthy();
 
   const force = screen.getByRole("button", { name: /anyway/i });
