@@ -218,7 +218,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 	company := deliver.Company{
 		Agents:      agents,
 		People:      r.PeopleOn(p.Connection),
-		Account:     func(id string) string { return r.account(p.Connection, id) },
+		Account:     func(id string) string { return r.AccountID(p.Connection, id) },
 		ProjectLead: p.projects,
 		SpaceLead:   p.spaces,
 		Addressee:   w.Handle,
