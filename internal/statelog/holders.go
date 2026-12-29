@@ -211,21 +211,21 @@ func (row RegisterRow) keeps(ctx context.Context, r ReanchoredRows, lines opened
 	return keeps, nil
 }
 
-// within is whether rows that had read up to held hold what r was opened over: they do where that is the very record, and
-// may where they had read as far as r's loss begins and the log holds no such record, so they had read a tail that it lost.
-func (r ReanchoredRows) within(ctx context.Context, held HeldRecord,
+// within is whether rows that had read up to held hold what s was opened over: they do where that is the very record, and
+// may where they had read as far as s's loss begins and the log holds no such record, so they had read a tail that it lost.
+func (s ReanchoredRows) within(ctx context.Context, held HeldRecord,
 	standsOnLog func(context.Context, HeldRecord) (bool, error)) (keeping, error) {
 
-	from := r.Held.Seq
-	if r.Lacked > 0 {
-		from = min(from, r.Lacked)
+	from := s.Held.Seq
+	if s.Lacked > 0 {
+		from = min(from, s.Lacked)
 	}
 	switch {
-	case held.is(r.Held):
+	case held.is(s.Held):
 		return keepsIt, nil
 	case held.StreamCreatedAt.IsZero():
 		return mayKeep, nil
-	case !SameRecord(held.StreamCreatedAt, r.Held.StreamCreatedAt) || held.Generation != r.Held.Generation || held.Seq < from:
+	case !SameRecord(held.StreamCreatedAt, s.Held.StreamCreatedAt) || held.Generation != s.Held.Generation || held.Seq < from:
 		return keepsNot, nil
 	}
 	onLog, err := standsOnLog(ctx, held)
