@@ -891,7 +891,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		if c == nil {
 			return ToolState{}, false
 		}
-		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
+		guide, reqs = c.Guide(s.resolve), c.Requirements("", s.resolve)
 		if chat := c.Module.Jobs.Chat; chat != nil && chat.Status != nil {
 			reqs = append(reqs, workingStatus(company.Chat))
 		}

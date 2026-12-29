@@ -336,7 +336,7 @@ func encodeRecord(v any) ([]byte, error) {
 
 // encodeStatus is state's status as stored, within
 // [coord.MaxIntegrationStatusBytes], and whether its text was cut to fit:
-// its fault halved first, then its report's sentence, then the report's link
+// its fault halved first, then what that comes to, then its report's sentence, then the report's link
 // dropped. The address is kept exact, since a reader compares it with the one in
 // force, and internal/config bounds it (MaxExternalURLLength).
 func encodeStatus(state State) ([]byte, bool, error) {
@@ -352,6 +352,8 @@ func encodeStatus(state State) ([]byte, bool, error) {
 		switch {
 		case state.LastError != "":
 			state.LastError = halved(state.LastError)
+		case state.LastProblem != "":
+			state.LastProblem = halved(state.LastProblem)
 		case state.Report.Detail != "":
 			state.Report.Detail = halved(state.Report.Detail)
 		case state.Report.ActionURL != "":

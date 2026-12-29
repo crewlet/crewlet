@@ -2967,19 +2967,21 @@ curl -X POST https://engine.example.com/setup/integrations/jira/verify \
 
 **Every field the person did not type is read as a submission would read it**: what the company document holds for it (a whole `${VAR}` resolved through this node's chain), else the field's `default`. So a key changed on a working integration is checked against the instance and account already in force. Jira and Confluence are checked under the company's declared `integrations.atlassian.deployment`, and at the site the Atlassian organization names when neither the form nor the document gives one.
 
-Answers `200 {"outcome", "summary", "facts", "warnings"}`, the shape every credential check answers in. None of it repeats the checked value.
+Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape every credential check answers in. None of it repeats the checked value.
 
 | Field | Meaning |
 |---|---|
 | `summary` | The answer in one sentence: that it works, or what failed |
 | `facts` | What the check read, each a `label` and a `value`: who the credential is, what it reaches, when it expires, what the vendor said. Absent where none |
 | `warnings` | What to act on, each a `title` (the risk) and an `action` (what to do). A failed check may omit `title` when `summary` already says what is wrong; `action` is always there. Absent where none |
+| `said` | What the vendor, or the module's program, said word for word, for whoever looks for the cause: a request's whole line, a failed connection. The dashboard folds it under **Details**. Absent where `summary` says it all |
 
 | `outcome` | Meaning |
 |---|---|
 | `works` | The vendor accepted it, and `facts` say who or what it authenticates as where the vendor says: "Works. Jira accepted it.", with the fact `Account` and the account's name. `warnings` carries any risk the credential holds, such as an expiry inside the warning window |
+| `partly` | A module's program could look at the company, and found something that leaves part of it not working, such as one of two keys refused or a right the key lacks: "Not everything works.", with each in `warnings`. A finding that only informs, such as a gap in what is covered or an expiry to come, leaves the answer `works` |
 | `refused` | The vendor answered and refused it: a 401 or 403, or a credential that authenticates without what the integration needs (an Atlassian key created with scopes). The vendor's own reason is a fact, labelled `<vendor> said`, where short, and `warnings` says what to do where the engine knows |
-| `unreachable` | The vendor gave no answer about the credential: no connection, ten seconds without an answer, a `429` or `5xx`, or an answer that is not the vendor's API (often a wrong address). The last fact is `Stored` Nothing |
+| `unreachable` | The vendor gave no answer about the credential: no connection, ten seconds without an answer, a `429` or `5xx`, or an answer that is not the vendor's API (often a wrong address). `summary` says which in a person's words, `said` as it was met. The last fact is `Stored` Nothing |
 | `unchecked` | The field cannot be checked ahead without acting on it, and `summary` is its `check_note` |
 
 What each surface checks, and with what:
@@ -11306,7 +11308,7 @@ The two outcome counts are **three-valued** like the secret fields: `null` means
 
 `secret_present` and `secret_usable` are **two different facts**, and the gap between them is a silent outage.
 
-`secret_present` is a claim about the **document**: an operator wrote a secret down. Three-valued: `null` means the surface uses none (Atlassian receives no delivery to verify); `false` means it does and none is configured, so the webhook route answers `503` to every delivery.
+`secret_present` is a claim about the **document**: an operator wrote a secret down. Three-valued: `null` means the surface uses none (Atlassian receives no delivery to verify), or that nobody's address takes a delivery yet, at a connection where only an agent's own does and no agent is on; `false` means it does and none is configured, so the webhook route answers `503` to every delivery.
 
 `secret_usable` is a claim about what this process **resolved**. A secret lives in the config as a `${VAR}`, so `secret_present: true, secret_usable: false` is a route refusing every delivery while the config shows a secret and the third-party app shows a healthy hook, with nothing naming the variable. At a connection where each agent's address has a secret of its own, the bar is lower: **one** agent whose secret resolved makes the surface usable (a delivery to that agent's address would be accepted). `null` means this node cannot say (nothing has resolved yet) or the surface has no secret to resolve.
 

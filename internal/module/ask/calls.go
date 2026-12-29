@@ -53,6 +53,8 @@ type calls struct {
 	held    held
 	brought brought
 	keeping sync.Mutex // held while something is sealed
+
+	silence silence
 }
 
 var _ protocol.Calls = (*calls)(nil)
@@ -84,7 +86,9 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	room := &room{of: &c.held}
 	passed.Writing, passed.Room = func() error { return c.writing(r.As) }, room.hold
 	passed.Brought = func(place string) (string, bool) { return c.brought.of(passed.Agent, place) }
+	ended := c.silence.asking(r)
 	answer, err := c.asker.Sender.Pass(ctx, passed)
+	ended(err)
 	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil {
 		switch {
 		case ok && no.Outcome == module.Busy:

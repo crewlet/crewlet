@@ -137,7 +137,7 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 		return true
 	}
 	log.InfoContext(r.Context(), "setup_credential_refused", "kind", state.Kind, "field", field, "seat", seat,
-		"outcome", string(verdict.Outcome), "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+		"outcome", string(verdict.Outcome), "said", verdict.Said, "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
 	return false
 }

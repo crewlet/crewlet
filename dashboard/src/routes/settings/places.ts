@@ -44,17 +44,34 @@ export function vendorLink(url: string, resolve: Resolve): string {
  * `"crewlet:<seat handle>"`, and somebody who changes the key to `owner` was
  * left reading an example for the key they had just replaced.
  *
- * AN UNANSWERED PLACE STAYS, unlike a link's ([vendorLink]): a sentence is
- * still worth reading. So `resolve` falls back to the field's DEFAULT, which
- * is what the engine uses for a blank optional field. Only a place naming a
- * field with neither is left as it is written, which is an authoring mistake
- * and should look like one.
+ * AN UNANSWERED PLACE IS STILL SAID, unlike a link's ([vendorLink]): a
+ * sentence is worth reading before the field is filled in. So `resolve` falls
+ * back to the field's DEFAULT, which is what the engine uses for a blank
+ * optional field, and `fieldOf` names the field for [unanswered]. Only a place
+ * that names no field of the form stays as it is written, which is an authoring
+ * mistake and should look like one.
  */
-export function fillTemplate(text: string, resolve: Resolve): string {
+export function fillTemplate(text: string, resolve: Resolve, fieldOf: FieldOf): string {
   return text.replace(
     PLACE,
-    (whole, field: string, settled?: string) => resolve(field, settled).trim() || whole,
+    (whole, field: string, settled?: string) =>
+      resolve(field, settled).trim() || unanswered(fieldOf(field)) || whole,
   );
+}
+
+/** The form's field of a name, where it has one. */
+export type FieldOf = (field: string) => SetupRequirement | undefined;
+
+/**
+ * What a sentence says for a field nobody has answered and that has no
+ * default: the example its empty box shows, or else what the field is called.
+ */
+function unanswered(r: SetupRequirement | undefined): string {
+  if (!r) return "";
+  if (r.example) return r.example;
+  const label = r.label.trim();
+  // An acronym keeps its capitals ("API key"), as the engine says a field's name.
+  return `the ${/^.[A-Z]/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`;
 }
 
 /** The fields `text` leaves places for, in order. */

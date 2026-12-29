@@ -168,6 +168,10 @@ export interface Issue extends About {
   owner: Owner;
   /** The control that fixes it here. */
   fix?: { label: string; intent: Intent };
+  /** Where the settings hold the key it is about, for the form that replaces it. */
+  keyAt?: string;
+  /** What the app or its module said, word for word, where `problem` says it in a person's. */
+  said?: string;
   /** Where it is fixed at the vendor, when nothing here can. */
   external?: { label: string; href: string };
   surface: string;
@@ -380,6 +384,7 @@ function issuesOf(
   present: ReturnType<typeof presentSurfaces>,
   state: EntryState,
   seatOf: SeatOf,
+  asked: readonly SetupRequirement[],
 ): Issue[] {
   const out: Issue[] = [];
   for (const p of present) {
@@ -387,8 +392,10 @@ function issuesOf(
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
+      // A FINDING ABOUT ONE KEY AMONG SEVERAL names the setting that holds it.
+      const key = asked.find((r) => r.kind === "secret" && r.config_path === f.subject);
       let fix: Issue["fix"];
-      if (ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
+      if (key || ROTATE_FINDINGS.has(f.kind)) fix = { label: "Replace key", intent: "rotate" };
       else if (f.kind === "credential_missing" && !f.subject)
         fix = { label: "Add the key", intent: "continue" };
       out.push({
@@ -408,6 +415,7 @@ function issuesOf(
             : undefined),
         owner,
         fix,
+        ...(key ? { keyAt: key.config_path } : {}),
         // THE BUTTON SAYS THE FIX: the address is where the person the
         // finding names goes to make it, so it is the fix, at the vendor.
         external: f.action_url ? { label: `Fix on ${entry.name}`, href: f.action_url } : undefined,
@@ -494,11 +502,16 @@ function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
     });
   }
   // A PASS THAT FAILED WITH NOTHING TO SHOW FOR IT is still a failed pass: the
-  // loop tries again on its own, so the next move is Crewlet's.
-  if (row.reconcile?.last_error && kinds.size === 0 && !heldBySettings) {
+  // loop tries again on its own, so the next move is Crewlet's. Where the engine
+  // knows what the fault comes to, that is the problem and the fault its detail.
+  const { last_error: fault, last_problem: plain } = row.reconcile ?? {};
+  if (fault && kinds.size === 0 && !heldBySettings) {
     add("pass", {
       tone: "warning",
-      problem: asSentence(`The last check of ${surface.name} failed: ${row.reconcile.last_error}`),
+      problem: plain
+        ? asSentence(plain)
+        : asSentence(`The last check of ${surface.name} failed: ${fault}`),
+      ...(plain ? { remedy: "Crewlet tries again by itself.", said: fault } : {}),
       owner: "crewlet",
     });
   }
@@ -699,7 +712,15 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const state = entryState(entry, what.rows, what.rollups);
   const credentials = credentialFindings(present);
   const action = actionFor(state, setupTools, configured, credentials, what.guarded);
-  const issues = configured ? issuesOf(entry, present, state, what.seatOf) : [];
+  const issues = configured
+    ? issuesOf(
+        entry,
+        present,
+        state,
+        what.seatOf,
+        setupTools.flatMap((t) => t.requirements),
+      )
+    : [];
   const roster = rosterOf(setupTools);
   const findings = seatFindingsOf(present.flatMap((p) => p.row.reconcile?.findings ?? []));
   const haveReady = haveReadyOf(
