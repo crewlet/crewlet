@@ -61,10 +61,11 @@
 // # A lift names the stop it lifts
 //
 // `If-Match` carries the version of the stop that was read, from the status or from the
-// answer to the `PUT`, and is required: `428 bad_if_match` without it, and `412
-// version_moved` with the stop that stands where it is another one, so nobody lifts one
-// they never saw. Where none stands it is `404 not_found`. THE STORE COMPARES, in the write
-// itself: a stop read before it says nothing of the one that stands then.
+// answer to the `PUT`, and is required: `428 bad_if_match` without it, `400
+// bad_if_match` where it is no version, and `412 version_moved` with the stop that stands
+// where it is another one, so nobody lifts one they never saw. Where none stands it is
+// `404 not_found`. THE STORE COMPARES, in the write itself: a stop read before it says
+// nothing of the one that stands then.
 //
 // # A draining node takes a stop
 //
@@ -291,7 +292,9 @@ func (s *Service) serveStop(w http.ResponseWriter, r *http.Request, c *call) {
 
 // serveResume lifts the stop If-Match names.
 func (s *Service) serveResume(w http.ResponseWriter, r *http.Request, c *call) {
-	version, ok := ifMatch(w, r)
+	version, ok := httpjson.IfMatch(w, r, "If-Match must carry the version of the stop to lift, which "+
+		"`GET /email/status` answers as `stop.version` (\"7\"): the stop you read is lifted, not whichever "+
+		"stands by now")
 	if !ok || !s.held(w) {
 		return
 	}
@@ -351,19 +354,6 @@ func readReason(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return refuse("the reason is too long: at most " + strconv.Itoa(coord.MaxEmailStopReasonRunes) + " characters")
 	}
 	return reason, true
-}
-
-// ifMatch is the version If-Match carries, answering the refusal where it carries none.
-func ifMatch(w http.ResponseWriter, r *http.Request) (uint64, bool) {
-	raw := strings.TrimSpace(r.Header.Get("If-Match"))
-	version, err := strconv.ParseUint(strings.Trim(raw, `"`), 10, 64)
-	if raw == "" || err != nil || version == 0 {
-		httpjson.FailWithFields(w, http.StatusPreconditionRequired, httpjson.CodeBadIfMatch, httpjson.Detail{
-			"detail": "If-Match must carry the version of the stop to lift, which `GET /email/status` answers as " +
-				"`stop.version` (\"7\"): the stop you read is lifted, not whichever stands by now"})
-		return 0, false
-	}
-	return version, true
 }
 
 // held reports whether the node holds the store, answering the refusal where it does not.

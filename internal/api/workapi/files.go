@@ -371,18 +371,10 @@ func filePathOf(w http.ResponseWriter, r *http.Request) (string, bool) {
 // fileVersion reads an If-Match header's version, zero when absent — a write
 // that replaces whatever is there.
 func fileVersion(w http.ResponseWriter, r *http.Request) (uint64, bool) {
-	raw := strings.Trim(strings.TrimSpace(r.Header.Get("If-Match")), `"`)
-	if raw == "" {
+	if strings.TrimSpace(r.Header.Get("If-Match")) == "" {
 		return 0, true
 	}
-	v, err := strconv.ParseUint(raw, 10, 64)
-	if err != nil || v == 0 {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeBadIfMatch,
-			map[string]string{"detail": "If-Match is the file's version, as its " +
-				"ETag carries it"})
-		return 0, false
-	}
-	return v, true
+	return httpjson.IfMatch(w, r, "If-Match is the file's version, as its ETag carries it")
 }
 
 // answerFile answers a file write that was MADE, in the THREE-VALUED

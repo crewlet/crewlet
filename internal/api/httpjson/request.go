@@ -3,6 +3,7 @@ package httpjson
 import (
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +30,24 @@ func Flag(w http.ResponseWriter, r *http.Request, name, hint string) (set, ok bo
 		"hint":   hint,
 	})
 	return false, false
+}
+
+// IfMatch reads the version If-Match carries, as an ETag of ours does (`"7"`), for a
+// write that asks for one: `428` where none was sent and `400` for what is no version,
+// `*` and `"0"` among it, both [CodeBadIfMatch] with detail, which says what version the
+// write goes by. ok is false once the request is answered.
+func IfMatch(w http.ResponseWriter, r *http.Request, detail string) (version uint64, ok bool) {
+	raw := strings.TrimSpace(r.Header.Get("If-Match"))
+	version, err := strconv.ParseUint(strings.Trim(raw, `"`), 10, 64)
+	if err == nil && version > 0 {
+		return version, true
+	}
+	status := http.StatusBadRequest
+	if raw == "" {
+		status = http.StatusPreconditionRequired
+	}
+	FailWithFields(w, status, CodeBadIfMatch, Detail{"detail": detail})
+	return 0, false
 }
 
 // MergePatchType is the registered type of a JSON merge patch (RFC 7396), and
