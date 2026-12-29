@@ -627,14 +627,15 @@ func TestQwensOtherKeysBehindTheSetupsLinkAreNotRead(t *testing.T) {
 	}
 }
 
-// A SINGLE LINK INSIDE A MEMORY DIRECTORY IS NO WAY TO KEEP A PERSON'S FILES THERE, to a
-// file or to a directory: where the harness shares the directory with no setup, a launch
-// takes the link out with all else in it, never what it leads to; where it shares it, what
-// the setup left cannot be listed past the link, so that directory is left out by name for
-// as long as the box is kept, the link and what it leads to as they were.
+// A SINGLE LINK INSIDE A MEMORY DIRECTORY COSTS NOTHING BESIDE IT, to a file or to a
+// directory: where the harness shares the directory with no setup, a launch takes the link
+// out with all else in it, never what it leads to; where it shares it, the link is the
+// setup's and stands at every launch. The seat's files are there either way, and a take
+// names neither the link nor its directory.
 //
-// Mutations, each red: remove through the link; list the setup's files past a link.
-func TestASingleLinkInAMemoryDirectoryIsNoWayToKeepAPersonsFiles(t *testing.T) {
+// Mutations, each red: remove through the link; leave a shared directory out for it; list
+// none of it as the setup's.
+func TestASingleLinkInAMemoryDirectoryCostsNothingBesideIt(t *testing.T) {
 	t.Parallel()
 	for name, s := range linkedStores(t) {
 		if s.stands {
@@ -658,23 +659,13 @@ func TestASingleLinkInAMemoryDirectoryIsNoWayToKeepAPersonsFiles(t *testing.T) {
 				for range 2 {
 					src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, s.memory(), src)}
 					_, err := os.Lstat(at)
-					if stays := err == nil; stays != s.scope.Shared || s.holds(dir, s.memory()) == s.scope.Shared {
-						t.Errorf("the link stays: %t, the seat's files are there: %t; want the link alone in a shared directory, the files alone in another",
+					if stays := err == nil; stays != s.scope.Shared || !s.holds(dir, s.memory()) {
+						t.Errorf("the link stays: %t, the seat's files are there: %t; want the files, and the link in a shared directory alone",
 							stays, s.holds(dir, s.memory()))
 					}
 					take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
-					if err != nil {
-						t.Fatal(err)
-					}
-					left := leftByPath(take)
-					for _, sc := range s.row.Scopes {
-						want := s.scope.Shared && sc.stored() == s.scope.stored()
-						if (left[sc.stored()] == executorkeep.LeftSetupUnknown) != want {
-							t.Errorf("the take names %s %q, want it left out for the link: %t", sc.stored(), left[sc.stored()], want)
-						}
-					}
-					if len(take.Changes) != 0 {
-						t.Errorf("the take changes %v, want nothing", takenPaths(take))
+					if err != nil || len(take.Changes) != 0 || !take.LeftOut.Empty() {
+						t.Errorf("the take changes %v and leaves out %+v (%v), want nothing", takenPaths(take), take.LeftOut, err)
 					}
 				}
 				if after := treeOf(t, theirs); !maps.Equal(after, before) {
@@ -703,50 +694,172 @@ func sharedPairs(t *testing.T) map[string][2]linkedStore {
 	return out
 }
 
-// ONE DIRECTORY'S UNKNOWN SETUP COSTS NO OTHER ITS MEMORY, BUT COSTS THE BOX: with a link
-// in one shared directory, the harness's other one gets the seat's files and gives back
-// what the run changed, and the one with the link is named alone. A next turn doesn't take
-// the box: what the run left beside the link can't be emptied, and would load.
+// longName is a file a setup may leave at a path past what a set holds, under own.
+var longName = "own/" + strings.Repeat("d", 200) + "/" + strings.Repeat("e", 100) + ".md"
+
+// unreadIn leaves in dir the setup's own skill and, in it, one of each that no digest is had
+// of, a link to theirs, a pipe and a file past the per-file bound, answering each's mode.
+func unreadIn(t *testing.T, dir, theirs string) map[string]string {
+	t.Helper()
+	put(t, dir, "own/SKILL.md", hermesSkill("own"))
+	link(t, theirs, filepath.Join(dir, "own", "theirs"))
+	put(t, dir, "own/big.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
+	if err := syscall.Mkfifo(filepath.Join(dir, "own", "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return unreadStill(t, dir)
+}
+
+// unreadStill is the mode of each of [unreadIn]'s, "" for one that is gone.
+func unreadStill(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, name := range []string{"own/theirs", "own/big.md", "own/pipe"} {
+		out[name] = ""
+		if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			out[name] = fi.Mode().String()
+		}
+	}
+	return out
+}
+
+// WHAT NO DIGEST IS HAD OF COSTS ITS DIRECTORY NOTHING, NOR THE BOX: over every directory a
+// harness shares with a setup, a link, a pipe and a file past the per-file bound each stand
+// through a turn's two jobs, the revert after them and the next turn's launch, and so does a
+// file at a path no set holds, with the setup's content whatever a run wrote there. The
+// seat's files are restored and taken beside them, no take names them, and what a run left
+// is gone once the box is taken again.
 //
-// Mutations, each red: leave out every shared directory; revert a box with one unknown.
-func TestALinkInOneSharedDirectoryLeavesTheOthers(t *testing.T) {
+// Mutations, each red: leave the directory out for one; list none of them, so the next
+// launch removes each; read no content at such a path; refuse the box at the revert.
+func TestWhatNoDigestIsHadOfCostsItsDirectoryNothing(t *testing.T) {
 	t.Parallel()
-	for name, pair := range sharedPairs(t) {
+	tried := 0
+	for name, s := range linkedStores(t) {
+		if !s.scope.Shared || s.stands {
+			continue
+		}
+		tried++
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s, other := pair[0], pair[1]
 			theirs, box := s.person(t), storesBox(t)
-			root := s.row.Root(PathsFor(box))
-			dir, others := filepath.Join(root, s.scope.Dir), filepath.Join(root, other.scope.Dir)
-			link(t, theirs, filepath.Join(dir, "theirs"))
-			mem := memoryOfFiles(slices.Concat(s.memory().Files, other.memory().Files)...)
-			src := sandbox.MemorySetup{Made: true}
-			for range 2 {
-				src = sandbox.MemorySetup{From: launchMemory(t, s.runner, box, mem, src)}
-				if !other.holds(others, other.memory()) || s.holds(dir, s.memory()) {
-					t.Errorf("the launch put the seat's files into %v and %v, want the second alone", treeOf(t, dir), treeOf(t, others))
+			dir, before := filepath.Join(s.row.Root(PathsFor(box)), s.scope.Dir), treeOf(t, theirs)
+			want, src := unreadIn(t, dir, theirs), sandbox.MemorySetup{Made: true}
+			put(t, dir, longName, "the setup's\n")
+			stand := func(when string) {
+				t.Helper()
+				if got := unreadStill(t, dir); !maps.Equal(got, want) {
+					t.Errorf("after %s the setup's are %v, want %v", when, got, want)
 				}
-				put(t, others, other.under(other.files[1]), "the second note, changed\n")
+				if got := readBoxFile(dir, longName); got != "the setup's\n" {
+					t.Errorf("after %s the setup's file of a long path holds %q", when, got)
+				}
+			}
+			for _, job := range []string{"the turn's first job", "its second", "the next turn's"} {
+				last := launchMemory(t, s.runner, box, s.memory(), src)
+				stand(job)
+				if !s.holds(dir, s.memory()) {
+					t.Errorf("%s holds %v, want the seat's files beside the setup's", job, slices.Sorted(maps.Keys(treeOf(t, dir))))
+				}
 				put(t, dir, s.under(s.files[1]), "the run's\n")
-				other.takes(t, box, "beside a link", "", other.files[1])
-				s.takes(t, box, "with a link in it", executorkeep.LeftSetupUnknown, other.files[1])
+				put(t, dir, longName, "the run's\n")
 				take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true)
-				if at := s.scope.stored() + "/theirs"; err != nil || leftByPath(take)[at] != executorkeep.LeftSetupLink ||
-					len(take.LeftOut.Files) != 2 || take.LeftOut.More != 0 {
-					t.Errorf("the take leaves out %+v (%v), want the directory and the link at %s", take.LeftOut, err, at)
+				if got := takenPaths(take); err != nil || !slices.Equal(got, s.files[1:]) || !take.LeftOut.Empty() {
+					t.Errorf("%s: the take changes %v and leaves out %+v (%v), want %s changed and nothing named", job, got,
+						take.LeftOut, err, s.files[1])
 				}
+				src = sandbox.MemorySetup{From: last}
+				if job != "its second" {
+					continue
+				}
+				reverted, err := s.runner.RevertSetup(t.Context(), box, last)
+				if err != nil || len(reverted.Lost)+len(reverted.Unseen) != 0 {
+					t.Errorf("the revert answered %+v (%v), want the box taken and its setup whole", reverted, err)
+				}
+				stand("the revert")
+				if left := readBoxFile(dir, s.under(s.files[1])); left != "" {
+					t.Errorf("the revert left the run's %q", left)
+				}
+				src = sandbox.MemorySetup{Made: true, Reverted: reverted}
 			}
-			if _, err := s.runner.RevertSetup(t.Context(), box, src.From); !errors.Is(err, sandbox.ErrSetupUnknown) ||
-				!strings.Contains(err.Error(), s.scope.stored()+"/theirs\", a link") || strings.Contains(err.Error(), other.scope.stored()) ||
-				strings.Contains(err.Error(), theirs) {
-				t.Errorf("the revert answered %v, want the box not taken for the link in %s alone, its target unsaid", err, s.scope.stored())
-			}
-			fresh := storesBox(t)
-			launchMemory(t, s.runner, fresh, mem, sandbox.MemorySetup{Made: true})
-			if !s.holds(s.dir(t, fresh), s.memory()) {
-				t.Errorf("a new box holds %v, want the seat's files and nothing the run left", treeOf(t, s.dir(t, fresh)))
+			if after := treeOf(t, theirs); !maps.Equal(after, before) {
+				t.Errorf("what the link leads to is\n%v\nwant it untouched\n%v", after, before)
 			}
 		})
+	}
+	if tried == 0 {
+		t.Fatal("no harness shares a directory with a box's setup: the case holds nothing")
+	}
+}
+
+// WHAT A RUN PUT WHERE THE SETUP LEFT A LINK, A PIPE OR A FILE TOO LARGE IS NOBODY'S: the
+// take names it as the box's own and hands none of it to the seat, the next launch removes
+// it, and the directory is the seat's as ever: nothing of the setup's was lost that a copy
+// could have brought back.
+//
+// Mutations, each red: keep it by its path alone; call the directory's setup lost.
+func TestWhatARunPutInPlaceOfAnUnreadSetupFileGoes(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ at, puts string }{
+		"a skill for the link":         {"own/theirs", "own/theirs/SKILL.md"},
+		"a file for the link":          {"own/theirs", "own/theirs"},
+		"a file for the pipe":          {"own/pipe", "own/pipe"},
+		"a small file for a large one": {"own/big.md", "own/big.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, box, home := hermesMemoryBox(t)
+			skills := filepath.Join(home, hermesSkillsDir)
+			want := unreadIn(t, skills, t.TempDir())
+			mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: hermesSkillsDir + "/mine/SKILL.md", Content: hermesSkill("mine")})
+			last := launchMemory(t, r, box, mem, sandbox.MemorySetup{Made: true})
+			if err := os.Remove(filepath.Join(skills, tc.at)); err != nil {
+				t.Fatal(err)
+			}
+			put(t, skills, tc.puts, hermesSkill("the-runs"))
+			take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
+			if got := leftByPath(take); err != nil || len(take.Changes) != 0 ||
+				!maps.Equal(got, map[string]executorkeep.LeftOutReason{hermesSkillsDir + "/" + tc.puts: executorkeep.LeftDelivered}) {
+				t.Errorf("the take changes %v and leaves out %v (%v), want the run's named alone", takenPaths(take), got, err)
+			}
+			launchMemory(t, r, box, mem, sandbox.MemorySetup{From: last})
+			want[tc.at] = ""
+			if got, mine := unreadStill(t, skills), readBoxFile(skills, "mine/SKILL.md"); !maps.Equal(got, want) || mine != hermesSkill("mine") {
+				t.Errorf("the next launch leaves %v and the seat's skill as %q, want %v and the skill there", got, mine, want)
+			}
+			if take, err = r.TakeMemory(t.Context(), box, nil, nil, true); err != nil || !take.LeftOut.Empty() {
+				t.Errorf("the take after it leaves out %+v (%v), want nothing", take.LeftOut, err)
+			}
+		})
+	}
+}
+
+// A NAME NO RECORD CAN HOLD, ONE THAT IS NOT UTF-8, LEAVES ITS DIRECTORY ALONE: read back
+// from the record it would be another's, and the setup's file nobody's. So nothing there is
+// removed, restored or taken, and a next turn starts in a new box.
+//
+// Mutation, red: list it with the rest.
+func TestASetupFileNoRecordCanNameLeavesItsDirectoryAlone(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	skills := filepath.Join(home, hermesSkillsDir)
+	put(t, skills, "own/a\xff.md", "the setup's\n")
+	before := treeOf(t, skills)
+	mem := memoryOfFiles(sandbox.HarnessMemoryFile{Path: hermesSkillsDir + "/mine/SKILL.md", Content: hermesSkill("mine")})
+	src := sandbox.MemorySetup{Made: true}
+	for range 2 {
+		src = sandbox.MemorySetup{From: launchMemory(t, r, box, mem, src)}
+		if got := treeOf(t, skills); !maps.Equal(got, before) {
+			t.Errorf("a launch left\n%q\nwant all as the setup left it\n%q", got, before)
+		}
+		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
+		if why := leftByPath(take)[hermesSkillsDir]; err != nil || why != executorkeep.LeftSetupUnknown || len(take.LeftOut.Files) != 1 {
+			t.Errorf("the take leaves out %+v (%v), want the skills alone, %q", take.LeftOut, err, executorkeep.LeftSetupUnknown)
+		}
+	}
+	if _, err := r.RevertSetup(t.Context(), box, src.From); !errors.Is(err, sandbox.ErrSetupUnknown) ||
+		!strings.Contains(err.Error(), hermesSkillsDir) {
+		t.Errorf("the revert answered %v, want the box not taken for its skills", err)
 	}
 }
 
@@ -798,77 +911,6 @@ func TestARecordWithoutADirectorysListingDoesNoHarm(t *testing.T) {
 				}
 				s.takes(t, box, "after the next launch", executorkeep.LeftSetupUnknown)
 			})
-		}
-	}
-}
-
-// WHAT KEEPS A SHARED DIRECTORY FROM BEING LISTED IS NAMED, EACH BY ITS KIND, the first
-// few and how many more: in the record, whatever the launch after it finds, and so at each
-// take. A path is a name somebody chose, so it is cut to a stored path's length.
-//
-// Mutations, each red: call a pipe a link; name every path; drop the count; name none at
-// the job after the first.
-func TestWhatKeepsASetupFromBeingListedIsNamed(t *testing.T) {
-	t.Parallel()
-	r, box, home := hermesMemoryBox(t)
-	skills := filepath.Join(home, hermesSkillsDir)
-	long := strings.Repeat("d", 200) + "/" + strings.Repeat("e", 200)
-	put(t, skills, "a/big.md", strings.Repeat("x", executorkeep.HarnessFileMaxBytes+1))
-	link(t, t.TempDir(), filepath.Join(skills, "b"))
-	if err := syscall.Mkfifo(filepath.Join(skills, "c"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	link(t, "nowhere", filepath.Join(skills, long))
-	link(t, "nowhere", filepath.Join(skills, "f"))
-	link(t, "nowhere", filepath.Join(skills, "g"))
-	put(t, skills, "fine/SKILL.md", hermesSkill("fine"))
-	want := []executorkeep.LeftOut{{Path: hermesSkillsDir, Why: executorkeep.LeftSetupUnknown},
-		{Path: hermesSkillsDir + "/a/big.md", Why: executorkeep.LeftSetupTooLarge},
-		{Path: hermesSkillsDir + "/b", Why: executorkeep.LeftSetupLink},
-		{Path: hermesSkillsDir + "/c", Why: executorkeep.LeftSetupUnread},
-		{Path: (hermesSkillsDir + "/" + long)[:executorkeep.HarnessPathMaxBytes], Why: executorkeep.LeftSetupLink}}
-	src := sandbox.MemorySetup{Made: true}
-	for i := range 2 {
-		src = sandbox.MemorySetup{From: launchMemory(t, r, box, &sandbox.HarnessMemory{}, src)}
-		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
-		if err != nil || !slices.Equal(take.LeftOut.Files, want) || take.LeftOut.More != 2 || !take.LeftOut.Within() {
-			t.Errorf("job %d's take leaves out %+v (%v), want\n%+v and 2 more", i, take.LeftOut, err, want)
-		}
-	}
-}
-
-// A REASON NO LAUNCH WRITES COMES FROM A RUN that wrote the record over: a take names none
-// of it, since one such name makes an apply refuse all the take holds.
-//
-// Mutation, red: hand the record's names on as they read.
-func TestATakeNamesNoReasonARunMadeUp(t *testing.T) {
-	t.Parallel()
-	r, box, home := hermesMemoryBox(t)
-	link(t, t.TempDir(), filepath.Join(home, hermesSkillsDir, "b"))
-	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
-	many := make([]executorkeep.LeftOut, setupUnfitMax+1)
-	for i := range many {
-		many[i] = executorkeep.LeftOut{Path: hermesSkillsDir + "/b", Why: executorkeep.LeftSetupLink}
-	}
-	for name, unfit := range map[string]executorkeep.LeftOuts{
-		"a reason of its own": {Files: []executorkeep.LeftOut{{Path: "x", Why: "made_up"}}},
-		"no path":             {Files: []executorkeep.LeftOut{{Why: executorkeep.LeftSetupLink}}},
-		"too long a path": {Files: []executorkeep.LeftOut{{Path: strings.Repeat("x", executorkeep.HarnessPathMaxBytes+1),
-			Why: executorkeep.LeftSetupLink}}},
-		"more than a launch names": {Files: many},
-		"a count below none":       {More: -1},
-	} {
-		rec := readLaunchRecord(t, box)
-		listed := rec.Setup[hermesSkillsDir]
-		listed.Unfit = unfit
-		rec.Setup[hermesSkillsDir] = listed
-		if _, err := writeMemoryLaunch(t.Context(), box, PathsFor(box), nil, rec); err != nil {
-			t.Fatal(err)
-		}
-		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
-		if err != nil || !slices.Equal(take.LeftOut.Files, []executorkeep.LeftOut{{Path: hermesSkillsDir,
-			Why: executorkeep.LeftSetupUnknown}}) || take.LeftOut.More != 0 {
-			t.Errorf("%s: the take leaves out %+v (%v), want the directory alone", name, take.LeftOut, err)
 		}
 	}
 }
