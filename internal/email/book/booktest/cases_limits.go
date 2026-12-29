@@ -569,8 +569,8 @@ func aCopySpeaksAgainstNobodysServer(w *world) {
 // and one that its writer was seen to send no more copies are read, and what he and the others there send
 // themselves is. The same holds where it is one email that he sent and that somebody sent on, before or after.
 //
-// Mutation: note only what speaks against the email that is stopped, or have a note hold against everybody
-// whose emails are no surer than its row is by now.
+// Mutation: note only what speaks against the email that is stopped, have a note hold against everybody whose
+// emails are no surer than its row is by now, or count the seven days from the one that was brought last.
 func theOrderOfStoppedEmails(w *world) {
 	for copied := range himself {
 		// stop has an email stopped, and its sender leaves before he hears that.
@@ -599,6 +599,23 @@ func theOrderOfStoppedEmails(w *world) {
 				}
 			}
 		}
+	}
+
+	// The seven days run from the last one that a model stopped, also where the first is brought once more after it.
+	first := says(w.mail(eve, "maya"), email.WordSpam)
+	first.Gone = true
+	w.take(first)
+	for range 2 {
+		w.pass(24 * time.Hour)
+		w.take(says(w.mail(eve, "maya"), email.WordSpam))
+	}
+	until := w.time().Add(book.ShutOutFor)
+	w.pass(time.Hour)
+	if s := w.take(again(first)); s.State != email.StateRefused {
+		w.Fatalf("the premise: the first of three, brought again, is %s", words(s))
+	}
+	if r := w.look(w.mail(eve, "maya")).Room; r.Limit != book.LimitShutOut || !r.Until.Equal(until) {
+		w.Errorf("since the first of three was brought again their writer hears %+v, want that he is shut out until %s", r, until)
 	}
 }
 

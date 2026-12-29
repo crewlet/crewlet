@@ -629,6 +629,15 @@ func whatIsAskedAnewCountsAnew(w *world) {
 			w.Errorf("stopped under %d names it stands %s", i, words(s))
 		}
 	}
+	// And where no word came of it, each day on which it is asked about is one that it counts on.
+	vain := w.mail(tim, "maya")
+	for i := range 3 {
+		w.newDayKeeping()
+		w.take(silent(again(vain)))
+		if u := w.used("", book.CounterReceived, "day"); u.Used != 1 {
+			w.Errorf("asked about in vain on day %d in a row, one email counts %d times on it", i+1, u.Used)
+		}
+	}
 }
 
 // The same message comes once more as an automatic reply, with an empty return address or
