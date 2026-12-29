@@ -4725,7 +4725,6 @@ export interface PageDetail {
  */
 export type { LogPosition };
 export type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,

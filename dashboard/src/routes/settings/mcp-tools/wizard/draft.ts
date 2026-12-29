@@ -211,20 +211,16 @@ function firstSignIn(entry: McpCatalogueEntry): McpAuthMethod {
 }
 
 /** A catalogue entry's rows, keeping what `current` holds. */
-export function catalogueRows(
-  entry: McpCatalogueEntry,
-  current: readonly ValueRow[],
-): ValueRow[] {
+export function catalogueRows(entry: McpCatalogueEntry, current: readonly ValueRow[]): ValueRow[] {
   const inputs = (entry.transport === "http" ? entry.headers : entry.env).filter(
     (i) => i.value === "",
   );
   const held = new Map(current.map((r) => [r.key.trim(), r]));
-  const rows = inputs
-    .map((i) => ({
-      ...(held.get(i.name) ?? newRow(i.name)),
-      required: i.required,
-      format: i.format,
-    }));
+  const rows = inputs.map((i) => ({
+    ...(held.get(i.name) ?? newRow(i.name)),
+    required: i.required,
+    format: i.format,
+  }));
   const named = new Set(inputs.map((i) => i.name));
   return [...rows, ...current.filter((r) => !named.has(r.key.trim()))];
 }

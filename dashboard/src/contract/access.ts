@@ -18,9 +18,6 @@ import type { GrowthBilledAccount } from "./growth.ts";
 /** How much of one permission is held. Absent from a map means No access. */
 export type PermissionLevel = "read" | "write";
 
-/** "external" on a lane the engine does not provision for the company. */
-type AccessManaged = "external";
-
 /** Who wrote the company document instead of the dashboard: the Kubernetes operator. */
 type AccessManagedBy = "operator";
 
@@ -205,12 +202,6 @@ export interface AccessOptions {
   action_url?: string;
   /** The account, organization or team the company connected, as the vendor shows it. */
   vendor_account?: string;
-  /**
-   * "external" where the engine does not provision this lane for the company:
-   * a seat's switch still binds its tool to the credential, and its access is
-   * managed outside Crewlet.
-   */
-  managed?: AccessManaged;
   /**
    * Every permission a seat may be granted beside its level, from the
    * vendor's live catalogue; absent on a lane that takes no grants.
@@ -546,8 +537,6 @@ export interface AccessRefusal {
   detail: string;
   /** What the lane offers instead, where it lists them. */
   offered?: string[];
-  /** The level every other level in a set needs, where the refusal is its absence. */
-  required?: string;
 }
 
 /**

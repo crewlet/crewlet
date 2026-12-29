@@ -44,12 +44,6 @@ export interface SetupStep {
   done: boolean;
 }
 
-/** The one risk an app's credential carries, said once per form. */
-export interface SetupCaution {
-  title: string;
-  body: string;
-}
-
 /** A `redirect` step's address: the engine's sign-in callback, "" with no public address, and the setting it is built on. */
 interface SetupRedirectStep {
   url: string;
@@ -251,7 +245,6 @@ export interface SetupToolState {
   summary?: string;
   /** What to do at the app, in order. */
   prepare?: SetupStep[];
-  caution?: SetupCaution;
   /** The connection itself needs nothing more; an agent's own step is `agents_waiting`'s. Not a health claim. */
   satisfied: boolean;
   /** The agents with a step of their own left before they can act here, by handle. */
@@ -259,7 +252,6 @@ export interface SetupToolState {
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  needs_operator?: SetupRequirement | null;
   /** The installed module this is a connection to; absent for what this build has itself. */
   module?: SetupModule;
   /** Per-agent setup, for an app whose credentials live on the seat. */
@@ -278,8 +270,6 @@ export interface SetupSeatState {
   satisfied: boolean;
   inbound_path?: string;
   public_url?: string;
-  /** The variables this seat's own credentials live in: names, never values. */
-  secrets?: string[];
   detail?: string;
   /** Its part of a connection to an installed module; absent for what this build has itself. */
   module?: SetupSeatModule;

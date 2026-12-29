@@ -1113,8 +1113,8 @@ export function Unavailable({ answer }: { answer: KnowledgeAnswer }) {
           {answer.reason === "no_backend" && (
             <>
               {" "}
-              Set <InlineCode>knowledge.backend</InlineCode> to <InlineCode>doclet</InlineCode> or to
-              the connection of an app that is a wiki.
+              Set <InlineCode>knowledge.backend</InlineCode> to <InlineCode>doclet</InlineCode> or
+              to the connection of an app that is a wiki.
             </>
           )}
           {answer.reason === "no_scope" && (

@@ -18,7 +18,6 @@ import {
   Card,
   EmptyState,
   EmptyValue,
-  InlineCode,
   overflowWords,
   shownBeforeOverflow,
   Skeleton,
@@ -822,15 +821,6 @@ export function stuckOn(
  * one of them is a click to the event's own page. The `#/model` screen fetched
  * a payload per row and paid sixty-one round trips for one screen.
  */
-/**
- * A delivery row's event, as the provider named it: the row's type without the
- * engine's own filing prefix, which says which edge it came in on — a webhook
- * route or a chat socket.
- */
-export function deliveryEvent(type: string): string {
-  return type.replace(/^webhook:/, "");
-}
-
 export function SurfaceDeliveries({ surface, name }: { surface: string; name: string }) {
   const nav = useNavigator();
   const now = useNow();
@@ -909,19 +899,8 @@ export function SurfaceDeliveries({ surface, name }: { surface: string; name: st
                 cell: (e) => <TableDateCell value={e.timestamp} now={now} />,
               },
               {
-                key: "event",
-                header: "Event",
-                shrink: true,
-                sortValue: (e) => e.type,
-                // `webhook:` and `socket:` are the engine's own
-                // filing prefixes — which edge a delivery came in on — and
-                // the provider's event name is what an operator is matching
-                // against their own console.
-                cell: (e) => <InlineCode whole>{deliveryEvent(e.type)}</InlineCode>,
-              },
-              {
                 key: "summary",
-                header: "What it said",
+                header: "What happened",
                 cell: (e) => <TableTextCell>{e.summary}</TableTextCell>,
               },
               {

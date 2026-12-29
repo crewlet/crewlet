@@ -292,19 +292,19 @@ function AddressCheck({
           }
         : null,
       ...(found.auth === "oauth"
-          ? { signIn: "oauth" as const, oauthClient: found.oauth?.client || "cimd" }
-          : found.auth === "headers"
-            ? {
-                signIn: "headers" as const,
-                ...(draft.headers.length === 0
-                  ? {
-                      headers: entry
-                        ? fromCatalogue(entry, draft).headers
-                        : [newRow("Authorization", { required: true })],
-                    }
-                  : {}),
-              }
-            : { signIn: "none" as const }),
+        ? { signIn: "oauth" as const, oauthClient: found.oauth?.client || "cimd" }
+        : found.auth === "headers"
+          ? {
+              signIn: "headers" as const,
+              ...(draft.headers.length === 0
+                ? {
+                    headers: entry
+                      ? fromCatalogue(entry, draft).headers
+                      : [newRow("Authorization", { required: true })],
+                  }
+                : {}),
+            }
+          : { signIn: "none" as const }),
       ...(draft.name ? {} : { name: named || nameFromAddress(url) }),
     });
   };

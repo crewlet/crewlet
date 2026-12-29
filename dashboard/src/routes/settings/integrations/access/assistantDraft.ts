@@ -6,11 +6,10 @@
  * # A field for each control
  *
  * An agent's product is a row of the tab, and each control on the row is a
- * field: its switch (On or Off); its level where the product has levels, one,
- * or several on a product of sets; each permission where it has those;
- * and its scope where it narrows by one. A product whose access is managed
- * outside Crewlet, or fixed by the vendor, has its switch alone, and an agent
- * that left the company has no control, so no field. A value reads as its
+ * field: its switch (On or Off); its level where the product has levels; each
+ * permission where it has those; and its scope where it narrows by one. A
+ * product whose access is fixed by the vendor has its switch alone, and an
+ * agent that left the company has no control, so no field. A value reads as its
  * control shows it: a level by the name its menu gives it, a permission in
  * the vendor's words, a scope entry by the vendor's name.
  *
@@ -94,7 +93,6 @@ import {
   closedTo,
   grantWords,
   identityIn,
-  managedOutside,
   levelName,
   sameDesired,
   scopeChoices,
@@ -348,7 +346,7 @@ function permissionField(
 /** The scope dialog: entries the connection reaches, or typed where the lane takes them; null where the row draws none. */
 function scopeField(seat: AccessSeat, lane: Lane, path: string): Field | null {
   const words = laneWords(lane).scope;
-  if (!lane.scoped || !words || managedOutside(lane)) return null;
+  if (!lane.scoped || !words) return null;
   const noun = words.noun.toLowerCase();
   const reached = (lane.scope ?? []).map((id) => scopeLabel(lane, id));
   const tail =
@@ -423,7 +421,7 @@ function scopeField(seat: AccessSeat, lane: Lane, path: string): Field | null {
  * dialog takes a reason and, for a write, a fresh sign-in at the save.
  */
 function grantsField(seat: AccessSeat, lane: Lane, path: string): Field | null {
-  if (lane.grants === undefined || managedOutside(lane)) return null;
+  if (lane.grants === undefined) return null;
   const words = (d: AccessDraft) =>
     (wantOf(d, seat, lane.key).grants ?? []).map((g) => grantWords(lane, [g]));
   return {
@@ -459,7 +457,6 @@ function grantsField(seat: AccessSeat, lane: Lane, path: string): Field | null {
 function rowFields(seat: AccessSeat, at: number, lane: Lane): Field[] {
   const path = `agent_${at}.${segment(lane.key)}`;
   const fields = [switchField(seat, lane, path)];
-  if (managedOutside(lane)) return fields;
   if (lane.identity) fields.push(identityField(seat, lane, path));
   if (lane.levels.length > 0) {
     fields.push(levelField(seat, lane, path));

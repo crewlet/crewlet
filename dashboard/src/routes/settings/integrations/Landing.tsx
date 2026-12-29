@@ -41,7 +41,6 @@ import { useNow } from "~/lib/clock.ts";
 import { plural } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
-import { deliveryEvent } from "./catalogue.tsx";
 import type { Entry } from "./entries.ts";
 import { DIRECTORY, entryOf, moduleLines, type Line } from "./categories.ts";
 import {
@@ -298,7 +297,7 @@ function Activity({ model, now }: { model: Model; now: number }) {
         key: `delivery:${e.id}`,
         at: e.timestamp,
         entry,
-        what: `sent ${deliveryEvent(e.type)}${e.summary ? `: ${e.summary}` : ""}`,
+        what: e.summary || "sent something",
       });
     }
     for (const t of model.tools.filter((x) => x.configured)) {

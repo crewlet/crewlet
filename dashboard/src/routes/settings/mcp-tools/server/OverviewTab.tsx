@@ -239,13 +239,7 @@ export function OverviewTab({
         </Callout>
       ) : null}
       {data.admin ? <HeldCalls server={server} detail={detail} data={data} /> : null}
-      {data.admin ? (
-        <Alarms
-          data={data}
-          onFlow={onFlow}
-          server={server.name}
-        />
-      ) : null}
+      {data.admin ? <Alarms data={data} onFlow={onFlow} server={server.name} /> : null}
       {admin?.auto_accept_changes ? (
         <Text as="p" variant="caption" tone="secondary">
           {AUTO_ACCEPT.on}

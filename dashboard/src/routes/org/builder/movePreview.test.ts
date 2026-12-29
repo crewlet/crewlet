@@ -91,7 +91,7 @@ describe("a seat", () => {
     doc.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { atlassian_account_id: "acc-dev" },
+      contact: { accounts: { desk: "acc-dev" } },
     };
     const preview = movePreview(keyedState(doc), "seat:dev", COMPANY_KEY);
     expect(preview.credentials).toEqual({ gained: [], lost: [] });

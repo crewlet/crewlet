@@ -75,7 +75,6 @@ import { asSentence, listed } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useSecretNames } from "~/lib/useSecretNames.ts";
 import type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,
@@ -241,14 +240,6 @@ export function fieldKind(r: SetupRequirement): ValueFieldKind {
 /** The root font size in px, which the layout's rem split is read in. */
 function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-}
-
-/** The risks a form's tools warn of, once each (two surfaces of one tool may say the same). */
-export function cautionsOf(sections: SetupSection[]): SetupCaution[] {
-  const seen = new Set<string>();
-  return sections
-    .map((section) => section.tool.caution)
-    .filter((c): c is SetupCaution => !!c && !seen.has(c.title) && !!seen.add(c.title));
 }
 
 /**
@@ -593,7 +584,6 @@ export function SetupForm({
   // THE ONE RISK EACH TOOL'S CREDENTIAL CARRIES, said above the first field
   // rather than under the field it is about, where it was one more sentence
   // in a paragraph nobody finished.
-  const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
   // WHAT TO DO AT THE APP FIRST, from the one surface that says it.
   const steps = useMemo(() => {
     const all = agent
@@ -1297,11 +1287,6 @@ export function SetupForm({
               </p>
             ))}
             <NeedsFirst steps={steps} />
-            {cautions.map((caution) => (
-              <Callout key={caution.title} variant="warning" title={caution.title}>
-                {caution.body}
-              </Callout>
-            ))}
             {manual.map((section) => (
               // THE LINK MARK RATHER THAN THE NEUTRAL TONE'S INFO GLYPH: what this
               // strip carries IS an address, and the glyph is the half of the

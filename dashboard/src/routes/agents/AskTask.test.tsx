@@ -139,7 +139,7 @@ test.each([
 });
 
 test("a company running Chatlet and no Worklet still offers Message, and no ask", () => {
-  mount(ADA, "swe", { ...CHATLET, tracker: "jira" });
+  mount(ADA, "swe", { ...CHATLET, tracker: "vendor" });
   expect(message()).not.toBeNull();
   expect(askEntry()).toBeNull();
 });

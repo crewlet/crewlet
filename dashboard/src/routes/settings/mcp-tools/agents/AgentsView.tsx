@@ -74,13 +74,7 @@ function Cell({ agent, server }: { agent: McpAgentTools; server: McpMemberServer
 }
 
 /** Who is over the tool budget. */
-function AgentsNotes({
-  agents,
-  budget,
-}: {
-  agents: readonly McpAgentTools[];
-  budget: number;
-}) {
+function AgentsNotes({ agents, budget }: { agents: readonly McpAgentTools[]; budget: number }) {
   const over = agents.filter((a) => a.over_budget);
   return (
     <>

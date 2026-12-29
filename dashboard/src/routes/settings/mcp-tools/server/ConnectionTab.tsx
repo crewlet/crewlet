@@ -139,20 +139,13 @@ export function ConnectionTab({
           </Card.Header>
           <Card.Body>
             <div className="mcp-stack">
-              <DescriptionList
-                dense
-                items={[
-                  ["Method", AUTH[resolved.auth]],
-                ]}
-              />
+              <DescriptionList dense items={[["Method", AUTH[resolved.auth]]]} />
             </div>
           </Card.Body>
         </Card>
       ) : null}
 
-      {admin &&
-      server.configured &&
-      (values.length > 0 || !oauth) ? (
+      {admin && server.configured && (values.length > 0 || !oauth) ? (
         <Card padding="none">
           <Card.Header
             count={values.length || undefined}
@@ -371,11 +364,7 @@ function valueColumns(
         <TableTwoLineCell
           value={v.key}
           mono={v.variable ? "both" : "value"}
-          detail={
-            v.variable
-              ? `Reads \${${v.variable}}`
-                : "Set in the configuration"
-          }
+          detail={v.variable ? `Reads \${${v.variable}}` : "Set in the configuration"}
         />
       ),
     },

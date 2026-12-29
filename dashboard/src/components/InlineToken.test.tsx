@@ -56,7 +56,6 @@ const VIEWER = {
 
 /** A module's code host whose people write an issue as GitHub's do. */
 const numbered = (owners?: string[]): LinkHost => ({
-  kind: "module",
   url: "https://tickets.example.com",
   owners,
   app: {
@@ -382,7 +381,14 @@ describe.each([
 ])("checked links, in %s", (_, options) => {
   const COMPANY: LinkHost[] = [
     githubHost(["acme"]),
-    { kind: "jira", url: "https://acme.atlassian.net" },
+    {
+      url: "https://acme.atlassian.net",
+      app: {
+        title: "Acme Tracker",
+        logo: "<svg/>",
+        forms: [{ address: "https://acme.atlassian.net/browse/{key}", shown: "{key}" }],
+      },
+    },
   ];
   const hrefs = (el: Element) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
 
@@ -435,11 +441,25 @@ describe.each([
     ]);
   });
 
-  test("a Confluence page's own canonical address opens where links are checked", async () => {
+  test("a wiki page's own canonical address opens where links are checked", async () => {
     const el = await draw(
       md("See https://acme.atlassian.net/wiki/spaces/ENG/pages/123.", options),
       {
-        hosts: [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }],
+        hosts: [
+          {
+            url: "https://acme.atlassian.net",
+            app: {
+              title: "Acme Wiki",
+              logo: "<svg/>",
+              forms: [
+                {
+                  address: "https://acme.atlassian.net/wiki/spaces/{space}/pages/{id}",
+                  shown: "{space} page {id}",
+                },
+              ],
+            },
+          },
+        ],
       },
     );
     expect(hrefs(el)).toEqual(["https://acme.atlassian.net/wiki/spaces/ENG/pages/123"]);
@@ -479,7 +499,6 @@ describe.each([
 describe("a code host that a module connects", () => {
   const forge = (logo: string): LinkHost[] => [
     {
-      kind: "module",
       url: "https://forge.example.com",
       owners: ["acme"],
       app: {

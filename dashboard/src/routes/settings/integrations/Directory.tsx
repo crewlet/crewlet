@@ -267,9 +267,7 @@ function Directory({
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
-  const crumb = store
-    ? "Store"
-    : (service?.name ?? entry?.name ?? tool?.entry.name);
+  const crumb = store ? "Store" : (service?.name ?? entry?.name ?? tool?.entry.name);
   const title = installed?.find((m) => m.name === module)?.title;
   usePageLabels(
     useMemo(
@@ -302,7 +300,7 @@ function Directory({
       <AdminNote />
     );
   } else if (service) {
-    pane = <ServicePane key={service.key} service={service} model={model} />;
+    pane = <ServicePane key={service.key} service={service} />;
   } else if (tool && model) {
     pane = (
       <AppPane

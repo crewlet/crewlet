@@ -240,14 +240,7 @@ function itemFor(
     ) : (
       meta
     ),
-    action: (
-      <Fix
-        entry={entry}
-        title={title}
-        onFlow={onFlow}
-        reload={data.reload}
-      />
-    ),
+    action: <Fix entry={entry} title={title} onFlow={onFlow} reload={data.reload} />,
     details: (
       <div className="mcp-alarm">
         {body ? <span>{body}</span> : null}

@@ -456,9 +456,7 @@ function detectedWords(draft: Draft): string | null {
   const d = draft.detected;
   if (!d) return null;
   const what =
-    d.auth === "oauth" && d.client
-      ? `OAuth, ${OAUTH_CLIENT[d.client].noun}`
-      : SIGN_IN[d.auth].noun;
+    d.auth === "oauth" && d.client ? `OAuth, ${OAUTH_CLIENT[d.client].noun}` : SIGN_IN[d.auth].noun;
   return `${d.from === "server" ? "Detected from the server" : "From the catalogue"}: ${what}`;
 }
 
@@ -989,15 +987,14 @@ export function ReviewStep({
   const where =
     draft.transport === "http" ? draft.url : [draft.command, ...argsOf(draft.args)].join(" ");
   const { units, seats, except } = draft.access;
-  const who =
-    draft.access.every
-      ? "Every agent, and any that joins"
-      : units.length + seats.length === 0
-          ? "No agent yet"
-          : `${listed([
-              ...(units.length ? [plural(units.length, "team")] : []),
-              ...(seats.length ? [plural(seats.length, "agent")] : []),
-            ])}${except.length ? `, ${except.length} left out` : ""}`;
+  const who = draft.access.every
+    ? "Every agent, and any that joins"
+    : units.length + seats.length === 0
+      ? "No agent yet"
+      : `${listed([
+          ...(units.length ? [plural(units.length, "team")] : []),
+          ...(seats.length ? [plural(seats.length, "agent")] : []),
+        ])}${except.length ? `, ${except.length} left out` : ""}`;
   const levelOf = (t: McpCheckedTool): McpToolLevel =>
     draft.levels[t.raw] ?? draft.baseline ?? t.starting_level;
   const counts: Record<McpToolLevel, number> = { allow: 0, approve: 0, blocked: 0 };
@@ -1015,16 +1012,16 @@ export function ReviewStep({
   const unasked = draft.listed.filter((t) => t.risk === "destructive" && levelOf(t) === "allow");
   const signIn =
     draft.transport === "stdio" || draft.signIn === "headers"
-        ? rows.length > 0
-          ? `${listed(rows.map((r) => r.key.trim()))}${
-              typed.length === 0
-                ? ", as stored"
-                : typed.length === rows.length
-                  ? ", sealed when you save"
-                  : `, ${listed(typed)} sealed when you save`
-            }`
-          : "No credential"
-        : SIGN_IN[draft.signIn].label;
+      ? rows.length > 0
+        ? `${listed(rows.map((r) => r.key.trim()))}${
+            typed.length === 0
+              ? ", as stored"
+              : typed.length === rows.length
+                ? ", sealed when you save"
+                : `, ${listed(typed)} sealed when you save`
+          }`
+        : "No credential"
+      : SIGN_IN[draft.signIn].label;
   return (
     <div className="mcp-stack">
       {/* THE SERVER FIRST, as the Models review opens with the entry it
@@ -1047,12 +1044,7 @@ export function ReviewStep({
         dense
         items={[
           [draft.transport === "http" ? "Sign-in" : "Variables", signIn],
-          [
-            "Instances",
-            draft.shared
-              ? "One for the company"
-              : "One for each agent it is given to",
-          ],
+          ["Instances", draft.shared ? "One for the company" : "One for each agent it is given to"],
           ["Who gets it", who],
           ["Tools", tools],
           ...(draft.autoAccept ? ([["Tool changes", "Accepted automatically"]] as const) : []),

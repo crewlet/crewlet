@@ -99,8 +99,6 @@ import {
   identityIn,
   lanesOf,
   levelName,
-  managedOutside,
-  MANAGED_OUTSIDE,
   levelsHeading,
   offSentence,
   permissionCount,
@@ -446,15 +444,10 @@ export const AgentsAccess = memo(function AgentsAccess({
         ? "Waiting for the last change"
         : undefined);
   const editsPermissions = ({ seat, lane, want }: AccessRow) =>
-    !offRow(seat, want) &&
-    !managedOutside(lane) &&
-    !readOnly &&
-    lane.levels.length === 0 &&
-    Boolean(lane.permissions);
+    !offRow(seat, want) && !readOnly && lane.levels.length === 0 && Boolean(lane.permissions);
   const editsScope = ({ seat, lane, want }: AccessRow) =>
     Boolean(laneWords(lane).scope) &&
     Boolean(lane.scoped) &&
-    !managedOutside(lane) &&
     !offRow(seat, want) &&
     scopeApplies(lane) &&
     !readOnly &&
@@ -661,8 +654,6 @@ export const AgentsAccess = memo(function AgentsAccess({
                   onClick={() => setEditing({ seat, lane })}
                 />
               </Inline>
-            ) : managedOutside(lane) ? (
-              <span className="agent-access-quiet">{MANAGED_OUTSIDE}</span>
             ) : readOnly ? (
               <span className="agent-access-quiet">
                 {lane.permissions
@@ -697,7 +688,7 @@ export const AgentsAccess = memo(function AgentsAccess({
       cell: (row) => {
         const { seat, lane, want } = row;
         const words = laneWords(lane).scope;
-        if (!words || !lane.scoped || managedOutside(lane)) return null;
+        if (!words || !lane.scoped) return null;
         if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
         const label = `${seat.name}'s ${lane.name} ${words.noun.toLowerCase()}`;
         const held = want.scope ?? [];
@@ -1379,7 +1370,6 @@ function Details({
 }) {
   const o = saved.observed;
   const signsIn = lane.signed_in;
-  const outside = managedOutside(lane);
   const shares = identityIn(lane, saved.desired) === "company";
   // WHAT ELSE CREWLET PUTS IN THE SEAT'S BOX, beside the credentials its tool reads.
   const settings = boxSettings(saved);
@@ -1427,9 +1417,7 @@ function Details({
                       ? IDENTITY_NAMES.company
                       : o.exists
                         ? (o.account ?? "Created")
-                        : outside
-                          ? (o.account ?? MANAGED_OUTSIDE)
-                          : "Not created yet",
+                        : "Not created yet",
                   ] as const,
                 ]),
             ...(choosesAccess(lane)
@@ -1438,7 +1426,7 @@ function Details({
                     laneWords(lane).access,
                     shares
                       ? accessWords(lane, { ...o, level: saved.desired.level })
-                      : o.exists || outside
+                      : o.exists
                         ? accessWords(lane, o)
                         : "Not granted yet",
                   ] as const,
@@ -1454,8 +1442,6 @@ function Details({
                         <span className="mono">{o.credential.variable}</span>
                         <Clocked text={(now) => credentialNote(lane, o, now)} />
                       </span>
-                    ) : managedOutside(lane) ? (
-                      "Provided externally"
                     ) : saved?.identity?.holds === "company" ? (
                       "The company's, held by Crewlet"
                     ) : (

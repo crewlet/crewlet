@@ -127,8 +127,7 @@ function connected(): CompanyDocument {
   doc.providers = { llm: { fast: {}, smart: {} }, llm_order: ["smart", "fast"] };
   doc.integrations = {
     ...doc.integrations,
-    atlassian: { org_id: "acme" },
-    jira: { url: "https://acme.atlassian.net" },
+    ssh: { enabled: true },
   };
   doc.units![0]!.roles![1] = {
     name: "Dev",
@@ -144,7 +143,7 @@ function connected(): CompanyDocument {
           secret: "__redacted__",
         },
       },
-      jira: { enabled: true },
+      ssh: { enabled: true },
     },
   };
   return doc;
@@ -290,13 +289,13 @@ describe("a lead's draft of one unit", () => {
     const company = fixtureCompany();
     company.units![0]!.roles![1]!.integrations = {
       ssh: { enabled: true, level: "operate" },
-      jira: { enabled: true },
+      desk: { enabled: true },
       acme_robots: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");
     const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
-    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "SSH"]);
+    expect([...on.children].map((li) => li.textContent)).toEqual(["SSH", "desk"]);
     expect(screen.getByText(reason)).toBeDefined();
     expect(screen.queryByText(/not in use/)).toBeNull();
     cleanup();
@@ -402,7 +401,7 @@ describe("the head", () => {
     human.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { atlassian_account_id: "acc-dev" },
+      contact: { accounts: { desk: "acc-dev" } },
     };
     const cases: [CompanyDocument, NodeKey][] = [
       [fixtureCompany(), COMPANY_KEY],
@@ -433,7 +432,7 @@ describe("an agent seat's profile icon", () => {
     human.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { atlassian_account_id: "acc-dev" },
+      contact: { accounts: { desk: "acc-dev" } },
     };
     for (const [doc, key] of [
       [human, "seat:dev"],
@@ -1111,13 +1110,13 @@ describe("seat fields", () => {
   });
 
   test("a human seat shows contact and availability, and no agent-only field", () => {
-    const doc = fixtureCompany();
+    const doc = withDesks(fixtureCompany());
     // Hosting its own code, so an agent seat here would be offered a code access.
     doc.code = { backend: "gitlet" };
     doc.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { atlassian_account_id: "acc-dev" },
+      contact: { accounts: { desk: "acc-dev" } },
     };
     edit(keyedState(doc), "seat:dev");
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
@@ -1127,7 +1126,7 @@ describe("seat fields", () => {
     ]);
     expect(screen.queryByLabelText(labelled("Behavioral guidelines"))).toBeNull();
     tab("Contact");
-    expect((field("Atlassian account ID") as HTMLInputElement).value).toBe("acc-dev");
+    expect((field("Account at desk") as HTMLInputElement).value).toBe("acc-dev");
     expect(field("Availability")).toBeDefined();
     // A tier caps nothing a person does — they act on every code host as
     // themselves — so no tab offers one, even where the company hosts code.
@@ -1135,6 +1134,29 @@ describe("seat fields", () => {
       tab(label);
       expect(screen.queryByLabelText(labelled("Code access")), label).toBeNull();
     }
+  });
+
+  // WITH NO APP THERE IS NO ACCOUNT TO NAME, so none is asked for. What the engine says
+  // of the contact still has a place.
+  test("a person is asked for no account where no app has one, and a refused contact is said", () => {
+    const doc = fixtureCompany();
+    doc.units![0]!.roles![1] = { name: "Dev", kind: "human" };
+    edit(keyedState(doc), "seat:dev");
+    tab("Contact");
+    expect(screen.queryByText("Contact identities")).toBeNull();
+    expect(field("Working hours")).toBeDefined();
+    cleanup();
+
+    const said = "names nobody";
+    edit(
+      checkWithProblems(keyedState(doc), [
+        problemAt(["units", 0, "roles", 1, "contact"], `units[0].roles[1].contact: ${said}`),
+      ]),
+      "seat:dev",
+    );
+    tab("Contact");
+    expect(screen.getByText("Contact identities")).toBeDefined();
+    expect(screen.getAllByRole("alert").some((a) => a.textContent.includes(said))).toBe(true);
   });
 
   // AN APP THAT ASKS PEOPLE FOR THEIR ACCOUNT asks here in its own words, with what the
@@ -1147,7 +1169,7 @@ describe("seat fields", () => {
         : engineAnswer({}, 404),
     );
     const doc = withDesks(fixtureCompany());
-    const contact = { atlassian_account_id: "acc-dev", accounts: { desk: "jane", old: "o-1" } };
+    const contact = { accounts: { desk: "jane", old: "o-1" } };
     doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact };
     const said = "no member is called that";
     const state = checkWithProblems(keyedState(doc), [
@@ -1167,7 +1189,6 @@ describe("seat fields", () => {
     expect(field("Account at old")).toBeDefined();
     apply();
     expect(seatData(view.state(), "seat:dev").contact).toEqual({
-      atlassian_account_id: "acc-dev",
       accounts: { desk: "d-1", desk_eu: "d-2" },
     });
   });
@@ -1274,10 +1295,8 @@ describe("integrations", () => {
     expect(screen.queryByLabelText(labelled("Code access"))).toBeNull();
     // WHAT A SEAT OWNS IS NO TOOL'S. The tracker project and the knowledge
     // space are the document's own fields, whichever backend runs either, so
-    // they are drawn with no vendor connected, and neither says Jira or
-    // Confluence is missing.
-    expect(screen.queryByText("Jira is not connected.", { exact: false })).toBeNull();
-    expect(screen.queryByText("Confluence is not connected.", { exact: false })).toBeNull();
+    // they are drawn with no app connected, and neither says one is missing.
+    expect(screen.queryByText("is not connected.", { exact: false })).toBeNull();
     tab("Work");
     expect(field("Tracker project")).toBeDefined();
     expect(field("Knowledge space")).toBeDefined();
@@ -1291,7 +1310,7 @@ describe("integrations", () => {
       name: "Dev",
       handle: "dev",
       kind: "human",
-      contact: { atlassian_account_id: "acc-dev" },
+      contact: { accounts: { desk: "acc-dev" } },
     };
     edit(keyedState(doc), "seat:dev");
     // Every tab draws its own panel, so every one of them is looked in.
@@ -1313,8 +1332,8 @@ describe("integrations", () => {
     );
     const doc = withDesks(connected());
     doc.units![0]!.roles![1]!.integrations = {
-      jira: { enabled: true },
-      confluence: { enabled: false },
+      ssh: { enabled: true },
+      desk: { enabled: false },
       desk_eu: { enabled: true },
     };
     edit(keyedState(doc), "seat:dev", {
@@ -1327,7 +1346,7 @@ describe("integrations", () => {
       within(on)
         .getAllByRole("listitem")
         .map((li) => li.textContent),
-    ).toEqual(["Atlassian", "Acme Desk (desk_eu)"]);
+    ).toEqual(["SSH", "Acme Desk (desk_eu)"]);
     // GITLET ALONE READS A CODE ACCESS. The seat holds a tier, but the company
     // runs no Gitlet, so none is offered as though something took it.
     expect(screen.queryByRole("heading", { name: "Code", level: 2 })).toBeNull();
@@ -1412,14 +1431,14 @@ describe("problems", () => {
     // engine refuses there has no field to sit under.
     const state = checkWithProblems(keyedState(fixtureCompany()), [
       problemAt(
-        ["units", 0, "roles", 1, "integrations", "jira", "project_role"],
-        "units[0].roles[1].integrations.jira.project_role: is not a role ID",
+        ["units", 0, "roles", 1, "integrations", "desk", "level"],
+        "units[0].roles[1].integrations.desk.level: is not a level",
       ),
     ]);
     edit(state, "seat:dev");
     const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]!.textContent).toContain("is not a role ID");
+    expect(alerts[0]!.textContent).toContain("is not a level");
     expect(describesAControl(alerts[0]!)).toBe(false);
     cleanup();
 
@@ -1492,7 +1511,7 @@ describe("problems", () => {
     doc.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { atlassian_account_id: "acc-dev" },
+      contact: { accounts: { desk: "acc-dev" } },
       schedules: [{ name: "digest", cron: "0 8 * * *", task: "Digest" }],
     };
     const state = checkWithProblems(keyedState(doc), [

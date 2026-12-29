@@ -64,14 +64,6 @@ export function lanesOf(answer: AccessAnswer): Lane[] {
   }));
 }
 
-/** Whether the engine leaves a lane's access to the company, outside Crewlet. */
-export function managedOutside(lane: Lane): boolean {
-  return lane.managed === "external";
-}
-
-/** What the access cell and the details say for a lane managed outside Crewlet. */
-export const MANAGED_OUTSIDE = "Managed outside Crewlet";
-
 /** The menu heading over a lane's levels: where the list was read from. */
 export function levelsHeading(lane: Lane): string {
   return lane.live ? `Read from ${lane.name} now` : `${lane.name}'s own roles`;
@@ -314,9 +306,9 @@ export function levelName(lane: Lane, id: string | undefined): string {
   return lane.levels.find((l) => l.id === id)?.name ?? id ?? "None";
 }
 
-/** Whether a seat's scope is offered: only on a lane that narrows by scope, never on one managed outside Crewlet. */
+/** Whether a seat's scope is offered: only on a lane that narrows by scope. */
 export function scopeApplies(lane: Lane): boolean {
-  return Boolean(lane.scoped) && !managedOutside(lane);
+  return Boolean(lane.scoped);
 }
 
 /** Why a seat's draft cannot be saved, or null, as the engine would refuse it: a seat turned on with no level chosen. */
@@ -342,7 +334,7 @@ export function onlyScope(lane: Lane, want: AccessDesired): string[] | undefined
  * (`scope_required`), the agent `who` turned on with none.
  */
 export function refusedScope(lane: Lane, want: AccessDesired, who: string): string | null {
-  if (!lane.scope_required || !want.enabled || managedOutside(lane)) return null;
+  if (!lane.scope_required || !want.enabled) return null;
   if ((want.scope ?? []).length > 0) return null;
   const singular = laneWords(lane).scope?.singular ?? "entry";
   return `Choose at least one ${singular} for ${who}: an agent in no ${singular} can reach nothing.`;
@@ -363,7 +355,6 @@ export function permissionCount(lane: Lane, p: Permissions | undefined): string 
 
 /** What the vendor holds for a seat, in the vendor's terms. */
 export function accessWords(lane: Lane, o: AccessObserved): string {
-  if (managedOutside(lane)) return MANAGED_OUTSIDE;
   if (lane.permissions) return permissionWords(lane, o.permissions);
   return levelName(lane, o.level);
 }
@@ -503,8 +494,7 @@ export function boxSettings(saved: AccessSeatLane): string | null {
 }
 
 /**
- * What the details say after a seat's credential variable: who provides it,
- * that Crewlet issues it at use for the lane's period (never sealed, so no
+ * What the details say after a seat's credential variable: that Crewlet issues it at use for the lane's period (never sealed, so no
  * time is a fleet fact), or when it was minted.
  */
 export function credentialNote(
@@ -513,7 +503,6 @@ export function credentialNote(
   now: number,
   words: LaneWords = laneWords(lane),
 ): string {
-  if (managedOutside(lane)) return ", provided externally";
   if (o.credential?.source === "issued")
     return words.issued ? `, issued for ${words.issued} at a time, at use` : ", issued at use";
   return o.credential?.minted_at ? `, minted ${ago(o.credential.minted_at, now)}` : "";
@@ -604,7 +593,7 @@ export function availableActions(
   if (held || syncing) return [];
   const out: SeatAction[] = [];
   const o = saved.observed;
-  if (lane.rotatable && o.credential && !managedOutside(lane)) out.push("rotate");
+  if (lane.rotatable && o.credential) out.push("rotate");
   // NOTHING OF CREWLET'S IS LEFT THERE where it only signs in: the sync forgets the rest.
   if (!saved.desired.enabled && o.exists && !lane.signed_in) out.push("remove");
   return out;
@@ -621,8 +610,6 @@ export function offSentence(lane: Lane, saved: AccessSeatLane, departed = false)
     return saved.observed.exists
       ? "This agent left the company. Its account is kept, disabled, until you remove it."
       : "This agent left the company and has no account here.";
-  if (managedOutside(lane))
-    return "Off. Turning it on gives it its tool with the credential provided outside Crewlet.";
   return saved.observed.exists
     ? "Off. Its account is disabled and kept, so turning it on again restores it."
     : `Off. ${laneWords(lane).turnOn}`;
@@ -655,7 +642,7 @@ export function widensPermissions(
  * scope is refused (`scope_required`), or null.
  */
 export function emptyScopeHint(lane: Lane, want: AccessDesired): string | null {
-  if (managedOutside(lane) || !want.enabled || (want.scope ?? []).length > 0) return null;
+  if (!want.enabled || (want.scope ?? []).length > 0) return null;
   const words = laneWords(lane).scope;
   if (!lane.scope_required) return null;
   const noun = (words?.noun ?? "scope").toLowerCase();
