@@ -210,6 +210,14 @@ func installedAs(ctx context.Context, client *nodeClient, name string) (*modules
 func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	m, now := offer.Module, offer.New
 	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
+	switch by := offer.Publisher; {
+	case by == nil:
+		fmt.Fprintln(w, "The node can't read the store's list now, so nobody says who made it.")
+	case *by == "":
+		fmt.Fprintln(w, "It isn't in the store, so nobody says who made it.")
+	default:
+		fmt.Fprintf(w, "Made by %s\n", *by)
+	}
 	if offer.Installed != nil && now.None() {
 		fmt.Fprintf(w, "\nIt asks for nothing that %s %s doesn't have already.\n", name, offer.Installed.Version)
 	} else if offer.Installed != nil {
@@ -243,8 +251,8 @@ func section(w io.Writer, title string, lines []string) {
 
 // printAsks prints what a module asks for, or one of its products, whose own are not in it.
 func printAsks(w io.Writer, now moduleasks.Asks) {
-	section(w, "Sends requests to", now.Hosts)
-	links := slices.Clone(now.Links)
+	section(w, "Sends requests to", hostsSaid(now.Hosts))
+	links := hostsSaid(now.Links)
 	if len(links) > 0 {
 		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
 	}
@@ -290,7 +298,7 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		section(w, "Asks each of your people for", people)
 	}
 	section(w, "Puts in each agent's box", now.Box)
-	section(w, "Signs git in, in each agent's box and as that agent, to", now.Git)
+	section(w, "Signs git in, in each agent's box and as that agent, to", hostsSaid(now.Git))
 	section(w, "Connects agents to its own tool servers", now.Servers)
 	if now.Program {
 		section(w, "Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
@@ -364,6 +372,14 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
 	}
 	section(w, "Wakes agents, and tells them", events)
+}
+
+func hostsSaid(hosts []string) []string {
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, moduleasks.HostSaid(h))
+	}
+	return out
 }
 
 // answers names each answer, and whose it is where one agent gave it.
