@@ -370,6 +370,6 @@ func TestASilenceNobodyCanTellDecidesNothing(t *testing.T) {
 // rowsUnread is a fleet's store that doesn't answer for its nodes' rows.
 type rowsUnread struct{ wholeFleet }
 
-func (rowsUnread) NodeRecords(context.Context) (coord.NodeRecords, error) {
+func (rowsUnread) NodeRecords(context.Context, coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	return coord.NodeRecords{}, errStoreDown
 }

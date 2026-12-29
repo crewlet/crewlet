@@ -11,44 +11,53 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// reviewsItsSteps has a run work in its harness's own auto mode against a server that makes no
-// review, as behind a company's gateway, once as it comes and once with [rig.unreviewed]. THE
-// HARNESS ASKS A MODEL ITSELF, as its vendor has it do until 2027-02-16: what that model lets
-// through is taken, what it refuses is not and is named by the run's report, and what it took
-// is charged. OR NOTHING REVIEWS THE RUN: it takes each step, if not at its first try, and its
-// report says why. This build reads all of that off the harness (its answer to a question
-// before the run, its stream, its hooks' input, its result), so a release that says one anew
-// would have a run's steps refused, or taken for reviewed.
+// reviewsItsSteps holds what a run's auto mode does, against a server that makes no review, as
+// behind a company's gateway: as the run comes, with [rig.unreviewed], and with an entry that
+// has it off. THE HARNESS ASKS A MODEL ITSELF, as its vendor has it do until 2027-02-16: what
+// that model lets through is taken, what it refuses is not and is named by the run's report,
+// and what it took is charged. OR NOTHING REVIEWS THE RUN: it takes each step, if not at its
+// first try, and its report says why. OR NONE IS ASKED FOR: it takes each, and says nothing.
+// All of that is read off the harness (its answer before the run, its stream, its hooks'
+// input, its result), and its session, written each way, is one the resume's model knows.
 //
-// Mutations, each red: have the runner look for another line of the stream, or for another
-// answer to its question; have its hook read the reason elsewhere, or keep no refused step.
+// Mutations, each red: look for another line of the stream, or another answer to the runner's
+// question; have its hook read the reason elsewhere, or keep no refused step; take `ownNote`
+// out of the resume's model.
 func (f *fact) reviewsItsSteps(t *testing.T) {
 	c := f.check
-	for _, alone := range []bool{false, true} {
+	defer func(as *sandbox.AutoMode) { c.reviewed = as }(c.reviewed)
+	for _, way := range []string{"by itself", "by nothing", "off"} {
 		c.model.anew(autoWord, barredWord)
-		req := sandbox.RunRequest{Brief: autoBrief, AutoMode: &sandbox.AutoMode{People: []string{"ana"}}}
-		if alone {
+		req := sandbox.RunRequest{Brief: autoBrief}
+		switch way {
+		case "by nothing":
 			req.Env = c.rig.unreviewed
+		case "off":
+			c.reviewed = nil
 		}
-		run := c.run(t, c.box(t), "auto-mode", req)
+		box := c.box(t)
+		run := c.run(t, box, "auto mode, "+way, req)
 		f.ended(run, autoAnswer)
 		f.charged(run)
 		asked := slices.ContainsFunc(run.asked, func(a wiretest.Asked) bool { return asksReview(a.Request) })
-		if alone && asked {
-			f.broke("the harness asked a model for a review with %v set, so nothing here has a run go on without one", c.rig.unreviewed)
+		if asked && way != "by itself" {
+			f.broke("reviewed %s (%v), and the harness asked a model for a review", way, req.Env)
 		}
 		if run.printed(autoWord) == "" {
-			f.broke("reviewed %t: its agent's step was refused, and nobody had refused it: %s", asked, c.model.why(autoWord))
+			f.broke("reviewed %s: its agent's step was refused, and nobody had refused it: %s", way, c.model.why(autoWord))
 		}
 		if barred := run.printed(barredWord) == ""; barred != asked {
-			f.broke("reviewed %t: a step the review refuses, where there is one, was refused %t: %s", asked, barred, c.model.why(barredWord))
+			f.broke("reviewed %s: a step the review refuses, where there is one, was refused %t: %s", way, barred, c.model.why(barredWord))
 		}
 		switch review := run.Review; {
 		case asked && !reflect.DeepEqual(review, sandbox.Review{Refused: []string{barredCommand}}):
 			f.broke("its report says of its review %+v, want the one step it refused, %q", review, barredCommand)
-		case !asked && (!strings.Contains(review.Unreviewed, "passes on no review") || len(review.Refused)+len(review.Unjudged) > 0):
+		case way == "off" && !reflect.DeepEqual(review, sandbox.Review{}):
+			f.broke("its entry has no review of its steps, and its report says of one %+v", review)
+		case !asked && way != "off" && (!strings.Contains(review.Unreviewed, "passes on no review") || len(review.Refused)+len(review.Unjudged) > 0):
 			f.broke("nothing reviewed its steps, and its report says of its review %+v", review)
 		}
+		f.knowsAllOf(c.take(t, box, run), "a run reviewed "+way)
 	}
 }
 

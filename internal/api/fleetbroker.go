@@ -25,7 +25,7 @@ import (
 //   - POST /fleet/broker/remove/{node}?confirm={node}[&force=true] removes a
 //     member through a live member's system account by the peer id its node id
 //     hashes to. Refused while the node holds a live presence lease, unless
-//     forced: a running member removed rejoins as a voter at its next restart.
+//     forced: a running member taken out stores and answers nothing until its next start.
 //   - POST /fleet/broker/remove-peer/{peer}?confirm={peer}[&force=true] is the
 //     same by raft peer id, for a voter with no node id.
 
@@ -53,6 +53,16 @@ type FleetRefusal struct {
 	// RetryAfter is the Retry-After in whole seconds, on a 503 whose cause
 	// waiting can clear; zero writes none.
 	RetryAfter int
+}
+
+// refusedFor is a refusal with what is wrong and what to do about it. A 503 WAITS AN ELECTION ([statelog.ElectionRetryHint]):
+// what gave no answer is the broker, or behind it.
+func refusedFor(status int, code httpjson.Code, detail, hint string) FleetRefusal {
+	out := FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"detail": detail, "hint": hint}}
+	if status == http.StatusServiceUnavailable {
+		out.RetryAfter = httpjson.RetrySeconds(statelog.ElectionRetryHint)
+	}
+	return out
 }
 
 // Envelope is the refusal's body as the route sends it — [httpjson.Envelope]'s.
@@ -85,12 +95,7 @@ func (f FleetRefusal) Write(w http.ResponseWriter) {
 // carry it waits for a member's broker to rejoin.
 func RenderBrokerRefusal(err error) (FleetRefusal, bool) {
 	refuse := func(status int, code httpjson.Code, hint string) (FleetRefusal, bool) {
-		out := FleetRefusal{Status: status, Code: code,
-			Fields: httpjson.Detail{"detail": err.Error(), "hint": hint}}
-		if status == http.StatusServiceUnavailable {
-			out.RetryAfter = httpjson.RetrySeconds(statelog.ElectionRetryHint)
-		}
-		return out, true
+		return refusedFor(status, code, err.Error(), hint), true
 	}
 	var live *engine.BrokerMemberLive
 	switch {

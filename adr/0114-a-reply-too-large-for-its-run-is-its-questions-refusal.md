@@ -136,7 +136,7 @@ post, markers of what is owed, or bounded retells. And the seat does not know
 what the run needed, so it cannot ask for the shorter answer that would serve.
 
 **Having the engine tell the person** needs the engine to post in the
-conversation. It sends nothing as itself on a vendor's chat, so on Slack, the
+conversation. It sends nothing as itself on a vendor's chat, so there, the
 main case, the person would hear nothing.
 
 **Having the seat answer the run** with what it read in the reply makes the

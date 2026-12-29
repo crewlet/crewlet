@@ -1,7 +1,6 @@
 package engine_test
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -38,37 +37,6 @@ func TestASeatsSandboxCapAndSetupAreOnTheRuntimeSeat(t *testing.T) {
 	}
 }
 
-// THE WEBHOOK SECRET INDEX HOLDS EACH SEAT'S OWN APP. A seat this node has not
-// applied answers EMPTY: the route answers "cannot verify" with a 503, where
-// another app's secret would refuse every delivery while Slack showed the app healthy.
-func TestTheWebhookSecretIndexCarriesEachSeatsOwnApp(t *testing.T) {
-	// NOT PARALLEL: it sets the environment variable the seat's ${VAR}
-	// resolves through.
-	t.Setenv("DEV_HOOK", "whsec_dev")
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, seatSurfaceDoc)})
-
-	secrets := e.WebhookSecrets()
-	if got := secrets.Slack["dev"]; got != "whsec_dev" {
-		t.Errorf("the index holds %q for the seat, want its own app's resolved "+
-			"secret", got)
-	}
-	if _, held := secrets.Slack["nobody"]; held {
-		t.Error("the index holds a secret for a seat nobody has hired")
-	}
-	// THE SAME INDEX FOR THE SAME COMPANY: assembling it walks every seat
-	// and resolves every reference, on every inbound delivery's path.
-	again := e.WebhookSecrets()
-	if mapOf(secrets.Slack) != mapOf(again.Slack) {
-		t.Error("two reads of one published company built two indexes, so " +
-			"every inbound delivery pays for a roster walk and a secret " +
-			"lookup per credential")
-	}
-}
-
-// mapOf identifies a map by the table it points at, telling the same value
-// from two equal ones.
-func mapOf(m map[string]string) uintptr { return reflect.ValueOf(m).Pointer() }
-
 // seatSurfaceDoc is a company whose one agent carries every per-seat fact
 // these cases check.
 var seatSurfaceDoc = strings.TrimSpace(`
@@ -79,8 +47,6 @@ providers:
       model: claude-sonnet-5
   sandbox:
     fake: true
-integrations:
-  slack: {}
 roles:
   - name: CEO
     handle: ceo
@@ -94,11 +60,6 @@ units:
         llm: zulu
         code:
           access: review
-        integrations:
-          slack:
-            enabled: true
-            bot_token: "${DEV_BOT}"
-            signing_secret: "${DEV_HOOK}"
         sandbox:
           max_turns: 12
           setup:

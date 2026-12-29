@@ -40,8 +40,8 @@ afterEach(() => {
 describe("the screen's outline", () => {
   test("names each control as the screen labels it, and a field's state, never its value", () => {
     const view = outline(`
-      <h1>Google Cloud</h1>
-      <form aria-label="Connect Google Cloud">
+      <h1>Acme Cloud</h1>
+      <form aria-label="Connect Acme Cloud">
         <label for="project">Project ID</label>
         <input id="project" required value="acme-prod-4471" />
         <label for="region">Region</label>
@@ -53,8 +53,8 @@ describe("the screen's outline", () => {
         <button type="button" disabled>Cancel</button>
       </form>`);
     expect(view.nodes).toEqual([
-      { role: "heading", name: "Google Cloud", level: 1 },
-      { role: "section", name: "Connect Google Cloud" },
+      { role: "heading", name: "Acme Cloud", level: 1 },
+      { role: "section", name: "Connect Acme Cloud" },
       { role: "field", name: "Project ID", field: "text", filled: true, required: true, depth: 1 },
       { role: "field", name: "Region", field: "choice", filled: false, depth: 1 },
       { role: "field", name: "Read only", field: "check", filled: true, depth: 1 },
@@ -191,15 +191,15 @@ describe("the screen's outline", () => {
   test("puts an open dialog first, and leaves out the assistant's own panel", () => {
     const view = outline(
       `<h1>Integrations</h1><button>Disconnect</button>`,
-      `<div role="dialog" aria-label="Disconnect Google Cloud?">
+      `<div role="dialog" aria-label="Disconnect Acme Cloud?">
          <p role="alert">Agents lose access at once.</p><button>Disconnect</button>
        </div>
        <aside class="panel"><div role="dialog" aria-label="Ask Crewlet"><button>Send</button></div></aside>`,
     );
     const again = buildPageView(document.getElementById("main"), document.querySelector(".panel"));
-    expect(view.nodes[0]).toEqual({ role: "dialog", name: "Disconnect Google Cloud?" });
+    expect(view.nodes[0]).toEqual({ role: "dialog", name: "Disconnect Acme Cloud?" });
     expect(again.nodes).toEqual([
-      { role: "dialog", name: "Disconnect Google Cloud?" },
+      { role: "dialog", name: "Disconnect Acme Cloud?" },
       { role: "alert", name: "Agents lose access at once.", depth: 1 },
       { role: "button", name: "Disconnect", depth: 1 },
       { role: "heading", name: "Integrations", level: 1 },
@@ -211,7 +211,7 @@ describe("the screen's outline", () => {
     const view = outline(`
       <div role="tablist"><button role="tab" aria-selected="true">Setup</button><button role="tab" aria-selected="false">Access</button></div>
       <ol aria-label="Steps"><li>Done, Create a service account</li><li aria-current="step">Grant roles</li><li>Connect</li></ol>
-      <div class="crewlet-callout">Grant the role in the Google Cloud console first.</div>
+      <div class="crewlet-callout">Grant the role in the Acme Cloud console first.</div>
       <label for="p">Project ID</label>
       <input id="p" aria-invalid="true" aria-errormessage="perr" />
       <span id="perr">Enter the project's ID, not its name</span>`);
@@ -222,7 +222,7 @@ describe("the screen's outline", () => {
       { role: "step", name: "Done, Create a service account", depth: 1 },
       { role: "step", name: "Grant roles", current: true, depth: 1 },
       { role: "step", name: "Connect", depth: 1 },
-      { role: "notice", name: "Grant the role in the Google Cloud console first." },
+      { role: "notice", name: "Grant the role in the Acme Cloud console first." },
       {
         role: "field",
         name: "Project ID",
@@ -420,7 +420,7 @@ describe("a private subtree", () => {
   test("leaves the outline the page has without it, whichever element it is", () => {
     const page = `
       <h1>Integrations</h1>
-      <div><p id="about">Google Cloud</p><p><span id="wrong">No such project</span></p></div>
+      <div><p id="about">Acme Cloud</p><p><span id="wrong">No such project</span></p></div>
       <form aria-labelledby="about">
         <div><label for="project">Project ID</label></div>
         <input id="project" placeholder="acme" aria-invalid="true" aria-errormessage="wrong" />
@@ -454,9 +454,9 @@ describe("reading the screen", () => {
   test("every page answers a screen read, and what it sends carries the screen as drawn now", () => {
     setFramePage({
       screen: "integrations",
-      title: "Integrations › Google Cloud",
-      path: ["company", "integrations", "gcp"],
-      params: { kind: "gcp" },
+      title: "Integrations › Acme Cloud",
+      path: ["company", "integrations", "cloud"],
+      params: { kind: "cloud" },
       query: {},
     });
     document.body.innerHTML = `<div id="${SCREEN_SCROLL_ID}"><button type="submit">Connect</button></div>`;

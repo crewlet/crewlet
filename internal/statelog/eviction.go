@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -496,6 +497,25 @@ func PermitReadmission(nodeID string, register []coord.NodePositions,
 		}
 	}
 	return nil
+}
+
+// HoldsAll reports whether the node of row has everything of b's log: its rows have it, or it can still read the rest
+// from the log. One of which neither is so needs a snapshot of another node's rows, which is only to be had while a
+// node with everything runs.
+//
+// AS A READMISSION IS JUDGED ([PermitReadmission]), but that a node has nothing of a log that its row doesn't name, and
+// that one whose rows are another history than the log's has no part of it to give. An error is a position that this node
+// can't compare ([ReanchorNotApplied]).
+func HoldsAll(row coord.NodePositions, b ReadmissionBound) (bool, error) {
+	at, runs := row.Domains[b.Domain]
+	if !runs || at.LogDiverged {
+		return !runs && Replayable(0, b.Held()), nil
+	}
+	err := PermitReadmission(row.NodeID, []coord.NodePositions{row}, []ReadmissionBound{b})
+	if _, lacks := errors.AsType[*ReadmissionRefusal](err); lacks {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // GateStanding is a node gate's [Request.Standing]: whether the record a

@@ -286,7 +286,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 
 		"looking as nobody known":     {[]string{"  protocol: 1\n", "  protocol: 1\n  looks_as: company\n"}, "program.looks_as is \"company\": choose"},
 		"looking as agents of nobody": {[]string{"  protocol: 1\n", looks, "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n", "", ownAuth, ""}, "program.looks_as is with accounts that nobody has"},
-		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check, for what an agent can be given and for the accounts to spend in, and it does none of these"},
+		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check, for what an agent can be given, for the accounts to spend in, for a tracker's projects and for the company's pages, and it does none of these"},
 		"looking for the levels too":  {[]string{"  protocol: 1\n", looks, token, token + "  access: {levels: program}\n"}, "program.looks_as can't be agents where the program lists the levels"},
 		"a yes of the company's":      {[]string{"  protocol: 1\n", looks, "    holds: {by: program}\n", ""}, "checks.project is made by the program or has its holds by it, and the other is a request of the company's"},
 		"a yes to the company's":      {[]string{"  protocol: 1\n", looks, byProgram, "    get: https://api.meter.example.com/v1/projects/{args.project}\n    fields: {state: state, used: used}\n"}, "checks.project is made by the program or has its holds by it"},
@@ -442,6 +442,36 @@ func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
 	u, _ := url.Parse("https://meter.internal:8443/api")
 	if _, _, err := d.Reaches(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
 		t.Errorf("a store that gives no answer reads as %v", err)
+	}
+}
+
+// TestADefaultIsTheAuthorsAddress holds that a setting's default is no address a person
+// of the company gave, however it is written there, and that any other answer is.
+func TestADefaultIsTheAuthorsAddress(t *testing.T) {
+	d := mustParse(t, meter(t, "own server, optional: true}", "own server, default: \"https://site.example.com/meter\"}"))
+	own := d.Hosts[slices.IndexFunc(d.Hosts, func(h Host) bool { return h.String() == "{company.own}" })]
+	for answer, theirs := range map[string]bool{
+		"": false, "https://site.example.com/meter": false, "https://Site.example.com/meter/": false,
+		"https://site.internal/meter": true, "http://site.example.com/meter": true, "https://site.example.com:8443/meter": true,
+	} {
+		values := company(d, map[string]any{"company.own": answer})
+		if got, err := d.Theirs(own.Template, values); err != nil || got != theirs {
+			t.Errorf("the answer %q is theirs: %v, %v; want %v", answer, got, err, theirs)
+		}
+		address, err := own.Base(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(address + "/api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reaches, given, err := d.Reaches(u, values); err != nil || !reaches || given != theirs {
+			t.Errorf("%s: reaches %v, given %v, %v; want given %v", u, reaches, given, err, theirs)
+		}
+	}
+	if _, err := d.Theirs(own.Template, company(d, map[string]any{"company.own": "site"})); err == nil {
+		t.Error("an answer that is no address is somebody's")
 	}
 }
 

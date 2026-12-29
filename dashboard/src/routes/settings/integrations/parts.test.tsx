@@ -18,7 +18,7 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
     field: "f",
     label: "F",
     kind: "text",
-    config_path: "integrations.slack.f",
+    config_path: "integrations.jira.f",
     required: false,
     present: true,
     ...over,
@@ -31,13 +31,12 @@ test("a choice reads in words and an identifier in monospace", () => {
   const tool = {
     sections: [
       {
-        name: "Slack",
+        name: "Jira",
         tool: {
-          key: "slack",
+          key: "jira",
           configured: true,
           enabled: true,
           satisfied: true,
-          form_complete: true,
           agents_waiting: [],
           requirements: [
             req({ field: "org", label: "Organization", kind: "id", value: "acme" }),
@@ -62,27 +61,26 @@ test("a choice reads in words and an identifier in monospace", () => {
   ).not.toContain("mono");
 });
 
-/** Apple Ads as listed: the hidden toggle, and per connection its API user's client ID. */
-function appleAds(connections: string[]): SetupToolState {
+/** An app as listed: the hidden toggle, and the same question for each of these accounts. */
+function asksForEach(accounts: string[]): SetupToolState {
   return {
-    key: "apple_ads",
+    key: "google_cloud",
     configured: false,
     enabled: true,
     satisfied: false,
-    form_complete: false,
     agents_waiting: [],
     requirements: [
       req({
         field: "enabled",
-        label: "Connect Apple Ads",
+        label: "Connect Google Cloud",
         kind: "toggle",
         hidden: true,
         required: true,
         present: false,
         default: "true",
-        config_path: "integrations.apple_ads.enabled",
+        config_path: "integrations.google_cloud.enabled",
       }),
-      ...connections.map((id) =>
+      ...accounts.map((id) =>
         req({
           field: `${id}_client_id`,
           label: "Client ID",
@@ -90,20 +88,20 @@ function appleAds(connections: string[]): SetupToolState {
           connect: true,
           required: true,
           present: false,
-          config_path: `integrations.apple_ads.connections.${id}.client_id`,
+          config_path: `integrations.google_cloud.accounts.${id}.client_id`,
         }),
       ),
     ],
   };
 }
 
-function appleAdsTool(state: SetupToolState): Tool {
+function googleCloudTool(state: SetupToolState): Tool {
   return deriveTool(
-    CATALOG.find((e) => e.key === "apple_ads")!,
+    CATALOG.find((e) => e.key === "google_cloud")!,
     {
       rows: new Map(),
       rollups: undefined,
-      setup: new Map([["apple_ads", state]]),
+      setup: new Map([["google_cloud", state]]),
       guarded: false,
       trafficKnown: true,
       seatOf: () => undefined,
@@ -112,12 +110,12 @@ function appleAdsTool(state: SetupToolState): Tool {
   );
 }
 
-// NO QUESTION IS SAID TWICE in Have ready, however many connections the
-// company names, and a hidden field is never one to have ready. Mutation: list
-// each connection's fields one by one, and Have ready reads Client ID twice.
-test("Have ready says each question once, however many connections ask it", () => {
-  for (const connections of [["main"], ["main", "eu"]]) {
-    render(<BeforeYouStart tool={appleAdsTool(appleAds(connections))} />);
+// NO QUESTION IS SAID TWICE in Have ready, however many accounts it is asked
+// for, and a hidden field is never one to have ready. Mutation: list each
+// account's fields one by one, and Have ready reads Client ID twice.
+test("Have ready says each question once, however many accounts it is asked for", () => {
+  for (const accounts of [["main"], ["main", "eu"]]) {
+    render(<BeforeYouStart tool={googleCloudTool(asksForEach(accounts))} />);
     const ready = screen.getByRole("region", { name: "What you need" });
     const items = within(ready).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual(["Client ID"]);

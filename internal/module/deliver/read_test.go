@@ -107,6 +107,12 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	if work := (deliver.WorkItem{ID: "123456789012345678", Key: "ENG-7", Project: "ENG"}); r.Work != work {
 		t.Errorf("it is about %+v, want %+v", r.Work, work)
 	}
+	if r.Commit != "" {
+		t.Errorf("a comment is about the commit %q", r.Commit)
+	}
+	if failed := read(t, w, `{"type": "build", "build": {"result": "failed", "commit": "4a6357db"}}`); failed.Commit != "4a6357db" {
+		t.Errorf("a failed build is of the commit %q, want it as the delivery has it", failed.Commit)
+	}
 	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.Writer != "901" {
 		t.Errorf("an edit is by %q, and its text by %q", edit.By, edit.Writer)
 	}
@@ -202,6 +208,43 @@ func TestAnItemIsNamedByItsIDOrNotAtAll(t *testing.T) {
 	}
 	if got := read(t, w, `{"type": "audit", "audit": {"id": "a-1"}}`).Work; got != (deliver.WorkItem{}) {
 		t.Errorf("an event about no item is about %+v", got)
+	}
+}
+
+// WHICH PAGE OF THE WIKI IS ANOTHER THAN IT WAS, and which space an event is about, since
+// one of the tool skills' own space wakes nobody.
+func TestAnEventSaysWhichPageItIsAbout(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Shelf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		body      string
+		id, space string
+		told, in  bool
+	}{
+		"one that was changed":   {`{"type": "page_changed", "page": {"id": "7", "space": "ts"}}`, "7", "ts", true, true},
+		"in another space":       {`{"type": "page_changed", "page": {"id": "7", "space": "ENG"}}`, "7", "ENG", true, false},
+		"moved to nobody knows":  {`{"type": "page_moved", "page": {"id": "7"}}`, "7", "", true, false},
+		"changed, and not which": {`{"type": "page_changed", "page": {"space": "TS"}}`, "", "TS", false, true},
+		"a comment on one":       {`{"type": "comment", "page": {"id": "7", "space": "TS"}}`, "", "", false, true},
+	} {
+		r := read(t, d.Webhook, c.body)
+		if id, space, told := r.Page(); id != c.id || space != c.space || told != c.told {
+			t.Errorf("%s: the page is %q in %q (%v), want %q in %q (%v)", name, id, space, told, c.id, c.space, c.told)
+		}
+		if r.In("TS") != c.in || r.In("") {
+			t.Errorf("%s: in the space it is %v, want %v, and in none %v", name, r.In("TS"), c.in, r.In(""))
+		}
+	}
+	// An event that wakes nobody for a space says which it is all the same.
+	quiet, err := module.Parse([]byte(strings.Replace(moduletest.Shelf, "tells: {page: {id: page.id}}", "tells: {page: {id: page.id, space: page.space}}", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := read(t, quiet.Webhook, `{"type": "page_moved", "page": {"id": "7", "space": "ts"}}`); !r.In("TS") || r.In("ENG") {
+		t.Errorf("a page that moved into the space is in it %v, and in another %v", r.In("TS"), r.In("ENG"))
 	}
 }
 
@@ -331,6 +374,54 @@ func TestALeadIsNamedByWhatTheirUnitHas(t *testing.T) {
 	}
 	if got := read(t, tracker(t).Webhook, issue+`"project": {"key": "ENG"}}`).Wakes(deliver.Company{Agents: crew.Agents}); got != nil {
 		t.Errorf("a company that names no leads wakes %+v", got)
+	}
+}
+
+// TestAPersonWhoIsNamedSparesTheLead holds that an entry for want of anybody names nobody
+// where an earlier one names a person of the company, who isn't woken by it either.
+func TestAPersonWhoIsNamedSparesTheLead(t *testing.T) {
+	t.Parallel()
+	const (
+		issue   = `{"type": "issue", "action": "edited", "project": {"key": "ENG"}, `
+		comment = `{"type": "comment", "action": "created", "comment": {"body": `
+	)
+	w := tracker(t, "- {followers: true}", "- {followers: true}\n        - {agent: \"{company.triage}\", otherwise: true}").Webhook
+	company := crew
+	company.People = []string{"u-pat", "u-max"}
+	company.Account = strings.ToLower
+	company.ProjectLead = func(string) string { return "ben" }
+	for name, c := range map[string]struct {
+		body  string
+		wakes string
+	}{
+		"has the issue":                    {issue + `"issue": {"assignees": [{"id": "u-pat"}]}}`, ""},
+		"has it, in another case":          {issue + `"issue": {"assignees": [{"id": "U-Pat"}]}}`, ""},
+		"took it, and is who acted":        {issue + `"actor": {"id": "u-pat"}, "issue": {"assignees": [{"id": "u-pat"}]}}`, ""},
+		"has it beside a stranger":         {issue + `"issue": {"assignees": [{"id": "u-zoe"}, {"id": "u-max"}]}}`, ""},
+		"has it beside an agent":           {issue + `"issue": {"assignees": [{"id": "u-pat"}, {"id": "101"}]}}`, "ana"},
+		"had it before, and is not added":  {issue + `"issue": {"assignees": [{"id": "u-pat"}]}, "was": {"assignees": [{"id": "U-PAT"}]}}`, "cleo"},
+		"acted, and nobody has it":         {issue + `"actor": {"id": "u-pat"}, "issue": {"assignees": []}}`, "cleo"},
+		"a stranger, whom nobody wrote":    {issue + `"issue": {"assignees": [{"id": "u-zoe"}]}}`, "cleo"},
+		"is mentioned":                     {comment + `"@u-Pat please look"}}`, ""},
+		"was mentioned before the edit":    {comment + `"@u-pat please look"}, "was": {"body": "@u-pat"}}`, "cleo"},
+		"is part of another's name":        {comment + `"@u-pattern please look"}}`, "cleo"},
+		"is mentioned as only an agent is": {comment + `"look"}, "issue": {"labels": ["agent:u-pat"]}}`, "cleo"},
+	} {
+		var woken []string
+		for _, wake := range read(t, w, c.body).Wakes(company) {
+			woken = append(woken, wake.Handle)
+		}
+		// Of two entries for want of anybody the first names cleo, so ben is named by none.
+		if got := strings.Join(woken, " "); got != c.wakes {
+			t.Errorf("a person %s: it wakes %q, want %q", name, got, c.wakes)
+		}
+	}
+	company.Setting = nil // Now the first of the two names nobody, and the second has its turn.
+	if got := read(t, w, issue+`"issue": {"assignees": [{"id": "u-pat"}]}}`).Wakes(company); got != nil {
+		t.Errorf("the second entry for want of anybody wakes %+v beside a person", got)
+	}
+	if got := read(t, w, issue+`"issue": {"assignees": []}}`).Wakes(company); len(got) != 1 || got[0].Handle != "ben" {
+		t.Errorf("where nobody is named the second entry wakes %+v, want ben", got)
 	}
 }
 

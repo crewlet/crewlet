@@ -77,9 +77,55 @@ func TestAProductIsReadWithItsModule(t *testing.T) {
 			stored["base.region"] = region
 		}
 		values := module.Values(func(place string) (any, bool, error) { return mail.Value(place, answers(stored)) })
-		if address, _, err := mail.Hosts[0].Base(values); err != nil || address != want {
+		if address, err := mail.Hosts[0].Base(values); err != nil || address != want {
 			t.Errorf("with the region %q a product goes to %q, %v; want %s", region, address, err, want)
 		}
+	}
+}
+
+// A PRODUCT THAT SAYS NOTHING OF PEOPLE GOES BY ITS MODULE'S, whose account a person has
+// once for all of them, and one that says so has its own. A module's own people are of use
+// where a product's events name them.
+//
+// Mutations: give the product none; ask only the module's own events.
+func TestAProductGoesByItsModulesPeople(t *testing.T) {
+	t.Parallel()
+	const (
+		program = "program:\n  protocol: 1\n"
+		theirs  = "people: {label: Acme ID}\n"
+		title   = "title: Acme Mail\n"
+		says    = "  mention: \"@{id}\"\n"
+		hook    = "webhook:\n  steps: [Add the address.]\n  proof: {kind: token, header: X-Token, secret: \"{company.hook}\"}\n" +
+			"  id: id\n  events:\n    - {when: {type: mail}, did: Somebody wrote, do: Answer., for: {account: to, because: It is to you}, about: to, by: from}\n"
+	)
+	keeps := [3]string{"suite_mail", "\ncompany:\n", "\ncompany:\n  keeps: {hook: {secret: true, make: token}}\n"}
+	d, err := suite(t, [3]string{"", program, program + theirs}, [3]string{"suite_mail", title, title + hook}, keeps)
+	if err != nil {
+		t.Fatalf("people whom a product's events name: %v", err)
+	}
+	mail := d.Product("suite_mail")
+	if mail.People != nil || mail.KnowsPeople() != d.People || d.KnowsPeople() != d.People || d.People.Label != "Acme ID" {
+		t.Errorf("the product knows people as %+v, and its module as %+v", mail.KnowsPeople(), d.KnowsPeople())
+	}
+	d, err = suite(t, [3]string{"", program, program + "people:\n  label: Acme ID\n" + says},
+		[3]string{"suite_mail", title, title + "people:\n  label: Mailbox\n" + says})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mail, ads := d.Product("suite_mail"), d.Product("suite_ads"); mail.KnowsPeople().Label != "Mailbox" || ads.KnowsPeople().Label != "Acme ID" {
+		t.Errorf("mail knows people by %+v, and ads by %+v", mail.KnowsPeople(), ads.KnowsPeople())
+	}
+	for name, own := range map[string]string{"nobody names them": "", "a product names its own": "people: {label: Mailbox}\n" + hook} {
+		changes := [][3]string{{"", program, program + theirs}}
+		if own != "" {
+			changes = append(changes, [3]string{"suite_mail", title, title + own}, keeps)
+		}
+		if _, err := suite(t, changes...); err == nil || !strings.Contains(err.Error(), "people asks each person for an account, and nothing uses it") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if none, err := suite(t); err != nil || none.Product("suite_mail").KnowsPeople() != nil {
+		t.Errorf("where neither says anything, a product knows people as %+v (%v)", none.Product("suite_mail").KnowsPeople(), err)
 	}
 }
 

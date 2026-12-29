@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -74,39 +75,38 @@ func TestAConnectionWithNoWorkingAgentIsConnected(t *testing.T) {
 	}
 }
 
-// connectedSlackDoc is a company with two agents on at Slack and one that isn't.
-const connectedSlackDoc = `{
+// twoOnTheDesk is a company with two agents on at the made-up support desk and one
+// that isn't, its own key and the first agent's token sealed.
+func twoOnTheDesk(t *testing.T) *surface {
+	t.Helper()
+	s := newSurface(t)
+	s.seedDocument(t, `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
+  "integrations": {"desk": {"settings": {"url": "https://desk.example.com", "key": "${MODULE_DESK__KEY}"}}},
+  "modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},
   "roles": [
-    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_SRE}", "signing_secret": "${SLACK_SIGN_SRE}"}}},
-    {"name": "Builder", "handle": "builder", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_BUILDER}", "signing_secret": "${SLACK_SIGN_BUILDER}"}}},
+    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu", "integrations": {"desk": {"enabled": true}}},
+    {"name": "Builder", "handle": "builder", "llm": "zulu", "integrations": {"desk": {"enabled": true}}},
     {"name": "Writer", "handle": "writer", "llm": "zulu"}
   ]
-}`
+}`)
+	s.seal(t, map[string]string{"MODULE_DESK__KEY": "sk-1", "MODULE_DESK__TOKEN__SRE_LEAD": "pat-1"})
+	return s
+}
 
 // AN AGENT'S OWN STEP IS NOT THE CONNECTION'S: one agent's missing token is
 // that agent's step. Read as the whole connection unfinished, the page hid
 // every agent behind a settings form with nothing left to answer.
-func TestAConnectedSlackWithOneAgentMissingItsTokenIsConnected(t *testing.T) {
+func TestAConnectionWithOneAgentMissingItsTokenIsConnected(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, connectedSlackDoc)
-	s.seal(t, map[string]string{"SLACK_BOT_SRE": "xoxb-x", "SLACK_SIGN_SRE": "s", "SLACK_SIGN_BUILDER": "s"})
-
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
+	state := twoOnTheDesk(t).state(t, "desk")
 	if state["configured"] != true || state["satisfied"] != true {
-		t.Errorf("configured=%v satisfied=%v: one agent posts, so Slack is connected",
+		t.Errorf("configured=%v satisfied=%v: one agent acts there, so it is connected",
 			state["configured"], state["satisfied"])
 	}
 	if got := agentsWaiting(t, state); !slices.Equal(got, []string{"builder"}) {
 		t.Errorf("agents_waiting = %v, want the agent whose token is missing", got)
-	}
-	// ITS TOKEN IS A BOX ON THE FORM, so the form is not complete.
-	if state["form_complete"] != false {
-		t.Errorf("form_complete = %v with a seat's token unanswered", state["form_complete"])
 	}
 }
 
@@ -137,18 +137,16 @@ func TestTheLoopsFindingsMoveAgentsNotTheConnection(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSurface(t)
+			s := twoOnTheDesk(t)
 			status, _ := s.withPass(t, &recordingPass{})
-			s.seedDocument(t, connectedSlackDoc)
-			s.seal(t, map[string]string{"SLACK_BOT_SRE": "xoxb-x", "SLACK_SIGN_SRE": "s", "SLACK_SIGN_BUILDER": "s"})
-			mustSaveStatus(t, status, integration.State{Kind: integration.KindSlack,
+			mustSaveStatus(t, status, integration.State{Kind: "desk", Module: "desk",
 				Report:   integration.Report{Phase: integration.PhaseDegraded, Actor: integration.ActorOperator},
 				Findings: c.findings})
 			status.mu.Lock()
 			status.findingsUnread = c.unread
 			status.mu.Unlock()
 
-			state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/slack", "", nil))
+			state := s.state(t, "desk")
 			if state["satisfied"] != true {
 				t.Errorf("satisfied = %v: the loop's findings are about agents", state["satisfied"])
 			}

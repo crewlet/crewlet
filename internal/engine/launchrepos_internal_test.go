@@ -55,7 +55,7 @@ providers:
 roles:
   - name: Founder
     kind: human
-    contact: {slack_user_id: U0FOUNDER}
+    contact: {atlassian_account_id: acc-founder}
 units:
   - name: Engineering
     id: eng

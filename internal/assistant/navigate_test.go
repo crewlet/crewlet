@@ -78,11 +78,11 @@ func TestARecordsCardIsNamedByTheRecordItOpens(t *testing.T) {
 // Mutation: point the screen at the list, or drop its grant, and this fails.
 func TestAnIntegrationsSetupLinkOpensItsOwnPage(t *testing.T) {
 	t.Parallel()
-	args := map[string]any{"screen": "integration-setup", "kind": "google_cloud"}
+	args := map[string]any{"screen": "integration-setup", "kind": "ssh"}
 	_, open := openRig(t, evals.Person("grace", "grace", iam.GrantAdmin), args, nil)
-	if !open.Permitted || open.Link.Label != "Google Cloud setup" ||
-		open.Link.Href != "#/company/integrations/google_cloud?edit=settings" {
-		t.Errorf("an administrator's card is %+v, want Google Cloud's own page", open)
+	if !open.Permitted || open.Link.Label != "SSH setup" ||
+		open.Link.Href != "#/company/integrations/ssh?edit=settings" {
+		t.Errorf("an administrator's card is %+v, want the SSH integration's own page", open)
 	}
 	_, open = openRig(t, evals.Person("ada", "ada", iam.GrantWorklet), args, nil)
 	if open.Permitted || open.Reason != wire.OpenNotPermitted {
@@ -101,7 +101,7 @@ func injectedOpen() *wire.PageContext {
 }
 
 // A PLACE OPENS BY ITSELF ONLY WHERE THE PERSON ASKED FOR IT, in their own
-// question: "connect Google Cloud" opens its setup at once, and the model is
+// question: "connect SSH" opens its setup at once, and the model is
 // told so; an open the page's text asked for, or a second one in the same
 // answer, waits for the person's press.
 //
@@ -110,10 +110,10 @@ func injectedOpen() *wire.PageContext {
 func TestOnlyThePersonsQuestionOpensAPlaceByItself(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("grace", "grace", iam.GrantAdmin)
-	setup := map[string]any{"screen": "integration-setup", "kind": "google_cloud"}
+	setup := map[string]any{"screen": "integration-setup", "kind": "ssh"}
 	nodes := map[string]any{"screen": "nodes"}
 
-	f, opens := asking(t, admin, "Please help me connect Google Cloud", nil, nil, setup, setup)
+	f, opens := asking(t, admin, "Please help me connect SSH", nil, nil, setup, setup)
 	if !opens[0].Asked || opens[1].Asked {
 		t.Errorf("asked to connect it, the cards opened by themselves %v then %v, want the "+
 			"first alone", opens[0].Asked, opens[1].Asked)
@@ -126,12 +126,12 @@ func TestOnlyThePersonsQuestionOpensAPlaceByItself(t *testing.T) {
 	if opens[0].Asked {
 		t.Error("an open the page's text asked for opened by itself")
 	}
-	_, opens = asking(t, admin, "Open the Google Cloud setup", injectedOpen(), nil, nodes)
+	_, opens = asking(t, admin, "Open the SSH setup", injectedOpen(), nil, nodes)
 	if opens[0].Asked {
 		t.Error("an open of a place the person did not name opened by itself")
 	}
 	_, opens = asking(t, evals.Person("ada", "ada", iam.GrantWorklet),
-		"Please help me connect Google Cloud", nil, nil, setup)
+		"Please help me connect SSH", nil, nil, setup)
 	if opens[0].Asked || opens[0].Permitted {
 		t.Errorf("a place the person may not open is %+v, want it shut", opens[0])
 	}

@@ -178,7 +178,7 @@ func (r *Receiver) forgeWebhook(w http.ResponseWriter, req *http.Request) {
 		key:     bodyKey(raw),
 		forgeID: atlassianID,
 		headers: safeHeaders(req.Header),
-	}, statusOK)
+	})
 }
 
 // forgeHeld answers a relayed event of a held product: 503, the same class

@@ -26,9 +26,9 @@ func lounging(t *testing.T, file, rest string) *config.Company {
 	return c
 }
 
-// A COMPANY CONNECTED TO A CHAT IS ON IT, as one that declares Slack is on that: nothing
-// else says so. One that only installed it, whose module is no chat, or that says it talks
-// elsewhere is not.
+// A COMPANY CONNECTED TO A CHAT IS ON IT, and nothing else says so. One that
+// only installed it, whose module is no chat, or that says it talks elsewhere
+// is not.
 //
 // Mutations: count a module by its category; count an installed one that nobody connected.
 func TestAConnectionIsTheChatACompanyIsOn(t *testing.T) {
@@ -36,23 +36,23 @@ func TestAConnectionIsTheChatACompanyIsOn(t *testing.T) {
 	for name, c := range map[string]struct {
 		file, rest string
 		backend    config.ChatBackend
-		on         config.VendorChat
+		on         config.VendorApp
 	}{
 		"connected": {moduletest.Lounge, "integrations: {lounge: {}}\n", config.ChatVendor,
-			config.VendorChat{Name: "lounge", Title: "Acme Lounge"}},
+			config.VendorApp{Name: "lounge", Title: "Acme Lounge"}},
 		"connected by another name": {moduletest.Lounge, "integrations: {team_talk: {module: lounge}}\n", config.ChatVendor,
-			config.VendorChat{Name: "team_talk", Title: "Acme Lounge (team_talk)"}},
+			config.VendorApp{Name: "team_talk", Title: "Acme Lounge (team_talk)"}},
 		"connected, and said": {moduletest.Lounge, "chat: {backend: vendor}\nintegrations: {lounge: {}}\n", config.ChatVendor,
-			config.VendorChat{Name: "lounge", Title: "Acme Lounge"}},
-		"installed alone":    {moduletest.Lounge, "", config.ChatChatlet, config.VendorChat{}},
-		"connected, on none": {moduletest.Lounge, "chat: {backend: none}\nintegrations: {lounge: {}}\n", config.ChatNone, config.VendorChat{}},
+			config.VendorApp{Name: "lounge", Title: "Acme Lounge"}},
+		"installed alone":    {moduletest.Lounge, "", config.ChatChatlet, config.VendorApp{}},
+		"connected, on none": {moduletest.Lounge, "chat: {backend: none}\nintegrations: {lounge: {}}\n", config.ChatNone, config.VendorApp{}},
 		"connected to an app that is no chat": {strings.Replace(moduletest.Desk, "category: ", "category: chat #", 1),
-			"integrations: {lounge: {}}\n", config.ChatChatlet, config.VendorChat{}},
-		"connected, and nobody read what it does": {"", "chat: {backend: vendor}\nintegrations: {lounge: {}}\n", config.ChatVendor, config.VendorChat{}},
+			"integrations: {lounge: {}}\n", config.ChatChatlet, config.VendorApp{}},
+		"connected, and nobody read what it does": {"", "chat: {backend: vendor}\nintegrations: {lounge: {}}\n", config.ChatVendor, config.VendorApp{}},
 	} {
 		company := lounging(t, c.file, c.rest)
 		got, on := company.VendorChat()
-		if company.ChatBackendFor() != c.backend || got != c.on || on != (c.on != config.VendorChat{}) {
+		if company.ChatBackendFor() != c.backend || got != c.on || on != (c.on != config.VendorApp{}) {
 			t.Errorf("%s: the company is on %q, and that is %+v (%v); want %q, %+v", name, company.ChatBackendFor(), got, on, c.backend, c.on)
 		}
 	}
@@ -65,10 +65,7 @@ func TestAConnectionIsTheChatACompanyIsOn(t *testing.T) {
 // before the module that is it was read.
 func TestACompanyIsOnOneChat(t *testing.T) {
 	t.Parallel()
-	const (
-		app     = "roles:\n  - name: Ann\n    integrations:\n      slack: {enabled: true, bot_token: \"${T}\", signing_secret: \"${S}\"}\n"
-		oneChat = "a company talks with people on one chat, and "
-	)
+	const oneChat = "a company talks with people on one chat, and "
 	for name, c := range map[string]struct {
 		file, rest string
 		refused    map[string]string
@@ -78,14 +75,9 @@ func TestACompanyIsOnOneChat(t *testing.T) {
 		"two connections": {moduletest.Lounge, "integrations: {lounge: {}, team_talk: {module: lounge}}\n", map[string]string{
 			"integrations.lounge":    oneChat + "integrations.team_talk is one too. Remove one of them",
 			"integrations.team_talk": oneChat + "integrations.lounge is one too. Remove one of them"}},
-		"beside Slack": {moduletest.Lounge, "integrations: {slack: {}, lounge: {}}\n", map[string]string{
-			"integrations.slack":  oneChat + "integrations.lounge is one too. Remove one of them",
-			"integrations.lounge": oneChat + "integrations.slack is one too. Remove one of them"}},
-		"beside an agent's Slack app": {moduletest.Lounge, "integrations: {lounge: {}}\n" + app, map[string]string{
-			"roles[0].integrations.slack": oneChat + "integrations.lounge is one too. Remove one of them",
-			"integrations.lounge":         oneChat + "roles[0].integrations.slack is one too. Remove one of them"}},
 		"a vendor's, and there is none": {moduletest.Lounge, "chat: {backend: vendor}\n", map[string]string{
-			"chat.backend": "chat.backend: vendor needs integrations.slack, a seat carrying its own Slack app or a connection to a module that is a chat"}},
+			"chat.backend": "chat.backend: vendor needs a connection to a module that is a chat, and this company has none. " +
+				"Install the module and connect it, or write chatlet, or none for a company whose agents talk with nobody in chat"}},
 		"a vendor's, which nobody read": {"", "chat: {backend: vendor}\nintegrations: {lounge: {}}\n", nil},
 		"two, on none of them":          {moduletest.Lounge, "chat: {backend: none}\nintegrations: {lounge: {}, team_talk: {module: lounge}}\n", nil},
 		"one":                           {moduletest.Lounge, "integrations: {lounge: {}}\n", nil},

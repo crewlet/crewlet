@@ -1,5 +1,5 @@
 /**
- * A consent product's OAuth client on the connect form: the engine's redirect
+ * An OAuth client on the connect form: the engine's redirect
  * URI to copy, the state of what step 1 connects first, and each optional
  * field marked once.
  */
@@ -36,8 +36,8 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
   };
 }
 
-/** Google Analytics as the engine answers it, the client optional. */
-function analytics(
+/** An installed module as the engine answers it, its client optional. */
+function acmeClub(
   over: { url?: string; connected?: boolean; required?: boolean } = {},
 ): SetupToolState {
   const required = over.required ?? false;
@@ -52,16 +52,15 @@ function analytics(
     },
     {
       id: "step-2",
-      text: [{ text: "Add the company reader below to each property." }],
+      text: [{ text: "Make an app in the club's console." }],
       done: false,
     },
   ];
   return {
-    key: "google_analytics",
+    key: "acme_club",
     configured: false,
     enabled: false,
     satisfied: true,
-    form_complete: true,
     agents_waiting: [],
     prepare,
     requirements: [
@@ -83,18 +82,18 @@ function analytics(
         label: "OAuth client ID",
         kind: "id",
         required,
-        config_path: "integrations.google_analytics.oauth.client_id",
+        config_path: "integrations.acme_club.client_id",
       }),
       req({
         field: "client_secret",
         label: "OAuth client secret",
         kind: "secret",
         required,
-        config_path: "integrations.google_analytics.oauth.client_secret",
+        config_path: "integrations.acme_club.client_secret",
       }),
       req({
-        field: "google_sign_in",
-        label: required ? "Sign in with Google" : "Admin sign-in",
+        field: "token",
+        label: "Admin sign-in",
         kind: "consent",
         required,
       }),
@@ -131,8 +130,8 @@ function render(ui: ReactElement): ReturnType<typeof rtlRender> {
 function form(tool: SetupToolState) {
   return render(
     <SetupForm
-      sections={[{ name: "Google Analytics", tool }]}
-      title="Google Analytics"
+      sections={[{ name: "Acme Club", tool }]}
+      title="Acme Club"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -178,7 +177,7 @@ test.each([
   );
   render(
     <ConsentSignIn
-      kind="google_analytics"
+      kind="acme_club"
       label="Admin sign-in"
       optional={false}
       signedIn={false}
@@ -210,7 +209,7 @@ test("a sign-in waits for the connection to be saved, and says so", () => {
 });
 
 test("the redirect URI is the engine's, copied whole, and says what it is built on", () => {
-  form(analytics());
+  form(acmeClub());
   expect(screen.getByText(CALLBACK)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy Authorized redirect URI" })).toBeTruthy();
   expect(screen.getByText("api.public.external_url")).toBeTruthy();
@@ -220,14 +219,14 @@ test("the redirect URI is the engine's, copied whole, and says what it is built 
 });
 
 test("an engine with no public address says so instead of an address", () => {
-  form(analytics({ url: "" }));
+  form(acmeClub({ url: "" }));
   expect(screen.queryByRole("button", { name: "Copy Authorized redirect URI" })).toBeNull();
   expect(screen.getByText(/This engine has no public address/)).toBeTruthy();
   expect(screen.getByText("api.public.external_url")).toBeTruthy();
 });
 
 test("an optional field is marked optional once, a required one not at all", () => {
-  const { unmount } = form(analytics());
+  const { unmount } = form(acmeClub());
   for (const label of ["OAuth client ID", "OAuth client secret", "Admin sign-in"]) {
     const marks = document.body.textContent?.split(`${label} (optional)`).length ?? 0;
     expect(marks, label).toBe(2);
@@ -235,12 +234,12 @@ test("an optional field is marked optional once, a required one not at all", () 
   expect(document.body.textContent).not.toContain("(optional) (optional)");
   expect(document.body.textContent).not.toContain("Authorized redirect URI (optional)");
   unmount();
-  form(analytics({ required: true }));
+  form(acmeClub({ required: true }));
   expect(document.body.textContent).not.toContain("(optional)");
 });
 
 test("a step's Google Cloud not connected is said above the fields and beside the step", () => {
-  form(analytics({ connected: false }));
+  form(acmeClub({ connected: false }));
   expect(screen.getByText("Connect Google Cloud first")).toBeTruthy();
   openSteps();
   expect(screen.getByText("Google Cloud not connected")).toBeTruthy();
@@ -251,7 +250,7 @@ test("a step's Google Cloud not connected is said above the fields and beside th
 });
 
 test("a connected Google Cloud is said beside the step and nowhere above the fields", () => {
-  form(analytics({ connected: true }));
+  form(acmeClub({ connected: true }));
   expect(screen.queryByText("Connect Google Cloud first")).toBeNull();
   openSteps();
   expect(screen.getByText("Google Cloud connected")).toBeTruthy();

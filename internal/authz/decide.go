@@ -229,7 +229,7 @@ func decide(ctx context.Context, p iam.Principal, a Action, o Object, chart Char
 	if !p.Stage.MayAct() {
 		return Decision{Reason: ReasonStage}
 	}
-	r, known := ruleOf(a)
+	r, known := rules[a]
 	if !known {
 		return Decision{Reason: ReasonUnknownAction}
 	}

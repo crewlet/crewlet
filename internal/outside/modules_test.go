@@ -195,7 +195,7 @@ func TestAModulesAppIsRecognisedInWords(t *testing.T) {
 		"In Acme Desk, go to Settings and click API.": {"desk"},
 		"Open desk.example.com and sign in.":          {"desk"},
 		"Acme Desk holds three tickets.":              nil,
-		"In Slack, click Settings.":                   {"slack"},
+		"In Jira, click Settings.":                    {"jira"},
 	} {
 		if got := outside.Of(c).Mentions(said); !slices.Equal(got, want) {
 			t.Errorf("%q sends somebody to %q, want %q", said, got, want)
@@ -204,7 +204,7 @@ func TestAModulesAppIsRecognisedInWords(t *testing.T) {
 	vendors := outside.Of(c)
 	one, _ := vendors.Vendor("desk")
 	two, _ := vendors.Vendor("desk_eu")
-	if other := vendor(t, "slack"); !one.Same(two) || one.Same(other) {
+	if other := vendor(t, "jira"); !one.Same(two) || one.Same(other) {
 		t.Error("two connections to one app are two apps, or two apps one")
 	}
 }

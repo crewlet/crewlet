@@ -21,7 +21,6 @@ subcommand below is served by it.
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
 | `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
-| `crewlet retention retire <node> -confirm <node>` | Record that [no process will run under a node id again](../guides/retention.md#retiring-a-node-id), so nothing waits for what its last one left behind. Refused while the node runs or comes back (live, away, or with a broker the other members still hear) |
 | `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
@@ -38,6 +37,9 @@ subcommand below is served by it.
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
 | `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Warns where only that node may hold some messages. Token takes `admin` |
 | `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
+| `crewlet fleet remove <node> [config] [-confirm <node>] [-now] [-without-roles] [-without-copies] [-wait]` | Take a node out of the fleet for good, through any running node: others are given its copies, it goes down, and nothing counts it any more. Without `-confirm` it only says what that comes to. Token takes `admin` |
+| `crewlet fleet readmit <node> [config] [-wait]` | Have a removed node back, so that it may start again. Token takes `admin` |
+| `crewlet fleet removals [config] [-json]` | Every node that somebody removed, how far that is, and what it waits for. Token takes `admin` |
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
 | `crewlet fleet set <node> -keep [config]` | Have a node keep a change that it is at work with and would go back from: one of who gets in, or where, to the only node that takes requests. Token takes `admin` |
@@ -45,7 +47,7 @@ subcommand below is served by it.
 | `crewlet fleet programs <node> [config] [-json]` | What runs on a node's machine and how much of it each program takes, watched for two seconds, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet profile <node> [config] [-json]` | What a node's engine is busy with and what it waits for, by places in Crewlet's code, watched for five seconds, through any running node. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
-| `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
+| `crewlet fleet broker remove -peer <peer> -confirm <peer> [-force]` | Stop the metadata group counting a voter that no node can be named for, by the peer id `list` shows. Where you know the node, `crewlet fleet remove` does that too. Refused while a node that runs or is expected back is that voter; `-force` is for a member wedged yet still renewing its lease. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
 | `crewlet feeds dead-letters [config] [-json]` | The wake feeds' dead letters (records no node could read in the hour each was handed back), from a running node: per entry, by the id `discard` names, its feed, why no node read it, where its record was delivered from, how long ago kept and how long left. A feed the node could not list is named with its error and **exits non-zero**. Token takes `admin` |
 | `crewlet feeds discard <id> -confirm <id>` | Give up one dead letter's wake for good (an entry no build will read, such as a record sealed under a key retired from every node); no node will derive it. Token takes `admin` |
@@ -85,6 +87,8 @@ subcommand below is served by it.
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module push <dir\|file> <address> [-check]` | Publish a module to a container registry, under its own version |
 | `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
+| `crewlet knowledge import <folder>` | Publish a folder of Markdown, knowledge pages and [tool skills](../concepts/tool-skills.md), into the app that is the company's knowledge base, through a running node. See [below](#crewlet-knowledge-import) |
+| `crewlet knowledge resync` | Say which tool skills a node reads there now, and which pages it can't read as one: it changes nothing |
 | `crewlet secrets keygen [-key-id ID]` | Generate a fresh encryption-keyring key and the `crewlet.yaml` snippet to install it |
 | `crewlet secrets set <NAME>...` | Store one encrypted secret, or several as one write, in the [secret store](../concepts/secret-store.md); the engine resolves `${NAME}` from it ahead of the environment and a running node re-activates the revision that reads it. `admin` through a node |
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
@@ -99,9 +103,7 @@ subcommand below is served by it.
 | `crewlet llm logout <KEY>` | Revoke locally and delete the provider's login: credential files, or the login document a CLI like OpenCode 2 exports |
 | `crewlet llm export <KEY> [-secret-store]` | Pack the login into one portable blob: stdout, or the secret store under the name the engine restores from on a fresh host |
 | `crewlet llm import <KEY>` | Restore a bundle from **stdin** onto this host; refuses to overwrite an existing login |
-| `crewlet confluence import <company.yaml> <directory>` | Publish authored markdown into [Confluence](../integrations/confluence.md) spaces (one per directory), plus the tool skills the files declare. Every target space is checked before a page is written |
 | `crewlet confluence provision <company.yaml>` | Register the inbound [Confluence](../integrations/confluence.md) webhooks and mint each one's credential: Cloud one token-bearing hook per event, Data Center one signed hook for all. A rerun converges |
-| `crewlet confluence resync <company.yaml>` | Re-run the engine's tool-skill walk of the Confluence skills space against a throwaway registry and print what loads: read-only diagnostic, changes no running engine |
 | `crewlet jira provision <company.yaml>` | Report a [Jira](../integrations/jira.md) instance against the config: which account each seat's credential authenticates as, whether every org-chart project exists and agrees about its lead, and on Data Center register the inbound webhook with a minted secret. Jira issues no credentials for a provisioner, so it reports far more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
 | `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
@@ -139,7 +141,7 @@ subcommand below is served by it.
 ### Where a command reads the company's values
 
 **Every command that reads the Tier B company document** (`crewlet llm`, every
-`crewlet <vendor> provision`, `confluence import` and `confluence resync`) resolves `${VAR}` as the engine does:
+`crewlet <vendor> provision`) resolves `${VAR}` as the engine does:
 **the secret store first, the process environment behind it**. The environment
 alone would give an empty string for every value rotated into the store, and for
 `integrations.jira.webhook_secret` empty means *mint*, so a rerun would replace a
@@ -158,9 +160,6 @@ way: values read, what a `-secret-store` sink records, seat tokens read back, an
 | **This node's engine is stopped, on a member of a cluster** (`stream.cluster`) | **Refused** before the command reads, plans, prints or changes anything, naming `-api URL` with a running member's Tier A token in `CREWLET_API_TOKEN`, or starting this node's engine and rerunning: alone its broker never reaches the quorum the store needs, and beside running peers it would rejoin the cluster as this node for one command |
 | **Another process holds `stream.store_dir`**: another `crewlet` command reaching the store, or an engine part way through a start with `-import-company` (any other start holds the database from the read it decides on, so the run goes through its API) | **Refused**, naming the holder (`pid N (PROGRAM) on HOST since T`): rerun once it has finished or the engine is up. Two brokers on one store directory would corrupt it |
 | **No Tier A file at `-config`, and no `-api`** | The environment alone, said on the first line: how these commands run on a non-node machine |
-
-A command that reads no stored value decides no route, runs anywhere (a stopped
-cluster member included) and starts no broker: `confluence import` with `-dry-run` or nothing to do.
 
 **A run reads its command's values and nothing else.**
 Through a node it lists the node's names (`GET /secrets`, revealing nothing), then
@@ -187,9 +186,8 @@ command reads held there` (`the external broker at <host:port>` on
   `webhook_secret`, and the Jira token spellings and address keys in each
   agent seat's `mcp_env.jira` and `mcp_env.atlassian`, never a
   Confluence-only credential.
-- **`confluence import`** and **`resync`** `integrations.confluence`'s address
-  and account, and **`confluence provision`** those, `.webhook_secret` and
-  `.webhook_token`.
+- **`confluence provision`** `integrations.confluence`'s address and account,
+  `.webhook_secret` and `.webhook_token`.
 
 A signing or webhook secret's whole `${VAR}`, which a provisioner's sink reads
 back before minting, is among those names. They are read **before
@@ -543,7 +541,7 @@ development principal, which would hide the typo.
 For anything reachable from another machine, use an `api.auth.tokens` entry:
 listable, revocable without a restart, and in the audit log.
 
-Publishing knowledge and tool skills is its own command, not a flag on `run`: an engine publishing on every boot would rewrite a company's knowledge base from whatever tree the deploying machine had. Use [`crewlet confluence import`](#crewlet-confluence-import), and [`crewlet config import`](#crewlet-config-import) to load the first company revision.
+Publishing knowledge and tool skills is its own command, not a flag on `run`: an engine publishing on every boot would rewrite a company's knowledge base from whatever tree the deploying machine had. Use [`crewlet knowledge import`](#crewlet-knowledge-import), and [`crewlet config import`](#crewlet-config-import) to load the first company revision.
 
 Press `Ctrl+C` for graceful shutdown; signals escalate in two tiers:
 
@@ -1093,6 +1091,62 @@ The command fetches every version named, checks it as the engine will, and reads
 
 ---
 
+## `crewlet knowledge`
+
+The app that the company's pages are in: a folder of Markdown on its way there, and what a node reads there as [tool skills](../concepts/tool-skills.md). Both commands ask a running node of the company, which has the app's address, its credentials and, where the app is a module's, its program. The company's file is not needed, and a stopped engine answers neither.
+
+| Flag | Description |
+|------|-------------|
+| `-config PATH` | Tier A config of the node to ask (default `./crewlet.yaml`) |
+| `-api URL` | The node's API, where this machine holds no config of it |
+
+The token comes from `CREWLET_API_TOKEN` and needs `admin`.
+
+### `crewlet knowledge import`
+
+```
+crewlet knowledge import <folder> [-prune] [-dry-run] [-config PATH] [-api URL]
+```
+
+Publishes every `.md` file under the folder, dot-folders left out, into [Confluence](../integrations/confluence.md) or [a module's app](../getting-started/configuration.md#knowledge), whichever `knowledge.backend` names. In Doclet [your own assistant](../concepts/knowledge-system.md#on-doclet-your-own-assistant) publishes a folder, and the command says so. A module that has the agents' accounts alone can't be published to.
+
+**The file says what it is, not its folder.** One whose head has a `trigger:` is a tool skill and goes to `knowledge.skills_container`. Every other file is a page of the space that its own folder is named by, with its first `# H1` as the title. Its head may name another `title:` or `space:`, a `parent:` and `labels:` ([Publishing knowledge docs](../concepts/knowledge-system.md#publishing-knowledge-docs)).
+
+**Nothing is written until the whole folder can be.** Two files that are one page, pages that are under each other, a file without a title, a tool skill at a company that has them turned off, and a page of more than 512 KiB each end the run before the node is asked for anything. So does a space that the app doesn't have, or doesn't show to the company's account: all that are missing are named, and none is made.
+
+**A page is known by its title in its space**, in any case. One that is there is changed to what the file says, never moved, and no label is taken from it. **What somebody edited in the app since the last run is replaced**, so take it into the file first. One renamed in the app is made a second time, and a title that two pages of the space have is reported, since which of them the file is can't be told. Somebody's edit in the moment of the import is not written over: that page is reported, and the next run writes it.
+
+**One page's failure costs no other.** Each page is a request of its own. The run says which pages the app didn't write and why, writes the rest, and exits non-zero.
+
+These are notes, not failures:
+- A new page whose `parent:` no page of the space has stands at the top of its space.
+- A label that the app did not take.
+
+| Flag | Description |
+|------|-------------|
+| `-prune` | Afterwards, delete the tool skills that no file is any more. Each has to carry the label `crewlet-skill`, which every skill that this command writes gets, and has to be readable as a skill whose key no file has. So a skill that somebody wrote in the app stays, as does an ordinary page. One that can't be read any more stays and is named. The keys are read from the files, not from what was written: a page that failed this time is not deleted for it. Where the skills there can't be listed, nothing is deleted and the run fails, and a folder without a Markdown file deletes nothing. Knowledge pages are never deleted. |
+| `-dry-run` | Ask the node what it would do, print it, and write or delete nothing. |
+
+### `crewlet knowledge resync`
+
+```
+crewlet knowledge resync [-config PATH] [-api URL]
+```
+
+Has a node read the space of the tool skills now, by the rules it loads them by, and prints what it found, in Doclet too:
+
+```
+TS has 12 pages: 9 tool skills, and 3 pages without one.
+  deploy                       Cutting a release
+  incident-review              Running a post-incident review
+```
+
+A page that has a `trigger:` and can't be read as a tool skill is named, and the command exits non-zero: all that shows of it otherwise is guidance that no agent is given.
+
+It changes nothing. A node needs no telling: an edit reaches it by the app's webhook, and every node reads the space every 10 minutes as well ([Keeping every node current](../concepts/tool-skills.md#keeping-every-node-current)).
+
+---
+
 ## `crewlet validate`
 
 ```
@@ -1122,7 +1176,7 @@ unit keys, bad cron expressions, invalid timezones, two seats declaring one
 contact identity, and a knowledge scope with no backend all fail here rather
 than at run time. A human seat with **no** contact identity is not among them
 (a person who works only through the dashboard has no chat account to name):
-validation admits it, and on a company that talks on Slack, or on a connected
+validation admits it, and on a company that talks on a connected
 chat app whose module says how to mention people, prints a warning at its
 `contact` when it names no account there.
 On the engine's own chat, or no chat, there is no such warning. It reads **no
@@ -2005,6 +2059,36 @@ Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-
 
 **An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
 
+## `crewlet fleet remove`
+
+```
+crewlet fleet remove <node> [-confirm <node>] [-now] [-without-roles] [-without-copies] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet readmit <node> [-wait] [<config.yaml>] [-api URL]
+crewlet fleet removals [-json] [<config.yaml>] [-api URL]
+```
+
+[Remove a node](../guides/fleet.md#removing-a-node) for good, or have one back. Any running node takes either for any other, over the routes in the [API reference](api-endpoints.md#removing-a-node). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+**Without `-confirm` nothing is removed.** The command says what it would come to and fails, since the node is still there:
+
+```
+$ crewlet fleet remove node-c
+Before node-c goes, other nodes are given 3 copies of streams that it keeps, 12 MiB in all.
+It finishes its work, goes down, and stays down until somebody has it back.
+Warning: Only node-a and node-b are left to keep the company's data then, and nothing can be changed while either is down.
+crewlet: nothing was done yet: run this again with -confirm node-c
+```
+
+| Flag | |
+|---|---|
+| `-confirm <node>` | The node id again: remove it |
+| `-now` | Don't wait for the work it runs: its turns and what its agents run in boxes there are ended, and run again elsewhere |
+| `-without-roles` | Remove it although no other node has a role that the company needs, and do without each that was named |
+| `-without-copies` | Remove one that is down although nothing else may have a copy of something, which is lost for good then. Of a node that runs nothing is lost: others are given it first |
+| `-wait` | Go on until it is removed (`remove`) or counts again (`readmit`), printing how far it is whenever that changes |
+
+The fleet goes on with a removal whether or not anybody waits. Asked once more for a node that is on its way out, the command says how far it is, and has it hurry, or go without what you name, where you confirm that. With `-wait` it fails where the removal has waited for the same thing for half an hour, where somebody takes it back, and where the node you ask is the one that goes: `-api` names another. `removals` lists every node that was removed until it is had back.
+
 ## `crewlet fleet settings`
 
 ```
@@ -2089,7 +2173,6 @@ A place in the code is printed as the functions that led there, each called by t
 
 ```
 crewlet fleet broker list [-json] [<config.yaml>] [-api URL]
-crewlet fleet broker remove <node> -confirm <node> [-force] [<config.yaml>] [-api URL]
 crewlet fleet broker remove -peer <peer> -confirm <peer> [-force] [<config.yaml>] [-api URL]
 crewlet fleet broker credential [<config.yaml>] -o FILE [-api URL]
 ```
@@ -2102,7 +2185,7 @@ It answers **does the broker still count a member I have lost?** One row per liv
 
 Voters are counted by raft peer id, derived from the node id. A member hears another's name only from that server, so a voter whose survivors restarted since it died is listed as `(name unknown)` by peer id alone; a voter is matched to its node by peer id, never by a name the answering member heard.
 
-- **DEAD MEMBER**: a voter no live node is, or whose node was [stopped](#crewlet-fleet-stop) or came back as a leaf or a client. Every election and create goes on counting it; the line prints the `remove` command for once it is not coming back, by `-peer` for a voter nobody can name.
+- **DEAD MEMBER**: a voter no live node is, or whose node was [stopped](#crewlet-fleet-stop) or came back as a leaf or a client. Every election and create goes on counting it; the line prints the command for once it is not coming back: [`crewlet fleet remove`](#crewlet-fleet-remove) for its node, or `crewlet fleet broker remove -peer` for a voter nobody can name.
 - **NOT COUNTED**: a live node advertising a member the group does not count: still joining, or removed while it ran.
 - **UNKNOWN**: a live node whose presence says nothing this build knows of its broker, as a newer build's may.
 - **AWAY**: a voter whose node is starting, or [restarts or is drained](../guides/fleet.md#restarting-or-draining-a-node): no disagreement, and nothing to remove.
@@ -2111,7 +2194,7 @@ A group no member could report is said to be unread, never shown empty. On a fle
 
 ### `crewlet fleet broker remove`
 
-Stops the metadata group counting a member once the group has committed the change, printing which member's system account carried it and the voters that remain. Name it by **node id** (reaches it by the peer id the id hashes to, whether or not any member remembers its name), or by **`-peer`** with the peer id `list` shows, for a voter nobody can name. **Refused while its node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member removed rejoins as a voter at its next restart, so [stop it](#crewlet-fleet-stop) first. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive under the voter's name as a **leaf** or **client** is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
+Stops the metadata group counting a voter that no node can be named for, by the peer id `list` shows, and prints which member's system account carried it and the voters that remain. A member whose node you know is taken out with [the node itself](#crewlet-fleet-remove). **Refused while the voter's node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member that is taken out stores and answers nothing until its next start. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or **client** under the voter's peer id is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
 
 One wait bounds the removal: the carrying member's commit budget and a round trip. A carrying member that does not answer, an answer the node cannot believe, or a carrier that proposed the removal and then lost its own view of the group (its JetStream went off) ends it as an outcome nobody knows (it may have committed) rather than another member proposing again; `list` reads the group before asking again. Requests and answers are signed under the fleet keyring and bound to that one request, because the member carries a removal out through its system account and the broker's admission vouches for a connection, never a request. A member holding no key the request is signed under, or with no process there to take it, runs nothing and the next member is asked.
 
@@ -2426,7 +2509,7 @@ room's depends on what the room had, which the command does not read.
 ## `crewlet retention`
 
 ```
-crewlet retention status|snapshots|ack|evict|readmit|retire|reanchor|verify
+crewlet retention status|snapshots|ack|evict|readmit|reanchor|verify
     [<config.yaml>] [-api URL]
 ```
 
@@ -2477,6 +2560,25 @@ for gate records ([the gate
 reserve](../guides/retention.md#the-gate-reserve)); `-` on the usage log.
 `HEADROOM` is what is left of the rest, the ceiling ordinary writes are
 refused at, so a log at `0%` still takes an eviction.
+
+Under the replica line come two tables about the node's embedded broker, each
+left out while it is empty. Neither is an alarm:
+
+```
+OLD BLOCKS (node-1)         DIRECTORY                                                 KEPT AT LEAST UNTIL
+CREWLET_AGENT_INBOX         /data/set-aside/CREWLET_AGENT_INBOX/20310402T031400.000Z  2031-04-05T03:14:00Z
+
+NOT COMPARED (node-1)       BESIDE  SINCE                 WHY
+CREWLET_AGENT_INBOX         node-2  2031-04-02T03:14:00Z  member node-2 is stopped or can't be reached
+```
+
+`OLD BLOCKS` is what a [refill of a short
+copy](../guides/deployment.md#the-old-blocks) set aside. `NOT COMPARED` is, on
+a node whose broker last started after a crash, a stream of which nobody could
+tell for ten minutes whether its copy there is [whole beside another
+member's](../guides/deployment.md#a-member-whose-copy-is-short).
+In the first ten minutes after such a start an absent table says nothing yet: a
+copy is listed only once nobody could tell of it for that long.
 
 A term that does not apply prints `n/a`, not `0`: the identity estate,
 artifacts log, artifact datastore, Ask Crewlet, executor log and usage log
@@ -2540,7 +2642,9 @@ crewlet retention evict node-4 -confirm node-4
 
 An absent node pins the `applied` term for ever: its position never advances,
 so nothing above it can be deleted. Right for a node that is
-coming back; eviction is for one that is not.
+coming back; an eviction ends it for one that is not. [`crewlet fleet
+remove`](#crewlet-fleet-remove) makes it with everything else that a node's
+going takes, so use this one only where you are asked to, as in re-anchoring a log.
 
 `-confirm` repeats the node id. The trim counts nodes per log, so the eviction is a record on every log that
 counts nodes, which is every one but the usage log, and each answers on
@@ -2705,16 +2809,6 @@ The refusal protects the trim: readmitting a node below the floor puts back the
 pin the eviction had lifted, so the trim stops
 advancing. The node's writes were never the danger; its own fence refuses any write
 that assumes a history it does not hold.
-
-### `crewlet retention retire`
-
-```
-crewlet retention retire node-4 -confirm node-4
-```
-
-Records that [no process will run under a node id again](../guides/retention.md#retiring-a-node-id),
-for the whole fleet: it names no log. `-confirm` repeats the id. A node that runs or comes back is
-refused, and so is one of which the node you ask can't tell.
 
 ### `crewlet retention reanchor`
 
@@ -3639,51 +3733,6 @@ A hook somebody else registered is reported and never touched.
 The run refuses outright when the org credential in `integrations.jira.token` is rejected, since nothing else it reported would be trustworthy.
 
 See [Jira Integration — Provisioning](../integrations/jira.md#provisioning) for the full walkthrough.
-## `crewlet slack provision` (retired)
-
-The reconcile loop creates and maintains each agent's Slack app, with the app configuration token entered once on Slack's connect form. A person approves each install with **Install** on the Slack integration's **Agents** tab, after which the engine seals the bot token under the name it derives for the seat. The command says this and changes nothing.
-
-An app the command made is adopted by its working bot token, not created again. Its OAuth client stayed unsealed in the command's ledger (`slack-apps.json`), so to let such an app be installed again (after it is turned off, or for a rotate), copy its `client_id` and `client_secret` into the secret store with `crewlet secrets set SLACK_CLIENT_ID_<HANDLE>` and `crewlet secrets set SLACK_CLIENT_SECRET_<HANDLE>`, each value piped on stdin rather than passed with `-value`, then delete `slack-apps.json`. See [Upgrading from `crewlet slack provision`](../integrations/slack.md#upgrading-from-crewlet-slack-provision).
-
-## `crewlet confluence import`
-
-```
-crewlet confluence import <company.yaml> <directory> [-space KEY] [-prune]
-    [-config PATH] [-api URL] [-dry-run]
-```
-
-Publishes a tree of authored markdown into Confluence. **One walk, two destinations, decided by the file**: a file whose frontmatter declares a `trigger:` is a [tool skill](../concepts/tool-skills.md) and goes to `knowledge.skills_container` with the leading code block the engine parses back out; everything else is a knowledge doc, published as prose into the space its parent directory names, titled by its first `# H1`. Routing follows the file, not the directory: a skill filed under `ENG/` is still a skill, and publishing it as prose would put an instruction meant for one phase of one turn into every seat's context.
-
-**Every target space is checked before a single page is written**, so a typo in a directory name cannot leave a half-published tree. The importer never *creates* a space: that names a container the whole company works in.
-
-**A page that already exists is updated in place**, matched by title within its space. Confluence has no external-id field, so a page renamed in the UI is orphaned and a re-import creates a second one. This is the backend's limitation, reported rather than worked around: a marker page or label used as identity would disagree with Confluence the first time somebody moved a page.
-
-**Nesting and labels come from frontmatter.** It may declare a `parent:` (the **title** of a page in the same space to nest under) and `labels:` (the author's own page labels).
-- The plan is ordered parents-first, so a `parent:` naming a page **published by the same run** resolves.
-- A cycle stops the walk naming the files.
-- A parent nobody publishes is a note, and the page goes at the space root.
-- **An existing page is never re-parented**: people move pages deliberately.
-- Labels are attached on every run, not only on create (the call is idempotent, so a label added later reaches the page). A label that will not attach is a note, not a page failure.
-
-**Provenance is recorded.** Every skill page this command writes gets the global label `crewlet-skill`, which says only that the importer wrote it. `-prune` needs that: an orphaned page is deleted only if this tool published it, so a skill a lead authored by hand in the wiki (no local `.md`) is never lost. A label that cannot be written is a note, not a page failure; the page is correct, but it can no longer be pruned.
-
-**Page failures are isolated**: a restricted page or one 403 does not cost the other forty. The run reports what failed and exits non-zero.
-
-| Flag | Description |
-|------|-------------|
-| `-space KEY` | Publish tool skills into this space instead of `knowledge.skills_container`. Empty reads `$CREWLET_TOOL_SKILLS_SPACE`, then the config field. Skill files only: a knowledge doc takes its space from its parent directory. |
-| — | Frontmatter on a knowledge doc may declare `parent:` (the title of a page in the same space to nest under) and `labels:` (the author's own, lower-cased and de-duplicated, as Confluence stores them). See above. |
-| `-prune` | After publishing, delete skill pages in the skills space that carry the `crewlet-skill` label and whose key no local file publishes any more. **Three conditions, all required**: in the skills space, labelled, and parsing as a skill whose key this run's tree does not publish. The label protects a hand-authored page, the parse protects an ordinary page in the same space, and the key comparison makes a renamed skill a delete-and-create rather than a silent duplicate. **A prune that cannot enumerate the space deletes nothing** and fails the run, as a partial read would enlarge the orphan set and delete live pages. The set is taken from the *plan*, not from the writes that landed, so a page whose update 403'd is never deleted as its own orphan. A page that declares a trigger and does not parse has an unknown key and is reported, not deleted. |
-| `-config` | Tier A config naming this node's store and keyring, for resolving the `${VAR}`s in the company's `confluence:` block. |
-| `-api URL` | As in [`crewlet jira provision`](#crewlet-jira-provision), ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
-| `-dry-run` | Print the plan and write or delete nothing. |
-
-A company with tool skills turned off (`knowledge.skills_container: ""`) has no space for a skill file: a tree containing one **stops the walk** naming both the setting and `-space`.
-
-See [Confluence Integration](../integrations/confluence.md#publishing-local-pages-from-your-machine-cli).
-
----
-
 ## `crewlet confluence provision`
 
 ```
@@ -3710,27 +3759,3 @@ A re-run **converges**: hooks are found by the `crewlet:` name prefix this engin
 | `-api URL` | As in [`crewlet jira provision`](#crewlet-jira-provision), ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
 
 See [Confluence Integration — Webhooks](../integrations/confluence.md#webhooks-confluence-pushes-to-agents).
-
----
-
-## `crewlet confluence resync`
-
-```
-crewlet confluence resync <company.yaml> [-space KEY] [-config PATH] [-api URL]
-```
-
-Read-only diagnostic beside the importer. Runs the engine's **own** [tool-skill](../concepts/tool-skills.md) walk of the Confluence skills space against a throwaway registry and prints what admitted, showing what a running node's next walk will see. It exists because a page that fails to admit is **invisible**: the only symptom is guidance that never appears in an executor prompt.
-
-```
-TS holds 12 page(s): 9 skill(s), 3 ordinary page(s).
-  deploy                       Cutting a release
-  incident-review              Running a post-incident review
-```
-
-A page that declares a `trigger:` and does **not** parse is printed separately and exits non-zero: somebody wrote a trigger and got the rest wrong, and counting it as ordinary is how a skill goes missing unnoticed.
-
-`-space` overrides `knowledge.skills_container`, for checking a space the company document does not name yet.
-
-**Skills only.** Knowledge docs are searched live at query time and never loaded into a registry.
-
-**It does not reach into a running engine, and a running engine does not need it.** A page edit reaches every node through the page webhook, and every node also walks its skills space every 10 minutes (give or take a fifth, so a fleet does not walk in lockstep), so a change the webhook missed applies within 12 minutes without a restart. See [Keeping every node current](../concepts/tool-skills.md#keeping-every-node-current).

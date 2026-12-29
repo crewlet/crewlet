@@ -129,9 +129,9 @@ export interface QueryOptions {
    * coming back — and coming back is the strongest signal in the system that
    * the answer may have moved, stronger than any interval. Without it the
    * screen holds whatever it read before they left until its poll comes
-   * round: at a minute's cadence an operator who finished installing a
-   * Slack app in eight seconds returned to a card still asking them to
-   * install it, and reloaded the page to find out why.
+   * round: at a minute's cadence an operator who finished making a
+   * token in eight seconds returned to a card still asking them to
+   * make it, and reloaded the page to find out why.
    *
    * Default off, because most answers are not changed from outside this
    * screen and a tab switch is not a reason to re-ask them.

@@ -18,7 +18,6 @@ import {
   checkedHere,
   checkedWithinGap,
   claim,
-  claimReread,
   failedOf,
   guideAct,
   holdOf,
@@ -30,7 +29,6 @@ import {
   noteFailed,
   noteOut,
   notePresses,
-  noteReread,
   noteStopped,
   noteWatching,
   onRevision,
@@ -42,8 +40,6 @@ import {
   readsInPlace,
   readWaitFrom,
   rearm,
-  reloadRunnerForTest,
-  rereadFailedOf,
   resetRunnerForTest,
   roundOf,
   runnerAct,
@@ -117,8 +113,7 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
 
 // EVERY STEP IS THE RUNNER'S ON A PLAN LET ASK CREWLET DO (ADR-0186): a vendor
 // step in reach is run in the browser until a run did it, then confirmed by
-// its check, or for a step Crewlet reads, by reading its agent's identity
-// again; a step whose form takes a downloaded file waits on the person's save;
+// its check; a step whose form takes a downloaded file waits on the person's save;
 // a change is prepared (a setup form's filled) and then waits on its approval; a step in Crewlet that needs choices is
 // asked of Ask Crewlet; a step the plan sees done is watched. A run that found
 // its step already so finished it, as a done run did.
@@ -126,7 +121,7 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
 // hand a step that needs choices back to the person, or run a vendor step
 // out of reach, and this fails.
 test("the runner works each step, watches it, or says why it waits", () => {
-  const outside = step({ kind: "outside", watch: "check", field: "reader" });
+  const outside = step({ kind: "outside", watch: "check" });
   expect(runnerAct(outside, facts({ inReach: true, checkedNow: true }))).toEqual({
     kind: "browser",
   });
@@ -136,14 +131,16 @@ test("the runner works each step, watches it, or says why it waits", () => {
     run: { turn_id: "t", outcome: "done" as const, said: "", at: "", attempt: 1 },
   };
   expect(runnerAct(ran, facts({ inReach: true }))).toEqual({ kind: "watch", by: "check" });
-  // A STEP CREWLET READS, done in the browser: its identity is read again.
-  expect(runnerAct({ ...ran, watch: "read" }, facts({ inReach: true }))).toEqual({
-    kind: "confirm",
-  });
   // A RUN THAT FOUND THE STEP ALREADY SO finished it as a done run did; one
   // that ended not done leaves it to run again.
   const already = { ...ran, run: { ...ran.run, outcome: "already" as const } };
   expect(runnerAct(already, facts({ inReach: true }))).toEqual({ kind: "watch", by: "check" });
+  // ONE THAT NO CHECK SEES is read again: its run's word finishes it, so it is
+  // never said to be out of the browser's reach.
+  expect(runnerAct({ ...ran, watch: undefined }, facts({ inReach: true }))).toEqual({
+    kind: "watch",
+    by: "read",
+  });
   const undone = { ...ran, run: { ...ran.run, outcome: "not_done" as const } };
   expect(runnerAct(undone, facts({ inReach: true, checkedNow: true }))).toEqual({
     kind: "browser",
@@ -537,7 +534,8 @@ function everyStep(): AssistantPlanStep[] {
   const states = [undefined, "proposed", "approved", "applied", "declined", "failed"] as const;
   const out: AssistantPlanStep[] = [];
   for (const kind of kinds) {
-    for (const field of [undefined, "a_field"]) {
+    // A FIELD IS OF A FORM HERE: no step at a vendor has one.
+    for (const field of kind === "outside" ? [undefined] : [undefined, "a_field"]) {
       for (const watch of [undefined, "check", "read"] as const) {
         for (const run of runs) {
           for (const proposal_state of kind === "change" ? states : [undefined]) {
@@ -585,7 +583,7 @@ test("no step a running plan reaches is handed back with the person's buttons", 
       expect(act, shape).not.toBeNull();
       if (act.kind === "wait") expect(act.why.length, shape).toBeGreaterThan(0);
       if (act.kind === "wait" && act.way === "done") {
-        expect(s.kind === "outside" && !at.inReach && !s.watch && !s.field, shape).toBe(true);
+        expect(s.kind === "outside" && !at.inReach && !s.watch, shape).toBe(true);
       }
     }
   }
@@ -660,18 +658,14 @@ test("a read refused with no wait holds its step's watch until a read sent after
   // a new page view forgets it.
   readRefused("p1", "s", nextSend(), { said: "Held." });
   noteFailed("p1", "s", "", nextSend(), "Other words.");
-  noteReread("p1", "s", "The vendor's words.");
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("Held.");
   arm("p1", { own: ["s"], at: 1 });
   expect(failedOf("p1", "s", "")).toBeUndefined();
-  expect(rereadFailedOf("p1", "s")).toBeUndefined();
   expect(holdOf("p1", "s")).toBe("Held.");
   noteFailed("p1", "s", "", nextSend(), "Other words.");
-  noteReread("p1", "s", "The vendor's words.");
   expect(claim("p1", "s", false)).toBe(true);
   expect(failedOf("p1", "s", "")).toBeUndefined();
-  expect(rereadFailedOf("p1", "s")).toBeUndefined();
   expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("Held.");
   resetRunnerForTest();
@@ -753,38 +747,17 @@ test("a wait times a look sent with its read or before it, until a later read is
 });
 
 // A STEP'S WORDS ARE KEPT BY WHO WROTE THEM: only its act's refusal is one a
-// press tries again ([failedOf]), never a hold on its watch's reads nor its
-// agent's re-read at the vendor; the re-read's refusal neither lifts a hold
-// nor takes its words, and its answer takes back only its own words, while
-// an answer of the engine's lifts the hold and leaves the re-read's.
-// Mutation: count a hold's or a re-read's words as the act's refusal, lift
-// the hold at the re-read's refusal, or clear another's words at its answer,
-// and this fails.
-test("only an act's own words are its refusal, and a vendor re-read's never take a hold", () => {
+// press tries again ([failedOf]), never a hold on its watch's reads, and
+// neither takes the other's words. Mutation: count a hold's words as the act's
+// refusal, or clear the act's at a hold, and this fails.
+test("only an act's own words are its refusal, never a hold's", () => {
   noteFailed("p1", "s", "", nextSend(), "An act's words.");
   expect(failedOf("p1", "s", "")).toBe("An act's words.");
   noteFailed("p1", "s", "", nextSend(), null);
-  noteReread("p1", "s", "Something in front of the engine answered 409.");
-  expect(rereadFailedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
-  expect(failedOf("p1", "s", "")).toBeUndefined();
-  expect(readHeldOn("p1", "s")).toBe(false);
-  noteAnswered("p1", nextSend());
-  expect(rereadFailedOf("p1", "s")).toBe("Something in front of the engine answered 409.");
-  noteReread("p1", "s", null);
-  expect(rereadFailedOf("p1", "s")).toBeUndefined();
-  // A HOLD STANDS through the re-read's refusal and its answer alike.
   readRefused("p1", "s", nextSend(), { said: "This node cannot read the plan now." });
   expect(failedOf("p1", "s", "")).toBeUndefined();
-  noteReread("p1", "s", "No answer came back from the engine.");
-  expect(readHeldOn("p1", "s")).toBe(true);
-  expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
-  expect(rereadFailedOf("p1", "s")).toBe("No answer came back from the engine.");
-  expect(failedOf("p1", "s", "")).toBeUndefined();
-  noteReread("p1", "s", null);
-  expect(readHeldOn("p1", "s")).toBe(true);
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
   noteFailed("p1", "s", "", nextSend(), "An act's words.");
-  noteReread("p1", "s", null);
   expect(failedOf("p1", "s", "")).toBe("An act's words.");
   expect(holdOf("p1", "s")).toBe("This node cannot read the plan now.");
 });
@@ -911,13 +884,11 @@ test("a check that ended a watch ends that watch alone, until its step is seen d
 });
 
 // ONE NOTION OF A WATCH THAT READS THE PLAN IN PLACE decides which steps a
-// read's hold falls on and what such a step draws: an agent's
-// own account, a step the plan reads (asked about or not), and a step that
-// waits and is read again; never a check, a one-shot act or a step that waits
+// read's hold falls on and what such a step draws: a step the plan reads
+// (asked about or not), and a step that waits and is read again; never a check, a one-shot act or a step that waits
 // with nothing reading it. Mutation: leave out any one, and this fails.
 test("a watch reads the plan in place for exactly the acts that read it", () => {
   const cases: [RunnerAct, boolean][] = [
-    [{ kind: "confirm" }, true],
     [{ kind: "watch", by: "read" }, true],
     [{ kind: "watch", by: "check" }, false],
     [{ kind: "ask", about: "unconfirmed", by: "read" }, true],
@@ -1065,7 +1036,6 @@ const ranThen = (
   step({
     kind: "outside",
     watch: "check",
-    field: "reader",
     state: outcome === "missing" ? "failed" : "checking",
     run: { turn_id: `run-${attempt}`, outcome: "done", said: "Invited.", at: RAN_AT, attempt },
     ...(outcome ? { check: { outcome, said: "Read since.", at } } : {}),
@@ -1074,8 +1044,8 @@ const ranThen = (
 
 // A RUN A CHECK SINCE REFUTED RUNS ONCE MORE BY ITSELF, THEN IS ASKED ABOUT
 // (ADR-0186): a finished run stands while no check after it reads the step
-// missing (none since, one from before it, one still pending), so an identity
-// present or on its way is never invited twice; one a check refuted is run
+// missing (none since, one from before it, one still pending), so what is
+// there or on its way is never made twice; one a check refuted is run
 // again in the browser after that run, once, and then, or where no browser
 // here reaches it, Ask Crewlet asks the person how to go on, the step still
 // watched; a press since the run is a run, which only a view the browser
@@ -1108,16 +1078,6 @@ test("a run a check since refuted runs once more by itself, then is asked about"
   const pressed = ranThen({ presses: 1 }, 2, "missing");
   expect(runnerAct(pressed, at)).toEqual({ kind: "browser", again: "run-2" });
   expect(runnerAct(pressed, facts({ goal: false }))).toMatchObject({ kind: "wait", reread: true });
-  // AN AGENT'S OWN ACCOUNT, which Crewlet reads: the same rule, by its read.
-  const invite = { watch: "read" as const, field: undefined };
-  expect(runnerAct(ranThen(invite, 1), at)).toEqual({ kind: "confirm" });
-  expect(runnerAct(ranThen(invite, 1, "missing"), at)).toEqual({ kind: "browser", again: "run-1" });
-  expect(runnerAct(ranThen(invite, 2, "missing"), at)).toEqual({
-    kind: "ask",
-    about: "missing",
-    after: "run-2",
-    by: "read",
-  });
   expect(guideAct(ranThen({}, 1))).toEqual({ kind: "watch", by: "check" });
   expect(guideAct(ranThen({}, 1, "missing"))).toBeNull();
 });
@@ -1134,12 +1094,6 @@ test("a step no check confirms within the window is asked about, and still watch
     about: "unconfirmed",
     after: "run-1",
     by: "check",
-  });
-  expect(runnerAct(ranThen({ watch: "read", field: undefined }, 1), out)).toEqual({
-    kind: "ask",
-    about: "unconfirmed",
-    after: "run-1",
-    by: "read",
   });
   const applied = step({
     kind: "change",
@@ -1233,26 +1187,11 @@ test("a run again and a question are claimed once for the run they follow", () =
   expect(claim("p1", "s", false, roundOf({ kind: "browser" }))).toBe(true);
 });
 
-// AN AGENT'S IDENTITY IS READ AT THE VENDOR ONCE AFTER THE RUN THAT DID ITS
-// STEP, IN THIS TAB: a card drawn again or a reload never asks the vendor, or
-// the person's step-up, again by itself; a new run reads once more. Mutation:
-// keep the guard per card, as it was, and this fails.
-test("an agent's identity is read at the vendor once per run in this tab, across a reload", () => {
-  expect(claimReread("p1", "invite", "run-1")).toBe(true);
-  expect(claimReread("p1", "invite", "run-1")).toBe(false);
-  reloadRunnerForTest();
-  expect(claimReread("p1", "invite", "run-1")).toBe(false);
-  expect(claimReread("p1", "invite", "run-2")).toBe(true);
-  expect(claimReread("p1", "other", "run-1")).toBe(true);
-});
-
 // A SEAT GOAL'S REVISION IS NEW STEPS TO THE RUNNER: the engine keys a seat
 // goal's steps by the agent, the lane and the level, so the Read turn-on that
-// replaced a pending Administer one, and QA's invite that replaced SRE's,
-// carry no proposal, run or claim of the old. The new turn-on is prepared,
-// never approved on the old proposal, and once the old one was applied the
-// new step is prepared rather than watched forever; QA's invite runs in the
-// browser, never confirmed on SRE's run. Mutation: carry a claim or a run
+// replaced a pending Administer one carries no proposal or claim of the old:
+// it is prepared, never approved on the old proposal, and once the old one was
+// applied it is prepared rather than watched forever. Mutation: carry a claim
 // across step ids, and this fails.
 test("a seat goal's revised steps are new steps to the runner", () => {
   const at = facts({ inReach: true, goal: false });
@@ -1277,12 +1216,6 @@ test("a seat goal's revised steps are new steps to the runner", () => {
   expect(runnerAct(read, at)).toEqual({ kind: "prepare" });
   arm("p1", { own: [read.id], at: 1 });
   expect(claim("p1", read.id, false)).toBe(true);
-  const sreInvite = ranThen({ id: "seat-invite:aaaaaaaaaa", watch: "read", field: undefined }, 1);
-  expect(runnerAct(sreInvite, at)).toEqual({ kind: "confirm" });
-  const qaInvite = step({ id: "seat-invite:cccccccccc", kind: "outside", watch: "read" });
-  expect(runnerAct(qaInvite, at)).toEqual({ kind: "browser" });
-  arm("p1", { later: [qaInvite.id] });
-  expect(claim("p1", qaInvite.id, false)).toBe(true);
 });
 
 test("every act that starts an answer waits on one under way, and a check does not", () => {

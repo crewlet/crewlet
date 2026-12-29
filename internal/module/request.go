@@ -146,6 +146,11 @@ func With(brings map[string]string, values Values) Values {
 	}
 }
 
+// ForAgent reports whether it signs with an agent's own.
+func (a *Auth) ForAgent() bool {
+	return slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
+}
+
 // Places is every place the auth names, a repeat included, but for what each request fills
 // itself: {jwt}, {hmac}, a label of its host and a word its program chooses.
 func (a *Auth) Places() []string {

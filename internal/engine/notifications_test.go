@@ -29,8 +29,8 @@ func TestThePartyRegistryFollowsTheAppliedCompany(t *testing.T) {
 		}
 	}
 	// A human seat's declared contact ids resolve to the seat, not a stranger.
-	if p, ok := reg.ByExternalID("slack", "U0FOUNDER"); !ok || p.Handle != "founder" {
-		t.Fatalf("the founder's Slack id resolved to %+v", p)
+	if p, ok := reg.ByExternalID("jira", "acc-founder"); !ok || p.Handle != "founder" {
+		t.Fatalf("the founder's Atlassian account resolved to %+v", p)
 	}
 	if p, _ := reg.ByHandle("founder"); !p.Human {
 		t.Fatal("the founder is not marked human")
@@ -207,43 +207,6 @@ integrations:
 	// delivery the parser would have routed.
 	if got := e.WebhookSecrets().Jira; got != "jira-secret" {
 		t.Errorf("jira webhook secret = %q", got)
-	}
-}
-
-// THE HOSTED CHAT SURFACE ROUTES TOO, and its per-seat apps are what the
-// inbound edge verifies with — so a company on Slack needs both halves and
-// each is silent without the other.
-func TestAConfiguredHostedChatSurfaceActuallyRoutes(t *testing.T) {
-	t.Parallel()
-	doc := strings.Replace(companyDoc, `  - name: CEO
-    handle: ceo
-    llm: zulu`, `  - name: CEO
-    handle: ceo
-    llm: zulu
-    integrations:
-      slack:
-        enabled: true
-        bot_token: ${SLACK_CEO_TOKEN}
-        signing_secret: ${SLACK_CEO_SIGNING}`, 1) + `
-integrations:
-  slack: {}
-`
-	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
-		Environment: config.MapSource{
-			"SLACK_CEO_TOKEN": "xoxb-ceo", "SLACK_CEO_SIGNING": "ceo-signing-secret",
-		}})
-	if err := e.Start(t.Context()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	// The workspace is unreachable: the transport reports itself
-	// unavailable, the documented degradation, and the company still runs.
-	if e.Company() == nil {
-		t.Fatal("an unreachable workspace stopped the company")
-	}
-	// The seat's signing secret comes from config, so it reaches the edge
-	// either way.
-	if got := e.WebhookSecrets().Slack["ceo"]; got != "ceo-signing-secret" {
-		t.Errorf("the seat's signing secret = %q", got)
 	}
 }
 

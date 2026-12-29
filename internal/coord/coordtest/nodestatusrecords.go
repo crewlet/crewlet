@@ -75,9 +75,6 @@ func PutNodeStatus(ctx context.Context, store coord.NodeStatusRecords, r coord.N
 		for _, m := range was.Models {
 			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusModel, Node: r.Node, Name: m.Key})
 		}
-		if was.Growth != nil {
-			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusGrowth, Node: r.Node})
-		}
 		if was.Machine != nil {
 			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusMachine, Node: r.Node})
 		}
@@ -93,6 +90,9 @@ func PutNodeStatus(ctx context.Context, store coord.NodeStatusRecords, r coord.N
 		if was.Mail != nil {
 			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusMail, Node: r.Node})
 		}
+		if was.Clock != nil {
+			gone = append(gone, coord.NodeStatusRowKey{Class: coord.NodeStatusRefusedClock, Node: r.Node})
+		}
 		for _, key := range gone {
 			if kept[key] {
 				continue
@@ -106,14 +106,14 @@ func PutNodeStatus(ctx context.Context, store coord.NodeStatusRecords, r coord.N
 }
 
 // everyRow reads every class of the node status bucket.
-var everyRow = coord.NodeStatusRead{MCP: true, Models: true, Growth: true, Machine: true, BoxPods: true,
-	Errors: true, Alarms: true, Mail: true}
+var everyRow = coord.NodeStatusRead{MCP: true, Models: true, Machine: true, BoxPods: true,
+	Errors: true, Alarms: true, Mail: true, Clock: true}
 
 // partsOf is the classes r carries a row of beside its node's own.
 func partsOf(r coord.NodeStatusRecord) coord.NodeStatusRead {
-	return coord.NodeStatusRead{MCP: r.MCP != nil, Models: r.Models != nil, Growth: r.Growth != nil,
+	return coord.NodeStatusRead{MCP: r.MCP != nil, Models: r.Models != nil,
 		Machine: r.Machine != nil, BoxPods: r.BoxPods != nil, Errors: r.Errors != nil, Alarms: r.Alarms != nil,
-		Mail: r.Mail != nil}
+		Mail: r.Mail != nil, Clock: r.Clock != nil}
 }
 
 // everyKey is one key of node's of every class, the node's own LAST, as a
@@ -252,8 +252,7 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 				Since: at.Add(-26 * time.Hour), Owed: "no_room", Needs: 3 << 30, Free: 2 << 30, Unproven: true},
 			Copies: &coord.BackupCopies{Where: "s3://acme-backups/engine/n1/", Kept: 7, Newest: at.Add(-31 * time.Hour),
 				Copying: at.Add(-time.Hour), Since: at.Add(-25 * time.Hour), Failure: "access denied", Overdue: true}},
-		Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple", Vendor: "Apple",
-			OffsetSeconds: 300, Since: at}}},
+		Clock:        &coord.RefusedClock{Connection: "app_store_connect", Ahead: -95 * time.Second, Since: at},
 		HarnessReads: &coord.HarnessReads{Version: coord.HarnessPendingVersion, Keys: []string{"k1", "k2"}},
 		Machine: &machine.Reading{At: at, CPU: &machine.CPU{Cores: 1.5, Limited: true, Used: &everyUsed},
 			Memory:  &machine.Memory{Total: 1<<53 + 1, Used: 1<<53 - 1, Available: 2},
@@ -316,8 +315,8 @@ var nodeStatusRecordCases = []recordCase{
 		}
 		// A READER OF ONE PART READS THAT PART ALONE: the node's own row
 		// always, every other class only where asked for.
-		for _, read := range []coord.NodeStatusRead{{}, {MCP: true}, {Models: true}, {Growth: true},
-			{Machine: true}, {BoxPods: true}, {Errors: true}, {Alarms: true}, {Mail: true}} {
+		for _, read := range []coord.NodeStatusRead{{}, {MCP: true}, {Models: true},
+			{Machine: true}, {BoxPods: true}, {Errors: true}, {Alarms: true}, {Mail: true}, {Clock: true}} {
 			if got := h.read(read); len(got) != 2 || partsOf(got[0]) != read || got[0].Runners == nil {
 				h.t.Errorf("a listing reading %+v answered %+v", read, got)
 			}
@@ -454,8 +453,8 @@ var nodeStatusRecordCases = []recordCase{
 		if err := h.r.RemoveNodeStatusRow(h.ctx, key, 4); err != nil {
 			h.t.Fatalf("RemoveNodeStatusRow: %v", err)
 		}
-		if got := h.all(); len(got) != 1 || partsOf(got[0]) != (coord.NodeStatusRead{Models: true, Growth: true,
-			Machine: true, BoxPods: true, Errors: true, Alarms: true, Mail: true}) {
+		if got := h.all(); len(got) != 1 || partsOf(got[0]) != (coord.NodeStatusRead{Models: true,
+			Machine: true, BoxPods: true, Errors: true, Alarms: true, Mail: true, Clock: true}) {
 			h.t.Fatalf("after removing the MCP row, read back %+v", got)
 		}
 		if err := h.r.RemoveNodeStatusRow(h.ctx, key, 4); err != nil {
@@ -559,15 +558,13 @@ var nodeStatusRecordCases = []recordCase{
 			Started: big, Restarts: big + 2, RefusedCount: big + 4}},
 			Models: []coord.ModelStatus{{Key: "default", SignIn: "token", ParkedCount: big,
 				Parked: []coord.ParkedSeat{{Seat: uuid.MustParse("6f1c2a3b-4d5e-5f60-8172-839405a6b7c8")}},
-				Limits: []coord.ModelLimit{{Window: "session", State: "ok", Hours: big, Used: &used}}}},
-			Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple",
-				OffsetSeconds: -big}}}}
+				Limits: []coord.ModelLimit{{Window: "session", State: "ok", Hours: big, Used: &used}}}}}
 		h.put(want)
 		got := h.all()
 		if len(got) != 1 || got[0].Epoch != epoch || got[0].MCP[0].Started != big ||
 			got[0].MCP[0].Restarts != big+2 || got[0].MCP[0].RefusedCount != big+4 ||
 			got[0].Models[0].ParkedCount != big || got[0].Models[0].Limits[0].Hours != big ||
-			*got[0].Models[0].Limits[0].Used != used || got[0].Growth.ClockSkews[0].OffsetSeconds != -big {
+			*got[0].Models[0].Limits[0].Used != used {
 			h.t.Fatalf("numbers past 2^53 read back as %+v, want them exact", got)
 		}
 		h.putRow(coord.NodeStatusRow{Key: coord.NodeStatusRowKey{Class: coord.NodeStatusMCP, Node: "n1",

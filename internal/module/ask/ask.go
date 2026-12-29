@@ -88,6 +88,21 @@ const (
 	DoCodeFiles  Do = "code_files"
 	DoCodeFile   Do = "code_file"
 
+	// DoProjects is which of the company's projects its tracker has ([Asker.Lacking]).
+	DoProjects Do = "tracker_projects"
+
+	// DoSearchPages is a search of the company's wiki ([Asker.SearchPages]), DoListPages
+	// the pages of a space there ([Asker.Pages]), DoReadPages what some of them say
+	// ([Asker.ReadPages]), and DoSpaces which of the company's spaces it has
+	// ([Asker.LackingSpaces]). DoWritePage writes one there for an administrator
+	// ([Asker.WritePage]), and DoDeletePage takes one away ([Asker.DeletePage]).
+	DoSearchPages Do = "knowledge_search"
+	DoListPages   Do = "knowledge_pages"
+	DoReadPages   Do = "knowledge_read"
+	DoSpaces      Do = "knowledge_spaces"
+	DoWritePage   Do = "knowledge_write"
+	DoDeletePage  Do = "knowledge_delete"
+
 	// DoMissed is what the vendor tried to deliver ([Asker.Missed]), and DoResend that it
 	// tries one of them again ([Asker.Resend]).
 	DoMissed Do = "missed"
@@ -101,7 +116,8 @@ const (
 var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
 	DoChatThread,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
-	DoCodeCommit, DoCodeFiles, DoCodeFile, DoMissed, DoResend, DoFetch}
+	DoCodeCommit, DoCodeFiles, DoCodeFile, DoProjects,
+	DoSearchPages, DoListPages, DoReadPages, DoSpaces, DoWritePage, DoDeletePage, DoMissed, DoResend, DoFetch}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -140,10 +156,10 @@ type Options struct {
 	// false where one more is on whose account is not known. It fails where none is yet.
 	Agents func() (handles []string, all bool, err error)
 
-	// Access is what the company gives an agent now, for a call of a tool: a program whose
+	// Access is what the company gives an agent now, and who it works as, for a call of a tool: a program whose
 	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
 	// without an access.
-	Access func(handle string) (Access, error)
+	Access func(handle string) (As, Access, error)
 
 	// Files finds the file that agent named in a call, as far as they may read it, and
 	// reads nothing of it. Its error is a [*growth.Refusal] where they may not or there is
@@ -153,6 +169,9 @@ type Options struct {
 
 // ErrNobody is that no agent is on whose account a program could look with.
 var ErrNobody = errors.New("no agent is on there, and the module looks with the agents' own accounts")
+
+// errUnread is that agents are on whose accounts it could look with, and none was read yet.
+var errUnread = errors.New("no account of an agent that is on there could be read")
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
 type Asker struct {
@@ -193,6 +212,10 @@ type allowed struct {
 	// writes says that it may change something at the vendor, and own that it does so in
 	// the name of the agent it is about, never in the company's.
 	writes, own bool
+
+	// alone says that what the one agent it is about may see is the whole of what is asked:
+	// nothing signs with the company's.
+	alone bool
 
 	// records says that what the run finds of an agent's account lasts: the engine writes it
 	// down, or puts back what somebody brought for it. A no that says nothing yet
@@ -440,7 +463,7 @@ func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, a
 	case len(may.agents) == 0 && all:
 		return may, nil, false, ErrNobody
 	case len(may.agents) == 0:
-		return may, nil, false, fmt.Errorf("%s: no account of an agent that is on there could be read", a.Connection)
+		return may, nil, false, fmt.Errorf("%s: %w", a.Connection, errUnread)
 	}
 	for _, handle := range may.agents {
 		agent, err := a.agent(ctx, handle)

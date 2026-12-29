@@ -38,7 +38,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/api/setupapi": {
 		"SSHServer.containers", "SSHServer.inventory", "SeatState.enrolled",
-		"ToolState.seats_required",
 	},
 	"internal/api/stream": {
 		"ArtifactChange.head", "ArtifactData.gone", "ArtifactData.reread", "ArtifactData.resync",

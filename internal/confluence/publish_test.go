@@ -3,18 +3,20 @@ package confluence_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/confluence"
+	"github.com/crewlet/crewlet/internal/knowledge/publish"
 )
 
 // A STATEFUL fake, unlike the canned-reply one the read-side tests use: an
@@ -37,9 +39,6 @@ type wiki struct {
 	// refuseDelete refuses the delete, so an orphan that stays is
 	// reported rather than counted as pruned.
 	refuseDelete bool
-	// lockedTitle refuses updates to one page — the transient failure a
-	// prune must not read as "this skill is gone".
-	lockedTitle string
 }
 
 type wikiPage struct {
@@ -176,6 +175,9 @@ func (w *wiki) serve(rw http.ResponseWriter, req *http.Request) {
 			Ancestors []struct {
 				ID string `json:"id"`
 			} `json:"ancestors"`
+			Version struct {
+				Number int `json:"number"`
+			} `json:"version"`
 		}
 		_ = json.Unmarshal(body, &in)
 		page := w.pages[id]
@@ -184,16 +186,16 @@ func (w *wiki) serve(rw http.ResponseWriter, req *http.Request) {
 			fmt.Fprint(rw, `{"message":"gone"}`)
 			return
 		}
+		if in.Version.Number != page.Version+1 {
+			rw.WriteHeader(http.StatusConflict)
+			fmt.Fprint(rw, `{"message":"version must be incremented on update"}`)
+			return
+		}
 		// A PUT CARRYING `ancestors` MOVES THE PAGE — that is how
 		// Confluence re-parents, and a fake that ignored the key would
 		// make a run that re-parented look like one that did not.
 		if len(in.Ancestors) > 0 {
 			page.Parent = in.Ancestors[len(in.Ancestors)-1].ID
-		}
-		if w.lockedTitle != "" && page.Title == w.lockedTitle {
-			rw.WriteHeader(http.StatusForbidden)
-			fmt.Fprint(rw, `{"message":"this page is restricted"}`)
-			return
 		}
 		page.Title, page.Body = in.Title, in.Body.Storage.Value
 		page.Version++
@@ -205,7 +207,13 @@ func (w *wiki) serve(rw http.ResponseWriter, req *http.Request) {
 			fmt.Fprint(rw, `{"message":"only a space admin may delete"}`)
 			return
 		}
-		delete(w.pages, strings.TrimPrefix(path, "/content/"))
+		id := strings.TrimPrefix(path, "/content/")
+		if w.pages[id] == nil {
+			rw.WriteHeader(http.StatusNotFound)
+			fmt.Fprint(rw, `{"message":"no content with that id"}`)
+			return
+		}
+		delete(w.pages, id)
 		rw.WriteHeader(http.StatusNoContent)
 
 	default:
@@ -272,31 +280,6 @@ func (w *wiki) titles(space string) []string {
 	return out
 }
 
-// seedIDOf finds the id of a page by space and title, so a test can assert
-// about a page the importer created rather than one it seeded.
-func (w *wiki) seedIDOf(t *testing.T, space, title string) string {
-	t.Helper()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, id := range w.sortedIDs() {
-		page := w.pages[id]
-		if strings.EqualFold(page.Space, space) && page.Title == title {
-			return id
-		}
-	}
-	t.Fatalf("%s/%s was never written", space, title)
-	return ""
-}
-
-// refuseUpdate makes the next write to one page fail, which is the
-// transient 403 a prune must not read as "this skill is gone".
-func (w *wiki) refuseUpdate(t *testing.T, title string) {
-	t.Helper()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.lockedTitle = title
-}
-
 // parentOf is the page's ancestor id, or "" for a page at the space root.
 func (w *wiki) parentOf(id string) string {
 	w.mu.Lock()
@@ -334,434 +317,163 @@ func wikiClient(t *testing.T, w *wiki) *confluence.Client {
 	return c
 }
 
-const importedSkill = `---
-key: deploy
-title: Deploying
-summary: How this company deploys.
-phases: [execute]
-trigger:
-  mcp_server: gitlab
----
-
-# Deploying
-
-- Tag the release.
-`
-
-const retiredSkill = `---
-key: retired
-title: The Old Way
-summary: Nobody does this any more.
-phases: [execute]
-trigger:
-  mcp_server: gitlab
----
-
-# The Old Way
-
-- Do not.
-`
-
-func tree(t *testing.T, files map[string]string) string {
+// encoded is a page's Markdown as Confluence stores it.
+func encoded(t *testing.T, markdown string) string {
 	t.Helper()
-	root := t.TempDir()
-	for name, body := range files {
-		path := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			t.Fatalf("write %s: %v", name, err)
-		}
-	}
-	return root
-}
-
-func publish(t *testing.T, w *wiki, root, skillsSpace string, prune bool) *confluence.PublishResult {
-	t.Helper()
-	plan, err := confluence.Walk(root, skillsSpace)
+	storage, err := confluence.StorageOf(markdown)
 	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	res, err := confluence.Publish(context.Background(), confluence.PublishOptions{
-		Client: wikiClient(t, w), Plan: plan, Prune: prune, SkillsSpace: skillsSpace,
-	})
-	if err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
-	return res
-}
-
-// A SKILL FILE GOES TO THE SKILLS SPACE whatever directory it sits in, and a
-// doc goes to the space its directory names.
-func TestAFileIsRoutedByWhatItDeclaresNotWhereItSits(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS", "ENG")
-	root := tree(t, map[string]string{
-		"ENG/deploy.md":     importedSkill,
-		"ENG/onboarding.md": "# Onboarding\n\nWelcome.\n",
-	})
-	res := publish(t, w, root, "TS", false)
-	if len(res.Created) != 2 || len(res.Failed) != 0 {
-		t.Fatalf("result = %+v", res)
-	}
-	if got := w.titles("TS"); len(got) != 1 || got[0] != "Deploying" {
-		t.Errorf("the skills space holds %v", got)
-	}
-	if got := w.titles("ENG"); len(got) != 1 || got[0] != "Onboarding" {
-		t.Errorf("ENG holds %v", got)
-	}
-}
-
-// PROVENANCE IS STAMPED, because it is the only thing that later tells a
-// page this tool wrote from a page a person wrote.
-func TestEverySkillPagePublishedIsLabelled(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS", "ENG")
-	root := tree(t, map[string]string{
-		"ENG/deploy.md":     importedSkill,
-		"ENG/onboarding.md": "# Onboarding\n\nWelcome.\n",
-	})
-	publish(t, w, root, "TS", false)
-	skill := w.seedIDOf(t, "TS", "Deploying")
-	if got := w.labelsOf(skill); len(got) != 1 || got[0] != confluence.ImportedSkillLabel {
-		t.Errorf("the skill page carries %v", got)
-	}
-	// AN ORDINARY DOC IS NOT LABELLED: the label means "prune may delete
-	// this", and a knowledge doc is never pruned.
-	doc := w.seedIDOf(t, "ENG", "Onboarding")
-	if got := w.labelsOf(doc); len(got) != 0 {
-		t.Errorf("a knowledge doc was labelled %v", got)
-	}
-}
-
-// A LABEL THAT CANNOT BE WRITTEN IS A NOTE, NOT A FAILURE: the page is
-// published and correct, and what was lost is the ability to prune it later.
-func TestALabelFailureDoesNotFailThePage(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS")
-	w.refuseLabel = true
-	root := tree(t, map[string]string{"TS/deploy.md": importedSkill})
-	res := publish(t, w, root, "TS", false)
-	if len(res.Created) != 1 || len(res.Failed) != 0 {
-		t.Fatalf("result = %+v", res)
-	}
-	if !hasNote(res.Notes, "could not be labelled") {
-		t.Errorf("nothing reported the missing label: %v", res.Notes)
-	}
-}
-
-// THE ORPHAN IS THE ONE THIS RUN DID NOT PUBLISH.
-func TestPruneDeletesTheSkillNoLocalFilePublishes(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS")
-	root := tree(t, map[string]string{
-		"TS/deploy.md":  importedSkill,
-		"TS/retired.md": retiredSkill,
-	})
-	publish(t, w, root, "TS", false)
-
-	// The retired skill's source file is deleted, the way a real one goes.
-	if err := os.Remove(filepath.Join(root, "TS", "retired.md")); err != nil {
 		t.Fatal(err)
 	}
-	res := publish(t, w, root, "TS", true)
-	if len(res.Pruned) != 1 || !strings.Contains(res.Pruned[0], "The Old Way") {
-		t.Fatalf("pruned = %v", res.Pruned)
-	}
-	if got := w.titles("TS"); len(got) != 1 || got[0] != "Deploying" {
-		t.Errorf("the space holds %v", got)
-	}
+	return storage
 }
 
-// A HAND-AUTHORED SKILL HAS NO LABEL AND IS NEVER TOUCHED. A lead who wrote
-// a skill in the wiki has no local .md, so every prune would otherwise
-// delete their work.
-func TestPruneLeavesAHandAuthoredSkillAlone(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS")
-	w.seed("TS", "Written By A Person",
-		confluence.EncodeSkillPage(
-			"key: byhand\ntitle: Written By A Person\nsummary: Theirs.\n"+
-				"phases: [execute]\ntrigger:\n  mcp_server: gitlab", "Do it their way."))
-	root := tree(t, map[string]string{"TS/deploy.md": importedSkill})
-	res := publish(t, w, root, "TS", true)
-	if len(res.Pruned) != 0 {
-		t.Fatalf("pruned %v", res.Pruned)
-	}
-	if got := w.titles("TS"); len(got) != 2 {
-		t.Errorf("the space holds %v", got)
-	}
+// skillPage is a tool skill as Confluence stores it.
+func skillPage(t *testing.T, head, body string) string {
+	t.Helper()
+	return encoded(t, "```yaml\n"+head+"\n```\n\n"+body)
 }
 
-// AN ORDINARY PAGE FILED IN THE SKILLS SPACE IS NOT A SKILL, even carrying
-// the label — and it is not a BROKEN skill either. A prune that asked the
-// parser about every page would report a finding on the space home page on
-// every run, which is the noise that trains an operator to ignore the notes.
-func TestPruneLeavesAnOrdinaryPageAloneAndSaysNothingAboutIt(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS")
-	w.seed("TS", "Team Notes", "<p>Just notes.</p>", confluence.ImportedSkillLabel)
-	root := tree(t, map[string]string{"TS/deploy.md": importedSkill})
-	res := publish(t, w, root, "TS", true)
-	if len(res.Pruned) != 0 {
-		t.Fatalf("pruned %v", res.Pruned)
-	}
-	if hasNote(res.Notes, "does not parse") {
-		t.Errorf("an ordinary page was reported as a broken skill: %v", res.Notes)
-	}
-}
+const deploySkill = "key: deploy\ntitle: Deploying\ntrigger:\n  tool: deploy\nphases: [execute]\nsummary: How to deploy."
 
-// A PAGE THAT DECLARES A TRIGGER AND DOES NOT PARSE has an unknown key, so
-// it cannot be matched against this run — deleting it would be deleting a
-// page on the strength of a guess.
-func TestPruneReportsAnUndecodableSkillRatherThanDeletingIt(t *testing.T) {
+// A PUBLISHED PAGE SAYS WHAT ITS FILE SAYS: rendered once, so that nobody reads a tag, and a
+// tool skill comes back as the skill it was, whatever its head has in it.
+func TestAPageIsStoredAsItsMarkdownRendersIt(t *testing.T) {
 	t.Parallel()
 	w := newWiki(t, "TS")
-	w.seed("TS", "Half Written",
-		confluence.EncodeSkillPage("trigger:\n  tool: run_pipeline", "Unfinished."),
-		confluence.ImportedSkillLabel)
-	root := tree(t, map[string]string{"TS/deploy.md": importedSkill})
-	res := publish(t, w, root, "TS", true)
-	if len(res.Pruned) != 0 {
-		t.Fatalf("pruned %v", res.Pruned)
+	to := confluence.Publisher{Client: wikiClient(t, w)}
+	head := deploySkill
+	head = strings.Replace(head, "How to deploy.", `"a[b[0]]>1"`, 1)
+	for _, text := range []string{"## First\n\n- Tag *it*.\n", "```yaml\n" + head + "\n```\n\n## First\n\n- Tag *it*.\n"} {
+		done, err := to.Write(t.Context(), publish.Draft{Space: "TS", Title: "Deploying", Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := w.pages[done.ID].Body
+		if strings.Contains(stored, "&lt;") || !strings.Contains(stored, "<li>") || !strings.Contains(stored, "<em>it</em>") {
+			t.Errorf("the page is stored as %q", stored)
+		}
+		// Confluence reads XML, where the first `]]>` ends a section of characters.
+		var page struct {
+			Head string `xml:"structured-macro>plain-text-body"`
+		}
+		if err := xml.Unmarshal([]byte("<page>"+stored+"</page>"), &page); err != nil || page.Head != "" && page.Head != head {
+			t.Errorf("the page's head is stored as %q, %v", page.Head, err)
+		}
 	}
-	if !hasNote(res.Notes, "does not parse") {
-		t.Errorf("the undecodable page was not reported: %v", res.Notes)
-	}
-}
-
-// A PRUNE THAT CANNOT ENUMERATE DELETES NOTHING. The orphan set is derived
-// by subtraction, so a partial read deletes live pages.
-func TestAPruneThatCannotEnumerateDeletesNothing(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS")
-	root := tree(t, map[string]string{"TS/deploy.md": importedSkill})
-	plan, err := confluence.Walk(root, "TS")
+	page, _, err := confluence.SkillPage(t.Context(), to.Client, "p2")
 	if err != nil {
-		t.Fatalf("Walk: %v", err)
+		t.Fatal(err)
+	}
+	skill, err := skills.Parse(page.Text, skills.Source{})
+	if err != nil || skill.Key != "deploy" || skill.Summary != "a[b[0]]>1" || !strings.Contains(skill.Body, "Tag it") {
+		t.Errorf("the skill comes back as %+v, %v", skill, err)
+	}
+}
+
+// A page that is there is changed where it stands: the request says nothing of where, since
+// one that did would move it.
+func TestAPageThatIsThereIsChangedWhereItStands(t *testing.T) {
+	t.Parallel()
+	w := newWiki(t, "ENG")
+	to := confluence.Publisher{Client: wikiClient(t, w)}
+	above := w.seed("ENG", "Runbooks", "<p>Top.</p>")
+	made, err := to.Write(t.Context(), publish.Draft{Space: "ENG", Under: above, Title: "Deploying", Text: "One.", Labels: []string{"runbook"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.parentOf(made.ID); got != above {
+		t.Fatalf("the new page is under %q", got)
+	}
+	w.reparent(made.ID, "")
+	found, err := to.Titled(t.Context(), "ENG", "Deploying", "Nowhere")
+	if err != nil || len(found) != 1 || found[0] != (publish.Listed{ID: made.ID, Title: "Deploying", Version: "1"}) {
+		t.Fatalf("found %+v, %v", found, err)
+	}
+	if _, err := to.Write(t.Context(), publish.Draft{ID: made.ID, Version: found[0].Version, Space: "ENG", Title: "Deploying", Text: "Two."}); err != nil {
+		t.Fatal(err)
+	}
+	if page := w.pages[made.ID]; !strings.Contains(page.Body, "Two.") || page.Version != 2 || page.Parent != "" {
+		t.Errorf("the page is %+v", page)
+	}
+	if got := w.labelsOf(made.ID); !slices.Equal(got, []string{"runbook"}) {
+		t.Errorf("the page carries %v", got)
+	}
+}
+
+// SOMEBODY'S EDIT IS NOT WRITTEN OVER: Confluence refuses a change of an older version.
+func TestAPageThatSomebodySavedMeanwhileIsLeft(t *testing.T) {
+	t.Parallel()
+	w := newWiki(t, "ENG")
+	id := w.seed("ENG", "Deploying", "<p>Theirs.</p>")
+	w.pages[id].Version = 3
+	_, err := confluence.Publisher{Client: wikiClient(t, w)}.Write(t.Context(), publish.Draft{ID: id, Version: "2", Title: "Deploying", Text: "Mine."})
+	if !errors.Is(err, publish.ErrMoved) || w.pages[id].Body != "<p>Theirs.</p>" {
+		t.Errorf("the write ended with %v, and the page says %q", err, w.pages[id].Body)
+	}
+}
+
+// A LABEL THAT WON'T STICK COSTS NO PAGE, which is written and right by then.
+func TestALabelThatWillNotAttachIsMissingFromTheAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWiki(t, "ENG")
+	w.refuseLabel = true
+	done, err := confluence.Publisher{Client: wikiClient(t, w)}.Write(t.Context(), publish.Draft{Space: "ENG", Title: "A", Text: "Hi.", Labels: []string{"runbook"}})
+	if err != nil || len(done.Labels) != 0 || !slices.Equal(w.titles("ENG"), []string{"A"}) {
+		t.Errorf("wrote %+v, %v: %v", done, err, w.titles("ENG"))
+	}
+}
+
+// Only the pages that carry the label are listed, with what they say, and a list that could
+// not be read is an error: as an empty one it would read as none left.
+func TestOnlyThePagesWithTheLabelAreListed(t *testing.T) {
+	t.Parallel()
+	w := newWiki(t, "TS")
+	to := confluence.Publisher{Client: wikiClient(t, w)}
+	id := w.seed("TS", "Deploying", skillPage(t, deploySkill, "Deploy carefully."), publish.SkillLabel)
+	w.seed("TS", "By hand", skillPage(t, deploySkill, "Deploy carefully."))
+	pages, err := to.Labelled(t.Context(), "TS", publish.SkillLabel)
+	if err != nil || len(pages) != 1 || pages[0].ID != id || !skills.IsSkill(pages[0].Text) {
+		t.Errorf("listed %+v, %v", pages, err)
 	}
 	w.refuseWalk = true
-	res, err := confluence.Publish(context.Background(), confluence.PublishOptions{
-		Client: wikiClient(t, w), Plan: plan, Prune: true, SkillsSpace: "TS",
-	})
-	if err == nil {
-		t.Fatal("an unreadable space was pruned anyway")
-	}
-	if res == nil || len(res.Pruned) != 0 {
-		t.Errorf("result = %+v", res)
-	}
-	if !strings.Contains(err.Error(), "nothing was pruned") {
-		t.Errorf("error = %v", err)
+	if _, err := to.Labelled(t.Context(), "TS", publish.SkillLabel); err == nil {
+		t.Error("a list that failed was given as one")
 	}
 }
 
-// AN ORPHAN THAT WILL NOT DELETE IS REPORTED, because it stays in every
-// executor's tool-skill catalogue until somebody removes it by hand.
-func TestAnUndeletableOrphanIsReported(t *testing.T) {
+// A page that is gone already is as good as deleted, and one that can't be is an error.
+func TestAPageThatIsGoneIsDeleted(t *testing.T) {
 	t.Parallel()
 	w := newWiki(t, "TS")
-	root := tree(t, map[string]string{
-		"TS/deploy.md":  importedSkill,
-		"TS/retired.md": retiredSkill,
-	})
-	publish(t, w, root, "TS", false)
-	if err := os.Remove(filepath.Join(root, "TS", "retired.md")); err != nil {
-		t.Fatal(err)
-	}
+	to := confluence.Publisher{Client: wikiClient(t, w)}
+	id := w.seed("TS", "Deploying", "")
 	w.refuseDelete = true
-	res := publish(t, w, root, "TS", true)
-	if len(res.Pruned) != 0 {
-		t.Fatalf("pruned %v", res.Pruned)
+	if err := to.Delete(t.Context(), id); err == nil {
+		t.Error("a page that Confluence keeps was said to be deleted")
 	}
-	if !hasNote(res.Notes, "could not be deleted") {
-		t.Errorf("nothing reported the orphan: %v", res.Notes)
-	}
-}
-
-// NO SKILLS SPACE MEANS NO PRUNE, whatever the flag says: a prune with no
-// container to scope it is a delete pass over the instance.
-func TestAPruneWithNoSkillsSpaceIsRefusedAndSaysSo(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "ENG")
-	w.seed("ENG", "Deploying", confluence.EncodeSkillPage(
-		"key: deploy\ntitle: Deploying\nsummary: x\nphases: [execute]\n"+
-			"trigger:\n  mcp_server: gitlab", "Tag it."),
-		confluence.ImportedSkillLabel)
-	root := tree(t, map[string]string{"ENG/onboarding.md": "# Onboarding\n\nHi.\n"})
-	res := publish(t, w, root, "", true)
-	if len(res.Pruned) != 0 {
-		t.Fatalf("pruned %v", res.Pruned)
-	}
-	if !hasNote(res.Notes, "no tool-skills space") {
-		t.Errorf("notes = %v", res.Notes)
-	}
-}
-
-// A SKILL PAGE THAT FAILED TO PUBLISH IS NOT PUBLISHED, so the run must not
-// then prune it as an orphan of itself.
-func TestASkillThatFailedToWriteIsNotPrunedAsAnOrphan(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "TS")
-	root := tree(t, map[string]string{"TS/deploy.md": importedSkill})
-	publish(t, w, root, "TS", false)
-	w.refuseUpdate(t, "Deploying")
-	res := publish(t, w, root, "TS", true)
-	if len(res.Failed) != 1 {
-		t.Fatalf("result = %+v", res)
-	}
-	// The page is still there, and this run could not confirm it. Deleting
-	// it would destroy the only copy of a skill nothing could rewrite.
-	if got := w.titles("TS"); len(got) != 1 {
-		t.Errorf("the space holds %v", got)
-	}
-	if len(res.Pruned) != 0 {
-		t.Errorf("a page this run failed to write was pruned: %v", res.Pruned)
-	}
-}
-
-func hasNote(notes []string, want string) bool {
-	for _, note := range notes {
-		if strings.Contains(note, want) {
-			return true
+	w.refuseDelete = false
+	for range 2 {
+		if err := to.Delete(t.Context(), id); err != nil {
+			t.Error(err)
 		}
 	}
-	return false
+	if left := w.titles("TS"); len(left) != 0 {
+		t.Errorf("still there: %v", left)
+	}
 }
 
-// A `parent:` NESTS THE PAGE, which is the one thing a flat directory of
-// files cannot say about a wiki that has trees in it.
-func TestAParentNestsThePageUnderIt(t *testing.T) {
+// A space that isn't there is named before anything is written, and one that could not be
+// asked about is no such space.
+func TestTheSpacesThatAreMissingAreNamed(t *testing.T) {
 	t.Parallel()
 	w := newWiki(t, "ENG")
-	root := tree(t, map[string]string{
-		"ENG/handbook.md": "# Handbook\n\nThe root.\n",
-		"ENG/onboarding.md": "---\nparent: Handbook\n---\n\n" +
-			"# Onboarding\n\nUnder the handbook.\n",
-	})
-	res := publish(t, w, root, "TS", false)
-	if len(res.Created) != 2 || len(res.Failed) != 0 {
-		t.Fatalf("result = %+v", res)
+	to := confluence.Publisher{Client: wikiClient(t, w)}
+	if lacking, err := to.Lacking(t.Context(), []string{"ENG", "NOPE", "TS"}); err != nil || !slices.Equal(lacking, []string{"NOPE", "TS"}) {
+		t.Errorf("missing are %v, %v", lacking, err)
 	}
-	parent := w.seedIDOf(t, "ENG", "Handbook")
-	if got := w.parentOf(w.seedIDOf(t, "ENG", "Onboarding")); got != parent {
-		t.Errorf("the child's parent is %q, want %q", got, parent)
-	}
-}
-
-// THE PARENT IS OFTEN PUBLISHED BY THE SAME RUN, minutes before the child
-// exists — so the plan is ordered parents-first and the id is remembered.
-// Walk order alone would nest half a tree and flatten the other half.
-func TestAParentPublishedByTheSameRunResolves(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "ENG")
-	// `a-child.md` sorts BEFORE `z-parent.md`, so the directory walk hands
-	// the child over first.
-	root := tree(t, map[string]string{
-		"ENG/a-child.md": "---\nparent: The Parent\n---\n\n# The Child\n\nHi.\n",
-		"ENG/z-parent.md": "---\ntitle: The Parent\n---\n\n" +
-			"# The Parent\n\nRoot.\n",
-	})
-	res := publish(t, w, root, "TS", false)
-	if len(res.Created) != 2 {
-		t.Fatalf("result = %+v", res)
-	}
-	if got := w.parentOf(w.seedIDOf(t, "ENG", "The Child")); got == "" {
-		t.Error("the child was published at the space root")
-	}
-	if hasNote(res.Notes, "space root") {
-		t.Errorf("notes = %v", res.Notes)
-	}
-}
-
-// A PARENT NOBODY PUBLISHES IS A NOTE, NOT A FAILURE: the content is right
-// and only its position is wrong, and a doc nobody can read is worse than a
-// doc in the wrong place.
-func TestAMissingParentPublishesAtTheRootAndSaysSo(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "ENG")
-	root := tree(t, map[string]string{
-		"ENG/onboarding.md": "---\nparent: Nowhere\n---\n\n# Onboarding\n\nHi.\n",
-	})
-	res := publish(t, w, root, "TS", false)
-	if len(res.Created) != 1 || len(res.Failed) != 0 {
-		t.Fatalf("result = %+v", res)
-	}
-	if !hasNote(res.Notes, "space root") || !hasNote(res.Notes, "Nowhere") {
-		t.Errorf("notes = %v", res.Notes)
-	}
-}
-
-// AN EXISTING PAGE IS NEVER RE-PARENTED. Where a page sits is a thing people
-// move deliberately, and a run that dragged it back every time would be
-// fighting them.
-func TestAnExistingPageKeepsThePositionSomebodyGaveIt(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "ENG")
-	root := tree(t, map[string]string{
-		"ENG/handbook.md": "# Handbook\n\nThe root.\n",
-		"ENG/onboarding.md": "---\nparent: Handbook\n---\n\n" +
-			"# Onboarding\n\nUnder the handbook.\n",
-	})
-	publish(t, w, root, "TS", false)
-	child := w.seedIDOf(t, "ENG", "Onboarding")
-	w.reparent(child, "")
-	publish(t, w, root, "TS", false)
-	if got := w.parentOf(child); got != "" {
-		t.Errorf("the run dragged the page back under %q", got)
-	}
-}
-
-// A CYCLE HAS NO ROOT TO PUBLISH FROM, and publishing it flat produces a
-// space that looks right until somebody looks for the tree.
-func TestAParentCycleStopsTheWalk(t *testing.T) {
-	t.Parallel()
-	root := tree(t, map[string]string{
-		"ENG/a.md": "---\nparent: B\n---\n\n# A\n\nOne.\n",
-		"ENG/b.md": "---\nparent: A\n---\n\n# B\n\nTwo.\n",
-	})
-	_, err := confluence.Walk(root, "TS")
-	if err == nil {
-		t.Fatal("a cycle was planned")
-	}
-	if !strings.Contains(err.Error(), "nest inside each other") {
-		t.Errorf("error = %v", err)
-	}
-}
-
-// LABELS ARE THE AUTHOR'S OWN, and they are how a person finds the page in
-// the wiki rather than how an agent reads it.
-func TestAuthorLabelsAreAttached(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "ENG")
-	root := tree(t, map[string]string{
-		"ENG/onboarding.md": "---\nlabels: [Runbook, onboarding, runbook]\n---\n\n" +
-			"# Onboarding\n\nHi.\n",
-	})
-	publish(t, w, root, "TS", false)
-	got := w.labelsOf(w.seedIDOf(t, "ENG", "Onboarding"))
-	// LOWER-CASED AND DE-DUPLICATED, because that is what Confluence
-	// stores and answers with — anything else re-adds the same label for
-	// ever.
-	if len(got) != 2 || got[0] != "runbook" || got[1] != "onboarding" {
-		t.Errorf("labels = %v", got)
-	}
-}
-
-// A LABEL THAT WILL NOT ATTACH IS A NOTE, NOT A PAGE FAILURE.
-func TestALabelThatWillNotAttachIsANote(t *testing.T) {
-	t.Parallel()
-	w := newWiki(t, "ENG")
-	w.refuseLabel = true
-	root := tree(t, map[string]string{
-		"ENG/onboarding.md": "---\nlabels: [runbook]\n---\n\n# Onboarding\n\nHi.\n",
-	})
-	res := publish(t, w, root, "TS", false)
-	if len(res.Created) != 1 || len(res.Failed) != 0 {
-		t.Fatalf("result = %+v", res)
-	}
-	if !hasNote(res.Notes, "would not attach") {
-		t.Errorf("notes = %v", res.Notes)
+	w.Close()
+	if lacking, err := to.Lacking(t.Context(), []string{"ENG"}); err == nil {
+		t.Errorf("an instance that doesn't answer lacks %v", lacking)
 	}
 }
 
@@ -772,9 +484,7 @@ func TestALabelThatWillNotAttachIsANote(t *testing.T) {
 func TestTheSkillWalkCarriesEachPageVersion(t *testing.T) {
 	t.Parallel()
 	w := newWiki(t, "TS")
-	id := w.seed("TS", "Deploying", confluence.EncodeSkillPage(
-		"key: deploy\ntitle: Deploying\ntrigger:\n  tool: deploy\nphases: [execute]\nsummary: How to deploy.",
-		"Deploy carefully."))
+	id := w.seed("TS", "Deploying", skillPage(t, deploySkill, "Deploy carefully."))
 	w.mu.Lock()
 	w.pages[id].Version = 7
 	w.mu.Unlock()
@@ -786,8 +496,8 @@ func TestTheSkillWalkCarriesEachPageVersion(t *testing.T) {
 	if len(pages) != 1 {
 		t.Fatalf("walked %d pages, want 1", len(pages))
 	}
-	if pages[0].ID != id || pages[0].Version != 7 {
-		t.Errorf("page = id %q version %d, want id %q version 7", pages[0].ID, pages[0].Version, id)
+	if pages[0].ID != id || pages[0].Version != "7" {
+		t.Errorf("page = id %q version %q, want id %q version 7", pages[0].ID, pages[0].Version, id)
 	}
 }
 
@@ -798,17 +508,15 @@ func TestTheSkillWalkCarriesEachPageVersion(t *testing.T) {
 func TestASinglePageReadsAsTheWalkReadsIt(t *testing.T) {
 	t.Parallel()
 	w := newWiki(t, "TS", "HANDBOOK")
-	id := w.seed("HANDBOOK", "Deploying", confluence.EncodeSkillPage(
-		"key: deploy\ntitle: Deploying\ntrigger:\n  tool: deploy\nphases: [execute]\nsummary: How to deploy.",
-		"Deploy carefully."))
+	id := w.seed("HANDBOOK", "Deploying", skillPage(t, deploySkill, "Deploy carefully."))
 	client := wikiClient(t, w)
 
 	page, space, err := confluence.SkillPage(context.Background(), client, id)
 	if err != nil {
 		t.Fatalf("SkillPage: %v", err)
 	}
-	if space != "HANDBOOK" || page.ID != id || page.Version != 1 {
-		t.Errorf("read page %q version %d in %q, want %q version 1 in HANDBOOK",
+	if space != "HANDBOOK" || page.ID != id || page.Version != "1" {
+		t.Errorf("read page %q version %q in %q, want %q version 1 in HANDBOOK",
 			page.ID, page.Version, space, id)
 	}
 	if !strings.Contains(page.Text, "key: deploy") || strings.Contains(page.Text, "<") {

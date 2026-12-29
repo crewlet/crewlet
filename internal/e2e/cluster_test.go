@@ -29,7 +29,9 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
@@ -481,8 +483,10 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// ([engine.Options.Backends]), so they outlive it: a fleet's brokers go
 	// only once every member's engine has stopped — see [stopAll]. Opened by
 	// the call engine.New makes for an engine that owns them, so the member
-	// runs on what `crewlet run` would have opened.
-	backends, err := engine.OpenBackends(ctx, boot, nil)
+	// runs on what `crewlet run` would have opened, under its own process's
+	// name: a broker that says another is one the others take for left behind.
+	process := incarnation.New(boot.Node.ID)
+	backends, err := engine.OpenBackends(ctx, boot, nil, queue.WithProcess(process))
 	if err != nil {
 		return fail(refusal("open backends", err))
 	}
@@ -513,7 +517,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// on the broker the engine stops with.
 	e, chatLive, engineStops, err := newEngine(ctx, engine.Options{
 		Bootstrap: boot, Company: cfg, ActivatedAt: harnessActivation,
-		Environment: nodeEnvironment(nil), Backends: backends, Metrics: recorder,
+		Environment: nodeEnvironment(nil), Backends: backends, Process: process, Metrics: recorder,
 		SandboxPollInterval: runPollInterval, BoxHostURL: listenerURL(ln),
 		// The proc-receive hook every member's cache execs: this test
 		// binary, for [startNode]'s reason — computed once, on the test's
@@ -693,9 +697,10 @@ func (c *cluster) whole(t *testing.T, n *node) func() bool {
 // THE ORDER IS PART OF THE CLAIMS, which is what sharing a fleet costs:
 //   - snapshots FIRST: its snapshot is one taken AT BOOT, not any claim's;
 //   - the node that can't run LAST: it takes a member down for good;
-//   - agreement before it: it compares every replicated row of every member
-//     ([cluster.digestsAtOneEnd]), so all that earlier claims wrote, part of it while the
-//     fleet's settings changed, and on a member that was restarted since;
+//   - agreement before it: it compares every replicated row of every member ([cluster.digestsAtOneEnd]), so
+//     all that earlier claims wrote, part of it while the settings changed or that member was out;
+//   - the node that is taken out right before that one, and the SAME node as the last claim's:
+//     until the broker counts it again, minutes later, the other two have to agree without it;
 //   - code before those of the settings: it WRITES THE COMPANY'S CONFIGURATION (PUT /config),
 //     so every claim it could disturb has run, and those after it run no turn;
 //   - the rest read only what they wrote, under their own ids and paths.
@@ -714,6 +719,7 @@ var fleetClaims = []struct {
 	{"PersonsPushAndFetchAcrossTheFleet", claimPersonsPushAndFetchAcrossTheFleet},
 	{"TheFleetTakesOtherSettingsWhileItWorks", claimTheFleetTakesOtherSettingsWhileItWorks},
 	{"ANodeWhoseFileSaysOtherwiseComesBack", claimANodeWhoseFileSaysOtherwiseComesBack},
+	{"ANodeIsTakenOutAndHadBack", claimANodeIsTakenOutAndHadBack},
 	{"AFleetAgreesAboutOneCompany", claimAFleetAgreesAboutOneCompany},
 	{"TheFleetSaysWhyANodesEngineCannotRun", claimTheFleetSaysWhyANodesEngineCannotRun},
 }

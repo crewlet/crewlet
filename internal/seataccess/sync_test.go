@@ -648,11 +648,10 @@ func TestSyncAdoptsACredentialSealedOutsideIt(t *testing.T) {
 func TestSyncRecordsACredentialOnlyWhenTheCredentialItselfIsSealed(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
-	h.v = seataccesstest.NewVendor(integration.KindSlack, "BOT_TOKEN", "SIGNING_SECRET")
+	h.v = seataccesstest.NewVendor(robotsKind, "BOT_TOKEN", "SIGNING_SECRET")
 	h.v.Levels = map[seataccess.Lane][]seataccess.Level{}
 	h.v.MintOnly = []string{"SIGNING_SECRET"}
-	c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
-		Integrations: config.RoleIntegrations{Slack: &config.RoleSlack{Enabled: yes()}}}}}
+	c := company(&config.RoleConnection{Enabled: yes()})
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(nil, nil),
 		Vendor: h.v, Open: seataccess.OpenInput{Config: c}, Ledger: h.ledger, Sink: h.sink,
@@ -660,11 +659,10 @@ func TestSyncRecordsACredentialOnlyWhenTheCredentialItselfIsSealed(t *testing.T)
 	if err != nil {
 		t.Fatalf("Sync: %v (findings %+v)", err, report.Findings)
 	}
-	rec, _ := h.ledger.Record(integration.KindSlack, "sre")
-	if rec.Credential != nil {
+	if rec := h.record(t); rec.Credential != nil {
 		t.Fatalf("credential = %+v, want none until the bot token is sealed", rec.Credential)
 	}
-	if _, ok := h.sink.Held("SLACK_SIGNING_SECRET_SRE"); !ok {
+	if _, ok := h.sink.Held("ROBOTS_SIGNING_SECRET_SRE"); !ok {
 		t.Fatal("the signing secret the step minted was not sealed")
 	}
 }
@@ -820,9 +818,9 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	until := at.Add(10 * time.Minute)
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{seataccess.OpCreate: {Reason: why, Until: until}}
 	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
-	c.MCPServers = []config.MCPServer{{Name: "slack", Transport: config.TransportHTTP,
-		URL: "https://mcp.slack.example.com/", Shared: org.Off(),
-		SeatCredentials: []config.SeatCredential{{Kind: "slack", Key: "Authorization"}}}}
+	c.MCPServers = []config.MCPServer{{Name: "gcp", Transport: config.TransportHTTP,
+		URL: "https://mcp.gcp.example.com/", Shared: org.Off(),
+		SeatCredentials: []config.SeatCredential{{Kind: "google_cloud", Key: "Authorization"}}}}
 	if report := h.sync(t, c, nil); len(report.Findings) != 0 {
 		t.Fatalf("findings = %+v, want none: nobody owes a step", report.Findings)
 	}
@@ -840,8 +838,9 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		"while it settles":    {at, seataccess.ToolWaiting, why},
 		"once it has settled": {until, seataccess.ToolLive, ""},
 	} {
-		// READ AS SLACK'S, whose tool is a server's: a module's is always the engine's own.
-		tool, reason := seataccess.ToolOf(c, seataccess.LaneSlack, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		// READ AS GOOGLE CLOUD'S, whose tool is a server's: a module's is
+		// always the engine's own.
+		tool, reason := seataccess.ToolOf(c, seataccess.LaneGoogleCloud, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}

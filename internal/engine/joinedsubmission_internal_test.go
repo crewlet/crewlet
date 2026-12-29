@@ -24,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/slack"
 )
 
 // servesWaiting has a hook of run-1's job take the items waiting on its record, and
@@ -170,7 +169,7 @@ func parkJoinedRun(t *testing.T, play func(run played)) *joinedRun {
 func (j *joinedRun) joins(t *testing.T, id string) {
 	t.Helper()
 	w := wakeAbout(id, "use staging, not production")
-	w.Owes = turn.ToolReply(slack.Backend).String()
+	w.Owes = turn.ToolReply(lounge).String()
 	if err := j.e.runSteers.fileWake(t.Context(), "run-1", j.rig.row(t, "run-1").LaunchID, w); err != nil {
 		t.Fatalf("filing the message: %v", err)
 	}
@@ -293,7 +292,7 @@ func TestASubmissionMadeBeforeAMessageJoinedIsCollected(t *testing.T) {
 	if len(started) != 2 {
 		t.Fatalf("%d runs were started, want another for the message the first left unanswered", len(started))
 	}
-	owed := turn.Check(turn.Work{Outcome: turn.OutcomeNoAction}, nil, turn.ToolReply(slack.Backend), turn.Surface{})
+	owed := turn.Check(turn.Work{Outcome: turn.OutcomeNoAction}, nil, turn.ToolReply(lounge), turn.Surface{})
 	for _, want := range []string{owed.Correction, "nothing here is this seat's to do"} {
 		if want == "" || !strings.Contains(started[1].Brief, want) {
 			t.Errorf("the next run's brief lacks %q:\n%s", want, started[1].Brief)

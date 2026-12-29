@@ -53,7 +53,6 @@ import {
   CircleStopGlyph,
   EyeGlyph,
   FolderGlyph,
-  HandGlyph,
   KeyGlyph,
   PlusGlyph,
   PowerGlyph,
@@ -92,6 +91,8 @@ import {
   grantWords,
   lanesOf,
   levelName,
+  identityEffect,
+  identityIn,
   levelsHeading,
   refusedScope,
   reviewWords,
@@ -103,7 +104,7 @@ import {
   takesTyped,
   type Lane,
 } from "./logic.ts";
-import { PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
+import { IDENTITY_NAMES, PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
 
 /**
  * What changes on one agent's lane, as labels and values. Turning the lane on
@@ -115,6 +116,8 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
   if (from.enabled !== to.enabled) {
     if (!to.enabled) return out;
     // TURNED ON: what it is turned on with.
+    const as = identityIn(lane, to);
+    if (as) out.push({ kind: "fact", label: "Works with", value: IDENTITY_NAMES[as] });
     if (lane.levels.length > 0)
       out.push({ kind: "fact", label: access, value: levelName(lane, to.level) });
     for (const perm of lane.permissions ?? []) {
@@ -130,6 +133,14 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
     return out;
   }
   if (!to.enabled) return out;
+  const [was, is] = [identityIn(lane, from), identityIn(lane, to)];
+  if (was && is && was !== is)
+    out.push({
+      kind: "changed",
+      label: "Works with",
+      from: IDENTITY_NAMES[was],
+      to: IDENTITY_NAMES[is],
+    });
   if (lane.levels.length > 0 && (from.level ?? "") !== (to.level ?? "")) {
     out.push({
       kind: "changed",
@@ -182,7 +193,6 @@ const VERB_GLYPH: Record<AccessStep["verb"], ComponentType<GlyphProps>> = {
   remove: TrashGlyph,
   rotate: RefreshCwGlyph,
   restore: RotateCcwGlyph,
-  approve: HandGlyph,
   observe: EyeGlyph,
 };
 
@@ -264,6 +274,8 @@ function SeatReview({
   const summary = changeSummary(lane, from, to);
   const changes = rows(lane, from, to);
   const off = from.enabled && !to.enabled;
+  const as = identityIn(lane, to);
+  const moves = from.enabled && to.enabled && as && as !== identityIn(lane, from);
   return (
     <Card
       as="section"
@@ -292,6 +304,11 @@ function SeatReview({
       {off && (
         <Text variant="caption" tone="secondary">
           {laneWords(lane).off}
+        </Text>
+      )}
+      {moves && (
+        <Text variant="caption" tone="secondary">
+          {identityEffect(lane, seat.name, as)}
         </Text>
       )}
       {steps ? (
@@ -734,9 +751,6 @@ export function ScopeDialog({
     lane.scope_details !== undefined ||
     lane.scope_typed !== undefined ||
     lane.scope_groups !== undefined;
-  const typedReason = term.trim()
-    ? (words?.typedHint ?? `Type ${one}'s ID to add it`)
-    : `Type ${one}'s ID to add it`;
   // THE ENGINE'S REFUSAL OVER THE LANE'S OWN, then why names are missing.
   const said = (
     <>
@@ -764,11 +778,6 @@ export function ScopeDialog({
           none: lane.scope_unlisted ?? `${words?.none ?? `No ${singular} to choose from`}.`,
         }}
       />
-      {lane.scope_live && choices.length > 0 && words?.listed && (
-        <Text as="p" variant="caption" tone="secondary">
-          {words.listed}
-        </Text>
-      )}
       {lane.scope_open && (
         <Inline gap={2} align="center">
           <Input
@@ -782,18 +791,12 @@ export function ScopeDialog({
             size="small"
             variant="secondary"
             leadingIcon={<PlusGlyph size="sm" />}
-            disabledReason={typed ? undefined : typedReason}
+            disabledReason={typed ? undefined : `Type ${one}'s ID to add it`}
             onClick={add}
           >
             Add
           </Button>
         </Inline>
-      )}
-      {/* WHAT AN ENTRY IS, said where the text typed is not one. */}
-      {lane.scope_open && term.trim() && !typed && words?.typedHint && (
-        <Text as="p" variant="caption" tone="secondary">
-          {`${words.typedHint}.`}
-        </Text>
       )}
       {said}
     </Stack>

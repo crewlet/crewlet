@@ -71,8 +71,8 @@
 
 **Every agent seat's executor is its coding CLI's own agentic run, in a box.**
 The CLI drives its own loop with its own shell and editor, fully permissioned
-(Claude Code under `bypassPermissions`, unless its entry has its steps reviewed
-first
+(Claude Code in its auto mode, whose review bounds nothing, or under
+`bypassPermissions` where its entry turns that off or nothing reviews the run
 ([ADR-4048](4048-a-harness-that-reviews-its-agents-steps-is-told-whose-words-count.md));
 Codex under `danger-full-access` with approval `never`; OpenCode with every action allowed but `question`), because nobody is at a box's terminal to answer a permission prompt.
 The seat's tools reach it as one MCP server over the bridge

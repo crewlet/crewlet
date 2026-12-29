@@ -173,8 +173,8 @@ func routeHeaders(t *testing.T, root string) (reads, sets map[string][]string) {
 		}
 		if d.IsDir() {
 			// THE WEBHOOK EDGE IS A VENDOR'S: every header read there
-			// comes from GitHub's, Slack's or Atlassian's servers, on
-			// routes no page is offered and no browser preflights.
+			// comes from a vendor's servers, on routes no page is
+			// offered and no browser preflights.
 			if d.Name() == "testdata" || path == filepath.Join(apiDir, "webhooks") {
 				return filepath.SkipDir
 			}

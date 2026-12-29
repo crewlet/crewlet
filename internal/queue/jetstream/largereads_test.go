@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -163,18 +165,19 @@ func TestARecordAtTheTransportsCeilingIsReadThroughALeafItsLinkUp(t *testing.T) 
 	}
 }
 
-// trimmedBetween is a log's stream whose records below upTo are trimmed as one is
-// read by its position: between a probe of it and the read the probe led to.
+// trimmedBetween is a client on which a log's records below upTo are trimmed as
+// its leader is asked for one: between a probe of it and the read the probe led to.
 type trimmedBetween struct {
-	jetstream.Stream
+	jetstream.JetStream
+	log  jetstream.Stream
 	upTo uint64
 }
 
-func (s trimmedBetween) GetMsg(ctx context.Context, seq uint64, opts ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
-	if err := s.Purge(ctx, jetstream.WithPurgeSequence(s.upTo)); err != nil {
+func (s trimmedBetween) RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error) {
+	if err := s.log.Purge(ctx, jetstream.WithPurgeSequence(s.upTo)); err != nil {
 		return nil, err
 	}
-	return s.Stream.GetMsg(ctx, seq, opts...)
+	return s.Conn().RequestWithContext(ctx, subject, data)
 }
 
 // A RECORD GONE SINCE ITS PROBE IS PROBED AGAIN, NEVER LOOKED PAST: what follows it
@@ -208,7 +211,9 @@ func TestARecordGoneSinceItsProbeBringsNoLargerOneAcrossALeafsLink(t *testing.T)
 	if err != nil {
 		t.Fatalf("append the large one: %v", err)
 	}
-	log.stream = trimmedBetween{Stream: log.stream, upTo: large}
+	if log.leader, err = jsapi.NewLeader(trimmedBetween{JetStream: q.js, log: log.stream, upTo: large}, spec.Name); err != nil {
+		t.Fatal(err)
+	}
 	before := leafLink(t, member)
 	if _, payload, _, held, err := log.At(ctx, small); err != nil || held {
 		t.Errorf("At of a record trimmed since its probe = %d bytes, held %v, %v; want it gone", len(payload), held, err)

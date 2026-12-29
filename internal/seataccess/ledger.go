@@ -38,7 +38,7 @@ func (s AccountState) Valid() bool {
 // teardown before it walked the current plan, so a seat removed from the
 // document orphaned a live account nothing would ever disable.
 type Account struct {
-	// ID is the vendor's identifier for the account (an Atlassian account id, a Slack app id).
+	// ID is the vendor's identifier for the account (an Atlassian account id).
 	ID string `json:"vendor_account_id"`
 
 	// Name is the vendor's own name for it, for a person to find it there.
@@ -90,10 +90,6 @@ type LaneRecord struct {
 	// read its offer, nil where none has: what a turn names its level in,
 	// since a turn's dispatch asks no vendor anything.
 	Words *GrantWords `json:"words,omitempty"`
-
-	// Identity is the seat's own identity at the lane and its last check
-	// ([IdentityRecord]); nil where the seat has never kept or tried one.
-	Identity *IdentityRecord `json:"identity,omitempty"`
 }
 
 // Applying is the setting the vendor is still applying on fleet, nil where none is: the last

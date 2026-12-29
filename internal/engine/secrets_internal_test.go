@@ -212,12 +212,11 @@ func TestNoReferenceReachesTheEnginesOwnKeys(t *testing.T) {
 
 // WHAT IS BUILT ONCE HOLDS THE NODE'S RESOLVER BY ASKING, never a snapshot of
 // it. The resolver is rebuilt on every apply, so `e.resolver().Value` taken as
-// a method value inside a sync.Once pins the snapshot of the first call: a
-// growth product read a key the setup form had just sealed as empty, and
-// reported it as no key at all until the node restarted. A
+// a method value inside a sync.Once pins the snapshot of the first call: a key
+// the setup form sealed later reads as no key at all until the node restarts. A
 // snapshot taken per use (a check run's epoch) is what it should be.
 //
-// Mutation: hand a growth product `Resolve: e.resolver().Value` again, and this fails.
+// Mutation: build something once with `Resolve: e.resolver().Value`, and this fails.
 func TestNothingBuiltOncePinsAResolverSnapshot(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

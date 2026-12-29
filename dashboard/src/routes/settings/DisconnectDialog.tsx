@@ -38,9 +38,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
-import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
-import type { AgentAvatar } from "~/lib/avatar.ts";
-import { PlugGlyph, ExternalLinkGlyph } from "@crewlethq/icons/glyphs";
+import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { marked } from "~/ui/Problems.tsx";
 import { storedUnconfirmedSentence } from "~/lib/configRefusal.ts";
@@ -134,17 +132,12 @@ export function DisconnectDialog({
   kinds,
   stuck,
   stuckOn,
-  apps,
-  appPath,
   module,
-  avatarOf,
   onClose,
   onDone,
 }: {
   /** The tool's name, as the catalogue writes it. */
   name: string;
-  /** How each agent whose app is removed is drawn, by handle, off the chart. */
-  avatarOf?: (handle: string) => AgentAvatar | null | undefined;
   /** The wire key of the surface being disconnected. */
   /**
    * Every surface this card covers, in the order they are taken away.
@@ -166,21 +159,6 @@ export function DisconnectDialog({
   stuck?: string;
   /** What holds [stuck]: the third-party app, or the company's settings. */
   stuckOn?: "vendor" | "settings";
-  /**
-   * The per-agent apps this disconnect cannot delete on its own, with the
-   * page a person deletes each one from.
-   *
-   * Slack is the case: the engine stops using an app, but it holds no
-   * credential that may delete it. Offering the links beside the checkbox is the honest
-   * shape: the engine says what it will do, and hands over what it cannot.
-   */
-  apps?: { handle: string; name: string; url: string }[];
-  /**
-   * What a person clicks at the third-party app to finish one of them off,
-   * once the link has opened it. The app's own words, stated once because it
-   * is the same for every agent.
-   */
-  appPath?: string;
   /**
    * A connection to an installed module: Crewlet made no account and no webhook
    * there, so none is offered or said to go. `address` is whether a person gave
@@ -357,7 +335,6 @@ export function DisconnectDialog({
     );
   }
 
-  const handedOver = removeSeats && apps !== undefined && apps.length > 0;
   const moduleConsequences: ConsequenceItem[] = [
     { kind: "fact", key: "wrote", tone: "kept", text: "What agents wrote there stays." },
     {
@@ -405,21 +382,6 @@ export function DisconnectDialog({
       tone: "kept",
       text: "Each agent is turned off there and keeps what it was given, so connecting again and turning it on restores it.",
     },
-    ...(handedOver
-      ? [
-          {
-            kind: "fact" as const,
-            key: "apps",
-            tone: "warning" as const,
-            text: (
-              <>
-                Each agent’s app is uninstalled. Delete the apps yourself
-                {appPath ? <> at {marked(appPath)}</> : null}.
-              </>
-            ),
-          },
-        ]
-      : []),
   ];
 
   // A DISCONNECT IS SEVERAL SURFACES IN ORDER, and one may be sat out for up
@@ -444,33 +406,6 @@ export function DisconnectDialog({
       consequences={module ? moduleConsequences : consequences}
       confirmLabel="Disconnect"
     >
-      {/* WHO IS LEFT, and where: the engine uninstalls each agent's app and
-          cannot delete the app itself, so each agent is named with the page
-          that finishes it off. */}
-      {handedOver && (
-        <ul className="int-rows">
-          {apps.map((app) => (
-            <li key={app.handle} className="int-row int-seat-row">
-              {/* DECORATIVE: the row states the agent's name beside it. */}
-              <SeatAvatar
-                name={app.name || app.handle}
-                kind="agent"
-                avatar={avatarOf?.(app.handle)}
-                size="sm"
-                decorative
-              />
-              <div className="int-row-identity">
-                <span className="int-row-name">{app.name || app.handle}</span>
-              </div>
-              <a className="t-caption int-row-link" href={app.url} target="_blank" rel="noreferrer">
-                <ExternalLinkGlyph size="xs" />
-                Link to delete
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-
       {/* NOT AN ERROR, so not the error banner. Something else is writing
           at this surface — a reconcile tick, or an operator's own pass — or
           the node met a condition a wait clears, and the disconnect has not

@@ -35,7 +35,7 @@ func newPoster() *poster {
 		// rule being a value: "im" means nothing to any other backend.
 		rule: notify.AddressRule{
 			DirectKinds: []string{"im", "mpim"},
-			Follows:     notify.AddressingFollows(),
+			Follows:     []notify.FollowReason{notify.FollowMention},
 		},
 	}
 }

@@ -69,22 +69,22 @@ func TestAddDiscoversAndIndexes(t *testing.T) {
 func TestAddAppliesPrefixAndLevels(t *testing.T) {
 	t.Parallel()
 	b := newTestBridge(t)
-	spec := helperSpec(t, "slack", "serve", map[string]string{
+	spec := helperSpec(t, "wiki", "serve", map[string]string{
 		helperToolsEnv: toolsJSON(
-			[3]string{"conversations_add_message", "Post", ""},
+			[3]string{"save_page", "Save", ""},
 			[3]string{"noisy_debug", "Skip me", ""},
 		),
 	})
-	spec.ToolPrefix = "slack_"
+	spec.ToolPrefix = "wiki_"
 	// Levels match the SERVER's name, before the prefix: an operator setting
 	// them has the server's listing in front of them, not ours.
-	spec.Levels = Levels{Tools: map[string]Level{"noisy_debug": LevelBlocked, "slack_conversations_add_message": LevelBlocked}}
+	spec.Levels = Levels{Tools: map[string]Level{"noisy_debug": LevelBlocked, "wiki_save_page": LevelBlocked}}
 
 	change, err := b.Add(t.Context(), spec)
 	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if got := addedNames(change); !slices.Equal(got, []string{"slack_conversations_add_message"}) {
+	if got := addedNames(change); !slices.Equal(got, []string{"wiki_save_page"}) {
 		t.Fatalf("added = %v: a level keyed by the prefixed name blocks nothing", got)
 	}
 }
@@ -155,14 +155,14 @@ func TestABlockedToolIsNeverFiledAndIsKeptAsADefinition(t *testing.T) {
 
 func TestAnnotationOverrideMatchesEitherSpelling(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{"conversations_add_message", "slack_conversations_add_message"} {
+	for _, key := range []string{"save_page", "wiki_save_page"} {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 			b := newTestBridge(t)
-			spec := helperSpec(t, "slack-"+key, "serve", map[string]string{
-				helperToolsEnv: toolsJSON([3]string{"conversations_add_message", "Post", `{"readOnlyHint":true}`}),
+			spec := helperSpec(t, "wiki-"+key, "serve", map[string]string{
+				helperToolsEnv: toolsJSON([3]string{"save_page", "Save", `{"readOnlyHint":true}`}),
 			})
-			spec.ToolPrefix = "slack_"
+			spec.ToolPrefix = "wiki_"
 			spec.AnnotationOverrides = map[string]Annotations{
 				key: {ReadOnly: No, OpenWorld: Yes},
 			}
@@ -263,18 +263,18 @@ func TestAnInstanceListingEveryOverriddenToolRecordsNone(t *testing.T) {
 		defer cancel()
 		_, _ = b.StopAll(ctx)
 	})
-	spec := helperSpec(t, "slack", "serve", map[string]string{
-		helperToolsEnv: toolsJSON([3]string{"conversations_add_message", "Post", ""}),
+	spec := helperSpec(t, "wiki", "serve", map[string]string{
+		helperToolsEnv: toolsJSON([3]string{"save_page", "Save", ""}),
 	})
-	spec.ToolPrefix = "slack_"
+	spec.ToolPrefix = "wiki_"
 	spec.AnnotationOverrides = map[string]Annotations{
-		"conversations_add_message":       {ReadOnly: No},
-		"slack_conversations_add_message": {OpenWorld: Yes},
+		"save_page":      {ReadOnly: No},
+		"wiki_save_page": {OpenWorld: Yes},
 	}
 	if _, err := b.Add(t.Context(), spec); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if got := b.UnlistedOverrides("slack"); got != nil {
+	if got := b.UnlistedOverrides("wiki"); got != nil {
 		t.Errorf("unlisted = %v, want none", got)
 	}
 	for _, r := range rec.find("tools_discovered") {

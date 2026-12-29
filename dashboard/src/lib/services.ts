@@ -4,10 +4,10 @@
  * # Four services
  *
  * A company runs Worklet (the engine's own tracker: projects, tasks, the
- * Inbox's updates and My work) or another tracker in its place, Jira, or none
- * at all; Doclet (the engine's own knowledge base: spaces and pages) or
- * Confluence, or none; Chatlet (the engine's own rooms) or the Slack it
- * declares, or none; and it hosts its git repositories in Gitlet
+ * Inbox's updates and My work) or another tracker in its place, Jira or an app
+ * a module connects, or none at all; Doclet (the engine's own knowledge base: spaces and pages) or
+ * Confluence or such an app, or none; Chatlet (the engine's own rooms) or the chat of
+ * a module it connects, or none; and it hosts its git repositories in Gitlet
  * (the engine's own git host, `code.backend: gitlet`) or does not. The engine resolves which
  * from the company document and hands it to every reader on the org
  * projection (`services`, `contract/services.ts`): the socket's first frame,
@@ -35,7 +35,7 @@
 
 import type { Service, ServicesRun } from "~/app/nav.ts";
 import type { OrgServices } from "~/contract/services.ts";
-import type { ChatVendor } from "~/protocol/types.ts";
+import type { ServiceVendor } from "~/protocol/types.ts";
 import { useEffect } from "react";
 import { useOrg } from "./store-hooks.ts";
 import { STORAGE_KEYS } from "./storage.ts";
@@ -222,8 +222,8 @@ export function useServicesKnown(): boolean {
 }
 
 /**
- * Where a company's chat is when it is a vendor's, as one phrase: "Slack",
- * or "a vendor's chat" where nothing names it.
+ * Where a company's chat is when it is a vendor's, as one phrase: the vendor's
+ * name, or "a vendor's chat" where nothing names it.
  *
  * ONE SPELLING FOR EVERY PLACE THAT SAYS IT: the notice an address under Chatlet
  * draws (`app/ServiceNotice.tsx`) and Chatlet's card on Company ›
@@ -231,6 +231,16 @@ export function useServicesKnown(): boolean {
  * told to a reader holding Chatlet; the org projection says only that the chat
  * is a vendor's.
  */
-export function chatVendorName(vendor: ChatVendor | null): string {
+export function chatVendorName(vendor: ServiceVendor | null): string {
   return vendor?.title ?? "a vendor's chat";
+}
+
+/** The app a company keeps its work in, as a sentence names it: one nobody named is still an app. */
+export function trackerVendorName(vendor: ServiceVendor | null): string {
+  return vendor?.title ?? "another app";
+}
+
+/** The app a company keeps its pages in, by the same rule. */
+export function knowledgeVendorName(vendor: ServiceVendor | null): string {
+  return vendor?.title ?? "another app";
 }

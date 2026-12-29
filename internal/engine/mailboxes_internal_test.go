@@ -78,7 +78,7 @@ roles:
   - name: Founder
     kind: human
     contact:
-      slack_user_id: U0FOUNDER
+      atlassian_account_id: acc-founder
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)

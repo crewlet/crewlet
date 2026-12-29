@@ -2,6 +2,7 @@ package module
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -69,6 +70,10 @@ type Event struct {
 
 	Facts []Fact
 
+	// Commit is the commit it is about, by its whole id: what a failed check ran on. Of an
+	// agent's runs at work, the event goes to the one that made that commit.
+	Commit Value
+
 	// Answer is the module's tool that answers here, its arguments filled
 	// from the delivery.
 	Answer *Answer
@@ -126,8 +131,8 @@ type Audience struct {
 	// other an answer for ever.
 	Waits bool
 
-	// Otherwise makes the entry count only where none before it named an
-	// agent of this company.
+	// Otherwise makes the entry count only where none before it named anybody
+	// of this company: an agent, or a person by the account they wrote down.
 	Otherwise bool
 }
 
@@ -136,6 +141,10 @@ type Tells struct {
 	// Change is a change at the code host that was merged or closed: what waits for
 	// it goes on now, and not when the engine looks next.
 	Change *Settled
+
+	// Page is a page of the wiki that is another than it was: the engine reads it back
+	// where it may hold a tool skill.
+	Page *Written
 }
 
 // Settled is a change by the address of its page, how it ended, and when ([Moment]): the
@@ -166,6 +175,9 @@ type Fact struct {
 	Name  string
 	Value Value
 }
+
+// CommitFact is the fact that an event's commit is shown as, beside its own ([Event.Facts]).
+const CommitFact = "Commit"
 
 // Answer is a tool of the module and what it is called with.
 type Answer struct {
@@ -239,6 +251,7 @@ func (a at) event() Event {
 				e.Facts = append(e.Facts, Fact{Name: p.name.phrase(maxLabel), Value: p.value.value()})
 			}
 		},
+		"commit": func(v at) { e.Commit = v.value() },
 		"answer": func(v at) { e.Answer = v.answer() },
 	}, "when", "did")
 	reads := a.r.fetched[before:]
@@ -264,6 +277,11 @@ func (a at) event() Event {
 		a.fail("has an about beside its chat, which already says what the message belongs to: leave about out")
 	case has["chat"] && has["facts"]:
 		a.fail("has facts beside its chat, and a message there is told by its words alone: leave facts out")
+	case has["commit"] && (has["chat"] || !has["for"]):
+		a.fail("has a commit, by which the engine finds the run of an agent's that the event is for: commit goes with for, " +
+			"and not beside chat")
+	case has["commit"] && slices.ContainsFunc(e.Facts, func(f Fact) bool { return strings.EqualFold(f.Name, CommitFact) }):
+		a.fail("has a fact %s beside its commit, which is shown as that fact already: leave the fact out", CommitFact)
 	case e.Text.IsZero() && (!e.Writer.IsZero() || e.Whole):
 		a.fail("has a writer, or is whole, of a text it does not have")
 	case e.TellAuthor && e.By.IsZero():
@@ -306,18 +324,24 @@ func (a at) work() WorkItem {
 
 func (a at) tells() Tells {
 	var t Tells
-	a.object(keys{"change": func(v at) {
-		t.Change = &Settled{}
-		v.object(keys{
-			"address": func(v at) { t.Change.Address = v.value() },
-			"state":   func(v at) { t.Change.State = oneOf(v, SettledStates) },
-			"at":      func(v at) { t.Change.At = v.value() },
-		}, "address", "state")
-		a.r.told = append(a.r.told, v)
-		if t.Change.At.IsZero() {
-			a.r.timeless = append(a.r.timeless, v)
-		}
-	}}, "change")
+	a.object(keys{
+		"change": func(v at) {
+			t.Change = &Settled{}
+			v.object(keys{
+				"address": func(v at) { t.Change.Address = v.value() },
+				"state":   func(v at) { t.Change.State = oneOf(v, SettledStates) },
+				"at":      func(v at) { t.Change.At = v.value() },
+			}, "address", "state")
+			a.r.told = append(a.r.told, v)
+			if t.Change.At.IsZero() {
+				a.r.timeless = append(a.r.timeless, v)
+			}
+		},
+		"page": func(v at) { t.Page = v.written() },
+	})
+	if t == (Tells{}) {
+		a.fail("tells nothing: write change or page, or leave it out")
+	}
 	return t
 }
 

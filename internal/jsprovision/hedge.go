@@ -346,8 +346,9 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			running.Go(func() { answer <- t.Behind.Ask(asked) })
 		case err := <-behind:
 			// THE LEADER ANSWERED WHAT CAME AFTER, so it sent no reply to the
-			// newest request. One heard and still being decoded is taken in the
-			// [ReAsk] before the next goes.
+			// newest request. One this side has and has not handed over yet is
+			// taken in the [ReAsk] before the next goes, so one of megabytes is
+			// decoded by the caller, never in one: a busy node takes longer over it.
 			if err == nil && reAsk == nil {
 				term.Stop()
 				lost()

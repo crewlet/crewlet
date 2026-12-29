@@ -314,24 +314,11 @@ type Page struct {
 	Body string
 	// Ancestors are the parent chain, outermost first: a hit's breadcrumb.
 	Ancestors []string
-	// Labels are the page's global labels, which is where this tool
-	// records that it wrote a page. See [ImportedSkillLabel].
+	// Labels are the page's global labels, which is where an import records
+	// that it wrote a page ([publish.SkillLabel]).
 	Labels  []string
 	Version int
 }
-
-// ImportedSkillLabel marks a skill page `crewlet confluence import` wrote.
-//
-// # Provenance is not identity
-//
-// A page here is identified by its TITLE within its space, because that is
-// Confluence's own model and this tool does not get to invent a second one —
-// see the package doc. This label answers a different question that no field
-// on the page can: did the IMPORTER write this page, or did a person? Only
-// the writer knows, only prune has to ask, and the answer decides whether an
-// orphan is deleted or left alone. A lead who authors a skill by hand in the
-// wiki gets no label and is never touched by a prune.
-const ImportedSkillLabel = "crewlet-skill"
 
 // pageWire is the shape a page arrives in.
 type pageWire struct {

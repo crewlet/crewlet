@@ -132,7 +132,8 @@ type Gate struct {
 	conns           map[net.Conn]struct{}
 	told            map[outcome]bool
 	refused, failed func(string, error)
-	running         sync.WaitGroup
+	running         sync.WaitGroup // the requests
+	serving         sync.WaitGroup // what takes them, until the port is closed
 }
 
 // outcome is an address and whether it was refused, or else not reached.
@@ -181,7 +182,7 @@ func Open(ctx context.Context, cfg Config) (*Gate, error) {
 	}
 	g.ln = ln
 	g.srv = &http.Server{Handler: g, ReadHeaderTimeout: headerTerm, ErrorLog: log.New(io.Discard, "", 0)}
-	go func() { _ = g.srv.Serve(ln) }()
+	g.serving.Go(func() { _ = g.srv.Serve(ln) })
 	return g, nil
 }
 
@@ -205,6 +206,7 @@ func (g *Gate) Close() {
 	for _, c := range held {
 		_ = c.Close()
 	}
+	g.serving.Wait() // Serve closes the port, also where the gate ended before it began.
 	g.running.Wait()
 	g.direct.CloseIdleConnections()
 	g.via.CloseIdleConnections()

@@ -158,7 +158,8 @@ there, and out of git.
 ## Settings of the whole fleet
 
 Some settings have one value for all nodes, since they are about the streams the nodes keep together.
-Changing one restarts nothing:
+Changing one restarts nothing. In the dashboard they are under **Settings › Nodes**, on **Settings for
+all nodes**. Or by command:
 
 ```sh
 crewlet fleet set stream.replicas=3 -wait
@@ -244,8 +245,8 @@ or goes on as before.
 
 What it takes depends on the broker, whose copies are placed by their members' ids.
 
-- **A node that is a member of an embedded cluster** is another node under another id. [Take the
-  old one out for good](fleet.md#removing-a-data-node-for-good), then start it under the new id
+- **A node that is a member of an embedded cluster** is another node under another id. [Remove the
+  old one](fleet.md#removing-a-node), then start it under the new id
   with an empty store and an empty `stream.store_dir`: it copies what the others hold.
 - **Any other node** keeps its files. End its `crewlet run`, change `node.id` and start it. Then,
   if it holds data, [evict](retention.md#eviction) the old id, which the logs would otherwise wait

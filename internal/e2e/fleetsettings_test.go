@@ -34,28 +34,18 @@ func claimTheFleetTakesOtherSettingsWhileItWorks(t *testing.T, c *cluster) {
 			t.Fatalf("%s answers %d to %d copies and a tracker's log of %.0f bytes: %v", n.id, status, copies, size, answer)
 		}
 	}
-	looks, filed := 0, []string{}
-	// come files a task at every tenth look, until the fleet has come as far as enough says.
+	work := &filing{at: c.nodes, title: "filed as settings change"}
+	// come has people file tasks until the fleet has come as far as enough says.
 	come := func(what string, at *node, enough func(copies, size engine.FleetSettingSaid) bool) {
 		t.Helper()
 		var copies, size engine.FleetSettingSaid
 		waitFor(t, what, func() bool {
-			if looks++; looks%10 == 0 {
-				by := c.nodes[looks/10%len(c.nodes)]
-				written, err := operator(t, by).CreateTask(t.Context(), fmt.Sprintf("as-settings-change-%d", looks),
-					newTask("ENG", "filed as settings change"), nil)
-				switch {
-				case err != nil && !errors.Is(err, statelog.ErrUnavailable): // One that is behind says so.
-					t.Fatalf("a task filed at %s while the settings change: %v", by.id, err)
-				case err == nil && written.Outcome != statelog.OutcomeUnknown:
-					filed = append(filed, written.Key)
-				}
-			}
+			work.look(t)
 			is := settingsOfTheFleet(t, at)
 			copies, size = is[copiesPath], is[trackerSizePath]
 			return enough(copies, size)
 		}, func() string {
-			return fmt.Sprintf("copies %+v, the tracker's log %+v, with %d tasks filed", copies, size, len(filed))
+			return fmt.Sprintf("copies %+v, the tracker's log %+v, with %d tasks filed", copies, size, len(work.filed))
 		})
 	}
 	set(c.nodes[0], 1, was+1<<20)
@@ -68,14 +58,45 @@ func claimTheFleetTakesOtherSettingsWhileItWorks(t *testing.T, c *cluster) {
 			return copies.Value == float64(len(c.nodes)) && copies.Met && copies.Done == copies.Streams &&
 				size.Value == was && size.Done == 1
 		})
-	if len(filed) == 0 {
-		t.Fatal("nothing was filed while the settings changed")
+	work.isOn(t, c.nodes)
+}
+
+// filing is people who go on filing tasks, at each of some nodes in turn, while a claim waits for something else.
+type filing struct {
+	at    []*node
+	title string
+	looks int
+	// filed is each task that the company said it has.
+	filed []string
+}
+
+// look is one look of the claim's wait: a task is filed at every tenth.
+func (f *filing) look(t *testing.T) {
+	t.Helper()
+	if f.looks++; f.looks%10 != 0 {
+		return
 	}
-	for m, n := range c.nodes {
-		for _, key := range filed {
+	by := f.at[f.looks/10%len(f.at)]
+	written, err := operator(t, by).CreateTask(t.Context(), fmt.Sprintf("%s %d", f.title, f.looks), newTask("ENG", f.title), nil)
+	switch {
+	case err != nil && !errors.Is(err, statelog.ErrUnavailable): // One that is behind says so.
+		t.Fatalf("a task %s, at %s: %v", f.title, by.id, err)
+	case err == nil && written.Outcome != statelog.OutcomeUnknown:
+		f.filed = append(f.filed, written.Key)
+	}
+}
+
+// isOn holds each of nodes to every task that was filed.
+func (f *filing) isOn(t *testing.T, nodes []*node) {
+	t.Helper()
+	if len(f.filed) == 0 {
+		t.Fatalf("no task was %s", f.title)
+	}
+	for _, n := range nodes {
+		for _, key := range f.filed {
 			if _, err := n.engine.Tracker().Task(t.Context(), key, worklet.DetailWants{},
 				statelog.Freshness{Level: statelog.ReadLinearizable}); err != nil {
-				t.Errorf("member %d hasn't got %s, which was filed as the settings changed: %v", m, key, err)
+				t.Errorf("%s hasn't got %s, which was %s: %v", n.id, key, f.title, err)
 			}
 		}
 	}

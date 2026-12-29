@@ -41,7 +41,7 @@
   - `internal/coord/kv.TestEveryPositionsClassPastASmallValueIsReadAcrossALeafsLinkAtItsFirstAsk`
   - `internal/engine.TestEveryLogThisBuildRunsFitsWhatAPositionsRecordNames`
   - `internal/seataccess.TestARequestPastWhatItsRecordKeepsIsRefusedNamingWhatToNarrow`
-  - `internal/coord.TestARetirementStandsOnlyUntilItsNodeWritesAgain`
+  - `internal/coord.TestANodeIsGoneOnceItIsOutAndUntilItWritesAgain`
   - `internal/engine.TestAGrantTheFleetCouldNotKeepIsRefusedBeforeAnybodyConsents`
   - `internal/coord.TestAnEmptyFieldIsRefusedAsMissingNotAsPastItsBound`
   - `internal/engine.TestTheMCPBeatReadsDefinitionsOnTheLoopsContext`
@@ -133,7 +133,7 @@
   - `internal/coord.TestANodeWithARowAtALaterEpochIsNotCountedInPart`
   - `internal/engine.TestARowWhoseWriteLostItsAnswerIsRemovedOnceDropped`
   - `internal/api/queries.TestACutListOfUnlistedKeysIsCountedPastWhatItNames`
-  - `internal/api/queries.TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow`
+  - `internal/api/queries.TestTheAdvisorsNoticesReadEachLiveNodesRefusedClock`
   - `internal/coord/kv.TestEveryFleetRecordsWidestFitsItsClass`
   - `internal/coord/kv.TestEveryKeyClassThePackageWritesWithIsDeclaredForItsBucket`
   - `internal/coord/kv.TestContract`
@@ -226,14 +226,14 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `home_board` | `coord.MaxHomeBoardRecordBytes`, the board and 256 bytes | deciding (20.1 s) |
 | `assistant_instructions` | `coord.MaxAssistantInstructionsRecordBytes`, the instructions and 256 bytes | deciding (0.3 s) |
 | `llm_check` | `coord.MaxModelCheckBytes`, its answer and 4 KiB | deciding (2.7 s) |
-| `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 208 KiB | deciding (8.2 s) |
+| `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 132 KiB | deciding (5.2 s) |
 | `mcp_sign_in`, `integration_sign_in` | `coord.MaxOAuthSignInBytes`, its sealed half and 8 KiB | deciding (2.2 s) |
 | `nodes_away` | `coord.MaxNodesAwayBytes`, 32 KiB | deciding (1.3 s) |
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
 
 Every other family is a small value: a node's positions (`node`), a trim hold,
-floor and backup point, a node's admission to publish, a retired node id
-(`retired`), a node's capture stamp version (`capture_stamp`), the fields it
+floor and backup point, a node's admission to publish, a node's removal
+(`removed`), a node's capture stamp version (`capture_stamp`), the fields it
 reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
 email, a box reading, a conversation hold, a model retry, an MCP tool's
 acceptance and restart, an SSH test, an issue report, an insight record, a
@@ -257,7 +257,7 @@ Every class a boot reads (a node's positions, a floor, an admission) is small,
 read at the term, so no boot window moves. Two readers that cannot wait a
 crossing read less: the atlas lists the MCP listings from the node's watched
 copy, never the store, and one seat's access record (a turn's, a Google Cloud
-token's, a Slack install link's) is read by its key, never its integration's
+token's) is read by its key, never its integration's
 ledger. The MCP beat reads the definitions a moved catalogue names on its
 loop's context, each under its own read's crossing, since a few at their bound
 outlast the beat's 15 s.
@@ -470,16 +470,13 @@ is rows now, each a key of its own and each held to
 | the node's own row: epoch, instant, runner cells, infra, runs waiting for an operator, the harness memory it can open, its backups | `node_status.<node>` | 14,698 bytes, its key ids at most 4 KiB of them |
 | one configured MCP server | `mcp_status.<node>.<server>` | 6,105 bytes, and its unlisted keys |
 | one model entry | `model_status.<node>.<entry>` | 16,382 bytes, its work in flight and homes as many as fit, each list counted where cut |
-| the node's growth signals | `growth_status.<node>` | 15,230 bytes |
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 697 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 | the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
 | the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 11,408 bytes |
 
-Growth is a row of its own: two lists of 32 signals take most of the bound
-alone (35 of each would not fit). So are the machine's, which moves with every
-reading, every 15 seconds, and the errors', which moves with every line logged
+The machine's figures are a row of their own, which moves with every reading, every 15 seconds, and so are the errors, which move with every line logged
 at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
 beside the machine's, which has no room for them, and the alarms one of their
 own, which no other row has room for: written where none stands too, so a reader

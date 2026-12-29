@@ -14,7 +14,7 @@ import (
 // name, and a case fails.
 func TestABrowserRunsRowsSayWhatEachCallDid(t *testing.T) {
 	t.Parallel()
-	names := outlineNames("- heading \"Team Keys\"\n  - button \"Generate API Key\" [ref=4]\n" +
+	names := outlineNames("- heading \"API Keys\"\n  - button \"Generate API Key\" [ref=4]\n" +
 		"  - textbox \"Name\" value=\"\" [ref=7]\n  - link [ref=9]")
 	if names["4"] != "Generate API Key" || names["7"] != "Name" || names["9"] != "link" {
 		t.Fatalf("the outline's names are %v", names)

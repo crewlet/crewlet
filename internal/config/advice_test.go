@@ -166,11 +166,6 @@ func everyRule(t *testing.T) []config.Warning {
 			"roles:\n  - name: Mixed\n    llm: [cc, house]\n    health_tools: true\n" +
 			"    code: {access: full_access}\n" +
 			"  - {name: Founder, handle: founder, kind: human}\n",
-		// A vendor chat: a person with no account on it, and two teams in one
-		// room.
-		"name: Acme\nintegrations:\n  slack: {}\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
-			"units:\n  - name: Product\n    id: product\n    channel: delivery\n    roles:\n      - name: PM\n" +
-			"  - name: Engineering\n    id: engineering\n    channel: delivery\n    roles:\n      - name: CTO\n",
 		// A seat on a fleet with no members.
 		"name: Acme\nroles:\n  - {name: Founder, handle: founder, kind: human}\n" +
 			"  - {name: Dev, llm: \"fleet:default-fleet\"}\n",
@@ -214,6 +209,11 @@ func everyRule(t *testing.T) []config.Warning {
 	out := everyClass(t).Warnings()
 	// A module connected with an answer left out.
 	out = append(out, connected(t, "integrations: {stripe: {}}\n", true).Warnings()...)
+	// A vendor chat: a person with no account on it, and two teams in one room.
+	out = append(out, lounging(t, moduletest.Lounge, "integrations: {lounge: {}}\n"+
+		"roles:\n  - {name: Founder, handle: founder, kind: human}\n"+
+		"units:\n  - name: Product\n    id: product\n    channel: delivery\n    roles:\n      - name: PM\n"+
+		"  - name: Engineering\n    id: engineering\n    channel: delivery\n    roles:\n      - name: CTO\n").Warnings()...)
 	// Required checks outside the code host the company connected.
 	outside, err := config.ParseCompanyDocument([]byte(strings.ReplaceAll(moduletest.Installed, "desk", "forge") +
 		strings.Replace(delegatedDoc(t, "    - {kinds: [pr_merge], delegates: [security-a], escalate_to: [ops-lead], "+

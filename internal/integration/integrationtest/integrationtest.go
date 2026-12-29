@@ -15,7 +15,7 @@
 // memory backends elsewhere in this tree are certified by the same cases as
 // the real ones. The same argument applies here with more force: the thing
 // being certified is not a data structure but a promise about what a pass
-// does to somebody's Slack workspace.
+// does to somebody's Jira site.
 //
 // # What the suite can and cannot see
 //

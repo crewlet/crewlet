@@ -35,8 +35,8 @@ type Reference struct {
 // named, ordered by path and then by name.
 //
 // A name appears once per field that references it, which is the whole point:
-// one credential routinely has several readers — `role.integrations.slack.bot_token`
-// and `role.mcp_env.slack.SLACK_MCP_XOXB_TOKEN` are two pointers at one row —
+// one credential routinely has several readers — `integrations.jira.token`
+// and `mcp_servers[].env.JIRA_API_TOKEN` are two pointers at one row —
 // and an operator about to delete that row needs to see both.
 //
 // Paths are meaningful for a decoded [Company], which is the shape every
@@ -45,7 +45,7 @@ type Reference struct {
 // document.
 func References(payload any) []Reference {
 	var out []Reference
-	walkStrings(reflect.ValueOf(payload), nil, func(path Path, s string) {
+	walkStrings(reflect.ValueOf(payload), func(path Path, s string) {
 		for _, name := range envref.Names(s) {
 			out = append(out, Reference{Path: path.String(), Name: name})
 		}
@@ -130,16 +130,16 @@ func fallbackReads(key string, entry LLMProvider) []Reference {
 	return out
 }
 
-// walkStrings visits every string reachable from v, with the JSON path that
-// reaches it.
+// walkStrings visits every string reachable from v, with the JSON path from v
+// that reaches it.
 //
 // It is the READ-ONLY half of [mapStrings], which is the ONE reachability walk,
 // because Tier A's normalization has to agree with the reference index about
 // which strings a payload holds: a string the trim cannot see keeps the drift
 // [Bootstrap.normalize] describes, exactly as a string this cannot see is a
 // ${VAR} nothing reports.
-func walkStrings(v reflect.Value, path Path, visit func(path Path, s string)) {
-	mapStrings(v, path, func(path Path, s string) string {
+func walkStrings(v reflect.Value, visit func(path Path, s string)) {
+	mapStrings(v, nil, func(path Path, s string) string {
 		visit(path, s)
 		return s // read-only: an unchanged string writes nothing back
 	})

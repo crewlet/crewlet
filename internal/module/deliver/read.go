@@ -3,6 +3,7 @@ package deliver
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/codehost"
@@ -39,6 +40,7 @@ type Reading struct {
 	Work WorkItem
 
 	Facts  []Fact
+	Commit string
 	Answer *Answer
 
 	doc module.Doc
@@ -128,7 +130,7 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 	r := Reading{
 		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
 		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
-		doc: d,
+		Commit: says(e.Commit), doc: d,
 	}
 	if e.Chat != nil {
 		if r.Chat = placeOf(e.Chat, says); r.Chat != nil {
@@ -185,6 +187,31 @@ func (r Reading) Settled() (codehost.Settled, bool) {
 		at = r.At
 	}
 	return codehost.Settled{Address: address, State: codehost.State(s.State), At: at}, ok
+}
+
+// Page is the page of the company's wiki that the delivery says is another than it was, with
+// the key of its space where it says that, and false for one that says so of none.
+func (r Reading) Page() (id, space string, ok bool) {
+	w := r.Event.Tells.Page
+	if w == nil {
+		return "", "", false
+	}
+	id, ok = w.ID.Read(r.doc)
+	space, _ = w.Space.Read(r.doc)
+	return id, space, ok && id != ""
+}
+
+// In reports whether the event is about the space of that key: it says so of the page it
+// tells of, or wakes whoever has that space.
+func (r Reading) In(space string) bool {
+	if space == "" {
+		return false
+	}
+	is := func(key string) bool { return strings.EqualFold(strings.TrimSpace(key), space) }
+	if _, of, told := r.Page(); told && is(of) {
+		return true
+	}
+	return slices.ContainsFunc(r.Event.For, func(a module.Audience) bool { return slices.ContainsFunc(a.Space.All(r.doc), is) })
 }
 
 // ID is what tells d from a repeat of itself, and empty where it does not say.

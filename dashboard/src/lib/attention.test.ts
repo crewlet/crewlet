@@ -1054,6 +1054,8 @@ test("an alarm that has stood is a condition a person decides", () => {
         alarmNotice("wal_large"),
         found("volume_low"),
         found("objects_bucket_near_ceiling"),
+        found("fleet_setting_not_set"),
+        alarmNotice("fleet_setting_waits"),
       ],
     }),
   );
@@ -1064,6 +1066,11 @@ test("an alarm that has stood is a condition a person decides", () => {
   expect(opens("wal_large")).toEqual(["settings/backups", "Open Backups & retention"]);
   expect(opens("volume_low")).toEqual(["advisor/findings/f-volume_low", "Open the finding"]);
   expect(opens("objects_bucket_near_ceiling")).toEqual(["settings/storage", "Open File storage"]);
+  expect(opens("fleet_setting_not_set")).toEqual(["settings/nodes", "Open the settings"]);
+  expect(opens("fleet_setting_waits")).toEqual(["settings/nodes", "Open Nodes"]);
+  for (const kind of ["fleet_setting_not_set", "fleet_setting_waits"]) {
+    expect(queue.find((a) => a.id === `alarm-${kind}`)?.query, kind).toEqual({ view: "settings" });
+  }
   const backup = queue.find((a) => a.id === "alarm-backup_age");
   expect(backup?.title).toBe("No recent backup");
   expect(backup?.detail).toBe("Take a backup, then schedule them.");
@@ -1195,7 +1202,7 @@ test("a newer report that differs from what the reader set is theirs to decide, 
   expect(attentionQueue(input()).some((a) => a.subject === "atlas")).toBe(false);
 });
 
-/** The engine's redirect notice, naming a shared Google client and an MCP server's own. */
+/** The engine's redirect notice, naming a module's client and an MCP server's own. */
 const REDIRECT_NOTICE: Notice = {
   class: "oauth_redirect_moved",
   subject: { kind: "company" },
@@ -1206,13 +1213,10 @@ const REDIRECT_NOTICE: Notice = {
     uri: "https://crewlet.example.com/webhooks/mcp-oauth",
     clients: [
       {
-        vendor: "google",
-        id: "123456789012-abcdefghij.apps.googleusercontent.com",
-        label: "123456789012-abcdefgh…",
-        uses: [
-          { name: "adsense", title: "AdSense" },
-          { name: "admob", title: "AdMob" },
-        ],
+        vendor: "module",
+        id: "acme-app",
+        label: "acme-app",
+        uses: [{ name: "acme_club", title: "Acme Club" }],
         redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
         at: "2026-01-01T09:00:00Z",
       },
@@ -1244,41 +1248,40 @@ test("OAuth clients a moved address left behind are one row carrying the URI and
   expect(attentionQueue(input()).some((a) => a.id === "notice-oauth_redirect_moved")).toBe(false);
 });
 
-/** What a growth integration met at its vendor, as the engine words it: no finding, no alarm. */
+/** What stands between a connected app and the company, as the engine words it: no finding, no alarm. */
 const VENDOR_NOTICES: Notice[] = [
   {
     class: "api_version_retiring",
-    subject: { kind: "integration", name: "google_ads/v26" },
+    subject: { kind: "integration", name: "acme_ads" },
     since: "2026-08-03T00:00:00Z",
-    title: "Google Ads API v26 is retiring",
+    title: "Acme Ads API v26 is retiring",
     person:
-      "This Crewlet build calls Google Ads API v26, which the vendor retires on 1 November 2026. Update Crewlet before then.",
+      "The module Acme Ads calls Acme Ads API v26, which ends on 1 November 2026. Update the module before then.",
     finding: null,
   },
   {
     class: "clock_skew",
-    subject: { kind: "integration", name: "apple_ads" },
+    subject: { kind: "integration", name: "stores" },
     nodes: ["node-a", "node-b"],
-    title: "Apple refuses the tokens Crewlet signs",
+    title: "Acme Stores refuses what Crewlet signs",
     person:
-      "The clocks of 2 nodes are up to 5m ahead of Apple's, so Apple refuses the tokens Crewlet signs. Fix their time synchronisation.",
+      "The clocks of 2 servers are up to 7m behind Acme Stores's, so it refuses what Crewlet signs there. Have their clocks set by a time server (NTP).",
     finding: null,
   },
 ];
 
 test("a notice no finding or alarm stands behind is a row in the engine's own words", () => {
   const rows = conditionsToDecide(attentionQueue(input({ notices: VENDOR_NOTICES })));
-  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-google_ads/v26");
-  expect(retiring?.title).toBe("Google Ads API v26 is retiring");
+  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-acme_ads");
+  expect(retiring?.title).toBe("Acme Ads API v26 is retiring");
   expect(retiring?.detail).toBe(VENDOR_NOTICES[0]!.person);
   expect(retiring?.at).toBe("2026-08-03T00:00:00Z");
-  // ITS PRODUCT'S PAGE, the version left off its address.
-  expect(retiring?.path).toEqual(["company", "integrations", "google_ads"]);
-  const clocks = rows.find((a) => a.id === "notice-clock_skew-apple_ads");
-  expect(clocks?.title).toBe("Apple refuses the tokens Crewlet signs");
-  expect(clocks?.technical).toBe("Standing on node-a, node-b.");
+  expect(retiring?.path).toEqual(["company", "integrations", "acme_ads"]);
+  const heard = rows.find((a) => a.id === "notice-clock_skew-stores");
+  expect(heard?.title).toBe("Acme Stores refuses what Crewlet signs");
+  expect(heard?.technical).toBe("Standing on node-a, node-b.");
   // ONE MORE SERVER BRINGS A PUT-OFF ROW BACK.
-  expect(clocks?.spread).toBe(2);
+  expect(heard?.spread).toBe(2);
   // A CLASS THIS BUILD HAS NEVER HEARD OF is said all the same.
   const later: Notice = {
     class: "something_new",

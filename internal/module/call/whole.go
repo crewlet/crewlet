@@ -62,6 +62,7 @@ func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) e
 	if token != "" {
 		p.header.Set("X-Amz-Security-Token", token)
 	}
+	p.timed = true
 	at, body := c.now().UTC(), sigv4.PayloadHash(p.body)
 	p.header.Set("X-Amz-Date", at.Format(sigv4.DateFormat))
 	if s.S3() {

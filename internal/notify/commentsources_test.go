@@ -31,7 +31,7 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	t.Parallel()
 	want := map[string]bool{
 		"artifactsdomain": true, "chatlet": true, "confluence": true, "doclet": true,
-		"gitlet": true, "jira": true, "slack": true, "worklet": true,
+		"gitlet": true, "jira": true, "worklet": true,
 		// EVENTS ALONE, whoever wrote what they quote.
 		"accessreview": false, "alarmwake": false, "atlaswake": false,
 		// AN EMAIL IS READ BY NO RUN UNDER WAY: it waits for that of its own thread.

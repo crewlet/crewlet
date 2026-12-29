@@ -281,7 +281,7 @@ func (o *Organization) AgentHandleByID(id uuid.UUID) string {
 // assumes it ran. Idempotent: live config re-applies whole revisions.
 //
 // The order is load-bearing: (1) a root seat naming a unit KEY moves into it,
-// before it misses the unit's MCP credentials and lead; (2) lead and Slack
+// before it misses the unit's MCP credentials and lead; (2) lead and
 // channel CASCADE to children; (3) a unit's MCP credentials go to its DIRECT
 // AGENT members; (4) the lead AUTO-MANAGES unmanaged direct members; (5) unit
 // KEY manages entries expand; (6, 7) seats record [Role.UnitKeys], [Role.Limits].
@@ -353,7 +353,7 @@ func (o *Organization) attachRootSeats() {
 	o.Roles = kept
 }
 
-// propagateDownward cascades the lead and the Slack channel into children
+// propagateDownward cascades the lead and the channel into children
 // that declare none, and fills in the default unit type.
 //
 // A child inherits what its parent RESOLVED to, not what the parent

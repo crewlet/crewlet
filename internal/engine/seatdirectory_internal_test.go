@@ -89,8 +89,8 @@ func (r *seatRig) tick(when string, founder, colleague bool) {
 
 func (r *seatRig) matches(when string, founder, colleague bool) {
 	r.t.Helper()
-	for id, want := range map[string]bool{founderSlack: founder, colleagueSlack: colleague} {
-		if _, ok := r.engine.Registry().ByExternalID("slack", id); ok != want {
+	for id, want := range map[string]bool{founderAccount: founder, colleagueAccount: colleague} {
+		if _, ok := r.engine.Registry().ByExternalID("jira", id); ok != want {
 			r.t.Errorf("%s: %s is matched to a seat = %v, want %v", when, id, ok, want)
 		}
 	}

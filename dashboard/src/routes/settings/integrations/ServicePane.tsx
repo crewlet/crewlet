@@ -57,6 +57,7 @@ import { CheckGlyph } from "@crewlethq/icons/glyphs";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
 import { tabOf } from "./address.ts";
+import { JobSetting } from "./UsedFor.tsx";
 import { PROJECT_PAGE } from "~/contract/work.ts";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
 import { UnreadSetting } from "~/components/SettingEditor.tsx";
@@ -555,9 +556,7 @@ function WorkletPane({ service, head }: { service: BuiltInService; head: Head })
         {tab === "settings" && (
           <div className="int-tab">
             <SettingsTable aria-label="Worklet settings">
-              <SettingsTable.Row label="Work tracker" settingKey="tracker.backend">
-                Worklet
-              </SettingsTable.Row>
+              <JobSetting job="tracker" area="Worklet" />
               {horizon ? (
                 <LimitSetting
                   cap={horizon}
@@ -753,9 +752,7 @@ function DocletPane({ service, head }: { service: BuiltInService; head: Head }) 
         {tab === "settings" && (
           <div className="int-tab">
             <SettingsTable aria-label="Doclet settings">
-              <SettingsTable.Row label="Knowledge base" settingKey="knowledge.backend">
-                Doclet
-              </SettingsTable.Row>
+              <JobSetting job="knowledge" area="Doclet" />
               {DOCLET_SETTINGS.map((d) => {
                 const row = knowledge.get(d.key);
                 return row ? (

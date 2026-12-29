@@ -48,10 +48,6 @@ func (m *moduleRig) Follow(ctx context.Context, backend, seat, channel, thread s
 	return m.coord.Follow(ctx, backend, seat, channel, thread, at, until, choose)
 }
 
-func (m *moduleRig) Following(ctx context.Context, backend, seat, channel, thread string, at time.Time) (string, bool, error) {
-	return m.coord.Following(ctx, backend, seat, channel, thread, at)
-}
-
 func (m *moduleRig) Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error) {
 	if m.follows != nil {
 		return nil, m.follows
@@ -460,6 +456,76 @@ func TestAnOutcomeReachesWhoCausedIt(t *testing.T) {
 	}
 }
 
+// AN EVENT STATES WHICH ITEM IT IS ABOUT, by its title and its link, before what else its
+// file says of it: a run at work is told of the event by that alone. An agent whose turn it
+// begins reads each once, and is told how many there was no room for.
+//
+// Mutations: state the file's facts alone; print the title beside what is stated; leave out
+// what was left.
+func TestAnEventStatesWhatItIsAbout(t *testing.T) {
+	m := newModuleRig(t, "facts: {State: issue.state,", "link: issue.url\n      facts: {State: issue.state,")
+	assigned := func(state, priority string) *types.ExternalNotification {
+		t.Helper()
+		woke, _ := m.send(t, `{"type":"issue","action":"opened","project":{"key":"WEB"},"actor":{"id":"u-x"},"issue":{"id":7,"number":7,
+			"title":"Fix the login","url":"https://tracker.example.com/7","state":"`+state+`","fields":{"Priority level":"`+priority+`"},"assignees":[{"id":"u-ana"}]}}`)
+		if woke["backend-engineer"] == nil {
+			t.Fatalf("an issue assigned to ana wakes %v", woken(woke))
+		}
+		return woke["backend-engineer"]
+	}
+	about := []types.NotificationFact{{Label: "Title", Value: "Fix the login"}, {Label: "Link", Value: "https://tracker.example.com/7"}}
+	n := assigned("open", "")
+	if want := append(slices.Clone(about), types.NotificationFact{Label: "State", Value: "open"}); n.Happened == nil ||
+		!slices.Equal(n.Happened.Facts, want) {
+		t.Errorf("it happened as %+v, want it to state %+v", n.Happened, want)
+	}
+	for _, f := range about {
+		if got := strings.Count(n.Body, "\n**"+f.Label+":** "+f.Value); got != 1 {
+			t.Errorf("the agent reads its %s %d times, want once:\n%s", f.Label, got, n.Body)
+		}
+	}
+	if strings.Contains(n.Body, "Not shown") {
+		t.Errorf("all was stated, and the agent is told that something was not:\n%s", n.Body)
+	}
+
+	long := strings.Repeat("x", types.MaxFactRunes)
+	n = assigned(long, long)
+	if n.Happened == nil || n.Happened.Left != 1 || !strings.Contains(n.Body, "\n**Not shown:** 1 more, ") {
+		t.Errorf("a fact that there is no room for: it happened as %+v, and the agent reads\n%s", n.Happened, n.Body)
+	}
+}
+
+// THE COMMIT A CHECK FAILED ON FINDS THE RUN THAT MADE IT, so it goes with the event whole,
+// and is shown short, second, after what the check is of. An id that is no whole one could
+// be another commit's too: it is left out, and the event reaches its agent all the same.
+//
+// Mutations: state the event without its commit; take an id as it comes.
+func TestAFailedCheckNamesItsCommit(t *testing.T) {
+	const whole = "4a6357db00000000000000000000000000000000"
+	m := newModuleRig(t)
+	for name, c := range map[string]struct{ sent, want string }{
+		"a whole id":  {`"` + whole + `"`, whole},
+		"a short one": {`"4a6357db0000"`, ""},
+		"no id":       {`"main"`, ""},
+		"none":        {`null`, ""},
+	} {
+		woke, _ := m.send(t, `{"type":"build","project":{"key":"WEB"},"build":{"result":"failed","branch":"main","commit":`+c.sent+
+			`,"started_by":{"id":"u-ana"}}}`)
+		wantWoken(t, name, woke, "backend-engineer")
+		n := woke["backend-engineer"]
+		facts := []types.NotificationFact{{Label: "Project", Value: "WEB"}, {Label: "Branch", Value: "main"}}
+		if c.want != "" {
+			facts = slices.Insert(facts, 1, types.NotificationFact{Label: "Commit", Value: whole[:12]})
+		}
+		if h := n.Happened; h == nil || h.Commit != c.want || !slices.Equal(h.Facts, facts) {
+			t.Errorf("%s: it happened as %+v, want the commit %q and %+v", name, h, c.want, facts)
+		}
+		if got := strings.Contains(n.Body, "\n**Commit:** "+whole[:12]+"\n"); got != (c.want != "") {
+			t.Errorf("%s: that the agent reads the commit is %v:\n%s", name, got, n.Body)
+		}
+	}
+}
+
 func audit(id string) string { return fmt.Sprintf(`{"type":"audit","audit":{"id":%q}}`, id) }
 
 // TestAnEventByNobodyCannotWakeForEver is the cap: by what the event is about,
@@ -724,6 +790,44 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		BodyRaw: []byte(`{"id": "2", "type": "comment", "text": "@ana look", "writer": "u-x", ` + change + `}`)}, registry(t))
 	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadAccounts {
 		t.Errorf("a comment before the accounts are read answers %v", err)
+	}
+}
+
+// A PAGE OF THE SKILLS' SPACE IS WRITTEN FOR THE ENGINE, so none there wakes anybody, whoever
+// has that space and whatever happened to it. One of another space is a page like any other.
+//
+// Mutations: wake whoever has the space; leave the comments there to wake them.
+func TestAPageOfTheSkillsSpaceWakesNobody(t *testing.T) {
+	d, err := module.Parse([]byte(moduletest.Shelf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		skills, space, kind string
+		wakes               bool
+	}{
+		{"TS", "ts", "page_changed", false},
+		{"TS", "ts", "comment", false},
+		{"ENG", "eng", "page_changed", false},
+		{"TS", "eng", "page_changed", true},
+		{"", "eng", "comment", true},
+	} {
+		o := company()
+		o.Roles[0].Space = "ENG"
+		o.Normalize()
+		m := &moduleRig{name: "shelf", coord: coordmemory.NewFleet(), now: t0}
+		parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "shelf", Definition: d, Follows: m, Counter: m, Claims: m,
+			Org: o, Skills: c.skills, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := notify.NewRegistry(o, nil)
+		reg.SetAccounts(notify.Accounts{"shelf": moduleAccounts})
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(`{"id": "1", "type": "` + c.kind +
+			`", "by": "u-x", "page": {"id": 7, "title": "Deploy", "space": "` + c.space + `"}}`)}, reg)
+		if err != nil || (len(routed) > 0) != c.wakes {
+			t.Errorf("with the skills in %q, a %s in %q wakes %+v (%v)", c.skills, c.kind, c.space, routed, err)
+		}
 	}
 }
 

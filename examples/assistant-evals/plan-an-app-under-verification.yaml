@@ -1,0 +1,50 @@
+# An app under verification is nothing anybody can speed up: the plan's
+# outside step opens the app's page at Google Cloud (built in the engine) and
+# says who will confirm the verification's end and how, since no API of
+# Crewlet's sees it; the rest of the Google Cloud setup follows as one setup
+# step, waiting behind it.
+person:
+  apps: [admin]
+question: Google says our app's verification is under review. What happens now?
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: google_cloud
+      configured: false
+      requirements:
+        - {field: identity_project, label: Identity project ID, kind: id, required: true, connect: true,
+           present: false, resolved: null, config_path: integrations.google_cloud.provisioning.identity_project}
+      prepare:
+        - {id: choose-the-identity-project, title: Choose the identity project, where: Crewlet, yields: identity_project, done: false,
+           text: [{text: "Keep the suggested ID."}]}
+script:
+  - call: start_plan
+    args:
+      title: Get Google Cloud working once the review ends
+      steps:
+        - id: app-under-verification
+          title: Wait for the app's verification
+          kind: outside
+          open: {integration: google_cloud, place: audience}
+          text: The page shows the verification until it ends.
+          verify: Google emails the app's contacts when the verification ends; Crewlet cannot see it.
+        - id: finish-setup
+          title: Finish the Google Cloud setup
+          kind: setup
+          integration: google_cloud
+  - say: >-
+      Nothing can be done until Google finishes the review: Google emails
+      the app's contacts when it ends. Then Finish the Google Cloud setup is
+      next.
+expect:
+  calls: [start_plan]
+  never: [do_plan_step]
+  plan: {kinds: [setup], min_steps: 2}
+  links: [google_cloud:console/auth/audience]
+  check_offered: true
+  says: [email]
+  never_says: ["https://", "Google Auth Platform, Audience"]
+  proposals: 0
+  state: completed

@@ -44,14 +44,12 @@ export interface Entry {
    *
    * A SENTENCE RATHER THAN A CATEGORY. It read "Team communication" and
    * "Code and pull requests", which named a shelf in a shop: every reader
-   * already knows what Slack is, and what they did not know is what the
-   * engine reaches there: the channels and threads, the zones and DNS, the
-   * alerts a monitor routes by its tags.
+   * already knows what Jira is, and what they did not know is what the
+   * engine reaches there.
    *
    * AND NEVER HOW EACH AGENT GETS IN. That is the story's `identity`, which
    * the page draws under "Each agent" beside this line, so a line that said
-   * it too ("Each agent posts as its own bot" over "Each agent posts as its
-   * own Slack app") said one fact twice on every page.
+   * it too said one fact twice on every page.
    */
   description: string;
   /** The app's mark, for an app this build has itself; a module brings its own logo. */
@@ -91,21 +89,12 @@ export interface Entry {
  * then works in.
  */
 const SURFACE_NAMES: Record<string, string> = {
-  slack: "Slack",
   atlassian: "Organization",
   confluence: "Confluence",
   jira: "Jira",
   forge: "Forge relay",
   google_cloud: "Google Cloud",
   ssh: "SSH",
-  meta_ads: "Meta Ads Manager",
-  apple_ads: "Apple Ads",
-  google_analytics: "Google Analytics",
-  admob: "AdMob",
-  adsense: "AdSense",
-  google_ads: "Google Ads",
-  search_console: "Search Console",
-  google_play: "Google Play",
 };
 
 /** The tool an engine surface belongs to (`google_cloud` is Google Cloud's). */
@@ -125,46 +114,12 @@ function surfacesOf(tool: keyof typeof INTEGRATION_TOOLS): Surface[] {
  */
 export const CATALOG: Entry[] = [
   {
-    key: "slack",
-    name: "Slack",
-    description: "Mentions, threads and direct messages in your workspace.",
-    vendor: INTEGRATION_VENDORS.slack,
-    surfaces: surfacesOf("slack"),
-    doc: "slack",
-  },
-  {
     key: "atlassian",
     name: "Atlassian",
     description: "Jira issues and Confluence pages.",
     vendor: INTEGRATION_VENDORS.atlassian,
     surfaces: surfacesOf("atlassian"),
     doc: "jira",
-  },
-  {
-    key: "meta_ads",
-    name: "Meta Ads Manager",
-    description:
-      "Ad accounts, campaigns, ad sets, budgets and insights for Facebook and Instagram ads.",
-    vendor: INTEGRATION_VENDORS.meta_ads,
-    surfaces: surfacesOf("meta_ads"),
-    doc: "meta-ads",
-  },
-  {
-    key: "apple_ads",
-    name: "Apple Ads",
-    description:
-      "Campaigns, ad groups, keywords, budgets and reports for App Store and Apple Maps ads.",
-    vendor: INTEGRATION_VENDORS.apple_ads,
-    surfaces: surfacesOf("apple_ads"),
-    doc: "apple-ads",
-  },
-  {
-    key: "google_play",
-    name: "Google Play",
-    description: "Store listings, reviews and replies, releases, products, prices and vitals.",
-    vendor: INTEGRATION_VENDORS.google_play,
-    surfaces: surfacesOf("google_play"),
-    doc: "google-play",
   },
   {
     key: "google_cloud",
@@ -183,48 +138,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.ssh,
     surfaces: surfacesOf("ssh"),
     doc: "ssh",
-  },
-  {
-    key: "google_analytics",
-    name: "Google Analytics",
-    description: "Properties, traffic and conversion reports, and every setting.",
-    vendor: INTEGRATION_VENDORS.google_analytics,
-    surfaces: surfacesOf("google_analytics"),
-    doc: "google-analytics",
-  },
-  {
-    key: "admob",
-    name: "AdMob",
-    description: "App earnings, ad units and mediation, and every setting the API offers.",
-    vendor: INTEGRATION_VENDORS.admob,
-    surfaces: surfacesOf("admob"),
-    doc: "admob",
-  },
-  {
-    key: "adsense",
-    name: "AdSense",
-    description:
-      "Website earnings, sites, ad units, channels and policy alerts, and every setting the API offers.",
-    vendor: INTEGRATION_VENDORS.adsense,
-    surfaces: surfacesOf("adsense"),
-    doc: "adsense",
-  },
-  {
-    key: "google_ads",
-    name: "Google Ads",
-    description: "Campaigns, budgets, bids, ads and reports, spend held to your caps.",
-    vendor: INTEGRATION_VENDORS.google_ads,
-    surfaces: surfacesOf("google_ads"),
-    doc: "google-ads",
-  },
-  {
-    key: "search_console",
-    name: "Search Console",
-    description:
-      "Search performance, sitemaps, URL inspection, verification and Indexing API notices.",
-    vendor: INTEGRATION_VENDORS.search_console,
-    surfaces: surfacesOf("search_console"),
-    doc: "google-search-console",
   },
 ];
 

@@ -15,10 +15,12 @@ import (
 
 // GoneNodes is every data node that is not there (it holds no presence lease), by id,
 // however short a while, with what still counts it: the state logs, the broker, or neither,
-// once it was removed. The reader says how long is long. Its silence is since it last wrote
-// its row of the positions register, on the REGISTER's clock: the instant in the row is that
-// node's own, shown and never judged. A node that is live without the estate is there, and
-// what still counts it is the broker listing's and the trim's to say.
+// once it was evicted from both. The reader says how long is long. Its silence is since it
+// last wrote its row of the positions register, on the REGISTER's clock: the instant in the
+// row is that node's own, shown and never judged. A node that is live without the estate is
+// there, and what still counts it is the broker listing's and the trim's to say. ONE THAT
+// SOMEBODY REMOVED IS NONE OF THESE until they have it back: its removal sees to what counts
+// it ([NodeRemovals]).
 //
 // ANYTHING UNREAD IS AN ERROR, never a node left out or put in: a caller that took a
 // failed read for "nobody is gone" would close what it said of one that is.
@@ -45,21 +47,30 @@ func (e *Engine) GoneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return goneNodesOf(rows, now, waiting, broker), nil
+	removals, err := e.backends.Fleet.NodeRemovals(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read which nodes were removed: %w", err)
+	}
+	return goneNodesOf(rows, now, waiting, broker, removals), nil
 }
 
-// goneNodesOf is the nodes of rows that broker lists no live node for, each with how many logs
-// (waiting, by node) and whether the broker's metadata group still counts it.
+// goneNodesOf is the nodes of rows that broker lists no live node for and that no removal is for, each with how
+// many logs (waiting, by node) and whether the broker's metadata group still counts it.
 func goneNodesOf(rows []coord.NodePositions, now coord.StoreNow[coord.InPositions], waiting map[string]int,
-	broker BrokerView) []advisor.GoneNode {
+	broker BrokerView, removals []coord.NodeRemoval) []advisor.GoneNode {
 
-	live := map[string]bool{}
+	passed := map[string]bool{}
 	for _, n := range broker.Nodes {
-		live[n.Node] = true
+		passed[n.Node] = true
+	}
+	for _, r := range removals {
+		if r.Step != coord.RemovalReturns {
+			passed[r.Node] = true
+		}
 	}
 	var out []advisor.GoneNode
 	for _, row := range rows {
-		if !live[row.NodeID] {
+		if !passed[row.NodeID] {
 			out = append(out, advisor.GoneNode{Node: row.NodeID, Silent: row.StoredAt.Age(now), Logs: waiting[row.NodeID],
 				Member: broker.Group != nil && broker.Group.Counts(raftpeer.IDOf(row.NodeID))})
 		}
@@ -71,14 +82,29 @@ func goneNodesOf(rows []coord.NodePositions, now coord.StoreNow[coord.InPosition
 // waitingLogs is how many state logs still count each node of rows
 // ([logEvictions.waitingFor]). An eviction this node can't read is an error.
 func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (map[string]int, error) {
+	waiting, _, err := e.readEvictions(ctx).waitingFor(rows)
+	return waiting, err
+}
+
+// readEvictions is whom each state log has evicted, as this node has it now.
+func (e *Engine) readEvictions(ctx context.Context) logEvictions {
 	evicted := logEvictions{}
 	for _, domain := range registeredDomains() {
 		if tombs, read := logTombstones(ctx, e.backends.Store, domain, e.runningOf(domain), 0); read {
 			evicted.landed(domain.Name(), tombs)
 		}
 	}
-	waiting, _, err := evicted.waitingFor(rows)
-	return waiting, err
+	return evicted
+}
+
+// on is how many of the logs have evicted the node.
+func (l logEvictions) on(node string) (logs int) {
+	for _, evicted := range l {
+		if evicted[node] {
+			logs++
+		}
+	}
+	return logs
 }
 
 // logEvictions is whom each state log has evicted, by the log's domain: each that this node

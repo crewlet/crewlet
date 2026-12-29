@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/org"
 )
 
 // Secrets is the verification material one configuration epoch supplies.
@@ -42,21 +41,12 @@ type Secrets struct {
 	ForgeSites   map[string]string
 	ForgeLookups map[string]string
 	ForgeHeld    []config.ForgeHold
-
-	// Slack is PER SEAT, keyed by agent handle, because each agent has its
-	// own Slack app. The handle comes from the URL path, which is why that
-	// route is the only one whose secret depends on where it was addressed.
-	Slack map[string]string
 }
 
 // Verifiable names the surfaces whose material can actually verify a
 // delivery, sorted: "would a real delivery be accepted right now", asked
 // without sending one. NOT "is a secret configured": a ${VAR} that did not
 // resolve renders as present while the route answers 503.
-//
-// SLACK IS PER SEAT, verifiable when AT LEAST ONE seat's signing secret
-// resolved; leaving it out would read as refusal, since the company row
-// carries a secret_present for Slack.
 func (s Secrets) Verifiable() []string {
 	var out []string
 	// Confluence has TWO routes with two credentials, and either one makes
@@ -73,16 +63,6 @@ func (s Secrets) Verifiable() []string {
 	// names one of the company's Cloud sites.
 	if s.ForgeAppID != "" && len(s.ForgeSites)+len(s.ForgeLookups) > 0 {
 		out = append(out, "forge")
-	}
-	// One seat is enough. A company with ten Slack apps and one unresolved
-	// ${VAR} is not a company whose Slack is unverifiable; it is one seat
-	// whose deliveries are refused, and that is what the per-seat
-	// identity findings are for.
-	for _, secret := range s.Slack {
-		if secret != "" {
-			out = append(out, "slack")
-			break
-		}
 	}
 	slices.Sort(out)
 	return out
@@ -115,7 +95,7 @@ func (s Secrets) IngressHolds() map[string]string {
 // attacker could read.
 //
 // A nil resolve leaves every route's secret empty: 503, never accepting.
-func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) string) Secrets {
+func SecretsOf(c *config.Company, resolve func(string) string) Secrets {
 	if resolve == nil {
 		resolve = func(string) string { return "" }
 	}
@@ -136,26 +116,6 @@ func SecretsOf(c *config.Company, o *org.Organization, resolve func(string) stri
 			s.Confluence = resolve(in.Confluence.WebhookSecret)
 			s.ConfluenceToken = resolve(in.Confluence.WebhookToken)
 		}
-	}
-	if o == nil {
-		return s
-	}
-	for role := range o.AllRoles() {
-		// A human seat can hold a Slack identity — that is how a person
-		// is addressed — but nothing delivers Events API traffic to one,
-		// and a signing secret on a seat the engine never wakes would
-		// open a route that can only ever be a dead end.
-		if !role.IsAgent() {
-			continue
-		}
-		secret := resolve(role.Slack.SigningSecret)
-		if secret == "" {
-			continue
-		}
-		if s.Slack == nil {
-			s.Slack = map[string]string{}
-		}
-		s.Slack[role.Handle()] = secret
 	}
 	return s
 }

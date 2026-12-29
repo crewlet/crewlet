@@ -703,9 +703,9 @@ func TestAStatelessNodesPartyRegistryReadsTheDirectory(t *testing.T) {
 		why, withheld := agent.Registry().Withholding(janeSeat)
 		return withheld && why == notify.WithheldSuspended
 	}, standing)
-	if _, routes := agent.Registry().ByExternalID("slack", "U0FOUNDER"); routes {
+	if _, routes := agent.Registry().ByExternalID("jira", "acc-founder"); routes {
 		t.Error("the stateless node still attributes the suspended founder's " +
-			"Slack account to their seat")
+			"Atlassian account to their seat")
 	}
 }
 
@@ -964,17 +964,17 @@ func probeAt(t *testing.T, srv *httptest.Server, method, path string) (int, map[
 	return res.StatusCode, body
 }
 
-// wakeWithMessage publishes a substantive trigger from the founder's chat
-// account.
+// wakeWithMessage publishes a substantive trigger from the founder's
+// Atlassian account.
 func wakeWithMessage(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "can you send the weekly numbers, plainly, no preamble"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "slack", SourceEventType: "message",
+		NotificationSource: "jira", SourceEventType: "message",
 		Sender: "Jane Doe", Subject: "weekly numbers",
 		Body: body, SalientBody: &body,
 		Metadata: map[string]string{
-			notify.ActorField:       "U0FOUNDER",
+			notify.ActorField:       "acc-founder",
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
 	}, events.TraceContext{})

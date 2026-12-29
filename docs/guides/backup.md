@@ -362,9 +362,9 @@ that does not verify:
 is its own and solo, nothing in the streams is placed by the server's name, so
 the restored node runs under its new id. The fleet's records still name the old
 id (its positions and backup point in the register), so the trim counts it as a
-node that stopped: evict it ([`crewlet retention evict`](retention.md#eviction))
-once the restored node runs. A member of a clustered broker is placed by name
-and is restored by hand under its own id.
+node that stopped: [remove it](fleet.md#removing-a-node) once the restored node
+runs. A member of a clustered broker is placed by name and is restored by hand
+under its own id.
 The usage it published under the old id stays there and counts once: what the node does
 from then on counts under the new one.
 
@@ -593,7 +593,7 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 - **Put back where every node stood**, before any node starts, with the
   manifest's `positions` ([why](#what-crewlet-backup-produces)). A row
   that nobody wrote since the backup began stays as it is: the time of its
-  write says whether a retired node came back. The row of a node that
+  write says whether a removed node came back. The row of a node that
   `positions` doesn't name goes, since it was first written while the backup
   ran, and so does one of `positions_unread` that can be read now:
 

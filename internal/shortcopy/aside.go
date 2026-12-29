@@ -87,13 +87,14 @@ type aside struct {
 	Since   time.Time `json:"since"`
 	Missing uint64    `json:"missing"`
 	Member  peerID    `json:"member"`
-	// Group is its raft group, which the new copy has too, and Members who was in it, this
-	// member among them: another one there since got the new copy. Held is what the copy
-	// held then.
-	Group   string  `json:"group"`
-	Members roster  `json:"members"`
-	Held    *counts `json:"held,omitempty"`
-	Outcome outcome `json:"outcome"`
+	// Group is its raft group, which the new copy has too where the stream keeps more than two,
+	// and Members who was in it, this member among them: another one there since got the new
+	// copy. Created is when the stream was made ([known]), and Held what the copy held then.
+	Group   string    `json:"group"`
+	Created time.Time `json:"created,omitzero"`
+	Members roster    `json:"members"`
+	Held    *counts   `json:"held,omitempty"`
+	Outcome outcome   `json:"outcome"`
 	// Emptying is whether a start set it aside, whose raft log has to follow the blocks
 	// ([finishHalves]).
 	Emptying bool `json:"emptying,omitempty"`
@@ -112,17 +113,18 @@ type aside struct {
 // short is what the alarm says while the new copy hasn't been seen whole.
 func (a *aside) short() Short {
 	return Short{Stream: a.Stream, member: a.Member, Missing: a.Missing, Since: a.Since,
-		Refill: "being refilled since " + a.At.Format(time.RFC3339)}
+		Refill: "being refilled since " + a.At.Format(time.RFC3339) + "; its old blocks are in " + a.dir}
 }
 
 // refusal is why a stream whose old blocks are in kept isn't taken anew again: one
 // that lost messages after a new copy was whole loses files. Where the new copy
 // came out short itself, that says nothing of the volume, and it is tried once more.
-func refusal(kept []*aside) string {
+// THE BLOCKS OF AN OLDER STREAM OF THAT NAME say nothing of this one, whose copy is is.
+func refusal(kept []*aside, is streamCopy) string {
 	cut := 0
 	for _, a := range kept {
 		switch {
-		case a.Outcome == outcomeCut:
+		case a.Outcome == outcomeCut, !a.used && is.remade(a.Group, a.Created):
 			cut++
 		case a.used:
 			return "the last try was not finished, and is given up at " + a.At.Add(againAfter).Format(time.RFC3339)
@@ -226,13 +228,13 @@ func GroupDir(storeDir, group string) string {
 
 // aside is the copy k set aside at now, in a directory named for the time.
 func (k known) aside(storeDir string, now time.Time) *aside {
-	return &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Members: k.Members,
+	return &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Created: k.Created, Members: k.Members,
 		Held: k.Held, dir: filepath.Join(storeDir, AsideDir, k.Stream, now.UTC().Format("20060102T150405.000Z"))}
 }
 
 // known is what a start is told of a copy whose refill the last run had only begun.
 func (a *aside) known() known {
-	return known{Stream: a.Stream, Group: a.Group, Member: a.Member, Missing: a.Missing, Since: a.Since, Members: a.Members, Held: a.Held}
+	return known{Stream: a.Stream, Group: a.Group, Created: a.Created, Member: a.Member, Missing: a.Missing, Since: a.Since, Members: a.Members, Held: a.Held}
 }
 
 // setAside gives the blocks of a short copy a second name each in a directory

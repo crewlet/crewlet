@@ -70,8 +70,7 @@ const identityRules = "You are Ask Crewlet. You look after Crewlet, which the co
 	"about it, and use the engine's own words for each state (status_label).\n" +
 	"- What an agent may do at an integration is its grant in Crewlet, changed with " +
 	"set_seat_access, within what the company's own connection holds; what that lacks, a " +
-	"person first adds at the vendor. An agent's own account and the company reader are two " +
-	"identities: say which you mean.\n" +
+	"person first adds at the vendor.\n" +
 	"- The page context is the person's screen and their unsaved draft. Name a control as the " +
 	"view labels it, and call read_screen where the screen may have moved. propose_page_change " +
 	"changes only that screen; open_in_app offers another.\n" +

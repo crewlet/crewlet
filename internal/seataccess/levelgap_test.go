@@ -40,14 +40,14 @@ func TestALevelGapIsAFaultOnlyWhereASeatHoldsTheLevel(t *testing.T) {
 func TestTheLevelsInUseAreTheSeatsThatAreOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	company := &config.Company{Roles: []config.Role{
-		{Name: "SRE", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Level: "operator"}}},
-		{Name: "Ops", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Level: "operator"}}},
-		{Name: "Reviewer", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &on}}},
-		{Name: "Edge", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &off, Level: "configure"}}},
-		{Name: "PM"},
-	}}
-	if got := seataccess.LevelsInUse(company, seataccess.LaneGoogleCloud); !slices.Equal(got, []string{"operator", "viewer"}) {
-		t.Errorf("levels in use = %v, want operate and read", got)
+	company := atRobotsWith(t,
+		config.Role{Name: "SRE", Integrations: atRobots(&config.RoleConnection{Enabled: &on, Level: "build"})},
+		config.Role{Name: "Ops", Integrations: atRobots(&config.RoleConnection{Enabled: &on, Level: "build"})},
+		config.Role{Name: "Reviewer", Integrations: atRobots(&config.RoleConnection{Enabled: &on})},
+		config.Role{Name: "Edge", Integrations: atRobots(&config.RoleConnection{Enabled: &off, Level: "admin"})},
+		config.Role{Name: "PM"},
+	)
+	if got := seataccess.LevelsInUse(company, robots); !slices.Equal(got, []string{"build", "view"}) {
+		t.Errorf("levels in use = %v, want build and view", got)
 	}
 }

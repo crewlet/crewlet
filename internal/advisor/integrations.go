@@ -3,21 +3,24 @@ package advisor
 import (
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // FromIntegrations is every finding the integrations' last reconcile reported,
 // in the integrations' own words. Who acts and how costly it is come from the
 // kind's own verdict ([integration.FindingKind.Verdict]), never from a second
 // table here: an admin's or an operator's finding is the owner's, the engine's
-// or the vendor's is listed as theirs. A surface being disconnected is skipped.
-func FromIntegrations(states []integration.State) []Finding {
+// or the vendor's is listed as theirs. A surface being disconnected is skipped,
+// and c names those that are its own connections ([SurfaceName]).
+func FromIntegrations(c *config.Company, states []integration.State) []Finding {
 	out := []Finding{}
 	for _, state := range states {
 		if state.Disconnecting {
 			continue
 		}
-		name := SurfaceName(state.Kind)
+		name := SurfaceName(c, state.Kind)
 		cut := state.FindingsRecord.WordsOmitted+state.FindingsRecord.SeatOmitted > 0
 		for _, f := range state.Findings {
 			out = append(out, fromIntegration(state.Kind, name, f, cut))
@@ -74,8 +77,9 @@ func severityOf(phase integration.Phase) Severity {
 	}
 }
 
-// SurfaceName is how a sentence names a surface, from the catalogue of tools.
-func SurfaceName(kind integration.Kind) string {
+// SurfaceName is how a sentence names a surface: one of the engine's own from
+// the catalogue of tools, and any other as c's connection of that name is called.
+func SurfaceName(c *config.Company, kind integration.Kind) string {
 	for _, tool := range integration.Tools {
 		for _, s := range tool.Surfaces {
 			if s.Key == string(kind) {
@@ -83,5 +87,5 @@ func SurfaceName(kind integration.Kind) string {
 			}
 		}
 	}
-	return string(kind)
+	return seataccess.KindNameIn(c, kind)
 }

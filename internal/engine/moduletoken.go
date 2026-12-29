@@ -74,7 +74,7 @@ func (m moduleSeatIssuer) variable(c *Company, handle string) string {
 // company have stored itself, as each request is sent.
 func (m moduleSeatIssuer) issuing(_ *Company, seat *org.Role, _ *config.Resolver) issueFunc {
 	handle := seat.Handle()
-	if !m.of.On(handle) {
+	if !m.of.HasOwn(handle) {
 		return nil
 	}
 	return func(ctx context.Context, life time.Duration) (issuedToken, error) {

@@ -25,9 +25,9 @@ import (
 type Executor struct {
 	// Runner says the harness has an in-box runner; a block must set it.
 	Runner bool `yaml:"runner"`
-	// RefusesRoot is the flag the runner starts the harness with that the
-	// harness refuses for uid 0, named in the refusal of an engine running as
-	// root; "" for a harness that refuses none.
+	// RefusesRoot is the flag the runner starts the harness with, each run or
+	// some, that the harness refuses for uid 0, named in the refusal of an engine
+	// running as root; "" for a harness that refuses none.
 	RefusesRoot string `yaml:"refuses_root,omitempty"`
 	// TempEnv is the variable the harness roots its own temporary directory
 	// at beside the standard ones, pointed at a host box's own; "" for none.

@@ -586,7 +586,7 @@ func TestARunningEngineRevealsOnlyWhatTheCommandReads(t *testing.T) {
 			[]string{"JIRA_ORG_TOKEN", "JIRA_TOKEN_ENG", "JIRA_TOKEN_SWE", "JIRA_WEBHOOK_SECRET"},
 		},
 		{
-			"crewlet confluence import", confluenceReads(integrations.Confluence),
+			"crewlet confluence provision", confluenceProvisionReads(integrations.Confluence),
 			[]string{"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "CONFLUENCE_URL"},
 		},
 	} {
@@ -688,7 +688,7 @@ func TestAReadBeyondTheScopeIsStillTheFleetsValue(t *testing.T) {
 	node := scopeNode(t)
 	company, _ := scopeCompany(t)
 	values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-		confluenceReads(company.Integrations.Confluence))
+		confluenceProvisionReads(company.Integrations.Confluence))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +740,7 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 			node := scopeNode(t)
 			company, _ := scopeCompany(t)
 			values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-				confluenceReads(company.Integrations.Confluence))
+				confluenceProvisionReads(company.Integrations.Confluence))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -972,34 +972,6 @@ func TestANamedNodeIsReadAndTheLocalStoreIsLeftAlone(t *testing.T) {
 	}
 }
 
-// THE RETIRED SLACK PROVISIONING SAYS WHERE ITS WORK WENT, AND OPENS NO STORE.
-//
-// Each agent's Slack app is created and kept by the reconcile loop now, so the
-// command answers with its retirement before it reads anything: no route is
-// decided, and nothing a store route leaves behind (the database lock, the
-// broker's store directory) is there.
-func TestTheRetiredSlackProvisionSaysWhereItsWorkWent(t *testing.T) {
-	t.Parallel()
-	cfg := bootstrapWithKeyring(t, "k1")
-	boot, err := loadBootstrapForStore(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	companyPath := filepath.Join(t.TempDir(), "company.yaml")
-	if err := os.WriteFile(companyPath, []byte(builderCompany), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = cliIn(t, noEnviron, "slack", "provision", companyPath, "-print", "-config", cfg)
-	if err == nil || !strings.Contains(err.Error(), "is retired") || !strings.Contains(err.Error(), "Agents tab") {
-		t.Fatalf("slack provision answered %v, want its retirement", err)
-	}
-	for _, path := range []string{boot.Store.Path + ".lock", boot.Stream.StoreDir} {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("the retired command reached the store (%s): %v", path, err)
-		}
-	}
-}
-
 // seatsNodeTierA is the Tier A of a node that holds no data: a seats node,
 // whose store is scratch and whose broker is a leaf of the data nodes'.
 func seatsNodeTierA(t *testing.T, dir string) string {
@@ -1089,7 +1061,7 @@ func TestASeatsNodeReadsAndStoresThroughTheDataNodeItNames(t *testing.T) {
 func TestEveryCommandThatReadsTheCompanyTakesAPI(t *testing.T) {
 	t.Parallel()
 	for _, command := range [][]string{
-		{"confluence", "import"}, {"confluence", "resync"}, {"confluence", "provision"},
+		{"confluence", "provision"},
 		{"jira", "provision"},
 		{"llm", "list"},
 	} {

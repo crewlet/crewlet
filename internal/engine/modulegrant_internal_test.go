@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,17 +14,23 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp/oauth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // clubVendor is the made-up club ([moduletest.Clubs]): somebody signs in there,
@@ -38,9 +47,11 @@ type clubVendor struct {
 	read       int
 	revoked    []string
 	// lasts is how many seconds a token lives. fixed is that no token of its is
-	// renewed, and refuses that it renews none any more.
-	lasts          int
-	fixed, refuses bool
+	// renewed, refuses that it renews none any more, and away that it issues none for
+	// now. grants are the scopes that it says it gave, where it says so.
+	lasts                int
+	fixed, refuses, away bool
+	grants               string
 }
 
 func newClubVendor(t *testing.T) *clubVendor {
@@ -78,6 +89,10 @@ func (v *clubVendor) token(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprintf(w, `{"error": %q}`, code)
 	}
+	if v.away {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	id, secret, ok := r.BasicAuth()
 	if !ok {
 		id, secret = r.PostFormValue("client_id"), r.PostFormValue("client_secret")
@@ -99,6 +114,9 @@ func (v *clubVendor) token(w http.ResponseWriter, r *http.Request) {
 	v.serial++
 	v.access = fmt.Sprintf("access-%d", v.serial)
 	out := map[string]any{"access_token": v.access, "token_type": "Bearer", "expires_in": v.lasts}
+	if v.grants != "" {
+		out["scope"] = v.grants
+	}
 	if !v.fixed && r.PostFormValue("grant_type") != "refresh_token" {
 		more := fmt.Sprintf("refresh-%d", v.serial)
 		v.refresh[more], out["refresh_token"] = true, more
@@ -142,13 +160,46 @@ func (v *clubVendor) connections(clientID string) string {
 		", client_secret: \"${SECRET}\"}}\n  club_shop: {base: club}\n"
 }
 
+// pairClock is a fleet's one adjustable clock.
+type pairClock struct{ at atomic.Pointer[time.Time] }
+
+func (c *pairClock) now() time.Time { return *c.at.Load() }
+func (c *pairClock) advance(d time.Duration) {
+	next := c.now().Add(d)
+	c.at.Store(&next)
+}
+
+// pairedNodes are two nodes of one fleet, sharing its stores, keyring and clock.
+func pairedNodes(t *testing.T) (*Engine, *Engine, *pairClock) {
+	t.Helper()
+	company := companyFor(t, "name: Acme\n")
+	fleet, backend := coordmem.NewFleet(), coordmem.New()
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1",
+		Keys: map[string][]byte{"k1": []byte("crewlet-test-sealing-key-32bytes")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := &config.Bootstrap{Secrets: config.Secrets{ActiveKeyID: "k1", Keys: []config.SecretKey{
+		{ID: "k1", Material: base64.StdEncoding.EncodeToString([]byte("crewlet-test-signing-key-32bytes"))}}}}
+	clock := &pairClock{}
+	start := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	clock.at.Store(&start)
+	node := func(id string) *Engine {
+		e := &Engine{backends: &Backends{Fleet: fleet, Coord: backend}, cipher: cipher, boot: boot,
+			testNode: id, webhookBase: "https://crewlet.example.com", externalBase: "https://crewlet.example.com",
+			environ: config.MapSource{"SECRET": "sh-1"}, clock: clock.now}
+		e.epoch.current.Store(company)
+		return e
+	}
+	return node("node-a"), node("node-b"), clock
+}
+
 // clubNodes are two nodes of a company that is connected to the club, sharing
 // one fleet and one clock.
-func clubNodes(t *testing.T, v *clubVendor) (*Engine, *Engine, *consentClock) {
+func clubNodes(t *testing.T, v *clubVendor) (*Engine, *Engine, *pairClock) {
 	t.Helper()
-	a, b, clock := consentNodes(t, newFakeGoogle(t))
+	a, b, clock := pairedNodes(t)
 	for _, e := range []*Engine{a, b} {
-		e.environ = config.MapSource{"SECRET": "sh-1"}
 		e.epoch.current.Store(revisedWith(t, e, clubInstalled, v.connections("crewlet"), moduletest.Clubs()))
 	}
 	return a, b, clock
@@ -218,7 +269,7 @@ func TestAModulesSignInIsMadeKeptAndRenewed(t *testing.T) {
 			t.Errorf("%s is %q in the address, want %q", name, asked.Get(name), want)
 		}
 	}
-	g, found, err := a.IntegrationGrant(t.Context(), "club")
+	g, found, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.IntegrationGrantFamily, "club")
 	if err != nil || !found || g.Fixed || g.By != signingJane.Name || !slices.Equal(g.Scopes, []string{"members.read"}) {
 		t.Fatalf("the grant reads %+v, %t, %v", g, found, err)
 	}
@@ -303,6 +354,145 @@ func TestAModulesFixedSignInIsSentUntilItEnds(t *testing.T) {
 	if over := overAt(t, b, "club"); over == nil || over.Changed || over.Says != "" {
 		t.Errorf("past its end the sign-in is %+v", over)
 	}
+	// AND WHAT WAS UNDER WAY BY THEN hears the same.
+	if _, err = in.Token(t.Context()); !clubIsOver(err, call.Over{}) {
+		t.Errorf("past its end a request that had begun gets %v", err)
+	}
+}
+
+// clubIsOver reports whether err is that a sign-in is over for that reason.
+func clubIsOver(err error, why call.Over) bool {
+	over, ok := errors.AsType[*call.Over](err)
+	return ok && *over == why
+}
+
+// A TOKEN THAT THE APP TAKES NO MORE IS NOT SENT AGAIN, though there is no other yet, and
+// requests that went out with it have it renewed once between them, however late the last
+// of them hears.
+func TestARefusedTokenIsRenewedOnce(t *testing.T) {
+	t.Parallel()
+	v := newClubVendor(t)
+	a, b, clock := clubNodes(t, v)
+	clubSignIn(t, v, a, b, "club")
+	in, err := a.ModuleSignIn(t.Context(), "club")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := in.Token(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(oauthFreshWindow)
+	v.set(func(v *clubVendor) { v.away = true })
+	in.Refused(t.Context(), refused)
+	if token, no := in.Token(t.Context()); no == nil {
+		t.Errorf("with the app away a request goes out with %q, and %q was refused", token, refused)
+	}
+	v.set(func(v *clubVendor) { v.away = false })
+	next, err := in.Token(t.Context())
+	if err != nil || next == refused {
+		t.Fatalf("after %q comes %q, %v", refused, next, err)
+	}
+	_, before, _ := v.now()
+	clock.advance(2 * oauthFreshWindow)
+	in.Refused(t.Context(), refused)
+	last, err := in.Token(t.Context())
+	if _, renewals, _ := v.now(); err != nil || last != next || renewals != before {
+		t.Errorf("a late word of the first refusal leaves %q, %v, renewed %d times", last, err, renewals-before)
+	}
+}
+
+// WHAT THE APP SAYS IT GAVE IS WHAT THERE IS, whatever was asked for: an agent is told what
+// its level lacks by that.
+func TestAModulesSignInHasWhatTheAppGave(t *testing.T) {
+	t.Parallel()
+	v := newClubVendor(t)
+	v.grants = "members.names openid"
+	a, b, _ := clubNodes(t, v)
+	clubSignIn(t, v, a, b, "club")
+	in, err := a.ModuleSignIn(t.Context(), "club")
+	if err != nil || in == nil || !slices.Equal(in.Scopes, []string{"members.names", "openid"}) {
+		t.Errorf("the sign-in reads %+v, %v", in, err)
+	}
+}
+
+// WHO SIGNED IN IS READ ANEW WITH EACH REVISION, and by the node where somebody did,
+// however short ago it was read: a request goes out as whoever signed in last.
+func TestAModulesSignInIsReadAnew(t *testing.T) {
+	t.Parallel()
+	v := newClubVendor(t)
+	a, b, _ := clubNodes(t, v)
+	clubSignIn(t, v, b, b, "club")
+	first, err := a.ModuleSignIn(t.Context(), "club")
+	if err != nil || first == nil {
+		t.Fatalf("the first sign-in is %+v, %v", first, err)
+	}
+	clubSignIn(t, v, b, b, "club")
+	a.epoch.current.Store(revisedWith(t, a, clubInstalled, v.connections("crewlet"), moduletest.Clubs()))
+	second, err := a.ModuleSignIn(t.Context(), "club")
+	if err != nil || second == nil || second.ID == first.ID {
+		t.Errorf("after another sign-in and a revision it is %+v, %v; the first was %s", second, err, first.ID)
+	}
+	if err = clubAsks(t, a, "club"); err != nil {
+		t.Errorf("a request says %v", err)
+	}
+	was, err := b.ModuleSignIn(t.Context(), "club")
+	if err != nil || was == nil {
+		t.Fatalf("where it landed the sign-in is %+v, %v", was, err)
+	}
+	clubSignIn(t, v, a, b, "club")
+	is, err := b.ModuleSignIn(t.Context(), "club")
+	if err != nil || is == nil || is.ID == was.ID {
+		t.Errorf("where another landed it is %+v, %v; the one before was %s", is, err, was.ID)
+	}
+}
+
+// A CODE THAT ANOTHER SERVER GAVE IS NEVER SENT TO THIS ONE'S. An app may name itself with
+// more than the origin its file has.
+func TestAModulesSignInComesBackFromWhereItBegan(t *testing.T) {
+	t.Parallel()
+	v := newClubVendor(t)
+	a, b, _ := clubNodes(t, v)
+	for issuer, taken := range map[string]bool{"https://elsewhere.example.com": false, v.srv.URL + "/oauth": true} {
+		started, err := a.StartIntegrationSignIn(t.Context(), "club", signingJane)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, asked := v.allows(t, started.AuthorizeURL)
+		_, err = b.CompleteSignIn(t.Context(), SignInLanding{State: asked.Get("state"), Code: code, Issuer: issuer})
+		if _, refused := errors.AsType[*SignInRefusal](err); refused == taken || taken && err != nil {
+			t.Errorf("back from %s it says %v", issuer, err)
+		}
+		_, found, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.IntegrationGrantFamily, "club")
+		if err != nil || found != taken {
+			t.Errorf("back from %s somebody is signed in: %t, %v", issuer, found, err)
+		}
+		if _, err = a.SignOutIntegration(t.Context(), "club", signingJane); taken && err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// ONLY AN ADDRESS THAT THE COMPANY GAVE MAY BE ON ITS OWN NETWORK, and the app's secret goes
+// where the module's file says.
+func TestWhereAModulesSignInIsSent(t *testing.T) {
+	in := connection.SignIn{Authorize: "https://club.example.com/authorize", Token: "https://id.example.com/token"}
+	for name, c := range map[string]struct {
+		change func(*connection.SignIn)
+		server string
+		method string
+	}{
+		"the vendor's own address": {func(*connection.SignIn) {}, "", "client_secret_basic"},
+		"the company's":            {func(in *connection.SignIn) { in.Given = true }, "https://id.example.com", "client_secret_basic"},
+		"the secret in the form":   {func(in *connection.SignIn) { in.InForm = true }, "", "client_secret_post"},
+	} {
+		one := in
+		c.change(&one)
+		ep := endpointsOf(&one)
+		if ep.Server != c.server || !slices.Equal(ep.TokenAuthMethods, []string{c.method}) || ep.Issuer != "https://club.example.com" {
+			t.Errorf("%s: it is sent to %+v", name, ep)
+		}
+	}
 }
 
 // NOTHING IS SENT WITH A SIGN-IN THAT WAS MADE AS ANOTHER APP, OR SOMEWHERE ELSE: what the
@@ -312,6 +502,10 @@ func TestAModulesSignInIsHeldBackOnceTheSetupChanged(t *testing.T) {
 	v, elsewhere := newClubVendor(t), newClubVendor(t)
 	a, b, _ := clubNodes(t, v)
 	clubSignIn(t, v, a, b, "club")
+	begun, err := a.ModuleSignIn(t.Context(), "club")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, integrations := range map[string]string{
 		"another app":     v.connections("another"),
 		"another address": elsewhere.connections("crewlet"),
@@ -323,6 +517,15 @@ func TestAModulesSignInIsHeldBackOnceTheSetupChanged(t *testing.T) {
 		if why, over := errors.AsType[*call.Over](clubAsks(t, a, "club")); !over || !why.Changed {
 			t.Errorf("%s: a request went out with it", name)
 		}
+		if _, err = begun.Token(t.Context()); !clubIsOver(err, call.Over{Changed: true}) {
+			t.Errorf("%s: a request that had begun gets %v", name, err)
+		}
+	}
+	// WITH ITS APP TAKEN OUT there is nothing to sign in as, so nobody is.
+	a.epoch.current.Store(revisedWith(t, a, clubInstalled, "integrations:\n  club: {settings: {url: \""+v.srv.URL+
+		"\", client_secret: \"${SECRET}\"}}\n  club_shop: {base: club}\n", moduletest.Clubs()))
+	if standing, err := a.IntegrationSignedIn(t.Context(), "club"); standing || err != nil {
+		t.Errorf("without its app somebody is signed in: %t, %v", standing, err)
 	}
 	if read, _, _ := v.now(); read != 0 {
 		t.Errorf("the club was asked %d times", read)
@@ -367,6 +570,131 @@ func TestAModulesSignOutLeavesTheOthersAtTheApp(t *testing.T) {
 	}
 }
 
+// grantFleet is the fleet store unlistedGrants wraps: embedded as itself, the
+// field would hide the store's own Fleet.
+type grantFleet interface{ coord.Fleet }
+
+// SIGNING IN AGAIN ENDS NOTHING AT THE APP AND KEEPS NO OLD TOKEN: ending the one before
+// may end the new one too, so the new refresh token takes its place and it is held nowhere.
+//
+// Mutation: let a module's sign-in end the one that it replaces, and the club is asked to.
+func TestSigningInAtAModuleAgainEndsNothingAtTheApp(t *testing.T) {
+	t.Parallel()
+	v := newClubVendor(t)
+	a, b, _ := clubNodes(t, v)
+	held := func() string {
+		t.Helper()
+		row, found, err := fleetsecrets.New(a.backends.Fleet, a.cipher).Estate().Held(t.Context(), "integration/club/refresh")
+		var g sealedGrant
+		if err != nil || !found || json.Unmarshal([]byte(row.Value), &g) != nil || g.Refresh == "" {
+			t.Fatalf("what is sealed reads %+v, %t, %v", g, found, err)
+		}
+		return g.Refresh
+	}
+	clubSignIn(t, v, a, b, "club")
+	first := held()
+	clubSignIn(t, v, b, a, "club")
+	if _, _, revoked := v.now(); held() == first || len(revoked) != 0 {
+		t.Errorf("after another sign-in %q is held (it was %q), and the club was asked to end %q", held(), first, revoked)
+	}
+}
+
+// unsealed is a fleet that keeps no secret.
+type unsealed struct{ grantFleet }
+
+func (unsealed) CreateSecret(context.Context, coord.SecretRecord) (bool, error) {
+	return false, errors.New("the store did not answer")
+}
+
+func (unsealed) UpdateSecret(context.Context, coord.SecretRecord, uint64) (bool, error) {
+	return false, errors.New("the store did not answer")
+}
+
+// A SIGN-IN THAT COULD NOT BE KEPT IS ENDED AT THE APP ONLY WHERE THAT ENDS NO OTHER: beside
+// one that stands, its own from before or another's, it is left there and a person reads how
+// to end it, as they do where nobody can say what else would end.
+//
+// Mutation: have keepFresh answer "" always, and the shared cases are ended at the club.
+func TestAModulesSignInThatIsNotKeptEndsNoOther(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		stands string
+		unread bool
+		ended  int
+		says   string
+	}{
+		"alone":           {ended: 1},
+		"over its own":    {stands: "club", says: "since that would also end Acme Club's sign-in"},
+		"beside the shop": {stands: "club_shop", says: "since that would also end Acme Club Shop's sign-in"},
+		"others unread":   {unread: true, says: "since the other sign-ins could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := newClubVendor(t)
+			a, b, _ := clubNodes(t, v)
+			if tc.stands != "" {
+				clubSignIn(t, v, a, b, tc.stands)
+			}
+			started, err := a.StartIntegrationSignIn(t.Context(), "club", signingJane)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, asked := v.allows(t, started.AuthorizeURL)
+			b.backends.Fleet = unsealed{b.backends.Fleet}
+			if tc.unread {
+				b.backends.Fleet = unlistedGrants{b.backends.Fleet}
+			}
+			_, err = b.CompleteSignIn(t.Context(), SignInLanding{State: asked.Get("state"), Code: code})
+			no, refused := errors.AsType[*SignInRefusal](err)
+			if !refused || !strings.Contains(no.Reason, tc.says) ||
+				strings.Contains(no.Reason, "https://club.example.com/apps") != (tc.says != "") {
+				t.Errorf("it says %v, want how to end it %t", err, tc.says != "")
+			}
+			if _, _, revoked := v.now(); len(revoked) != tc.ended {
+				t.Errorf("the club was asked to end %q, want %d", revoked, tc.ended)
+			}
+			if s, err := a.IntegrationSignIn(t.Context(), started.SignIn.ID); err != nil || s.Status != coord.OAuthSignInFailed {
+				t.Errorf("the sign-in reads %s, %v", s.Status, err)
+			}
+			if tc.stands != "" && overAt(t, a, tc.stands) != nil {
+				t.Errorf("the sign-in at %s stands no more", tc.stands)
+			}
+		})
+	}
+}
+
+// unlistedGrants is a fleet that can't say which sign-ins there are.
+type unlistedGrants struct{ grantFleet }
+
+func (unlistedGrants) ListOAuthGrants(context.Context, coord.GrantFamily) ([]coord.OAuthGrant, error) {
+	return nil, errors.New("the store did not answer")
+}
+
+// ONLY A SIGN-IN THAT STANDS IS SPARED: one that the app renews no more keeps nobody from
+// ending another. Where nobody can say what else would end, nothing is ended.
+func TestAModulesSignOutCountsTheSignInsThatStand(t *testing.T) {
+	t.Parallel()
+	v := newClubVendor(t)
+	a, b, _ := clubNodes(t, v)
+	clubSignIn(t, v, a, b, "club")
+	clubSignIn(t, v, a, b, "club_shop")
+	v.set(func(v *clubVendor) { v.refuses = true })
+	if _, over := errors.AsType[*call.Over](clubAsks(t, a, "club_shop")); !over {
+		t.Fatal("the shop's sign-in stands")
+	}
+	v.set(func(v *clubVendor) { v.refuses = false })
+	b.backends.Fleet = unlistedGrants{b.backends.Fleet}
+	out, err := b.SignOutIntegration(t.Context(), "club", signingJane)
+	if _, _, revoked := v.now(); err != nil || out.Revocation != RevokeFailed || len(revoked) != 0 {
+		t.Errorf("with the others unread the sign-out is %+v, %v, and the club was asked to end %q", out, err, revoked)
+	}
+	clubSignIn(t, v, a, a, "club")
+	out, err = a.SignOutIntegration(t.Context(), "club", signingJane)
+	if _, _, revoked := v.now(); err != nil || out.Revocation != RevokedAtVendor || len(revoked) != 1 {
+		t.Errorf("beside one that is over the sign-out is %+v, %v, and the club was asked to end %q", out, err, revoked)
+	}
+}
+
 // A DISCONNECT ENDS THE SIGN-IN AS THE APP IT WAS MADE AS, which only the document from
 // before it names, and whose modules nobody has read yet. What nothing renews is ended by
 // the token itself.
@@ -399,7 +727,7 @@ func TestADisconnectEndsAModulesSignIn(t *testing.T) {
 	if _, _, revoked := v.now(); !slices.Equal(revoked, []string{"access_token"}) {
 		t.Errorf("the club was asked to end %q", revoked)
 	}
-	if _, found, err := a.IntegrationGrant(t.Context(), "club"); found || err != nil {
+	if _, found, err := a.backends.Fleet.OAuthGrant(t.Context(), coord.IntegrationGrantFamily, "club"); found || err != nil {
 		t.Errorf("the grant is still there: %t, %v", found, err)
 	}
 	if _, _, held, err := a.GiveUpIntegrationGrant(t.Context(), before, "github"); held || err != nil {

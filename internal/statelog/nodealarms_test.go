@@ -143,14 +143,48 @@ func TestNobodyIsGoneWhoCouldNotBeHeard(t *testing.T) {
 func TestNodesNobodyReadAreUnjudged(t *testing.T) {
 	t.Parallel()
 	kinds := statelog.KindsAbout(statelog.AboutNode)
-	if !slices.Equal(kinds, []statelog.Kind{statelog.KindNodeGone, statelog.KindNodeFailing}) {
+	if !slices.Equal(kinds, []statelog.Kind{statelog.KindNodeGone, statelog.KindNodeFailing, statelog.KindNodeRemovalWaits}) {
 		t.Fatalf("the kinds about a node are %v", kinds)
 	}
-	unread, read := statelog.Unjudged(statelog.Reading{}), statelog.Unjudged(statelog.Reading{NodesAt: nodesAt})
+	unread, read := statelog.Unjudged(statelog.Reading{}),
+		statelog.Unjudged(statelog.Reading{NodesAt: nodesAt, NodeRemovalsAt: nodesAt})
 	for _, kind := range kinds {
 		about := func(ref statelog.AlarmRef) bool { return ref.Kind == kind }
 		if !slices.ContainsFunc(unread, about) || slices.ContainsFunc(read, about) {
 			t.Errorf("%s: a reading of no nodes leaves %v unjudged, and one that read them %v", kind, unread, read)
+		}
+	}
+}
+
+// A REMOVAL IS SOMEBODY'S WORK ONCE IT HAS WAITED FOR LONGER THAN WHAT ENDS BY ITSELF, and only while it waits: one whose node
+// finishes its work for hours goes as it should. The alarm is about the node, says whether it leaves or comes back, and what for.
+//
+// Mutations: raise one that waits for nothing, or one a moment too soon; say that one taken back was removed; date it by the reading.
+func TestARemovalThatGetsNoFurtherIsRaised(t *testing.T) {
+	t.Parallel()
+	const grace = statelog.NodeRemovalGrace
+	since := nodesAt.Add(-40 * time.Minute)
+	for name, tc := range map[string]struct {
+		removal statelog.NodeRemovalCondition
+		says    string
+	}{
+		"it goes, for hours":      {statelog.NodeRemovalCondition{For: 5 * time.Hour}, ""},
+		"it waits for almost it":  {statelog.NodeRemovalCondition{Waits: "node-c is away", For: grace - time.Second}, ""},
+		"it waits for as long":    {statelog.NodeRemovalCondition{Waits: "node-c is away", For: grace}, "node-b was removed, and that has come no further for 30m: node-c is away"},
+		"it waits to come back":   {statelog.NodeRemovalCondition{Returns: true, Waits: "start it", For: 40 * time.Minute}, "node-b was taken back, and has come no further for 40m: start it"},
+		"it comes back by itself": {statelog.NodeRemovalCondition{Returns: true, For: 5 * time.Hour}, ""},
+	} {
+		tc.removal.Node, tc.removal.Since = "node-b", since
+		raised := statelog.Evaluate(statelog.Reading{NodeRemovals: []statelog.NodeRemovalCondition{tc.removal}, NodeRemovalsAt: nodesAt})
+		if tc.says == "" {
+			if len(raised) > 0 {
+				t.Errorf("%s: raised %+v", name, raised)
+			}
+			continue
+		}
+		if len(raised) != 1 || raised[0].Kind != statelog.KindNodeRemovalWaits || len(raised[0].Entries) != 1 ||
+			raised[0].Entries[0] != (statelog.AlarmEntry{Key: "node-b", Detail: tc.says, Since: since}) {
+			t.Errorf("%s: raised %+v, want of node-b, since %v: %q", name, raised, since, tc.says)
 		}
 	}
 }
