@@ -270,6 +270,11 @@ type ListQuery struct {
 	TraceID  string
 	Actor    string
 
+	// HideEmailActors leaves the rows of turns that held emails out of a list
+	// that Actor narrows. Whoever may not read those emails is not told who
+	// wrote them, and a filter that answered would tell them.
+	HideEmailActors bool
+
 	// MeetID selects the events of one meet, by the meet id every meet event
 	// carries: the promoted `meet_id` column and its partial index. It is
 	// what a meet's page and the event log narrowed to one meet ask.
@@ -968,6 +973,9 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 		}
 		where = append(where, expr)
 		args = append(args, failedArgs...)
+	}
+	if q.Actor != "" && q.HideEmailActors {
+		where = append(where, "NOT "+emailsExpr(col))
 	}
 	if q.Marked {
 		// A LITERAL, which is its partial index's own predicate: see addIndexed.
