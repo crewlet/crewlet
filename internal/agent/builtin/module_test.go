@@ -146,6 +146,7 @@ func TestWhatTheCheckTakesReachesTheAppAsItsKind(t *testing.T) {
 `
 	o, all := toolsOf(t, strings.Replace(moduletest.Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1)+
 		"  sent:\n    about: Sent.\n"+every+"    get: \"{company.url}/api/tickets\"\n"+
+		`    query: {text: "{args.text}", number: "{args.number}", toggle: "{args.toggle}", list: "{args.list}"}`+"\n"+
 		"  asked:\n    about: Asked.\n"+every+"    by: program\n    writes: false\n"+
 		"  held:\n    about: Held.\n"+every+"    by: program\n    asks: {for: admin}\n")
 	o.answer = &modulecall.Answer{Status: 200, Body: "done"}
