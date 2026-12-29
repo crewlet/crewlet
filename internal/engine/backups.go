@@ -307,7 +307,10 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		// trim hold and its announced backup point.
 		NodeID: e.Node().ID(),
 		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject,
-			Stream: e.ObjectsStream()},
+			// WHICH ONE IS SETTLED AT THE NODE'S START, so they all are in it still once a backup is taken.
+			Stream: func() (string, func(context.Context) error) {
+				return e.ObjectsStream(), func(context.Context) error { return nil }
+			}},
 		Keyring: records,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
