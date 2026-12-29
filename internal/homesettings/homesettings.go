@@ -279,7 +279,7 @@ func (r Run) Short(whole, cut, back Text) (paths []string) {
 		return nil
 	}
 	for _, one := range r.Tells(Texts{Home: whole, From: whole, Launched: whole, Now: cut}) {
-		if had, has := r.entryAt(w, one.path), r.entryAt(b, one.path); had.set && !has.equal(had) && !(one.Out && has.set) {
+		if had, has := r.entryAt(w, one.path), r.entryAt(b, one.path); had.set && !has.equal(had) && (!one.Out || !has.set) {
 			paths = append(paths, one.Path)
 		}
 	}
