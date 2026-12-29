@@ -921,7 +921,7 @@ func (in ReportInputs) remedy(t Term) string {
 	switch t.Name {
 	case TermApplied:
 		return "A counted node is behind the rest, or its last position is on another history " +
-			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
+			"of this log. Bring it back, or remove it with `crewlet fleet remove` once you " +
 			"know it is not coming."
 	case TermMinHold:
 		return "A live hold pins the log's tail: a backup or a joining node is " +

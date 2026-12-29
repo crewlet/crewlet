@@ -529,8 +529,8 @@ func TestCopiesAreGivenUpOnceNoneMayBeTheLastWholeOne(t *testing.T) {
 	w.made("B")
 	w.looks(f, copiesPath, "1 of 3 have 3", "C=1")
 	w.made("C")
-	const waits = `2 of 3 have 3: "A" can't keep 1 copy: node-c is away, and may hold what the others lack: start it, or take it out of the ` +
-		"broker for good with `crewlet fleet broker remove`"
+	const waits = `2 of 3 have 3: "A" can't keep 1 copy: node-c is away, and may hold what the others lack: start it, or remove it for ` +
+		"good with `crewlet fleet remove`"
 	if next := w.looks(f, copiesPath, waits); next != fleetSettingsLook {
 		t.Errorf("it looks again after %s with nothing on its way, want %s", next, fleetSettingsLook)
 	}

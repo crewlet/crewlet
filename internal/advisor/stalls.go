@@ -156,7 +156,7 @@ var stallWords = map[Class]said{
 			"With several, each holds all of it, so it takes losing every one of them."},
 	ClassRemovalUnfinished: {"A server was removed only halfway.",
 		"Your company's logs no longer wait for it. The message broker does: it works while more than half " +
-			"of its members do, and counts this one among them until it's removed there too."},
+			"of its members do, and counts this one among them until it's removed from the fleet."},
 	ClassEngineDefect: {"Crewlet hit a bug in its own code.",
 		"The mistake is Crewlet's own, so it takes a new release to fix it. It can come back until one " +
 			"does, and the Crewlet team has not heard of it from your company."},

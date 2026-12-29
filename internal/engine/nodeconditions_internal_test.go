@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -48,8 +49,9 @@ func evictedOn(n int) logEvictions {
 // takes no writes says of nobody that they are gone.
 //
 // Mutation: go by one of the two alone, or by the earlier; measure the rows to now; list one that
-// runs, that every log has let go of, that starts for the first time, that was stopped, or the node
-// that reads; pass over one whose stop the record keeps no longer; take a node's word to have been
+// runs, that every log has let go of, that starts for the first time, that was stopped or removed, or
+// the node that reads; pass over one whose stop the record keeps no longer, or that somebody has back;
+// take a node's word to have been
 // written as it lapsed, or one that went as said by any other's term; say of one that nobody told
 // that somebody did.
 func TestWhoShouldRunAndDoesNot(t *testing.T) {
@@ -89,6 +91,7 @@ func TestWhoShouldRunAndDoesNot(t *testing.T) {
 		// forgotten is whether the record keeps that word no longer.
 		forgotten bool
 		evicted   int
+		removals  []coord.NodeRemoval
 		logs      int           // how many logs are said to count it
 		silent    time.Duration // none where it isn't one of them
 	}{
@@ -112,6 +115,10 @@ func TestWhoShouldRunAndDoesNot(t *testing.T) {
 		"it is evicted from every log":                      {row: time.Hour, evicted: carry, silent: none},
 		"it is evicted from every log and its engine tried": {row: time.Hour, evicted: carry, word: wrote(coord.AwayFailed, 30*time.Second, back), silent: none},
 		"somebody stopped it":                               {row: time.Hour, word: stopped(30 * time.Second), silent: none},
+		"somebody removes it":                               {row: time.Hour, removals: removalsAt("node-a", coord.RemovalMoves), silent: none},
+		"somebody removed it":                               {row: time.Hour, removals: removalsAt("node-a", coord.RemovalOut), silent: none},
+		"somebody removed another":                          {row: time.Hour, removals: removalsAt("node-c", coord.RemovalOut), logs: every, silent: time.Hour},
+		"somebody has it back":                              {row: time.Hour, removals: removalsAt("node-a", coord.RemovalReturns), logs: every, silent: time.Hour},
 		"and nothing answers for it":                        {row: 20 * day, word: stopped(-20 * day), silent: none},
 		"and nothing has for longer than that is kept":      {row: 40 * day, word: stopped(-coord.StoppedKept - time.Minute), forgotten: true, logs: every, silent: 40 * day},
 	} {
@@ -144,7 +151,7 @@ func TestWhoShouldRunAndDoesNot(t *testing.T) {
 					t.Fatal(err)
 				}
 				got, err := nodesRead{self: "node-b", rows: rows, rowsRead: true, where: &where, evicted: evictedOn(tc.evicted),
-					now: clockHere(), ttl: awayTTL, startWithin: 40 * time.Minute}.conditions()
+					removals: tc.removals, removalsRead: true, now: clockHere(), ttl: awayTTL, startWithin: 40 * time.Minute}.conditions()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -164,6 +171,11 @@ func TestWhoShouldRunAndDoesNot(t *testing.T) {
 	}
 }
 
+// removalsAt is the removal of node alone, at step.
+func removalsAt(node string, step coord.RemovalStep) []coord.NodeRemoval {
+	return []coord.NodeRemoval{{Node: node, Step: step}}
+}
+
 // sameCondition reports whether a and b say the same, wherever their instants were read.
 func sameCondition(a, b statelog.NodeCondition) bool {
 	same := a.Heard.Equal(b.Heard) && a.Since.Equal(b.Since) && a.FailedSince.Equal(b.FailedSince)
@@ -171,15 +183,16 @@ func sameCondition(a, b statelog.NodeCondition) bool {
 	return same && reflect.DeepEqual(a, b)
 }
 
-// NOBODY IS JUDGED BY A PART OF WHAT IS KEPT: where the register, the leases and the record, or whom
-// one log has evicted can't be read, the reading says that it gathered nobody, and what stood stands.
+// NOBODY IS JUDGED BY A PART OF WHAT IS KEPT: where the register, the leases and the record, whom one
+// log has evicted, or whom somebody removed can't be read, the reading says that it gathered nobody,
+// and what stood stands.
 //
 // Mutation: judge by what was read, or say of a failed read that it found nobody.
 func TestNobodyIsJudgedByAPart(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	whole := nodesRead{self: "node-b", rows: []coord.NodePositions{onEveryLog("node-b", 0), onEveryLog("node-a", time.Hour)},
-		rowsRead: true, where: &fleetWhere{}, evicted: evictedOn(0), now: clockHere(), ttl: awayTTL}
+		rowsRead: true, where: &fleetWhere{}, evicted: evictedOn(0), removalsRead: true, now: clockHere(), ttl: awayTTL}
 	for name, tc := range map[string]struct {
 		spoil func(*nodesRead)
 		read  bool
@@ -188,6 +201,7 @@ func TestNobodyIsJudgedByAPart(t *testing.T) {
 		"the register isn't":         {func(n *nodesRead) { n.rows, n.rowsRead = nil, false }, false},
 		"where the nodes are isn't":  {func(n *nodesRead) { n.where = nil }, false},
 		"whom one log evicted isn't": {func(n *nodesRead) { n.evicted = evictedOn(0); delete(n.evicted, "iam") }, false},
+		"who was removed isn't":      {func(n *nodesRead) { n.removalsRead = false }, false},
 	} {
 		n := whole
 		tc.spoil(&n)
@@ -196,6 +210,44 @@ func TestNobodyIsJudgedByAPart(t *testing.T) {
 		if read := !out.NodesAt.IsZero(); read != tc.read || len(out.Nodes) != map[bool]int{true: 1}[tc.read] {
 			t.Errorf("%s: the reading holds %+v as of %v, want them judged: %v", name, out.Nodes, out.NodesAt, tc.read)
 		}
+	}
+}
+
+// A REMOVAL IS SAID TO WAIT ONLY WHERE SOMEBODY CAN SEE TO IT: each that isn't over is said with what it waits for itself, which is nothing for
+// one that only comes after another, or that is on its way. One that is out is over, and where they can't be read nobody is said to have none.
+//
+// Mutation: say it of one that is out, or of the first alone; have one wait for the one before it; count from now; take a read that failed
+// for one that found none.
+func TestOnlyARemovalThatSomebodyCanSeeToIsSaidToWait(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	since := fleettime.StoredStarted(now.Add(-40 * time.Minute))
+	is := func(node string, step coord.RemovalStep, waits string) coord.NodeRemoval {
+		return coord.NodeRemoval{Node: node, Step: step, Waits: waits, Since: since}
+	}
+	after := is("node-3", coord.RemovalMoves, "")
+	after.Behind = "node-2"
+	read := nodesRead{self: "node-b", removalsRead: true, now: clockHere(), removals: []coord.NodeRemoval{
+		is("node-0", coord.RemovalReturns, "start it"), is("node-1", coord.RemovalOut, ""), is("node-2", coord.RemovalStops, "ceo still works there"),
+		after, is("node-4", coord.RemovalReturns, "")}}
+	var out statelog.Reading
+	read.reading(now, &out)
+	var said []statelog.NodeRemovalCondition
+	for _, one := range out.NodeRemovals {
+		if one.For < 40*time.Minute || one.For > 41*time.Minute || !one.Since.Equal(since.Shown()) {
+			t.Errorf("%s has stood like that for %v since %v, want 40 minutes since %v", one.Node, one.For, one.Since, since.Shown())
+		}
+		one.For, one.Since = 0, time.Time{}
+		said = append(said, one)
+	}
+	want := []statelog.NodeRemovalCondition{{Node: "node-0", Returns: true, Waits: "start it"}, {Node: "node-2", Waits: "ceo still works there"},
+		{Node: "node-3"}, {Node: "node-4", Returns: true}}
+	if !slices.Equal(said, want) || !out.NodeRemovalsAt.Equal(now) {
+		t.Errorf("those that aren't over are %+v as of %v, want %+v as of %v", said, out.NodeRemovalsAt, want, now)
+	}
+	read.removalsRead, out = false, statelog.Reading{}
+	if read.reading(now, &out); len(out.NodeRemovals) != 0 || !out.NodeRemovalsAt.IsZero() {
+		t.Errorf("unread, they are %+v as of %v, want nobody judged", out.NodeRemovals, out.NodeRemovalsAt)
 	}
 }
 

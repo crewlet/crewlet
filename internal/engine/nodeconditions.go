@@ -13,10 +13,11 @@ import (
 )
 
 // THE NODES THAT SHOULD RUN AND DON'T, for the alarms about them (statelog's `node_gone` and
-// `node_failing`). NO NODE REMEMBERS WHAT IT SAW OF ANOTHER: how long nothing has come from one
-// is told by the stamps the stores put on what it wrote, and how its starts went by what each of
-// them left on the record of the nodes away ([awayKept.takeOver]). So every data node judges
-// alike, and one that has only just started as well as any other.
+// `node_failing`), and those whose removal waits for somebody (`node_removal_waits`). NO NODE
+// REMEMBERS WHAT IT SAW OF ANOTHER: how long nothing has come from one is told by the stamps the
+// stores put on what it wrote, and how its starts went by what each of them left on the record of
+// the nodes away ([awayKept.takeOver]). So every data node judges alike, and one that has only
+// just started as well as any other.
 
 // nodesRead is one reading of everything the nodes are judged by.
 type nodesRead struct {
@@ -29,7 +30,11 @@ type nodesRead struct {
 	where    *fleetWhere
 	// evicted is whom each log has evicted.
 	evicted logEvictions
-	now     fleettime.Clock
+	// removals is every node's removal there is, in the order they were asked for, and
+	// removalsRead whether they could be read.
+	removals     []coord.NodeRemoval
+	removalsRead bool
+	now          fleettime.Clock
 	// ttl is how long a node's word on the record of the nodes away stands.
 	ttl time.Duration
 	// startWithin is how long a node's start may take, the rejoin window.
@@ -46,14 +51,29 @@ func (n nodesRead) reading(now time.Time, out *statelog.Reading) {
 	if nodes, err := n.conditions(); err == nil {
 		out.Nodes, out.NodesAt = nodes, now
 	}
+	if n.removalsRead {
+		out.NodeRemovals, out.NodeRemovalsAt = n.removalConditions(), now
+	}
+}
+
+// removalConditions is each removal that isn't over. One that only comes after another waits for nothing itself
+// ([coord.NodeRemoval.Behind]).
+func (n nodesRead) removalConditions() (out []statelog.NodeRemovalCondition) {
+	for _, is := range n.removals {
+		if is.Step != coord.RemovalOut {
+			out = append(out, statelog.NodeRemovalCondition{Node: is.Node, Returns: is.Step == coord.RemovalReturns, Waits: is.Waits,
+				For: is.Since.Age(n.now), Since: is.Since.Shown()})
+		}
+	}
+	return out
 }
 
 // conditions is every other node that should run and whose engine doesn't, by id: each that a log
 // still counts, and each that owes its return ([coord.NodesAway.Now]), unless every log has let
-// go of it, or somebody stopped it. A node that starts for the first time owes none: somebody is
-// adding it.
+// go of it, or somebody stopped or removed it. A node that starts for the first time owes none:
+// somebody is adding it.
 func (n nodesRead) conditions() ([]statelog.NodeCondition, error) {
-	if !n.rowsRead || n.where == nil {
+	if !n.rowsRead || n.where == nil || !n.removalsRead {
 		return nil, errNodesUnread
 	}
 	waiting, removed, err := n.evicted.waitingFor(n.rows)
@@ -85,7 +105,8 @@ func (n nodesRead) conditions() ([]statelog.NodeCondition, error) {
 	maps.DeleteFunc(should, func(node string, _ statelog.NodeCondition) bool {
 		_, runs := n.where.nodes[node].engine()
 		_, stopped := n.where.stopped[node]
-		return runs || stopped || removed[node] || node == n.self
+		return runs || stopped || removed[node] || node == n.self || slices.ContainsFunc(n.removals,
+			func(is coord.NodeRemoval) bool { return is.Node == node && is.Step != coord.RemovalReturns })
 	})
 	out := slices.SortedFunc(maps.Values(should), func(a, b statelog.NodeCondition) int {
 		return strings.Compare(a.Node, b.Node)

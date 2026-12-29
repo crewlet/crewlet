@@ -101,7 +101,8 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	registry := queries.NewRegistry()
 	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, NodeStatuses: plane, SeatUses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
-		FleetNodes: &fakeFleetNodes{away: []engine.AwayNode{wholeAwayNode(at)}},
+		FleetNodes:   &fakeFleetNodes{away: []engine.AwayNode{wholeAwayNode(at)}},
+		NodeRemovals: &fakeNodeRemovals{removals: []engine.NodeRemovalView{wholeNodeRemoval(at)}},
 		// AND ONE ALARM ABOUT A TOOL SERVER, which is no node's.
 		AlarmRuns: func() *coord.AlarmRuns {
 			return &coord.AlarmRuns{Runs: []coord.AlarmRun{{Kind: "mcp_server_failing", Entry: "linear",
@@ -159,6 +160,15 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 		firstEntry(t, rendered, "seats")["last_runs"])
 	holdEveryField(t, "the boxes on Kubernetes", documented["box_pods"], rendered["box_pods"])
 	holdEveryField(t, "a node away", documented["away"], rendered["away"])
+	holdEveryField(t, "a removed node", documented["removals"], rendered["removals"])
+}
+
+// wholeNodeRemoval is a node's removal with everything there is to say of one, none of it zero, as [wholeAwayNode] is
+// of a node away.
+func wholeNodeRemoval(at time.Time) engine.NodeRemovalView {
+	return engine.NodeRemovalView{Node: "core-3", Step: coord.RemovalMoves, By: "jane-founder", ByKind: iam.ActorHuman,
+		OperatorID: "session:0f3c", At: at, Now: true, WithoutRoles: true, WithoutCopies: true, StaysOut: true, Copies: 12, Since: at,
+		Waits: "core-3 is down, and nothing else has a copy of CREWLET_TRACKER_LOG", Unless: coord.LosesCopies, Behind: "core-2"}
 }
 
 // wholeAwayNode is a node away with everything there is to say of one, none of it zero,
@@ -201,14 +211,14 @@ func wholeReading(at time.Time) *machine.Reading {
 		System: machine.System{OS: "Debian GNU/Linux 12", Kernel: "Linux 6.8", Arch: "arm64", BootedAt: at}}
 }
 
-// EVERYTHING THERE IS TO GIVE IS IN [wholeReading], [wholeBoxPods] AND [wholeAwayNode],
-// so the reference is held to all of it: a field added to [machine.Reading],
-// [coord.BoxPods] or [engine.AwayNode] is one the example has to name too.
+// EVERYTHING THERE IS TO GIVE IS IN [wholeReading], [wholeBoxPods], [wholeAwayNode] AND
+// [wholeNodeRemoval], so the reference is held to all of it: a field added to [machine.Reading],
+// [coord.BoxPods], [engine.AwayNode] or [engine.NodeRemovalView] is one the example has to name too.
 func TestTheReferencesReadingsHaveEveryFigure(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	for name, whole := range map[string]any{"wholeReading": *wholeReading(now), "wholeBoxPods": *wholeBoxPods(now),
-		"wholeAwayNode": wholeAwayNode(now)} {
+		"wholeAwayNode": wholeAwayNode(now), "wholeNodeRemoval": wholeNodeRemoval(now)} {
 		for path, v := range leaves(reflect.ValueOf(whole)) {
 			if v.IsZero() {
 				t.Errorf("%s leaves %s out, so the reference's example is never held to it", name, path)
