@@ -192,9 +192,9 @@ func TestAPutThatIsNotFoundIsRefused(t *testing.T) {
 }
 
 // WHAT A CLIENT PUT ITSELF IS ASKED OF AS WELL, of the backend that has it: the address it was given names the one that new objects went
-// into then. One that nobody has, or of which nobody can say, isn't found.
+// into then, where nobody may look any more. One that nobody has, or of which nobody can say, isn't found.
 //
-// Mutation: ask of where new objects go; answer for one that nobody has.
+// Mutation: ask of where new objects go; take it to be in the only one that is left; answer for one that nobody has.
 func TestAClientsOwnUploadIsAskedOfWhereItIs(t *testing.T) {
 	t.Parallel()
 	old, next := memobj.New(), memobj.New()
@@ -207,6 +207,11 @@ func TestAClientsOwnUploadIsAskedOfWhereItIs(t *testing.T) {
 	if err := s.Landed(t.Context(), o); err != nil || len(h.asked) != 2 || h.asked[1].at != objstore.Backend(old) {
 		t.Errorf("one while nobody moves them: %v after asking %+v", err, h.asked)
 	}
+	h.say(next)
+	if err := s.Landed(t.Context(), o); !errors.Is(err, objstore.ErrNotFound) || len(h.asked) != 2 {
+		t.Errorf("one that was put where they were before: %v after asking %+v", err, h.asked)
+	}
+	h.say(old)
 	h.late = func(objstore.Backend) error { return errUnreachable }
 	if err := s.Landed(t.Context(), o); !errors.Is(err, objstore.ErrUnanswered) {
 		t.Errorf("one of which nobody can say: %v", err)

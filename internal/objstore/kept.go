@@ -72,15 +72,16 @@ func (s *Store) reads(of func(Backend) getter) getter {
 
 // Landed is asked of o, which a client put itself where [Store.PresignPut] signed it an address, before anything names
 // it: nil where it is found as long as it is named, as [Store.Put] asks of its own.
+//
+// IT LOOKS EVERY TIME, also where all objects are in one backend: the client may have put this one where they were as its
+// address was signed, once they had all been moved from there.
 func (s *Store) Landed(ctx context.Context, o Object) error {
-	at, alone := s.alone()
-	if !alone {
-		err := s.wherever(func(b Backend) error { at = b; _, err := b.Stat(ctx, o.Key.Name()); return err })
-		if err != nil {
-			return fmt.Errorf("objstore: find %s where a client put it: %w", o.Key, err)
-		}
+	var at Backend
+	err := s.wherever(func(b Backend) error { at = b; _, err := b.Stat(ctx, o.Key.Name()); return err })
+	if err != nil {
+		return fmt.Errorf("objstore: find %s where a client put it: %w", o.Key, err)
 	}
-	if err := s.keeping.Landed(ctx, at); err != nil {
+	if err = s.keeping.Landed(ctx, at); err != nil {
 		return untaken(ctx, err)
 	}
 	return nil
