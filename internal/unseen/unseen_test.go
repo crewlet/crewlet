@@ -1,4 +1,4 @@
-package mailtext_test
+package unseen_test
 
 import (
 	"crypto/sha256"
@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 const (
@@ -71,7 +71,7 @@ func TestAnUnseenSignStaysOnlyWhereItChangesWhatIsShown(t *testing.T) {
 		{"letters that never touch", "a" + parts + "b" + joins + "c א" + parts + "ב я" + joins + "я 漢" + joins + "字 か" + parts + "な",
 			parts + joins + parts + joins + joins + parts, ""},
 	} {
-		got, needed := mailtext.UnseenIn(c.text), map[string]int{}
+		got, needed := unseen.In(c.text), map[string]int{}
 		for by := range strings.FieldsSeq(c.needed) {
 			needed[by]++
 		}
@@ -89,7 +89,7 @@ func TestBesideASCIINoUnseenSignIsNeeded(t *testing.T) {
 	t.Parallel()
 	const keys = "#*0123456789"
 	needed := func(before rune, c rune, behind rune) bool {
-		return mailtext.UnseenIn(string([]rune{before, c, behind})).Needless == ""
+		return unseen.In(string([]rune{before, c, behind})).Needless == ""
 	}
 	for before := range rune(utf8.RuneSelf) {
 		for behind := range rune(utf8.RuneSelf) {
@@ -105,7 +105,7 @@ func TestBesideASCIINoUnseenSignIsNeeded(t *testing.T) {
 	}
 	all := 0
 	for c := range rune(unicode.MaxRune) {
-		if mailtext.IsUnseen(c) {
+		if unseen.Is(c) {
 			if all++; needed('a', c, 'b') || needed('1', c, '2') || needed('=', c, '=') || needed(' ', c, ' ') || needed('\n', c, '\n') {
 				t.Errorf("U+%04X is needed in ASCII", c)
 			}
@@ -126,7 +126,7 @@ func TestTheListOfPicturesIsUnicodes(t *testing.T) {
 	var list strings.Builder
 	signs := 0
 	for c := range rune(unicode.MaxRune) {
-		if mailtext.UnseenIn(string(c)+"\ufe0f\u20e3").Needless == "" {
+		if unseen.In(string(c)+"\ufe0f\u20e3").Needless == "" {
 			signs++
 			fmt.Fprintf(&list, "%04X\n", c)
 		}
@@ -135,50 +135,4 @@ func TestTheListOfPicturesIsUnicodes(t *testing.T) {
 	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(list.String()))); got != want || signs != 371 {
 		t.Errorf("the %d signs have the digest %s, want those of Unicode 17.0", signs, got)
 	}
-}
-
-// Whatever somebody writes, a text has one form, and everything in it that nobody sees is told. Nothing
-// that shows is lost.
-func FuzzPlainText(f *testing.F) {
-	f.Add("Hello Tom,\r\n\r\nPlan B costs\u00a0€49. \t\r\n")
-	f.Add("می" + parts + "خواهم क्" + joins + "ष ❤" + drawn + joins + "🔥 1" + drawn + "\u20e3")
-	f.Add("\x01\u200b\ufe0e" + parts + joins + drawn + drawn + "\xff\u2028 \n\u034f")
-	f.Add("ന്" + joins + "\x00क" + joins + "्" + parts + "ّ" + parts + "ب")
-	f.Fuzz(func(t *testing.T, text string) {
-		shows := func(text string) string {
-			return strings.Map(func(c rune) rune {
-				if unicode.IsSpace(c) || unicode.IsControl(c) || mailtext.IsUnseen(c) || c == '\u2800' {
-					return -1
-				}
-				return c
-			}, strings.ToValidUTF8(text, "\ufffd"))
-		}
-		plain := mailtext.PlainText(text)
-		if again := mailtext.PlainText(plain); again != plain {
-			t.Errorf("%+q becomes %+q the second time", plain, again)
-		}
-		if shows(plain) != shows(text) {
-			t.Errorf("%+q shows something else as %+q", text, plain)
-		}
-		unseen, told := mailtext.UnseenIn(plain), 0
-		for _, n := range unseen.Needed {
-			told += n
-		}
-		if there := strings.Count(strings.Map(func(c rune) rune {
-			if mailtext.IsUnseen(c) {
-				return 'x'
-			}
-			return -1
-		}, plain), "x"); unseen.Needless != "" || told != there {
-			t.Errorf("of %d unseen signs in %+q %d are told, and %+q is needless", there, plain, told, unseen.Needless)
-		}
-		for line := range strings.SplitSeq(plain, "\n") {
-			if strings.TrimRight(line, " \t") != line {
-				t.Errorf("a line of %+q ends in a blank", plain)
-			}
-		}
-		if one := mailtext.OneLine(text); mailtext.OneLine(one) != one || mailtext.PlainText(one) != one {
-			t.Errorf("%+q as a line is %+q, which has another form", text, one)
-		}
-	})
 }

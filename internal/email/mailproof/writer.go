@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // maxName is how much of a writer's name is handed on: as much as an address may take,
@@ -73,7 +74,7 @@ const (
 func another(writer mailtext.Address, texts ...string) mailtext.Address {
 	for _, text := range texts {
 		text = strings.Map(func(r rune) rune {
-			if mailtext.IsUnseen(r) {
+			if unseen.Is(r) {
 				return -1
 			}
 			return r
@@ -98,7 +99,7 @@ func another(writer mailtext.Address, texts ...string) mailtext.Address {
 
 // visible is text as a person sees it, on one line. A sign that nobody sees can hide words from a
 // person and show them to a program, so it stays only where the letters or the pictures beside it are
-// drawn by it, as in many a name ([mailtext.WithoutUnseen]). Nothing in it passes for a remark of the
+// drawn by it, as in many a name ([unseen.WithoutNeedless]). Nothing in it passes for a remark of the
 // engine's ([mailtext.Unmarked]).
 func visible(text string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
@@ -106,5 +107,5 @@ func visible(text string) string {
 			return ' '
 		}
 		return mailtext.Unmarked(r)
-	}, mailtext.WithoutUnseen(text)))
+	}, unseen.WithoutNeedless(text)))
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
@@ -208,8 +209,8 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	if chosen(l) {
 		text, theirName = markTo+l.To.Address.String()+"\n"+text, nil
 	}
-	unseen := utf8.RuneCountInString(l.Body.Unseen)
-	said := textcut.Within(mailtext.Letters(l.Body.Unseen), maxOrder) // as much as is shown of an order
+	hidden := utf8.RuneCountInString(l.Body.Unseen)
+	said := textcut.Within(unseen.Letters(l.Body.Unseen), maxOrder) // as much as is shown of an order
 	var given []answer
 	var more int
 	if l.To.Who != email.WhoPerson {
@@ -240,8 +241,8 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 		from = nil
 	}
 	shown := marked(text, theirs, from)
-	if unseen > 0 {
-		shown = fmt.Sprintf(markUnseen, unseen) + " " + marked(said, theirs, from) + "\n\n" + shown
+	if hidden > 0 {
+		shown = fmt.Sprintf(markUnseen, hidden) + " " + marked(said, theirs, from) + "\n\n" + shown
 	}
 	parts = append(parts, "The email:\n"+fence.Fence(b, shown))
 	for _, a := range given {

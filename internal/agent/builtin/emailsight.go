@@ -105,13 +105,13 @@ type EmailPast struct {
 func (p EmailPast) sees(ctx context.Context, turn *turnctx.Turn, tool string) (executorkeep.EmailSight, *tools.Result) {
 	sight, err := EmailSightOf(ctx, turn, p.EmailRights)
 	if err != nil {
-		return executorkeep.EmailSight{}, unseen(tool, "the emails in it", err)
+		return executorkeep.EmailSight{}, undecided(tool, "the emails in it", err)
 	}
 	return sight, nil
 }
 
-// unseen is why tool shows nothing now: that whoever the turn works for may see it can't be told.
-func unseen(tool, what string, err error) *tools.Result {
+// undecided is why tool shows nothing now: that whoever the turn works for may see it can't be told.
+func undecided(tool, what string, err error) *tools.Result {
 	r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, err), tool+" shows nothing now: whether "+
 		"whoever this turn works for may see "+what+" can't be told. Try again shortly.")
 	return &r

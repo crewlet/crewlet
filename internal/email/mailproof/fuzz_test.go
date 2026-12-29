@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // asRead is what a reader takes from a message, as far as a signature in the relaxed form
@@ -112,7 +113,7 @@ func FuzzWritersName(f *testing.F) {
 	f.Add(strings.Repeat("a", 248) + "\U0001f469\u200d\U0001f467")
 	f.Fuzz(func(t *testing.T, name string) {
 		r := check(t, dns(nil), from(""), "From: "+mime.BEncoding.Encode("utf-8", name)+" <ada@example.com>\r\n\r\n")
-		if mailtext.UnseenIn(r.Name).Needless != "" || strings.ContainsFunc(r.Name, func(c rune) bool { return unicode.IsControl(c) || mailtext.Unmarked(c) != c }) {
+		if unseen.In(r.Name).Needless != "" || strings.ContainsFunc(r.Name, func(c rune) bool { return unicode.IsControl(c) || mailtext.Unmarked(c) != c }) {
 			t.Errorf("%+q is called %+q", name, r.Name)
 		}
 	})

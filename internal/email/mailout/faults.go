@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 const (
@@ -61,7 +62,7 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 // allSeen is text without the signs that nobody sees, also where an alphabet needs them.
 func allSeen(text string) string {
 	return strings.Map(func(r rune) rune {
-		if mailtext.IsUnseen(r) {
+		if unseen.Is(r) {
 			return -1
 		}
 		return r

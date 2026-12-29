@@ -528,7 +528,7 @@ type Body struct {
 	// words in one that goes out, in the one form that everybody has them in ([mailtext.PlainText]).
 	Text string `untrusted:"fence"`
 	// Unseen is the signs that nobody sees which the agent had written among them and nothing needs, one
-	// behind the other ([mailtext.Unseen]). None of them leaves, and the check is told of all.
+	// behind the other (internal/unseen). None of them leaves, and the check is told of all.
 	Unseen string `untrusted:"fence"`
 	// Order is who asked for an email that goes out, and for what. NONE OF IT IS AN OUTSIDER'S:
 	// what whoever asked only quoted or forwarded is in Forwarded, which its check compares the

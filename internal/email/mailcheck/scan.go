@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // The signs around a remark of the engine's in a text, those of a reading copy. [plain] leaves none of
@@ -23,7 +24,7 @@ const (
 func plain(text string) string {
 	return strings.Map(func(c rune) rune {
 		switch {
-		case mailtext.IsUnseen(c):
+		case unseen.Is(c):
 			return -1
 		case unicode.IsControl(c) && c != '\n' && c != '\t':
 			return ' '
@@ -37,9 +38,9 @@ func plain(text string) string {
 // that has to count the words itself lets a text pass that has one behind every letter.
 func unseenIn(text string) string {
 	var in []string
-	needed := mailtext.UnseenIn(text).Needed
+	needed := unseen.In(text).Needed
 	for _, by := range slices.Sorted(maps.Keys(needed)) {
-		if by == mailtext.Emoji {
+		if by == unseen.Emoji {
 			in = append(in, fmt.Sprintf("%d in emoji", needed[by]))
 			continue
 		}
