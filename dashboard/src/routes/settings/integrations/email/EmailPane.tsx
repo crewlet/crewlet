@@ -283,7 +283,9 @@ function SwitchRefused({
   const problems = write.state.kind === "refused" ? write.state.problems : undefined;
   if (problems && problems.length > 0)
     return (
-      <Problems title="Email can’t be turned on yet" problems={placeProblems(problems).rest} />
+      <Callout variant="danger" title="Email can’t be turned on yet" live="assertive">
+        <Problems problems={placeProblems(problems).rest} />
+      </Callout>
     );
   return (
     <SettingWriteStatus

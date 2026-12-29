@@ -9,6 +9,7 @@
  * press it again.
  */
 
+import type { ReactNode } from "react";
 import { Button, Callout } from "@crewlethq/ui";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
 import { brings, ConfigWarnings } from "~/components/ConfigWarnings.tsx";
@@ -31,8 +32,8 @@ export function SettingWriteStatus({
    * control that has no Save button of its own to say it on (a switch).
    */
   answersWarning?: boolean;
-  /** A refusal in the form's own words, where it placed the engine's problems under its fields. */
-  refused?: string | undefined;
+  /** A refusal as the form says it, where it placed the engine's problems under its fields. */
+  refused?: ReactNode;
 }) {
   const { state } = write;
   return (

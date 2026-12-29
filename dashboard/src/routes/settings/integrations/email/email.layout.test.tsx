@@ -1,9 +1,11 @@
 // EMAIL'S PAGE, LAID OUT on a wide screen, a tablet and a phone in light and dark: nothing runs
-// out sideways, and the long key of a DNS entry is drawn whole.
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+// out sideways, and the long key of a DNS entry is drawn whole. And in the lower windows that
+// people have, a press that the engine refuses says so where it can be seen.
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { EmailStatusAnswer } from "~/contract/email.ts";
+import { REDACTED } from "~/lib/format.ts";
 import { modelEntry } from "~/routes/settings/models/fixtures.ts";
 import { ellipsed, overflowing } from "~/test/layout.tsx";
 import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
@@ -21,21 +23,29 @@ import {
   WAITING,
 } from "./fixtures.ts";
 
-function open(status: EmailStatusAnswer) {
-  const company = companyWith(status === UNSET ? undefined : EMAIL_SETTINGS);
+function open(
+  status: EmailStatusAnswer,
+  email: Record<string, unknown> | undefined = status === UNSET ? undefined : EMAIL_SETTINGS,
+) {
+  const company = companyWith(email);
   stubEngine((call) =>
-    call.path.includes("dry_run")
+    call.path === "/email/stop"
       ? engineAnswer(
-          refusal([
-            ["providers", "llm", "big", "run_in"],
-            "conflict",
-            "providers.llm.big.run_in: conflicting settings: email can't be on while the commands of an agent run on the engine's own machine, and `big` says `direct`",
-          ]),
-          400,
+          { error: "unavailable", detail: "The store that holds the stop can't be reached." },
+          503,
         )
-      : call.path === "/config"
-        ? engineAnswer(company, 200, { ETag: '"r1"' })
-        : engineAnswer({ tools: [], modules: [], external_url: null }, 200),
+      : call.path.includes("dry_run")
+        ? engineAnswer(
+            refusal([
+              ["providers", "llm", "big", "run_in"],
+              "conflict",
+              "providers.llm.big.run_in: conflicting settings: email can't be on while the commands of an agent run on the engine's own machine, and `big` says `direct`",
+            ]),
+            400,
+          )
+        : call.path === "/config"
+          ? engineAnswer(company, 200, { ETag: '"r1"' })
+          : engineAnswer({ tools: [], modules: [], external_url: null }, 200),
   );
   mountSettings(
     <Integrations kind="email" />,
@@ -136,5 +146,49 @@ describe.each(SIZES)("at %ipx in %s", (width, theme) => {
     const drawn = copy.closest(".crewlet-copyable")!;
     expect(drawn.textContent).toContain(key);
     expect(ellipsed(drawn)).toBe(false);
+  });
+});
+
+/** Everything here that can be refused: its button, how email stands, what is typed, the press. */
+const PRESSES: [string, EmailStatusAnswer, [field: RegExp, value: string] | null, string][] = [
+  ["Set up email", UNSET, [/^Contact/, "https://example.com/post"], "Save"],
+  ["Edit addresses", OPEN, [/^Contact/, "https://example.com/post"], "Save"],
+  ["Edit checks", OPEN, [/^What must never leave/, "Prices of next year."], "Save"],
+  ["Edit relay", OPEN, [/^Port/, "2525"], "Save"],
+  ["Edit budgets", OPEN, [/^A day/, "50"], "Save"],
+  ["Turn off email", OPEN, null, "Turn off email"],
+  ["Stop email", OPEN, [/^Why/, "A trial."], "Stop email"],
+  ["Let email go on", STOPPED, null, "Let email go on"],
+];
+const WHY = /run on the engine's own machine|holds the stop/;
+
+// A PRESS ANSWERED OUT OF SIGHT is one made again. Mutation: draw what a save came to at the end
+// of the sheet's body, and the reasons are below the window.
+describe.each([
+  [1440, 780],
+  [390, 740],
+])("in a window of %i by %i", (width, height) => {
+  test.each(PRESSES)("“%s”, refused, has the whole reason in view", async (...row) => {
+    const [name, status, typed, press] = row;
+    await page.viewport(width, height);
+    const relay = { host: "smtp.example.net", username: "example", password: REDACTED };
+    open(status, { ...EMAIL_SETTINGS, enabled: true, relay });
+    fireEvent.click(await screen.findByRole("button", { name }));
+    const cancel = await screen.findByRole("button", { name: "Cancel" });
+    const dialog = cancel.closest<HTMLElement>("[role='dialog'], [role='alertdialog']")!;
+    const body = dialog.querySelector(".crewlet-modal__body")!;
+    const foot = dialog.querySelector<HTMLElement>(".crewlet-modal__footer")!;
+    if (typed) {
+      const [field] = await within(dialog).findAllByLabelText(typed[0]);
+      fireEvent.change(field!, { target: { value: typed[1] } });
+    }
+    fireEvent.click(within(foot).getByRole("button", { name: press }));
+    const said = (await within(dialog).findByText(WHY)).closest(".crewlet-callout")!;
+    for (const at of [0, body.scrollHeight]) {
+      body.scrollTop = at;
+      const { top, bottom } = said.getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(body.getBoundingClientRect().top);
+      expect(bottom).toBeLessThanOrEqual(foot.getBoundingClientRect().top);
+    }
   });
 });

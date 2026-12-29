@@ -1,7 +1,7 @@
 /** The sentences and small parts that more than one piece of email's page draws. */
 
 import type { ReactNode } from "react";
-import { ButtonLink, Callout, NoticeList, StatusDot } from "@crewlethq/ui";
+import { ButtonLink, NoticeList, StatusDot } from "@crewlethq/ui";
 import { AtSignGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { MODELS_PATH, STRUCTURE_PATH } from "~/app/routes.ts";
@@ -96,33 +96,25 @@ function whereSet([first, second, third]: OtherProblem["at"]) {
 }
 
 /** What the settings refuse that belongs to no field on screen, each with where it is set. */
-export function Problems({
-  title,
-  problems,
-}: {
-  title: string;
-  problems: readonly OtherProblem[];
-}) {
+export function Problems({ problems }: { problems: readonly OtherProblem[] }) {
   return (
-    <Callout variant="danger" title={title} live="assertive">
-      <NoticeList
-        notices={problems.map(({ at, words }) => {
-          const where = whereSet(at);
-          return {
-            key: JSON.stringify([at, words]),
-            title: marked(words),
-            ...(where
-              ? {
-                  action: (
-                    <ButtonLink size="small" variant="secondary" href={href([...where.to])}>
-                      {where.open}
-                    </ButtonLink>
-                  ),
-                }
-              : {}),
-          };
-        })}
-      />
-    </Callout>
+    <NoticeList
+      notices={problems.map(({ at, words }) => {
+        const where = whereSet(at);
+        return {
+          key: JSON.stringify([at, words]),
+          title: marked(words),
+          ...(where
+            ? {
+                action: (
+                  <ButtonLink size="small" variant="secondary" href={href([...where.to])}>
+                    {where.open}
+                  </ButtonLink>
+                ),
+              }
+            : {}),
+        };
+      })}
+    />
   );
 }
