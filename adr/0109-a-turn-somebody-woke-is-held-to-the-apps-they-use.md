@@ -777,9 +777,10 @@ the turn starts and says so (`types.WordsUntold`), and writes to nobody first.
 
 **What that says holds for what the one who acted wrote, and for nothing else there.** A ticket's text
 may have been changed by anybody since it was opened, so in a later notice it is nobody's, and only what
-whoever acted wrote is an order (`notify.SalientMessage.ByActor`). What another of the company's agents
-said earlier in a chat there is none either, since the app doesn't say whom it wrote for
-(`notify.Message.WorkingForUntold`).
+whoever acted wrote is an order (`notify.SalientMessage.ByActor`). Of an agent that is a comment or a
+message alone (`notify.SalientMessage.Said`): what is asked is which work it had as it acted, and its
+ticket may be older. What another of the company's agents said earlier in a chat there is no order
+either, since the app doesn't say whom it wrote for (`notify.Message.WorkingForUntold`).
 
 **A run with such words is still known once it is over**, since a notice may come after the run's record
 is gone. Its ending keeps, before that, whose words they were and between when the run may have written

@@ -111,10 +111,11 @@ never as the agent says it: what the agent had said to them before, and what it
 noted for a turn it planned itself, stand apart from the order as the agent's own
 words. What a colleague only quotes or forwards is no order either, since somebody
 else wrote it, and the check doesn't get to read it. Of what another app brings only
-what whoever acted there wrote is an order. The text of a ticket that a colleague
-hands on is none, since anybody may have changed it by then: it counts as something
-the agent read, and so does a title or a reason that an agent wrote at work with an
-outsider's words.
+what whoever acted there wrote is an order, and of an agent only a comment or a
+message that it has just written. The text of a ticket that a colleague hands on is
+none, since anybody may have changed it by then: it counts as something the agent
+read, and so does a title or a reason that an agent wrote at work with an outsider's
+words.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a

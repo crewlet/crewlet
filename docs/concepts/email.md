@@ -225,7 +225,7 @@ What the agent itself had said there stands beside the order as its own words. S
 
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
-**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since anybody may have changed its title and its description by then. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there themselves is an order: a comment, or the description of a ticket that they open for the agent. So is an item of the company's own tracker, but not a title or a reason that an agent wrote with an outsider's words.
+**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since anybody may have changed its title and its description by then. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there themselves is an order: a comment, or the description of a ticket that they open for the agent. Of another agent only a comment or a message that it has just written is one, since its ticket may be from [work with an outsider's words](#whose-words-came-with-the-work). An item of the company's own tracker is an order too, but not a title or a reason that an agent wrote with such words.
 
 ### Whose words came with the work
 
