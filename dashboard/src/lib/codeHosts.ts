@@ -195,6 +195,23 @@ function fit(want: readonly string[], path: readonly string[]): Omit<CodePage, "
   return null;
 }
 
+/**
+ * The change to a repository of the company's that `url` is a page of, as one name for all
+ * of its pages, or null for any other address: what a room previews.
+ *
+ * THE ENGINE READS IT AGAIN AND DECIDES (`codehost.Hosts.Change`). This keeps the rest off
+ * a message, which carries few links.
+ */
+export function changeAt(url: URL, hosts: readonly LinkHost[]): string | null {
+  for (const host of codeHosts(hosts)) {
+    if (url.protocol !== addressOf(host.url)?.protocol) continue;
+    const page = pageAt(host, url);
+    const { href } = page?.form.change ? drawnPage(host, page) : { href: null };
+    if (href !== null) return href;
+  }
+  return null;
+}
+
 /** A repository's path as git clones it, `.git` behind its name, is the repository's. */
 function withoutGit(path: readonly string[]): readonly string[] {
   return path.map((part, i) => (i === path.length - 1 ? part.replace(/\.git$/u, "") : part));

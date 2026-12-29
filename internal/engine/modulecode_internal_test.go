@@ -208,7 +208,7 @@ func TestLinksToAModulesAppAreDrawnAsItSays(t *testing.T) {
 		at := "https://" + group + ".forge.example.com"
 		return ModuleLinks{Title: "Acme Forge", Logo: logo, Owners: []string{group}, Base: at, Forms: []module.Form{
 			{Address: at + "/{repository}/issues/{number}", Shown: "{repository}#{number}"},
-			{Address: at + "/{repository}/changes/{number}", Shown: "{repository}!{number}"},
+			{Address: at + "/{repository}/changes/{number}", Shown: "{repository}!{number}", Change: true},
 			{Address: at + "/{repository}/commits/{commit}", Shown: "{repository}@{commit}"},
 			{Address: at + "/{repository}", Shown: "{repository}"},
 		}}
