@@ -59,9 +59,11 @@ type objectStore struct {
 	collector        *loop
 	collectorStopped bool
 
-	// counter is the storage count's loop ([Engine.startStorageCount]),
+	// counter is the storage count's loop ([Engine.startStorageCount]) and
+	// mover the duty that moves the files ([Engine.filesMoveOver]), both
 	// started and stopped with the collector, over the same estates.
 	counter *loop
+	mover   *filesMoveDuty
 
 	// duty is the collector's state between the duty's turns. ATOMIC
 	// because the alarm tick reads it on another goroutine.
@@ -88,7 +90,7 @@ func (e *Engine) startObjects(ctx context.Context, storePath string) error {
 		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
 	e.objects = &objectStore{store: store, follows: startRunning(ctx, func(ctx context.Context) {
-		e.backends.Objects.Run(ctx, e.statusRowsMoved)
+		e.backends.Objects.Run(ctx, e.filesStatusMoved)
 	})}
 	if e.router != nil {
 		e.modules.Rows, e.modules.Objects = e.router.Artifacts(), store
@@ -281,11 +283,12 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 	if err != nil {
 		return err
 	}
-	c, err := e.newCollector(o.store, append(slices.Clone(refs), records...))
+	every, copies := append(slices.Clone(refs), records...), copiesNamedBy(refs)
+	c, err := e.newCollector(o.store, every)
 	if err != nil {
 		return fmt.Errorf("engine: the object collector: %w", err)
 	}
-	duty := newCollectorDuty(c, copiesNamedBy(refs), e.workerGiveBack(objectCollectorDuty))
+	duty := newCollectorDuty(c, copies, e.workerGiveBack(objectCollectorDuty))
 	o.duty.Store(duty)
 	claim := e.workerDuty(objectCollectorDuty, collectorDutyTTL)
 	wait := e.collectorWait
@@ -296,8 +299,12 @@ func (e *Engine) startObjectCollector(ctx context.Context, refs collect.Referenc
 		e.collectorTurn(ctx, claim, duty)
 		return collectorPoll
 	})
-	if e.backends != nil && e.backends.Fleet != nil {
-		o.counter = e.startStorageCount(ctx, refs)
+	o.counter = e.startStorageCount(ctx, refs)
+	if e.backends.Objects != nil {
+		if o.mover, err = e.filesMoveOver(every, copies); err != nil {
+			return err
+		}
+		o.mover.start(ctx)
 	}
 	return nil
 }
@@ -625,9 +632,10 @@ func (e *Engine) stopObjectCollector() {
 	}
 	o.collectorMu.Lock()
 	o.collectorStopped = true
-	l, counter := o.collector, o.counter
-	o.collector, o.counter = nil, nil
+	l, counter, mover := o.collector, o.counter, o.mover
+	o.collector, o.counter, o.mover = nil, nil, nil
 	o.collectorMu.Unlock()
+	mover.stop()
 	if l != nil {
 		l.stop()
 	}
