@@ -744,10 +744,12 @@ that agent's seat. Such work joins no run without them, and is no order there, a
 In a run that has them only the company's people order: what one of them writes to it lets it write
 first, and what an agent writes there is something it read.
 
-**One of the company's people ends it, and nobody else.** Words are on an item from the creation, wait,
-title, body or comment that an agent wrote with them until a person writes on that item, whatever they
-write. An agent's or the engine's write, an assignment included, ends nothing: what it wrote says
-nothing of what stands there. The words of a wait stay an outsider's for as long as the wait does.
+**One of the company's people ends it, and nobody else.** Words are on an item from whatever an agent
+wrote on it with them, but a mark, such as its status or the day it is due, until a person writes on
+that item, whatever they write. Its place among the items doesn't count, as its project, its parent or
+what it waits for: a change of another item gives it a new one too. An agent's or the engine's write,
+an assignment included, ends nothing: what it wrote says nothing of what stands there. The words of a
+wait stay an outsider's for as long as the wait does.
 
 **A title says for itself whose words it is**, on an item, a page, a change and an artifact: it stands
 in the notice of every later change, whoever makes that one. A notice says it of the title it carries

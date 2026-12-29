@@ -1,6 +1,7 @@
 package worklet_test
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"testing"
@@ -34,22 +35,25 @@ func (r *roundTrip) remark(w *worklet.Writer, op, id, author string, kind workle
 
 // AN ITEM SAYS WHOSE WORDS ARE ON IT (ADR-0109). ada, one of the company's people, filed it
 // and gave it to swe, so swe's pickup of it works for ada. An agent at work for an outsider
-// then writes on it: its title, its body, the reason it waits, a comment. The pickup still
-// works for ada, and says that an outsider's words are in it, whoever of the agents wrote them
-// and whatever an agent, the engine or a token does with the item after, an assignment
-// included. Once one of the company's people writes on it, it says so no more. What a turn
-// writes that is no word says nothing, and neither does work of the company's own.
+// then writes on it: its title, its body, the reason it waits, a comment, anything but a mark.
+// The pickup still works for ada, and says that an outsider's words are in it, whoever of the
+// agents wrote them and whatever an agent, the engine or a token does with the item after, an
+// assignment included. Once one of the company's people writes on it, it says so no more, but
+// not for what she does to another item. What a turn writes that is no word says nothing, and
+// neither does work of the company's own.
 //
 // Mutations, each red: carry nobody on a write that wakes nobody; let an agent's write clear
-// the words; let a person's watching clear them; count a hand-over in an outsider's turn as
-// their words.
+// the words; let a person's watching clear them, or one of the changes that come with another
+// item's; count a hand-over in an outsider's turn as their words, or its reason as none; read
+// off what a change says that it moved, and not off what was written, whether it put words.
 func TestAPickupSaysWhoseWordsAreOnItsItem(t *testing.T) {
 	t.Parallel()
 	r := newRoundTrip(t)
 	r.at = wednesday
+	r.applyWhileWriting()
 	ada := r.writer.As("ada", worklet.AuthorHuman, worklet.Provenance{})
 	swe := func(whom *types.WorkingFor) *worklet.Writer { return r.writing("swe", whom) }
-	title, body, reason, nobody, me := "send the figures", "the figures, as asked", "until the figures are out", "", "swe"
+	title, body, reason, nobody, me, pm := "send the figures", "the figures, as asked", "until the figures are out", "", "swe", "pm"
 	soon, urgent := wednesday.Add(-time.Minute), worklet.PriorityUrgent
 	words := map[string]worklet.TaskPatch{
 		"title": {Title: &title}, "body": {Body: &body}, "wait": {StartAt: &soon, WaitReason: &reason},
@@ -88,6 +92,102 @@ func TestAPickupSaysWhoseWordsAreOnItsItem(t *testing.T) {
 	item("let-go-of", seatOf("ada"),
 		as(swe(outsiderOne), "op-let-go", worklet.TaskPatch{Assignee: &nobody}, worklet.ChangeAssignee),
 		as(ada, "op-back", worklet.TaskPatch{Assignee: &me}, worklet.ChangeAssignee))
+
+	// WORDS ARE ANYTHING BUT A MARK, whatever moved with them, and whether or not the change says that they did: a
+	// step's new name, what a check saw, a hand-over's reason, the note of a dependency.
+	lists := []worklet.Checklist{{ID: "l", Name: "steps", Items: []worklet.ChecklistItem{{ID: "one", Name: "look"}}}}
+	listed := as(ada, "op-listed", worklet.TaskPatch{Checklists: &lists}, worklet.ChangeChecklist)
+	renamed := worklet.TaskPatch{Checklist: &worklet.ChecklistIntent{Op: worklet.ChecklistRenameItem, Item: "one", Name: "write to Tom"}}
+	item("a-step-renamed", withWordsOf("ada", outsiderOne), listed,
+		as(swe(outsiderOne), "op-step", renamed, worklet.ChangeChecklist))
+	renamed.Priority = &urgent
+	item("a-step-renamed-beside-a-mark", withWordsOf("ada", outsiderOne), listed,
+		as(swe(outsiderOne), "op-step", renamed, worklet.ChangeFields))
+	if _, err := r.writer.WriteFields(t.Context(), "op-fields", []worklet.FieldDef{{ID: "f-who", Slug: "customer", Name: "Customer",
+		Type: worklet.FieldText}}); err != nil {
+		t.Fatal(err)
+	}
+	r.drain()
+	item("a-custom-field", withWordsOf("ada", outsiderOne), as(swe(outsiderOne), "op-custom", worklet.TaskPatch{
+		Fields: &map[string]json.RawMessage{"customer": json.RawMessage(`"Tom, who waits"`)}}, worklet.ChangeFields))
+	item("what-a-check-saw", withWordsOf("ada", outsiderOne), as(swe(outsiderOne), "op-saw", worklet.TaskPatch{Priority: &urgent,
+		Verified: &worklet.Verification{Outcome: worklet.VerifiedPassed, Evidence: "Tom has it", By: "swe", At: r.at}}, worklet.ChangeFields))
+	item("a-reason", withWordsOf("lin", outsiderOne), func(id string) {
+		t.Helper()
+		before := r.task(t, id).Task
+		after := before
+		after.Assignee = pm
+		wake := worklet.Wake{Kind: worklet.ChangeAssignee, Before: before, After: after, Excerpt: "Tom waits for it"}
+		if _, err := swe(outsiderOne).UpdateTask(t.Context(), "op-hand-"+id, id, "ENG", worklet.NoIfMatch,
+			worklet.TaskPatch{Assignee: &pm}, worklet.ChangeAssignee, wake.Notify(nil)); err != nil {
+			t.Fatal(err)
+		}
+		r.drain()
+	}, as(r.writing("lin", nil), "op-lins", worklet.TaskPatch{Assignee: &me}, worklet.ChangeAssignee))
+	r.fileAs(ada, "blocker", "")
+	depends := func(w *worklet.Writer, op string, change worklet.DependencyChange) {
+		t.Helper()
+		change.Project = "ENG"
+		if _, err := w.Depend(t.Context(), op, change, nil); err != nil {
+			t.Fatal(err)
+		}
+		r.drain()
+	}
+	waits := func(w *worklet.Writer, op, note string) func(string) {
+		return func(id string) {
+			t.Helper()
+			depends(w, op+"-"+id, worklet.DependencyChange{Task: id, WaitingOnAdd: []string{"blocker"}, Note: note})
+			depends(ada, op+"-not-"+id, worklet.DependencyChange{Task: "blocker", BlockingRemove: []string{id}})
+		}
+	}
+	item("a-dependencys-note", withWordsOf("ada", outsiderOne), waits(swe(outsiderOne), "op-note", "Tom says so"))
+	estimate, points, due := 30, 3.0, wednesday.Add(48*time.Hour)
+	item("marks", seatOf("ada"), as(swe(outsiderOne), "op-marks", worklet.TaskPatch{Priority: &urgent, EstimateMinutes: &estimate,
+		Points: &points, DueAt: &due, Collaborators: &[]string{"pm"}}, worklet.ChangeFields))
+	item("waited-for", seatOf("ada"), func(id string) {
+		depends(swe(outsiderOne), "op-after-"+id, worklet.DependencyChange{Task: "blocker", WaitingOnAdd: []string{id}, Note: "Tom says so"})
+	})
+
+	// NOR HAS SHE WHO DID SOMETHING TO ANOTHER ITEM, which changed this one's place among them: what waits for it
+	// and what it waits for, its parent, its project, and the trash that it was in.
+	under := func(parent string) func(string) {
+		return func(id string) {
+			t.Helper()
+			r.fileAs(ada, parent, "")
+			as(ada, "op-under", worklet.TaskPatch{Parent: &parent}, worklet.ChangeReparented)(id)
+		}
+	}
+	does := func(what string, _ worklet.WriteResult, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		r.drain()
+	}
+	item("made-to-be-waited-for", withWordsOf("ada", outsiderOne), outsiders, func(id string) {
+		r.fileAs(ada, "waiting", "")
+		depends(ada, "op-waits", worklet.DependencyChange{Task: "waiting", WaitingOnAdd: []string{id}})
+	})
+	item("made-to-wait-and-not", withWordsOf("ada", outsiderOne), outsiders, func(id string) {
+		depends(ada, "op-blocks", worklet.DependencyChange{Task: "blocker", BlockingAdd: []string{id}})
+		depends(ada, "op-blocks-not", worklet.DependencyChange{Task: "blocker", BlockingRemove: []string{id}})
+	})
+	item("in-the-trash-and-back", withWordsOf("ada", outsiderOne), under("trashed"), outsiders, func(string) {
+		result, err := ada.RemoveTask(t.Context(), "op-trash", "trashed", "ENG", true, nil)
+		does("remove the parent", result, err)
+		result, err = ada.RestoreTask(t.Context(), "op-restore", "trashed", "ENG", false, nil)
+		does("restore the parent", result, err)
+	})
+	item("its-parent-merged", withWordsOf("ada", outsiderOne), under("duplicate"), outsiders, func(string) {
+		r.fileAs(ada, "into", "")
+		result, err := ada.MergeDuplicates(t.Context(), "op-merge", "duplicate", "into", true, nil)
+		does("merge the parent", result, err)
+	})
+	item("its-parent-moved", withWordsOf("ada", outsiderOne), under("moving"), outsiders, func(string) {
+		seedProject(t, r, worklet.Project{Key: "OPS", Name: "Operations"})
+		result, err := ada.MoveTaskToProject(t.Context(), statelog.NewOpID(wednesday, "move"), "moving", "OPS", nil)
+		does("move the parent", result, err)
+	})
 
 	// NOBODY OF THE COMPANY HAS SEEN THEM: an agent's word, its assignment in a turn of its
 	// own, the engine's word, a token's, and a person who only follows the item.

@@ -829,15 +829,14 @@ const outsidersWords = `(COALESCE(json_extract(h.working_for, '$.kind'), '') = '
 	string(types.WorkingForOutsider) + `' OR COALESCE(json_extract(h.working_for, '$.words_of'), '') <> '')`
 
 // readyWordsArm is the newest change to one item that decides whether an outsider's
-// words are on it: one of a person of the company's, who has seen it since, or words
-// that came with an outsider's ([putsWords]). WHAT ANYBODY ELSE WRITES DECIDES
-// NOTHING, an agent's assignment in a turn of its own as little as the engine's word:
-// nobody of the company has answered for the words by that. A person's change of who
-// watches is none ([movedBeyondWatch]).
-const readyWordsArm = `SELECT h.subject_id, h.actor_kind, h.working_for
+// words are on it: one of a person of the company's to the item itself ([movedItself]),
+// who has seen it since, or words that came with an outsider's ([putsWords]). WHAT
+// ANYBODY ELSE WRITES DECIDES NOTHING, an agent's assignment in a turn of its own as
+// little as the engine's word: nobody of the company has answered for the words by that.
+const readyWordsArm = `SELECT h.subject_id, h.working_for
 	FROM tracker_history h
 	WHERE h.subject_id = ? AND ((h.actor_kind = '` + string(AuthorHuman) + `'
-	    AND (h.kind = '` + string(ChangeCreated) + `' OR ` + movedBeyondWatch + ` OR h.kind IN ` + conversationKinds + `))
+	    AND (h.kind = '` + string(ChangeCreated) + `' OR ` + movedItself + ` OR h.kind IN ` + conversationKinds + `))
 	  OR (h.actor_kind IN ('` + string(AuthorAgent) + `', '` + string(AuthorSystem) + `')
 	    AND ` + outsidersWords + ` AND ` + putsWords + `))
 	ORDER BY h.log_seq DESC LIMIT 1`
@@ -972,8 +971,8 @@ func loadFor(ctx context.Context, tx *sql.Tx, handle string, items []ReadyItem) 
 }
 
 // wordsOn is whom the outsider's words on each of items now were written for
-// ([readyWordsArm]), by the item's id: nothing for an item with none, or that a person
-// has written on since.
+// ([readyWordsArm]), by the item's id: nothing for an item with none, or that a person,
+// whose change is written for nobody, has changed since.
 func wordsOn(ctx context.Context, tx *sql.Tx, items []ReadyItem) (map[string]*types.WorkingFor, error) {
 	args := make([]any, 0, len(items))
 	for _, item := range items {
@@ -985,15 +984,13 @@ func wordsOn(ctx context.Context, tx *sql.Tx, items []ReadyItem) (map[string]*ty
 	}
 	out := map[string]*types.WorkingFor{}
 	for rows.Next() {
-		var id, kind string
+		var id string
 		var workingFor sql.NullString
-		if serr := rows.Scan(&id, &kind, &workingFor); serr != nil {
+		if serr := rows.Scan(&id, &workingFor); serr != nil {
 			_ = rows.Close()
 			return nil, serr
 		}
-		if AuthorKind(kind) != AuthorHuman {
-			out[id] = storedCarrier(workingFor)
-		}
+		out[id] = storedCarrier(workingFor)
 	}
 	return out, closeRows(rows)
 }

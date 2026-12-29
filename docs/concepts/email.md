@@ -192,7 +192,7 @@ What the agent itself had said there stands beside the order as its own words. S
 
 An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. The agent hears that, and asks one of your people: what they write to it themselves is then the order.
 
-- **It lasts until one of your people writes on the item**, whatever they write. An agent's write doesn't end it.
+- **It lasts until one of your people writes on the item**, whatever they write. Moving it doesn't count, as to another project or under another item, since that happens to an item with others too. An agent's write doesn't end it either.
 - **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
 - **In an app of somebody else's**, such as Jira or an installed module's, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may then write first only where that was clean work. Where Crewlet can't tell, as once every run of then is gone, it may not, and hears why. If only the run that wrote is gone, Crewlet goes by the others that the agent had then.
 
