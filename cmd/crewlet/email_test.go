@@ -319,9 +319,8 @@ AT EACH SYSTEM THAT YOU LISTED, as the address its emails go to. Nobody else is 
 // WHAT BELONGS INTO THE DNS IS PRINTED TO BE PASTED, with email off too: its type, its name and its
 // value apart, each value alone on its line, the key in pieces as well, and behind the entries of
 // a kind whether they stand and what to do. The reverse name stands apart, as a name and with the
-// address it belongs to. A value that nobody knows here is said to be the address of the server, or
-// what the relay's own pages name. While there is no key yet to sign with nothing can be printed, and
-// it says that the entries come.
+// address it belongs to. In the place of a value that nobody knows here stands where to find it. While
+// there is no key yet to sign with nothing can be printed, and it says that the entries come.
 //
 // Mutation: print a value beside its name, the answer behind each entry of a kind, or the reverse
 // name among the domain's own; print nothing before there is a key.
@@ -329,7 +328,11 @@ func TestEmailStatusPrintsWhatBelongsIntoTheDNS(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
 	entry := func(test, kind, name, value string, answer coord.MailAnswer, split ...string) engine.EmailEntry {
-		return engine.EmailEntry{Entry: mailready.Entry{Test: test, Type: kind, Name: name, Value: value, Split: split},
+		find := ""
+		if value == "" {
+			find = "Where it is found for " + test + "."
+		}
+		return engine.EmailEntry{Entry: mailready.Entry{Test: test, Type: kind, Name: name, Value: value, Find: find, Split: split},
 			Answer: answer, Said: "What is said of " + test + "."}
 	}
 	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off."}}, Entries: []engine.EmailEntry{
@@ -356,11 +359,11 @@ A new entry can take an hour or longer to be seen.
         203.0.113.7
 
   A     mx.agents.example.com
-        (this server's public IPv4 address: its host shows it)
+        (Where it is found for a.)
         yes: What is said of a.
 
   TXT   agents.example.com
-        (what your relay's own pages say to enter for SPF, such as: v=spf1 include:ITS-NAME -all)
+        (Where it is found for spf.)
         no: What is said of spf.
 
   TXT   k1._domainkey.agents.example.com

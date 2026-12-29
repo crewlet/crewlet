@@ -75,9 +75,10 @@ type Entry struct {
 	// rented and not with the domain's own.
 	Type string `json:"type"`
 	Name string `json:"name"`
-	// Value is empty where nobody here knows it: in an A entry the server's address, and in the
-	// SPF entry what a relay's own pages ask for.
+	// Value is empty where nobody here knows it: in an A entry the address, and in the SPF entry what
+	// a relay's own pages ask for. Find then says where to find it, and nothing where there is one.
 	Value string `json:"value,omitempty"`
+	Find  string `json:"find,omitempty"`
 	// Split is a long Value in the pieces a TXT entry is made of, for a form that takes no
 	// longer one. Nil where Value is one piece.
 	Split []string `json:"split,omitempty"`
@@ -87,6 +88,13 @@ type Entry struct {
 func (e Entry) String() string {
 	return strings.TrimSpace(e.Type + " " + e.Name + " " + e.Value)
 }
+
+// Where the value of an entry is found that nobody here knows ([Entry.Find]).
+const (
+	findServer   = "This server's public IPv4 address: its host shows it."
+	findBalancer = "The public IPv4 address that email comes in at: your load balancer or the host of it shows it."
+	findRelay    = "What your relay's own pages say to enter for SPF, such as `v=spf1 include:ITS-NAME -all`."
+)
 
 // aPiece is the longest string of a TXT entry, whose length is one byte (RFC 1035 section
 // 3.3.14).
@@ -108,10 +116,9 @@ func Entries(w Want) []Entry {
 	if err != nil {
 		return nil
 	}
-	senders := spf(w)
 	out := append([]Entry{{Test: TestMX, Type: "MX", Name: w.Domain, Value: "10 " + w.Server + "."}}, leads(w)...)
 	out = append(out,
-		Entry{Test: TestSPF, Type: "TXT", Name: w.Domain, Value: senders, Split: split(senders)},
+		spf(w),
 		Entry{Test: TestDKIM, Type: "TXT", Name: selector + "._domainkey." + w.Domain, Value: key, Split: split(key)},
 		Entry{Test: TestDMARC, Type: "TXT", Name: "_dmarc." + w.Domain, Value: "v=DMARC1; p=reject; aspf=s"},
 		Entry{Test: TestCAA, Type: "CAA", Name: w.Domain, Value: `0 issue ";"`})
@@ -127,7 +134,10 @@ func Entries(w Want) []Entry {
 // leads is the A entries, one for each address, or one without where none is known. Where email
 // leaves by another name that one has the addresses, and nobody here knows the other's.
 func leads(w Want) []Entry {
-	none := []Entry{{Test: TestA, Type: "A", Name: w.Server}}
+	none := []Entry{{Test: TestA, Type: "A", Name: w.Server, Find: findServer}}
+	if w.apart() {
+		none[0].Find = findBalancer
+	}
 	if w.apart() && w.Relay != "" {
 		return none
 	}
@@ -137,31 +147,34 @@ func leads(w Want) []Entry {
 	}
 	switch {
 	case w.apart() && len(out) == 0:
-		return append(none, Entry{Test: TestA, Type: "A", Name: w.Outgoing})
+		return append(none, Entry{Test: TestA, Type: "A", Name: w.Outgoing, Find: findServer})
 	case w.apart() || len(out) == 0:
 		return append(none, out...)
 	}
 	return out
 }
 
-// spf is the SPF entry that lists the mail servers and nobody else, or "" for a relay, whose
-// servers its own pages name.
-func spf(w Want) string {
-	as := ""
+// spf is the SPF entry, which lists the mail servers and nobody else. It has no value behind a relay,
+// whose servers its own pages name.
+func spf(w Want) Entry {
+	e := Entry{Test: TestSPF, Type: "TXT", Name: w.Domain}
+	if w.Relay != "" {
+		e.Find = findRelay
+		return e
+	}
+	as, list := "", ""
 	if w.apart() {
 		as = neutral
 	}
-	switch {
-	case w.Relay != "":
-		return ""
-	case len(w.Addresses) == 0:
-		return "v=spf1 " + as + "a:" + w.Outgoing + " -all"
-	}
-	record := "v=spf1"
 	for _, address := range w.Addresses {
-		record += " " + as + "ip4:" + address.String()
+		list += " " + as + "ip4:" + address.String()
 	}
-	return record + " -all"
+	if list == "" {
+		list = " " + as + "a:" + w.Outgoing
+	}
+	e.Value = "v=spf1" + list + " -all"
+	e.Split = split(e.Value)
+	return e
 }
 
 // neutral is what SPF says of an address that proves nothing and is no forger's either (RFC 7208,

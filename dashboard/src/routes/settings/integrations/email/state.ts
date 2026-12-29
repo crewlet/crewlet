@@ -337,13 +337,6 @@ export function entriesByPlace(entries: readonly EmailEntry[]): {
   };
 }
 
-/** Where to find the value of an entry that no server knows. */
-export function unknownValue(entry: EmailEntry): string {
-  return entry.type === "A"
-    ? "This server’s public IPv4 address: its host shows it."
-    : "What your relay’s own pages say to enter for SPF.";
-}
-
 /**
  * An entry's value as a form takes it, "" where nobody knows it. A reverse name's form wants
  * it without the dot at its end.
@@ -356,7 +349,7 @@ export function entryValue(entry: EmailEntry): string {
 /** The entries as text, a line for each, for whoever looks after the DNS. */
 export function entriesText(entries: readonly EmailEntry[]): string {
   return entries
-    .map((e) => `${e.type} ${e.name} ${entryValue(e) || `(${unknownValue(e)})`}`)
+    .map((e) => `${e.type} ${e.name} ${entryValue(e) || `(${e.find ?? ""})`}`)
     .join("\n");
 }
 

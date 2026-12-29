@@ -897,8 +897,9 @@ describe("the DNS entries", () => {
 
   test("say where the value is found that no server knows, with nothing to copy", async () => {
     const { value: _, ...unknown } = ENTRIES.find((e) => e.test === "a")!;
-    await open({ ...OPEN, entries: [{ ...unknown, answer: "cant_tell" }] });
-    expect(await screen.findByText(/^This server’s public IPv4 address: its host/)).toBeTruthy();
+    const find = "This server's public IPv4 address: its host shows it.";
+    await open({ ...OPEN, entries: [{ ...unknown, find, answer: "cant_tell" }] });
+    expect(await screen.findByText(find)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Copy the value/ })).toBeNull();
   });
 

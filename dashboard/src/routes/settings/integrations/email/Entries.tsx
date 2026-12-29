@@ -17,7 +17,7 @@ import {
 import { CheckGlyph, CopyGlyph } from "@crewlethq/icons/glyphs";
 import { EMAIL_ADVICE_ENTRY, type EmailEntry } from "~/contract/email.ts";
 import { marked } from "~/ui/Problems.tsx";
-import { entriesByPlace, entriesText, entryValue, unknownValue } from "./state.ts";
+import { entriesByPlace, entriesText, entryValue } from "./state.ts";
 import { answerWords } from "./words.tsx";
 
 export function Entries({ entries }: { entries: readonly EmailEntry[] }) {
@@ -120,7 +120,7 @@ function EntryRow({ entry }: { entry: EmailEntry }) {
   );
   const items: DescriptionListEntry[] = [
     ["Name", copyable("the name", entry.name)],
-    ["Value", value ? copyable("the value", value) : unknownValue(entry)],
+    ["Value", value ? copyable("the value", value) : marked(entry.find ?? "")],
   ];
   return (
     <li className="int-issue int-email-entry">

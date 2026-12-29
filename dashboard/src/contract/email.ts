@@ -94,8 +94,9 @@ export interface EmailEntry {
   test: string;
   type: string;
   name: string;
-  /** Absent where nobody here knows it: its answer says where to find it. */
+  /** Absent where nobody here knows it, and then `find` says where to find it. */
   value?: string;
+  find?: string;
   /** A long value in its pieces, for a form that takes no longer one. */
   split?: string[];
   answer: EmailAnswer;

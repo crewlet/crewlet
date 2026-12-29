@@ -273,6 +273,43 @@ func TestWhatIsEntered(t *testing.T) {
 	}
 }
 
+// AN ENTRY WHOSE VALUE NOBODY HERE KNOWS SAYS WHERE TO FIND IT, and one that has its value says nothing of
+// that: a server's address is shown at its host, the one that email comes in at behind a load balancer by
+// that, and what lists a relay's servers stands on the relay's own pages.
+//
+// Mutation: leave the words away from one of them, or have a balancer's address looked for at the server.
+func TestAnUnknownValueIsFoundSomewhere(t *testing.T) {
+	t.Parallel()
+	comesIn, leaves, senders := "A "+theMX, "A out.agents.example.com", "TXT agents.example.com"
+	apart := func(w Want) Want { w.Outgoing = "out.agents.example.com"; return w }
+	relayed := func(w Want) Want { w.Relay = "smtp.relay.example"; return w }
+	for name, c := range map[string]struct {
+		w    Want
+		find map[string]string
+	}{
+		"a known address":             {want(one), nil},
+		"an unknown one":              {want(), map[string]string{comesIn: findServer}},
+		"behind a load balancer":      {apart(want(one)), map[string]string{comesIn: findBalancer}},
+		"behind one, all unknown":     {apart(want()), map[string]string{comesIn: findBalancer, leaves: findServer}},
+		"through a relay":             {relayed(want(one)), map[string]string{senders: findRelay}},
+		"through a relay, unknown":    {relayed(want()), map[string]string{comesIn: findServer, senders: findRelay}},
+		"through one, behind another": {relayed(apart(want())), map[string]string{comesIn: findBalancer, senders: findRelay}},
+	} {
+		got := map[string]string{}
+		for _, e := range Entries(c.w) {
+			if (e.Value == "") != (e.Find != "") {
+				t.Errorf("%s: an entry has the value %q, to be found %q", name, e.Value, e.Find)
+			}
+			if e.Find != "" {
+				got[e.String()] = e.Find
+			}
+		}
+		if !maps.Equal(got, c.find) {
+			t.Errorf("%s: what is to be found is %q, want %q", name, got, c.find)
+		}
+	}
+}
+
 // WHERE EMAIL LEAVES BY ANOTHER NAME IT LEAVES FROM AN ADDRESS THAT OTHERS CAN SEND FROM TOO, as that of a
 // cluster's gateway. So the SPF entry names it and proves nothing by it, and whoever else is there
 // doesn't pass for an agent. That name and its address lead to each other. Where email comes in nobody
@@ -521,7 +558,7 @@ func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
 	entries := Entries(w)
 	for i, e := range Entries(before) {
 		if e.Test == TestSPF {
-			e.Value = ""
+			e.Value, e.Find = "", findRelay
 		}
 		if last := i >= len(entries); last != (e.Type == "PTR") || !last && !reflect.DeepEqual(entries[i], e) {
 			t.Fatalf("behind a relay the entries are %+v", entries)

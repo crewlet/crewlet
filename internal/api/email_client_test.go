@@ -27,7 +27,7 @@ func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 	heldBothWays(t, "EmailStatusAnswer", reflect.TypeFor[queries.EmailStatus](), 12)
 	heldBothWays(t, "EmailOff", reflect.TypeFor[engine.EmailOff](), 3)
 	heldBothWays(t, "EmailStop", reflect.TypeFor[queries.EmailStop](), 6)
-	heldBothWays(t, "EmailEntry", reflect.TypeFor[engine.EmailEntry](), 7)
+	heldBothWays(t, "EmailEntry", reflect.TypeFor[engine.EmailEntry](), 8)
 	heldBothWays(t, "EmailSystem", reflect.TypeFor[engine.EmailSystem](), 4)
 	heldBothWays(t, "EmailWayIn", reflect.TypeFor[engine.EmailWayIn](), 4)
 	heldBothWays(t, "EmailRoom", reflect.TypeFor[engine.EmailRoom](), 7)

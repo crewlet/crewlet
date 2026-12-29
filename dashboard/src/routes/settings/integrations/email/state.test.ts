@@ -277,9 +277,9 @@ describe("the entries for the DNS", () => {
   });
 
   it("say where to find a value that no server knows", () => {
-    const { value: _, ...a } = ENTRIES[1]!;
+    const { value: _, ...a } = { ...ENTRIES[1]!, find: "Its host shows it." };
     expect(entryValue(a)).toBe("");
-    expect(entriesText([a])).toContain("public IPv4 address");
+    expect(entriesText([a])).toBe(`A ${a.name} (Its host shows it.)`);
   });
 });
 
