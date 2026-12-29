@@ -173,7 +173,7 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 	}
 	lost, heldAll := map[readRecord]foundLost{}, l.said
 	for r, by := range read {
-		verdict, err := judgeRead(ctx, running, stats, own, r, by)
+		verdict, err := verdictOf(ctx, running, stats, own, r, by)
 		if err != nil {
 			return err
 		}
@@ -221,9 +221,9 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 	return nil
 }
 
-// judgeRead is what the log, whose ends stats reads, says of r, which by had read. own is where this node's rows stand,
+// verdictOf is what the log, whose ends stats reads, says of r, which by had read. own is where this node's rows stand,
 // zero where they decide nothing.
-func judgeRead(ctx context.Context, running *runningLog, stats jetstream.LogStats, own coord.DomainPosition, r readRecord,
+func verdictOf(ctx context.Context, running *runningLog, stats jetstream.LogStats, own coord.DomainPosition, r readRecord,
 	by recordReader) (lossVerdict, error) {
 
 	switch live := stats.CreatedAt.UnixMicro(); {
