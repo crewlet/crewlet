@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -60,6 +61,15 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	rows := rowsOf(t, body["hosts"])
 	holdShape(t, "LinkHostsAnswer", []map[string]any{body}, false)
 	holdShape(t, "LinkHost", rows, false)
+	// The one row here is a code host's. Every other app sends no owners, so the
+	// client has to declare that they may be missing.
+	members, err := clientsource.Interface(clientsource.Tree(t), "LinkHost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(members, func(m clientsource.Member) bool { return m.Name == "owners" && m.Optional }) {
+		t.Error("the client declares a link host's owners as always there; an app that is no code host sends none")
+	}
 
 	var got []string
 	for _, row := range rows {

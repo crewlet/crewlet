@@ -15,7 +15,7 @@ import "sync"
 // cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit holds init to a budget.
 var goPackages = sync.OnceValue(func() map[string]bool {
 	return map[string]bool{
-		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "agentaccess": true, "alarmwake": true,
+		"accessdomain": true, "activityline": true, "accessreview": true, "adr": true, "alarmwake": true,
 		"advisor": true, "advisordomain": true, "duty": true, "modelpass": true, "modulekeep": true, "modulesapi": true, "knowledgeapi": true, "publish": true, "api": true, "atlas": true, "atlasdomain": true, "derive": true, "dictation": true, "gather": true, "codescan": true, "collecttest": true, "deployfiles": true,
 		"argval": true, "toolargs": true, "toolschema": true, "toolschematest": true, "artifactdata": true, "artifactdataapi": true, "artifacts": true, "asks": true, "storeindex": true,
 		"artifactrender": true, "artifactsapi": true, "artifactsdomain": true, "artifactserve": true,
