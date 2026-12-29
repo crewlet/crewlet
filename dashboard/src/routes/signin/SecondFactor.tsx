@@ -222,21 +222,18 @@ export function SecondFactorSteps({ setup }: { setup: SecondFactorSetupState }) 
 
 /** What the engine said of the code, with the way on where the session's proof is spent. */
 function SetupRefusal({ setup }: { setup: SecondFactorSetupState }) {
-  if (!setup.refusal) return null;
   return (
-    <Callout
-      variant="danger"
-      role="alert"
+    <Refused
       action={
-        setup.held ? (
+        setup.held && (
           <Button size="small" variant="secondary" onClick={goSignIn}>
             Sign in again
           </Button>
-        ) : undefined
+        )
       }
     >
       {setup.refusal}
-    </Callout>
+    </Refused>
   );
 }
 
