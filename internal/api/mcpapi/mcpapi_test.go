@@ -292,7 +292,7 @@ func detailSurface(t *testing.T) *mcpapi.Service {
 					LastFailure: &failed, LastAnswer: &seen}},
 				InstanceNodes: []queries.MCPInstanceNodeView{{Node: "node-a", Answered: true, Count: 1}},
 				LastSuccess:   &seen, LastFailure: &failed,
-				Resolved: &queries.MCPResolved{Auth: queries.MCPAuthIntegration, RunsOn: queries.MCPRunsOnEngineHost,
+				Resolved: &queries.MCPResolved{Auth: queries.MCPAuthHeaders, RunsOn: queries.MCPRunsOnEngineHost,
 					Timeouts: queries.MCPTimeouts{StartupSeconds: 120, RequestSeconds: 300, StartupDefault: true,
 						RequestDefault: true},
 					Binding: &queries.MCPBinding{Vendor: "github", By: queries.MCPBindingRecognised,

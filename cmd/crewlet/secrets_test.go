@@ -486,7 +486,7 @@ func TestAnAuthorNoRecordKeepsIsRefusedNamingItsVariable(t *testing.T) {
 	fleet := coordmem.NewFleet()
 	direct := fleetBackend{fleetsecrets.New(fleet, cipher)}
 	_, err = direct.SetMany(t.Context(), map[string]string{"A": "1", "B": "2"}, hostAuthor(),
-		secrets.SourceCLI, time.Now().UTC(), false)
+		secrets.SourceCLI, time.Now().UTC())
 	if !errors.Is(err, fleetsecrets.ErrInvalidAuthor) || !strings.Contains(err.Error(), "$CREWLET_OPERATOR") {
 		t.Fatalf("a set of several = %v, want it refused naming $CREWLET_OPERATOR", err)
 	}
