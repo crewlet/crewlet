@@ -24,6 +24,9 @@ type preparation struct {
 	// whether a worker has loaded it since. That is the host's, under its lock.
 	anew, loads bool
 
+	// wanted is whether a caller waits for it, under the host's lock.
+	wanted bool
+
 	done chan struct{}
 	err  error
 
@@ -41,11 +44,18 @@ func (p *preparation) over(now time.Time) bool {
 	}
 }
 
-// Prepare puts a program on this node and compiles it, which takes some seconds the
-// first run would otherwise wait for. One that can never run here is a [RunError] with
-// [Unloadable], in words for whoever built it. Any other error is this node's, and the
-// next run tries again: the file could not be had or kept, or a process not started.
-func (h *Host) Prepare(ctx context.Context, p Program) error {
+// Prepare puts a program on this node and compiles it, for a caller that waits for it: ahead
+// of all that nobody waits for. One that can never run here is a [RunError] with
+// [Unloadable], in words for whoever built it, and one that is not ready as ctx ends has
+// [NotReady]. Any other error is this node's, and the next run tries again: the file could
+// not be had or kept, or a process not started.
+func (h *Host) Prepare(ctx context.Context, p Program) error { return h.ready(ctx, p, true) }
+
+// PrepareAhead is [Host.Prepare] before anybody waits for p, which takes some seconds that
+// the first run would otherwise wait for. It gives way to all that somebody does wait for.
+func (h *Host) PrepareAhead(ctx context.Context, p Program) error { return h.ready(ctx, p, false) }
+
+func (h *Host) ready(ctx context.Context, p Program, wanted bool) error {
 	if err := p.check(); err != nil {
 		return err
 	}
@@ -61,12 +71,15 @@ func (h *Host) Prepare(ctx context.Context, p Program) error {
 		h.running.Go(func() { h.prepare(p, fresh) }) //nolint:contextcheck // every run of it waits for this, not the first alone
 	}
 	prep := i.prepared
+	if wanted {
+		h.want(prep)
+	}
 	h.mu.Unlock()
 	select {
 	case <-prep.done:
 		return prep.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return notReady(p, ctx.Err(), whyCompiling)
 	}
 }
 
@@ -100,7 +113,7 @@ func (h *Host) prepare(p Program, prep *preparation) {
 		case <-ctx.Done():
 		}
 	}()
-	prep.err = h.bring(ctx, p, prep.anew)
+	prep.err = h.bring(ctx, p, prep)
 	var unloadable *RunError
 	switch {
 	case prep.err == nil:
@@ -117,9 +130,9 @@ func (h *Host) prepare(p Program, prep *preparation) {
 }
 
 // bring has p's file and its compiled form in its folder.
-func (h *Host) bring(ctx context.Context, p Program, anew bool) error {
+func (h *Host) bring(ctx context.Context, p Program, prep *preparation) error {
 	dir := h.folder(p)
-	if anew {
+	if prep.anew {
 		if err := os.RemoveAll(dir); err != nil {
 			return err
 		}
@@ -143,7 +156,7 @@ func (h *Host) bring(ctx context.Context, p Program, anew bool) error {
 	if err := fetch(ctx, p, filepath.Join(dir, programFile)); err != nil {
 		return err
 	}
-	t := &ticket{room: h.limits.compile, turn: make(chan struct{})}
+	t := &ticket{room: h.limits.compile, compiles: prep, turn: make(chan struct{})}
 	if err := h.take(ctx, t); err != nil {
 		return err
 	}

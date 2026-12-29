@@ -105,7 +105,9 @@
 // A program that crashed, was too slow, broke the protocol or answered in another
 // shape is a [host.RunError]. Where a change may have left by then, that is wrapped in
 // an [Unfinished], and whoever asked looks before asking again. A refusal a person has
-// to do something about is no failure: it is an answer ([Refused]).
+// to do something about is no failure: it is an answer ([Refused]). One that this node had
+// not begun with by then has asked for nothing ([host.Unready]), and somebody who waits
+// for an answer looks at that first ([Asker.Ready]).
 //
 // EVERY WORD IN AN ANSWER IS SOMEBODY ELSE'S. It is cut to a length and freed of what
 // nobody sees as it is read, and each field that holds one says so ("untrusted").

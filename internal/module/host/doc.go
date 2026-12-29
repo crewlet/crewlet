@@ -102,8 +102,12 @@
 // refused.
 //
 // A compile stands in the same queue, for [compileRoom] or, on a node that keeps less,
-// for the whole line. What comes after it waits until it has that, and on such a node
-// until it is done.
+// for the whole line, and what stands behind it waits until it has that. WHERE IT STANDS
+// IS WHETHER SOMEBODY WAITS FOR IT ([Host.join]): at the front once a run or an install
+// does, and else behind every run ([Host.PrepareAhead]). A node that starts without what
+// it compiled has a dozen programs to compile, a minute's work, and a person's Test would
+// otherwise wait for all that came before its own. A caller whose time ends before its
+// program had begun is told that apart from every fault of the program's ([NotReady]).
 //
 // A run's cap is on its WebAssembly memory. A program's tables, its call stack and what
 // the runtime holds for it are outside that, so the kernel holds the process as a whole
