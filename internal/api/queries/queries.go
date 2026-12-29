@@ -246,6 +246,20 @@ func (e *NotFound) Error() string {
 // Unwrap makes it [ErrNotFound].
 func (e *NotFound) Unwrap() error { return ErrNotFound }
 
+// Off is [ErrUnknown] for a service of the engine's own that the company does not use:
+// the answer's code is the same, since no wait brings it, and its words name the service
+// as off, on both transports.
+type Off struct {
+	// Detail is the sentence, written for the caller.
+	Detail string
+}
+
+// Error renders it for a log.
+func (o *Off) Error() string { return "queries: a service that is off: " + o.Detail }
+
+// Unwrap makes it [ErrUnknown].
+func (o *Off) Unwrap() error { return ErrUnknown }
+
 // Params are one query's arguments.
 //
 // It exists so a single answer function can be fed from both transports: a

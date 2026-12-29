@@ -40,6 +40,11 @@ import { useSavedToast, type SavedWords } from "./savedToast.ts";
 export interface SettingChange {
   readonly patch: Record<string, unknown>;
   readonly summary: string;
+  /**
+   * What the save's toast says, where the summary names the setting's key: the revision
+   * history is searched by the key, and whoever just pressed Save has no use for it.
+   */
+  readonly done?: string;
 }
 
 /**
@@ -66,6 +71,7 @@ export type SettingWriteState =
       /** Where this node stands on the saved revision. */
       readonly standing: Standing["kind"];
       readonly summary: string;
+      readonly done?: string | undefined;
     }
   | {
       readonly kind: "refused";
@@ -109,7 +115,7 @@ export function useSettingWrite({
    * page knows which setting a problem is about, and what it is called.
    */
   problemWords?: (problems: readonly ConfigProblem[]) => string;
-  /** The save's toast in the page's words; the revision's summary otherwise. */
+  /** The save's toast in the page's words; the change's own, or its summary, otherwise. */
   said?: SavedWords;
 }): SettingWrite {
   const [state, setState] = useState<SettingWriteState>({ kind: "idle" });
@@ -159,6 +165,7 @@ export function useSettingWrite({
           epoch: outcome.epoch,
           standing: "applying",
           summary: write.summary,
+          done: write.done,
         });
         return;
       }
@@ -226,6 +233,7 @@ export function useSettingWrite({
               epoch: after.epoch,
               standing: "applying",
               summary: write.summary,
+              done: write.done,
             });
             return;
           }

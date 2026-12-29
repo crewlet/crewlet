@@ -330,7 +330,7 @@ func (e *Engine) objectRecords() (collect.References, error) {
 // ([Engine.unseen]): a newer build's log, or tables a newer build migrated
 // this node's copy to, may name objects this build's declarations do not.
 func (e *Engine) newCollector(store *objstore.Store, refs collect.References) (*collect.Collector, error) {
-	return collect.New(collect.Options{Store: store, References: refs, Unseen: e.unseen})
+	return collect.New(collect.Options{Store: store, References: refs, Unseen: e.unseen, Marks: e.backends.Fleet})
 }
 
 // collectorTurn is one turn of the duty: claim it, keep it while whichever
@@ -662,7 +662,11 @@ func (e *Engine) objectsReading(now time.Time, out *statelog.Reading) {
 	out.ObjectsBucketBytes, out.ObjectsBucketMaxBytes = usage.Bytes, usage.MaxBytes
 	email.into(out)
 	systems.into(out)
-	if found := duty.collector.Status().Audit.Found; found != nil {
+	last := duty.collector.Status()
+	if held := last.Collect.Held; held != nil && held.Beside {
+		out.ObjectsBeside = held.Left
+	}
+	if found := last.Audit.Found; found != nil {
 		out.ObjectsMissing = found.Lost()
 	}
 }
