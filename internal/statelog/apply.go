@@ -1542,6 +1542,17 @@ func (r *Runner) StopLifted() bool {
 	return r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)
 }
 
+// GoesOnIn is the newest generation that this node knows the fleet to go on in on this log: its rows', or one that a peer
+// opened past them ([ErrGenerationPassed]).
+func (r *Runner) GoesOnIn() uint32 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed != nil {
+		return max(r.cursor.Generation, r.passed.fleet)
+	}
+	return r.cursor.Generation
+}
+
 // PassedUnread records a heartbeat that could not read who holds the generation a
 // passed verdict names, which [Runner.RecheckPassed] judges by. The verdict stays
 // as it was ([failures]).

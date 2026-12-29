@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/words"
@@ -25,6 +26,16 @@ type PeerRead struct {
 	Snapshot uint64
 }
 
+// DecidedRead is whether an earlier reanchor decided about what a node had read, which stood names, so that nobody is asked
+// or told of it again. generation is the one that rows keyed to keyed go on in, on the log created at live: WHOEVER OPENED
+// IT ASKED WHAT EACH OTHER NODE HAD READ BEFORE IT, on this log or on one that it replaced.
+func DecidedRead(stood coord.StoodIn, keyed time.Time, generation uint32, live time.Time) bool {
+	if SameRecord(stood.StreamCreatedAt, keyed) {
+		return stood.Generation < generation
+	}
+	return generation > 0 && SameRecord(keyed, live)
+}
+
 // PeerReadBefore is what node, whose row in the register says at, had read and may hold a snapshot of, where neither
 // the log nor db's rows are shown to hold it: nil for nothing. in is what the reanchor of db's rows is decided from.
 func PeerReadBefore(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log LogReader, in ReanchorInputs,
@@ -40,9 +51,7 @@ func PeerReadBefore(ctx context.Context, d Domain, spec StreamSpec, db ReadEstat
 	if reads, err := readAlready(ctx, log, rows, true, stood, live, in.FirstSeq, false); err != nil || reads {
 		return nil, err
 	}
-	// WHAT AN EARLIER REANCHOR DECIDED isn't asked again: these rows stand past it, or go on in a generation that does.
-	if SameRecord(stood.StreamCreatedAt, in.KeyedTo) && stood.Generation < in.Generation ||
-		in.Generation > 0 && SameRecord(in.KeyedTo, live) && !SameRecord(stood.StreamCreatedAt, live) {
+	if DecidedRead(stood, in.KeyedTo, in.Generation, live) {
 		return nil, nil
 	}
 	if SameRecord(stood.StreamCreatedAt, live) {

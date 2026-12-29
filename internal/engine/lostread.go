@@ -332,7 +332,8 @@ func (s *stateLog) readPast(ctx context.Context, node string) (past map[string]s
 }
 
 // readPastOf is what the node that stands at at had read of running's log and the log doesn't hold, and whether there is
-// any.
+// any. NOTHING THAT A REANCHOR DECIDED ALREADY, as nobody is asked of it then ([statelog.DecidedRead]): by where this node
+// knows the log to go on, since one with rows from before the reanchor looks at itself too as it goes.
 func readPastOf(ctx context.Context, running *runningLog, at coord.DomainPosition) (statelog.HeldRecord, bool, error) {
 	stood := at.Stood
 	if !running.domain.ClaimsIdentity() || stood.Seq == 0 {
@@ -342,7 +343,11 @@ func readPastOf(ctx context.Context, running *runningLog, at coord.DomainPositio
 	if err != nil {
 		return statelog.HeldRecord{}, false, fmt.Errorf("engine: read where %s ends: %w", running.spec.Name, err)
 	}
-	if sameStream(stood.StreamCreatedAt, stats.CreatedAt.UTC()) {
+	live := stats.CreatedAt.UTC()
+	if statelog.DecidedRead(stood, running.runner.KeyedTo(), running.runner.GoesOnIn(), live) {
+		return statelog.HeldRecord{}, false, nil
+	}
+	if sameStream(stood.StreamCreatedAt, live) {
 		held, err := statelog.HoldsRecord(ctx, running.log, stood.Seq, stood.StoredAt)
 		if err != nil || held || stood.Seq < stats.FirstSeq {
 			return statelog.HeldRecord{}, false, err

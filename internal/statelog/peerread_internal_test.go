@@ -71,6 +71,36 @@ func TestAPeerServesTheLogPastATrimOfWhatItHadRead(t *testing.T) {
 	}
 }
 
+// A REANCHOR DECIDED WHAT WAS READ BEFORE THE GENERATION IT OPENED, on that log or one that it replaced, and nothing that was
+// read in it, nor on a log that rows from before that one say nothing of.
+//
+// Mutations: take what was read in a generation for decided; go by the number across two logs; pass over which log the rows
+// are of.
+func TestAReanchorDecidesOnlyWhatWasReadBeforeItsGeneration(t *testing.T) {
+	t.Parallel()
+	before, live := atHour(-1), atHour(0)
+	for name, c := range map[string]struct {
+		stood      time.Time
+		read       uint32
+		keyed      time.Time
+		generation uint32
+		decided    bool
+	}{
+		"nobody re-anchored":                             {live, 0, live, 0, false},
+		"read before the reanchor":                       {live, 0, live, 1, true},
+		"read in the generation it opened":               {live, 1, live, 1, false},
+		"read in a later one":                            {live, 2, live, 1, false},
+		"of a log before, which this one replaced":       {before, 3, live, 1, true},
+		"of a log before, and nobody re-anchored":        {before, 0, live, 0, false},
+		"of this log, by rows re-anchored on one before": {live, 0, before, 1, false},
+	} {
+		stood := coord.StoodIn{StreamCreatedAt: c.stood, Generation: c.read, Seq: 7, StoredAt: atHour(1)}
+		if decided := DecidedRead(stood, c.keyed, c.generation, live); decided != c.decided {
+			t.Errorf("%s: decided %v, want %v", name, decided, c.decided)
+		}
+	}
+}
+
 // A NODE THAT ASKS TAKES THE ROWS OF ONE THAT STANDS FURTHER, and no flag opens a generation past it: not from rows below
 // a trim's floor either, from which the force flag takes a node past peers that it can't evict.
 //

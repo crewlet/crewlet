@@ -723,6 +723,62 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 	}
 }
 
+// WHAT A REANCHOR DECIDED IS NAMED TO NOBODY AGAIN, by the eviction or the removal of a node from before it: whoever opened
+// the generation asked about it then, and nothing answers it now. That node is told the same of itself. What was read in the
+// generation that is open, or in a later one, is named, and so is what it had read of a log that nobody re-anchored.
+//
+// Mutations: name what stood in an earlier generation; pass over what stood in this one; judge by this node's rows alone;
+// name what was read of the log before this one.
+func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
+	t.Parallel()
+	n, a, _ := oneChosen(t)
+	s := a.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	live, end := tracker.runner.KeyedTo(), tracker.runner.Committed().Seq
+	for name, c := range map[string]struct {
+		created    time.Time
+		generation uint32
+		named      bool
+	}{
+		"before the reanchor":           {live, 0, false},
+		"on a log before this one":      {live.Add(-time.Hour), 0, false},
+		"in the generation that's open": {live, 1, true},
+		"in a later one":                {live, 2, true},
+	} {
+		stood := coord.StoodIn{StreamCreatedAt: c.created, Generation: c.generation, Seq: end + 9, StoredAt: live.Add(time.Minute)}
+		if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone", Domains: map[string]coord.DomainPosition{
+			tracker.domain.Name(): {StreamCreatedAt: c.created, Generation: c.generation, Seq: 1, Stood: stood}}}); err != nil {
+			t.Fatal(err)
+		}
+		past, _, err := s.readPast(t.Context(), "node-gone")
+		if _, named := past[tracker.domain.Name()]; err != nil || named != c.named {
+			t.Errorf("what it had read %s: its eviction gives up %+v (%v), want it named: %v", name, past, err, c.named)
+		}
+		if loses, what := losesOnceDown(t, a, "node-gone"); (loses == coord.LosesCopies) != c.named {
+			t.Errorf("what it had read %s: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
+		}
+	}
+	// THE OTHER NODE RUNS ON ITS ROWS FROM BEFORE, which hold what no log does.
+	b, _ := bootPresent(t, &n.node, n.cfg)
+	bs := b.core.Load().log
+	waitUntil(t, 30*time.Second, "the node to find its tracker re-anchored", func() bool {
+		bs.publishPositions(t.Context())
+		return errors.Is(bs.Domain(worklet.Domain{}.Name()).runner.StreamIdentity(), statelog.ErrGenerationPassed)
+	})
+	rows, err := s.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, judge := range []*Engine{a, b} {
+		more := judge.readMoreOf(t.Context(), rows, []string{b.id})[b.id]
+		if said := more.clause(len(more.logs)); more.unread != nil || strings.Contains(said, tracker.spec.Name+" ") ||
+			!strings.Contains(said, iamdomain.Domain{}.Stream().Name+" up to record ") {
+			t.Errorf("%s says of the removal of %s: %q (%v), want the identity log alone, which nobody re-anchored", judge.id, b.id,
+				said, more.unread)
+		}
+	}
+}
+
 // losesOnceDown is what the company loses by the removal of node, which is down, as e judges it: by which word it goes all
 // the same, "" where it needs none.
 func losesOnceDown(t *testing.T, e *Engine, node string) (coord.RemovalLoss, []words.Said) {
