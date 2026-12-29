@@ -42,6 +42,8 @@ type fleetSight struct {
 	servers *brokerMembers
 	streams []jetstream.FleetStream
 	data    []logHolders
+	// more is what those nodes had read that the logs don't hold, by id, read with data.
+	more map[string]readMore
 }
 
 // fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
@@ -92,7 +94,8 @@ type copyMover interface {
 	MoveCopy(ctx context.Context, name, peer string) error
 }
 
-// copiesOn has fleet hold what turns on what the nodes with the ids have: who else has all of the company's data, and the broker's streams as
+// copiesOn has fleet hold what turns on what the nodes with the ids have: who else has all of the company's data, what they had read that the
+// logs don't hold, and the broker's streams as
 // they are now, with what each server says of them until it is told whether what those nodes keep is anywhere else. A STATE LOG THAT NOBODY
 // CAN READ keeps nothing else from being known, so that is asked for at the same time.
 func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string) error {
@@ -111,6 +114,7 @@ func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string)
 	}
 	if keep {
 		data.Go(func() { fleet.data = e.holdersOfData(ctx, fleet.rows) })
+		data.Go(func() { fleet.more = e.readMoreOf(ctx, fleet.rows, ids) })
 	}
 	broker, is := e.backends.Queue.(copyMover)
 	if !is || len(peers) == 0 {
@@ -350,7 +354,23 @@ func (n *nodeSight) lost(went map[string]bool, itself bool, shown int) (what []w
 	if alone, _ := n.dataAlone(went); alone != "" {
 		what = append(what, words.Said(alone))
 	}
+	if more := n.more[n.id].clause(shown); more != "" {
+		what = append(what, words.Said(more))
+	}
 	return what
+}
+
+// answersFirst is what somebody has to answer on the node, which runs, before it goes: what becomes of more that it had read than the logs
+// hold. "" for nothing. NOBODY ELSE CAN BE GIVEN THAT, so it isn't waited for as a copy is: a re-anchor there settles it, or the word that it
+// may be lost, once the node is down.
+func (n *nodeSight) answersFirst() string {
+	more := n.more[n.id]
+	why := more.clause(lossesOnRecord)
+	if len(more.logs) > 0 {
+		why += ": re-anchor " + oneOf(len(more.logs), "that log", "those logs") + " on it, as `crewlet retention status` there says, or stop it " +
+			"and remove it without that"
+	}
+	return why
 }
 
 // asking is the nodes that run and stay, and serve nothing of a log until somebody answers what becomes of more that they had read.
@@ -512,6 +532,8 @@ func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]b
 					"retention status` there says", alone, words.And(asking))
 			}
 		}
+	case n.answersFirst() != "":
+		out.waits = n.answersFirst()
 	case roles != nil:
 		out.waits, out.unless = roles.Why()+": give another one that first, or remove "+n.id+" without it", coord.LosesRoles
 	case down != nil && told == removalOrder(is, NodeStop):

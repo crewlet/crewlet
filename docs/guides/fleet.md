@@ -973,11 +973,13 @@ you accept, and the check names each thing that is lost:
 |---|---|
 | A role that the company needs | `-without-roles` |
 | A copy of a stream, or all of the company's data, and it is down | `-without-copies` |
+| Records of a state log that [it had read and the log doesn't hold](retention.md#a-log-that-ends-before-what-this-node-had-read), and it is down | `-without-copies` |
 
 A role is given up by its name: another that only this node has later is asked for again.
-Copies are given up only for as long as the node is down. Of one that runs none is ever
-lost, since whatever only it has is given to others first. What can't be, such as a stream
-that no other server has room for, holds the removal up. To go without it,
+Copies and records are given up only for as long as the node is down. Of one that runs none
+is ever lost, since whatever only it has is given to others first. What can't be, such as a
+stream that no other server has room for, holds the removal up, and so do records that the
+node had read and a log doesn't hold, until you re-anchor that log on it. To go without it,
 [stop the node](#stopping-a-node-and-starting-it-again) with `-force`, and then remove it
 `-without-copies`.
 

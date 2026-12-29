@@ -9807,7 +9807,7 @@ POST /fleet/readmit/{node}?confirm={node}
 | `dry_run` | Say what the removal comes to and do nothing: `200`, with the same answer or the same refusal |
 | `now` | Don't wait for the work the node runs: its turns are ended, and run again by the next holder of each seat, and so is what agents run in boxes there |
 | `without_roles` | Go although no other node has a role that the company needs, and do without each that `detail` named |
-| `without_copies` | Let one that is down go although nothing else may have a copy of something, which is lost for good then |
+| `without_copies` | Let one that is down go although nothing else may have a copy of something, or it had read records that a state log doesn't hold, which are lost for good then |
 
 ```json
 {

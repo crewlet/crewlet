@@ -431,7 +431,7 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 		at := n.copies(now)
 		out.Removal.Copies, out.Bytes = at.left, at.bytes
 		alone, _ := n.dataAlone(goes)
-		for _, waits := range []string{at.waits, alone} {
+		for _, waits := range []string{at.waits, alone, n.answersFirst()} {
 			if waits != "" {
 				out.Warnings = append(out.Warnings, "It has to wait for something first: "+waits+".")
 			}
@@ -450,6 +450,10 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 	if bound := n.bound(goes, seats); len(bound) > 0 {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("No other node that takes work may run %s: give %s another placement first, or %s with "+
 			"this one.", words.AndMore(bound, boundNamed), oneOf(len(bound), "it", "them"), oneOf(len(bound), "it stops", "they stop")))
+	}
+	if i := slices.IndexFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id }); !n.there() && i >= 0 && !n.rows[i].At.IsZero() {
+		out.Warnings = append(out.Warnings, "What it had read of the logs is known by its report of "+n.rows[i].At.UTC().Format(time.RFC3339)+
+			": whatever it read after that and they don't hold is lost with it.")
 	}
 	if n.keepsData() {
 		out.Warnings = append(out.Warnings, "Its own records are kept there alone, and can't be shown any more once it is gone: what its "+

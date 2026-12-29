@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
+	"github.com/crewlet/crewlet/internal/words"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -159,7 +160,8 @@ func generations(e *Engine) map[string]uint32 {
 }
 
 // answersBeside holds e, which lacks what it had read of stream, to asking once: its texts send nobody back to the
-// database that was moved aside, the verb refuses without the flag, and with it opens nothing while other serves.
+// database that was moved aside, the verb refuses without the flag, and with it opens nothing while other serves. Until
+// then its own removal has it answer first, and another's counts it for none that has all of the log.
 func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	t.Helper()
 	var running *runningLog
@@ -191,6 +193,7 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorServed)
 	}
 	countsAsHolder(t, e, other, running, false)
+	keepsWhatItRead(t, e, stream, true)
 	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
 	before := running.runner.Committed()
 	_, err = e.Reanchor(t.Context(), ask)
@@ -209,6 +212,7 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	}
 	e.core.Load().log.publishPositions(t.Context())
 	countsAsHolder(t, e, other, running, true)
+	keepsWhatItRead(t, e, stream, false)
 }
 
 // countsAsHolder holds e to whether it is among those that have all of running's log, by which another node may be
@@ -223,6 +227,27 @@ func countsAsHolder(t *testing.T, e *Engine, other string, running *runningLog, 
 		if on.log == running.domain.Name() && (on.unread != nil || on.nodes[e.id] != counts || !on.nodes[other]) {
 			t.Errorf("those with all of %s are %v (%v), want %s, and %s: %v", running.spec.Name, on.nodes, on.unread, other, e.id, counts)
 		}
+	}
+}
+
+// keepsWhatItRead holds e to whether its own removal is told that it had read more of stream than that holds: while it
+// asks, when it doesn't go down for good either, and no more once it is answered.
+func keepsWhatItRead(t *testing.T, e *Engine, stream string, keeps bool) {
+	t.Helper()
+	rows, err := e.core.Load().log.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	more := e.readMoreOf(t.Context(), rows, []string{e.id})[e.id]
+	if more.unread != nil || strings.Contains(more.clause(len(more.logs)), stream+" up to record ") != keeps {
+		t.Errorf("its removal is told %+v, want %s among it: %v", more, stream, keeps)
+	}
+	if !keeps {
+		return
+	}
+	still, held := errors.AsType[*stillKeeps](e.keepsNothing(t.Context()))
+	if !held || !strings.HasPrefix(still.what, "it had read ") || !strings.Contains(still.what, stream+" up to record ") {
+		t.Errorf("as it goes for good it is held by %v, want what it had read of %s", still, stream)
 	}
 }
 
@@ -664,11 +689,57 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 			gone && read.Seq != c.stood.Seq || len(past) > 1 {
 			t.Errorf("where %s its eviction gives up %+v by a report of %s (%v), want something: %v", name, past, report, err, c.gone)
 		}
+		// Its removal says the same, unless an eviction gave that up before.
+		rows, err := s.fleet.Positions(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []words.Said
+		if c.gone {
+			want = []words.Said{words.Said(fmt.Sprintf("%s up to record %d of generation 0", tracker.spec.Name, c.stood.Seq))}
+		}
+		gone := logEvictions{tracker.domain.Name(): {"node-gone": true}}
+		if more := s.ReadMore(t.Context(), rows, logEvictions{}, []string{"node-gone"}); len(more) != 1 || !slices.Equal(more["node-gone"].logs, want) ||
+			more["node-gone"].unread != nil {
+			t.Errorf("where %s its removal is told %+v, want %v", name, more, want)
+		}
+		if more := s.ReadMore(t.Context(), rows, gone, []string{"node-gone"}); len(more["node-gone"].logs) > 0 || more["node-gone"].unread != nil {
+			t.Errorf("where %s, and an eviction gave it up, its removal is told %+v", name, more)
+		}
+		if loses, what := losesOnceDown(t, e, "node-gone"); (loses == coord.LosesCopies) != c.gone || (len(what) > 0) != c.gone {
+			t.Errorf("where %s its removal, once it is down, loses %q: %q, want something: %v", name, loses, what, c.gone)
+		}
+	}
+	// One that never had the company's data has nothing to lose, though the fleet knows it by another record.
+	if err := s.fleet.PutCaptureStamp(t.Context(), coord.CaptureStampRecord{NodeID: "node-seats", CaptureStampVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if loses, what := losesOnceDown(t, e, "node-seats"); loses != "" || len(what) > 0 {
+		t.Errorf("the removal of a node without the company's data loses %q: %q", loses, what)
 	}
 	// NO ROW IS NO WORD, never that nothing was read.
 	if past, report, err := s.readPast(t.Context(), "node-unheard-of"); err != nil || !report.IsZero() || len(past) > 0 {
 		t.Errorf("a node with no row had read %+v by a report of %s (%v), want no report", past, report, err)
 	}
+}
+
+// losesOnceDown is what the company loses by the removal of node, which is down, as e judges it: by which word it goes all
+// the same, "" where it needs none.
+func losesOnceDown(t *testing.T, e *Engine, node string) (coord.RemovalLoss, []words.Said) {
+	t.Helper()
+	fleet, err := e.fleetSight(t.Context())
+	if err == nil {
+		err = e.copiesOn(t.Context(), fleet, node)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := fleet.of(node, nil)
+	if n.there() || !n.heardOf() {
+		t.Fatalf("%s runs: %v, and was heard of: %v, want one that is down", node, n.there(), n.heardOf())
+	}
+	loss, what, _ := n.loses(coord.NodeRemoval{Node: node}, map[string]bool{node: true})
+	return loss, what
 }
 
 // WHAT A NODE READ AFTER IT WAS EVICTED NOBODY GAVE UP: it was taken back since, or read on as an evicted node does. So it

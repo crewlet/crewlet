@@ -1792,6 +1792,15 @@ func (s *stateLog) dataBound(ctx context.Context, running *runningLog, floors pu
 	return statelog.ReadmissionBound{Domain: running.domain.Name(), First: stats.FirstSeq, StreamCreatedAt: stats.CreatedAt}, nil
 }
 
+// readMoreOf is [stateLog.ReadMore], and nothing on a node that keeps no state logs, where [Engine.holdersOfData] says so.
+func (e *Engine) readMoreOf(ctx context.Context, rows []coord.NodePositions, ids []string) map[string]readMore {
+	s, err := e.stateLogOf()
+	if err != nil {
+		return nil
+	}
+	return s.ReadMore(ctx, rows, e.readEvictions(ctx), ids)
+}
+
 // holdersOfData is [stateLog.Holders], and the one answer that nobody can tell on a node that keeps no state logs.
 func (e *Engine) holdersOfData(ctx context.Context, rows []coord.NodePositions) []logHolders {
 	s, err := e.stateLogOf()
