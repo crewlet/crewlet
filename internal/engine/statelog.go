@@ -248,6 +248,9 @@ type stateLog struct {
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
 
+	// lostEmail is what the log of emails lost, and whether this node writes it (lostemail.go).
+	lostEmail lostEmail
+
 	// clock is the engine's measure of this node's clock against the fleet's,
 	// which every publish records (fleetclock.go) under publishing.
 	clock *fleetClock
@@ -459,6 +462,11 @@ type applyHooks struct {
 	// this node's copy of the book of emails ([Engine.EmailBook]).
 	emailMoves *emaildomain.Moves
 
+	// emailStopped is this node's copy of the stop of email ([Engine.emailStopped]),
+	// which the log of emails waits for where it lost records ([stateLog.stopArrived]).
+	// No batch calls it. Nil waits for none.
+	emailStopped func() (*coord.EmailStop, bool)
+
 	// replaced is what the state log calls once its replicated estate was
 	// replaced under a running node ([stateLog.estateReplaced]), for what is
 	// derived from those rows by a forward-only walk: the chat index and the
@@ -478,6 +486,7 @@ func (e *Engine) applyHooks() applyHooks {
 		artifactDataMoved: e.artifactDataMoved,
 		chatApplied:       e.chatApplied,
 		emailMoves:        &e.emailMoves,
+		emailStopped:      e.emailStopped,
 		replaced:          e.estateReplaced,
 	}
 }
@@ -1260,8 +1269,8 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		// write they dropped is refused under them.
 		Voids: runner,
 		// The runner is the identity, as it is the waiter: the health refuses
-		// on exactly what the writes refuse on.
-		Identity: runner,
+		// on exactly what the writes refuse on. Emails wait for more ([emailIdentity]).
+		Identity: s.identityFor(domain, runner),
 		// Read fresh on every publish: a reanchor moves the generation under
 		// a running process, and a stale stamp would read as safely stale.
 		Generation: func() uint32 { return runner.Committed().Generation },
@@ -4368,6 +4377,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// read before this answer: the only order in which a checkpoint
 			// past the end means another history rather than a record landing
 			// between reads, what fence 0 refuses on.
+			s.lookForLostEmail(ctx, running, rows, rowsErr, stats) // before a verdict below can lift
 			s.observeStream(ctx, name, running.runner, stance, stats)
 			// Whether the log still holds, at the checkpoint, the record it
 			// consumed there: the loop asks before applying past it; this

@@ -49,6 +49,9 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 		if askErr != nil || !found {
 			return false, askErr
 		}
+		if lost[i], askErr = s.emailRowsUntold(ctx, domain, logs[name], stats[name], cp); askErr != nil || lost[i] != nil {
+			return lost[i] != nil, askErr
+		}
 		if passedByAReanchor(domain, cp.At, found, fleet[name]) {
 			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
 			return false, askErr

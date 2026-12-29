@@ -29,10 +29,12 @@ import (
 // and what to do. That is so where the email stands on the log alone, which the node applies
 // once it runs, and where the backup holds a person's stop: lifted as that one, it would say
 // nothing of the restore. A company that never had an email is not told to lift anything, and one
-// from before agents had any restores as every other does.
+// from before agents had any restores as every other does. What the restore took is answered with
+// it, so a node that comes back with newer rows stops email for it no second time.
 //
 // Mutation: leave out the stop, leave the one that stood, look into the rows alone, stop every
-// company, or look for the log or the table of emails without asking whether there is one.
+// company, look for the log or the table of emails without asking whether there is one, or leave out
+// what is answered.
 func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 	t.Parallel()
 	ctx, e, company := t.Context(), mixedNode(t), directoryConfig(t)
@@ -46,7 +48,7 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 	if s, err := emailBook(t, e).Take(ctx, in); err != nil || s.State != email.StateAccepted {
 		t.Fatalf("the premise: an email stands %+v, %v", s, err)
 	}
-	some, m := backUp(t, e)
+	some, _ := backUp(t, e)
 	onLog := copiedApart(t, none, some, func(stream string) bool { return stream == emaildomain.Domain{}.Stream().Name })
 	if _, stopped, err := e.backends.Fleet.CreateEmailStop(ctx, omarsStop); err != nil || !stopped {
 		t.Fatalf("stop email: %v, %v", stopped, err)
@@ -67,6 +69,10 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			target := restoreTarget(t, boot)
+			m, err := backup.ReadManifest(c.from)
+			if err != nil {
+				t.Fatal(err)
+			}
 			report, err := Restore(ctx, target, RestoreOptions{From: c.from})
 			if err != nil {
 				t.Fatalf("restore: %v", err)
@@ -89,6 +95,11 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 				!strings.Contains(stop.Reason, "hear there is none") ||
 				strings.Contains(stop.Reason, omarsStop.By) != (c.from == stopped)) {
 				t.Errorf("whoever asks is told: %+v", stop)
+			}
+			told, err := restored.backends.Fleet.EmailLoss(ctx)
+			if since := m.TakenAt.Add(time.Millisecond); err != nil || told.Stopped != c.stops || told.Covers(since) != c.stops ||
+				told.Covers(m.TakenAt) || told.Covers(time.Now()) {
+				t.Errorf("of what was lost since %s it is written down that %+v is answered, %v", m.TakenAt, told, err)
 			}
 		})
 	}
