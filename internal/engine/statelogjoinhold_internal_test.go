@@ -509,11 +509,14 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			if lacks {
 				between.happens.Store(&starts)
 			}
-			select {
-			case <-judged:
-			case <-time.After(20 * time.Second):
-				t.Fatal("nothing asks for a beat once the rows are replaced")
-			}
+			waitUntil(t, 20*time.Second, "a beat asked for once the rows are replaced", func() bool {
+				select {
+				case <-judged:
+					return true
+				default:
+					return false
+				}
+			})
 			waitUntil(t, 20*time.Second, "that beat to judge the new rows", func() bool { return !running.unjudged.Load() })
 			if lacks {
 				refuses("judged,")
