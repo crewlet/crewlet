@@ -88,12 +88,11 @@ func moduleTry(args []string, stdout, stderr io.Writer) error {
 	}
 	var program *try.Program
 	if *answers != "" {
-		runs, done, err := programTry(d, bytecode, *answers)
-		if err != nil {
+		var done func()
+		if program, done, err = programTry(d, bytecode, *answers); err != nil {
 			return err
 		}
 		defer done()
-		program = runs
 	}
 	// WHOLE OR NOTHING, so that a refusal never stands under half of what it refuses.
 	var out bytes.Buffer
@@ -142,8 +141,8 @@ func programTry(d *module.Definition, bytecode []byte, from string) (p *try.Prog
 		if f.IsDir() || strings.HasPrefix(f.Name(), ".") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(from, f.Name()))
-		if err != nil {
+		var raw []byte
+		if raw, err = os.ReadFile(filepath.Join(from, f.Name())); err != nil {
 			return nil, nil, fmt.Errorf("-answers: %w", err)
 		}
 		p.Answers = append(p.Answers, try.Answer{Name: f.Name(), Raw: raw})
