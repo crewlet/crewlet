@@ -40,7 +40,7 @@ A message's subject carries its **channel's** id and its scope is the channel's;
 
 ## What a company gets
 
-**Channels** are public, private, or a **unit's own room**. A create naming no visibility takes `chat.chatlet.default_channel_private` (true makes them private), resolved in one place, so the dashboard and a person's assistant (both use the operator catalogue's `create_channel`; no seat is given it) get the same answer. A create that names a visibility is never overridden: the setting is a default, not a lock.
+**Channels** are public, private, or a **unit's own room**. A create naming no visibility takes `chat.chatlet.default_channel_private` (true makes them private) of the revision in force, resolved in one place, so the dashboard and a person's assistant (both use the operator catalogue's `create_channel`; no seat is given it) get the same answer. A create that names a visibility is never overridden: the setting is a default, not a lock.
 
 A unit that names a `channel` in the org chart gets that room, created and maintained by the engine at boot and on every apply. The room belongs to the unit that *declares* the channel; a child naming none inherits its parent's channel and gets no room, its seats already being in the parent's. **A room belongs to exactly one unit**: it records the unit it was opened for, and that unit's lead answers a person nobody else did. Two units declaring one channel is [refused](configuration.md#what-a-stored-revision-is-held-to) on Chatlet, beside each of them: give each its own channel, or leave a child's empty.
 

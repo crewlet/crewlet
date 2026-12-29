@@ -4,7 +4,7 @@
 // passes a delivery still crossing, so across a link a run's value at its
 // bound (three minutes raw) is cut and asked for again every ten seconds and
 // never lands. Here the heartbeat is the quiet of the pass or watch reading
-// it ([passQuiet]): a value lands whole before the consumer is
+// it ([settledBucket.quiet]): a value lands whole before the consumer is
 // presumed lost, at the cost of noticing a lost one after twice that. Entries
 // are decoded as the client decodes them (nats.go jetstream/kv.go
 // WatchFiltered), so a pass reads the same either way. ADR-0175 has the
@@ -27,10 +27,9 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
-// headerWatcher is a bucket that watches its keys' headers alone, never
-// their values, beating at the quiet of the pass that reads them: what the
-// marker sweep walks ([watchWalk]), and a pass of what writers stated
-// ([listHeadersUnder]).
+// headerWatcher is a bucket that watches its keys' headers alone, never their
+// values, beating at the quiet of the pass that reads them: what the marker
+// sweep walks ([watchWalk]).
 type headerWatcher interface {
 	watchHeaders(ctx context.Context, keys []string, beat time.Duration) (jetstream.KeyWatcher, error)
 }
@@ -53,6 +52,20 @@ func (b settledBucket) askTerm() time.Duration { return b.timing.AskTerm }
 // of what they hold already: what a lease watch reads ([Store.WatchLive]).
 type updateWatcher interface {
 	watchUpdates(ctx context.Context, keys string) (jetstream.KeyWatcher, error)
+}
+
+// laterWatcher is a bucket that watches the writes after one revision: what a watch
+// reads past its first answer ([watchUnder]).
+type laterWatcher interface {
+	watchPast(ctx context.Context, keys string, revision uint64) (jetstream.KeyWatcher, error)
+}
+
+// watchPast is [settledBucket.watchUpdates] of the writes after revision, those made
+// before the watch began among them. SAID AS A REVISION, never "from now": a member's
+// now is what its own copy holds, which can be a write ahead of the leader's a listing
+// was read from, and that write would be in neither.
+func (b settledBucket) watchPast(ctx context.Context, keys string, revision uint64) (jetstream.KeyWatcher, error) {
+	return b.watch(ctx, []string{keys}, fromPast(revision), b.quiet(keys))
 }
 
 // watchUpdates is [settledBucket.Watch] of the writes after it begins, as the
@@ -120,14 +133,25 @@ func (b settledBucket) watchHeaders(ctx context.Context, keys []string, beat tim
 	return b.watch(ctx, keys, headersFromLast, beat)
 }
 
-// watchFrom is what a watch delivers first, and whether values or headers.
-type watchFrom int
+// watchFrom is what a watch delivers, and whether it has a first answer to end.
+type watchFrom struct {
+	opts   []nats.SubOpt
+	answer bool
+}
 
-const (
-	fromLast        watchFrom = iota // each key's newest message, then every write
-	headersFromLast                  // as fromLast, each message's headers alone
-	fromNow                          // every write after the watch begins
+var (
+	// fromLast is each key's newest message, then every write.
+	fromLast = watchFrom{opts: []nats.SubOpt{nats.DeliverLastPerSubject()}, answer: true}
+	// headersFromLast is fromLast, each message's headers alone.
+	headersFromLast = watchFrom{opts: []nats.SubOpt{nats.DeliverLastPerSubject(), nats.HeadersOnly()}, answer: true}
+	// fromNow is every write after the watch begins.
+	fromNow = watchFrom{opts: []nats.SubOpt{nats.DeliverNew()}}
 )
+
+// fromPast is every write after revision.
+func fromPast(revision uint64) watchFrom {
+	return watchFrom{opts: []nats.SubOpt{nats.StartSequence(revision + 1)}}
+}
 
 // watch subscribes an ordered push consumer to the keys under any of the
 // filters keys, as the client's KV watch does (its WatchFiltered for several),
@@ -179,14 +203,7 @@ func (b settledBucket) subscribe(ctx, ask context.Context, push nats.JetStreamCo
 	answered := context.AfterFunc(ask, end)
 	opts := []nats.SubOpt{nats.BindStream(bucketStream(b)), nats.OrderedConsumer(),
 		nats.ConsumerName(name), nats.Context(life), nats.IdleHeartbeat(beat)}
-	switch from {
-	case fromNow:
-		opts = append(opts, nats.DeliverNew())
-	case headersFromLast:
-		opts = append(opts, nats.DeliverLastPerSubject(), nats.HeadersOnly())
-	case fromLast:
-		opts = append(opts, nats.DeliverLastPerSubject())
-	}
+	opts = append(opts, from.opts...)
 	w := &bucketWatcher{bucket: b.Bucket(), pre: bucketSubjects(b),
 		updates: make(chan jetstream.KeyValueEntry, watchBuffer), end: end, over: life.Done()}
 	context.AfterFunc(life, w.finish)
@@ -216,7 +233,7 @@ func (b settledBucket) subscribe(ctx, ask context.Context, push nats.JetStreamCo
 		return nil, err
 	}
 	sub.SetClosedHandler(func(string) { end() })
-	if from == fromNow {
+	if !from.answer {
 		w.initDone = true
 	} else if pending, known := sub.InitialConsumerPending(); known == nil {
 		if pending == 0 {

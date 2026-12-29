@@ -57,7 +57,8 @@ var fleetSettingsCases = []fleetCase{{
 		}
 	},
 }, {
-	// EVERY NODE HEARS OF A CHANGE: the settings as they stand, the marker, then each write.
+	// EVERY NODE HEARS OF A CHANGE: the settings as they stand, the marker, then the writes, each taken here before
+	// the next is made, since a reader that is behind may be handed the last alone.
 	name: "every watch sees the fleet's settings and each change of them",
 	fn: func(h *fleetHarness) {
 		ctx, cancel := context.WithCancel(h.ctx)
@@ -69,10 +70,21 @@ var fleetSettingsCases = []fleetCase{{
 		if u := next(h, updates, "fleet settings"); !u.Current || u.Settings != nil {
 			h.t.Fatalf("an empty store's first answer = %+v, want the marker alone", u)
 		}
+		sees := func(want coord.FleetSettings) {
+			h.t.Helper()
+			u := next(h, updates, "fleet settings")
+			if u.Current || u.Settings == nil {
+				h.t.Fatalf("the watch saw %+v, want %+v", u, want)
+			}
+			if !reflect.DeepEqual(*u.Settings, want) {
+				h.t.Fatalf("the watch saw %+v, want %+v", *u.Settings, want)
+			}
+		}
 		stored, ok, err := h.f.SetFleetSettings(h.ctx, setFleet(h, 0, `{"stream":{"replicas":3}}`))
 		if err != nil || !ok {
 			h.t.Fatalf("SetFleetSettings = (%v, %v)", ok, err)
 		}
+		sees(stored)
 		// How far it has come is nobody's change of the settings.
 		if _, ok, err = h.f.SetFleetSettingsState(h.ctx, comeTo(h, 0, stored.Version, "node-a")); err != nil || !ok {
 			h.t.Fatalf("SetFleetSettingsState = (%v, %v)", ok, err)
@@ -81,11 +93,7 @@ var fleetSettingsCases = []fleetCase{{
 		if err != nil || !ok {
 			h.t.Fatalf("a change after a look at the fleet = (%v, %v), want it written", ok, err)
 		}
-		for _, want := range []coord.FleetSettings{stored, moved} {
-			if u := next(h, updates, "fleet settings"); u.Current || u.Settings == nil || !reflect.DeepEqual(*u.Settings, want) {
-				h.t.Fatalf("the watch saw %+v, want %+v", u, want)
-			}
-		}
+		sees(moved)
 		again, err := h.f.WatchFleetSettings(ctx)
 		if err != nil {
 			h.t.Fatalf("WatchFleetSettings again: %v", err)

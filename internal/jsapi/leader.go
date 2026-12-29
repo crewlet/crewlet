@@ -95,6 +95,10 @@ type Leader struct {
 	// them on the bubble's clock.
 	conn   requester
 	stream string
+	// nc and api are the client's connection and where its requests are addressed: what a
+	// pass listens on and asks for its consumer at ([Leader.Newest]).
+	nc  *nats.Conn
+	api API
 	// msgGet and info are the stream's MSG.GET and STREAM.INFO subjects in
 	// the API the client speaks.
 	msgGet string
@@ -138,7 +142,7 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Leader{conn: requesterOf(js), stream: stream, msgGet: msgGet, info: info,
+	return &Leader{conn: requesterOf(js), stream: stream, nc: js.Conn(), api: api, msgGet: msgGet, info: info,
 		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64)}, nil
 }
 
@@ -618,7 +622,7 @@ func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Cont
 // has none every member answers info from its own copy (nats-server v2.15.2,
 // jsStreamInfoRequest). An unclustered server names itself.
 func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err error) {
-	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm)
+	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm, stated)
 	if err == nil && info.Cluster == nil {
 		err = LeaderlessInfo()
 	}

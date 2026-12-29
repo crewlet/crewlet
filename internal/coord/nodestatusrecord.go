@@ -36,8 +36,8 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Machine, BoxPods, Errors, Alarms, Mail and Clock are nil
-// where not read.
+// ([NodeStatusRead]): MCP, Models, Machine, BoxPods, Errors, Alarms, Mail, Files and Clock are
+// nil where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -130,6 +130,10 @@ type NodeStatusRecord struct {
 	// email says it, so nil is a build that doesn't, which carries nothing of it. ON THE
 	// RECORD, since a mail server opens only while every node's says it may.
 	Mail *MailStatus
+
+	// Files is how far this node has come with where the company's files are. Nil is a node
+	// that doesn't say. ON THE RECORD, since whoever moves the files waits for every node.
+	Files *FilesStatus
 }
 
 // NodeError is one name a node logged at error within the last hour, and how often.

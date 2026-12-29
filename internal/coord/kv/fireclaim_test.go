@@ -106,6 +106,7 @@ func TestAFireClaimLostToARaceIsAskedAgain(t *testing.T) {
 		if err := c.asks(id); err != nil {
 			t.Errorf("%s: asked again: %v", minute, err)
 		}
+		store.fires = bucket
 		held, err := store.FireMinuteClaims(t.Context(), minute)
 		if err != nil || len(held) != 1 || held[0].Open != nil {
 			t.Errorf("%s: the minute holds %+v, %v; want its claim, finished", minute, held, err)
