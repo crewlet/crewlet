@@ -27,7 +27,7 @@ func TestACreateWithNoVisibilityTakesTheCompanyDefault(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newWriteRound(t, agents().withPeople("jane"), func(o *chatlet.Options) {
-				o.DefaultPrivate = c.private
+				o.DefaultPrivate = func() bool { return c.private }
 			})
 			made, err := r.store.CreateChannel(t.Context(), person("jane"),
 				chatlet.NewChannel{Name: "unstated"})
@@ -53,7 +53,7 @@ func TestACreateWithNoVisibilityTakesTheCompanyDefault(t *testing.T) {
 func TestAStatedVisibilityOutranksTheDefault(t *testing.T) {
 	t.Parallel()
 	r := newWriteRound(t, agents().withPeople("jane"), func(o *chatlet.Options) {
-		o.DefaultPrivate = true
+		o.DefaultPrivate = func() bool { return true }
 	})
 	made, err := r.store.CreateChannel(t.Context(), person("jane"),
 		chatlet.NewChannel{Name: "deliberately-open", Kind: chatlet.KindPublic})

@@ -180,7 +180,7 @@ func TestANodeKeepsTheExecutorsPoolsBeforeGitlet(t *testing.T) {
 		}
 		boot := testBootstrap(t)
 		boot.Node.Roles = roles
-		work := nodeshape.Work(boot.Profile("node-a"), &boot)
+		work := nodeshape.Work(boot.Profile("node-a"), &boot, []config.StoreObjects{boot.Store.Objects})
 		// At the sets of stage buffers and the readings' budget the node kept.
 		if sets := e.stageSets.Load(); sets != nil {
 			work.LiveAdvances = sets.n

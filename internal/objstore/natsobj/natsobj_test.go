@@ -2334,6 +2334,38 @@ func TestABucketIsCreatedHoldingItsReservation(t *testing.T) {
 	}
 }
 
+// WHAT FILES TAKE OF THE BUCKET IS SAID BEFORE THEY GO IN, never less than the broker comes to count against its
+// ceiling, and not much more: a backup's files are given room by it, and refused where there is none.
+//
+// Mutations: leave out what is stored with each piece; or what names each object.
+func TestTheRoomForFilesIsWhatTheyComeToTake(t *testing.T) {
+	t.Parallel()
+	b := open(t, memberClient(t))
+	var (
+		objects      int
+		stored, held int64
+	)
+	for _, size := range []int64{0, 1, natsobj.MessageBytes - 1, natsobj.MessageBytes, natsobj.MessageBytes + 1,
+		5 * natsobj.MessageBytes / 2, 16 * natsobj.MessageBytes} {
+		body := bytes.NewReader(patterned(int(size)))
+		if err := b.Put(t.Context(), objstore.KeyAt(time.Now()).Name(), body, objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		usage, err := b.Usage(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		took := usage.Bytes - held
+		objects, stored, held = objects+1, stored+size, usage.Bytes
+		if room := natsobj.RoomFor(1, size); took > room || room-took > 1<<10+size/512 {
+			t.Errorf("an object of %d bytes takes %d of the bucket, and %d are said", size, took, room)
+		}
+	}
+	if room := natsobj.RoomFor(objects, stored); held > room {
+		t.Errorf("%d objects of %d bytes take %d of the bucket, and %d are said", objects, stored, held, room)
+	}
+}
+
 // NO RESERVATION IS REFUSED, before the broker is asked anything: a node that
 // created the bucket unbounded would hand it the remainder the fleet's
 // coordination records need.

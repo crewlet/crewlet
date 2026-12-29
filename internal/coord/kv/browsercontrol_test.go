@@ -70,7 +70,7 @@ func TestABrowserControlsKeyAgesOutAndItsTokensComeFromOneCounter(t *testing.T) 
 		}
 	}
 
-	counters, err := keysUnder(ctx, js, s.counter.kv, jetstream.AllKeys)
+	counters, _, err := keysUnder(ctx, js, s.counter.kv, jetstream.AllKeys, false)
 	if err != nil {
 		t.Fatalf("list the epochs bucket: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestABrowserControlsKeyAgesOutAndItsTokensComeFromOneCounter(t *testing.T) 
 	// its own, and bounded far past the age.
 	deadline := time.Now().Add(10 * age)
 	for {
-		left, err := keysUnder(ctx, js, s.duties.kv, jetstream.AllKeys)
+		left, _, err := keysUnder(ctx, js, s.duties.kv, jetstream.AllKeys, false)
 		if err != nil {
 			t.Fatalf("list the duty bucket: %v", err)
 		}

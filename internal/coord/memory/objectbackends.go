@@ -74,7 +74,9 @@ func copyOfObjectBackends(b coord.ObjectBackends) coord.ObjectBackends {
 		b.Also[i].Settings = slices.Clone(b.Also[i].Settings)
 	}
 	if b.Next != nil {
-		b.Next = &coord.ObjectBackend{Settings: slices.Clone(b.Next.Settings), Extra: b.Next.Extra}
+		next := *b.Next
+		next.Settings = slices.Clone(next.Settings)
+		b.Next = &next
 	}
 	return b
 }
