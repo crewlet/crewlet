@@ -34,9 +34,6 @@ func TestTheEnginesNamespaceAndTheOperatorsNeverOverlap(t *testing.T) {
 		{"integration/", true, false},
 		{"INTEGRATION_CLUB_TOKEN", false, false},
 		{"integrations/club/refresh", false, false},
-		// A GROWTH PRODUCT'S RENEWED TOKEN, under the engine's own owner.
-		{"growth/meta_ads/token/read", true, true},
-		{"growth/", true, false},
 		// WHAT A MODULE'S CONNECTION RENEWS, apart from the values a ${VAR} names.
 		{"module/connection_depot_eu__depot/access", true, true},
 		{"module/", true, false},

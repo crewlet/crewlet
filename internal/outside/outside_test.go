@@ -245,7 +245,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	values["google_cloud"] = outside.Values{"project": {"acme-prod"}}
 	values["jira"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["confluence"] = outside.Values{"site": {"acme.atlassian.net"}}
-	values["meta_ads"] = outside.Values{"app_id": {"1234"}}
 	values["atlassian"] = outside.Values{"org_id": {"abc-123"}}
 	want := map[string][]string{
 		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},

@@ -151,16 +151,16 @@ func realAnswers(t *testing.T) map[string]any {
 					"detail": "Resource not accessible by integration",
 					"label":  "An agent identity could not be created for sre"}}},
 		}}},
-		"GET /setup/integrations/{kind}/access": map[string]any{"kind": "meta_ads", "revision": "r1",
-			"options": []any{map[string]any{"lane": "meta_ads", "levels": []any{
+		"GET /setup/integrations/{kind}/access": map[string]any{"kind": "google_cloud", "revision": "r1",
+			"options": []any{map[string]any{"lane": "google_cloud", "levels": []any{
 				map[string]any{"id": "administer", "name": "Administer"}}}},
 			"seats": []any{map[string]any{"handle": "sre", "name": "SRE", "lanes": map[string]any{
-				"meta_ads": map[string]any{"status": "refused", "status_label": "Refused",
+				"google_cloud": map[string]any{"status": "refused", "status_label": "Refused",
 					"observed": map[string]any{"account": "crewlet-sre@agents.example.com"},
 					"sync": map[string]any{"outcome": "failed",
 						"error": map[string]any{"said": "Forbidden: missing user_access_manage"}}}}}}},
 		"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}": map[string]any{
-			"kind": "meta_ads", "lane": "meta_ads", "integration": "Meta Ads Manager", "handle": "sre", "name": "SRE",
+			"kind": "google_cloud", "lane": "google_cloud", "integration": "Google Cloud", "handle": "sre", "name": "SRE",
 			"status": "refused", "status_label": "Refused", "grant": "Administer",
 			"refusal": "Forbidden: missing user_access_manage"},
 		// WHAT WHOEVER ANSWERED A SERVER SAID, in its log and in what it keeps of each failure.

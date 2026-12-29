@@ -162,9 +162,8 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 // probe's last finding, what the node's file says it runs on, and the runs of its seats
 // waiting for an operator, off the executor coordinator's memory: what every data node raises
 // executor_resume_blocked from, since this node may hold no data and judge only what it
-// measures of itself ([Engine.executorReading]); what its growth products met at their
-// vendors, and its clock where an app refuses what it signs by that, both read by every
-// node's notices; which harness memory that waits it can open;
+// measures of itself ([Engine.executorReading]); its clock where an app
+// refuses what it signs by that, read by every node's notices; which harness memory that waits it can open;
 // where its backup schedule stands; what its machine is doing, as its meter last read it; on
 // the node that counts them, what the boxes on Kubernetes use together; what it logged at
 // error within the last hour; on a data node, the alarms about the company's models and
@@ -178,7 +177,7 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 	e.keepMCPDown(ctx)
 	return coord.NodeStatusRecord{
 		MCP: mcpRows, Models: e.modelStatus(ctx), Runners: e.runnerStatus(),
-		Infra: NodeInfra(e.boot), ResumesBlocked: e.resumesBlocked(), Growth: e.growthSignalRows(),
+		Infra: NodeInfra(e.boot), ResumesBlocked: e.resumesBlocked(),
 		Clock:        e.refusedClock(),
 		HarnessReads: e.harnessReads(),
 		Backups:      e.backupStatus(),

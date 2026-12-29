@@ -31,13 +31,24 @@ import (
 // what a built-in integration writes out in a package of its own, the module's
 // file says (internal/module), and internal/module/deliver has read.
 
-// ModuleFollows is where a connection's conversations are remembered: the
-// records chat's threads are kept in ([FollowStore]), with the connection as
-// the backend, and the one read a module needs beside them. A chat message
-// asks for one seat whether it follows; a module's event reaches the company
-// once and asks who does.
+// ModuleFollows is where a connection's conversations are remembered, with the
+// connection as the backend.
+//
+// Durable and the fleet's, because no app says which conversations a seat is in:
+// this IS that state, and in memory every restart would make every seat deaf to
+// its own. The seat is named by its immutable handle (ADR-0013).
 type ModuleFollows interface {
-	FollowStore
+	// Follow writes the reason choose answers, run against the record the write
+	// lands on, so no choice is made over a reason another node wrote a moment
+	// before: the STRONGER of two parsed at once stays ([keep]), and the store
+	// ranks nothing. Every call writes, an unchanged reason included: the write is
+	// the follow's activity stamp. A follow ends at until, or where that is zero
+	// when the conversation has been quiet for the store's own while.
+	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
+		choose func(held string, following bool) string) (string, error)
+
+	// Followers asks who follows, and not whether one seat does, since a module's
+	// event reaches the company once.
 	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 
@@ -420,8 +431,8 @@ func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address st
 
 // followers are the agents in a conversation already.
 //
-// AN UNREADABLE STORE IS NOBODY, as in chat ([ThreadTracker]): a missed reply
-// is quiet and the next one arrives, while waking everybody is a burst of
+// AN UNREADABLE STORE IS NOBODY: a missed reply is quiet and the next one
+// arrives, while waking everybody is a burst of
 // turns nothing takes back. Whom the event names is woken either way.
 func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.Follower {
 	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread, p.Now())
@@ -584,7 +595,15 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 			delete(meta, name)
 		}
 	}
-	facts := make([]types.NotificationFact, 0, len(r.Facts))
+	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
+	// event by what it states alone, and one that says "An issue was closed" and not which
+	// is no use to it.
+	facts := make([]types.NotificationFact, 0, len(r.Facts)+2)
+	for _, f := range []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: meta[moduleLinkField]}} {
+		if f.Value != "" {
+			facts = append(facts, f)
+		}
+	}
 	for _, f := range r.Facts {
 		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
 	}
@@ -606,7 +625,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		in.Comment = Commented(meta, r.Text, "")
 	}
 	if in.Comment == nil {
-		in.Happened = Happening(r.Event.Did, facts...)
+		in.Happened = HappeningAt(r.Commit, r.Event.Did, facts...)
 	}
 	return in
 }
@@ -703,13 +722,17 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 			line("By", party.Label())
 		}
 	}
-	line("Title", meta[moduleTitleField])
-	line("Link", meta[moduleLinkField])
 	// What the app's tools name a chat's message by, for one that reacts to it.
 	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
-	if n.Happened != nil {
+	if n.Happened == nil {
+		line("Title", meta[moduleTitleField])
+		line("Link", meta[moduleLinkField])
+	} else {
 		for _, f := range n.Happened.Facts {
 			line(f.Label, f.Value)
+		}
+		if left := n.Happened.Left; left > 0 {
+			line("Not shown", strconv.Itoa(left)+" more, too long to state here")
 		}
 	}
 	if strings.TrimSpace(n.Body) != "" {

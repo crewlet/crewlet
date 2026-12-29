@@ -470,7 +470,6 @@ type RoleIntegrations struct {
 	Confluence  *RoleConfluence  `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
 	GoogleCloud *RoleGoogleCloud `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"This seat's own Google Cloud service account: whether it is on, its level and its projects."`
 	SSH         *RoleSSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
-	MetaAds     *RoleMetaAds     `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."`
 
 	// Connections are this seat's parts in the modules the company connected,
 	// by the connection's name. See [RoleConnection].
@@ -480,7 +479,7 @@ type RoleIntegrations struct {
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
 	return r.Jira == nil && r.Confluence == nil &&
-		r.GoogleCloud == nil && r.SSH == nil && !r.holdsGrowthSeat() && len(r.Connections) == 0
+		r.GoogleCloud == nil && r.SSH == nil && len(r.Connections) == 0
 }
 
 // RoleCode is a seat's code access on Gitlet (`code.backend: gitlet`): the
@@ -628,7 +627,6 @@ func (r *Role) Seat() *org.Role {
 	if b := r.Integrations.SSH; b != nil && SeatAccessOn(b.Enabled) && len(b.Hosts) > 0 {
 		seat.SSHLevel = b.LevelOrDefault()
 	}
-	seat.GrowthLevels = r.GrowthLevels()
 
 	if s := r.Sandbox; s != nil {
 		env := make(map[string]string, len(s.Env))

@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notice"
 )
@@ -360,10 +359,9 @@ func nonNilMap[K comparable, V any](m map[K]V) map[K]V {
 // log itself, so the notices of its blocking findings could not be said.
 const UnreadFindings = "findings"
 
-// UnreadGrowthSignals is the unread word of a node that could not read the
-// fleet's status records, so what the nodes met at the company's vendors
-// could not be said; the build's own API retirements still are.
-const UnreadGrowthSignals = "growth_signals"
+// UnreadClocks is the unread word of a node that could not read the fleet's
+// status records, so which nodes' clocks an app refuses could not be said.
+const UnreadClocks = "clocks"
 
 // UnreadOAuthGrants is the unread word of a node that could not read the
 // company's OAuth grants, so which registered clients a moved address left
@@ -397,35 +395,20 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 	return notice.FromRedirects(s.OAuthClients.CallbackURL(), clients), true
 }
 
-// vendorNotices is the notices of what the company's vendors meet it with: every
-// live node's growth signals off its status record, and its clock where a connected
-// app refuses it; false where those records cannot be read.
-//
-// NONE OF A PRODUCT THAT IS OFF: a node keeps what a vendor called deprecated for
-// a day after it last heard it.
-func (s Sources) vendorNotices(ctx context.Context, now time.Time) ([]notice.Notice, bool) {
-	met := func(nodes []notice.NodeGrowth) []notice.Notice {
-		return slices.DeleteFunc(notice.FromDeprecations(growth.Catalogs(), nodes, now), func(n notice.Notice) bool {
-			// NAMED BY THE PRODUCT'S KIND, the version after it.
-			kind, _, _ := strings.Cut(n.Subject.Name, "/")
-			return !s.growthOn(kind)
-		})
-	}
+// clockNotices is the notice of every live node's clock that a connected app refuses,
+// off the nodes' status records; false where those cannot be read.
+func (s Sources) clockNotices(ctx context.Context) ([]notice.Notice, bool) {
 	if s.Coord == nil || s.NodeStatuses == nil {
-		return met(nil), true
+		return nil, true
 	}
-	_, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Growth: true, Clock: true})
+	_, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Clock: true})
 	if err != nil {
-		log.WarnContext(ctx, "advisor_growth_signals_unread", "error", err.Error())
-		return met(nil), false
+		log.WarnContext(ctx, "advisor_clocks_unread", "error", err.Error())
+		return nil, false
 	}
-	var nodes []notice.NodeGrowth
 	var clocks []notice.RefusedClock
 	for _, node := range slices.Sorted(maps.Keys(records)) {
 		r := records[node]
-		if r.Growth != nil {
-			nodes = append(nodes, notice.NodeGrowth{Node: node, Signals: *r.Growth})
-		}
 		if r.Clock == nil {
 			continue
 		}
@@ -434,7 +417,7 @@ func (s Sources) vendorNotices(ctx context.Context, now time.Time) ([]notice.Not
 			clocks = append(clocks, notice.RefusedClock{Node: node, App: app, RefusedClock: *r.Clock})
 		}
 	}
-	return slices.Concat(met(nodes), notice.FromClocks(clocks)), true
+	return notice.FromClocks(clocks), true
 }
 
 // connectedApp is what people read for a connection to an installed module, false where the
@@ -502,16 +485,6 @@ func (s Sources) emailNotices(ctx context.Context) ([]notice.Notice, bool) {
 	return notice.FromEmailBudgets(spent), true
 }
 
-// growthOn reports whether the running company has the growth product of kind
-// on; false where this node holds no company.
-func (s Sources) growthOn(kind string) bool {
-	if s.Company == nil {
-		return false
-	}
-	company, _ := s.Company()
-	return company != nil && company.Integrations.GrowthEnabled(kind)
-}
-
 // AdvisorNotices is `advisor_notices`: the platform notices the Advisor's
 // blocking findings, the fleet's alarms and the held conversations raise
 // (ADR-0116), and what the latest run could not read.
@@ -563,10 +536,10 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 	for _, l := range listed {
 		findings = append(findings, l.Finding)
 	}
-	vendors, vendorsKnown := s.vendorNotices(ctx, now)
+	vendors, clocksKnown := s.clockNotices(ctx)
 	vendors = append(vendors, s.moduleNotices(now)...)
-	if !vendorsKnown {
-		out.Unread = append(out.Unread, UnreadGrowthSignals)
+	if !clocksKnown {
+		out.Unread = append(out.Unread, UnreadClocks)
 	}
 	redirects, redirectsKnown := s.redirectNotices(ctx)
 	if !redirectsKnown {
@@ -577,7 +550,7 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 		out.Unread = append(out.Unread, UnreadEmails)
 	}
 	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, emails, now), listed)
-	return out, err == nil && alarmsKnown && heldKnown && vendorsKnown && redirectsKnown && emailsKnown
+	return out, err == nil && alarmsKnown && heldKnown && clocksKnown && redirectsKnown && emailsKnown
 }
 
 // noticeable is every live finding a notice may be raised for: open, and

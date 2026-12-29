@@ -136,30 +136,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     tool: "ssh_read, ssh_operate and ask_to_operate, built in",
     issued: "15 minutes",
   },
-  meta_ads: {
-    name: "Meta Ads Manager",
-    access: "Level on its ad accounts",
-    turnOn:
-      "Turning it on lets the agent use the chosen ad accounts at the chosen level through Crewlet's own tools, as its own system user once it has one. The agent never holds a token.",
-    off: "The agent's next Meta Ads call is refused. Where it has its own system user, Crewlet revokes its token and takes its ad accounts.",
-    remove:
-      "Meta deletes no system user: the agent's own stays there with no token and no ad accounts, and is reused if the agent comes back.",
-    rotate:
-      "Crewlet renews the agent's own system user's token before it ends and revokes the old one. The agent never holds it.",
-    scope: {
-      noun: "Ad accounts",
-      singular: "ad account",
-      empty: "No ad account",
-      none: "No ad accounts are reachable yet",
-      noneLink: {
-        label: "Connect your Meta app",
-        doc: "meta-ads",
-        anchor: "connect-your-meta-app",
-      },
-    },
-    tool: "meta_ads tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
 };
 
 /** What is said where an installed module's own program makes the agent's account. */

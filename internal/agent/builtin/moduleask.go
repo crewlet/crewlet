@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -16,22 +17,23 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/plan"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// A MODULE'S TOOL THAT ASKS (`asks:` in its file) is held for an administrator, as a
-// growth tool is, and the engine makes the call once they allowed it. What they read
-// and what is sent are one thing, the plan of the call ([plan.Plan]): the file's request
-// filled in, or what the module's program answers that it comes to. It is made as the
-// call is held, and again when it is allowed, and sent where both are the same.
+// A MODULE'S TOOL THAT ASKS (`asks:` in its file) is held for an administrator (ADR-0171),
+// and the engine makes the call once they allowed it. What they read and what is sent are
+// one thing, the plan of the call ([plan.Plan]): the file's request filled in, or what the
+// module's program answers that it comes to. It is made as the call is held, and again when
+// it is allowed, and sent where both are the same.
 
 // ModuleLedger is the access log's record of such a call, a step at a time
 // (internal/engine's GrowthAudit, ADR-0171). first is false where the log holds
 // another answer, or another outcome, of the same call already.
 type ModuleLedger interface {
-	GrowthAudit
+	Asked(ctx context.Context, r growth.Record) (first bool, err error)
 	Made(ctx context.Context, r growth.Record) (first bool, err error)
 	Verdict(ctx context.Context, step growth.Step, r growth.Record) (first bool, err error)
 	Applied(ctx context.Context, r growth.Record) (first bool, err error)
@@ -138,7 +140,7 @@ func (t *ModuleTool) unplanned(ctx context.Context, turn *turnctx.Turn, err erro
 		return t.declined(turn, no)
 	}
 	if no, ok := errors.AsType[*growth.Refusal](err); ok { // Of a file that it names.
-		return refusedBy(growthRefusals[no.Kind], err, t.Name()+" didn't run: "+no.Said+" Nothing was sent.")
+		return refusedBy(fileRefusals[no.Kind], err, t.Name()+" didn't run: "+no.Said+" Nothing was sent.")
 	}
 	return t.unanswered(ctx, turn, err)
 }
@@ -430,9 +432,36 @@ func (t *ModuleTool) RecordDenied(ctx context.Context, turn *turnctx.Turn, args 
 		return errors.New("builtin: a denied call of a module's tool names no held call")
 	}
 	p, _ := t.plan(ctx, turn, args) // What can't be planned now is recorded by what it says.
-	step, answerer := growth.Call{Approver: approval.By}.Denial()
+	step, answerer := growth.Denial(approval.By)
 	r := planned{turn: turn, held: approval.HeldID}.record(p)
 	r.Answerer = answerer
 	_, err := t.ledger.Verdict(ctx, step, r)
 	return err
+}
+
+// fileRefusals maps why a file a call names can't be sent onto the surface's refusals.
+var fileRefusals = map[growth.RefusalKind]tools.Refusal{
+	growth.RefusedForbidden: tools.RefusalForbidden, growth.RefusedInvalid: tools.RefusalInvalid,
+	growth.RefusedNotFound: tools.RefusalNotFound, growth.RefusedConflict: tools.RefusalConflict,
+	growth.RefusedUnavailable: tools.RefusalUnavailable,
+}
+
+// vendorAnswer renders what an app the engine asked said, every field answer
+// declares fenced or named as its record.
+func vendorAnswer(ctx context.Context, turn *turnctx.Turn, handle, tool string, answer any, narrowWith string) (tools.Result, error) {
+	read := newForeignRead(turn, handle)
+	declared, err := declaredIn(answer)
+	if err != nil {
+		return labelFault(ctx, tool, err), nil
+	}
+	label := provenance.VendorAnswer()
+	if len(declared) > 0 {
+		read.adopt(label)
+	}
+	for _, f := range declared {
+		if f.kind == provenance.FieldFence && f.value.Kind() == reflect.String {
+			read.fenceLabelled(f.path, label, f.value.String())
+		}
+	}
+	return read.answer(ctx, tool, answer, narrowWith)
 }

@@ -92,8 +92,11 @@ func (l *Log) Write(ctx context.Context, d email.Draft, file *objstore.Object) (
 func (l *Log) Said(ctx context.Context, id uuid.UUID) (standing email.Standing, said bool, err error) {
 	err = l.certain(ctx, wholeLog, func(v *view) error {
 		row, lost := v.email(id)
+		if lost != nil {
+			return lost // no row, and so no word: an empty one would have said its own
+		}
 		standing, said = book.Said(row)
-		return lost
+		return nil
 	})
 	return standing, said, err
 }

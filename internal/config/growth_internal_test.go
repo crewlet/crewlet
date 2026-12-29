@@ -8,43 +8,6 @@ import (
 	"testing"
 )
 
-// fakeGrowth is a growth block as a product's would be: a connection's secret and
-// caps.
-type fakeGrowth struct {
-	Enabled     bool               `json:"enabled"`
-	Approvers   []string           `json:"approvers"`
-	Connections []fakeConnection   `json:"connections"`
-	Spend       *GrowthSpend       `json:"spend"`
-	Notes       map[string]string  `json:"notes"`
-	Other       []fakeGrowthHeader `json:"other"`
-}
-
-type fakeConnection struct {
-	ID    string `json:"id"`
-	Token string `json:"token" secret:"true"`
-}
-
-type fakeGrowthHeader struct {
-	Value string `json:"value"`
-}
-
-func (f *fakeGrowth) GrowthKind() string        { return "fake_ads" }
-func (f *fakeGrowth) GrowthEnabled() bool       { return f.Enabled }
-func (f *fakeGrowth) GrowthApprovers() []string { return f.Approvers }
-func (f *fakeGrowth) GrowthSpend() *GrowthSpend { return f.Spend }
-
-// docRoot is a document with two growth blocks, a server and a box's env.
-type docRoot struct {
-	Integrations struct {
-		Ads   *fakeGrowth `json:"ads"`
-		Sense *fakeGrowth `json:"sense"`
-	} `json:"integrations"`
-	Servers []struct {
-		Headers map[string]string `json:"headers"`
-	} `json:"mcp_servers"`
-	Env map[string]string `json:"env"`
-}
-
 func problemPaths(err error) []string {
 	var out []string
 	for _, e := range unwrapAll(err) {
@@ -68,45 +31,6 @@ func unwrapAll(err error) []error {
 		return nil
 	}
 	return []error{err}
-}
-
-// A growth credential's variable is named at its own field alone: a server's
-// header, a box's env or a second block naming it is refused at that
-// position.
-//
-// Mutation: skip the walk of other positions, or let two blocks name one
-// variable, and a pasted ads token is bound to a vendor's MCP server.
-func TestAGrowthCredentialIsNamedAtItsOwnFieldAlone(t *testing.T) {
-	t.Parallel()
-	var root docRoot
-	root.Integrations.Ads = &fakeGrowth{Enabled: true,
-		Connections: []fakeConnection{{ID: "eu", Token: "${ADS_TOKEN}"}}}
-	root.Integrations.Sense = &fakeGrowth{Other: []fakeGrowthHeader{{Value: "Bearer ${ADS_TOKEN}"}}}
-	root.Servers = append(root.Servers, struct {
-		Headers map[string]string `json:"headers"`
-	}{Headers: map[string]string{"Authorization": "Bearer ${ADS_TOKEN}"}})
-	root.Env = map[string]string{"SAFE": "${UNRELATED}", "LEAK": "x${ADS_TOKEN}"}
-	blocks := []growthAt{{path: field("integrations.ads"), block: root.Integrations.Ads},
-		{path: field("integrations.sense"), block: root.Integrations.Sense}}
-	var p problems
-	checkGrowthSecrets(&p, blocks, &root)
-	got := strings.Join(problemPaths(p.err()), " ")
-	for _, want := range []string{"mcp_servers[0].headers.Authorization", "env.LEAK", "integrations.sense.other[0].value"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("%s naming the growth credential was not refused: %s", want, got)
-		}
-	}
-	for _, kept := range []string{"integrations.ads.connections[0].token", "env.SAFE"} {
-		if strings.Contains(got, kept) {
-			t.Errorf("%s was refused: %s", kept, got)
-		}
-	}
-	root.Integrations.Sense.Connections = []fakeConnection{{ID: "x", Token: "${ADS_TOKEN}"}}
-	var again problems
-	checkGrowthSecrets(&again, blocks, &root)
-	if !strings.Contains(strings.Join(problemPaths(again.err()), " "), "integrations.sense.connections[0].token") {
-		t.Errorf("two blocks share a credential: %v", again.err())
-	}
 }
 
 // Caps are amounts in a currency, each account once, per_change within daily,
@@ -139,20 +63,12 @@ func TestGrowthCapsAreAmountsInTheAccountsCurrency(t *testing.T) {
 	}
 }
 
-// A growth seat level is one of the three.
-func TestAGrowthLevelIsOneOfTheThree(t *testing.T) {
-	t.Parallel()
-	if growthLevelProblem("") != "" || growthLevelProblem("administer") != "" || growthLevelProblem("admin") == "" {
-		t.Error("a growth level is misjudged")
-	}
-}
-
 // EVERY DOCUMENT STORED TODAY STILL VALIDATES: the shipped example and every
-// golden company, each with every integration block it holds, pass the growth
-// rules, which add nothing to a document with no growth block.
+// golden company pass the rules of what agents ask for, which add nothing to a
+// document with no connection to a module.
 //
-// Mutation: make validateGrowth refuse a document with no growth block (an
-// approvers list required, say), and a stored company stops booting.
+// Mutation: make validateGrowth refuse a document with no approvers, and a stored
+// company stops booting.
 func TestTodaysStoredDocumentsStillValidate(t *testing.T) {
 	t.Parallel()
 	docs := map[string][]byte{"examples/nimbus.company.yaml": readRepoFile(t, "examples", "nimbus.company.yaml")}
@@ -177,9 +93,6 @@ func TestTodaysStoredDocumentsStillValidate(t *testing.T) {
 		}
 		if err := cfg.validateGrowth(); err != nil {
 			t.Errorf("%s is refused by the growth rules: %v", name, err)
-		}
-		if len(cfg.Integrations.growthBlocks()) != 0 {
-			t.Errorf("%s holds a growth block today", name)
 		}
 	}
 }

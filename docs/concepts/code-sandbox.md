@@ -4347,10 +4347,11 @@ where the rest is full, a run is not told that its issue was closed, and the
 event runs as a turn of its own.
 
 **A failed check on a branch the run only pushed with git reaches it by its
-commit.** A code host's names nothing else of the run's, so the engine
-asks the boxes of the seat's working runs which of them made that commit, once
-however many checks fail on it, and tells that run, naming the commit: it may
-have pushed a newer one since. A box answers from git's own log of commits in
+commit.** A code host's event names nothing else of the run's. So its
+integration names the commit ([`commit`](../reference/module-format.md#events)),
+and the engine asks the boxes of the seat's working runs which of them made it,
+once however many checks fail on it, and tells that run, naming the commit: it
+may have pushed a newer one since. A box answers from git's own log of commits in
 the checkouts under its workspace, their worktrees and submodules, where a
 commit it made reads otherwise than one it fetched or checked out; no git is run
 and nothing is installed in them. A box that cannot be asked (gone, paused,

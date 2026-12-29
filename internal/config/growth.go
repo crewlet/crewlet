@@ -1,294 +1,30 @@
 package config
 
 import (
-	"fmt"
-	"maps"
-	"reflect"
-	"slices"
 	"strings"
-	"sync"
 
-	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/spendguard"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
-// The rules every growth integration's block shares (internal/growth; ADR-0170,
-// ADR-0171). A block joins them by implementing growthBlock: they find it by
-// reflection over [Integrations], so a product adds no row here.
+// What agents may do at an app beside reading it: whom a held call is put to first, and what
+// may be spent there (ADR-0171). A connection to a module says both.
 
-// growthBlock is a growth integration's company block.
-type growthBlock interface {
-	// GrowthKind is the block's integration kind.
-	GrowthKind() string
-	// GrowthEnabled reports whether the block is on.
-	GrowthEnabled() bool
-	// GrowthApprovers are the human seats its held acts are routed to first.
-	GrowthApprovers() []string
-	// GrowthSpend is the block's spending caps, nil for a product that never
-	// spends.
-	GrowthSpend() *GrowthSpend
-}
-
-// growthSeat is a growth integration's seat block.
-type growthSeat interface {
-	// GrowthKind is the block's integration kind, which its catalog and
-	// internal/authz's grants name.
-	GrowthKind() string
-	// GrowthSeatLevel is the seat's level where its block is on, and ""
-	// where it is off.
-	GrowthSeatLevel() string
-	// SeatAccess is the block as seat access reads it; SetSeatAccess writes it.
-	SeatAccess() GrowthSeatAccess
-	SetSeatAccess(GrowthSeatAccess)
-	// seatScopeKey is the key its scope is written under.
-	seatScopeKey() string
-	// seatEnabled is where its `enabled` is kept.
-	seatEnabled() **bool
-	// check holds the block to the rest of c, at here.
-	check(c *Company, p *problems, here Path)
-}
-
-// growthSeatKeys is every growth seat block's key under
-// `roles[].integrations`, in the order the blocks are declared.
-var growthSeatKeys = sync.OnceValue(func() []string {
-	var out []string
-	seat := reflect.TypeFor[growthSeat]()
-	for f := range reflect.TypeFor[RoleIntegrations]().Fields() {
-		if f.IsExported() && f.Type.Implements(seat) {
-			out = append(out, jsonName(f))
-		}
-	}
-	return out
-})
-
-// isGrowthSeat reports whether lane is a growth product's seat block.
-func isGrowthSeat(lane string) bool { return slices.Contains(growthSeatKeys(), lane) }
-
-// growthBlockKeys is every growth block's key under `integrations`, each its
-// product's kind.
-var growthBlockKeys = sync.OnceValue(func() []string {
-	var out []string
-	block := reflect.TypeFor[growthBlock]()
-	for f := range reflect.TypeFor[Integrations]().Fields() {
-		if f.IsExported() && f.Type.Implements(block) {
-			out = append(out, jsonName(f))
-		}
-	}
-	return out
-})
-
-// holdsGrowthSeat reports whether r holds any growth seat block.
-func (r RoleIntegrations) holdsGrowthSeat() bool {
-	v := reflect.ValueOf(r)
-	seat := reflect.TypeFor[growthSeat]()
-	for n := range v.NumField() {
-		if f := v.Type().Field(n); f.IsExported() && f.Type.Implements(seat) && !v.Field(n).IsNil() {
-			return true
-		}
-	}
-	return false
-}
-
-// GrowthSeatAccess is a growth seat block as internal/seataccess reads and
-// writes every lane: on or off, its level (the default where it names none)
-// and the accounts, properties or apps it names.
-type GrowthSeatAccess struct {
-	On    *bool
-	Level string
-	Scope []string
-
-	// Identity is who signs the seat's calls ([SeatIdentityOwn] or
-	// [SeatIdentityCompany]), "" for the lane's default; only a block whose
-	// vendor offers a seat its own identity keeps it ([identitySeat]).
-	Identity string
-}
-
-// The values of a growth seat block's `identity`: who the vendor sees when the
-// engine calls it for the seat (internal/seataccess.IdentityMode).
+// The values of an agent's `identity` at a connection: whose account it works with there
+// (internal/seataccess.IdentityMode).
 const (
 	SeatIdentityOwn     = "own"
 	SeatIdentityCompany = "company"
 )
 
-// identitySeat is a growth seat block whose vendor offers each seat an
-// identity of its own beside the company's, so the block says which signs.
-type identitySeat interface {
-	growthSeat
-	// seatIdentity is where its `identity` is kept.
-	seatIdentity() *string
-}
-
-// checkSeatIdentity holds a seat block's `identity` to the two values.
-func checkSeatIdentity(p *problems, here Path, s growthSeat) {
-	is, ok := s.(identitySeat)
-	if !ok {
-		return
-	}
-	switch v := *is.seatIdentity(); v {
-	case "", SeatIdentityOwn, SeatIdentityCompany:
-	default:
-		p.add(at(here, "identity"), ErrUnknownValue, "%q is not an identity; give %s", v,
-			words.Or([]string{SeatIdentityOwn, SeatIdentityCompany}))
-	}
-}
-
-// GrowthSeatAccess is the role's seat block for growth product kind, false
-// where the role has none.
-func (r *Role) GrowthSeatAccess(kind string) (GrowthSeatAccess, bool) {
-	s := r.growthSeatOf(kind)
-	if s == nil {
-		return GrowthSeatAccess{}, false
-	}
-	return s.SeatAccess(), true
-}
-
-// SetGrowthSeatAccess writes the role's seat block for growth product kind,
-// making it where absent; false where kind names no growth seat block.
-func (r *Role) SetGrowthSeatAccess(kind string, a GrowthSeatAccess) bool {
-	f, ok := r.growthSeatField(kind)
-	if !ok {
-		return false
-	}
-	if f.IsNil() {
-		f.Set(reflect.New(f.Type().Elem()))
-	}
-	f.Interface().(growthSeat).SetSeatAccess(a)
-	return true
-}
-
-// growthSeatOf is the role's seat block for growth product kind, nil where
-// it holds none.
-func (r *Role) growthSeatOf(kind string) growthSeat {
-	f, ok := r.growthSeatField(kind)
-	if !ok || f.IsNil() {
-		return nil
-	}
-	return f.Interface().(growthSeat)
-}
-
-// growthSeatField is the field of the role's integrations holding kind's
-// growth seat block, found by its key, so a product adds no row here.
-func (r *Role) growthSeatField(kind string) (reflect.Value, bool) {
-	v := reflect.ValueOf(&r.Integrations).Elem()
-	seat := reflect.TypeFor[growthSeat]()
-	for n := range v.NumField() {
-		field := v.Type().Field(n)
-		if field.IsExported() && jsonName(field) == kind && field.Type.Implements(seat) {
-			return v.Field(n), true
-		}
-	}
-	return reflect.Value{}, false
-}
-
-// partialGrowthSeats is every field of blocks, a struct of seat blocks, whose
-// block has a GrowthSeatLevel but not the rest of [growthSeat]: a block the
-// walks would pass over, so its seats would silently carry no grant.
-func partialGrowthSeats(blocks reflect.Type) []string {
-	var out []string
-	seat := reflect.TypeFor[growthSeat]()
-	for f := range blocks.Fields() {
-		if _, level := f.Type.MethodByName("GrowthSeatLevel"); level && !f.Type.Implements(seat) {
-			out = append(out, jsonName(f))
-		}
-	}
-	return out
-}
-
-// GrowthLevels is the seat's level on each growth lane it is on at, by the
-// lane's kind: what internal/authz's growth grants admit to that product's
-// tools (org.Role.GrowthLevels). Found by reflection over the seat's blocks,
-// so a product adds no row here.
-func (r *Role) GrowthLevels() map[string]string { return growthLevelsIn(&r.Integrations) }
-
-// growthLevelsIn is [Role.GrowthLevels] over blocks, a pointer to a struct of
-// seat blocks. KEYED BY THE BLOCK'S KIND, never its field's name: the grants
-// name the kind, and a key spelled otherwise would grant nothing, silently.
-func growthLevelsIn(blocks any) map[string]string {
-	out := map[string]string{}
-	v := reflect.ValueOf(blocks).Elem()
-	for n := range v.NumField() {
-		f := v.Field(n)
-		if f.Kind() != reflect.Pointer || f.IsNil() || !v.Type().Field(n).IsExported() {
-			continue
-		}
-		if s, ok := f.Interface().(growthSeat); ok {
-			if level := s.GrowthSeatLevel(); level != "" {
-				out[s.GrowthKind()] = level
-			}
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// growthAt is one growth block and where the document holds it.
-type growthAt struct {
-	path  Path
-	block growthBlock
-}
-
-// growthBlocks is every growth block the document holds, on or off.
-func (i *Integrations) growthBlocks() []growthAt {
-	if i == nil {
-		return nil
-	}
-	var out []growthAt
-	v := reflect.ValueOf(i).Elem()
-	for n := range v.NumField() {
-		f := v.Field(n)
-		if f.Kind() != reflect.Pointer || f.IsNil() || !v.Type().Field(n).IsExported() {
-			continue
-		}
-		if b, ok := f.Interface().(growthBlock); ok {
-			out = append(out, growthAt{path: at(field("integrations"), jsonName(v.Type().Field(n))), block: b})
-		}
-	}
-	return out
-}
-
-// growthBlock is kind's block, nil where the document holds none.
-func (i *Integrations) growthBlock(kind string) growthBlock {
-	for _, b := range i.growthBlocks() {
-		if b.block.GrowthKind() == kind {
-			return b.block
-		}
-	}
-	return nil
-}
-
-// GrowthEnabled reports whether kind's growth block is present and on.
-func (i *Integrations) GrowthEnabled(kind string) bool {
-	b := i.growthBlock(kind)
-	return b != nil && b.GrowthEnabled()
-}
-
-// GrowthApprovers are the people kind's held acts are routed to first: who
-// sees and is told of one before the other administrators. Never who may
-// answer, which is an administrator alone (ADR-0171).
-func (i *Integrations) GrowthApprovers(kind string) []string {
-	if b := i.growthBlock(kind); b != nil {
-		return slices.Clone(b.GrowthApprovers())
-	}
-	return nil
-}
-
-// GrowthCaps is the spend guard's caps for account of kind, an integration or a
-// connection to a module, false where none are named for it: every spend call on it is then
-// refused.
-func (i *Integrations) GrowthCaps(kind, account string) (spendguard.Caps, bool) {
+// GrowthCaps is the spend guard's caps for account of connection, false where none are named
+// for it: every spend call on it is then refused.
+func (i *Integrations) GrowthCaps(connection, account string) (spendguard.Caps, bool) {
 	if i == nil {
 		return spendguard.Caps{}, false
 	}
-	spend := i.Connections[kind].Spend
-	if b := i.growthBlock(kind); b != nil {
-		spend = b.GrowthSpend()
-	}
+	spend := i.Connections[connection].Spend
 	if spend == nil {
 		return spendguard.Caps{}, false
 	}
@@ -378,9 +114,8 @@ func (s *GrowthSpend) validate(p *problems, here Path) {
 // atField is a field below a path.
 func atField(parent Path, name string) Path { return at(parent, name) }
 
-// validateGrowth holds every growth block to the framework's rules: its
-// approvers are people, as a module's connection's are, its caps are amounts, and its
-// credential variables are named at its own fields alone.
+// validateGrowth holds every connection to the rules of what agents ask for there: its
+// approvers are people, and its caps are amounts.
 func (c *Company) validateGrowth() error {
 	var p problems
 	humans := map[string]bool{}
@@ -403,95 +138,10 @@ func (c *Company) validateGrowth() error {
 			seen[handle] = true
 		}
 	}
-	for _, b := range c.Integrations.growthBlocks() {
-		approvers(b.path, b.block.GrowthApprovers())
-		b.block.GrowthSpend().validate(&p, at(b.path, "spend"))
-	}
 	for _, name := range c.Connections() {
 		path, connection := entry(field("integrations"), name), c.Integrations.Connections[name]
 		approvers(path, connection.Approvers)
 		connection.Spend.validate(&p, at(path, "spend"))
 	}
-	c.checkGrowthCredentials(&p)
 	return p.err()
-}
-
-// collectGrowthSecrets gathers every variable a growth block's secret field
-// names, with the fields that name it.
-func collectGrowthSecrets(v reflect.Value, here Path, secret bool, out map[string][]Path) {
-	switch v.Kind() {
-	case reflect.String:
-		if secret {
-			for _, name := range envref.Names(v.String()) {
-				out[name] = append(out[name], here)
-			}
-		}
-	case reflect.Pointer, reflect.Interface:
-		if !v.IsNil() {
-			collectGrowthSecrets(v.Elem(), here, secret, out)
-		}
-	case reflect.Struct:
-		for i := range v.NumField() {
-			f := v.Type().Field(i)
-			if !f.IsExported() {
-				continue
-			}
-			collectGrowthSecrets(v.Field(i), at(here, jsonName(f)), secret || secrets.Field(f), out)
-		}
-	case reflect.Slice, reflect.Array:
-		for i := range v.Len() {
-			collectGrowthSecrets(v.Index(i), idx(here, i), secret, out)
-		}
-	case reflect.Map:
-		for _, k := range v.MapKeys() {
-			collectGrowthSecrets(v.MapIndex(k), entry(here, k.String()), secret, out)
-		}
-	}
-}
-
-// checkGrowthCredentials refuses a growth credential's variable named
-// anywhere but its own field (ADR-0170): bound to a vendor's MCP server, a
-// box's environment or another integration, it would reach the vendor around
-// the caps, the decisions and the seat's scope. Every position the document
-// has, now or later, is walked ([References]), so none is missed by a list.
-func (c *Company) checkGrowthCredentials(p *problems) {
-	checkGrowthSecrets(p, c.Integrations.growthBlocks(), c)
-}
-
-// checkGrowthSecrets is [Company.checkGrowthCredentials] over blocks, found in
-// the document root.
-func checkGrowthSecrets(p *problems, blocks []growthAt, root any) {
-	owned := map[string][]Path{}
-	for _, b := range blocks {
-		collectGrowthSecrets(reflect.ValueOf(b.block), b.path, false, owned)
-	}
-	if len(owned) == 0 {
-		return
-	}
-	names := slices.Sorted(maps.Keys(owned))
-	for _, name := range names {
-		at := owned[name]
-		for _, other := range at[1:] {
-			p.add(other, ErrConflict, "${%s} is the growth credential of %s, which no other field may name", name, at[0])
-		}
-	}
-	walkStrings(reflect.ValueOf(root), func(here Path, s string) {
-		for _, name := range envref.Names(s) {
-			at, ok := owned[name]
-			if !ok || slices.ContainsFunc(at, func(p Path) bool { return p.String() == here.String() }) {
-				continue
-			}
-			p.add(here, ErrConflict, "${%s} is the growth credential of %s, which only that field may "+
-				"name: agents reach the vendor through the engine's tools alone", name, at[0])
-		}
-	})
-}
-
-// growthLevelProblem is the refusal of a seat level no growth lane offers, ""
-// for a level it does.
-func growthLevelProblem(written string) string {
-	if growth.LevelOf(written).Valid() {
-		return ""
-	}
-	return fmt.Sprintf("%q is not a level this engine offers; give %s", written, words.Or(growth.LevelNames()))
 }

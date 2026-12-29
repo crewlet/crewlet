@@ -105,7 +105,7 @@ func nextAttempt(r Reconciler, now time.Time, wait time.Duration) time.Time {
 //
 // So registration is static, every reconciler reads the LIVE config on each
 // pass, and one that finds its own block gone says so. The loop then forgets
-// its status, as it does for a kind nothing registered.
+// its status.
 var ErrNotConfigured = errors.New("integration: this surface is not configured")
 
 // ErrCredentialRejected reports a pass that failed because the third-party app
@@ -204,17 +204,10 @@ func Refusal(err error) string {
 	return "could not be verified"
 }
 
-// kind is the surface a registration is for.
-//
-// The reconciler answers when there is one, because a reconciler that
-// disagreed with a hand-written kind would converge one surface under
-// another's status row. [Registration.Only] answers when there is not.
-func (r Registration) kind() Kind {
-	if r.Reconciler != nil {
-		return r.Reconciler.Kind()
-	}
-	return r.Only
-}
+// kind is the surface a registration is for, in its reconciler's own answer: one
+// that disagreed with a kind written beside it would converge one surface under
+// another's status row.
+func (r Registration) kind() Kind { return r.Reconciler.Kind() }
 
 // Disconnector removes a surface: what it holds at the third-party app, and then its
 // block in the company document.
@@ -248,13 +241,6 @@ type TeardownRequest struct {
 // Registration is one reconciler and what is specific to its cadence.
 type Registration struct {
 	Reconciler Reconciler
-
-	// Only names the surface for a registration with no reconciler.
-	//
-	// Ignored when Reconciler is set, which is the authority on its own
-	// kind. It exists for the teardown-only case: a surface the loop can
-	// REMOVE but must never converge, because converging it would mint.
-	Only Kind
 
 	// Disconnector removes this surface, or nil for a build that cannot.
 	//
@@ -322,18 +308,6 @@ type Options struct {
 	// See [AdmitsFunc]; nil admits.
 	Admits AdmitsFunc
 
-	// Configured reports whether the company document still declares a
-	// surface, and is consulted for TEARDOWN-ONLY kinds alone.
-	//
-	// A surface with a reconciler answers better: its pass returns
-	// [ErrNotConfigured] (and knows `enabled: false` counts), and consulting
-	// both would give a paused integration two disagreeing authorities.
-	// A teardown-only kind has no pass, and its setup-form row would
-	// outlive its block, so a reconnect inherits a stale address.
-	//
-	// Nil means this node cannot say, and nothing is forgotten on a guess.
-	Configured func(Kind) bool
-
 	// Interval overrides [Interval]. Zero takes it.
 	Interval time.Duration
 
@@ -391,7 +365,6 @@ type Worker struct {
 	claim       DutyFunc
 	guard       Guard
 	admits      AdmitsFunc
-	configured  func(Kind) bool
 	endpoint    func() string
 	settled     func() time.Duration
 	interval    time.Duration
@@ -484,21 +457,12 @@ func New(opts Options) (*Worker, error) {
 	seen := map[Kind]bool{}
 	surfaces := slices.Clone(opts.Registrations)
 	for _, reg := range surfaces {
-		// A REGISTRATION MUST DO ONE OF THE TWO THINGS. Most do both:
-		// converge a surface and, when asked, remove it. A surface this
-		// build has no pass for can only be removed: it registers a
-		// Disconnector alone, which is what [Registration.Only] names.
-		if reg.Reconciler == nil && reg.Disconnector == nil {
+		if reg.Reconciler == nil {
 			return nil, errors.New(
-				"integration: a registration neither converges a surface nor " +
-					"removes one, so the loop would have nothing to do with it")
+				"integration: a registration has no reconciler, so nothing says which " +
+					"surface it is for; give Registration.Reconciler that surface's pass")
 		}
 		kind := reg.kind()
-		if kind == "" {
-			return nil, errors.New(
-				"integration: a teardown-only registration has no Only kind; " +
-					"with no reconciler to ask, it has to name its own surface")
-		}
 		if !kind.Valid() {
 			return nil, fmt.Errorf(
 				"integration: %q is not a surface this build converges; "+
@@ -549,12 +513,11 @@ func New(opts Options) (*Worker, error) {
 	return &Worker{
 		surfaces: surfaces, connections: opts.Connections, store: opts.Store,
 		schedule: opts.Schedule.WithDefaults(), claim: opts.ClaimDuty,
-		guard:      opts.Guard,
-		admits:     opts.Admits,
-		configured: opts.Configured,
-		endpoint:   opts.Endpoint,
-		settled:    opts.SettledInterval,
-		interval:   interval, settle: settle, now: now, spread: spread,
+		guard:    opts.Guard,
+		admits:   opts.Admits,
+		endpoint: opts.Endpoint,
+		settled:  opts.SettledInterval,
+		interval: interval, settle: settle, now: now, spread: spread,
 		wake: make(chan struct{}, 1),
 	}, nil
 }
@@ -759,8 +722,6 @@ func (w *Worker) Tick(ctx context.Context) {
 		}
 		w.visit(ctx, reg, forced, now)
 	}
-
-	w.forgetDeparted(ctx, states)
 }
 
 // registered is every surface a tick looks at: this build's own, then the
@@ -843,14 +804,6 @@ func (w *Worker) visit(ctx context.Context, reg Registration, forced bool, now t
 	}
 	if state.TearingDown() {
 		w.tearDown(ctx, bounded, reg, state, now)
-		return
-	}
-	if reg.Reconciler == nil {
-		// TEARDOWN-ONLY. There is nothing to converge here, so a due
-		// surface with no disconnect in flight has nothing for this tick
-		// to do. Its row is not necessarily empty — the setup form stamps
-		// an address on exactly this class of surface — but only
-		// [Worker.forgetDeparted] has anything to say about that.
 		return
 	}
 	w.reconcile(ctx, bounded, reg, state, now)
@@ -1104,65 +1057,4 @@ func StampEndpoint(state *State, by Ingress, current string) {
 		// A module's next version may take no events any more.
 		state.Endpoint = ""
 	}
-}
-
-// forgetDeparted drops the row of a TEARDOWN-ONLY surface the company
-// document no longer declares.
-//
-// Narrow on purpose: a surface with a reconciler is forgotten by its own pass
-// ([ErrNotConfigured]; it knows `enabled: false` counts), and two authorities
-// would flap a paused integration. This answers only for one with no pass,
-// whose setup-form row would leak its address into a reconnect. Never forgotten
-// here: a surface with a reconciler; a surface being torn down (a failed
-// teardown holds [PhaseDisconnecting] while the block may be gone, and
-// forgetting would abandon it with webhooks live); a kind this build does not
-// know, so an older node in a rolling upgrade never erases a newer peer's
-// status.
-func (w *Worker) forgetDeparted(ctx context.Context, states map[Kind]State) {
-	if w.configured == nil {
-		// This node cannot say what the document declares, and a guess
-		// here deletes the one warning an operator gets about a moved
-		// address.
-		return
-	}
-	for _, reg := range w.surfaces {
-		kind := reg.kind()
-		state, recorded := states[kind]
-		switch {
-		case !recorded, reg.Reconciler != nil,
-			state.TearingDown(), w.configured(kind):
-			continue
-		}
-		w.forget(ctx, kind)
-	}
-}
-
-// forget removes one departed surface's row, under the surface's own guard.
-//
-// GUARDED AND RE-READ like every other write about a surface: the row is
-// deleted only if it still says what the tick's snapshot said. Between the two,
-// somebody may have pressed Disconnect — which writes an intent under this same
-// guard — and deleting over the top of that is the abandoned teardown above.
-func (w *Worker) forget(ctx context.Context, kind Kind) {
-	_, release, held, err := w.hold(ctx, kind)
-	if err != nil || !held {
-		// Nothing is written on "somebody else is here" or on "the store
-		// could not say". The row has waited this long; it waits a tick.
-		return
-	}
-	defer release()
-
-	state, found, err := w.store.LoadIntegration(ctx, kind)
-	switch {
-	case err != nil, !found, state.TearingDown():
-		return
-	}
-	if err := w.store.ForgetIntegration(ctx, kind); err != nil {
-		log.WarnContext(ctx, "integration_status_not_forgotten",
-			"integration", kind.String(), "error", err)
-		return
-	}
-	log.InfoContext(ctx, "integration_status_forgotten",
-		"integration", kind.String(),
-		"detail", "this surface has left the company document")
 }

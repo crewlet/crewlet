@@ -60,23 +60,10 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 	// Each surface's pass, paired with the seam that removes the surface.
 	drop := e.disconnectors()
 	regs := make([]integration.Registration, 0, len(integration.Kinds))
-	converged := map[integration.Kind]bool{}
 	for _, pass := range e.setupPasses() {
-		converged[pass.Kind()] = true
 		regs = append(regs, integration.Registration{
 			Reconciler:   &passConverger{pass: pass, engine: e},
 			Disconnector: drop[pass.Kind()],
-		})
-	}
-	// TEARDOWN ONLY for a kind with no pass (none in this build): its block can
-	// still be disconnected, and with no registration that intent would sit on
-	// the fleet row for ever.
-	for _, kind := range integration.Kinds {
-		if converged[kind] {
-			continue
-		}
-		regs = append(regs, integration.Registration{
-			Only: kind, Disconnector: drop[kind],
 		})
 	}
 
@@ -84,9 +71,8 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		Registrations: regs,
 		Connections:   e.connectionPasses,
 		Store:         store,
-		// Endpoint, SettledInterval and Configured read the
-		// applied revision per pass, never a value captured now: an apply can
-		// change it.
+		// Endpoint and SettledInterval read the applied revision per pass,
+		// never a value captured now: an apply can change it.
 		Endpoint: func() string {
 			// Empty where this node cannot say, which the worker reads as
 			// missing. The VENDORS' address, never the one a person reaches:
@@ -114,18 +100,6 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		// has moved past would converge vendors to a replaced revision, so its
 		// lease lapses to a peer holding the current one.
 		Admits: integration.AdmitsFunc(e.admits),
-		// What the document still declares, for the teardown-only surfaces
-		// that have no pass to answer it. See [integration.Options].Configured.
-		Configured: func(kind integration.Kind) bool {
-			company := e.Company()
-			if company == nil {
-				// No active revision is a node that cannot say, not "declares
-				// nothing": forgetting every row on it would delete the
-				// fleet's status during a boot.
-				return true
-			}
-			return company.Config.DeclaresIntegration(kind.String())
-		},
 	})
 	if err != nil {
 		// NOT FATAL: the company still runs every seat, and the loop is only
@@ -144,8 +118,8 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 // Converges reports whether a reconcile pass converges this surface: this
 // build's own, read from [Engine.setupPasses] rather than the runner, which is
 // nil on a node with no coordination store, or one of the company's connections
-// to an installed module. It tells a surface awaiting its first report from one
-// that will never get one.
+// to an installed module. It tells a surface awaiting its first report from the
+// one that never gets one, the Forge relay.
 func (e *Engine) Converges(kind integration.Kind) bool {
 	for _, pass := range e.setupPasses() {
 		if pass.Kind() == kind {

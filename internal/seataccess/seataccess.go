@@ -55,11 +55,10 @@
 //     marks for one change (ADR-0158) lasts hours, for the target it names
 //     ([GrantEntry.MaxHours]).
 //
-//   - On a lane whose vendor offers it, a seat may hold its own identity
-//     (ADR-0179): checked before it is kept and on every pass, the
-//     company's identity the fallback only where the seat keeps none, never
-//     where the vendor refused its own ([ResolveIdentity]), and the row
-//     Needs you until it works ([IdentityOf]).
+//   - On a lane that offers it, a seat works with an identity of its own
+//     or with the company's (ADR-0179), as an administrator chose or the
+//     lane says of one nobody chose for ([IdentityOf]). The company's
+//     never stands in for a seat's own that is not there yet.
 //
 // What is NOT the same for every vendor is each step's call, and that is the
 // [Vendor] interface each vendor package implements and registers ([Register]).
@@ -103,20 +102,15 @@ const (
 	LaneConfluence  Lane = "confluence"
 	LaneGoogleCloud Lane = "google_cloud"
 	LaneSSH         Lane = "ssh"
-	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
-	// engine reaches for it with the company's system user.
-	LaneMetaAds Lane = "meta_ads"
 )
 
 // Lanes is every lane of the engine's own integrations, in the order an operator
-// reads them ([integration.Kinds]): the tracker and its wiki, then the
-// code hosts, then observability, the edge, app delivery, the cloud and servers.
-// A company's connections have one each beside them ([LanesIn]).
+// reads them ([integration.Kinds]): the tracker and its wiki, then the cloud and
+// servers. A company's connections have one each beside them ([LanesIn]).
 func Lanes() []Lane {
 	return []Lane{
 		LaneJira, LaneConfluence,
-		LaneGoogleCloud,
-		LaneSSH, LaneMetaAds,
+		LaneGoogleCloud, LaneSSH,
 	}
 }
 
@@ -217,17 +211,6 @@ func (p Permissions) Equal(other Permissions) bool {
 	return true
 }
 
-// Wider is the keys want grants more on than held, sorted.
-func (p Permissions) Wider(held Permissions) []string {
-	var out []string
-	for _, key := range unionKeys(p, held) {
-		if p[key].Rank() > held[key].Rank() {
-			out = append(out, key)
-		}
-	}
-	return out
-}
-
 func unionKeys(a, b Permissions) []string {
 	keys := slices.Collect(maps.Keys(a))
 	for key := range b {
@@ -275,8 +258,8 @@ type Desired struct {
 	// only the live ones ([LiveGrants]): the sync filters on the fleet's time.
 	Grants []Grant `json:"grants,omitempty"`
 
-	// Identity is who signs the seat's calls on a lane whose vendor offers a
-	// seat its own identity ([IdentitySpec]); empty reads as the lane's
+	// Identity is whose account the seat works with on a lane where a company
+	// chooses it ([IdentitySpec.Account]); empty reads as the lane's
 	// default. Not access: changing it changes who the vendor sees, never what
 	// the seat may do, so [Desired.SameAccess] leaves it out.
 	Identity IdentityMode `json:"identity,omitempty"`

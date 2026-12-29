@@ -553,20 +553,11 @@ func TestEveryCredentialIsCheckableOrSaysWhenItIsProved(t *testing.T) {
 // A TYPED VALUE ITS FIELD REFUSES IS ANSWERED AT THAT FIELD, BEFORE ANY VENDOR
 // IS ASKED, as saving answers it: whitespace or an invisible character in a
 // credential, a character outside a vendor's alphabet where its field declares
-// a shape (Meta's app secret), and a value typed beside the checked one. The
+// a shape (Google Cloud's provider), and a value typed beside the checked one. The
 // sentence never quotes the credential. Mutation: drop the check from the
 // verify route, and each refused value reaches the probe.
 func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 	t.Parallel()
-	const doc = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {
-    "meta_ads": {"enabled": true, "app_id": "987654321012345", "app_secret": "${META_ADS_APP_SECRET}",
-      "read_token": "${META_ADS_READ_TOKEN}"}
-  },
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
-}`
 	for _, tc := range []struct {
 		name        string
 		kind        integration.Kind
@@ -575,16 +566,15 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 		// secret is the credential's text, which no answer may carry.
 		secret string
 	}{
-		{"a wrapped Meta paste", integration.KindMetaAds,
-			verifyBody("app_secret", "meta_wrapped paste", ""), "app_secret", "1 space", "wrapped"},
-		{"a character no Meta secret has", integration.KindMetaAds,
-			verifyBody("app_secret", "meta_bang!token", ""), "app_secret", "a character a token never has", "bang"},
-		{"an app ID typed with a space", integration.KindMetaAds,
-			verifyBody("app_secret", "meta_fine_token", `"values": {"app_id": "0123 4567"}`),
-			"app_id", "cannot contain a space", "meta_fine"},
+		{"a wrapped paste", integration.KindJira,
+			verifyBody("token", "jira_wrapped paste", ""), "token", "1 space", "wrapped"},
+		{"a value its shape refuses", integration.KindGoogleCloud,
+			verifyBody("provider", "projects/acme/providers/crewlet", ""), "provider", "provider's full name", "projects/acme"},
+		{"another field typed with a space", integration.KindJira,
+			verifyBody("token", "jira_fine_token", `"values": {"webhook_secret": "typed secret"}`),
+			"webhook_secret", "1 space", "jira_fine"},
 	} {
-		s := newSurface(t)
-		s.seedDocument(t, doc)
+		s := newSurfaceSeeded(t)
 		probe := &recordingProbe{verdict: setup.Works("Works.")}
 		s.withProbe(t, tc.kind, probe.probe)
 		res := s.do(t, http.MethodPost, "/setup/integrations/"+string(tc.kind)+"/verify", tc.body, nil)

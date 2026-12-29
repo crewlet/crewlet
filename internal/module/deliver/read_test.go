@@ -107,6 +107,12 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	if work := (deliver.WorkItem{ID: "123456789012345678", Key: "ENG-7", Project: "ENG"}); r.Work != work {
 		t.Errorf("it is about %+v, want %+v", r.Work, work)
 	}
+	if r.Commit != "" {
+		t.Errorf("a comment is about the commit %q", r.Commit)
+	}
+	if failed := read(t, w, `{"type": "build", "build": {"result": "failed", "commit": "4a6357db"}}`); failed.Commit != "4a6357db" {
+		t.Errorf("a failed build is of the commit %q, want it as the delivery has it", failed.Commit)
+	}
 	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.Writer != "901" {
 		t.Errorf("an edit is by %q, and its text by %q", edit.By, edit.Writer)
 	}

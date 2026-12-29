@@ -18,7 +18,6 @@ const everySeatSetting = `integrations:
   stripe:
     settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true, owner: ada}
     approvers: [grace]
-  meta_ads: {enabled: false, approvers: [grace]}
   ssh: {approvers: [grace]}
 delegated_decisions:
   rules:
@@ -254,7 +253,6 @@ func TestARowSaysWhatItsSettingNeeds(t *testing.T) {
 	}
 	for path, want := range map[string]string{
 		"integrations.stripe.approvers":            "Stripe: Who is asked first / human 0",
-		"integrations.meta_ads.approvers":          "Meta Ads: Who is asked first / human 0",
 		"delegated_decisions.rules[0].delegates":   "Delegated decisions, rule 1: Who decides / agent 2",
 		"delegated_decisions.rules[0].escalate_to": "Delegated decisions, rule 1: Who gets an escalation / human 1",
 		"mcp_servers[0].access.seats":              "Tool server docs: Agents that have it / agent 0",

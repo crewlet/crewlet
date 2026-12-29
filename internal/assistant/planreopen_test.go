@@ -128,7 +128,7 @@ func TestReopeningAStepEndsARunOfThePlanInProgress(t *testing.T) {
 		t.Errorf("the run's turn is %s after the reopen, want stopped", row.State)
 	}
 	if _, err := f.ReportBrowser(ctx, accepted.TurnID, wire.ProposalApplied,
-		&wire.BrowserReport{URL: metaUsersURL, Title: "Keys"}, nil); err == nil {
+		&wire.BrowserReport{URL: cloudKeysURL, Title: "Keys"}, nil); err == nil {
 		t.Error("the read's report resumed a run the reopen ended")
 	}
 	if got := len(f.Model.Requests()); got != asked {
@@ -403,7 +403,7 @@ func shapedPlanRig(t *testing.T, rest ...evals.Round) *assistanttest.Rig {
 				"title": "Check Site Reliability Engineer's row", "steps": []any{
 					map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
 						"verify": "The row no longer reads Refused.",
-						"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
+						"open": map[string]any{"screen": "integration-agent", "kind": "google_cloud",
 							"handle": "Site Reliability Engineer"}}}}),
 			evals.Say("See it on the Agents tab.")}, rest...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Check the row")
@@ -467,7 +467,7 @@ func TestEveryMoveOfAGoalPlanPrunesItsMarks(t *testing.T) {
 			Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, map[string]any{
 				"title": "See the row", "steps": []any{map[string]any{"id": "row",
 					"title": "See it on the Agents tab", "kind": "crewlet",
-					"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
+					"open": map[string]any{"screen": "integration-agent", "kind": "google_cloud",
 						"handle": "Site Reliability Engineer"}}}}), evals.Say("Planned.")}})
 		accepted, err := f.Ask("plan", "See the SRE row", nil)
 		if err != nil {

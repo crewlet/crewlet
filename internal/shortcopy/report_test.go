@@ -9,7 +9,7 @@ import (
 
 // WHY NOBODY CAN TELL IS SAID AFTER TEN MINUTES, and not sooner, nor of a copy that is proven whole, known to be short or no longer written.
 //
-// Mutation: say it at once, for any of those, or without a crash.
+// Mutation: say it at once, for any of those, without a crash, or of a proven one until the next look.
 func TestACopyThatNobodyComparedIsSaidAfterTenMinutes(t *testing.T) {
 	t.Parallel()
 	of := versus{pair{"S", idOf("a")}, idOf("b")}
@@ -17,10 +17,12 @@ func TestACopyThatNobodyComparedIsSaidAfterTenMinutes(t *testing.T) {
 		after time.Duration
 		has   func(r *record, now time.Time)
 		want  string
-		clean bool
+		// late is what it has only after the last look, and clean a stop without a crash.
+		late, clean bool
 	}{
 		"ten minutes":                   {after: unclearFor, want: "no look could tell yet"},
 		"a second less":                 {after: unclearFor - time.Second},
+		"proven whole since that look":  {after: unclearFor, late: true, has: func(r *record, now time.Time) { r.proofs[of] = proof{since: now.Add(-staysFor), last: now} }},
 		"proven whole":                  {after: unclearFor, has: func(r *record, now time.Time) { r.proofs[of] = proof{since: now.Add(-staysFor), last: now} }},
 		"after a clean stop":            {after: unclearFor, clean: true},
 		"the other is away":             {after: unclearFor, has: func(r *record, _ time.Time) { delete(r.said, of.against) }, want: "is stopped or can't be reached"},
@@ -46,10 +48,12 @@ func TestACopyThatNobodyComparedIsSaidAfterTenMinutes(t *testing.T) {
 			r.untolds(at)
 		}
 		looks(began)
-		if tc.has != nil {
+		if tc.has != nil && !tc.late {
 			tc.has(r, now)
 		}
-		looks(now)
+		if looks(now); tc.late {
+			tc.has(r, now)
+		}
 		got := r.uncomparedSince(now)
 		if (len(got) == 1) != (tc.want != "") || len(got) > 0 && (!strings.Contains(got[0].Why, tc.want) || got[0].Beside != "b" || !got[0].Since.Equal(began)) {
 			t.Errorf("%s: %+v, want one that says %q", name, got, tc.want)
