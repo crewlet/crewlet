@@ -185,12 +185,12 @@ func TestWhatAReanchorOnTheLogLeftOutIsNotAskedAbout(t *testing.T) {
 	}
 }
 
-// WHAT A NODE WROTE THAT THESE ROWS HOLD EVICTED IS ASKED ABOUT where they lack it and nothing on the log shows that it was
+// WHAT A NODE WROTE THAT THESE ROWS HOLD EVICTED IS ASKED ABOUT where they lack it and nothing on the log proves that it was
 // refused: before an eviction of another history, after a readmission that they never read, or right after an eviction that a
 // trim took. A node that was taken back on this log wrote what these rows apply, so nobody is asked about that.
 //
-// Mutations: name no evicted writer's; go by the instant of the eviction; leave a readmission on the log out; name what an
-// evicted node wrote behind a reanchor that a trim took, or that is over.
+// Mutations: name no evicted writer's; name what the log proves was refused; go by the instant of the eviction; leave a
+// readmission on the log out; name what an evicted node wrote behind a reanchor that a trim took, or that is over.
 func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ takenBack, damaged bool }{
@@ -254,8 +254,15 @@ func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 			a.hasRooms("room-0", "room-4")
 		})
 	}
-	for name, copied := range map[string]int{"these rows lack it": 1, "these rows had read it": 6} {
-		t.Run("it wrote after an eviction that a trim took, and "+name, func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		copied int
+		first  uint64 // of the log that is back: the eviction is at 6
+	}{
+		"that a trim took, and these rows lack it":            {1, 7},
+		"that a trim took, and these rows had read it":        {6, 7},
+		"that the log begins with, so that nothing proves it": {1, 6},
+	} {
+		t.Run("it wrote after an eviction "+name, func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "b")
 			a, b := w.nodes[0], w.nodes[1]
@@ -269,17 +276,17 @@ func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 			a.opensRoom(6)
 			a.sync()
 			whole := w.logCopy()
-			w.again(copied)
+			w.again(tc.copied)
 			a.goesOn(false)
 			ends := 8
-			if copied == 1 { // Without rows a would be asked about its own room too.
+			if tc.copied == 1 { // Without rows a would be asked about its own room too.
 				a.replaced(nil)
 				a.goesOn(true)
 				ends = 7
 			}
-			w.comesBack(whole, ends, 7)
+			w.comesBack(whole, ends, tc.first)
 			_, err := a.reanchorsAs(true, false, false)
-			if copied == 1 {
+			if tc.copied == 1 {
 				if err == nil {
 					w.fails("a goes on by the force flag alone, without b's record, and nothing shows that it was refused")
 				}
@@ -296,6 +303,34 @@ func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 			}
 		})
 	}
+	t.Run("it wrote after an eviction that the log proves", func(t *testing.T) {
+		t.Parallel()
+		w := newFleetWorld(t, "a", "b")
+		a, b := w.nodes[0], w.nodes[1]
+		for z := range 5 {
+			a.opensRoom(z)
+		}
+		a.sync()
+		w.again(4)
+		a.goesOn(false) // its record, at 5, says who counts from there on
+		b.adopts(a)
+		a.gone(b, false)
+		b.writesUnread(5) // at 7, not having read that
+		w.nodes = w.nodes[:1]
+		whole := w.logCopy()
+		w.again(1)
+		a.goesOn(false)
+		a.replaced(nil)
+		a.goesOn(true)
+		w.comesBack(whole, 7, 5)
+		if _, err := a.reanchorsAs(true, false, false); err != nil {
+			w.fails("everybody refused b's record, and a is asked: %v", err)
+		}
+		a.sync()
+		if slices.Contains(a.rooms(), "room-5") {
+			w.fails("a holds %v, with the room that b opened once it was evicted", a.rooms())
+		}
+	})
 	t.Run("it was taken back while these rows were away", func(t *testing.T) {
 		t.Parallel()
 		w := newFleetWorld(t, "a", "b", "c")
