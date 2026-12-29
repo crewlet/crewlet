@@ -185,24 +185,18 @@ func (b *builder) connection(of connected) {
 	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, a.Does...)
 }
 
-// VendorTitles is how people call each vendor the engine does not know, by its
-// word: the title of the installed module that goes by it.
-func (s Settings) VendorTitles() map[atlas.Vendor]string {
-	out := map[atlas.Vendor]string{}
-	for _, of := range s.connected {
-		if v := of.account.Vendor; !v.Known() && string(v) == of.to.Own() {
-			out[v] = of.title
-		}
-	}
-	return out
+// Connection is a connection to an installed module, as a source is shown.
+type Connection struct {
+	Title  string       `json:"title"`
+	Vendor atlas.Vendor `json:"vendor"`
 }
 
-// SourceTitles is how people call each connection to an installed module, by the
-// name a claim its program made is in.
-func (s Settings) SourceTitles() map[string]string {
-	out := map[string]string{}
+// Connections is each connection to an installed module, by the name a claim its
+// program made is in.
+func (s Settings) Connections() map[string]Connection {
+	out := map[string]Connection{}
 	for _, of := range s.connected {
-		out[of.name] = module.ConnectionName(of.title, of.to, of.name)
+		out[of.name] = Connection{Title: module.ConnectionName(of.title, of.to, of.name), Vendor: of.account.Vendor}
 	}
 	return out
 }
