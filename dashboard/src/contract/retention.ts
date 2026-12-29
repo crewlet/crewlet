@@ -16,10 +16,10 @@ export type RetentionTrimFloorState = "published" | "none_at_generation" | "unre
 
 /**
  * Which finding is behind a `wrong_stream` — `statelog.IdentityCauses`. One
- * word refuses for four facts, each with its own remedy.
+ * word refuses for five facts, each with its own remedy.
  */
 export type RetentionIdentityCause =
-  "recreated" | "ahead_of_log" | "log_diverged" | "generation_passed";
+  "recreated" | "ahead_of_log" | "log_diverged" | "read_before" | "generation_passed";
 
 /**
  * A node's position generation against its domain's —

@@ -121,6 +121,7 @@ type Fleet struct {
 	conversationHoldRevision uint64
 	seen                     map[string]seenMark
 	seenRevision             uint64
+	runsOver                 map[string]coord.RunsOver
 	// sessionClaims is each minted session's claim, by session id, and the
 	// counter its revisions are drawn from.
 	sessionClaims        map[string]coord.SessionClaim
@@ -138,10 +139,12 @@ type Fleet struct {
 	boxHomeMeterV uint64
 	mailboxes     map[uuid.UUID]coord.MailboxRecord
 
-	// objectBackend is the fleet's recorded object backend, empty until a
-	// node records one, and objectCollection the collector's last report.
-	objectBackend    string
-	objectCollection []byte
+	// objectBackends is where the company's files are, version 0 until a node
+	// says so, objectBackendsWatchers the open watches of it, and
+	// objectCollection the collector's last report.
+	objectBackends         coord.ObjectBackends
+	objectBackendsWatchers map[*watcher[coord.ObjectBackendsUpdate]]struct{}
+	objectCollection       []byte
 
 	// trashReap is the trash reaper's last report, nil until a pass
 	// records one.
@@ -245,10 +248,12 @@ type Fleet struct {
 	// limitWatchers are the open watches of the limits record.
 	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
 
-	// emailStop is the stop of the company's email, nil where none stands, and
-	// emailStopWatchers the open watches of it.
+	// emailStop is the stop of the company's email, nil where none stands,
+	// emailStopWatchers the open watches of it, and emailLosses which losses of
+	// the log of its emails are answered, version 0 until written.
 	emailStop         *coord.EmailStop
 	emailStopWatchers map[*watcher[coord.EmailStopUpdate]]struct{}
+	emailLosses       coord.EmailLosses
 
 	// nodesAway is the record of the nodes away, version 0 until written.
 	nodesAway coord.NodesAway
@@ -383,6 +388,7 @@ func NewFleet() *Fleet {
 		conversationHolds: map[uuid.UUID]map[string]coord.ConversationHold{},
 		sessionClaims:     map[string]coord.SessionClaim{},
 		seen:              map[string]seenMark{},
+		runsOver:          map[string]coord.RunsOver{},
 		boxReadings:       map[boxReadingKey]coord.BoxReading{},
 		boxUses:           map[uuid.UUID]coord.SeatBoxUse{},
 		boxMeter:          map[int]coord.BoxMeterShard{},

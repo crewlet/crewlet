@@ -174,7 +174,7 @@ func (w *world) mail(from email.Party, to ...string) email.Arrival {
 	n := w.next()
 	text := fmt.Sprintf("Text %d.", n)
 	a := email.Arrival{
-		Case: email.Case{Writer: from, Copy: text}, With: "prompt 1, model a, model b", SPF: true, Kind: email.KindMail,
+		Case: email.Case{Writer: from, Copy: text}, With: "prompt 1, model a, model b", SPF: true, Own: true, Kind: email.KindMail,
 		Subject: fmt.Sprintf("Subject %d", n), MessageID: fmt.Sprintf("%d@mail.example", n), Date: w.time(),
 		Original: strings.NewReader(text), Size: int64(len(text)),
 	}

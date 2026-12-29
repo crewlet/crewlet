@@ -53,6 +53,7 @@ type listedEmail struct {
 		Name    string `json:"name"`
 		Seat    string `json:"seat"`
 		Proof   string `json:"proof"`
+		Doubt   string `json:"doubt"`
 	} `json:"party"`
 	Subject  string    `json:"subject"`
 	At       time.Time `json:"at"`
@@ -115,6 +116,7 @@ func (m listedEmail) render(w io.Writer) {
 		line("to", m.with())
 	case !m.isNote():
 		line("from", m.with())
+		line("", printed(m.Party.Doubt))
 	}
 	line("subject", printed(m.Subject))
 	line("why", printed(cmp.Or(m.Said, m.Reason)))

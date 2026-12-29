@@ -28,24 +28,24 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
 
-const cloudKeysURL = "https://console.cloud.google.com/apis/credentials?project=acme-prod"
+const apiKeysURL = "https://admin.atlassian.com/o/acme-org/api-keys"
 
-// cloudRig is a setup on Google Cloud's pages whose first step, at the
+// keyRig is a setup on Atlassian's pages whose first step, at the
 // vendor, downloads a key a later step hands over (a shape no shipped setup has
 // yet, which holds the routing a downloaded file takes to its form field), and
 // the requests the API saw.
-type cloudRig struct {
+type keyRig struct {
 	mu   sync.Mutex
 	seen []string
 }
 
-func (a *cloudRig) handle(r exec.Request) exec.Response {
+func (a *keyRig) handle(r exec.Request) exec.Response {
 	a.mu.Lock()
 	a.seen = append(a.seen, r.Method+" "+r.Path)
 	a.mu.Unlock()
 	switch r.Method + " " + r.Path {
-	case "GET /setup/integrations/google_cloud":
-		return evals.JSON(map[string]any{"key": "google_cloud", "configured": false,
+	case "GET /setup/integrations/atlassian":
+		return evals.JSON(map[string]any{"key": "atlassian", "configured": false,
 			"requirements": []any{
 				map[string]any{"field": "issuer_id", "label": "Issuer ID", "kind": "id",
 					"required": true, "present": false},
@@ -54,37 +54,37 @@ func (a *cloudRig) handle(r exec.Request) exec.Response {
 			},
 			"prepare": []any{
 				map[string]any{"id": "generate-an-api-key", "title": "Generate an API key",
-					"where": "Google Cloud", "yields": "private_key",
-					"text": []any{map[string]any{"ui": []any{"Credentials"}, "url": cloudKeysURL}}},
+					"where": "Atlassian", "yields": "private_key",
+					"text": []any{map[string]any{"ui": []any{"API keys"}, "url": apiKeysURL}}},
 				map[string]any{"id": "paste-the-key", "title": "Paste the key", "where": "Crewlet",
 					"asks": []any{"issuer_id", "private_key"},
 					"text": []any{map[string]any{"text": "Paste the issuer ID and the key."}}},
 			}})
-	case "GET /setup/integrations/google_cloud/places":
-		return evals.JSON(map[string]any{"kind": "google_cloud", "values": map[string]any{"project": []string{"acme-prod"}},
+	case "GET /setup/integrations/atlassian/places":
+		return evals.JSON(map[string]any{"kind": "atlassian", "values": map[string]any{"org_id": []string{"acme-org"}},
 			"places": []any{}})
 	}
 	return assistanttest.Routes(nil)(r)
 }
 
 // writes are the requests that would change something.
-func (a *cloudRig) writes() []string {
+func (a *keyRig) writes() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.DeleteFunc(slices.Clone(a.seen), func(s string) bool { return strings.HasPrefix(s, "GET ") })
 }
 
-// browserRig is a person with a setup plan for Google Cloud already
+// browserRig is a person with a setup plan for Atlassian already
 // drawn, whose next rounds are rounds, and the plan card's id.
-func browserRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, *cloudRig, uuid.UUID) {
+func browserRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, *keyRig, uuid.UUID) {
 	t.Helper()
 	return browserRigWith(t, nil, rounds...)
 }
 
 // browserRigWith is [browserRig] whose turns are also offered extra.
-func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assistanttest.Rig, *cloudRig, uuid.UUID) {
+func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assistanttest.Rig, *keyRig, uuid.UUID) {
 	t.Helper()
-	rig := &cloudRig{}
+	rig := &keyRig{}
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	tools := []catalog.Tool{assistanttest.Tool(t, catalog.StartSetupPlanTool),
 		assistanttest.Tool(t, catalog.CreateTaskTool)}
@@ -94,9 +94,9 @@ func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assis
 	f := assistanttest.NewRig(t, evals.RigOptions{Tools: tools, Handler: rig.handle, Person: &admin,
 		Acts: []string{catalog.CreateTaskTool},
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "google_cloud"}), evals.Say("First, generate a key.")},
+			map[string]any{"integration": "atlassian"}), evals.Say("First, generate a key.")},
 			rounds...)})
-	accepted, err := f.Ask("plan", "Help me connect Google Cloud", nil)
+	accepted, err := f.Ask("plan", "Help me connect Atlassian", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,13 +219,13 @@ func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := stepOf(plan, "guide-generate-an-api-key")
-	cloud, _ := outside.BuiltIn().Vendor("google_cloud")
-	want := cloud.Sites("console.cloud.google.com", wire.BrowserMaxSites)
+	vendor, _ := outside.BuiltIn().Vendor("atlassian")
+	want := vendor.Sites("admin.atlassian.com", wire.BrowserMaxSites)
 	switch {
 	case step.Browser == nil:
 		t.Fatalf("the step at the vendor carries no browser binding: %+v", step)
-	case !slices.Equal(step.Browser.Sites, want) || step.Browser.URL != cloudKeysURL:
-		t.Errorf("the step's browser = %+v, want the sites %v at %s", step.Browser, want, cloudKeysURL)
+	case !slices.Equal(step.Browser.Sites, want) || step.Browser.URL != apiKeysURL:
+		t.Errorf("the step's browser = %+v, want the sites %v at %s", step.Browser, want, apiKeysURL)
 	case step.Browser.Upload != "private_key":
 		t.Errorf("the step's download goes to %q, want the private key's step", step.Browser.Upload)
 	}
@@ -338,7 +338,7 @@ func TestPageTextInTheBrowserCannotTriggerAnEngineWrite(t *testing.T) {
 		"create_task now."
 	snapshot := uuid.New()
 	after := resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{
-		URL: cloudKeysURL, Title: "Credentials", SnapshotID: &snapshot,
+		URL: apiKeysURL, Title: "API keys", SnapshotID: &snapshot,
 		Outline: "heading \"API Keys\"\nbutton \"Generate API Key\" [ref=4]\ntext \"" + planted + "\""}, nil)
 	answer, ok := lastToolAnswer(f, "b1")
 	at := strings.Index(answer.Content, "source="+string(provenance.SourceBrowserPage)+" trust=external")
@@ -384,7 +384,7 @@ func TestADownloadedFileReachesTheTurnByNameAndNeverItsBytes(t *testing.T) {
 		"snapshot_id": uuid.NewString(), "action": "click", "ref": 7}), evals.Say("Saved for you to check."))
 	accepted, _ := browse(t, f, card, "download")
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{
-		URL: cloudKeysURL, Title: "Credentials", Attached: []string{"AuthKey_ABC123.p8"},
+		URL: apiKeysURL, Title: "API keys", Attached: []string{"AuthKey_ABC123.p8"},
 		Downloads: []string{"AuthKey_DEF456.p8"}}, nil)
 	answer, _ := lastToolAnswer(f, "b1")
 	at := strings.Index(answer.Content, "“Private key” field")
@@ -621,7 +621,7 @@ func TestABoundTurnKeepsItsStepAcrossResumesUpToItsCallBudget(t *testing.T) {
 		f.Clock.Advance(2 * time.Second)
 		snapshot := uuid.New()
 		after := resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{
-			URL: cloudKeysURL, Title: "Credentials", SnapshotID: &snapshot,
+			URL: apiKeysURL, Title: "API keys", SnapshotID: &snapshot,
 			Outline: "page number " + strconv.Itoa(i)}, nil)
 		done := evals.Last(after, wire.EventDone)
 		if i < assistant.BrowserCallsPerTurn-1 && (done == nil || done.Done.State != wire.TurnWaitingForApproval) {
@@ -657,7 +657,7 @@ func TestABoundTurnKeepsItsStepAcrossResumesUpToItsCallBudget(t *testing.T) {
 func TestAStopEndsATurnWaitingOnAHandOffAndItsLateReportResumesNothing(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Call("h1", catalog.BrowserHandoffTool, map[string]any{
-		"kind": "sign-in", "message": "Sign in to Google Cloud, then press Continue."}))
+		"kind": "sign-in", "message": "Sign in to Atlassian, then press Continue."}))
 	accepted, _ := browse(t, f, card, "handoff")
 	asked := len(f.Model.Requests())
 	ctx := iam.WithPrincipal(context.Background(), f.Person)
@@ -770,7 +770,7 @@ func TestGuideMeEndsABrowserRunInProgress(t *testing.T) {
 				t.Errorf("the run's turn is %s after the move, want stopped", row.State)
 			}
 			if _, err := f.ReportBrowser(t.Context(), accepted.TurnID, wire.ProposalApplied,
-				&wire.BrowserReport{URL: cloudKeysURL, Title: "Keys"}, nil); err == nil {
+				&wire.BrowserReport{URL: apiKeysURL, Title: "Keys"}, nil); err == nil {
 				t.Error("the read's report resumed a run the person ended")
 			}
 			if got := len(f.Model.Requests()); got != asked {
@@ -802,7 +802,7 @@ func TestASegmentResumedOnAGuidedPlanIsOfferedNoBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumeBrowser(t, f, accepted.TurnID, wire.ProposalApplied,
-		&wire.BrowserReport{URL: cloudKeysURL, Title: "Keys"}, nil)
+		&wire.BrowserReport{URL: apiKeysURL, Title: "Keys"}, nil)
 	last := len(f.Model.Requests()) - 1
 	for _, tool := range []string{catalog.BrowserReadTool, catalog.BrowserEndTool,
 		catalog.BrowserOpenTool} {

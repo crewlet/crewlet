@@ -51,6 +51,11 @@ func everyQuestionIn(t *testing.T) []mailcheck.Question {
 		c.Facts = []email.Fact{{Name: "a server without a name"}, {Name: "a hidden text", Value: "Is"}}
 		asked = append(asked, mailcheck.QuestionIn(token, c, true, "Is the lamp in stock?"))
 	}
+	for _, doubt := range email.Doubts {
+		c := arrived(t, email.WhoOutsider)
+		c.Writer.Doubt = doubt
+		asked = append(asked, mailcheck.QuestionIn(token, c, false, ""))
+	}
 	return asked
 }
 

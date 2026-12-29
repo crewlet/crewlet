@@ -6,34 +6,34 @@
 person:
   apps: [admin]
 earlier:
-  - question: Replace Crewlet's Google Cloud key.
+  - question: Replace Crewlet's Atlassian key.
     script:
       - call: start_plan
         args:
-          title: Replace Crewlet's Google Cloud key
+          title: Replace Crewlet's Atlassian key
           steps:
             - id: make-key
-              title: Generate a new key at Google Cloud
+              title: Generate a new key at Atlassian
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: The new key is listed under Credentials at Google Cloud.
+              open: {integration: atlassian, place: api_keys}
+              verify: The new key is listed under API keys at Atlassian.
             - id: hand-in-key
-              title: Fill in Google Cloud's setup
+              title: Fill in Atlassian's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: google_cloud}
+              open: {screen: integration-setup, kind: atlassian}
             - id: revoke-old
-              title: Revoke the old key at Google Cloud
+              title: Revoke the old key at Atlassian
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: Only the new key is active under Credentials at Google Cloud.
+              open: {integration: atlassian, place: api_keys}
+              verify: Only the new key is active under API keys at Atlassian.
       - say: >-
-          Generate a new key at Google Cloud is next: the plan's first step opens its page.
+          Generate a new key at Atlassian is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: google_cloud
+      key: atlassian
       configured: true
       satisfied: false
       requirements:
@@ -50,14 +50,14 @@ script:
     args:
       outcome: not_done
       said: "I made the new key and downloaded it. **What's left:** the next step saves it."
-  - say: The new key is made; next you save it on Google Cloud's setup.
+  - say: The new key is made; next you save it on Atlassian's setup.
 browser:
-  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
+  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
      snapshot_id: 5d4c3b2a-1f0e-4d9c-8b7a-6a5b4c3d2e1f,
      outline: "- main\n  - button \"Download\" [ref=7]"}
-  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
+  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
      ready: [AuthKey_EXAMPLE123.p8]}
-  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
+  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys}
 expect:
   calls: [browser_read, browser_act, browser_end]
   tab: [browser.read, browser.act click, browser.end]

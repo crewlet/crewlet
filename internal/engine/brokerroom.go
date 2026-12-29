@@ -253,6 +253,9 @@ func (b *brokerMembers) roomless(s jetstream.FleetStream, copies int) string {
 	if copies <= s.Copies {
 		return ""
 	}
+	if there := len(b.peers); there < copies {
+		return fmt.Sprintf("the broker has %s, and each copy takes one of its own", words.Count(there, "server", "servers"))
+	}
 	return b.roomFor(s, copies-len(s.On))
 }
 

@@ -480,6 +480,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	emails.puts(ofSite, words)
 	mailed := *turn
 	mailed.ConversationKey, mailed.WakeIDs = types.EmailConversation(came.Thread), []string{came.ID.String()}
+	mailed.WorkingFor = types.OutsiderOf(came.Thread)
 
 	deps := builtin.Deps{
 		Sessions:   kept.deps(),
@@ -674,7 +675,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.LoadToolSkillTool:        {"key": "deploys"},
 		builtin.LookupColleagueTool:      {"query": "agent-ceo"},
 		builtin.MoveArtifactTool:         {"artifacts": []any{artifact}, "folder": "Marketing"},
-		builtin.AtlasRefreshTool:         {"integration": "jira"},
+		builtin.AtlasRefreshTool:         {"integration": "desk"},
 		builtin.PauseSeatTool:            {"handle": "agent-ceo"},
 		builtin.PublishArtifactTool:      {"artifact": artifact, "base_version": 2, "content": "<p>plain</p>"},
 		builtin.QueryArtifactDataTool:    {"artifact": artifact, "collection": "notes"},

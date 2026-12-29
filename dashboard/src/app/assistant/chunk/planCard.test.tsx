@@ -129,7 +129,7 @@ const plan: AssistantPlanCard = {
     {
       reopenable: true,
       id: "step-1",
-      title: "Connect Google Cloud first",
+      title: "Connect Acme Cloud first",
       where: "Crewlet",
       kind: "first",
       state: "done",
@@ -1275,14 +1275,14 @@ test("a done step offers Do it again, asking first when later steps would be cle
   const reopened = () =>
     call.mock.calls.filter(([route]) => route === "POST /assistant/cards/{id}/plan/reopen");
 
-  fireEvent.click(await again("Connect Google Cloud first"));
+  fireEvent.click(await again("Connect Acme Cloud first"));
   const confirm = await screen.findByRole("dialog", { name: "Do this step again?" });
   expect(within(confirm).getByText(/Nothing at the vendor or in Crewlet is undone/)).toBeTruthy();
   fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(reopened()).toHaveLength(0);
 
-  fireEvent.click(await again("Connect Google Cloud first"));
+  fireEvent.click(await again("Connect Acme Cloud first"));
   const asked = await screen.findByRole("dialog", { name: "Do this step again?" });
   fireEvent.click(within(asked).getByRole("button", { name: "Do it again" }));
   await waitFor(() => expect(reopened()).toHaveLength(1));
@@ -1315,9 +1315,9 @@ test("Do it again shows only on reopenable steps and counts only what a reopen c
   expect(
     within(stepItem("Turn Acme Shop on")).queryByRole("button", { name: "Do it again" }),
   ).toBeNull();
-  open("Connect Google Cloud first");
+  open("Connect Acme Cloud first");
   fireEvent.click(
-    await within(stepItem("Connect Google Cloud first")).findByRole("button", {
+    await within(stepItem("Connect Acme Cloud first")).findByRole("button", {
       name: "Do it again",
     }),
   );

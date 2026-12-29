@@ -835,13 +835,14 @@ func holdHeartbeat(t *testing.T, s *stateLog) {
 func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name string
-		open func(t *testing.T, e *Engine, back *Backends, s *stateLog) error
+		name    string
+		current bool
+		open    func(t *testing.T, e *Engine, back *Backends, s *stateLog) error
 	}{
-		{"the restore", func(_ *testing.T, _ *Engine, _ *Backends, s *stateLog) error {
+		{"the restore", false, func(_ *testing.T, _ *Engine, _ *Backends, s *stateLog) error {
 			return s.restoreEstate(s.run)
 		}},
-		{"a rejoin that finds it current", func(t *testing.T, e *Engine, back *Backends, s *stateLog) error {
+		{"a rejoin that finds it current", true, func(t *testing.T, e *Engine, back *Backends, s *stateLog) error {
 			if _, err := back.Store.OpenReplicated(t.Context(), estateLogs()); err != nil {
 				t.Fatalf("open the installed artefact: %v", err)
 			}
@@ -865,8 +866,23 @@ func TestAnInstalledArtefactMovesTheConsumersWhicheverStepOpensIt(t *testing.T) 
 				t.Fatalf("install the artefact: %v", err)
 			}
 
+			// AND NO JOIN HELD THEM to what this node had read, so a beat does once they are open.
+			had := coord.StoodIn{StreamCreatedAt: running.runner.KeyedTo(), Generation: at.Generation, Seq: last + 1000,
+				StoredAt: running.runner.KeyedTo().Add(time.Millisecond)}
+			s.publishing.Lock()
+			running.unjudged.Store(true)
+			s.stood[running.domain.Name()] = had
+			s.setOwnRead(running.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: had})
+			s.publishing.Unlock()
 			if err := c.open(t, e, back, s); err != nil {
 				t.Fatalf("%s over the installed artefact: %v", c.name, err)
+			}
+			waitUntil(t, 20*time.Second, "a beat to ask about what this node had read past the artefact", func() bool {
+				s.publishPositions(t.Context())
+				return !running.unjudged.Load()
+			})
+			if running.runner.LostRead() == nil {
+				t.Errorf("%s: nobody is asked about what this node had read past the artefact", c.name)
 			}
 			js, err := natsjs.New(q.Conn())
 			if err != nil {

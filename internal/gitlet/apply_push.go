@@ -504,7 +504,7 @@ func recordedCommands(cmds []Command) (string, error) {
 // than it. A LANDING'S ARE NOT: each row keeps its entry's carrier
 // (code_queue.working_for, [Land.pushes]) and names off the change's row —
 // at most [MaxLandEntries] rows of two commands, one id and one carrier,
-// under a quarter of [MaxRecordBytes] (the carriers 12 800 bytes), which
+// under a quarter of [MaxRecordBytes] (the carriers 16 384 bytes), which
 // HorizonBytesPerRecord bounds as every record's
 // (TestAPushMeasuredForItsRecordCountsWhomItWasMadeFor).
 func pushRowBytes(commands, introduced string, run RunProvenance, workingFor string) int {

@@ -418,7 +418,7 @@ func (p pauseList) ListSeatPauses(context.Context) ([]coord.SeatPause, error) {
 func TestTheAdvisorReadsTheSeatsTheEnginePausedForAFailure(t *testing.T) {
 	t.Parallel()
 	c, err := config.ParseCompany([]byte("name: Acme\nroles:\n" +
-		"  - name: Founder\n    kind: human\n    contact:\n      atlassian_account_id: acc-founder\n" +
+		"  - name: Founder\n    kind: human\n" +
 		"  - name: App\n    handle: app\n  - name: Ops\n    handle: ops\n"))
 	if err != nil {
 		t.Fatal(err)

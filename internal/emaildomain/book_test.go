@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -77,15 +80,16 @@ func letter(t testing.TB, key func(string) string) book.Row {
 	return book.Row{
 		Message: email.Message{ID: id, Thread: id, Answers: uuid.New(), Agent: "maya", Reason: "fine", Kind: email.KindMail,
 			State: email.StateAccepted, Party: email.Party{Who: email.WhoOutsider, Address: address(t, theirAddress),
-				Name: "Jane Doe", Seat: "jane", Proof: "SPF for customer.example"},
+				Name: "Jane Doe", Seat: "jane", Proof: "SPF for customer.example", Doubt: email.DoubtReturn},
+			For:     &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana", Grants: &[]iam.Grant{iam.GrantWorklet}},
 			Return:  address(t, "maya+k7f3@agents.example.com"),
 			Subject: "Invoice 4711", MessageID: "msg-1@customer.example", Refers: []string{"msg-0@customer.example"},
-			SPF: true, Tries: 1, Rewrites: 2, Size: 4096, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
+			ForAccount: "dana's account", SPF: true, Tries: 1, Rewrites: 2, Size: 4096, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
 		Keys: book.Keys{Agent: "maya", Same: key("same/" + id.String()), Word: key("word"), Message: key("msg-1"),
 			Return: key("return/" + id.String()), Address: key("address:" + theirAddress), Writer: key("writer/" + theirAddress),
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},
 		Word: email.WordFine, Asked: monday, Silent: 1, Counted: monday, Sent: monday.Add(time.Second),
-		New: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Told: true, Also: []uuid.UUID{uuid.New(), uuid.New()},
+		New: true, Own: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Told: true, Also: []uuid.UUID{uuid.New(), uuid.New()},
 		By: "claim-1", Claims: 4, Copies: 5, Leaving: true,
 	}
 }
@@ -213,7 +217,7 @@ func (n *node) records(t testing.TB) []emaildomain.Record {
 // by each of its keys. A field the book gains and the table has no column for is lost at the
 // next server, with nothing to say so.
 //
-// Mutation: leave one field out of split or of joined.
+// Mutations, each red: leave one field out of split, of joined or of equal.
 func TestEveryFieldOfARowComesBack(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -230,8 +234,24 @@ func TestEveryFieldOfARowComesBack(t *testing.T) {
 		if len(rows) != 1 {
 			t.Fatalf("found %d emails by %s, want one", len(rows), c)
 		}
-		if got := fmt.Sprintf("%+v", rows[0]); got != fmt.Sprintf("%+v", want) {
-			t.Errorf("by %s it came back as\n%s\nand was written as\n%+v", c, got, want)
+		if !reflect.DeepEqual(rows[0], want) {
+			t.Errorf("by %s it came back as\n%+v, for %+v,\nand was written as\n%+v, for %+v", c, rows[0], rows[0].For, want, want.For)
+		}
+	}
+	// WHAT IS SEALED TOGETHER IS SEALED ANEW WHERE ONE WORD OF IT CHANGES, whichever that is.
+	for what, change := range map[string]func(*book.Row){
+		"address": func(r *book.Row) { r.Party.Address = address(t, "john@customer.example") },
+		"name":    func(r *book.Row) { r.Party.Name = "John Doe" }, "seat": func(r *book.Row) { r.Party.Seat = "john" },
+		"proof": func(r *book.Row) { r.Party.Proof = "DKIM" }, "doubt": func(r *book.Row) { r.Party.Doubt = email.DoubtDate },
+		"own": func(r *book.Row) { r.Own = false }, "return address": func(r *book.Row) { r.Return = address(t, "r2@agents.example.com") },
+		"subject": func(r *book.Row) { r.Subject = "Invoice 4712" }, "message id": func(r *book.Row) { r.MessageID = "msg-2@customer.example" },
+		"thread": func(r *book.Row) { r.Refers = nil },
+	} {
+		if err := n.move(t.Context(), want.ID, func(r *book.Row) { change(r); want = *r }); err != nil {
+			t.Fatalf("change the %s: %v", what, err)
+		}
+		if got := n.found(t, book.ColumnID, want.ID.String()); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+			t.Errorf("with another %s alone it came back as\n%+v\nand was written as\n%+v", what, got, want)
 		}
 	}
 	// A STEP moves what a step moves and leaves the rest.
@@ -243,7 +263,7 @@ func TestEveryFieldOfARowComesBack(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("move it: %v", err)
 	}
-	if got := n.found(t, book.ColumnID, want.ID.String()); len(got) != 1 || fmt.Sprintf("%+v", got[0]) != fmt.Sprintf("%+v", want) {
+	if got := n.found(t, book.ColumnID, want.ID.String()); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Errorf("after a step it came back as\n%+v\nand was written as\n%+v", got, want)
 	}
 	if rows := n.found(t, book.ColumnAgent, "maya"); len(rows) != 0 {
@@ -288,15 +308,64 @@ func TestNothingThatNamesTheOtherSideStandsInTheClear(t *testing.T) {
 	}
 }
 
+// AN EMAIL WRITTEN WITHIN WHAT NO SEAT HOLDS IS KEPT AS WRITTEN FOR A STRANGER, on every node:
+// what becomes of it is told within that, and a grant said wrongly must never read as more. And one
+// whose column says nobody whom this build can read is a stranger's, never one that names nobody.
+//
+// Mutation: write the carrier into its column as the record has it, or read a damaged one as none.
+func TestAnEmailWithinWhatNoSeatHoldsIsAStrangers(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	row := n.keep(t)
+	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
+	for what, asked := range map[string]*types.WorkingFor{
+		"a grant named twice":  {Kind: types.WorkingForSeat, Seat: "dana", Grants: &[]iam.Grant{iam.GrantDoclet, iam.GrantDoclet}},
+		"an outsider with one": {Kind: types.WorkingForOutsider, Grants: &[]iam.Grant{iam.GrantDoclet}},
+	} {
+		if err := n.move(t.Context(), row.ID, func(r *book.Row) { r.For = asked }); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if got := n.found(t, book.ColumnID, row.ID.String()); len(got) != 1 || !reflect.DeepEqual(got[0].For, stranger) {
+			t.Errorf("%s: it came back for %+v, want a stranger", what, got[0].For)
+		}
+	}
+	for _, damaged := range []string{"{", "null", `"dana"`} {
+		if err := n.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `UPDATE email_messages SET working_for = ? WHERE id = ?`, damaged, row.ID.String())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := n.found(t, book.ColumnID, row.ID.String()); len(got) != 1 || !reflect.DeepEqual(got[0].For, stranger) {
+			t.Errorf("from the column %s it came back for %+v, want a stranger", damaged, got[0].For)
+		}
+	}
+	if err := n.move(t.Context(), row.ID, func(r *book.Row) { r.For = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.found(t, book.ColumnID, row.ID.String()); len(got) != 1 || got[0].For != nil {
+		t.Errorf("an email written for nobody came back for %+v", got[0].For)
+	}
+}
+
 // A STEP CARRIES NO WORDS: the log has a week's room at its smallest because an email's
 // words, most of its record, go there once.
 //
-// Mutation: write every changed row whole.
+// Mutation: write every changed row whole, or take the carrier of an email that was read twice for
+// another one.
 func TestAStepCarriesNoWords(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
 	row := n.keep(t)
-	if err := n.move(t.Context(), row.ID, func(r *book.Row) { r.State = email.StateHanded; r.Tries++ }); err != nil {
+	if err := n.Decide(t.Context(), nil, func(v book.View, _ book.Limits) (book.Change, error) {
+		rows, err := v.Rows(book.Pick{Column: book.ColumnID, Key: row.ID.String()})
+		_, again := v.Rows(book.Pick{Column: book.ColumnAgent, Key: "maya"})
+		if err := errors.Join(err, again); err != nil || len(rows) != 1 {
+			return book.Change{}, errors.Join(err, email.ErrLost)
+		}
+		rows[0].State, rows[0].Tries = email.StateHanded, rows[0].Tries+1
+		return book.Change{Rows: rows}, nil
+	}); err != nil {
 		t.Fatalf("move it: %v", err)
 	}
 	if err := n.move(t.Context(), row.ID, func(*book.Row) {}); err != nil {

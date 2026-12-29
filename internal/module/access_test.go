@@ -261,7 +261,7 @@ func TestWhatIsGivenOutOnceIsTheProgramsToBring(t *testing.T) {
 	}{
 		"one that is no secret":        {robots(token, strings.Replace(once, "secret: true, ", "", 1)), wrong},
 		"one that the engine makes":    {robots(token, strings.Replace(once, "by: program", "make: token", 1)), wrong},
-		"one of the company's":         {robots("  check: {by: program}\n", "  check: {by: program}\n  keeps: {hook: {label: Hook, secret: true, by: program, once: true}}\n"), "once"},
+		"one of the company's":         {robots("  check: {by: program}\n", "  check: {by: program}\n  keeps: {hook: {label: Hook, secret: true, by: program, once: true}}\n"), "company.keeps.hook.once is for an agent's secret"},
 		"a sentence for what never is": {robots(token, once, changes, revoke), `the change "revoke", which an agent of this module never has`},
 	} {
 		_, err := module.Parse(c.file)
@@ -401,7 +401,7 @@ func TestThePermissionsOfEachLevelAgree(t *testing.T) {
 	t.Parallel()
 	const never = "\n    never: [billing:write]\n    changes: {level: [\"Make a token with the scopes of {level}, and paste it here\"]}\n"
 	whole := []string{"is: [viewer, guest]}", "is: [viewer, guest], permissions: [droplet:read]}", "label: Operate}",
-		"label: Operate, permissions: [droplet:write]}", "is: OWNER}\n", "is: OWNER, permissions: [user:write]}" + never}
+		"label: Operate, permissions: droplet:write}", "is: OWNER}\n", "is: OWNER, permissions: [user:write]}" + never}
 	d, err := module.Parse([]byte(levelled(t, whole...)))
 	if err != nil {
 		t.Fatal(err)
@@ -423,7 +423,7 @@ func TestThePermissionsOfEachLevelAgree(t *testing.T) {
 	}
 	good := levelled(t, whole...)
 	for name, c := range map[string]struct{ was, is, want string }{
-		"one level says nothing":    {", permissions: [droplet:write]}", "}", `not "operate": write under permissions what it adds`},
+		"one level says nothing":    {", permissions: droplet:write}", "}", `not "operate": write under permissions what it adds`},
 		"one of a lower level":      {"[user:write]", "[droplet:read, user:write]", `gives "droplet:read" at "admin", and at a level before it already`},
 		"one that no agent may":     {"[billing:write]", "[user:write]", `gives "user:write" at a level, and has it under never`},
 		"a step without the list":   {"\nagent:\n", "\nagent:\n  steps: [\"Tick {agent.grants}\"]\n", "names {agent.grants}, which nothing here fills"},

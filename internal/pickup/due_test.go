@@ -49,6 +49,7 @@ func TestADueItemIsHandedToABusySeatOnItsLane(t *testing.T) {
 	tr := &tracker{items: []worklet.ReadyItem{urgent("fire", worklet.StatusTodo, 40),
 		due("check", 41, start, reason), item("started", worklet.StatusInProgress, 42),
 		item("later", worklet.StatusTodo, 43)}}
+	tr.items[1].WaitFromOutside = true
 	tr.items[2].Why = types.PickupInProgress
 	h := busyHolder()
 	p := node(f, tr, in, h)
@@ -68,6 +69,9 @@ func TestADueItemIsHandedToABusySeatOnItsLane(t *testing.T) {
 		t.Error("the due pickup is off the priority lane, behind the seat's background mail")
 	}
 	handed, _ := events.DataAs[*types.WorkPickup](ev)
+	if !handed.WaitFromOutside {
+		t.Error("the pickup of a wait that was set with an outsider's words does not say so")
+	}
 	if handed.Why != types.PickupDue || handed.Waited == nil || !handed.Waited.Equal(start) ||
 		handed.WaitReason != reason {
 		t.Fatalf("the due pickup carries why %q, waited %v, reason %q; want due, %s and %q",

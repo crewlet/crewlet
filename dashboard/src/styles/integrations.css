@@ -291,7 +291,7 @@ a.int-feed-what:hover {
   min-width: 0;
   max-width: 44rem;
 }
-.int-setup:not(.int-setup--beside) .int-setup-actions {
+.int-setup:not(.int-setup--beside) .int-setup-foot {
   max-width: 44rem;
 }
 /* The box's title with its corner close button, pulled in so the button
@@ -347,41 +347,6 @@ a.int-feed-what:hover {
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
 }
-.int-step-result {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-1);
-  color: var(--color-text-secondary);
-}
-/* The mark stands on the result's first line, however many it wraps to. */
-.int-step-result-mark {
-  display: flex;
-  flex: none;
-  align-items: center;
-  height: 1lh;
-  color: var(--color-feedback-success-ink);
-}
-.int-step-trouble {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.int-step-trouble > li {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-0-5, 2px);
-}
-.int-step-sign {
-  font-weight: var(--font-weight-medium);
-}
-.int-step-grants {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-1);
-}
 /* What a step connects first: its state, and a link while it is not connected. */
 .int-step-needs {
   display: flex;
@@ -389,40 +354,43 @@ a.int-feed-what:hover {
   align-items: center;
   gap: var(--spacing-2);
 }
+/* THE FORM'S LAST ROW: what a Test found, then the buttons, Test at the other
+   end from the two that leave the form. */
+.int-setup-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  padding-top: var(--spacing-4);
+  border-top: 1px solid var(--color-border-default);
+}
 .int-setup-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--spacing-2);
-  padding-top: var(--spacing-4);
-  border-top: 1px solid var(--color-border-default);
 }
-/* A KEY'S CHECK, under its field: the control and the engine's verdict. */
-.int-key-check {
+.int-setup-test {
+  margin-inline-end: auto;
+}
+.int-setup-tested {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--spacing-3);
+  flex-direction: column;
+  gap: var(--spacing-2);
   font-size: var(--font-size-sm);
 }
-.int-key-check > .t-caption {
-  align-self: center;
-}
-/* A Test result: its answer beside the control, then a line of its own for what
-   it read and what to do, so a long result never moves the control. */
-.int-verdict-status {
-  min-width: 0;
-  flex: 1 1 15rem;
-  /* The first line on the control's centre, however many lines the answer
-     wraps to, so a long answer does not move the control. */
-  padding-block: calc((var(--size-control-sm) - 1lh) / 2);
-}
+/* A Test result: its answer, then what it read and what to do. */
 .int-verdict {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
   min-width: 0;
-  flex: 0 0 100%;
+}
+/* What was said word for word: a machine's line, which breaks anywhere. */
+.int-said-words {
+  margin-block-start: var(--spacing-1);
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
 }
 /* A warning's action under its title rather than running on from it. */
 .int-verdict-action {
@@ -885,6 +853,7 @@ a.int-product-name:hover {
 .int-module {
   display: flex;
   flex-wrap: wrap-reverse;
+  align-items: start;
   gap: var(--spacing-5) var(--spacing-7);
 }
 .int-module > .prose {
@@ -904,11 +873,9 @@ a.int-product-name:hover {
 .int-dialog > button {
   align-self: flex-start;
 }
-:where(.int-dialog, .int-asks, .int-asks-product, .int-found, .int-reworded, .int-nodes)
-  :where(p, h3, h4) {
+:where(.int-dialog, .int-asks, .int-found, .int-reworded, .int-nodes) :where(p, h3, h4) {
   margin: 0;
 }
-.int-asks,
 .int-reworded,
 .int-nodes {
   display: flex;
@@ -918,29 +885,47 @@ a.int-product-name:hover {
   padding: 0;
   list-style: none;
 }
-.int-asks-row {
-  display: flex;
-  gap: var(--spacing-3);
+/* WHAT A MODULE ASKS FOR: a line each, as the text it is in and wrapped, since what it
+   says is agreed to and a cut line says less. The lines that open are the kit's, and their
+   rules are in screens.css: this sheet comes with a chunk and may name no part of the kit. */
+.int-asks,
+.int-asks-all,
+.int-asks-names {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.int-asks-row > svg {
-  flex: none;
-  margin-top: var(--spacing-1);
-  color: var(--color-text-secondary);
-}
-.int-asks-row > div {
+.int-asks,
+.int-asks-names {
   display: flex;
   flex-direction: column;
+}
+.int-asks-names {
   gap: var(--spacing-1);
+}
+.int-asks-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+  gap: var(--spacing-1) var(--spacing-3);
+}
+.int-asks,
+.int-asks-all > li,
+.int-asks-names > li {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.int-asks-all,
-.int-asks-product {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-4);
+.int-asks-line > svg {
+  flex: none;
+  margin-top: 0.2em;
 }
-.int-asks-title,
+.int-asks-line {
+  display: flex;
+  gap: var(--spacing-2);
+}
+.int-asks-line > svg,
+.int-asks-brief {
+  color: var(--color-text-secondary);
+}
 .int-found-name {
   font-size: inherit;
   font-weight: var(--font-weight-semibold);

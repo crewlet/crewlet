@@ -30,6 +30,11 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 		change(&p)
 		return p
 	}
+	had := func(p coord.DomainPosition, seq uint64) coord.DomainPosition {
+		p.CheckpointStoredAt = reportAt.Add(time.Duration(p.Seq) * time.Second)
+		p.Stood = coord.StoodIn{StreamCreatedAt: born, Generation: 1, Seq: seq, StoredAt: reportAt.Add(time.Duration(seq) * time.Second)}
+		return p
+	}
 	for name, tc := range map[string]struct {
 		inputs func(*statelog.DomainInputs)
 		rows   map[string]coord.DomainPosition
@@ -78,6 +83,18 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 			map[string]coord.DomainPosition{"node-1": at(107), "node-2": at(200),
 				"node-3": otherwise(at(300), func(p *coord.DomainPosition) { p.Generation = 2 })},
 			[]string{"node-1 107 past_end furthest"}},
+		"nobody is the furthest where a node had read further": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": had(at(99), 112)},
+			[]string{"node-1 107 past_end", "node-2 99 within read 112"}},
+		"one whose rows reach as far is": {func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107), "node-2": had(at(99), 107), "node-3": had(at(104), 104)},
+			[]string{"node-1 107 past_end furthest", "node-2 99 within read 107", "node-3 104 past_end"}},
+		"what a reanchor went past is no longer read": {
+			func(d *statelog.DomainInputs) { d.Rewound = rewound("node-1", 107, false) },
+			map[string]coord.DomainPosition{"node-1": at(107),
+				"node-2": otherwise(had(at(99), 112), func(p *coord.DomainPosition) { p.Stood.Generation = 0 })},
+			[]string{"node-1 107 past_end furthest", "node-2 99 within"}},
 		"a log each node re-anchors for itself": {func(d *statelog.DomainInputs) {
 			d.Rewound, d.Replay = rewound("node-1", 107, false), statelog.ReplayCompacted
 		}, map[string]coord.DomainPosition{"node-1": at(107)}, nil},
@@ -98,6 +115,9 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 				line := fmt.Sprintf("%s %d %s", r.NodeID, r.Seq, r.Rows)
 				if r.Furthest {
 					line += " furthest"
+				}
+				if r.Read > 0 {
+					line += fmt.Sprintf(" read %d", r.Read)
 				}
 				got = append(got, line)
 			}

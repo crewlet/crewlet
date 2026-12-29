@@ -190,6 +190,7 @@ func TestAPeersDaysOutliveTheAdoptionAnotherLogAskedFor(t *testing.T) {
 	alone := d.b
 	restoreBroker(t, d.a.Stream.StoreDir, &alone)
 	b, back := bootNode(t, &alone, d.cfg)
+	quietRetention(t, b) // which writes an alarm after some seconds, and B rightly keeps rows that alone hold one
 	waitUntil(t, 20*time.Second, "node B to admit seats", hydrated(t, b))
 	for i := range lost {
 		putDay(t, b, fmt.Sprintf("only-%d", i), turnsOfTail)

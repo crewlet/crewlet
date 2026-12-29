@@ -315,16 +315,18 @@ func (r Reply) putTo(run PendingRun) bool {
 // start a turn (ADR-0109). OTHERWISE both sides are read as the ceiling reads
 // them ([runPrincipal], [carriedPrincipal]) and compared by kind and the
 // seat's handle or credential's login, and under one pin ([types.SamePin]):
-// one pin, one turn. Whether a node can place a login is left out, since it
-// differs by node; such a reply runs as its own turn (the safe direction). A
-// credential's apps are never compared: the resumed run narrows them on every
-// call, and comparing would refuse a genuine reply.
+// one pin, one turn. Nor may it bring an outsider's words into a run that has
+// none of them ([types.WorkingFor.BringsWordsTo]): an answer is an order there.
+// Whether a node can place a login is left out, since it differs by node; such a
+// reply runs as its own turn (the safe direction). A credential's apps are never
+// compared: the resumed run narrows them on every call, and comparing would
+// refuse a genuine reply.
 func (r Reply) writtenForTheRun(run PendingRun) bool {
 	if r.WorkingFor == nil {
 		return true
 	}
 	return carriedPrincipal(r.WorkingFor, run.AgentHandle) == runPrincipal(run) &&
-		types.SamePin(r.WorkingFor.Pin(), run.WorkingFor.Pin())
+		types.SamePin(r.WorkingFor.Pin(), run.WorkingFor.Pin()) && !r.WorkingFor.BringsWordsTo(run.WorkingFor)
 }
 
 // principal is whom a run works for, or whom a reply was written for, as the

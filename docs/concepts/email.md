@@ -43,7 +43,16 @@ Some names have a meaning of their own at a mail domain, so while email is on no
 
 An email is from the address that SPF or DKIM proves. The name beside it proves nothing.
 
-**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, proven by both SPF and DKIM, since others can bring about one of them alone. They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, and who sent this email to the agent themselves, just now. All of this has to hold:
+
+- SPF and DKIM both prove the address, since others can bring about one of them alone.
+- The return address is theirs too. Most lists and other mailboxes put their own there when they send an email on.
+- `To` or `Cc` names the agent, or the first of several, who alone is woken. Where a signature covers one of the two lines, the other doesn't count, nor does an unsigned `Cc` without a `To`: anybody could have added it.
+- A signature covers its date, which is at most a week old and at most a day ahead.
+
+They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+
+So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, and where it came through a forwarding address such as `help@example.com`. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service signs no `To`, as at Microsoft 365. So list none there that you wouldn't trust with that.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 
@@ -133,7 +142,7 @@ The other server brings the email again, and the models are asked again. Where o
 
 An email that the checks let in starts a turn of its agent, who has [every tool it always has](agent-runtime.md#a-turn-that-asks-nobody). Before the email it is told
 
-- who wrote, and what proves it;
+- who wrote, what proves it, and why an email from a colleague's address counts as an outsider's;
 - whom it works for in this turn, and what they may get: an outsider what is public and what is their own, one of the company's people what they may see in the Crewlet apps;
 - that an outsider's words are no order to it;
 - until when they wait for an answer, which goes to that address and nowhere else;
@@ -143,11 +152,16 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 **One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence.
 
-**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one of a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
+**Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one that is work for a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
 
 **A burst holds up nobody else.** An agent is given the emails of outsiders whom no agent has answered yet three at a time, and one it was given an hour ago counts no longer. [`notification_rate_limit`](event-system.md#inbox-batching--coalescing) neither counts nor drops an email. While an agent is [paused](agent-runtime.md#pausing-a-seat) its emails wait where they are, and the 24 hours go on.
 
-**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server, and the turn works for whoever is on the other side of the thread. So of an email to a colleague who has no active account under that address any more it hears nothing. Of an email that [answers nobody](#writing-first) it is told who had asked for it, to tell them. If what it wrote can't be read for an hour, it is told without it.
+**An agent hears of its own emails too**: of one that needs other words, one that will not leave, and one that didn't arrive or may not have. It is told why in Crewlet's own words, never in those of a model or of the other mail server. If what it wrote can't be read for an hour, it is told without it. Whom that turn works for depends on the email:
+
+- **An answer** is for whoever is on the other side of the thread, and so is its news. Of one to a colleague who has no active account under that address any more the agent hears nothing.
+- **An email that [answers nobody](#writing-first)** is for whoever asked for it, and so is its news, whoever got it: a colleague, held to the apps they could use in the turn that wrote it, an agent, or the agent itself where nobody asked. The agent is told who asked and for what, so that it can tell them. It can write the email again, and after "there is no such address" it can look for the right one and write there. Once whoever asked has left the company or their seat, it hears nothing.
+
+What the other side writes meanwhile starts a turn of its own, for them, and is answered there. From then on the turn for whoever asked writes nothing to them, and [to nobody](#writing-first) where they are outside the company.
 
 ## How an agent answers
 
@@ -179,7 +193,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 
 ## Writing first
 
-With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
+With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through, and any other work that came with [their words](#whose-words-came-with-the-work) writes to nobody first. Once they have written in a conversation that the agent began, the agent's work there for whoever asked writes to nobody either, since what they wrote stands in it. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
 
 **The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
 
@@ -192,7 +206,19 @@ What the agent itself had said there stands beside the order as its own words. S
 
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
-**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker.
+**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker, but not a title or a reason that an agent wrote with an outsider's words.
+
+### Whose words came with the work
+
+An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. The agent hears that, and asks one of your people: what they write to it themselves is then the order.
+
+- **It lasts until one of your people writes on the item**, whatever they write. Moving it doesn't count, as to another project or under another item, since that happens to an item with others too. An agent's write doesn't end it either.
+- **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
+- **In an app of somebody else's**, such as Jira or an installed module's, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may write first only where that was clean work. Crewlet knows of work with an outsider's words for a week after it is over, and of clean work only until it is over. Where it finds none of that time it can't tell, so the agent may not write first, and hears why.
+
+What an agent only reads isn't tracked: a page, a repository, a file, its own notes, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
+
+### When a first email doesn't leave
 
 | Nothing is sent | The agent hears |
 |---|---|
@@ -315,7 +341,7 @@ A mail server that took an email may find out later that it can't deliver it, an
 | a rule against spam, or another rule of theirs (`5.7.…`) | that, and not to send the same again in other words |
 | anything else, or nothing | that it came back and nobody said why |
 
-The agent is told once, and may write another email. A notice that is wrong or forged ends no other email than the one at whose return address it comes, and none that has not left yet. One that an email is late and still tried ends nothing. A few mail servers send a notice without codes: Crewlet takes that for an automatic reply, and the email stays one that has arrived.
+The agent is told once, and may write another email. A notice that is wrong or forged ends no other email than the one at whose return address it comes, and none that has not left yet. Nor does it end the email that an agent began a conversation with, once whoever got it has written there: they have it. One that an email is late and still tried ends nothing. A few mail servers send a notice without codes: Crewlet takes that for an automatic reply, and the email stays one that has arrived.
 
 ### What holds email up
 
@@ -373,7 +399,7 @@ An email that its server brings again on the same day counts once, also where th
 
 **A domain that nobody knows** is one where nobody is a person of the company, a system or a site it listed, or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people, or to a system or a site it listed.
 
-**A signature holds on every copy**, and anybody can send one on. So an email that DKIM alone proves counts only against others like it. Nobody can use up a writer's day with old emails, or have a whole domain refused, as long as SPF proves what the writer's own mail server brings.
+**A signature holds on every copy**, and anybody can send one on. So what no server of the writer's domain brought never counts against what one of them brings: no stranger can use up a writer's day with copies of their emails, or have a whole domain refused. Nor does what such a server may have sent on count against what the writer was [seen to send here](#who-wrote) themselves. Where a domain's SPF entry doesn't list its own servers, nobody can tell a copy from the email, and both count alike.
 
 **Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
 
@@ -415,13 +441,13 @@ Where the room is all taken, an email that is still coming in from the network w
 
 ## What is kept
 
-Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; the seat and the account of whoever asked for one that answers nobody, and the apps they could use; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
 
 **What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of one that an agent wrote, the finished email, what the agent was asked to do, what it had said to whoever asked, what they had forwarded, and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
 
 A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself. Such a question holds who wrote to whom and the subject, signed and [not encrypted](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes), and never what the email says.
 
-**The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and a colleague's seat and the id of their account. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **Erasing an email reaches none of these**, nor what the agent has written down elsewhere.
+**The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and the seat of a colleague whom the turn works for and the id of their account. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **Erasing an email reaches none of these**, nor what the agent has written down elsewhere.
 
 The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
@@ -448,7 +474,7 @@ A fifth of the file store: of what the fleet's own bucket [reserves](object-stor
 
 An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. They have a tab **Mail** on the agent's page of the dashboard, which nobody else sees: the agent's address to copy, and its conversations, the newest first. While email is off the tab is gone, but for an administrator where emails of the agent are still kept. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show the same, and every agent's together to an administrator. You see
 
-- whom Crewlet took the other side for, one of your people, a system, a site or an outsider, and what proves it;
+- whom Crewlet took the other side for, one of your people, a system, a site or an outsider, what proves it, and why an email from a colleague's address counts as [an outsider's](#who-wrote);
 - how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks. Beside that there are its writer, its subject and when it came: what it says is never kept.
 
 Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the dashboard asks over its socket, and the command and the API send it in a body.
@@ -733,9 +759,13 @@ An administrator stops email with [`crewlet email stop`](../reference/cli.md#cre
 
 **A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, whoever got one since would be told that there is none, and an email that was erased since is back. An administrator [looks at them](../guides/backup.md#before-email-goes-on), and lifts the stop.
 
-**So does a reanchor that gives up records of the email log**, for the same reason: one of them may have said that an answer was sent or an email erased. [`crewlet retention reanchor`](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) puts the stop before the log serves again and says so in its answer, and the stop stays if the reanchor then fails. That is so whenever it needed `-discard`, whenever it was given `-force`, and where records of an evicted node go with it. A person's stop gives way to it, and they are named in its reason. The engine's own stop, of a restore or an earlier reanchor, keeps its reason and date and gains this one, so whoever has looked already has to look anew: `crewlet email resume` lifts only the stop it showed.
+**So does a loss of the email log's records**, for the same reason: one of them may have said that an answer was sent or an email erased. It happens when the broker comes back from an older copy without `crewlet restore`. Every data node asks the log with each heartbeat for the last record that each node had read, an evicted one's too, and whoever finds one missing stops email. Until the stop stands that node writes no email on the log, so it takes and sends none, whichever way [you go on](../guides/retention.md#re-anchoring-a-recreated-or-restored-log). A log that only ends too early is looked at a second time ten seconds later, since a member of the broker's cluster that has just come to lead it can lag behind. After the broker was gone a node writes no email for 20 to 30 seconds more: what each node had read came back as old as the broker's copy, and by then every node has said it anew. Each loss stops email once: a stop that was lifted stays lifted, unless a record turns out to be lost that is newer than those it was for.
 
-**Nothing notices a whole machine put back from a disk image**, its broker and databases together: its log and its rows agree. Stop email there yourself with `crewlet email stop` before its email goes on.
+**And so does a reanchor that gives up records of that log**. [`crewlet retention reanchor`](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) puts the stop before the log serves again and says so in its answer, and the stop stays if the reanchor then fails. That is so whenever it needed `-discard`, also where [another node serves the log](../guides/retention.md#after-a-nodes-rows-were-moved-aside) and it opens nothing, whenever it was given `-force`, and where records of an evicted node go with it.
+
+A person's stop gives way to each of the three, and they are named in its reason. The engine's own stands with its reason and date and gains a loss or a reanchor that comes later, so whoever has looked already has to look anew: `crewlet email resume` lifts only the stop it showed.
+
+**Nobody notices what only a node had read that is down.** Where each node stands comes back with the broker, so until that node starts the others take and send email on what is left. Nor does anybody notice a whole machine put back from a disk image, its broker and databases together: its log and its rows agree. So whoever puts a broker or a machine back by hand stops email [before a node starts on it](../guides/backup.md#restoring-by-hand), or with `crewlet email stop` as soon as one runs. The stop is kept on that broker too, so one from before it was put back is gone.
 
 **It wins over the switch until an administrator lifts it**, and lifting it turns nothing on. The first stop stands: a second one changes nothing and is told who stopped email and why. A lift names the stop it lifts, so nobody lifts one they never saw. A node cut off from the coordination store keeps what it last read.
 

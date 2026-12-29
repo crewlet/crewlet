@@ -52,6 +52,8 @@
   - `internal/api/queries.TestAnAdminReadsASystemsAddress`
   - `internal/engine.TestTheDoorAsksEveryTest`
   - `internal/engine.TestAStrangersEmailIsAnswered`
+  - `internal/email/door.TestAColleaguesEmailIsTheirsOnlyAsTheySentIt`
+  - `internal/engine.TestAColleagueWhoseEmailCanBeACopyIsAnOutsider`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -75,6 +77,12 @@ strangers may hold a password. It keeps that connection, and passes on what the
 relay and the process that carries the email say to each other. It opens no email
 for that.
 
+An email is one of the company's people's only as they sent it to the agent
+themselves, and lately. SPF and a signature prove whose words it holds, and both
+hold on a copy that somebody sends on too, so the return address, the receivers
+and a signed date have to agree. Otherwise it counts as an outsider's, and the
+agent hears why.
+
 A program that the company listed, a system or a site that an agent signs up at,
 writes to an address of its own. The engine makes that address with a secret of
 the company's, takes there only what is proven to come from that one writer, and
@@ -85,13 +93,16 @@ agent's emails.
 An agent writes to somebody who has not written only in work of the company's
 own: for one of its people, an agent or a schedule, or by itself. Work for
 somebody outside says so through every hand it is passed on to, and writes to
-nobody but them. The check reads who asked for such an email and for what as the
-engine has it, and never as the agent says it: what the agent had said to them
-before, and what it noted for a turn it planned itself, stand apart from the
-order as the agent's own words. What a colleague only quotes or forwards is no
-order either, since somebody else wrote it, and the check doesn't get to read it.
-A ticket of another app's that a colleague hands on may be anybody's: it counts as
-something the agent read.
+nobody but them. The company's own work that came with an outsider's words says
+that too, and begins no email until one of its people writes on it
+([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). The
+check reads who asked for such an email and for what as the engine has it, and
+never as the agent says it: what the agent had said to them before, and what it
+noted for a turn it planned itself, stand apart from the order as the agent's own
+words. What a colleague only quotes or forwards is no order either, since somebody
+else wrote it, and the check doesn't get to read it. A ticket of another app's that
+a colleague hands on may be anybody's: it counts as something the agent read, and
+so does a title or a reason that an agent wrote at work with an outsider's words.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a

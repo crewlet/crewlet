@@ -39,8 +39,8 @@ type Role struct {
 
 	// Kind is agent (the default, a spawned runtime seat) or human (an
 	// addressable-only seat that is never spawned; its contact identities
-	// are optional, and [Company.Warnings] names one that has none on the
-	// vendor chat surface the company talks on).
+	// are optional, and [Company.Warnings] names one that has none on
+	// the connected chat the company talks on).
 	Kind org.RoleKind `yaml:"kind,omitempty" json:"kind,omitempty" js:"enum=agent|human" desc:"agent (default) or human."`
 
 	// Contact is a HUMAN seat's external identities — how agents mention
@@ -466,10 +466,9 @@ func (s *RoleSandbox) EnvValue(key string) (string, bool) {
 // the server that consumes them. Nothing in this block scopes knowledge
 // reads either; read scope is the org-wide knowledge block only.
 type RoleIntegrations struct {
-	Jira        *RoleJira        `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
-	Confluence  *RoleConfluence  `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
-	GoogleCloud *RoleGoogleCloud `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"This seat's own Google Cloud service account: whether it is on, its level and its projects."`
-	SSH         *RoleSSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
+	Jira       *RoleJira       `yaml:"jira,omitempty" json:"jira,omitempty" desc:"This seat's Jira access: whether it is on, its project role and its projects."`
+	Confluence *RoleConfluence `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"This seat's Confluence access: whether it is on, its space role and its spaces."`
+	SSH        *RoleSSH        `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
 
 	// Connections are this seat's parts in the modules the company connected,
 	// by the connection's name. See [RoleConnection].
@@ -479,7 +478,7 @@ type RoleIntegrations struct {
 // IsZero lets an unset block drop out of a round trip.
 func (r RoleIntegrations) IsZero() bool {
 	return r.Jira == nil && r.Confluence == nil &&
-		r.GoogleCloud == nil && r.SSH == nil && len(r.Connections) == 0
+		r.SSH == nil && len(r.Connections) == 0
 }
 
 // RoleCode is a seat's code access on Gitlet (`code.backend: gitlet`): the

@@ -69,14 +69,16 @@ type emailRead struct {
 	From    string `json:"from"`
 	Address string `json:"address,omitempty" untrusted:"name"`
 	// To is whom one of the agent's own went to that answers nobody.
-	To        string    `json:"to,omitempty" untrusted:"name"`
-	Name      string    `json:"name,omitempty" untrusted:"name"`
-	Colleague string    `json:"colleague,omitempty"`
-	At        time.Time `json:"at"`
-	Subject   string    `json:"subject,omitempty" untrusted:"name"`
-	Stands    string    `json:"stands"`
-	AnswerBy  time.Time `json:"answer_by,omitzero"`
-	Text      string    `json:"text,omitempty" untrusted:"fence"`
+	To        string `json:"to,omitempty" untrusted:"name"`
+	Name      string `json:"name,omitempty" untrusted:"name"`
+	Colleague string `json:"colleague,omitempty"`
+	// Doubt is why an outsider with a colleague's address is one ([email.Party.Doubt]).
+	Doubt    string    `json:"doubt,omitempty"`
+	At       time.Time `json:"at"`
+	Subject  string    `json:"subject,omitempty" untrusted:"name"`
+	Stands   string    `json:"stands"`
+	AnswerBy time.Time `json:"answer_by,omitzero"`
+	Text     string    `json:"text,omitempty" untrusted:"fence"`
 	// Part says which part of its text this is, where it is not all.
 	Part string `json:"part,omitempty"`
 }
@@ -271,8 +273,11 @@ func asRead(m email.Message) emailRead {
 	switch {
 	case !m.Out:
 		e.Address, e.Name, e.Subject = m.Party.Address.String(), m.Party.Name, m.Subject
-		if m.Party.Who == email.WhoPerson {
+		switch {
+		case m.Party.Who == email.WhoPerson:
 			e.Colleague = m.Party.Seat
+		case m.Party.Doubt != "":
+			e.Doubt = "the address is a colleague's, but nothing shows that they sent it to you then" + m.Party.Doubt.Because()
 		}
 	case m.Kind == email.KindSentence:
 		e.From = "the company"

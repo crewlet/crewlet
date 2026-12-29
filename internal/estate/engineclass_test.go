@@ -37,7 +37,8 @@ import (
 // read. executor.begin is one. No read is the engine's, but two hand over whom a
 // write was made for (chat.turn_thread, code.queue_due), so the tree guard holds
 // surfaces off them ([TestOnlyTheEngineReadsWhomAMessageWasWrittenFor],
-// [TestOnlyTheEngineReadsWhomAQueuedChangeWasEnqueuedFor]).
+// [TestOnlyTheEngineReadsWhomAQueuedChangeWasEnqueuedFor]). An email's own reads
+// name it too, and a surface shows an email by fields of its own.
 //
 // Mutation: drop byEngine() from executor.capture or executor.begin, or put it
 // on a tracker write, and the operation is named; the planted table makes each

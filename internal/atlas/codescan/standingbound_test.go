@@ -111,7 +111,7 @@ func TestTheWidestCodeScanStandingFitsItsBound(t *testing.T) {
 		t.Errorf("the widest Gitlet repository's standing was refused: %v", err)
 	}
 	// A FORGE'S OWN.
-	if err := forges.SaveForge(t.Context(), codescan.ForgeStatus{Kind: integration.KindGoogleCloud,
+	if err := forges.SaveForge(t.Context(), codescan.ForgeStatus{Kind: integration.KindConfluence,
 		LastAttemptAt: at, Completed: true, LastCompleteAt: at, Repositories: most, Whole: true, Mirrored: most,
 		Refused: most, Unnamed: most, TooLarge: most, Waiting: most, Calls: most, Trees: most, Reads: most,
 		Bytes: most, Released: most, LastError: fault}); err != nil {
@@ -119,9 +119,9 @@ func TestTheWidestCodeScanStandingFitsItsBound(t *testing.T) {
 	}
 	// THE FIGURES encode STATES.
 	for key, want := range map[string]int{
-		coord.AtlasCodeScanKey("hub", voice):                            13_763,
-		coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, shopID):           12_763,
-		coord.AtlasCodeScanKey(string(integration.KindGoogleCloud), ""): 12_503,
+		coord.AtlasCodeScanKey("hub", voice):                           13_763,
+		coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, shopID):          12_763,
+		coord.AtlasCodeScanKey(string(integration.KindConfluence), ""): 12_501,
 	} {
 		if got := scans.written[key]; got != want {
 			t.Errorf("the widest standing under %.40s is %d bytes, want %d", key, got, want)

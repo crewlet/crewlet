@@ -3,10 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -89,14 +86,15 @@ type fakeWatchTracker struct {
 	tasks   map[string]worklet.Task
 
 	records []worklet.WatchRecord
-	updates []fakeUpdate
+	wakes   []fakeWatchWake
 }
 
-// fakeUpdate is one UpdateTask the duty made.
-type fakeUpdate struct {
-	id, project string
-	patch       worklet.TaskPatch
-	kind        worklet.ChangeKind
+// fakeWatchWake is one wake of an item that the duty wrote.
+type fakeWatchWake struct {
+	item worklet.Task
+	by   worklet.Watch
+	said string
+	at   time.Time
 }
 
 func (f *fakeWatchTracker) ActiveWatches(_ context.Context, after string, limit int,
@@ -125,9 +123,9 @@ func (f *fakeWatchTracker) RecordWatch(_ context.Context, _ string, rec worklet.
 	return worklet.WriteResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied}}, nil
 }
 
-func (f *fakeWatchTracker) UpdateTask(_ context.Context, _, id, project string, _ uint64, patch worklet.TaskPatch,
-	kind worklet.ChangeKind, _ *worklet.Notify) (worklet.WriteResult, error) {
-	f.updates = append(f.updates, fakeUpdate{id: id, project: project, patch: patch, kind: kind})
+func (f *fakeWatchTracker) WakeFromWatch(_ context.Context, _ string, item worklet.Task, by worklet.Watch, said string,
+	at time.Time) (worklet.WriteResult, error) {
+	f.wakes = append(f.wakes, fakeWatchWake{item, by, said, at})
 	return worklet.WriteResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied}}, nil
 }
 
@@ -199,14 +197,12 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 		t.Fatalf("the tick ran %+v, swept %d, probed %d times (%v), want one run, change, wake and end "+
 			"unread, one swept and one probe", tally, swept, prober.runs, err)
 	}
-	if len(tracker.updates) != 1 {
-		t.Fatalf("the tick made %d updates, want the one wake", len(tracker.updates))
+	if len(tracker.wakes) != 1 {
+		t.Fatalf("the tick woke %d items, want one", len(tracker.wakes))
 	}
-	woke := tracker.updates[0]
-	if woke.id != "item-a" || woke.project != "WEB" || woke.kind != worklet.ChangeFields ||
-		woke.patch.StartAt == nil || !woke.patch.StartAt.Equal(now) || woke.patch.WaitReason == nil ||
-		!strings.HasPrefix(*woke.patch.WaitReason, "Watch: ") {
-		t.Errorf("the wake was %+v, want item-a's start moved to now with the watch's words", woke)
+	if woke := tracker.wakes[0]; woke.item.ID != "item-a" || woke.item.Project != "WEB" || !woke.at.Equal(now) ||
+		woke.by.ID != "w-a" || !strings.HasPrefix(woke.said, "Watch: ") {
+		t.Errorf("the wake was %+v, want item-a's by its watch, now and with what that saw", woke)
 	}
 	var said []string
 	for _, r := range tracker.records {
@@ -218,23 +214,6 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	kept, err := runs.WatchRuns(ctx)
 	if err != nil || len(kept) != 1 || string(kept["w-b"]) != string(notDue) {
 		t.Errorf("the runs kept after the tick are %q (%v), want w-b's alone, as it was", kept, err)
-	}
-}
-
-// A VENDOR'S RATE LIMIT IS TOLD FROM ITS OTHER REFUSALS: a module's vendor that asks
-// to wait, or a 429 from a vendor whose client keeps the status, however wrapped, and
-// never a refusal of the credential.
-func TestAVendorsRateLimitIsToldFromItsOtherRefusals(t *testing.T) {
-	t.Parallel()
-	limited := http.StatusTooManyRequests
-	for err, want := range map[error]bool{
-		fmt.Errorf("check: probe: %w", &googleauth.APIError{Status: limited}): true,
-		&googleauth.APIError{Status: http.StatusForbidden}:                    false,
-		errors.New("gitlab: 429 Too Many Requests, said in words only"):       false,
-	} {
-		if got := watchRateLimited(err); got != want {
-			t.Errorf("watchRateLimited(%v) = %v, want %v", err, got, want)
-		}
 	}
 }
 

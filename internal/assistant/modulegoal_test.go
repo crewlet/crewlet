@@ -146,7 +146,7 @@ func (d *deskRig) handle(r exec.Request) exec.Response {
 		return evals.JSON(seataccess.LaneView{Kind: "desk", Lane: "desk", Integration: "Acme Desk", Handle: "sre", Name: "SRE"})
 	case "GET /setup/integrations/sales":
 		return exec.Response{Status: http.StatusNotFound, Header: http.Header{}, Body: []byte(
-			`{"error": "unknown_kind", "detail": "there is no integration called sales to set up", "hint": "one of google_cloud or desk"}`)}
+			`{"error": "unknown_kind", "detail": "there is no integration called sales to set up", "hint": "one of acme_cloud or desk"}`)}
 	case "GET /setup/integrations/payroll":
 		return exec.Response{Status: http.StatusForbidden, Header: http.Header{}, Body: []byte(`{"error": "forbidden"}`)}
 	}
@@ -319,7 +319,7 @@ func TestASetupThatIsNotAnsweredIsRefusedForItsOwnReason(t *testing.T) {
 	t.Parallel()
 	for integration, want := range map[string]struct{ person, model string }{
 		"Sales": {"Ask Crewlet asked for an integration that is not set up here.",
-			"there is no integration called sales to set up (unknown_kind). one of google_cloud or desk"},
+			"there is no integration called sales to set up (unknown_kind). one of acme_cloud or desk"},
 		"Payroll": {"You do not have the access this needs.", "the person may not read payroll's setup"},
 	} {
 		f := (&deskRig{}).rig(t, []string{catalog.StartSetupPlanTool},
@@ -441,11 +441,11 @@ func TestARunIsToldHowAnAgentStandsAtAModule(t *testing.T) {
 	if err := api.Bind([]catalog.Route{{Pattern: row}, {Pattern: "GET /org"}}); err != nil {
 		t.Fatal(err)
 	}
-	rig := &deskRig{connected: true, signedIn: true}
+	rig := &deskRig{connected: true, signedIn: true, says: "Invite the agent."}
 	f := rig.over(t, evals.RigOptions{Handler: rig.handle, Catalogue: api}, nil,
 		evals.Call("p", catalog.StartPlanTool, map[string]any{"title": "Give SRE an account", "steps": []any{
 			map[string]any{"id": "invite", "title": "Invite SRE", "kind": "outside",
-				"open": home,
+				"open": map[string]any{"integration": "desk", "root": "home"},
 				"check": map[string]any{"kind": "engine_read", "route": row, "path": map[string]any{"kind": "desk", "handle": "sre", "lane": "desk"},
 					"field": "/status", "cond": map[string]any{"op": "equals", "value": "in_sync"}}}}}),
 		evals.Say("The invitation is next."), evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -456,7 +456,7 @@ func TestARunIsToldHowAnAgentStandsAtAModule(t *testing.T) {
 		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
 	asked := len(f.Model.Requests())
-	runStep(t, f, card, "run", "invite", &wire.BrowserReport{URL: cloudKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+	runStep(t, f, card, "run", "invite", &wire.BrowserReport{URL: "https://desk.example.com/users", Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	if told := requestsText(f.Model.Requests()[asked]); !strings.Contains(told, "What Crewlet reads of SRE's Acme Desk row now: ") {
 		t.Errorf("the run was told\n%s", told)
 	}
@@ -600,18 +600,18 @@ func TestAProbesReadingIsTheModulesOnlyWhereItDeclaredIt(t *testing.T) {
 		return check.Probe{Integration: integration, Name: "state", Fields: []string{"state"}}
 	}
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: check.Probes{of("desk"), of("google_cloud")}},
-			map[string]check.Prober{"desk": runningProber{}, "google_cloud": runningProber{}}, nil
+		return check.Bounds{Probes: check.Probes{of("desk"), of("acme_cloud")}},
+			map[string]check.Prober{"desk": runningProber{}, "acme_cloud": runningProber{}}, nil
 	}
 	look := func(integration string) map[string]any {
 		return map[string]any{"id": "look", "title": "It runs", "kind": "check", "check": map[string]any{"kind": "vendor_probe",
 			"integration": integration, "probe": "state", "target": map[string]any{}, "cond": map[string]any{"op": "equals", "value": "up"}}}
 	}
-	for integration, want := range map[string]bool{"desk": true, "google_cloud": false} {
+	for integration, want := range map[string]bool{"desk": true, "acme_cloud": false} {
 		rig := &deskRig{connection: true, connected: true}
 		f := rig.over(t, evals.RigOptions{Checks: reads, Handler: func(r exec.Request) exec.Response {
-			if r.Path == "/setup/integrations/google_cloud" {
-				return evals.JSON(map[string]any{"key": "google_cloud", "requirements": []any{}})
+			if r.Path == "/setup/integrations/acme_cloud" {
+				return evals.JSON(map[string]any{"key": "acme_cloud", "requirements": []any{}})
 			}
 			return rig.handle(r)
 		}}, []string{catalog.StartPlanTool}, evals.Call("p", catalog.StartPlanTool, map[string]any{"title": "Watch it", "steps": []any{

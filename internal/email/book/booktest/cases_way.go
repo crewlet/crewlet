@@ -23,7 +23,9 @@ var wayCases = []suiteCase{
 	{"AThreadGoesOnWhereItsWriterNamesOneOfItsEmails", aThreadGoesOn},
 	{"TwoWritersNeverShareAThread", twoWritersNeverShareAThread},
 	{"AFormerColleagueGoesOnInNoOldThread", aFormerColleagueGoesOnInNoOldThread},
+	{"AColleaguesEmailIsTheirsBesideACopyOfIt", aColleaguesEmailIsTheirsBesideACopy},
 	{"OnlyTheFirstAgentOfAnEmailAnswers", onlyTheFirstAgentAnswers},
+	{"WhatAColleagueWroteToTheFirstAgentWakesNoOther", aColleaguesEmailWakesNoOther},
 	{"WhoeverGetsAnEmailFirstAnswersIt", whoeverGetsItFirstAnswers},
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
@@ -48,6 +50,7 @@ var wayCases = []suiteCase{
 	{"AnEmailThatComesBackSaysWhy", anEmailThatComesBackSaysWhy},
 	{"ANoticeEndsOnlyWhatMayHaveArrived", aNoticeEndsOnlyWhatMayHaveArrived},
 	{"ANoticeCanBeFasterThanTheWordThatItWasTaken", aNoticeCanBeFaster},
+	{"WhoeverWroteInItsThreadHasTheEmailThatBeganIt", whoeverWroteInItsThreadHasIt},
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
 }
@@ -134,6 +137,46 @@ func aFormerColleagueGoesOnInNoOldThread(w *world) {
 	}
 }
 
+// WHICHEVER COMES FIRST DOESN'T SAY WHOSE ORDER IT IS. A colleague writes to an agent and to a list
+// that it is on, so their email comes in twice: as they sent it, and as the list sent it on, which
+// is an outsider's. Behind the copy theirs is another email, with a thread and an answer of its own.
+// Behind theirs the copy is the same one again, and asks for nothing more.
+func aColleaguesEmailIsTheirsBesideACopy(w *world) {
+	ada := person("ada")
+	sentOn := func(a email.Arrival) email.Arrival {
+		a = again(a)
+		a.Own, a.Writer = false, outsider(ada.Address.String())
+		a.Writer.Doubt = email.DoubtReturn
+		return a
+	}
+	for _, to := range [][]string{{"maya"}, {"ben", "maya"}} {
+		letter := w.mail(ada, to...)
+		copied := w.accepted(w.take(fine(sentOn(letter))))
+		if s := w.look(again(letter)); s.State != "" || s.Room.May != email.MayYes {
+			w.Fatalf("behind a copy theirs stands %s", words(s))
+		}
+		theirs := w.accepted(w.take(fine(letter)))
+		if theirs.ID == copied.ID || theirs.Thread == copied.Thread || theirs.Party.Who != email.WhoPerson || theirs.AnswerBy.IsZero() {
+			w.Errorf("behind a copy theirs is %+v", theirs)
+		}
+		if m := w.message(copied.ID); m.Party.Who != email.WhoOutsider || m.Party.Doubt != email.DoubtReturn || m.State != email.StateAccepted {
+			w.Errorf("since theirs came the copy is %+v", m)
+		}
+		if one, two := w.take(fine(again(letter))), w.take(fine(sentOn(letter))); one.ID != theirs.ID || two.State != email.StateAccepted {
+			w.Errorf("each brought again is %s and %s", words(one), words(two))
+		}
+
+		letter = w.mail(ada, to...)
+		theirs = w.accepted(w.take(fine(letter)))
+		if s := w.take(fine(sentOn(letter))); s.ID != theirs.ID {
+			w.Errorf("behind theirs a copy is another email: %s", words(s))
+		}
+	}
+	if n := len(w.list(email.Filter{})); n != 9 { // three rows for the one agent, and six for the two
+		w.Errorf("the book has %d rows", n)
+	}
+}
+
 // ONE EMAIL HAS ONE ANSWER. The first agent it was written to gives it, the others keep a
 // copy that wakes nobody. Where a server brings it once for each of them, the first to
 // arrive answers.
@@ -170,6 +213,25 @@ func onlyTheFirstAgentAnswers(w *world) {
 	d.Agent = "ben"
 	if s := w.write(d); s.State != "" || s.Reason != book.ReasonNotYours {
 		w.Errorf("ben answers maya's email: %s", words(s))
+	}
+}
+
+// A COLLEAGUE'S EMAIL IS THEIRS TO THE FIRST AGENT, since whoever takes it asks for no other one
+// whether they wrote to it. So it wakes nobody else, also where the check stopped it for the first
+// one and nobody remembers why by now. An outsider's then is the next one's to answer.
+func aColleaguesEmailWakesNoOther(w *world) {
+	for _, c := range []struct {
+		from email.Party
+		want email.State
+	}{{person("ada"), email.StateClosed}, {tom, email.StateAccepted}} {
+		letter := w.mail(c.from, "ben")
+		w.take(says(letter, email.WordAttack))
+		w.pass(5*24*time.Hour + time.Minute)
+		both := again(letter)
+		both.To = []email.Target{{Agent: "ben"}, {Agent: "maya"}}
+		if s := w.take(fine(both)); s.State != c.want || w.message(s.ID).Agent != "maya" {
+			w.Errorf("stopped for ben, what %s wrote to him is %s for maya", c.from.Address, words(s))
+		}
 	}
 }
 
@@ -1100,6 +1162,60 @@ func aNoticeCanBeFaster(w *world) {
 	w.end(id, by, email.Outcome{State: email.StateDelivered})
 	if s := w.take(again(notice)); s.State != email.StateClosed || w.message(id).Reason != book.ReasonFull {
 		w.Errorf("brought again it is %s, and the email %s", words(s), w.message(id).State)
+	}
+}
+
+// WHOEVER HAS WRITTEN IN THE THREAD THAT AN AGENT BEGAN HAS ITS EMAIL, whatever a mail server says of a
+// copy: it didn't come back, its agent is told nothing, and the address stays one to write to. Anybody can
+// send a notice, and its news is for whoever asked for the email, in the session where the receiver's words
+// stand. An automatic reply is no word of theirs.
+func whoeverWroteInItsThreadHasIt(w *world) {
+	arrived := func(id uuid.UUID, what string) {
+		w.Helper()
+		if m := w.message(id); m.State != email.StateDelivered || m.Reason != "" || w.isDue(id) {
+			w.Errorf("%s: the email is %q for %q, and its agent hears of it: %v", what, m.State, m.Reason, w.isDue(id))
+		}
+	}
+	for _, to := range []email.Party{tom, person("dana")} {
+		id := w.written(w.unasked("maya", to))
+		w.check(id, email.WordSend)
+		w.deliver(id)
+		w.pass(time.Minute)
+		first := w.message(id)
+		away := answers(w.mail(to, "maya"), first)
+		away.Kind = email.KindAutomatic
+		w.take(away)
+		in := w.accepted(w.take(fine(answers(w.mail(to, "maya"), first))))
+		s := w.take(w.notice(id, email.Notice{Why: mailtext.NoSuchAddress, To: to.Address}))
+		if line := w.message(s.ID); in.Thread != id || s.State != email.StateClosed || line.Kind != email.KindReturned || line.Thread != id {
+			w.Fatalf("theirs is in thread %s, and the notice is %s, a %q in thread %s", in.Thread, words(s), line.Kind, line.Thread)
+		}
+		arrived(id, "a notice after they had written")
+		w.written(w.unasked("ben", to))
+	}
+
+	// Their server took the first copy without a word, and says no to the second.
+	id := w.written(w.unasked("maya", eve))
+	w.check(id, email.WordSend)
+	_, by := w.claim(id)
+	w.must(w.book.Ahead(w.Context(), id, by), "ahead")
+	w.end(id, by, email.Outcome{Unsure: true})
+	w.pass(5 * time.Minute)
+	w.accepted(w.take(fine(answers(w.mail(eve, "maya"), w.message(id)))))
+	_, by = w.claim(id)
+	w.end(id, by, email.Outcome{State: email.StateUndelivered, Dead: true, Reason: "550 no such user"})
+	arrived(id, "a no to the second copy after they had written")
+	w.written(w.unasked("ben", eve))
+
+	id = w.written(w.unasked("maya", outsider("away@far.example")))
+	w.check(id, email.WordSend)
+	w.deliver(id)
+	away := answers(w.mail(outsider("away@far.example"), "maya"), w.message(id))
+	away.Kind = email.KindAutomatic
+	w.take(away)
+	w.take(w.notice(id, email.Notice{Why: mailtext.InboxFull}))
+	if w.is(id, email.StateUndelivered); !w.isDue(id) {
+		w.Error("nobody has written, and its agent hears nothing of one that came back")
 	}
 }
 

@@ -43,7 +43,6 @@ roles:
   - name: Founder
     handle: founder
     kind: human
-    contact: {atlassian_account_id: acc-founder}
   - name: Plain
     handle: plain
     llm: main

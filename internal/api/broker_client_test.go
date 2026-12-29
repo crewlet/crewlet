@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,6 +81,33 @@ func TestTheDashboardWaitsPastAnOrderToANode(t *testing.T) {
 	if wait <= engine.NodeOrderWait() {
 		t.Errorf("the dashboard waits %s for an order the node spends up to %s on", wait,
 			engine.NodeOrderWait())
+	}
+}
+
+// AND WHAT IT SAYS OF A NODE THAT SOMEBODY REMOVED: a step that this list lacks has no words, a loss that it lacks can't
+// be offered, and one of either that it has alone is never said.
+func TestTheDashboardKnowsHowFarANodesRemovalIs(t *testing.T) {
+	t.Parallel()
+	var steps []string
+	for _, s := range coord.RemovalSteps {
+		steps = append(steps, string(s))
+	}
+	holdStrings(t, clientsource.Tree(t), "REMOVAL_STEPS", steps, "step of a node's removal")
+	var losses []string
+	for _, l := range coord.RemovalLosses {
+		losses = append(losses, string(l))
+	}
+	holdStrings(t, clientsource.Tree(t), "REMOVAL_LOSSES", losses, "loss that a node's removal can go past")
+	heldBothWays(t, "NodeRemoval", reflect.TypeFor[engine.NodeRemovalView](), 15)
+	heldBothWays(t, "NodeRemovalSaid", reflect.TypeFor[engine.NodeRemovalSaid](), 5)
+}
+
+// AND ITS DIALOG WAITS PAST WHAT A REQUEST ABOUT THAT MAY TAKE, as an order's does.
+func TestTheDashboardWaitsPastANodesRemoval(t *testing.T) {
+	t.Parallel()
+	wait := clientMillis(t, clientsource.Tree(t), "NODE_REMOVAL_TIMEOUT_MS")
+	if wait <= engine.NodeRemovalWait() {
+		t.Errorf("the dashboard waits %s for a removal the node spends up to %s on", wait, engine.NodeRemovalWait())
 	}
 }
 

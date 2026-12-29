@@ -180,7 +180,7 @@ const GrantScopeAccount GrantScopeKind = "account"
 // its level on a lane, as the company's connection can grant it now.
 type GrantEntry struct {
 	// ID is the vendor's own name for the permission, which a [Grant]
-	// stores (a Google Cloud role, `roles/pubsub.editor`).
+	// stores (a cloud's role, `roles/pubsub.editor`).
 	ID string `json:"id"`
 
 	// Name is how a person finds it at the vendor ("Pub/Sub

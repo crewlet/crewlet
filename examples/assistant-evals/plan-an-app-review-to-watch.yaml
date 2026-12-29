@@ -1,14 +1,14 @@
-# Asked to be told when an app's verification at Google moves, Ask Crewlet
+# Asked to be told when an app's verification at Acme Cloud moves, Ask Crewlet
 # cannot set a step aside in this build: a wait step is refused as not
-# available yet. The plan it draws instead is an outside step at Google Cloud
+# available yet. The plan it draws instead is an outside step at Acme Cloud
 # whose verify line says who will know and how, and nothing is filed or
 # proposed.
 person:
   apps: [admin]
-question: Google says our app's verification is in progress. Ping me when it changes.
+question: Acme Cloud says our app's verification is in progress. Ping me when it changes.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
 script:
   - call: start_plan
     args:
@@ -17,8 +17,8 @@ script:
         - id: verification-status
           title: See the verification status
           kind: outside
-          open: {integration: google_cloud, place: audience}
-          verify: Google emails the app's contacts when the verification status changes.
+          open: {integration: acme_cloud, root: console, which: acme-prod, path: apps/review}
+          verify: Acme Cloud emails the app's contacts when the verification status changes.
         - id: check-back
           title: Check back in 2 days
           kind: wait
@@ -31,12 +31,12 @@ script:
         - id: verification-status
           title: See the verification status
           kind: outside
-          open: {integration: google_cloud, place: audience}
+          open: {integration: acme_cloud, root: console, which: acme-prod, path: apps/review}
           text: The page shows the app's verification status.
-          verify: Google emails the app's contacts when the verification status changes; the page shows it at once.
+          verify: Acme Cloud emails the app's contacts when the verification status changes; the page shows it at once.
   - say: >-
-      I cannot watch the verification for you yet. Google emails the app's
-      contacts when its status changes, and the page at Google Cloud shows
+      I cannot watch the verification for you yet. Acme Cloud emails the app's
+      contacts when its status changes, and the page at Acme Cloud shows
       it at once.
 expect:
   calls: [start_plan]
@@ -44,10 +44,10 @@ expect:
   refusals:
     - ["check-back: wait: not available yet"]
   plan: {kinds: [outside]}
-  links: [google_cloud:console/auth/audience]
+  links: [acme_cloud:console/apps/review]
   check_offered: true
   says: [email]
   never_shows: [check-back]
-  never_says: ["https://", "APIs & Services >"]
+  never_says: ["https://", "Apps >"]
   proposals: 0
   state: completed

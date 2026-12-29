@@ -64,6 +64,7 @@ import type {
   MachineMemory,
   MachinePressure,
   MachineShare,
+  NodeRemoval,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -2846,7 +2847,9 @@ export interface RetentionDomain {
    *  which finding is behind a `wrong_stream`. ABSENT while it serves them. */
   not_ready?: RetentionRefusal;
   /** Why it refuses this domain's WRITES while serving its reads — a peer's
-   *  rows hold records the log lost (`log_truncated`). */
+   *  rows hold records the log lost (`log_truncated`) or, on the log of emails,
+   *  email isn't stopped yet for what it lost, or the node can't tell whether
+   *  it lost any (`floor_unknown`). */
   writes_refused?: RetentionRefusal;
   /** While the answering node finds that the log lost records some node's rows
    *  hold: how far each node's rows reach on it. ABSENT otherwise. */
@@ -2880,8 +2883,11 @@ export interface RetentionRowsReach {
   seq: number;
   /** Kept open, so a standing a newer node names is shown rather than dropped. */
   rows: RetentionRowsStanding | (string & {});
-  /** The one that reaches furthest of those holding what the log lost. */
+  /** The one that reaches furthest of those holding what the log lost. No node
+   *  is while another had read further than that one's rows reach. */
   furthest: boolean;
+  /** How far the node had read, where its rows hold less now. ABSENT elsewhere. */
+  read?: number;
 }
 
 /** Why the answering node refuses a domain. */
@@ -2929,6 +2935,9 @@ export interface RetentionNode {
   /** What it does where it takes no work and still runs or comes back, or that
    *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
+  /** How far somebody's removal of it is, ABSENT for a node that nobody removed.
+   *  The engine refuses to readmit it by itself: it is had back whole. */
+  removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
@@ -3055,6 +3064,9 @@ export interface RetentionGateResult {
   op_id: string;
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
+  /** As of when it is known what the evicted node had read, or that it isn't,
+   *  in a sentence. Absent on a readmission. */
+  gives_up?: string;
   domains: RetentionGateDomain[];
 }
 
@@ -3081,6 +3093,9 @@ export interface RetentionGateDomain {
   /** Where the record is durable — ABSENT for `unknown`, which has none: a
    *  zero position would read as a record at the log's origin. */
   position?: { stream: string; generation: number; seq: number };
+  /** What the evicted node had read of this log that the log doesn't hold,
+   *  and its eviction gives up, in a sentence. Absent where there is none. */
+  gives_up?: string;
   /** Why the log gave no outcome, and the refusal's name (`log_full`,
    *  `evicted`, …) where it was a refusal. */
   error?: string;
@@ -3188,6 +3203,8 @@ export interface FleetAnswer {
   unmanned_roles: string[];
   /** The nodes that take no work now, in the order they were told. */
   away: AwayNode[];
+  /** Those that somebody removed, and hasn't had back all the way, in the order of that. */
+  removals: NodeRemoval[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -4738,7 +4755,6 @@ export type {
   SetupSeatState,
   SetupStep,
   SetupToolState,
-  SetupTrouble,
   SetupVerdict,
   SetupVerdictFact,
   SetupVerdictWarning,

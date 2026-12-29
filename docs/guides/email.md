@@ -139,7 +139,7 @@ Write to one of your agents, such as `maya@agents.example.com`, **from a mailbox
 - It answers whoever wrote, and at that address only.
 - In your company's own work it also [writes first](../concepts/email.md#writing-first), such as when you ask it to in chat. It never does so to win somebody over as a customer.
 - Whoever waits for an answer has a word within 24 hours: the agent's, or [one fixed sentence](../concepts/email.md#until-it-may-leave) with your `contact`. An email that needs none, such as a thank you, gets none.
-- It knows [one of your own people](../concepts/email.md#who-wrote) only by the exact address of their account. Everybody else is an outsider, who gets what is public and what is their own.
+- It knows [one of your own people](../concepts/email.md#who-wrote) only by the exact address of their account, and only where they sent the email to it themselves: not in `Bcc`, and not through a list or a forwarding address. Everybody else is an outsider, who gets what is public and what is their own.
 - It takes emails of a program, such as bills or the code of a site it signs up at, only from [those that you listed](../concepts/email.md#systems-and-sign-ups).
 
 ## Budgets

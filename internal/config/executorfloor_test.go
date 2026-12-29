@@ -29,7 +29,7 @@ const floorOffFor = "(0 turns the floor off for a launch whose session context i
 // turned off holds no launch at all, and this goes red.
 func TestACeilingBelowTheExecutorFloorIsRefused(t *testing.T) {
 	t.Parallel()
-	const person = "  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n"
+	const person = "  - name: Founder\n    kind: human\n"
 	for _, tc := range []struct {
 		name, doc string
 		path      string // empty: the document is valid

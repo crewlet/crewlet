@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -210,16 +212,20 @@ func installedAs(ctx context.Context, client *nodeClient, name string) (*modules
 func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	m, now := offer.Module, offer.New
 	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
+	switch by := offer.Publisher; {
+	case by == nil:
+		fmt.Fprintln(w, "The node can't read the store's list now, so nobody says who made it.")
+	case *by == "":
+		fmt.Fprintln(w, "It isn't in the store, so nobody says who made it.")
+	default:
+		fmt.Fprintf(w, "Made by %s\n", *by)
+	}
 	if offer.Installed != nil && now.None() {
 		fmt.Fprintf(w, "\nIt asks for nothing that %s %s doesn't have already.\n", name, offer.Installed.Version)
 	} else if offer.Installed != nil {
 		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
 	}
-	printAsks(w, now)
-	for _, p := range now.Products {
-		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
-		printAsks(w, p.Asks)
-	}
+	printAllAsks(w, now)
 	var reworded []string
 	for _, r := range offer.Reworded {
 		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
@@ -228,6 +234,15 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	section(w, "It no longer asks for these, whose answers are removed", answers(offer.Stale))
 	section(w, "It doesn't work until somebody fills these in", answers(offer.Needed))
 	fmt.Fprintln(w)
+}
+
+// printAllAsks prints what a module asks for, and then what each of its products does.
+func printAllAsks(w io.Writer, now moduleasks.Asks) {
+	printAsks(w, now)
+	for _, p := range now.Products {
+		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
+		printAsks(w, p.Asks)
+	}
 }
 
 // section prints lines under a title, and nothing where there is none.
@@ -243,8 +258,8 @@ func section(w io.Writer, title string, lines []string) {
 
 // printAsks prints what a module asks for, or one of its products, whose own are not in it.
 func printAsks(w io.Writer, now moduleasks.Asks) {
-	section(w, "Sends requests to", now.Hosts)
-	links := slices.Clone(now.Links)
+	section(w, "Sends requests to", hostsSaid(now.Hosts))
+	links := hostsSaid(now.Links)
 	if len(links) > 0 {
 		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
 	}
@@ -290,7 +305,7 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		section(w, "Asks each of your people for", people)
 	}
 	section(w, "Puts in each agent's box", now.Box)
-	section(w, "Signs git in, in each agent's box and as that agent, to", now.Git)
+	section(w, "Signs git in, in each agent's box and as that agent, to", hostsSaid(now.Git))
 	section(w, "Connects agents to its own tool servers", now.Servers)
 	if now.Program {
 		section(w, "Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
@@ -321,8 +336,8 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChat) {
-		section(w, "Becomes the company's chat", []string{"Your people and your agents talk with each other there, in place " +
-			"of Crewlet's own chat, and it can show there that an agent works."})
+		section(w, "Can be the company's chat", []string{"You choose it as the chat with chat.backend, in place of Chatlet. " +
+			"Until you do, an agent named in a message there answers there, and nothing else changes."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChatThread) {
 		section(w, "Reads threads for your agents", []string{"An agent is shown what was said before in a thread it answers in. " +
@@ -361,9 +376,17 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 	section(w, "Adds to the company's atlas", parts)
 	section(w, "Says which of these there are the company's own", now.Owns)
 	for _, e := range now.Events {
-		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
+		events = append(events, sentences(append([]string{e.Did}, e.Told...)))
 	}
 	section(w, "Wakes agents, and tells them", events)
+}
+
+func hostsSaid(hosts []string) []string {
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, moduleasks.HostSaid(h))
+	}
+	return out
 }
 
 // answers names each answer, and whose it is where one agent gave it.
@@ -536,6 +559,34 @@ func packed(from string) ([]byte, *module.Definition, error) {
 	return archive, d, nil
 }
 
+// compiler compiles modules' programs as a node does, in a folder of this run's own that
+// done removes, and never in the one a node on this machine keeps its modules' in.
+func compiler() (programs *modulehost.Host, done func(), err error) {
+	dir, err := os.MkdirTemp("", "crewlet-programs-")
+	if err != nil {
+		return nil, nil, err
+	}
+	programs = modulehost.New(modulehost.Config{Dir: dir})
+	return programs, func() { programs.Close(); _ = os.RemoveAll(dir) }, nil
+}
+
+// runs refuses a package whose program no node would run, as a node would.
+func runs(ctx context.Context, d *module.Definition, archive []byte) error {
+	if d.Program == nil {
+		return nil
+	}
+	programs, done, err := compiler()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return programs.Prepare(ctx, modulehost.Program{Module: d.Name, SHA256: d.Program.SHA256, Protocol: d.Program.Protocol,
+		Open: func(context.Context) (io.ReadCloser, error) {
+			files, err := pack.Read(archive)
+			return io.NopCloser(bytes.NewReader(files.Program)), err
+		}})
+}
+
 func modulePack(args []string, stdout, stderr io.Writer) error {
 	dir, args := splitSubject(args)
 	fs := flag.NewFlagSet("module pack", flag.ContinueOnError)
@@ -549,6 +600,9 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 		return errors.New("name the one folder that holds the module's " + pack.Definition)
 	}
 	archive, d, err := packed(dir)
+	if err == nil {
+		err = runs(context.Background(), d, archive)
+	}
 	if err != nil {
 		return err
 	}
@@ -556,7 +610,9 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 	if err := os.WriteFile(to, archive, 0o644); err != nil { //nolint:gosec // A package is published as it is.
 		return err
 	}
-	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n", to, d.Title, d.Version, (len(archive)+1023)>>10, pack.Digest(archive))
+	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n\nWhat it asks a company for:\n", to, d.Title, d.Version,
+		(len(archive)+1023)>>10, pack.Digest(archive))
+	printAllAsks(stdout, moduleasks.Of(d))
 	return nil
 }
 
@@ -584,6 +640,9 @@ func pushModule(environ config.Source, args []string, stdout, stderr io.Writer, 
 			"such as ghcr.io/acme/crewlet-stripe")
 	}
 	archive, d, err := packed(from)
+	if err == nil {
+		err = runs(context.Background(), d, archive)
+	}
 	if err != nil {
 		return err
 	}
@@ -639,6 +698,17 @@ func fetchable(ctx context.Context, from publisher, r registry.Reference) error 
 	return nil
 }
 
+// uncheckedNote tells a registry that is away from an engine that refuses a module.
+const uncheckedNote = "A version that could not be fetched was not checked, which says nothing of this engine: run it again."
+
+// refusedOrder is what to do about a listed version this engine refuses. A company
+// may run it today, and its nodes would refuse it once they run this engine.
+const refusedOrder = `A company that runs a refused version could not run it on this engine.
+If a change to the engine is why, and it is meant to be, land it in this order:
+  1. publish a version of the module that the engine reads before and after the change, and list it
+  2. take the refused version off the store's list
+  3. merge the engine's change`
+
 // moduleStore builds the signed list of modules a store's folder names. Without
 // an address it only checks the folder, which needs no key: a pull request to a
 // store is checked by somebody who doesn't hold it.
@@ -653,8 +723,19 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	if dir == "" || fs.NArg() > 0 {
 		return errors.New("name the folder with one file for each module, and the address to publish the list at")
 	}
+	programs, done, err := compiler()
+	if err != nil {
+		return err
+	}
+	defer done()
 	client := registry.New()
-	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, time.Now())
+	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, programs, time.Now())
+	if unfetched := (*storeindex.Unfetched)(nil); errors.As(err, &unfetched) {
+		err = fmt.Errorf("%w\n\n%s", err, uncheckedNote)
+	}
+	if refused := (*storeindex.Refusal)(nil); errors.As(err, &refused) {
+		err = fmt.Errorf("%w\n\n%s", err, refusedOrder)
+	}
 	if err != nil {
 		return err
 	}
@@ -688,4 +769,19 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
 	return fetchable(context.Background(), client, r)
+}
+
+// sentences are said in one line, each with the full stop that its author may have left out.
+func sentences(said []string) string {
+	var b strings.Builder
+	for _, s := range said {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s)
+		if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "?") && !strings.HasSuffix(s, "!") {
+			b.WriteByte('.')
+		}
+	}
+	return b.String()
 }

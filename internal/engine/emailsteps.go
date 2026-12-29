@@ -164,7 +164,7 @@ func (e *Engine) hasLeft(ctx context.Context, m email.Message) (bool, error) {
 	}
 	account, _, err := e.emailPeople().At(ctx, m.Party.Address)
 	if err != nil {
-		return false, fmt.Errorf("whether a colleague is still one can't be read: %w", err)
+		return false, leftUnread(err)
 	}
 	return account == "", nil
 }

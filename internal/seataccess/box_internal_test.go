@@ -46,8 +46,8 @@ func TestBoxDefaultsReachOnlyASeatWithItsLaneOn(t *testing.T) {
 	on, off := true, false
 	cli := defaulter{cat: boxCLI, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
 		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${ROBOTS_TOKEN_QA}")}}
-	server := defaulter{cat: Catalog{Kind: integration.KindGoogleCloud, Credentials: []string{"APP_KEY"},
-		Lanes: []LaneSpec{{Lane: LaneGoogleCloud}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
+	server := defaulter{cat: Catalog{Kind: integration.KindSSH, Credentials: []string{"APP_KEY"},
+		Lanes: []LaneSpec{{Lane: LaneSSH}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
 	vendors := []Vendor{cli, server}
 
 	got := boxDefaults(boxCompany(&on), "qa", vendors)

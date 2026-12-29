@@ -27,7 +27,7 @@ var apps = []string{
 
 // own are the packages of the integrations that are built in still, with all beneath them.
 var own = []string{
-	"atlassian", "atlassianhost", "confluence", "googleauth", "googlecloud", "jira",
+	"atlassian", "atlassianhost", "confluence", "jira",
 }
 
 // elsewhere are the words that hold an app's name and mean something else.

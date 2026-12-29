@@ -97,16 +97,16 @@ test("a composed page is marked as a page at its host, with the whole path shown
 
 test("a declared query is opened but never shown as the page's address", () => {
   const console = {
-    integration: "google_cloud",
+    integration: "cloud",
     root: "console",
     path: "apis/library",
     declared: false,
-    label: ["Google Cloud console", "acme-prod", "apis", "library"],
-    url: "https://console.cloud.google.com/apis/library?project=acme-prod",
-    host: "console.cloud.google.com",
+    label: ["Acme Cloud console", "acme-prod", "apis", "library"],
+    url: "https://console.cloud.example/apis/library?project=acme-prod",
+    host: "console.cloud.example",
   };
   draw({ type: "open_outside", open_outside: console });
-  expect(addressShown("console.cloud.google.com/apis/library")).toBeTruthy();
+  expect(addressShown("console.cloud.example/apis/library")).toBeTruthy();
   expect(screen.queryByText(/project=/)).toBeNull();
   expect(screen.getByRole("link", { name: /Open in new tab/ }).getAttribute("href")).toBe(
     console.url,

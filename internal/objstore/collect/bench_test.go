@@ -135,6 +135,11 @@ func (*paged) Referenced(context.Context, []objstore.Key, statelog.Position) (ma
 	return map[objstore.Key]struct{}{}, true, nil
 }
 
+// Named is asked by no pass that is measured here.
+func (*paged) Named(context.Context, []objstore.Key, statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	return nil, false, errors.New("unused")
+}
+
 func (p *paged) Required(statelog.Position) []objstore.Walk { return []objstore.Walk{&pagedWalk{p: p}} }
 
 // Moved is the audit's walk too: every reference is a required table's.

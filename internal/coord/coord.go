@@ -337,9 +337,9 @@ func ProtocolGateCounts(resource string) bool {
 //
 // Callers do not switch on it: an error is unknown unless its method's
 // contract names it a definite answer — a lost compare-and-set
-// ([ErrActivationRaced], [ErrObjectBackendMoved]), a
-// request the store will not honour ([ErrTTLTooLong]), an unreadable custody
-// record ([ErrCustodyUndecidable]). Reading "not ErrUnavailable" as definite
+// ([ErrActivationRaced]), a request the
+// store will not honour ([ErrTTLTooLong]), an unreadable custody record
+// ([ErrCustodyUndecidable]). Reading "not ErrUnavailable" as definite
 // would take every failure a backend did not wrap for a fact.
 var ErrUnavailable = errors.New("coordination store unavailable")
 

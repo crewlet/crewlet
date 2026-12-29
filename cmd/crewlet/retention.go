@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -52,12 +53,14 @@ func runRetention(environ config.Source, args []string, stdout, stderr io.Writer
 		return retentionGate(environ, rest, stdout, stderr, false)
 	case "reanchor":
 		return retentionReanchor(environ, rest, stdout, stderr)
+	case "adopt-snapshot":
+		return retentionAdoptSnapshot(environ, rest, stdout, stderr)
 	case "verify":
 		return retentionVerify(rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, "usage: crewlet retention "+
-			"status|snapshots|ack|evict|readmit|reanchor|verify "+
-			"[<config.yaml>] [-api URL]")
+			"status|snapshots|ack|evict|readmit|reanchor|adopt-snapshot|"+
+			"verify [<config.yaml>] [-api URL]")
 		return flag.ErrHelp
 	default:
 		return fmt.Errorf("unknown retention command %q", sub)
@@ -144,6 +147,7 @@ type retentionDomain struct {
 		Seq      uint64 `json:"seq"`
 		Rows     string `json:"rows"`
 		Furthest bool   `json:"furthest"`
+		Read     uint64 `json:"read"`
 	} `json:"lost_records"`
 
 	// EvictionsUnreadable says the answering node could not read this
@@ -190,6 +194,9 @@ type retentionNode struct {
 
 	// Away is what it does where it takes no work and isn't gone.
 	Away *awayNodeView `json:"away"`
+
+	// Removal is how far somebody's removal of it is, empty for one that nobody removed.
+	Removal coord.RemovalStep `json:"removal"`
 
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
@@ -458,7 +465,7 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 // ([statelog.DomainReport.LostRecords]), as it judges the alarm; nothing where there
 // is none.
 func retentionLostTails(w io.Writer, report retentionReport, only string) {
-	headed := false
+	headed, read := false, false
 	for _, d := range report.Domains {
 		if (only != "" && d.Domain != only) || len(d.LostRecords) == 0 {
 			continue
@@ -473,12 +480,20 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 			if at.Furthest {
 				said += ", the furthest"
 			}
+			if at.Read > 0 {
+				said += fmt.Sprintf(", had read %d", at.Read)
+				read = true
+			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", stream, last, at.NodeID, at.Seq, said)
 			stream, last = "", ""
 		}
 	}
 	if headed {
 		fmt.Fprintln(w, "Re-anchor all of them on one node. The others replace their whole database with its.")
+		if read {
+			fmt.Fprintln(w, "A node that had read more than its rows hold may have a snapshot of it. Before you re-anchor "+
+				"anywhere else, look on that node: `crewlet retention reanchor -stream <log>` there says what it can put back.")
+		}
 	}
 }
 
@@ -499,9 +514,11 @@ func rowsStandingText(rows string) string {
 }
 
 // liveCell is n's LIVE cell: what it does where it takes no work, since an eviction is refused then
-// too unless it is stopped, and "?" where the node asked couldn't tell.
+// too unless it is stopped, that it was removed, and "?" where the node asked couldn't tell.
 func (r retentionReport) liveCell(n retentionNode) string {
 	switch {
+	case n.Removal == coord.RemovalOut:
+		return "removed"
 	case !r.PresenceReadable:
 		return "?"
 	case n.Away != nil:
@@ -868,6 +885,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		return err
 	}
 	fmt.Fprintf(stdout, "%s %s (operation %s)\n", verb, node, answer.OpID)
+	if answer.GivesUp != "" {
+		fmt.Fprintf(stdout, "  %s.\n", answer.GivesUp)
+	}
 	// retry is a log the same command finishes NOW, and keep one it finishes
 	// once what its own line names is done — both under this gesture's own
 	// operation id, never a fresh one.
@@ -897,6 +917,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 			fmt.Fprintf(stdout, "  %s: not written (%s): %s\n", d.Domain, d.Reason, d.Error)
 		default:
 			fmt.Fprintf(stdout, "  %s: no outcome: %s\n", d.Domain, d.Error)
+		}
+		if d.GivesUp != "" {
+			fmt.Fprintf(stdout, "    %s\n", d.GivesUp)
 		}
 		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
 		// record waits on a reanchor: the node's
@@ -993,6 +1016,10 @@ type gateAnswer struct {
 	OpID     string       `json:"op_id"`
 	Complete bool         `json:"complete"`
 	Domains  []gateDomain `json:"domains"`
+
+	// GivesUp is the node's sentence on as of when it is known what an
+	// evicted node had read.
+	GivesUp string `json:"gives_up"`
 }
 
 // gateDomain is one log's answer: an outcome and its position, or the reason
@@ -1012,6 +1039,10 @@ type gateDomain struct {
 	// absence is observable rather than a zero position that reads as a
 	// record at the log's origin.
 	Position *gatePosition `json:"position"`
+
+	// GivesUp is the node's sentence on what the evicted node had read of
+	// this log that the log doesn't hold.
+	GivesUp string `json:"gives_up"`
 
 	Reason string `json:"reason"`
 	Error  string `json:"error"`

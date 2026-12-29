@@ -296,6 +296,26 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		o := suiteObject("module-carrying", "the package of carrying")
 		subject, op = artifactsdomain.ModuleSubject(o.Hash), artifactsdomain.OpKeep
 		payload = artifactsdomain.ModuleKeepPayload{Object: o}
+	case "Head.TitleFromOutside":
+		// A TITLE THAT AN AGENT WROTE AT WORK WITH AN OUTSIDER'S WORDS.
+		p := createPayload(artifact)
+		p.TitleFromOutside = true
+		op, payload = artifactsdomain.OpCreate, p
+	case "CommentAbout.TitleFromOutside":
+		// A REMARK ON SUCH AN ARTIFACT, whoever makes it.
+		subject = artifactsdomain.CommentSubject(mustID(artifact),
+			uuid.NewSHA1(suiteNamespace, []byte("thread-carrying")))
+		p := commentOpenPayload("carrying")
+		p.Notify.About = &artifactsdomain.CommentAbout{Title: "Drawings", TitleFromOutside: true}
+		op, payload = artifactsdomain.OpCommentOpen, p
+	case "CommentNotify.WorkingFor.WordsOf":
+		// THE SAME COMMENT, whose work came with an outsider's words.
+		subject = artifactsdomain.CommentSubject(mustID(artifact),
+			uuid.NewSHA1(suiteNamespace, []byte("thread-carrying")))
+		p := commentOpenPayload("carrying")
+		p.Notify.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada",
+			WordsOf: types.EmailConversation(uuid.NewSHA1(suiteNamespace, []byte("carrying")))}
+		op, payload = artifactsdomain.OpCommentOpen, p
 	case "CommentNotify.WorkingFor.Grants":
 		// AN AGENT'S COMMENT MADE IN A TURN A PERSON WOKE, whom it was
 		// written for pinned to the grants that turn held for them.

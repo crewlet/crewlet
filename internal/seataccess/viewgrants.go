@@ -100,7 +100,8 @@ func wordGrants(out *LaneView, offer Options, la LaneAnswer, q ViewQuery) {
 }
 
 // VendorStep is what a person adds to the company's own connection at a vendor
-// (Google Cloud's provisioner, say): Crewlet grants only what it holds.
+// (to an identity that may grant only the roles on its list, say): Crewlet
+// grants only what it holds.
 type VendorStep struct {
 	// Label says the step, naming the vendor.
 	Label string `json:"label"`

@@ -134,9 +134,9 @@ func (s *realMailServer) isShut() bool {
 	return err != nil || raw.Control(func(uintptr) {}) != nil
 }
 
-// theLetter is what Ada writes to the agent Maya.
-const theLetter = "From: Ada <ada@client.example>\r\nTo: maya@agents.example.com\r\nSubject: The offer\r\n" +
-	"Message-ID: <1@client.example>\r\nDate: Mon, 28 Dec 2026 09:00:00 +0000\r\n\r\nIs the offer from last week still good?\r\n"
+// theLetter is what Ada writes to the agent Maya, now.
+var theLetter = "From: Ada <ada@client.example>\r\nTo: maya@agents.example.com\r\nSubject: The offer\r\n" +
+	"Message-ID: <1@client.example>\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\n\r\nIs the offer from last week still good?\r\n"
 
 // brings has Ada's mail server bring the letter, encrypted as the large ones do, and is what it hears of
 // it, nil for a yes: a [textproto.Error] of the letter alone, and none of what was said before it. first is

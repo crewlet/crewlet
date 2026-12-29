@@ -25,15 +25,9 @@ export interface SetupStep {
   title?: string;
   where?: string;
   text: VendorTextPart[];
-  /** Permissions, roles or scopes to grant there, in the app's own words. */
-  grants?: string[];
-  /** What the person sees once the step worked. */
-  result?: VendorTextPart[];
-  /** What people hit at this step, each with its fix. */
-  trouble?: SetupTrouble[];
-  /** The field the step produces a value for. */
   /** The step's id in its guide, for good. */
   id: string;
+  /** The field the step produces a value for. */
   yields?: string;
   /** The form's fields the step is answered with, each a step of a setup plan. */
   asks?: string[];
@@ -48,12 +42,6 @@ export interface SetupStep {
   connected?: boolean;
   /** Whether the company is past this step; the first step not done is the one it is on. */
   done: boolean;
-}
-
-/** One way a step goes wrong: what the person sees, and the fix. */
-export interface SetupTrouble {
-  sign: VendorTextPart[];
-  fix: VendorTextPart[];
 }
 
 /** The one risk an app's credential carries, said once per form. */
@@ -232,6 +220,8 @@ interface SetupModule {
   /** What a person does at the app once connected, the address its events arrive at among it. */
   announce?: SetupStep[];
   kept?: SetupKept[];
+  /** What the app could also be for the company, and the setting that makes it that. */
+  can_be?: { as: string; setting: string }[];
 }
 
 /** A value the engine keeps for a connection that nobody typed. */
@@ -306,7 +296,7 @@ export interface SetupSeatState {
 }
 
 /** What a Test of a typed credential found (`setup.VerifyOutcomes`). */
-export type VerifyOutcome = "works" | "refused" | "unreachable" | "unchecked";
+export type VerifyOutcome = "works" | "partly" | "refused" | "unreachable" | "unchecked";
 
 /** One thing a Test read: a term and its value. */
 export interface SetupVerdictFact {
@@ -322,12 +312,14 @@ export interface SetupVerdictWarning {
   action: string;
 }
 
-/** A Test's answer: one sentence beside the control, the facts it read and the warnings it raises. */
+/** A Test's answer: one sentence, the facts it read and the warnings it raises. */
 export interface SetupVerdict {
   outcome: VerifyOutcome;
   summary: string;
   facts?: SetupVerdictFact[];
   warnings?: SetupVerdictWarning[];
+  /** What a program or a network said of the failure, word for word. */
+  said?: string;
 }
 
 /** A consent sign-in (`POST /setup/integrations/{kind}/consent`, `GET /setup/consent-sign-ins/{id}`). */

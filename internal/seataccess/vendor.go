@@ -76,11 +76,10 @@ type OpenInput struct {
 	WebhookBase string
 
 	// Reads is what the company half of the same pass already read at the
-	// vendor, handed on so the session reads it no second time: Google
-	// Cloud's inspection of its projects and roles is one read a pass, not
-	// two. Nil where the session opens on its
-	// own (a preview, a migration), or the pass read nothing it can use. A
-	// session takes only its own vendor's reads and never another's.
+	// vendor, handed on so the session reads it no second time.
+	// Nil where the session opens on its own (a preview, a migration), or the
+	// pass read nothing it can use. A session takes only its own vendor's
+	// reads and never another's.
 	Reads PassReads
 }
 
@@ -969,7 +968,7 @@ type Level struct {
 	// site's permission schemes decide what it sees).
 	Note string `json:"note,omitempty"`
 
-	// Unavailable is why no seat can be given the level yet ([LevelGap]),
+	// Unavailable is why no seat can be given the level yet,
 	// empty where one can. A picker offers it disabled with this reason,
 	// rather than as a choice a save would only fail at.
 	Unavailable string `json:"unavailable,omitempty"`

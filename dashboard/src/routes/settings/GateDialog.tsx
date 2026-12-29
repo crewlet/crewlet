@@ -71,12 +71,13 @@
  */
 
 import { useState } from "react";
-import { Button, Callout, ConsequenceList, InlineCode, Input, Tag } from "@crewlethq/ui";
+import { Button, Callout, ConsequenceList, InlineCode, Input, Link, Tag } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { ServerGlyph } from "@crewlethq/icons/glyphs";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
 import { keepsOperation, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { RetentionGateDomain, RetentionGateResult } from "~/protocol/index.ts";
+import { href } from "~/app/router.tsx";
 import { engineWords } from "~/lib/refusal.ts";
 
 /**
@@ -377,7 +378,11 @@ export function GateDialog({
               <>
                 The trim stops waiting for <InlineCode close=",">{node}</InlineCode> so records it
                 never applied may be deleted. Evict a node once it has stopped: the engine refuses a
-                running one unless you force it.
+                running one unless you force it. If it won’t come back,{" "}
+                <Link href={href(["settings", "nodes", node])} size="inherit">
+                  remove it
+                </Link>{" "}
+                instead, which does this too.
               </>
             ) : (
               <>
@@ -618,6 +623,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
               <InlineCode>{d.domain}</InlineCode>
               <DomainAnswer d={d} />
             </span>
+            {d.gives_up && <span className="t-caption">{d.gives_up}</span>}
             {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
@@ -628,6 +634,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
           </li>
         ))}
       </ul>
+      {result.gives_up && <span className="t-caption">{result.gives_up}</span>}
       <span className="t-caption">
         Operation <InlineCode>{result.op_id}</InlineCode>
       </span>

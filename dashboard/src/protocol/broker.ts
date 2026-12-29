@@ -102,7 +102,7 @@ export interface FleetBrokerAnswer {
   findings: BrokerFinding[];
 }
 
-/** `POST /fleet/broker/remove/{node}`'s and `/remove-peer/{peer}`'s answer. */
+/** `POST /fleet/broker/remove-peer/{peer}`'s answer. */
 export interface BrokerRemoved {
   /** The removed voter's node id, empty where only its peer id was known. */
   node: string;

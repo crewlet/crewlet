@@ -51,7 +51,7 @@ func (c *Connection) hooked(
 ) ([]integration.Finding, error) {
 	answer, err := asker.KeepWebhook(ctx, agent, base+c.Inbound(agent), keep)
 	if run, ok := errors.AsType[*host.RunError](err); ok {
-		return []integration.Finding{c.unsettled(agent, run.Why)}, nil
+		return []integration.Finding{c.unsettled(agent, c.why(err, run))}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -139,7 +139,7 @@ func (c *Connection) found(answer *ask.CompanyAnswer, now time.Time) []integrati
 		findings = append(findings, integration.Finding{
 			Kind: integration.FindingCredentialRejected, Subject: connection, Title: "Setup refused",
 			Detail: unstopped(r.Said),
-			Remedy: cmp.Or(unstopped(r.Remedy), "Check each answer against "+c.Module.Title), ActionURL: r.URL,
+			Remedy: c.fix(r.Remedy), ActionURL: r.URL,
 		})
 	}
 	return append(findings, c.seen("", answer.Found)...)
@@ -167,6 +167,11 @@ func (c *Connection) todo(remedy string) string {
 	return cmp.Or(unstopped(remedy), "Look at "+c.Module.Title)
 }
 
+// fix is what a program has somebody do about a no to what the form holds.
+func (c *Connection) fix(remedy string) string {
+	return cmp.Or(unstopped(remedy), "Check each answer against "+c.Module.Title)
+}
+
 // unstopped is a program's sentence as a finding has it, without its full stop.
 func unstopped(s string) string { return strings.TrimRight(s, ". ") }
 
@@ -186,8 +191,16 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 	if !answer.Ends.IsZero() {
 		details = append(details, setup.Expiry(answer.Ends, time.Now())...)
 	}
+	partly := false
 	for _, f := range answer.Found {
 		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + "."})
+		// WHAT THE PASS WOULD NOT CALL READY IS NOT "WORKS" HERE: a key that is refused
+		// beside one that is taken, or a right that is short.
+		phase, _ := f.Kind.Verdict()
+		partly = partly || phase != integration.PhaseReady
+	}
+	if partly {
+		return setup.Partly("Not everything works.", details...), nil
 	}
 	return setup.Works("Works. "+app+" accepts it.", details...), nil
 }
@@ -197,28 +210,25 @@ func (c *Connection) untold(err error) (setup.Verdict, error) {
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {
 		return c.no(refused), nil
 	}
+	if away, ok := errors.AsType[*ask.Unreached](err); ok {
+		return c.outOfReach(away.No, away.Said()), nil
+	}
 	run, ok := errors.AsType[*host.RunError](err)
 	if !ok {
 		return setup.Verdict{}, err
 	}
-	whose := "Error"
-	if run.Reason == host.Failed {
-		whose = "The module said"
-	}
-	return c.undecided(setup.Fact{Label: whose, Value: unstopped(run.Why)}), nil
+	return c.undecided(run.Why), nil
 }
 
-func (c *Connection) undecided(why setup.Fact) setup.Verdict {
-	return setup.Unreachable("The "+c.Module.Title+" module could not say whether this works.", why)
+// undecided is a look that came to nothing, for why.
+func (c *Connection) undecided(why string) setup.Verdict {
+	return setup.Unreachable("The "+c.Module.Title+" module could not say whether this works.", setup.Said(why))
 }
 
 // no is a program's word that the vendor won't.
 func (c *Connection) no(r *ask.Refused) setup.Verdict {
-	details := []setup.Detail{setup.Fact{Label: "The module said", Value: unstopped(r.Said)}}
-	if r.Remedy != "" {
-		details = append(details, setup.Warning{Action: unstopped(r.Remedy) + "."})
-	}
-	return setup.Refused(c.Module.Title+" does not work with this.", details...)
+	return setup.Refused(c.Module.Title+" does not work with this.",
+		setup.Warning{Title: unstopped(r.Said) + ".", Action: c.fix(r.Remedy) + "."})
 }
 
 // triedAs is [Connection.tried] for the form of an agent, of whose account the program
@@ -231,7 +241,7 @@ func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired)
 	case seen.Refused != nil:
 		return c.untold(seen.Refused)
 	case seen.Failed != "":
-		return c.undecided(setup.Fact{Label: "The module said", Value: unstopped(seen.Failed)}), nil
+		return c.undecided(seen.Failed), nil
 	case !seen.There:
 		return setup.Refused(app + " has no account for this."), nil
 	case !seen.On:

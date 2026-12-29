@@ -44,6 +44,7 @@ func TestEveryKnownShapeIsReplaced(t *testing.T) {
 		"doo_v1_" + strings.Repeat("1b", 32):                              "digitalocean-token",
 		"dor_v1_" + strings.Repeat("2c", 32):                              "digitalocean-token",
 		runToken("4bf92f3577b34da6a3ce929d0e0e4736"):                      "run-token",
+		machineToken("1099511627793", 64):                                 "machine-token",
 		"password: hunter2":                                               "password",
 		"PASSWORD=hunter2":                                                "password",
 		"pwd = hunter2":                                                   "password",
@@ -114,6 +115,51 @@ func TestARunTokenIsTakenWholeAndOnce(t *testing.T) {
 			"crewlet_rt1.Tq0d_8-x.pwd=a.bsk-" + strings.Repeat("Q", 24) + ".1792927401." + sig,
 			"crewlet_rt1.Tq0d_8-x.pwd=" + redact.Marker + "password]" + redact.Marker + "api-key].1792927401." + sig,
 		},
+	} {
+		got := redact.Secrets(c.text)
+		if got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, c.want)
+		}
+		if again := redact.Secrets(got); again != got {
+			t.Errorf("%s: a second pass changed %q to %q", name, got, again)
+		}
+		for _, sizes := range [][]int{{1}, {5, 400}} {
+			if shown, _ := settle(t, c.text, sizes); shown != c.want {
+				t.Errorf("%s in pieces of %v: shown as it settled\n%q\nwant\n%q", name, sizes, shown, c.want)
+			}
+		}
+	}
+}
+
+// machineToken is the shape of the engine's own machine token
+// (internal/iam/credential) with the log position and a secret of n digits:
+// its prefix, a credential's id, the position and the secret, a `_` between
+// each.
+func machineToken(position string, n int) string {
+	return "cwl_pat_019948a2-7c1e-7000-8000-0123456789ab_" + position + "_" + strings.Repeat("0a", n/2)
+}
+
+// A MACHINE TOKEN IS TAKEN WHOLE, as it is minted, cut short and written after
+// a vendor's key: a rule whose body takes no `_` would read the token's head
+// as that key's end and leave the rest, so it is taken before them. What names
+// its prefix, or cuts it before its secret says anything, is left as written.
+//
+// Mutation: take it after the vendors' rules, ask for the whole secret, or
+// bound its position to fewer digits than a uint64 has, and a row fails.
+func TestAMachineTokenIsTakenWhole(t *testing.T) {
+	t.Parallel()
+	m := redact.Marker + "machine-token]"
+	most := machineToken("18446744073709551615", 64)
+	for name, c := range map[string]struct{ text, want string }{
+		"bare":                    {machineToken("17", 64), m},
+		"at the last position":    {most, m},
+		"in a header":             {"Authorization: Bearer " + most + "\nnext", "Authorization: Bearer " + m + "\nnext"},
+		"in an address":           {"https://x:" + most + "@engine.example.com/git/nimbus/app", "https://x:" + m + "@engine.example.com/git/nimbus/app"},
+		"cut short":               {machineToken("17", 20), m},
+		"after a GitHub token":    {"ghp_" + strings.Repeat("b", 36) + most, redact.Marker + "github-token]" + m},
+		"after a Slack token":     {"xoxb-" + strings.Repeat("1", 24) + most, redact.Marker + "slack-token]" + m},
+		"cut before its secret":   {machineToken("17", 18), machineToken("17", 18)},
+		"prose naming its prefix": {"a machine token opens with cwl_pat_", "a machine token opens with cwl_pat_"},
 	} {
 		got := redact.Secrets(c.text)
 		if got != c.want {

@@ -449,8 +449,9 @@ type PlansReset struct {
 
 // FollowUpSet is a follow-up a seat scheduled of its own seat (package doc, "A
 // seat's follow-ups"), on the seat's subject, written once every reader reads
-// [FollowUpNeeds], and naming its work item and its order once every one reads
-// [FollowUpItemNeeds] and [FollowUpAskedNeeds]. The seat is the record's actor.
+// [FollowUpNeeds], and naming its work item, its order and whose words it came
+// with once every one reads [FollowUpItemNeeds], [FollowUpAskedNeeds] and
+// [FollowUpWordsNeeds]. The seat is the record's actor.
 // Next is the first fire as the writer computed it from At or the cron in Timezone
 // ("" is UTC), since the applier reads no zone database; Until ends a recurrence.
 type FollowUpSet struct {

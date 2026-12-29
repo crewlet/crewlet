@@ -63,7 +63,7 @@ type world struct {
 	keep   func(context.Context) error
 	proof  mailproof.Result
 	prove  func(context.Context) error
-	person email.Party // who the writer is, where he is one of the company's
+	person email.Party // who the writer is, where he is one of the company's and sent it here now
 	// returned is the email of the company's that r1@agents.example.com is the return address of.
 	returned uuid.UUID
 	writer   func(context.Context) error
@@ -106,7 +106,7 @@ func newWorld(t *testing.T) *world {
 		message: mailread.Message{
 			Text: "\u27e6subject\u27e7 Plan B\n\n\u27e6text\u27e7\n",
 			Header: mailread.Header{
-				MessageID: "1@customer.example", Subject: "Plan B",
+				MessageID: "1@customer.example", Subject: "Plan B", Date: time.Now().UTC(),
 				To: []mailread.Recipient{{Address: address("maya@" + domain)}},
 			},
 		},
@@ -185,7 +185,7 @@ func (w *world) Target(ctx context.Context, to mailtext.Address) (email.Target, 
 	return email.Target{}, email.ErrNobody
 }
 
-func (w *world) Writer(ctx context.Context, to email.Target, p mailproof.Result) (email.Party, error) {
+func (w *world) Writer(ctx context.Context, to email.Target, p mailproof.Result, doubt email.Doubt) (email.Party, error) {
 	err := w.ask(ctx, "writer")
 	if w.writer != nil {
 		err = errors.Join(err, w.writer(ctx))
@@ -200,10 +200,13 @@ func (w *world) Writer(ctx context.Context, to email.Target, p mailproof.Result)
 		}
 		return party, err
 	}
+	outsider := email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: "SPF for " + p.Domain}
 	if w.person.Who != "" {
-		return w.person, err
+		if outsider.Doubt = doubt; doubt == "" {
+			return w.person, err
+		}
 	}
-	return email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: "SPF for " + p.Domain}, err
+	return outsider, err
 }
 
 func (w *world) Own(ctx context.Context) ([]string, error) {

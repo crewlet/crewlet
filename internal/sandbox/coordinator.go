@@ -5733,13 +5733,20 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 }
 
 // deleteRecord is an ending's delete of run's record ([PendingStore.Finish]) as
-// an ending's store call ([Coordinator.endingCall]). For a run this node counts
-// ([ending.counted]) it moves the run out of the seat's sets as its answer is
-// taken: recorded before sending so a recount meanwhile counts the run where it
-// is, row listed or not, and settled on every way out (a panic included) so an
-// untaken answer moves nothing (countwrite.go).
+// an ending's store call ([Coordinator.endingCall]), once whose words the run had
+// is kept ([PendingStore.KeepOver]): refused, the record stays for the ending's
+// retry. For a run this node counts ([ending.counted]) it moves the run out of the
+// seat's sets as its answer is taken: recorded before sending so a recount
+// meanwhile counts the run where it is, row listed or not, and settled on every
+// way out (a panic included) so an untaken answer moves nothing (countwrite.go).
 func (c *Coordinator) deleteRecord(ctx context.Context, run PendingRun, counted bool,
 ) (PendingRun, bool, error) {
+	keepCtx, keepDone := c.endingCall(ctx)
+	err := c.pending.KeepOver(keepCtx, run)
+	keepDone()
+	if err != nil {
+		return PendingRun{}, false, err
+	}
 	if !counted {
 		finishCtx, finishDone := c.endingCall(ctx)
 		defer finishDone()

@@ -51,10 +51,11 @@ type Company interface {
 	// Target is whom an address of the company's stands for. [email.ErrNobody] is nobody,
 	// for good. Any other error is that nobody can say now.
 	Target(ctx context.Context, to mailtext.Address) (email.Target, error)
-	// Writer is who the proven writer of an email to one of its addresses is to the company. At
-	// a private address ([email.Target.Private]) that is the listed system or site, where p
-	// proves that it wrote, and everybody else is an outsider.
-	Writer(ctx context.Context, to email.Target, p mailproof.Result) (email.Party, error)
+	// Writer is who the proven writer of an email to one of its addresses is to the company. ONE OF
+	// ITS PEOPLE IS AN OUTSIDER WHERE THERE IS A DOUBT that they sent it there now, and the party
+	// has it then ([email.Party.Doubt]). At a private address ([email.Target.Private]) the writer
+	// is the listed system or site, where p proves that it wrote, and else an outsider.
+	Writer(ctx context.Context, to email.Target, p mailproof.Result, doubt email.Doubt) (email.Party, error)
 	// Own are the company's own domains, the one that the agents' mail domain is below among
 	// them, and with them every name below one.
 	Own(ctx context.Context) ([]string, error)

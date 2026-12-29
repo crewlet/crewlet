@@ -41,6 +41,10 @@ func (s *source) Referenced(context.Context, []objstore.Key, statelog.Position) 
 	return nil, false, errors.New("the migration never asks which keys are named")
 }
 
+func (s *source) Named(context.Context, []objstore.Key, statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	return nil, false, errors.New("the migration never asks what the rows say of a key")
+}
+
 // Required is the audit's walk: every object a Required row of the source
 // names, which a move that walked it in place of [source.Moved] would copy
 // alone.

@@ -261,6 +261,20 @@ describe("a change that the node doesn't take", () => {
     );
   });
 
+  // Mutation: say of a check that nobody answered, which does nothing whatever became of it, what is
+  // true of the change alone.
+  test("may have been made where nobody answered, and never by a check of it", async () => {
+    const maybe = () => within(dialog()).queryByText(/^The node may be doing it/);
+    await look([]);
+    expect(within(dialog()).getByRole("alert")).toBeDefined();
+    expect(maybe()).toBeNull();
+    cleanup();
+    await look([[200, taken()]]);
+    await press("Change and restart");
+    expect(maybe()).not.toBeNull();
+    expect(made).not.toHaveBeenCalled();
+  });
+
   // THE NODE JUDGES IT ANEW, since what forcing gets past is one of several things that can be in the way.
   // Mutations: offer forcing after any refusal; force without another check; keep it ticked for the next one.
   test("is forced only where the node says that gets past it, and is checked again", async () => {

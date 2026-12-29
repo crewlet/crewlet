@@ -112,8 +112,6 @@ name: Acme
 providers:
   sandbox:
     fake: true
-integrations:
-  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
 mcp_servers:
   - {name: tracker, command: tracker-mcp, args: [serve], shared: false, tools: {default: allow}}
 roles:
@@ -130,8 +128,6 @@ roles:
       node: node-2
       labels: {zone: eu}
     project: ENGP
-    integrations:
-      jira: {enabled: true}
     sandbox:
       max_turns: 40
       hold_check_seconds: 900
@@ -149,14 +145,12 @@ roles:
 		t.Fatalf("handle = %q", seat.Handle())
 	}
 	if seat.Project != "ENGP" {
-		t.Fatalf("jira project = %q", seat.Project)
+		t.Fatalf("project = %q", seat.Project)
 	}
-	// The identity this seat did NOT author must stay empty: the two are
-	// read from separate blocks, and a seat that names one must not come
-	// out carrying the other from somewhere else.
+	// The identity this seat did NOT author must stay empty: a seat that
+	// names a project must not come out carrying a space from somewhere else.
 	if seat.Space != "" {
-		t.Fatalf("a seat that named no Confluence identity got %q",
-			seat.Space)
+		t.Fatalf("a seat that named no space got %q", seat.Space)
 	}
 	if seat.Placement.Node != "node-2" || seat.Placement.Labels["zone"] != "eu" {
 		t.Fatalf("placement = %+v", seat.Placement)
@@ -577,8 +571,8 @@ func TestPlacementAndTheNodeBlockAgreeOnEveryShape(t *testing.T) {
 // the reader — and two reads at once raced on it.
 func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	t.Parallel()
-	c, err := ParseCompany([]byte("name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-		"    contact: {atlassian_account_id: \" acc-sarah \"}\n"))
+	c, err := parsed(t, "name: Acme\n"+onVendorChat+"roles:\n  - name: Sarah\n    kind: human\n"+
+		"    contact: {accounts: {lounge: \" acc-sarah \"}}\n")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -588,12 +582,12 @@ func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	}
 	var got string
 	for role := range o.AllRoles() {
-		got = role.Contact.AtlassianAccountID
+		got = role.Contact.Accounts["lounge"]
 	}
 	if got != "acc-sarah" {
 		t.Errorf("the seat's account = %q, want it normalised", got)
 	}
-	if authored := c.Roles[0].Contact.AtlassianAccountID; authored != " acc-sarah " {
+	if authored := c.Roles[0].Contact.Accounts["lounge"]; authored != " acc-sarah " {
 		t.Errorf("the authored account = %q: reading the org rewrote the document", authored)
 	}
 }

@@ -3,111 +3,15 @@ package kv
 import (
 	"context"
 	"errors"
-	"fmt"
-
-	"github.com/crewlet/crewlet/internal/coord"
 
 	"github.com/nats-io/nats.go/jetstream"
 )
 
 // ---- the object store ------------------------------------------------- //
 
-// objectBackendKey and collectionKey are the objects bucket's keys for the
-// object store: the fleet's recorded object backend, and the collector's last
-// report. The trash reaper's report shares the bucket ([trashReapKey]).
-const (
-	objectBackendKey = "backend"
-	collectionKey    = "collection"
-)
-
-// AgreeObjectBackend records identity unless a backend is recorded, and
-// answers the recorded one ([coord.ObjectStores]).
-//
-// A refused create is read back FROM THE LEADER: a replica behind the create
-// would answer that nothing is recorded, and the caller would boot against a
-// backend it never compared. A record gone before the read is created again,
-// within [casRetry]'s bound.
-func (f *FleetStore) AgreeObjectBackend(ctx context.Context, identity string) (string, error) {
-	if identity == "" {
-		return "", errors.New("coord/kv: an object backend needs an identity")
-	}
-	var agreed string
-	settled, err := casRetry(ctx, &f.objectTrips, "record the object backend", func() (bool, error) {
-		_, err := f.create(ctx, f.objects, objectBackendKey, []byte(identity))
-		switch {
-		case err == nil:
-			agreed = identity
-			return true, nil
-		case !errors.Is(err, jetstream.ErrKeyExists):
-			return false, unavailable("record the object backend", err)
-		}
-		entry, err := f.get(ctx, f.objects, objectBackendKey)
-		switch {
-		case errors.Is(err, jetstream.ErrKeyNotFound):
-			// Only an operator removes it: the bucket has no age.
-			return false, nil
-		case err != nil:
-			return false, unavailable("read the object backend", err)
-		}
-		if len(entry.Value()) == 0 {
-			return false, errors.New("coord/kv: the recorded object backend is empty")
-		}
-		agreed = string(entry.Value())
-		return true, nil
-	})
-	switch {
-	case err != nil:
-		return "", err
-	case !settled:
-		return "", contended("AgreeObjectBackend", objectBackendKey)
-	}
-	return agreed, nil
-}
-
-// MoveObjectBackend replaces the recorded backend from with to, by a
-// compare-and-set on the revision it read from the leader
-// ([coord.ObjectStores]).
-//
-// Its only contenders are operators' moves, far inside [casRetry]'s bound. A
-// lost compare-and-set is judged against what won: a move to the same store is
-// the answer, one elsewhere is [coord.ErrObjectBackendMoved].
-func (f *FleetStore) MoveObjectBackend(ctx context.Context, from, to string) error {
-	if from == "" || to == "" {
-		return errors.New("coord/kv: a move of the object backend names both stores")
-	}
-	settled, err := casRetry(ctx, &f.objectTrips, "move the object backend", func() (bool, error) {
-		entry, err := f.get(ctx, f.objects, objectBackendKey)
-		switch {
-		case errors.Is(err, jetstream.ErrKeyNotFound):
-			return false, fmt.Errorf("%w: no backend is recorded", coord.ErrObjectBackendMoved)
-		case err != nil:
-			return false, unavailable("read the object backend", err)
-		}
-		switch string(entry.Value()) {
-		case to:
-			return true, nil
-		case from:
-		default:
-			return false, fmt.Errorf("%w: %q is recorded", coord.ErrObjectBackendMoved, entry.Value())
-		}
-		_, err = f.objects.Update(ctx, objectBackendKey, []byte(to), entry.Revision())
-		switch {
-		case err == nil:
-			return true, nil
-		case errors.Is(err, jetstream.ErrKeyRevisionMismatch):
-			return false, nil
-		default:
-			return false, unavailable("move the object backend", err)
-		}
-	})
-	switch {
-	case err != nil:
-		return err
-	case !settled:
-		return contended("MoveObjectBackend", objectBackendKey)
-	}
-	return nil
-}
+// collectionKey is the objects bucket's key for the collector's last report. The trash reaper's shares the bucket
+// ([trashReapKey]), and where the files are is the positions register's (objectbackends.go).
+const collectionKey = "collection"
 
 // RecordObjectCollection stores the collector's last report, replacing the
 // one before: one writer holds the duty, and a report is a whole account, not

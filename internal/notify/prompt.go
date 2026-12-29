@@ -162,11 +162,19 @@ type Inbound struct {
 	// [types.NotificationWriter].
 	Writer *types.NotificationWriter
 
+	// SentFor is [types.ExternalNotification.SentFor], which the service finds out as it
+	// delivers ([Options.WordsBetween]). A parser never sets it: its payload doesn't say.
+	SentFor *types.WorkingFor
+
 	Subject string
 
 	// SubjectRefs is what Subject names, set by a first-party parser that
 	// built the subject as a [named.Line] (package named).
 	SubjectRefs []named.Ref
+
+	// SubjectFromOutside is [types.ExternalNotification.SubjectFromOutside], set by a
+	// first-party parser off the record, which its writer read it into.
+	SubjectFromOutside bool
 
 	// Body is the message as it arrived, raw. The prompt turns it into the
 	// enriched trigger and is handed it fenced ([Render]); every other
@@ -193,6 +201,11 @@ type Inbound struct {
 	// ([types.ExternalNotification.Happened]): SET BY THE PARSER PER RECIPIENT,
 	// and what the source's prompt opens on. Never beside Comment.
 	Happened *types.NotificationEvent
+
+	// Beside is what the source states beside a Comment, such as its link, for the
+	// turn it begins: its prompt shows it, and the notification does not keep it, as
+	// a run at work is told of a comment by its item, its place and its words.
+	Beside *types.NotificationEvent
 
 	// Fence is the token a prompt fences the foreign text it weaves into the
 	// trigger under ([provenance.Fence]): minted by the delivery for this

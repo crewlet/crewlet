@@ -38,13 +38,9 @@ roles:
   - name: Ana Diaz
     handle: ana
     kind: human
-    contact:
-      atlassian_account_id: acc-ana
   - name: Bo Lang
     handle: bo
     kind: human
-    contact:
-      atlassian_account_id: acc-colleague
 `
 
 func viewerSources(t *testing.T, work *stubWork) queries.Sources {

@@ -369,7 +369,8 @@ The usage it published under the old id stays there and counts once: what the no
 from then on counts under the new one.
 
 **It refuses a node that already holds a company**, naming what it holds: a
-store file at `store.path` or the replicated path, a stream it would replace,
+store file at `store.path` or the replicated path, a [snapshot](retention.md#snapshots)
+of its own in `store.snapshot_dir`, a stream it would replace,
 or the marker of an unfinished restore. `-force` replaces them. Which streams a
 forced restore replaces depends on whose broker it is:
 
@@ -430,7 +431,7 @@ It restores, a line of progress for each step:
    external cluster whose servers set `sync_always` can end a restore the
    same way.
 4. **The object store's record**: a backup restored into another bucket than
-   it was taken from carries the old one's record in `KV_crewlet_objects`, and
+   it was taken from carries the old one's record of where the files are, and
    every node would refuse to boot against the new one. The restore points the
    record at the configured store and says so, whether the record came back
    with the backup's streams or with the cluster's own restore.
@@ -451,9 +452,13 @@ It restores, a line of progress for each step:
    administrator has [looked at them](#before-email-goes-on) and run `crewlet
    email resume`. `crewlet email status` and the log line `email_stopped` of
    every node say so. This stop takes the place of one that the backup holds,
-   and names whose that was, who has to agree as well.
+   and names whose that was, who has to agree as well. It counts for all that
+   was written since the backup, so a data node that comes back with newer rows
+   stops email no second time.
 
-Then the marker is removed.
+Then the node's own snapshots are removed, since they are of the database that
+was replaced, and then the marker. Without `-force` the refusal says where the
+newest of them reads a log further than the backup does.
 
 A backup taken on a node of an external NATS cluster holds no streams: restore
 those at the cluster from the same moment (`nats account restore`) first, then
@@ -510,7 +515,10 @@ too.
 `store-replicated.db` at its `store.replicated_path` (default
 `crewlet-replicated.db` beside `store.path`), with no `-wal` beside either: a
 stale sidecar from the old database would corrupt it. **Both, from the same
-backup set**, or the audit log and tracker come from different moments.
+backup set**, or the audit log and tracker come from different moments. Remove
+the `snapshot-*` files in `store.snapshot_dir` too: they are of the old database,
+and where one reads further than the backup the node
+[asks about it](retention.md#a-log-that-ends-before-what-this-node-had-read).
 
 **Object half:**
 
@@ -579,8 +587,9 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
 - **Stop the agents' email** before any node starts, where the company has
-  any and also where whole machines come back from a disk image, for the reason [a restore does](#restoring): what went out since the
-  backup would go out again. It takes the place of a stop that stands, so ask
+  any and also where only the broker, or whole machines, come back from an
+  older copy, for the reason [a restore does](#restoring): what went out since
+  the backup would go out again. It takes the place of a stop that stands, so ask
   whoever set that one too (`nats kv get` on the same key). An administrator
   lifts it with `crewlet email resume`, once somebody has
   [looked](#before-email-goes-on):
@@ -718,31 +727,22 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 
 ### Restoring into a new bucket
 
-`crewlet restore` does this itself (step 4 above). By hand, a restore whose
-`store.objects.s3` names another store than the backed-up fleet (another
-endpoint, bucket or prefix) restores every stream **except**
-`KV_crewlet_objects` (`streams/KV_crewlet_objects.snapshot`). That
-coordination bucket records which store holds the files; restored, it names
-the old one, and every node refuses to boot against the new one, naming both
-(see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
-Left out, the first node to boot records the new store. The object collector's
-last report, which described the old store, goes with it, so its first two
-passes are a collection and an
-[audit](../concepts/object-store.md#collection-and-audit) of the new one, and
+`crewlet restore` does this itself (step 4 above). By hand, where
+`store.objects.s3` names another store than the backed-up fleet's (another
+endpoint, bucket or prefix), delete the fleet's record of where the files are
+once the streams are restored and before any node starts:
+`nats kv del crewlet_statelog_positions object_backends.fleet`. Restored, it
+names the old store, and every node refuses to boot against the new one, naming
+both (see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
+With it gone, the first node to boot records the new store. The object
+collector's last report describes the old one too: the collector sets it aside,
+so its first two passes are a collection and an
+[audit](../concepts/object-store.md#collection-and-audit) of the new store, and
 an object the sync missed is reported as `objects_missing`.
 
-Restoring into the **same** bucket restores everything, the record included.
-
-Two ways of restoring put every stream back at once:
-
-- **An external cluster restored whole** (`nats account restore`): delete the
-  record after the restore and before any node starts:
-  `nats kv del crewlet_objects backend`, the gesture a
-  [move](../concepts/object-store.md#one-store-per-fleet) makes. The
-  collector sets aside the report beside it, which names the old store.
-- **A cold copy** of an embedded member's `stream.store_dir` carries the bucket
-  in the broker's own files, so for a restore into a new bucket use a
-  `crewlet backup` instead.
+A restore into the **same** bucket keeps the record. A **cold copy** of an
+embedded member's `stream.store_dir` carries it in the broker's own files, so for
+a restore into a new bucket use a `crewlet backup` instead.
 
 ### The last step is `crewlet iam invalidate-all`
 

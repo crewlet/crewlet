@@ -1312,7 +1312,7 @@ func TestTheStepAPersonIsOnIsTheFirstNotDone(t *testing.T) {
 			}
 		}
 	}
-	needs := []setup.Step{{Needs: "google_cloud", Connected: &yes}, {Yields: "id"}}
+	needs := []setup.Step{{Needs: "suite", Connected: &yes}, {Yields: "id"}}
 	setup.MarkDone(needs, nil)
 	if !needs[0].Done || needs[1].Done {
 		t.Errorf("a step connecting what is connected = %+v", needs)

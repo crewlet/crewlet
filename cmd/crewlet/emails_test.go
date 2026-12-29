@@ -100,6 +100,16 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 		!strings.Contains(carls, "eve@stranger.example, the system billing\n") || !strings.Contains(carls, "promised by 2026-12-08T09:01:00Z, which has passed\n") {
 		t.Errorf("a colleague's email and a system's, a day later, are listed as\n%s(%v)", carls, err)
 	}
+	// WHY A COLLEAGUE'S ADDRESS IS AN OUTSIDER'S stands below whom Crewlet took them for.
+	theirs := n.shelf.Bring(booktest.Letter{From: email.Party{Who: email.WhoOutsider, Address: tom.Address, Doubt: email.DoubtReturn}, To: []string{"carl"},
+		Subject: "Hi again", Text: "Hi."})
+	for _, args := range [][]string{{"list", "-agent", "carl"}, {"show", theirs.ID.String()}} {
+		out, err := n.run(t, "", args...)
+		if _, why, found := strings.Cut(out, "from     tom@customer.example, an outsider\n"); err != nil || !found || !strings.HasPrefix(why, "           This is the address of one of your people.") ||
+			!strings.Contains(strings.Join(strings.Fields(why), " "), "since its return address isn't theirs. subject Hi again") {
+			t.Errorf("why a colleague counts as an outsider is told by %v as\n%s(%v)", args, out, err)
+		}
+	}
 	// OF AN AUTOMATIC REPLY NOTHING IS KEPT but that it came, so nobody is told whose it was, nor
 	// that this couldn't be read. And an email that waits says until when.
 	away := n.shelf.Bring(booktest.Letter{Kind: email.KindAutomatic, From: tom, To: []string{"ben"}, Subject: "I am away", Text: "Until Monday."})

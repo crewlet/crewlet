@@ -53,8 +53,9 @@
 //
 // In the clear stand an agent's handle, times, sizes and how far an email got; what the
 // checks said of it, and whether it shut its writer out; whether the other side is one of the
-// company's people, a system, a site or an outsider, and new; which emails belong together; and
-// the signs that a refusal ended in.
+// company's people, a system, a site or an outsider, and new; which emails belong together; for
+// whom of the company an agent wrote one first, by their seat and their account, and what they
+// could use; and the signs that a refusal ended in.
 //
 // The keys are made when the book is first asked for anything ([KeySource]) and never
 // changed. The applier needs none, so every node writes the same bytes. Nothing of an email

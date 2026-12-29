@@ -243,12 +243,13 @@ func (a *Applier) applyCreate(ctx context.Context, tx *sql.Tx, c applyContext, i
 			(id, label, kind, title, description, icon, owner, owner_kind,
 			 source_key, head_number, contract, capabilities, status,
 			 access_epoch, bytes_held, search_text, created_by, created_by_kind,
-			 created_at, updated_by, updated_by_kind, updated_at, version, folder_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 created_at, updated_by, updated_by_kind, updated_at, version, folder_id,
+			 title_from_outside)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, parsed.Label().String(), string(p.Kind), p.Title, p.Description, p.Icon,
 		p.Owner, string(p.OwnerKind), p.SourceKey, v.Contract, capabilities,
 		string(StatusLive), plan.added, v.SearchText, actor.Name, string(actor.Kind),
-		c.at(), actor.Name, string(actor.Kind), c.at(), c.packed, p.Folder); err != nil {
+		c.at(), actor.Name, string(actor.Kind), c.at(), c.packed, p.Folder, p.TitleFromOutside); err != nil {
 		return 0, fmt.Errorf("artifactsdomain: create artifact %s at %s: %w", id, c.position, err)
 	}
 	rows++
@@ -483,6 +484,9 @@ func (a *Applier) applyPatch(ctx context.Context, tx *sql.Tx, c applyContext, id
 			args = append(args, *f.value)
 			fields = append(fields, f.name)
 		}
+	}
+	if p.Title != nil {
+		set, args = append(set, "title_from_outside = ?"), append(args, p.TitleFromOutside)
 	}
 	if p.Label != nil {
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
