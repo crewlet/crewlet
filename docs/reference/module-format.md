@@ -562,7 +562,7 @@ An **argument**:
 
 | Key | | What it holds |
 |---|---|---|
-| `for` | *needed* | Why somebody is asked: `public`, `spend` or `admin`. With `by: program`, the most a call may come to, and only there `spend` |
+| `for` | *needed* | Why somebody is asked: `public`, `spend` or `admin`. `public` is for what people outside the team read or see: a reply to a review, a page of the shop, a status update to those who follow an incident. With `by: program`, the most a call may come to, and only there `spend` |
 | `to` | *needed* without a program | What a call does, as it stands in the middle of the question: `refund charge {args.charge}` |
 | `final` | | `true` where nobody can undo it |
 

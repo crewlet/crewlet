@@ -75,7 +75,9 @@ envelope), project files, a parked executor's
 question, the chat thread block a turn is given, the
 body every wake hands a seat on every surface (a message, a comment, a
 description, a change's note, an alert, an unprompted integration's text), a
-colleague's ask and answer, and
+colleague's ask and answer, what a call returned that waited for a person's yes
+(recorded without the fence of the turn that made it, `provenance.Bare`, and
+fenced in each prompt that tells it), why a delegate denied one, and
 what the chat tools read (a room's messages, a thread, a search's snippets, a
 room's topic and purpose), the knowledge base's search hits (the turn-start
 block and `search_knowledge`, each page's title and snippet, labelled by the
