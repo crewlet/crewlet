@@ -1,13 +1,18 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,11 +20,14 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // recordedStore is the identity of the store that new files go into, as the fleet's record has it.
@@ -63,14 +71,14 @@ func filesIn(t *testing.T, fleet coord.ObjectStores, first aStore, others ...aSt
 		t.Fatal(err)
 	}
 	w, err := objwhereabouts.Open(t.Context(), objwhereabouts.Config{Records: fleet, Name: objectStoreNamed,
-		Open: func(_ context.Context, entry coord.ObjectBackend) (objstore.Backend, error) {
+		Open: func(_ context.Context, entry coord.ObjectBackend) (objwhereabouts.Opened, error) {
 			name, err := objectStoreNamed(entry)
 			for _, s := range append(others, first) {
 				if err == nil && s.is.Identity() == name {
-					return s.Backend, nil
+					return objwhereabouts.Opened{Backend: s.Backend}, nil
 				}
 			}
-			return nil, fmt.Errorf("the case has no store %q: %w", name, err)
+			return objwhereabouts.Opened{}, fmt.Errorf("the case has no store %q: %w", name, err)
 		}}, held)
 	if err != nil {
 		t.Fatal(err)
@@ -346,6 +354,128 @@ func TestANodeStartsWhileFilesAreInAStoreItCantReach(t *testing.T) {
 		t.Fatalf("a put into the node's own store: %v", err)
 	}
 	servesWhatItHas(t, e, had, other.Identity())
+}
+
+// toldEntry is o as the record has it once every node is told of it.
+func toldEntry(t *testing.T, o config.StoreObjects) coord.ObjectBackend {
+	t.Helper()
+	settings, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return coord.ObjectBackend{Settings: settings, Told: true}
+}
+
+// signedFor is srv at another address, and whose access key signed each request that came there since this was asked last.
+func signedFor(t *testing.T, srv *s3fake.Server) (address string, by func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	ids := map[string]bool{}
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, id, _ := strings.Cut(cmp.Or(r.Header.Get("Authorization"), "Credential="+r.URL.Query().Get("X-Amz-Credential")), "Credential=")
+		id, _, _ = strings.Cut(id, "/")
+		mu.Lock()
+		ids[id] = true
+		mu.Unlock()
+		srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	return front.URL, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		defer clear(ids)
+		return slices.Sorted(maps.Keys(ids))
+	}
+}
+
+// silentSecrets is a fleet whose secret store answers why instead, while that is set.
+type silentSecrets struct {
+	sharedFleet
+	why error
+}
+
+func (s *silentSecrets) Secret(ctx context.Context, name string) (coord.SecretRecord, bool, error) {
+	if s.why != nil {
+		return coord.SecretRecord{}, false, s.why
+	}
+	return s.sharedFleet.Secret(ctx, name)
+}
+
+// A STORE THAT EVERY NODE IS TOLD OF IS OPENED AS IT IS TOLD, whatever the node's own file names, with the credentials that are kept under the
+// names it gives: the company's secret store has them, one that nobody may read again too, or else the node's own environment. It is said of a
+// store that is open whether they are others by now. A secret store that doesn't answer is never taken for one that has none, nor what is
+// missing for a store that is reached without.
+//
+// Mutations: open what the file names; ask the environment first, or whenever the secret store has no answer; refuse a secret that is write-only;
+// take what is written for a credential; go on without one that is kept nowhere; compare the id alone; say of no answer that they are others.
+func TestAStoreThatEveryNodeIsToldOfIsOpenedAsItIsTold(t *testing.T) {
+	t.Setenv("FILES_ID", "AKIAENVIRONMENT")
+	t.Setenv("FILES_KEY", "example-secret")
+	t.Setenv("FILES_EMPTY", "")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIANODE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "example-secret")
+	srv := s3fake.Start(t, "files")
+	address, by := signedFor(t, srv)
+	boot, fleet := testBootstrap(t), &silentSecrets{sharedFleet: coordmemory.NewFleet()}
+	boot.Store.Objects = bucketNamed("its-own")
+	cipher, err := openCipher(&boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, sam := fleetsecrets.New(fleet, cipher), secrets.Author{Name: "sam", Kind: string(iam.ActorHuman)}
+	open := func(id, key string) (objwhereabouts.Opened, error) {
+		return openObjectStore(t.Context(), &boot, toldEntry(t, config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
+			Endpoint: address, Region: "us-east-1", Bucket: srv.Bucket(), PathStyle: true, AccessKeyID: id, SecretAccessKey: key}}),
+			&Backends{Fleet: fleet}, nil, nil)
+	}
+	opens := func(what, id, key, want string) objwhereabouts.Opened {
+		t.Helper()
+		is, err := open(id, key)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if ids := by(); !slices.Equal(ids, []string{want}) {
+			t.Errorf("%s: it is reached as %q, want %s alone", what, ids, want)
+		}
+		return is
+	}
+	renewed := func(what string, is objwhereabouts.Opened, want bool) {
+		t.Helper()
+		if got, err := is.Renewed(t.Context()); err != nil || got != want {
+			t.Errorf("%s: whether the credentials are others is answered (%v, %v), want %v", what, got, err, want)
+		}
+	}
+
+	was := opens("in the environment alone", "${FILES_ID}", "${FILES_KEY}", "AKIAENVIRONMENT")
+	renewed("with nothing changed", was, false)
+	if err := kept.SetWriteOnly(t.Context(), "FILES_ID", "AKIAKEPT", sam, secrets.SourceAPI, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	renewed("with another id", was, true)
+	was = opens("in the company's secret store too", "${FILES_ID}", "${FILES_KEY}", "AKIAKEPT")
+	renewed("opened with that one", was, false)
+	if err := kept.Set(t.Context(), "FILES_KEY", "another-secret", sam, secrets.SourceAPI, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	renewed("with another secret", was, true)
+	opens("without a name", "", "", "AKIANODE")
+
+	fleet.why = errors.New("no leader")
+	if is, err := was.Renewed(t.Context()); is || !errors.Is(err, fleet.why) {
+		t.Errorf("with a secret store that doesn't answer it is said (%v, %v), want that nobody knows", is, err)
+	}
+	if _, err := open("${FILES_ID}", "${FILES_KEY}"); !errors.Is(err, fleet.why) {
+		t.Errorf("with a secret store that doesn't answer it opens with %v, want that said", err)
+	}
+	fleet.why = nil
+	for id, says := range map[string]string{"${FILES_GONE}": "FILES_GONE", "${FILES_EMPTY}": "FILES_EMPTY", "AKIAWRITTEN": "access_key_id"} {
+		if _, err := open(id, "${FILES_KEY}"); err == nil || !strings.Contains(err.Error(), says) || strings.Contains(err.Error(), "WRITTEN") {
+			t.Errorf("with the id %s it opens with %v, want it refused naming %s", id, err, says)
+		}
+	}
+	if ids := by(); len(ids) != 0 {
+		t.Errorf("a store that was refused was asked as %q", ids)
+	}
 }
 
 // THE BACKUP TAKES THE BROKER'S SNAPSHOT FOR THE FILES' COPY only where each of them is in the broker's own bucket, and

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -124,6 +125,36 @@ func TestABucketThatCannotBeReachedStopsNoNode(t *testing.T) {
 	if at == nil || at.Kept != 1 || at.Copies == nil || at.Copies.Kept != 0 || at.Copies.Since.IsZero() ||
 		!strings.Contains(at.Copies.Failure, "no-such-bucket") || at.Copies.Overdue {
 		t.Errorf("the node records %+v (%+v), want its backup, and why the bucket has none", at, at.Copies)
+	}
+}
+
+// NO BACKUP IS COPIED TO WHERE THE COMPANY'S FILES ARE OR ARE TO BE, whichever store of the record's that is: its copier would take them for what a
+// stop left of its own, and remove them. One that this build can't tell from there holds the copies up too.
+//
+// Mutations: copy whatever the record names; look at the store that new files go into alone; pass over one that can't be read.
+func TestNoBackupIsCopiedToWhereTheFilesAre(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "acme-files")
+	e := copyingNode(t, srv)
+	apart := e.backupCopies(e.ownBackups.Load(), time.Now).Apart
+	if err := apart(); err != nil {
+		t.Fatalf("with no file there its copies are held up over %v", err)
+	}
+	for _, tc := range []struct{ next, says string }{
+		{string(toldEntry(t, config.StoreObjects{Backend: config.ObjectBackendS3, S3: offsiteIn(srv).S3}).Settings), "backup.offsite.s3"},
+		{`{"backend":"tape"}`, "can't read"},
+	} {
+		kept, record := e.backends.Objects.Kept(), e.backends.Objects.Record()
+		record.Next = &coord.ObjectBackend{Settings: json.RawMessage(tc.next)}
+		if _, ok, err := e.backends.Fleet.SetObjectBackends(t.Context(), record); err != nil || !ok {
+			t.Fatalf("SetObjectBackends = (%v, %v)", ok, err)
+		}
+		if moved, err := e.backends.Objects.Moved(t.Context(), kept); err != nil || !moved {
+			t.Fatalf("the node hears of it: (%v, %v)", moved, err)
+		}
+		if err := apart(); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("with the files to go to %s its copies are held up over %v, want %s", tc.next, err, tc.says)
+		}
 	}
 }
 
