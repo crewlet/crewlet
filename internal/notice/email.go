@@ -12,10 +12,11 @@ import (
 )
 
 // ClassEmailBudgetSpent is an email budget with nothing left in a window that is open now. Its
-// subject is the company or the agent's seat. Its Name is `maya-new-sent-day-2026-12-29`: the agent,
-// `outsiders` or `new` where the part of those alone is used up, the direction, the period and the day
-// the window ends, so that the budget used up again in the next one is another notice. THE AGENT STANDS
-// IN IT TOO, since the Inbox tells two rows of one class apart by the name alone.
+// subject is the company or the agent's seat. Its Name is `new-sent-day-2026-12-29-maya`: `outsiders`
+// or `new` where the part of those alone is used up, the direction, the period, the day the window
+// ends, so that the budget used up again in the next one is another notice, and the agent. THE AGENT
+// STANDS IN IT TOO, since the Inbox tells two rows of one class apart by the name alone, AND STANDS
+// LAST: a handle may have hyphens and may be any of the other words, so in front it could read as them.
 const ClassEmailBudgetSpent = "email_budget_spent"
 
 // SpentEmail is an email budget with nothing left in a window that is open now.
@@ -41,15 +42,13 @@ func FromEmailBudgets(spent []SpentEmail) []Notice {
 	out := make([]Notice, 0, len(spent))
 	for _, s := range spent {
 		n := Notice{Class: ClassEmailBudgetSpent, Subject: advisor.Subject{Kind: advisor.SubjectCompany}}
-		if s.Agent != "" {
-			n.Subject = advisor.Subject{Kind: advisor.SubjectSeat, Seat: s.Agent}
-		}
 		name := []string{s.direction(), string(s.Period), s.Ends.UTC().Format(time.DateOnly)}
 		if s.Share != book.ShareAll {
 			name = append([]string{string(s.Share)}, name...)
 		}
 		if s.Agent != "" {
-			name = append([]string{s.Agent}, name...)
+			n.Subject = advisor.Subject{Kind: advisor.SubjectSeat, Seat: s.Agent}
+			name = append(name, s.Agent)
 		}
 		n.Subject.Name = strings.Join(name, "-")
 		n.Title, n.Person = s.words()

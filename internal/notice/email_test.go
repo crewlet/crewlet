@@ -1,6 +1,7 @@
 package notice_test
 
 import (
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -36,13 +37,13 @@ func TestASpentEmailBudgetIsSaidOnceForEachWindow(t *testing.T) {
 			"The company may receive 200 emails a day, and that many have come in. This ends with the day, or once an " +
 				"administrator raises email.budget.received.day in the company's settings."},
 		{notice.SpentEmail{Agent: "maya", Period: period.Month, Ends: ends, Limit: 100, Setting: "email_budget.sent.month"},
-			seat("maya-sent-month-2026-12-28"), "No more emails go out for maya this month",
+			seat("sent-month-2026-12-28-maya"), "No more emails go out for maya this month",
 			"maya may send 100 emails a month, and that many have gone out or are kept for answers still to come. New emails " +
 				"for maya aren't taken either, since no answer to them could go out. This ends with the month, or once an " +
 				"administrator raises email_budget.sent.month of maya's role."},
 		{notice.SpentEmail{Agent: "maya", Received: true, Period: period.Week, Ends: ends, Limit: 9, Share: book.ShareNew, Part: 5,
 			Setting: "email.seat_budget.received.week"},
-			seat("maya-new-received-week-2026-12-28"), "No more emails from new writers come in for maya this week",
+			seat("new-received-week-2026-12-28-maya"), "No more emails from new writers come in for maya this week",
 			"maya may receive 9 emails a week, and people whom no agent has answered yet have 5 of them together. Those are " +
 				"used up, and everybody else still gets in. This ends with the week, or once an administrator raises " +
 				"email.seat_budget.received.week in the company's settings."},
@@ -67,6 +68,29 @@ func TestASpentEmailBudgetIsSaidOnceForEachWindow(t *testing.T) {
 		if both := notice.FromEmailBudgets([]notice.SpentEmail{tc.spent, next}); len(both) != 2 {
 			t.Errorf("used up in two windows it is %d notices, want one for each", len(both))
 		}
+	}
+}
+
+// NO TWO BUDGETS SHARE A NAME, whatever the agents are called: the Inbox takes two rows of one class and
+// one name for the same.
+//
+// Mutation: put the agent before the rest, or leave the share or the direction out.
+func TestNoTwoEmailBudgetsShareAName(t *testing.T) {
+	t.Parallel()
+	var spent []notice.SpentEmail
+	for _, agent := range []string{"", "maya", "maya-new", "maya-outsiders", "new", "outsiders", "received", "sent-day"} {
+		for _, share := range book.Shares() {
+			for _, received := range []bool{true, false} {
+				spent = append(spent, notice.SpentEmail{Agent: agent, Received: received, Share: share, Period: period.Day, Limit: 4, Part: 2})
+			}
+		}
+	}
+	names := map[string]bool{}
+	for _, n := range notice.FromEmailBudgets(spent) {
+		names[n.Subject.Name] = true
+	}
+	if len(names) != len(spent) {
+		t.Errorf("%d budgets have %d names between them: %q", len(spent), len(names), slices.Sorted(maps.Keys(names)))
 	}
 }
 
