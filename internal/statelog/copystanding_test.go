@@ -98,9 +98,9 @@ func landCopy(t *testing.T, h *harness, writer, opID string) statelog.Position {
 // and else by the last record on its eviction subject: a healthy peer's copy
 // (router failover) stays pending; a held writer, or an unreadable standing,
 // is unknown with no position, and a retry meets the writer's gate. This
-// node's own copy is vouched by the fence it cleared first.
+// node's own is vouched by the fence it cleared, ONE FROM BEFORE A LOSS never.
 //
-// Mutations, each red: answer every copy pending; drop the rows' gate or the
+// Mutations, each red: answer every copy pending or one from before a loss; drop the rows' gate or the
 // log's standing; read a readmission below as unvouched; judge its own copy.
 func TestACollapsedWriteIsPendingOnlyWhereTheCopysWriterStands(t *testing.T) {
 	t.Parallel()
@@ -115,6 +115,11 @@ func TestACollapsedWriteIsPendingOnlyWhereTheCopysWriterStands(t *testing.T) {
 		{name: "the wait ran out", write: func(h *harness, opID string) (statelog.Result, error) {
 			return h.write(probeSubject("a"), opID, "mine")
 		}},
+	}
+	losesSome := func(_ *testing.T, h *harness) {
+		h.applier.mu.Lock()
+		defer h.applier.mu.Unlock()
+		h.applier.lossOpened = h.gen.Load() + 1
 	}
 	for _, a := range arms {
 		for _, tc := range []struct {
@@ -132,6 +137,14 @@ func TestACollapsedWriteIsPendingOnlyWhereTheCopysWriterStands(t *testing.T) {
 			{
 				name: "a healthy peer's copy", writer: "node-b",
 				pending: true, asked: []string{"node-b"},
+			},
+			{
+				name: "this node's own from before a loss", writer: "node-a",
+				arrange: losesSome, asked: []string{"node-a"},
+			},
+			{
+				name: "a healthy peer's from before a loss", writer: "node-b",
+				arrange: losesSome, asked: []string{"node-b"},
 			},
 			{
 				name: "a peer the rows evict", writer: "node-b",

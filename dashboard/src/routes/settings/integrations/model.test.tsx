@@ -16,11 +16,12 @@ import type {
   IntegrationTool,
   IntegrationToolState,
   ReconcileFinding,
+  ReconcileStatus,
 } from "~/contract/integrations.ts";
 import type { SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import { FindingSubjects, HELD_BY_A_FAULT, stuckDisconnecting } from "./catalogue.tsx";
 import { CATALOG, type Entry } from "./entries.ts";
-import { STORIES, deriveTool, type ToolInputs } from "./model.ts";
+import { BUCKET_WORDS, STORIES, deriveTool, type ToolInputs } from "./model.ts";
 import { IssueRow } from "./parts.tsx";
 
 afterEach(cleanup);
@@ -252,6 +253,30 @@ test("a held disconnect is told in a person's words", () => {
   }
 });
 
+// THE DISCONNECT ASKS A PERSON TO WAIT until the app no longer shows Disconnecting, so
+// the app shows it, whatever else was still open there. Mutation: call it "Setting up".
+test("an app being taken away says so, unless the settings hold it", () => {
+  const standsAs = (over: Partial<ReconcileStatus>) =>
+    BUCKET_WORDS[
+      deriveTool(
+        acme,
+        inputs({
+          rows: rowsOf(
+            { key: "acme_crm", configured: true, reconcile: { phase: "activating", ...over } },
+            { key: "acme_wiki", configured: true, reconcile: { phase: "ready" } },
+          ),
+        }),
+      ).bucket
+    ].label;
+  expect(standsAs({ disconnecting: true })).toBe("Disconnecting");
+  expect(standsAs({ disconnecting: true, last_error: "401", teardown_held_by: "vendor" })).toBe(
+    "Disconnecting",
+  );
+  expect(
+    standsAs({ disconnecting: true, last_error: "refused", teardown_held_by: "settings" }),
+  ).toBe("Needs attention");
+});
+
 // A KEY AMONG SEVERAL IS REPLACED WHERE IT IS HELD: a finding that names the setting of one
 // offers what a refused credential does, and the form knows which field it is. Mutation:
 // offer it for a refused credential alone.
@@ -329,10 +354,7 @@ test("a finding with an address at the app links there by the app's name", () =>
       }),
     }),
   );
-  expect(tool.issues.map((i) => i.external)).toEqual([
-    { label: "Fix on Acme", href: "https://acme.example.com/admin" },
-    undefined,
-  ]);
+  expect(tool.issues.map((i) => i.external)).toEqual(["https://acme.example.com/admin", undefined]);
 });
 
 // AN ADVISORY IS SAID AND NEVER RAISED: it leaves the agent ready and the

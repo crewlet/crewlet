@@ -18,8 +18,10 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/usage"
 )
 
@@ -184,7 +186,10 @@ func TestANodeThatGoesCountsOnNoneThatWent(t *testing.T) {
 	}
 	e, records := askedFleet(t)
 	days := usage.Domain{}
-	e.core.Load().log.logs = newLogSet([]*runningLog{{domain: days, spec: days.Stream(), log: log}})
+	entry, _ := registrationFor(days.Name())
+	own := &stateLog{nodeID: e.id, db: e.backends.Store, ring: recordseal.OneKey("k1", "a-node-that-goes")}
+	e.core.Load().log.logs = newLogSet([]*runningLog{{domain: days, spec: days.Stream(), log: log,
+		runner: runnerAt(t, own, entry, statelog.Position{Seq: 3}, stats.CreatedAt)}})
 	for node, seq := range map[string]uint64{"node-a": 3, "node-b": 3, "node-c": 1} { // The last can't read on: the second record is gone.
 		if err := records.PutPositions(t.Context(), coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{
 			days.Name(): {Seq: seq, StreamCreatedAt: stats.CreatedAt}}}); err != nil {

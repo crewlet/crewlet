@@ -9,6 +9,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -145,12 +146,12 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			q := domainQueue(t, probeDomain())
-			live, err := q.js.Stream(t.Context(), probeDomain().Name)
+			live, err := jsapi.SettingsOf(t.Context(), q.provisioning(), q.js, probeDomain().Name)
 			if err != nil {
 				t.Fatalf("read the created stream: %v", err)
 			}
 
-			want := live.CachedInfo().Config
+			want := live.Config
 			tc.mutate(&want)
 			err = q.observeStream(probeDomain().spec(), want, live)
 			if err == nil {
@@ -173,23 +174,23 @@ func TestASafetyFieldMismatchRefusesToRun(t *testing.T) {
 func TestWhatTheFleetHasOneValueOfRefusesNoNode(t *testing.T) {
 	t.Parallel()
 	q := domainQueue(t, probeDomain())
-	live := func(name string) jetstream.Stream {
+	live := func(name string) jsapi.Settings {
 		t.Helper()
-		s, err := q.js.Stream(t.Context(), name)
+		set, err := jsapi.SettingsOf(t.Context(), q.provisioning(), q.js, name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
-		return s
+		return set
 	}
 	log := live(probeDomain().Name)
-	want := log.CachedInfo().Config
+	want := log.Config
 	want.Replicas = 3
 	if err := q.observeStream(probeDomain().spec(), want, log); err != nil {
 		t.Errorf("a node whose file says three copies refuses a stream of one: %v", err)
 	}
 	for _, spec := range engineStreams(48 * time.Hour) {
 		s := live(spec.name)
-		want := s.CachedInfo().Config
+		want := s.Config
 		want.MaxAge = 48 * time.Hour
 		if err := q.observeStream(spec, want, s); (err == nil) != agesWithEvents(spec.name) {
 			t.Errorf("a node whose file says another age for %s: %v, want it refused but where the company's "+
@@ -205,7 +206,7 @@ func TestWhatTheFleetHasOneValueOfRefusesNoNode(t *testing.T) {
 func TestACapacityFieldMismatchIsReportedNotApplied(t *testing.T) {
 	t.Parallel()
 	q := domainQueue(t, probeDomain())
-	live, err := q.js.Stream(t.Context(), probeDomain().Name)
+	live, err := jsapi.SettingsOf(t.Context(), q.provisioning(), q.js, probeDomain().Name)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -216,14 +217,14 @@ func TestACapacityFieldMismatchIsReportedNotApplied(t *testing.T) {
 		"duplicates":   func(c *jetstream.StreamConfig) { c.Duplicates = time.Hour },
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := live.CachedInfo().Config
+			want := live.Config
 			mutate(&want)
 			if err := q.observeStream(probeDomain().spec(), want, live); err != nil {
 				t.Errorf("a %s difference refused the boot: %v — capacity is "+
 					"reported, because the remedy is an operator gesture and "+
 					"nobody is losing data to the difference", name, err)
 			}
-			if len(capacityDifferences(want, live.CachedInfo().Config)) == 0 {
+			if len(capacityDifferences(want, live.Config)) == 0 {
 				t.Errorf("the %s difference was not detected at all, so the "+
 					"report an operator reads is empty", name)
 			}

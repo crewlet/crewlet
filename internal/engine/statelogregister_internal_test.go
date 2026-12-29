@@ -805,14 +805,22 @@ func seamsSpec(entry registration) statelog.StreamSpec { return entry.Domain.Str
 // authority, over the same estate, with a consumer that delivers nothing.
 func seamsRunner(t *testing.T, s *stateLog, entry registration) *statelog.Runner {
 	t.Helper()
-	runner, err := statelog.NewRunner(seamsRunnerDeps(t, s, entry))
+	return runnerAt(t, s, entry, statelog.Position{Generation: 1}, time.Time{})
+}
+
+// runnerAt is that runner where this node's rows stand at at, on the log made at created.
+func runnerAt(t *testing.T, s *stateLog, entry registration, at statelog.Position, created time.Time) *statelog.Runner {
+	t.Helper()
+	deps := seamsRunnerDeps(t, s, entry)
+	deps.Checkpoint, deps.CheckpointKeyedTo, deps.StreamCreatedAt = at, created, created
+	runner, err := statelog.NewRunner(deps)
 	if err != nil {
 		t.Fatalf("build %s's runner: %v", entry.Domain.Name(), err)
 	}
 	return runner
 }
 
-// seamsRunnerDeps is what [seamsRunner] is built from.
+// seamsRunnerDeps is what [runnerAt] builds it from, but for where the rows stand.
 func seamsRunnerDeps(t *testing.T, s *stateLog, entry registration) statelog.RunnerDeps {
 	t.Helper()
 	applier, err := entry.NewApplier(s)
@@ -827,7 +835,6 @@ func seamsRunnerDeps(t *testing.T, s *stateLog, entry registration) statelog.Run
 		Domain: entry.Domain, Spec: seamsSpec(entry), Applier: applier,
 		Fetch: nothingToFetch{}, Log: nothingOnLog{}, Node: s.db,
 		DB: s.estate(), Verifier: verifier,
-		Checkpoint: statelog.Position{Generation: 1},
 	}
 }
 

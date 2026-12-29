@@ -115,6 +115,10 @@ type Warning struct {
 
 	// Action is what to do, in a sentence. Every warning has one.
 	Action string `json:"action"`
+
+	// ActionURL is where at the vendor it is done, as on a finding
+	// ([integration.Finding.ActionURL]). Empty where nobody said.
+	ActionURL string `json:"action_url,omitempty"`
 }
 
 // Detail is what a verdict says after its Summary: a [Fact], a [Warning] or what

@@ -365,6 +365,7 @@ func (w *nodeWaiter) Reached() statelog.Position {
 func (w *nodeWaiter) StreamIdentity() error                               { return nil }
 func (w *nodeWaiter) Truncated() error                                    { return nil }
 func (w *nodeWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
+func (w *nodeWaiter) MayLeaveOut(uint32) bool                             { return false }
 
 // WaitReached drains the log once: a publisher waits only on a record it has
 // already appended, so one drain reaches it or nothing will.

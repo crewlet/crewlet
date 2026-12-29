@@ -58,6 +58,7 @@ import {
   presentSurfaces,
   type Entry,
   type EntryState,
+  type Present,
 } from "./entries.ts";
 import { useInstalled } from "./store/modules.ts";
 import type { ModulesAnswer } from "~/contract/modules.ts";
@@ -100,13 +101,14 @@ export const STORIES: Record<string, ToolStory> = {
   },
 };
 
-/** Where a tool stands, in the four words a person sorts by. */
-export type Bucket = "available" | "attention" | "working" | "ready";
+/** Where a tool stands, in the few words a person sorts by. */
+export type Bucket = "available" | "attention" | "working" | "leaving" | "ready";
 
 export const BUCKET_WORDS: Record<Bucket, { label: string; tone: Tone }> = {
   available: { label: "Not connected", tone: "neutral" },
   attention: { label: "Needs attention", tone: "warning" },
   working: { label: "Setting up", tone: "info" },
+  leaving: { label: "Disconnecting", tone: "info" },
   ready: { label: "Connected", tone: "success" },
 };
 
@@ -163,7 +165,7 @@ export interface Issue extends About {
   /** What the app or its module said, word for word, where `problem` says it in a person's. */
   said?: string;
   /** Where it is fixed at the vendor, when nothing here can. */
-  external?: { label: string; href: string };
+  external?: string;
   surface: string;
   /**
    * An agent's own wait or refusal, which its row on the Agents tab draws
@@ -301,11 +303,17 @@ export interface Model {
   trafficKnown: boolean;
   trafficSince: string | null;
   avatarOf: (handle: string) => AgentAvatar | null;
-  /** Ask the reconcile loop to look at one tool now. */
-  check: (tool: Tool) => Promise<string>;
+  /** Asks the loop to look at the app now. A refusal says why, and whether it is a pass already at work. */
+  check: (tool: Tool) => Promise<CheckRefusal | null>;
   /** What the disconnect dialog needs for one tool. */
   dropFor: (tool: Tool) => DropPlan;
   watch: () => void;
+}
+
+export interface CheckRefusal {
+  words: string;
+  /** A look at the app is under way, so the words are over once it has ended. */
+  running: boolean;
 }
 
 export interface DropPlan {
@@ -314,8 +322,23 @@ export interface DropPlan {
   stuck: string;
   /** What holds it ([stuckOn]), "" where nothing does. */
   stuckOn: "vendor" | "settings" | "";
+  /** A person entered a key or a token, which stays under Secrets. */
+  keys: boolean;
   /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
-  module?: { address: boolean; agents: boolean } | undefined;
+  module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
+}
+
+/**
+ * Whose the accounts are that agents have at a module's app: a form that asks
+ * for an agent's own secret, or for its sign-in, is a person giving it an
+ * account of theirs, and with none the module's program makes it.
+ */
+function accountsOf(seats: readonly SetupSeatState[]): "gave" | "made" | undefined {
+  if (seats.length === 0) return undefined;
+  const asks = seats.some((a) =>
+    a.requirements.some((r) => r.kind === "secret" || r.kind === "consent"),
+  );
+  return asks ? "gave" : "made";
 }
 
 /** A finding about one agent, read off its subject. */
@@ -392,9 +415,7 @@ function issuesOf(
         owner,
         fix,
         ...(key ? { keyAt: key.config_path } : {}),
-        // THE BUTTON SAYS THE FIX: the address is where the person the
-        // finding names goes to make it, so it is the fix, at the vendor.
-        external: f.action_url ? { label: `Fix on ${entry.name}`, href: f.action_url } : undefined,
+        external: f.action_url || undefined,
         ...aboutOf(f, seatOf),
         surface: p.surface.name,
         ...(f.seat ? { seat: true } : {}),
@@ -496,8 +517,14 @@ function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
   return out;
 }
 
-function bucketOf(configured: boolean, state: EntryState, issues: Issue[]): Bucket {
-  if (!configured) return "available";
+function bucketOf(present: Present[], state: EntryState, issues: Issue[]): Bucket {
+  if (present.length === 0) return "available";
+  // BEING TAKEN AWAY IS NOT BEING SET UP: a key is given back only once this word
+  // is gone. One the settings hold waits for a person instead.
+  const leaving = present.some(
+    ({ row }) => row.reconcile?.disconnecting && row.reconcile.teardown_held_by !== "settings",
+  );
+  if (leaving) return "leaving";
   if (issues.some((i) => i.owner === "you")) return "attention";
   if (state.busy || state.tone === "warning")
     return issues.length > 0 || state.busy ? "working" : "attention";
@@ -700,7 +727,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
     configured,
     state,
     action,
-    bucket: bucketOf(configured, state, issues),
+    bucket: bucketOf(present, state, issues),
     sections,
     roster,
     seats: seatRowsOf(roster, findings, what.avatarOf),
@@ -777,7 +804,7 @@ export function useIntegrations(): Model {
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 
   const check = useCallback(
-    async (tool: Tool): Promise<string> => {
+    async (tool: Tool): Promise<CheckRefusal | null> => {
       // ONLY A SURFACE THAT RUNS A PASS: the route answers 409 for one that
       // does not, which is no answer to "look".
       const kinds = tool.entry.surfaces
@@ -786,12 +813,18 @@ export function useIntegrations(): Model {
       try {
         for (const kind of kinds)
           await rest.post(`/setup/integrations/${pathSegment(kind)}/check`, {});
-        return "";
+        return null;
       } catch (err) {
+        // ANOTHER PASS AT WORK, or this one, which goes on where its answer is
+        // no longer waited for.
+        const running =
+          err instanceof RestError && (err.code === "pass_in_flight" || err.unanswered);
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
-        return err instanceof RestError && !err.unanswered
-          ? err.detail || err.sentence || "Refused."
-          : refusalText(err);
+        const words =
+          err instanceof RestError && !err.unanswered
+            ? err.detail || err.sentence || "Refused."
+            : refusalText(err);
+        return { words, running };
       } finally {
         // A CHECK THAT FAILED IS RECORDED TOO, and took away what the one before it
         // found: left unread, that stands under this one's answer as if it were its own.
@@ -807,11 +840,14 @@ export function useIntegrations(): Model {
       kinds: disconnectOrder(tool.entry, rows, tool.sections),
       stuck: stuckDisconnecting(tool.entry, rows),
       stuckOn: stuckOn(tool.entry, rows),
+      keys: tool.sections.some((s) =>
+        s.tool.requirements.some((r) => r.kind === "secret" && r.present),
+      ),
       module: tool.entry.module && {
         address: tool.sections.some(
           (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),
         ),
-        agents: tool.sections.some((s) => (s.tool.seats ?? []).length > 0),
+        agents: accountsOf(tool.sections.flatMap((s) => s.tool.seats ?? [])),
       },
     }),
     [rows],

@@ -69,7 +69,7 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 
 	// THE LOOKUP IS SIZED AS A READ: its ceiling is
 	// [jsprovision.LookupBudget], so an unanswered lookup leaves the create
-	// its budget, and each request goes through [jsprovision.Read], re-asked
+	// its budget, and each request goes through [jsprovision.ReadWith], re-asked
 	// a [jsprovision.ReadTerm] later rather than a write's
 	// [jsprovision.AskTerm]. On a fleet booting together a bucket another
 	// member just asked for is in flight with no leader, and every member but
