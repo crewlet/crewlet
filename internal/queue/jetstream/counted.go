@@ -17,10 +17,14 @@ import (
 
 // countedWithin bounds how long a start waits until the metadata group counts its member: nats-server's
 // longest election timeout, nine seconds, and one heartbeat, at which the leader tries again to take a
-// member in (raft.go, maxElectionTimeout, hbInterval). So one lost election fits. The one start seen to
-// need all of it is that of a member somebody took out less than five minutes before, which the group
-// takes back only after those.
+// member in (raft.go, maxElectionTimeout, hbInterval). A leader lost meanwhile is mostly replaced within it,
+// over slow routes not always. A member somebody took out less than five minutes before needs all of it:
+// the group takes it back only after those.
 const countedWithin = 9*time.Second + jsprovision.ReAsk
+
+// errCountUnread is a wait in which no leader said whether the group counts this member: NO ANSWER IS NO
+// "NO", since the group may count it all along.
+var errCountUnread = errors.New("jetstream: no leader of the metadata group said whether it counts this member")
 
 // awaitCounted waits until the metadata group counts this member, for [countedWithin] at most, once for
 // each start of its server, and says so where the start goes on without.
@@ -35,32 +39,54 @@ func (e *embeddedServer) awaitCounted(ctx context.Context, stopped func() error)
 	if e.leaf || !e.metaGroup || !e.auth.system.declared() || !e.asksCounted.CompareAndSwap(false, true) {
 		return stopped()
 	}
-	system, err := e.auth.system.connect(e.ns)
-	if err != nil {
-		return fmt.Errorf("jetstream: connect to ask whether the metadata group counts this member: %w", err)
+	var system *nats.Conn
+	defer func() {
+		if system != nil {
+			system.Close()
+		}
+	}()
+	counts := func(ctx context.Context) (counted bool, err error) {
+		if system == nil {
+			// A connection that fails is one more question without an answer, asked again as the others are.
+			if system, err = e.auth.system.connect(e.ns); err != nil {
+				return false, fmt.Errorf("jetstream: connect to ask the metadata group's leader for its members: %w", err)
+			}
+		}
+		return leaderCounts(ctx, system, e.ns.Node())
 	}
-	defer system.Close()
-	r := e.readiness()
-	counts := func(ctx context.Context) (bool, error) { return leaderCounts(ctx, system, e.ns.Node()) }
+	r, log := e.readiness(), logging.Get("queue.jetstream")
 	counted, err := pollCounted(ctx, r, counts, stopped)
-	if err == nil && !counted {
-		logging.Get("queue.jetstream").WarnContext(ctx, "jetstream_member_uncounted", "server", e.ns.Name(), "waited", r.counted,
-			"detail", "the metadata group doesn't count this node yet, and its start goes on. Stop no other node while "+
-				"`crewlet fleet broker list` shows this one as not counted: that may leave the group without a leader")
+	const careful = "Stop no other node while `crewlet fleet broker list` shows this one as not counted: that may leave the " +
+		"group without a leader"
+	switch {
+	case errors.Is(err, errCountUnread):
+		log.WarnContext(ctx, "jetstream_member_count_unread", "server", e.ns.Name(), "waited", r.counted, "error", err.Error(),
+			"detail", "no leader of the metadata group answered whether it counts this node, and its start goes on. "+careful)
+		return nil
+	case err == nil && !counted:
+		log.WarnContext(ctx, "jetstream_member_uncounted", "server", e.ns.Name(), "waited", r.counted,
+			"detail", "the metadata group doesn't count this node yet, and its start goes on. "+careful)
 	}
 	return err
 }
 
-// pollCounted asks counts until it says yes, or r.counted is over, or the start ends.
+// pollCounted asks counts until it says yes, or r.counted is over, or the start ends. False is a leader's "no",
+// the last word that any gave, and [errCountUnread] is none that gave one.
 func pollCounted(starting context.Context, r readiness, counts func(context.Context) (bool, error), stopped func() error) (bool, error) {
 	ctx, cancel := context.WithTimeout(starting, r.counted)
 	defer cancel()
+	unread := errCountUnread
 	for {
-		// EACH ASK FOR ONE HEARTBEAT: a leader answers at once, and who isn't one says nothing. NO ANSWER IS NO "NO",
-		// but one asks again either way.
+		// EACH ASK FOR ONE HEARTBEAT: a leader answers at once, and who isn't one says nothing.
 		asking, asked := context.WithTimeout(ctx, jsprovision.ReAsk)
-		counted, _ := counts(asking)
+		counted, err := counts(asking)
 		asked()
+		switch {
+		case err == nil:
+			unread = nil
+		case unread != nil:
+			unread = fmt.Errorf("%w: %w", errCountUnread, err)
+		}
 		if err := stopped(); err != nil || counted {
 			return counted, err
 		}
@@ -69,7 +95,7 @@ func pollCounted(starting context.Context, r readiness, counts func(context.Cont
 			if err := starting.Err(); err != nil {
 				return false, fmt.Errorf("waiting for the metadata group to count this member: %w", err)
 			}
-			return false, nil
+			return false, unread
 		case <-time.After(r.poll):
 		}
 	}

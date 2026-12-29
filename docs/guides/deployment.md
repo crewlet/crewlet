@@ -707,7 +707,7 @@ stream:
 | **Starting** | none — reported every 10s | The broker recovers its file store: as long as the store is large, milliseconds on a fresh one |
 | **Listeners** | 30s | The broker opens its listeners (its route listener, in a cluster) once started. The same budget bounds the handshake of every connection the engine opens to its own member (the queue's, the coordination store's, a snapshot donor's) |
 | **JetStream current** | 60s | The metadata group elects a leader and this member catches up with it, then the streams it holds elect theirs. A stream with none when the time is up is named in the log (`jetstream_streams_unled`), and the start goes on |
-| **Counted by the group** | 10s | The metadata group's leader takes this member in, so that it is one of those a majority is made of ([why](fleet.md#a-new-member-counts-once-the-group-has-taken-it-in)). Where it hasn't in that time the log says so (`jetstream_member_uncounted`), and the start goes on |
+| **Counted by the group** | 10s | The metadata group's leader takes this member in, so that it is one of those a majority is made of ([why](fleet.md#a-new-member-counts-once-the-group-has-taken-it-in)). Where it hasn't in that time, or no leader answers, the log says so (`jetstream_member_uncounted`, `jetstream_member_count_unread`), and the start goes on |
 
 Then placement retries while the cluster answers "no suitable peers", inside the per-create provisioning budget: **30 seconds** on a solo node, **2 minutes** on a member with peers (the two creates differ underneath). See [A clustered node is given longer to create them](#a-clustered-node-is-given-longer-to-create-them).
 
@@ -1899,8 +1899,9 @@ node's own bring-up.
   without `data`, which holds no copy to replace, so neither needs this
   term.
 - **The rest of the node's own bring-up** takes seconds on a healthy fleet.
-  Allow two minutes: that covers the broker's two bounded
-  waits (30 seconds for the listeners and 60 for JetStream to catch up) and
+  Allow two minutes: that covers the broker's three bounded
+  waits (30 seconds for the listeners, 60 for JetStream to catch up and 10 for
+  the group to count the member) and
   provisioning on a cluster that can place what it creates.
   Provisioning on a cluster that cannot is held to budgets of its own, up to
   five minutes for the coordination bring-up on a member (see

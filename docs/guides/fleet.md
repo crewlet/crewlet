@@ -265,8 +265,9 @@ ten seconds at most, and once every node of a new fleet is ready one of them
 may be stopped or restarted.
 
 Where the group hasn't taken a node in by then, the start goes on and the log
-says so (`jetstream_member_uncounted`). Stop no other node while
-[`crewlet fleet broker list`](../reference/cli.md#crewlet-fleet-broker-list)
+says so: `jetstream_member_uncounted`, or `jetstream_member_count_unread` where
+no leader answered, which doesn't say that the node isn't counted. Stop no other
+node while [`crewlet fleet broker list`](../reference/cli.md#crewlet-fleet-broker-list)
 shows one as **NOT COUNTED**. A node that somebody
 [took out](#a-member-that-is-gone-for-good) and had back is taken in again about
 five minutes after it was taken out.
@@ -276,7 +277,7 @@ each start ends saying that the node's embedded server `is not ready to serve`
 its streams. Start the stopped node again, with the data it had: the group
 counts it, so it has its majority back and takes the others in. Start no other
 node in its place, and not this one without its data: in a fleet of three, either
-makes a group with the node that was never counted, and the node that ran on
+can make a group with the node that was never counted, and the node that ran on
 can't join that one with the store it has.
 
 ### A member that is gone for good
