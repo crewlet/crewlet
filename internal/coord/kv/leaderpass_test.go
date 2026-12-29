@@ -406,59 +406,48 @@ func TestWhatAWatchAlreadyKnowsIsNoNews(t *testing.T) {
 	}
 }
 
-// A READ-BACK TAKES NOTHING OLDER WHERE NOTHING CAN PROVE IT, on a broker of somebody else's with a
+// A NODE'S OWN WRITE COUNTS WHERE NOTHING CAN PROVE A READ, on a broker of somebody else's with a
 // member away: the record was just stored, so whoever takes itself for the leader and holds the one
-// before it is not to be believed. Any other read there has no better word, and takes it.
+// before it is not to be believed, and is asked until one that holds it answers. A node that didn't
+// write it has no better word there, and takes what it hears.
 //
-// Mutation: in [leaderReader.proven] fall back on [leaderReader.led] for every read.
-func TestAReadBackThatNothingProvesTakesNothingOlder(t *testing.T) {
+// Mutation: in [jsapi.Leader.Proven] take the last resort's answer as it comes.
+func TestAReadThatNothingProvesIsHeldToTheNodesOwnWrite(t *testing.T) {
 	t.Parallel()
 	ns, nc := embeddedServer(t)
-	f := openFleetForTest(t, nc, "others")
-	before, err := f.budgets.Put(t.Context(), "k", []byte("before"))
-	if err != nil {
-		t.Fatal(err)
+	f, peer := openFleetForTest(t, nc, "others"), openFleetForTest(t, nc, "others")
+	var before, stored uint64
+	heard := 0
+	// THE ONE IN TWENTY IS ENOUGH: on a box as slow as that the write may be old before it is read back.
+	for i := 0; i < 20 && heard == 0; i++ {
+		key := fmt.Sprintf("k%d", i)
+		var err error
+		if before, err = f.budgets.Put(t.Context(), key, []byte("before")); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			theirs(t, ns, f.budgets)
+		}
+		old := oldLeaderOf(t, ns, f.budgets, key)
+		if stored, err = f.budgets.Put(t.Context(), key, []byte("stored")); err != nil {
+			t.Fatal(err)
+		}
+		old.left.Store(2)
+		kve, err := f.get(t.Context(), f.budgets, key)
+		if err != nil {
+			t.Fatalf("read back: %v", err)
+		}
+		if kve.Revision() == stored && old.left.Load() <= 0 {
+			heard++
+		}
+		old.left.Store(1)
+		if kve, err := peer.get(t.Context(), peer.budgets, key); err != nil || kve.Revision() != before {
+			t.Errorf("the read of a node that didn't write it = %v, %v; want what whoever leads there says, revision %d",
+				kve, err, before)
+		}
+		old.held.Release()
 	}
-	revision, err := f.budgets.Put(t.Context(), "k", []byte("stored"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, subject := bucketStream(f.budgets), bucketSubjects(f.budgets)+"k"
-	old, err := json.Marshal(server.JSApiMsgGetResponse{
-		Message: &server.StoredMsg{Subject: subject, Sequence: before, Data: []byte("before")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for question, answer := range map[string]func(*jsapitest.Read) error{
-		jsapitest.StreamInfo(stream): func(asked *jsapitest.Read) error {
-			return asked.Changed(func(info *server.StreamInfo) {
-				info.Cluster = &server.ClusterInfo{Name: "theirs", Leader: "a", Replicas: []*server.PeerInfo{
-					{Name: "b", Current: true, Active: time.Millisecond}, {Name: "c", Offline: true, Active: time.Hour}}}
-			})
-		},
-		jsapitest.MsgGet(stream):         func(asked *jsapitest.Read) error { return nc.Publish(asked.Reply(), old) },
-		"$JS.API.DIRECT.GET." + stream:   func(asked *jsapitest.Read) error { return asked.Refuse(server.NewJSNoMessageFoundError()) },
-		jsapitest.ConsumerCreate(stream): func(asked *jsapitest.Read) error { return nc.Publish(asked.Reply(), []byte(`{"config":{}}`)) },
-	} {
-		held := jsapitest.Hold(t, ns, question)
-		go func() {
-			for {
-				asked, err := held.Next(t.Context())
-				if err != nil {
-					return
-				}
-				_ = answer(asked)
-			}
-		}()
-	}
-	read, err := newLeaderReader(f.js, f.budgets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kve, err := read.since(t.Context(), "k", revision); !errors.Is(err, jsapi.ErrOtherCopy) {
-		t.Errorf("read back at %d = %v, %v; want it said that another copy may have answered", revision, kve, err)
-	}
-	if kve, err := read.last(t.Context(), "k"); err != nil || kve.Revision() != before {
-		t.Errorf("any other read = %v, %v; want what whoever leads there says", kve, err)
+	if heard == 0 {
+		t.Errorf("no read back passed over the record before its write")
 	}
 }

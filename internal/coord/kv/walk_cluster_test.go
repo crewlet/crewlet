@@ -99,7 +99,7 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 	if kve := latest["before"]; kve == nil || string(kve.Value()) != "1" {
 		t.Fatalf("a certifying read through a connected member recorded %v, want the key", latest)
 	}
-	if passed, err := onCut.(settledBucket).passUnder(ctx, []string{jetstream.AllKeys}, false, jsapi.Index{Settled: true}); err != nil || passed["before"] == nil {
+	if passed, err := onCut.passUnder(ctx, []string{jetstream.AllKeys}, false, jsapi.Index{Settled: true}); err != nil || passed["before"] == nil {
 		t.Fatalf("a pass through a connected member = %v, %v, want the key", passed, err)
 	}
 
@@ -142,7 +142,7 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 			t.Errorf("%s: err = %v, want it to carry coord.ErrUnavailable", when, err)
 		}
 		// NOR IS A PASS READ FROM ITS COPY.
-		if passed, err := onCut.(settledBucket).passUnder(ctx, []string{jetstream.AllKeys}, false, jsapi.Index{Settled: true}); !errors.Is(err, jsapi.ErrPassLost) || len(passed) != 0 {
+		if passed, err := onCut.passUnder(ctx, []string{jetstream.AllKeys}, false, jsapi.Index{Settled: true}); !errors.Is(err, jsapi.ErrPassLost) || len(passed) != 0 {
 			t.Errorf("%s: a pass through the cut member = %v, %v, want it lost", when, passed, err)
 		}
 	}

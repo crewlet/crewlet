@@ -16,13 +16,22 @@ import (
 )
 
 // Proof is a stream leader's word that every other member follows it ([Index.Settled]), kept
-// for [provenFor] and shared by all who read the stream by [Leader.Proven]. The zero value
-// holds none.
+// for [provenFor], and the process's own writes to the stream ([Proof.Wrote]). ONE FOR A STREAM,
+// shared by all in the process who read it by [Leader.Proven] or write to it, over whichever
+// connection. The zero value holds nothing.
 type Proof struct {
 	mu    sync.Mutex
 	asked time.Time     // when the question was sent that it answers
 	trip  time.Duration // how long that answer took
 	ended time.Time     // what was asked before is not kept
+	wrote map[string]own
+	swept time.Time // when what was over was last taken out of wrote
+}
+
+// own is a write of this process on one subject.
+type own struct {
+	sequence     uint64
+	sent, stored time.Time // when it was sent, and when the broker had said that it is stored
 }
 
 // provenFor is how long a leader's word is gone by, from the moment it was asked. AN ANSWER
@@ -31,6 +40,42 @@ type Proof struct {
 // in that time, a leader that hears its group no more and another elected in its place. Half a
 // second has reads that follow one another, a line of writes' among them, cost one question.
 const provenFor = 500 * time.Millisecond
+
+// ownFor is how long a write of this process's own is held against a leader that answers from before
+// it: as long as one that was replaced can go on answering. It last heard from a majority before the
+// write was stored without it, and an answer of one that hasn't for [heardWithin] is not taken.
+const ownFor = heardWithin
+
+// Wrote takes that a write on subject, sent at sent, is stored at sequence: no read by p answers
+// with what the subject held before ([Leader.Proven]).
+func (p *Proof) Wrote(subject string, sequence uint64, sent time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	if now.Sub(p.swept) >= ownFor {
+		// WHAT IS OVER GOES once in that time, into a map no larger than what is left.
+		left := map[string]own{}
+		for on, w := range p.wrote {
+			if now.Sub(w.stored) < ownFor {
+				left[on] = w
+			}
+		}
+		p.wrote, p.swept = left, now
+	}
+	if sequence > p.wrote[subject].sequence {
+		p.wrote[subject] = own{sequence: sequence, sent: sent, stored: now}
+	}
+}
+
+// floor is the sequence of this process's own last write on subject, or 0 where it made none of late.
+func (p *Proof) floor(subject string) uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if w := p.wrote[subject]; time.Since(w.stored) < ownFor {
+		return w.sequence
+	}
+	return 0
+}
 
 // keep takes the word of a leader asked at asked, whose answer took trip.
 func (p *Proof) keep(asked time.Time, trip time.Duration) {
@@ -41,8 +86,10 @@ func (p *Proof) keep(asked time.Time, trip time.Duration) {
 	}
 }
 
-// End lets go of what p holds, for a caller that was told otherwise: a compared write was
-// refused, so somebody wrote since, or whoever was read leads no more.
+// End lets go of the word that p holds, a write of the process's own that stood for one among them,
+// for a caller that was told otherwise: a compared write was refused, so somebody wrote since, or
+// whoever was read leads no more. And for one that was told nothing: a write whose answer was lost
+// may be stored, and at which sequence nobody says. What was written stays held against every read.
 func (p *Proof) End() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -50,13 +97,20 @@ func (p *Proof) End() {
 	p.asked = time.Time{}
 }
 
-// until is when an answer has to be here to be taken on p's word. false where p holds none, or
-// where one that takes arrival beside the word's own trip would come too late.
-func (p *Proof) until(arrival time.Duration) (time.Time, bool) {
+// until is when an answer on subject has to be here to be taken with nobody asked. false where that is
+// over, or where one that takes arrival beside what the last one took would come too late.
+//
+// A WRITE OF ONE'S OWN IS AS GOOD AS A LEADER'S WORD asked for when it was sent: an answer at it or
+// past it ([Proof.floor]) comes from a copy that holds all that was stored before it.
+func (p *Proof) until(subject string, arrival time.Duration) (time.Time, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	end := p.asked.Add(provenFor)
-	return end, !p.asked.IsZero() && time.Until(end) > p.trip+arrival
+	since, trip := p.asked, p.trip
+	if w := p.wrote[subject]; w.sent.After(since) && !w.sent.Before(p.ended) {
+		since, trip = w.sent, w.stored.Sub(w.sent)
+	}
+	end := since.Add(provenFor)
+	return end, !since.IsZero() && time.Until(end) > trip+arrival
 }
 
 // Reading is how [Leader.Proven] is to read.
@@ -67,10 +121,6 @@ type Reading struct {
 	// nothing, which the asking alone answers, and a caller whose answer may not be older than
 	// its own start.
 	Anew bool
-	// From is the sequence of a write on the subject that the caller was just told is stored,
-	// or 0. AN ANSWER AT IT OR PAST IT NEEDS NOBODY'S WORD: a copy that holds the write holds
-	// all that was stored before it. One from before it is not taken.
-	From uint64
 	// Term and Quiet are the [Pass]'s that a read ends in while a member is away.
 	Term, Quiet time.Duration
 	// Unproven is told why nothing can say whose copy a read hears, and has the read take the word
@@ -87,7 +137,8 @@ var ErrHeaders = errors.New("jsapi: the message's headers do not decode")
 
 // Proven answers the newest message on subject as the group held it after the call began, or
 // at most [provenFor] before, or [ErrNoMessage]: the package doc has why, under "A read that a
-// replaced leader can't answer". Never subject as a filter: one read names one subject.
+// replaced leader can't answer". Never subject as a filter: one read names one subject. What it
+// answers is never from before a write that the process was told is stored ([Proof.Wrote]).
 //
 // ONE BOUND FOR ALL IT ASKS: the read's own, and its last resort's ([Reading.Unproven]).
 func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Delivery, error) {
@@ -98,25 +149,28 @@ func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Deliver
 	ctx, cancel := context.WithTimeout(ctx, bound+l.arrival())
 	defer cancel()
 	if !r.Anew {
-		if d, ok := l.atOnce(ctx, subject, r); ok {
+		if d, ok := l.atOnce(ctx, subject, r.Proof); ok {
 			return d, nil
 		}
 	}
 	var unread, lost error
 	for {
+		// BEFORE THE LEADER IS ASKED, whose word may be as old as that ([ownFor]), and each time: a
+		// stream made anew counts from one again, below what this process wrote to the one before it.
+		from := r.Proof.floor(subject)
 		index, named, err := l.names(ctx, subject, r.Proof)
 		switch {
 		case err != nil && lost != nil:
 			return Delivery{}, fmt.Errorf("%w (before it: %w)", err, lost)
 		case err != nil:
 			return Delivery{}, err
-		case !named && index.Last >= r.From:
+		case !named && index.Last >= from:
 			return Delivery{}, ErrNoMessage
 		}
 		var d Delivery
 		switch {
-		case index.Last < r.From:
-			err = fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, r.From)
+		case index.Last < from:
+			err = fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, from)
 		case index.Settled:
 			d, err = l.last(ctx, subject)
 		default:
@@ -126,8 +180,8 @@ func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Deliver
 			r.Unproven(err)
 			d, err = l.last(ctx, subject)
 		}
-		if err == nil && d.Sequence < r.From {
-			err = fmt.Errorf("%w: the message at %d, before %d", errBehind, d.Sequence, r.From)
+		if err == nil && d.Sequence < from {
+			err = fmt.Errorf("%w: the message at %d, before %d", errBehind, d.Sequence, from)
 		}
 		switch {
 		case errors.Is(err, ErrNoMessage) && unread == nil:
@@ -163,22 +217,19 @@ func BetweenPasses(ctx context.Context) error {
 	}
 }
 
-// atOnce is the leader's answer where it needs no word of its own, past the caller's write or
-// while the word that r's proof holds of it is good, or false: with nothing found too, which the
-// leader's names have to confirm. Whatever else keeps it from an answer, the read that asks anew
-// meets as well.
-func (l *Leader) atOnce(ctx context.Context, subject string, r Reading) (Delivery, bool) {
-	if r.From == 0 {
-		until, good := r.Proof.until(l.arrival())
-		if !good {
-			return Delivery{}, false
-		}
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, until)
-		defer cancel()
+// atOnce is the leader's answer where it needs no word of its own, while p is good for one, or
+// false: with nothing found too, which the leader's names have to confirm. Whatever else keeps it
+// from an answer, the read that asks anew meets as well.
+func (l *Leader) atOnce(ctx context.Context, subject string, p *Proof) (Delivery, bool) {
+	from := p.floor(subject)
+	until, good := p.until(subject, l.arrival())
+	if !good {
+		return Delivery{}, false
 	}
+	ctx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
 	d, err := l.last(ctx, subject)
-	return d, err == nil && d.Sequence >= r.From
+	return d, err == nil && d.Sequence >= from
 }
 
 // names asks the leader whether it holds a message on subject, and keeps its word in p where

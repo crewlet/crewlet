@@ -495,22 +495,12 @@ func (r *leaderReader) anew(ctx context.Context, key string) (jetstream.KeyValue
 	return r.proven(ctx, key, jsapi.Reading{Anew: true})
 }
 
-// since is [leaderReader.last] for the caller that wrote revision of key, or 0 for one that
-// wrote none.
-func (r *leaderReader) since(ctx context.Context, key string, revision uint64) (jetstream.KeyValueEntry, error) {
-	return r.proven(ctx, key, jsapi.Reading{From: revision})
-}
-
 func (r *leaderReader) proven(ctx context.Context, key string, how jsapi.Reading) (jetstream.KeyValueEntry, error) {
 	how.Proof, how.Term, how.Quiet = r.of.proof, r.of.timing.OwnTerm, r.of.quiet(key)
-	if how.From == 0 {
-		// A BROKER OF SOMEBODY ELSE'S has no other word for it ([answerUnder]). After the
-		// caller's own write it has: whoever leads was asked, and did not hold it.
-		how.Unproven = func(err error) {
-			r.of.said.unproven.Do(func() {
-				slog.WarnContext(ctx, "coordination_key_read_unproven", "bucket", r.bucket, "error", err)
-			})
-		}
+	how.Unproven = func(err error) {
+		r.of.said.unproven.Do(func() {
+			slog.WarnContext(ctx, "coordination_key_read_unproven", "bucket", r.bucket, "error", err)
+		})
 	}
 	d, err := r.leaderFor(key).Proven(ctx, r.pre+key, how)
 	return r.entry(key, d, err)
@@ -546,11 +536,7 @@ func (r *leaderReader) entry(key string, d jsapi.Delivery, err error) (jetstream
 // Every other failure — no leader, a leader that did not answer — is returned
 // as it came, so a caller classifies it as unknown and never as absent.
 func (r *leaderReader) live(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
-	return liveOf(r.last(ctx, key))
-}
-
-// liveOf is the read's answer where it is a value, for [leaderReader.live].
-func liveOf(kve jetstream.KeyValueEntry, err error) (jetstream.KeyValueEntry, error) {
+	kve, err := r.last(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -562,7 +548,7 @@ func liveOf(kve jetstream.KeyValueEntry, err error) (jetstream.KeyValueEntry, er
 
 // getLatest is EVERY single-key read in this package: key's live value in kv,
 // as the stream leader holds it — see [leaderReader.live], and kv.go's "Every
-// single-key read is the leader's" for why no read here is a direct get.
+// single-key read is the leader's" for why no read here is the handle's own Get.
 func getLatest(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
 	key string) (jetstream.KeyValueEntry, error) {
 

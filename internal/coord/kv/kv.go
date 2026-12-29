@@ -243,11 +243,13 @@
 // the fleet store reads by key (fleet.go) and a listing's certifying read
 // ([certify]) go through ONE read, [jsapi.Leader.Proven] by [leaderReader]:
 // `$JS.API.STREAM.MSG.GET` with `last_by_subj`, which only the stream leader
-// answers. NONE is the bucket handle's own Get, and none may be:
+// answers, and while a member is away a direct get that states how far its copy
+// reaches. NONE is the bucket handle's own Get, and none may be:
 // TestNothingReadsAKeyThroughADirectGet reads this package's source for one.
 //
-// A direct get is answered by whichever replica the broker picks, from its own
-// copy, which can be behind a write the quorum has acknowledged. A backend serves
+// That Get is a direct one, answered by whichever replica the broker picks, from
+// its own copy, which can be behind a write the quorum has acknowledged and
+// doesn't say so. A backend serves
 // its own writes per resource (coord.Backend): a behind copy made TryAcquire's
 // read-back refuse a claim that WON, a renew or a release answer FALSE (which a
 // seat host acts on by shedding the seat), and a fleet record's read answer
@@ -260,9 +262,11 @@
 // A LEADER THAT WAS REPLACED IS NOT TAKEN FOR ONE here either. Its word that every member
 // follows it is good for half a second ([jsapi.Proof]), so an answer can be that old and no
 // older; and while a member is away the copy that answers has to reach the index's end,
-// a direct read of one key the index names among them ([jsapi.Leader.Proven]). A caller that
-// just wrote the key needs no word, and takes nothing from before its write
-// ([leaderReader.since]); a lost comparison ends the word kept. Only on a cluster of
+// a direct read of one key the index names among them ([jsapi.Leader.Proven]). What THIS NODE
+// wrote is never read back from before the write, whichever of its handles wrote and reads: the
+// bucket keeps the revision for as long as a replaced leader can answer ([settledBucket.settle]).
+// Another node's write may be missed for about two seconds, where a leader is cut off from its
+// successor alone. A lost comparison ends the word kept. Only on a cluster of
 // somebody else's, where nothing says whose copy a pass reads, is the leader's word taken
 // as it is while a member is away (`coordination_key_read_unproven`). A barrier append per
 // read would close the half second, and make every heartbeat's read a write.
@@ -602,11 +606,12 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 		read, look *leaderReader
 	}
 	for i, bucket := range []jetstream.KeyValue{leases, duties} {
-		lanes[i].list = settled(js, bucket, cfg.Reach, cfg.Clustered, leaseHolding)
-		if lanes[i].look, err = newLeaderReader(js, lanes[i].list); err != nil {
+		list := settled(js, bucket, cfg.Reach, cfg.Clustered, leaseHolding)
+		lanes[i].list = list
+		if lanes[i].look, err = newLeaderReader(js, list); err != nil {
 			return nil, fmt.Errorf("coord/kv: address %s's leader: %w", bucket.Bucket(), err)
 		}
-		if lanes[i].kv, lanes[i].read, err = bindHold(ctx, hold, bucket, cfg.Reach, cfg.Clustered, leaseHolding); err != nil {
+		if lanes[i].kv, lanes[i].read, err = bindHold(ctx, hold, list); err != nil {
 			return nil, err
 		}
 	}
@@ -646,13 +651,12 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 	return s, nil
 }
 
-// bindHold looks bucket, provisioned over the read client, up over hold and
-// answers its handle, settled with its key classes h, and its leader read
-// there: one lookup per bucket at boot, which also proves hold reaches the
-// fleet's JetStream. Re-asked while the bucket is not yet visible where hold
-// reaches ([jsprovision.Settle]).
-func bindHold(ctx context.Context, hold jetstream.JetStream, bucket jetstream.KeyValue,
-	reach Reach, clustered bool, h holding) (jetstream.KeyValue, *leaderReader, error) {
+// bindHold looks bucket, provisioned and settled over the read client, up over
+// hold and answers its handle there ([settledBucket.over]) and its leader read:
+// one lookup per bucket at boot, which also proves hold reaches the fleet's
+// JetStream. Re-asked while the bucket is not yet visible where hold reaches
+// ([jsprovision.Settle]).
+func bindHold(ctx context.Context, hold jetstream.JetStream, bucket settledBucket) (jetstream.KeyValue, *leaderReader, error) {
 
 	name := bucket.Bucket()
 	kv, err := jsprovision.Settle(ctx, func(ctx context.Context) (jetstream.KeyValue, error) {
@@ -661,7 +665,7 @@ func bindHold(ctx context.Context, hold jetstream.JetStream, bucket jetstream.Ke
 	if err != nil {
 		return nil, nil, fmt.Errorf("coord/kv: look %s up over the hold client: %w", name, err)
 	}
-	kv = settled(hold, kv, reach, clustered, h)
+	kv = bucket.over(hold, kv)
 	read, err := newLeaderReader(hold, kv)
 	if err != nil {
 		return nil, nil, fmt.Errorf("coord/kv: address %s's leader: %w", name, err)
@@ -998,15 +1002,14 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 			}
 			// Update at the read revision is the fencing CAS: it fails if
 			// anything at all wrote the record since we read it.
-			renewed, err := l.kv.Update(ctx, key, data, mine.revision)
-			if err != nil {
+			if _, err := l.kv.Update(ctx, key, data, mine.revision); err != nil {
 				s.known.forgetAt(resource, mine.revision)
 				if errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
 					continue
 				}
 				return claimed{}, unavailable("renew lease "+resource, err)
 			}
-			return s.settle(ctx, l, resource, value, renewed, opts, protocol, false)
+			return s.settle(ctx, l, resource, value, opts, protocol, false)
 		}
 
 		// Takeover, or this owner re-claiming after its lease lapsed: both mint a
@@ -1088,8 +1091,7 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 			s.abandon(ctx, l, resource, claiming, mine, mark, err)
 			return claimed{}, err
 		}
-		committed, err := l.kv.Update(ctx, key, data, rev)
-		if err != nil {
+		if _, err := l.kv.Update(ctx, key, data, rev); err != nil {
 			// Our claiming record lapsed and was taken; the minted token is a
 			// harmless gap.
 			if errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
@@ -1102,7 +1104,7 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 			s.abandon(ctx, l, resource, claiming, mine, mark, err)
 			return claimed{}, err
 		}
-		return s.settle(ctx, l, resource, value, committed, opts, protocol, true)
+		return s.settle(ctx, l, resource, value, opts, protocol, true)
 	}
 	if sibling {
 		// THE LAST ROUND MET THIS OWNER'S OWN CLAIM STILL MINTING: the
@@ -1115,9 +1117,10 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 // claimedAt is the store's timestamp on revision rev of resource's record,
 // which this caller just wrote. taken reports that the record is another one or
 // none (it lapsed, and may have been taken), so the claim goes round as after a
-// lost CAS. An OLDER one is no answer: rev was stored ([leaderReader.since]).
+// lost CAS. An OLDER one is no answer the read gives: rev was stored
+// ([settledBucket.settle]).
 func (s *Store) claimedAt(ctx context.Context, l *lane, resource string, rev uint64) (time.Time, bool, error) {
-	kve, err := l.read.since(ctx, encodeResource(resource), rev)
+	kve, err := l.read.last(ctx, encodeResource(resource))
 	if errors.Is(err, jetstream.ErrKeyNotFound) || err == nil && kve.Revision() != rev {
 		return time.Time{}, true, nil
 	}
@@ -1139,12 +1142,11 @@ func (s *Store) settle(
 	l *lane,
 	resource string,
 	want leaseValue,
-	revision uint64,
 	opts coord.AcquireOptions,
 	protocol int,
 	fresh bool,
 ) (claimed, error) {
-	snap, err := s.readForClaim(ctx, l, resource, revision)
+	snap, err := s.readForClaim(ctx, l, resource)
 	if err != nil {
 		return claimed{}, err
 	}
@@ -1185,7 +1187,7 @@ func (s *Store) claimSnapshot(ctx context.Context, l *lane, resource, owner stri
 			return snapshot{mine: &mine, clock: s.newClock()}, nil
 		}
 	}
-	return s.readForClaim(ctx, l, resource, 0)
+	return s.readForClaim(ctx, l, resource)
 }
 
 // yield gives back a NEW claim the gate's re-check refused. A re-claim of a
@@ -1619,8 +1621,8 @@ type snapshot struct {
 // must be the quorum's newest: a copy one write behind shows settle the
 // record this call replaced, refusing a lease this owner holds. The gate is
 // not in it: the gate's view answers that (gate.go).
-func (s *Store) readForClaim(ctx context.Context, l *lane, resource string, since uint64) (snapshot, error) {
-	mine, err := readWith(ctx, l.read, l, resource, since)
+func (s *Store) readForClaim(ctx context.Context, l *lane, resource string) (snapshot, error) {
+	mine, err := s.readOne(ctx, l, resource)
 	if err != nil {
 		return snapshot{}, err
 	}
@@ -1631,19 +1633,18 @@ func (s *Store) readForClaim(ctx context.Context, l *lane, resource string, sinc
 // it, over the hold client: a hold's own read. A missing key is (nil, nil); a
 // read the leader did not answer is unknown, never missing.
 func (s *Store) readOne(ctx context.Context, l *lane, resource string) (*entry, error) {
-	return readWith(ctx, l.read, l, resource, 0)
+	return readWith(ctx, l.read, l, resource)
 }
 
 // lookOne is [Store.readOne] over the read client, for a reader holding
 // nothing ([Store.Get]).
 func (s *Store) lookOne(ctx context.Context, l *lane, resource string) (*entry, error) {
-	return readWith(ctx, l.look, l, resource, 0)
+	return readWith(ctx, l.look, l, resource)
 }
 
-// readWith is [Store.readOne] through r, one of l's leader reads, by a caller that wrote
-// the revision since, or none (0).
-func readWith(ctx context.Context, r *leaderReader, l *lane, resource string, since uint64) (*entry, error) {
-	kve, err := liveOf(r.since(ctx, encodeResource(resource), since))
+// readWith is [Store.readOne] through r, one of l's leader reads.
+func readWith(ctx context.Context, r *leaderReader, l *lane, resource string) (*entry, error) {
+	kve, err := r.live(ctx, encodeResource(resource))
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
 		return nil, nil
 	}

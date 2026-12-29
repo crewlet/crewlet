@@ -100,7 +100,7 @@ func TestACreateThroughALeaderThatCannotReadTheKeyReplacesNothing(t *testing.T) 
 	if at, err := createKey(short, via, kv, "held", []byte("second"), nil); !errors.Is(err, jsapi.ErrUnread) {
 		t.Errorf("a create of the held key = revision %d, %v; want ErrUnread", at, err)
 	}
-	asked := settled(via, kv, InProcess, true, positionsHolding).(settledBucket)
+	asked := settled(via, kv, InProcess, true, positionsHolding)
 	if kve, err := namedByLeader(short, asked, "held"); err == nil || errors.Is(err, jetstream.ErrKeyNotFound) {
 		t.Errorf("the held key by its leader's word = %v, %v; want that it can't be told", kve, err)
 	}

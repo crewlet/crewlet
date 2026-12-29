@@ -326,8 +326,9 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 type Index struct {
 	// Last is the stream's last sequence ([Leader.SubjectsSince]).
 	Last uint64
-	// Settled is a leader that lately heard from EVERY other member ([heardFrom]). A member that
-	// answers it leads no more, so whoever answers as the stream's leader now is this one.
+	// Settled is a leader that lately heard from EVERY other member ([heardFrom]). One that follows
+	// another leader answers it no more, so whoever answers as the stream's leader now is this one,
+	// as far as [heardWithin] can tell.
 	// While one is away nobody can say so: a leader that was replaced while its disk hung
 	// goes on answering as one, for as long as that lasts.
 	//

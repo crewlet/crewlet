@@ -758,7 +758,7 @@ func (f *FleetStore) each(ctx context.Context, kv jetstream.KeyValue,
 }
 
 // get reads one key as its stream LEADER holds it ([getLatest]); kv.go says
-// why never the bucket handle's direct get.
+// why never by the bucket handle's own Get.
 func (f *FleetStore) get(ctx context.Context, kv jetstream.KeyValue,
 	key string) (jetstream.KeyValueEntry, error) {
 
@@ -2189,7 +2189,7 @@ func (f *FleetStore) PurgeMeets(ctx context.Context, cutoff time.Time) (int64, e
 	}
 	var n int64
 	for _, c := range candidates {
-		if err := f.meets.Purge(ctx, c.key, jetstream.LastRevision(c.revision)); err != nil {
+		if err := f.meets.Purge(ctx, c.key, lastRevision(c.revision)); err != nil {
 			if errors.Is(err, jetstream.ErrKeyNotFound) || errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
 				continue
 			}

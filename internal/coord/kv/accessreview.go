@@ -64,7 +64,7 @@ func (f *FleetStore) DeleteAccessReview(ctx context.Context, handle string, revi
 	if handle == "" || revision == 0 {
 		return false, errors.New("coord/kv: an access review is deleted at the revision it was read at")
 	}
-	err := f.positions.Purge(ctx, coord.AccessReviewKey(handle), jetstream.LastRevision(revision))
+	err := f.positions.Purge(ctx, coord.AccessReviewKey(handle), lastRevision(revision))
 	switch {
 	case err == nil:
 		return true, nil

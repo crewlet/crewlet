@@ -228,7 +228,7 @@ func TestATakeIsHeldOnlyByAnotherOwnersLiveTenure(t *testing.T) {
 			if _, err := s.create(ctx, s.duties.kv, encodeResource(resource), data); err != nil {
 				t.Fatalf("write the refusing record: %v", err)
 			}
-			snap, err := s.readForClaim(ctx, s.duties, resource, 0)
+			snap, err := s.readForClaim(ctx, s.duties, resource)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -144,19 +145,17 @@ func (d *deadlined) Put(ctx context.Context, _ string, _ []byte) (uint64, error)
 	return 1, nil
 }
 
-func (d *deadlined) publish(ctx context.Context, _ *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
-	d.note(ctx, "update")
+// publish is every other write: a removal is the publish of its marker.
+func (d *deadlined) publish(ctx context.Context, m *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	op := "update"
+	switch m.Header.Get(server.KVOperation) {
+	case kvOperationDelete:
+		op = "delete"
+	case string(server.KVOperationValuePurge):
+		op = "purge"
+	}
+	d.note(ctx, op)
 	return &jetstream.PubAck{Sequence: 2}, nil
-}
-
-func (d *deadlined) Delete(ctx context.Context, _ string, _ ...jetstream.KVDeleteOpt) error {
-	d.note(ctx, "delete")
-	return nil
-}
-
-func (d *deadlined) Purge(ctx context.Context, _ string, _ ...jetstream.KVDeleteOpt) error {
-	d.note(ctx, "purge")
-	return nil
 }
 
 // A COORDINATION WRITE IS GIVEN ITS BYTES' CROSSING ONLY ACROSS A LINK.
@@ -205,7 +204,7 @@ func TestACoordinationWriteIsGivenItsBytesCrossingOnlyAcrossALink(t *testing.T) 
 					if _, err := b.Update(ctx, key, value, 1); err != nil {
 						t.Fatalf("update: %v", err)
 					}
-					if err := b.Delete(ctx, key, jetstream.LastRevision(2)); err != nil {
+					if err := b.Delete(ctx, key, lastRevision(2)); err != nil {
 						t.Fatalf("delete: %v", err)
 					}
 					if err := b.Purge(ctx, key); err != nil {
@@ -374,7 +373,7 @@ func TestARunsValueIsGivenItsCrossingOnlyAcrossALink(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		d := &deadlined{}
-		b := settled(termed{term: jsapi.RequestTerm}, d, AcrossLink, false, runsHolding)
+		b := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: d, bucket: "runs"}, AcrossLink, false, runsHolding)
 		key := strings.Repeat("k", longestRunKey)
 		if _, err := b.Put(context.Background(), key, make([]byte, coord.MaxValueBytes)); err != nil {
 			t.Fatalf("put a value at what one key holds: %v", err)
@@ -881,12 +880,8 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 		published = append(published, m)
 		return &jetstream.PubAck{Sequence: 7}, nil
 	}
-	waiting, ok := settled(termed{term: jsapi.RequestTerm, publish: publish},
-		named{KeyValue: &deadlined{}, bucket: "harness_pending"}, AcrossLink, false,
-		harnessPendingHolding).(headedWriter)
-	if !ok {
-		t.Fatal("a settled bucket states no header")
-	}
+	waiting := settled(termed{term: jsapi.RequestTerm, publish: publish},
+		named{KeyValue: &deadlined{}, bucket: "harness_pending"}, AcrossLink, false, harnessPendingHolding)
 	capture, head := coord.HarnessPendingKey(coord.HarnessPendingID{Handle: "ada", Harness: "codex",
 		TakenAt: time.UnixMilli(1), OpID: "op"}), headStated(`{"v":1}`)
 	body := make([]byte, coord.MaxHarnessPendingBytes)

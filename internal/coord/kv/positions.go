@@ -433,7 +433,7 @@ func (f *FleetStore) ForgetAdmission(ctx context.Context, nodeID, incarnation st
 		// admission is gone, which is all a withdrawal promises.
 		return nil
 	}
-	if err := f.positions.Purge(ctx, key, jetstream.LastRevision(entry.Revision())); err != nil &&
+	if err := f.positions.Purge(ctx, key, lastRevision(entry.Revision())); err != nil &&
 		!errors.Is(err, jetstream.ErrKeyNotFound) && !lostUpdateRace(err) {
 		return unavailable("withdraw a node's admission", err)
 	}

@@ -95,9 +95,11 @@
 // says so. [Leader.Proven] reads the newest message on a subject so that it isn't taken, by
 // what a leader says of the others as it names the subject ([Leader.Index]):
 //
-//   - IT HEARD FROM EVERY ONE lately ([Index.Settled]), and one that answers it leads no more.
-//     So nobody else led when it was asked, and what it reads holds all that was stored by
-//     then. The word is kept for half a second, for every read of the stream ([Proof]): reads
+//   - IT HEARD FROM EVERY ONE lately ([Index.Settled]). A member that follows another leader
+//     answers it no more, and one that hangs doesn't answer for its stream, so nobody else led
+//     when it was asked, and what it reads holds all that was stored by then. A server that
+//     answered for a stream while it hangs would be believed for as long as [heardWithin]. The
+//     word is kept for half a second, for every read of the stream ([Proof]): reads
 //     that follow one another cost one question, and an answer is at most that old. A subject
 //     it then finds nothing on is asked about anew.
 //   - ONE IS AWAY, and it may be the leader's successor that is. Then the copy that answers
@@ -105,10 +107,12 @@
 //     member answers and which states where its copy ends (`multi_last`, though it names one
 //     subject), else by a pass over the leader's copy ([Pass.Prove]).
 //
-// A CALLER'S OWN WRITE needs neither: a copy that holds it holds all before it ([Reading.From]).
+// THE PROCESS'S OWN WRITES are held against either ([Proof.Wrote]): nothing from before one is
+// taken for as long as a leader that was replaced can answer. At first one stands for the word as
+// well, since a copy that holds it holds all before it.
 //
-// WHAT IS LEFT is what [heardWithin] leaves: a leader cut off from its successor alone, or
-// whose machine was paused, is believed for about two seconds.
+// WHAT IS LEFT is what [heardWithin] leaves, for WRITES OF OTHERS alone: a leader cut off from its
+// successor alone, or whose machine was paused, is believed for about two seconds.
 //
 // # A window across a link
 //

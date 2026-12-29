@@ -205,18 +205,26 @@ func TestALeadersWordServesTheReadsAfterIt(t *testing.T) {
 	}
 }
 
-// AN ANSWER THAT HOLDS THE CALLER'S OWN WRITE NEEDS NOBODY'S WORD, and one from before it is not
-// taken, whoever gives it: the write is stored, so that copy is an old one.
+// AN ANSWER THAT HOLDS THE PROCESS'S OWN WRITE NEEDS NOBODY'S WORD, and one from before it is not
+// taken, whoever gives it, a word of the leader's that is good among them: the write is stored, so
+// that copy is an old one.
 //
 // Mutations: ask for the word all the same; take whatever comes; read on an index that ends
 // before the write, or take what it doesn't name for absent.
 func TestAReadAfterAWriteTakesNothingFromBeforeIt(t *testing.T) {
 	t.Parallel()
 	p := provenBy(t, true, oneAway, truly, truly)
-	got, err := p.read(t, jsapi.Reading{From: 2})
-	isNew(t, "past the write", got, err)
-	if infos, gets := p.info.Count(), p.get.Count(); infos != 0 || gets != 1 {
-		t.Errorf("a read-back asked for the leader's word %d times and for the message %d times, want 0 and 1", infos, gets)
+	// ONE IN A HUNDRED IS ENOUGH: on a box as slow as that a write may be old before it is read back.
+	served := false
+	for i := 0; i < 100 && !served; i++ {
+		infos, word := p.info.Count(), new(jsapi.Proof)
+		word.Wrote("log.a", 2, time.Now())
+		got, err := p.read(t, jsapi.Reading{Proof: word})
+		isNew(t, "past the write", got, err)
+		served = p.info.Count() == infos
+	}
+	if !served {
+		t.Error("every read-back asked for the leader's word")
 	}
 	// Each of the two that say what the leader holds, from before the write for a while.
 	at := func(first int, old, then answer) answer {
@@ -244,13 +252,21 @@ func TestAReadAfterAWriteTakesNothingFromBeforeIt(t *testing.T) {
 		"by an index from before it":                     {at(1, ends(map[string]uint64{"log.a": 1}), truly), at(1, theOld, truly), 0},
 		"by an index that names nothing yet":             {at(1, ends(nil), truly), at(1, theOld, truly), 0},
 	} {
-		p := provenBy(t, true, tc.info, tc.get, truly)
-		got, err := p.read(t, jsapi.Reading{From: 2})
-		isNew(t, what, got, err)
-		// AN INDEX FROM BEFORE THE WRITE IS AN OLD LEADER'S: it is asked again, and nothing is
-		// read on it.
-		if n := p.direct.Count() + p.passes.Count(); n != tc.others {
-			t.Errorf("%s: %d questions to other copies, want %d", what, n, tc.others)
+		// JUST NOW, and so for the leader's word as well, or some time ago.
+		for when, wrote := range map[string]func(*jsapi.Proof){
+			"just now":      func(word *jsapi.Proof) { word.Wrote("log.a", 2, time.Now()) },
+			"some time ago": func(word *jsapi.Proof) { word.WroteForGood("log.a", 2) },
+		} {
+			p := provenBy(t, true, tc.info, tc.get, truly)
+			word := new(jsapi.Proof)
+			wrote(word)
+			got, err := p.read(t, jsapi.Reading{Proof: word})
+			isNew(t, what+", "+when, got, err)
+			// AN INDEX FROM BEFORE THE WRITE IS AN OLD LEADER'S: it is asked again, and nothing is
+			// read on it.
+			if n := p.direct.Count() + p.passes.Count(); n != tc.others {
+				t.Errorf("%s, %s: %d questions to other copies, want %d", what, when, n, tc.others)
+			}
 		}
 	}
 }

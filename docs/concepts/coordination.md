@@ -64,8 +64,9 @@ expectation of zero, a subject's first write among them, and it reads it
 fresh, after the write's own read of its subject: a floor read before that, or
 remembered from an earlier read, can miss the floor that licensed deleting the
 subject's last record. So the fence reads its own domain's floor **by its
-key** — one `$JS.API.STREAM.MSG.GET` answered by the `positions` stream's
-leader, and no consumer at all — beside its read of the log's ends, and
+key**, as the `positions` stream's leader holds it — one or two requests, and a
+consumer only where [a member is away](#the-three-valued-answer) and no copy that is
+asked is current — beside its read of the log's ends, and
 compares this node's checkpoint against the higher of that floor and the log's
 first surviving sequence. Every other reader of the floors names the domains
 it asks about too, each domain's key on its own, so the floor class is never
@@ -124,10 +125,10 @@ looks gone to placement, or a positions row the trim's minimum never saw. So
 every listing also reads the stream's per-subject index, narrowed by the same
 filter and answered by the stream leader from the index its store keeps under
 its own lock, and reads by itself any key the index names that the pass never
-delivered. That read is the **stream leader's** too — `$JS.API.STREAM.MSG.GET`
-for the last message on the key's subject, which only the leader answers —
-never the bucket's own `Get`: on these buckets that is a direct get, served by
-any replica in the direct-get group, and a replica that has fallen behind stays
+delivered. That read is the **stream leader's** too, or of a copy that shows it is as
+current ([below](#every-read-is-the-leaders)), never the bucket's own `Get`: on these
+buckets that is a direct get, served by any replica in the direct-get group, which
+doesn't say how far its copy reaches, and a replica that has fallen behind stays
 in that group and answers "not found" for a key the leader's index just named,
 which silently undid the certification it was there to perform. An index
 answered while the stream **has no leader** is never trusted: during an
@@ -170,9 +171,11 @@ nobody else leads. In its answer to the key index a leader says when it last hea
 copy: while it hears from **every** one, no other can lead, and its answer to the read stands.
 That word is kept for half a second for all reads of the bucket, so reads that follow one another
 ask for it once. **An answer can be up to half a second old where a leader was replaced within it and
-doesn't know.** A read after the node's own write needs no word, since a copy that holds the
-write holds all that was stored before it, and nothing older is taken. A compare-and-set that
-lost ends the word, so its next read asks anew.
+doesn't know.** What the node itself wrote is never read back from before its write: the node
+keeps the revision for the three seconds in which a leader that was replaced can still answer, and
+takes nothing older for that key. For the first half second that write stands for a word too, since
+a copy that holds it holds all that was stored before it. A compare-and-set that lost ends the word,
+as does a write whose answer was lost, so the next read asks anew.
 
 While a member is away, the leader's word doesn't carry that far, and the copy that answers has
 to show that it is current: the node asks for the index, then for the key from any member, whose
@@ -393,7 +396,9 @@ acknowledged once a quorum holds it, so replicas outside that quorum briefly
 hold the bucket as it was. **Every coordination read is answered from the
 bucket's stream leader**, which has applied every write it acknowledged. The
 guarantee is *read-your-writes across the fleet*: a read reflects every write
-acknowledged anywhere before the read began.
+acknowledged anywhere before the read began, but for
+[a moment after the leader was replaced](#what-a-leader-read-does-not-promise), in which it
+may miss what other nodes wrote and never what its own did.
 
 The client's own reads do not give that. Measured on a three-member cluster
 under load:
@@ -410,7 +415,9 @@ rows) would rise over a row it could not see and delete records a node still
 needed. So:
 
 - **A key is read with `STREAM.MSG.GET`**, which only the stream leader
-  answers. A member that cannot see a leader answers so (`503`, error code
+  answers, by [a word that nobody else leads](#the-three-valued-answer); while a member is away,
+  from a copy that shows it reaches as far as the leader's index did. A member that cannot see a
+  leader answers so (`503`, error code
   10008), never a stale value; one that has not noticed its leader is gone
   answers nothing. Either way the read is asked again until its bound, and is
   the third value only once the election outlasts it
@@ -492,7 +499,8 @@ record and the store's clock first.
 A leader cut off from its quorum does not know it at once, and one whose disk hangs doesn't for as
 long as it hangs. Its answers are not taken ([The three-valued answer](#the-three-valued-answer)),
 but for one moment: **an answer can be up to half a second old where a leader was replaced within
-it and doesn't know**, and about two seconds old where only its link to its successor is cut.
+it and doesn't know**, and about two seconds old where only its link to its successor is cut. That
+goes for what other nodes wrote; a node's own writes are held against every answer.
 Every **write** through such a leader fails, since it has nothing to commit against. This is the
 isolated former leader the state logs' `linearizable` level is built around
 ([Read consistency](../guides/consistency.md#how-linearizable-actually-works)).
