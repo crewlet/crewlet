@@ -1211,6 +1211,36 @@ func TestAModelThatIsWellAgainRaisesNoAlarm(t *testing.T) {
 	})
 }
 
+// BEHIND A SHUT DOOR A MODEL IS ASKED EVERY FEW MINUTES ONLY WHERE AN EMAIL WAITS FOR IT: what agents write is
+// checked by the first one there too, and nothing for the second one comes in. A question isn't free.
+//
+// Mutation: ask both at the pace of a server at work, or both at that of a shut door.
+func TestBehindAShutDoorOnlyTheFirstModelIsAskedOften(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ least, most int32 }{"big": {15, 25}, "other": {1, 2}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				models := map[string]*moodyModel{"big": {promptModel: promptModel{word: "fine"}}, "other": {promptModel: promptModel{word: "attack"}}}
+				models[name].down.Store(true)
+				r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": models["big"], "other": models["other"]})
+				r.e.clock = nil
+				r.e.email.tests = append(theTests(t, r.e, "builds"), testsCalled(t, r.e, emailModelTest, emailSecondModelTest)...)
+				r.e.startEmail(t.Context())
+				defer r.e.stopEmail()
+				time.Sleep(59 * time.Minute)
+				synctest.Wait()
+				if !r.e.emailWorks() || r.e.emailDoorOpen() {
+					t.Fatalf("premise: the server says %+v", r.e.mailStatus())
+				}
+				if asked := models[name].asked.Load(); asked < c.least || asked > c.most {
+					t.Errorf("in an hour the model that is down was asked %d times, want %d to %d", asked, c.least, c.most)
+				}
+			})
+		})
+	}
+}
+
 // A TRIAL THAT ASKED NOBODY IS NO ANSWER OF THE MODEL'S, and is made again at the next test: no
 // slot came free for it, the coordination store didn't say what was left, the last tokens went
 // meanwhile, or email went off while the model thought. Kept for an hour, it would hold a door
