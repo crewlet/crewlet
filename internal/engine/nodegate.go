@@ -286,7 +286,8 @@ type GateResult struct {
 }
 
 // ReadKnown is when a node last reported how far it had read, zero where the register has no row of it, and whether that
-// couldn't be read. AFTER A RESTORE the register is the copy's too: a node that didn't start since has an old row or none.
+// row can't be read now: Report is then what this node knows the row to have last said, zero where it knows of nothing.
+// AFTER A RESTORE the register is the copy's too: a node that didn't start since has an old row or none.
 type ReadKnown struct {
 	Report time.Time
 	Unread bool

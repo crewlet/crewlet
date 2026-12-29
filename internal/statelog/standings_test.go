@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -533,5 +534,38 @@ func TestAGateOnALogBuiltAgainCountsWhereItsWriterStood(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A BUILD WITHOUT [statelog.PeerStands.SaidAt] READS THE PLACE BESIDE IT AS IT ALWAYS DID, as a rolling upgrade has both on one log. Each
+// domain's own reader is held to that with any key it doesn't know (statelogtest).
+//
+// Mutation: say the last word's place under other keys than a row's that read.
+func TestAPlaceSaidLastIsReadByABuildThatDoesntKnowTheMark(t *testing.T) {
+	t.Parallel()
+	at := statelog.PeerStands{StreamCreatedAt: reanchorCreated, Generation: 4, Seq: 9, StoredAt: reanchorCreated.Add(time.Second),
+		OpenerSeq: 7, OpenerStoredAt: reanchorCreated.Add(time.Minute), SaidAt: reanchorCreated.Add(time.Hour)}
+	wire, err := json.Marshal(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(wire), `"said_at"`) {
+		t.Fatalf("the place is written as %s, without its mark", wire)
+	}
+	var older struct {
+		StreamCreatedAt time.Time `json:"stream_created_at,omitzero"`
+		Generation      uint32    `json:"generation,omitempty"`
+		Seq             uint64    `json:"seq,omitempty"`
+		StoredAt        time.Time `json:"stored_at,omitzero"`
+		OpenerSeq       uint64    `json:"opener_seq,omitempty"`
+		OpenerStoredAt  time.Time `json:"opener_stored_at,omitzero"`
+	}
+	if err := json.Unmarshal(wire, &older); err != nil {
+		t.Fatalf("a build without the mark refuses the place: %v", err)
+	}
+	read := statelog.PeerStands{StreamCreatedAt: older.StreamCreatedAt, Generation: older.Generation, Seq: older.Seq,
+		StoredAt: older.StoredAt, OpenerSeq: older.OpenerSeq, OpenerStoredAt: older.OpenerStoredAt}
+	if !read.Same(at) {
+		t.Errorf("a build without the mark reads %+v, want the place %+v", read, at)
 	}
 }

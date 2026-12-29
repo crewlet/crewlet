@@ -799,6 +799,8 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 		"known by its report of 2026-09-21T12:00:00Z": {Report: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)},
 		"node-4 has no report of what it had read":    {},
 		"What node-4 had read couldn't be looked up":  {Unread: true},
+		"known by what that row last said, at 2026-09-21T12:00:00Z": {Unread: true,
+			Report: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)},
 	} {
 		node.gateResult.ReadKnown = known
 		if stdout, _, err = cli(t, "retention", "evict", "node-4", base,

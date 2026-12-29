@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -63,14 +64,37 @@ func (s *stateLog) standsOn(domain statelog.Domain) statelog.PeerReader {
 		if err != nil {
 			return statelog.PeerStands{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
 		}
-		at, runs := row.Domains[domain.Name()]
-		if !runs {
-			return statelog.PeerStands{}, nil
-		}
-		return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
-			Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
-			OpenerStoredAt: at.OpenerStoredAt}, nil
+		return standingIn(row, domain), nil
 	}
+}
+
+// lastStandsOn is [stateLog.standsOn] for the record of an eviction: of a row that can't be read, it is what this node
+// knows that row to have last said, marked as that ([statelog.PeerStands.SaidAt]), and an error where it knows of none. An
+// eviction that named nothing would let this node past whatever the row says once it reads again.
+func (s *stateLog) lastStandsOn(domain statelog.Domain) statelog.PeerReader {
+	now := s.standsOn(domain)
+	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
+		at, err := now(ctx, node)
+		if errors.Is(err, coord.ErrPositionsUnreadable) {
+			if last := s.lastSaid([]string{node}); len(last) > 0 {
+				at = standingIn(last[0], domain)
+				at.SaidAt = last[0].At.UTC()
+				return at, nil
+			}
+		}
+		return at, err
+	}
+}
+
+// standingIn is where row has its node on domain's log, zero where it names no place there.
+func standingIn(row coord.NodePositions, domain statelog.Domain) statelog.PeerStands {
+	at, runs := row.Domains[domain.Name()]
+	if !runs {
+		return statelog.PeerStands{}
+	}
+	return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
+		Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
+		OpenerStoredAt: at.OpenerStoredAt}
 }
 
 // evictedOn reports which of nodes are evicted from one domain's log, by its order alone:

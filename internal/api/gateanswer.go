@@ -96,6 +96,9 @@ func readKnown(result engine.GateResult) string {
 	switch known := result.ReadKnown; {
 	case known == nil:
 		return ""
+	case known.Unread && !known.Report.IsZero():
+		return fmt.Sprintf("%s's row can't be read, so what it had read is known by what that row last said, at %s. Whatever it "+
+			"read after that and the logs don't hold is given up too", result.Node, known.Report.Format(time.RFC3339))
 	case known.Unread:
 		return fmt.Sprintf("What %s had read couldn't be looked up. Whatever the logs don't hold of it is given up with it", result.Node)
 	case known.Report.IsZero():
