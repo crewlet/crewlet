@@ -580,7 +580,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleWorkProjectField: item.Project,
 	}
 	if at := r.Chat; at != nil {
-		// A MESSAGE IN THE COMPANY'S CHAT is found again by what every chat's is: the
+		// A MESSAGE IN A CHAT is found again by what every chat's is: the
 		// indicator, the thread that was read back, the conversation a reply belongs to.
 		meta[TransportField], meta[ChannelField], meta[MessageIDField] = p.Connection, at.Channel, at.Message
 		meta[ThreadField], meta[ThreadAnchorField], meta[moduleBatchField] = at.Thread, at.Anchor(), at.Batch()

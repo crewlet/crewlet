@@ -340,8 +340,8 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChat) {
-		section(w, "Becomes the company's chat", []string{"Your people and your agents talk with each other there, in place " +
-			"of Crewlet's own chat, and it can show there that an agent works."})
+		section(w, "Can be the company's chat", []string{"You choose it as the chat with chat.backend, in place of Chatlet. " +
+			"Until you do, an agent named in a message there answers there, and nothing else changes."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChatThread) {
 		section(w, "Reads threads for your agents", []string{"An agent is shown what was said before in a thread it answers in. " +

@@ -88,8 +88,8 @@ type OrgProjection struct {
 // OrgServices is which tracker, knowledge base, chat and git host the company
 // runs, as [config.Company.TrackerBackendFor],
 // [config.Company.KnowledgeBackendFor], [config.Company.ChatBackendFor] and
-// [config.Company.CodeBackendFor] resolve it: the named backend, else the connected
-// vendor, else the engine's own. The git host is `none` unless the document names `gitlet`
+// [config.Company.CodeBackendFor] resolve it: the named backend, else the engine's own
+// (or the connected Jira or Confluence). The git host is `none` unless the document names `gitlet`
 // (a connected code host is an integration, never a host drawn in Gitlet's place).
 //
 // AN OVERVIEW FIELD, the one narrow exception to the guarded `tracker:`,
@@ -102,7 +102,7 @@ type OrgServices struct {
 	Tracker string `json:"tracker"`
 	// Knowledge is `doclet`, `confluence`, `none`, or `vendor` for a connection to a module.
 	Knowledge string `json:"knowledge"`
-	// Chat is `chatlet`, `vendor` or `none`.
+	// Chat is `chatlet`, `none`, or `vendor` for a connection to a module.
 	Chat string `json:"chat"`
 	// Code is `gitlet` or `none`.
 	Code string `json:"code"`
@@ -138,10 +138,14 @@ func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *Org
 	if _, connected := c.KnowledgeConnection(); connected {
 		wiki = VendorService
 	}
+	chat := string(c.ChatBackendFor())
+	if _, connected := c.ChatConnection(); connected {
+		chat = VendorService
+	}
 	services := &OrgServices{
 		Tracker:   tracker,
 		Knowledge: wiki,
-		Chat:      string(c.ChatBackendFor()),
+		Chat:      chat,
 		Code:      string(c.CodeBackendFor()),
 	}
 	if awaiting != nil {

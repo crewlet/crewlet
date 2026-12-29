@@ -130,6 +130,15 @@ func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Lim
 	if company == nil {
 		return book.Limits{}, errors.New("engine: there is no company whose limits an email could be held to")
 	}
+	s, err := e.stateLogOf()
+	if err != nil {
+		return book.Limits{}, err
+	}
+	if s.fleet != nil { // or no heartbeat looks
+		if err = s.lostEmail.firstLook(ctx); err != nil {
+			return book.Limits{}, err
+		}
+	}
 	now, err := running.log.Clock(ctx)
 	if err != nil {
 		return book.Limits{}, err

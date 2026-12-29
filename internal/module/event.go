@@ -53,7 +53,7 @@ type Event struct {
 
 	// About is what it belongs to: events about one thing are handled
 	// together, and find the run already working on it. Zero for a message in
-	// the company's chat, where Chat says it.
+	// the app's chat, where Chat says it.
 	About Value
 	Chat  *ChatPlace
 

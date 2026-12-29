@@ -109,6 +109,9 @@ type Voids interface {
 // gesture that ends it ([Request.NodeGate]).
 type Identity interface {
 	StreamIdentity() error
+
+	// Truncated answers on the log of emails too until email is stopped for what
+	// it lost, and while this node can't tell whether it lost any ([TruncatedReason]).
 	Truncated() error
 }
 
@@ -1659,11 +1662,21 @@ func (p *Publisher) checkTruncated(req Request) error {
 		return nil
 	}
 	return &Unavailable{
-		Reason: ReasonLogTruncated,
+		Reason: TruncatedReason(err),
 		Detail: fmt.Sprintf("%v, so %s was not published", err, req.Subject),
 		OpID:   req.OpID,
 		Cause:  err,
 	}
+}
+
+// TruncatedReason is why a write is refused over what [Identity.Truncated] answers:
+// the log lost records ([ErrLogTruncated]), or this node can't tell yet whether it
+// did, which clears by itself.
+func TruncatedReason(err error) Reason {
+	if errors.Is(err, ErrLogTruncated) {
+		return ReasonLogTruncated
+	}
+	return ReasonFloorUnknown
 }
 
 // clearForZero is the fence on an expectation of zero ([Fence.ClearForZero])

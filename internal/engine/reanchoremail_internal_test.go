@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -98,15 +100,20 @@ func TestAReanchorThatGivesEmailsUpStopsEmail(t *testing.T) {
 	// AND A SECOND ONE leaves one sentence, of the newest: a reason has a bound.
 	rebuilt("another over it", stream, true, true)
 	both := stands()
-	if both.By != restores.By || !both.At.Equal(restores.At) || !strings.HasPrefix(both.Reason, restores.Reason+reanchoredToo) ||
-		strings.Count(both.Reason, reanchoredToo) != 1 {
+	if both.By != restores.By || !both.At.Equal(restores.At) || !strings.HasPrefix(both.Reason, restores.Reason+lookAnew+string(byReanchor)) ||
+		strings.Count(both.Reason, lookAnew) != 1 {
 		t.Errorf("a restore's stop stands as %+v, want it as it was and with the reanchor", both)
 	}
 	lift()
 
-	// THE BROKER TAKES NO MORE RECORDS, so the reanchor fails at its own.
+	// A LOG THAT IS MADE ANEW under a node that has just re-anchored it lost nothing that these rows lack.
 	rebuildLog(t, js, stream)
 	e.core.Load().log.publishPositions(t.Context())
+	if stop := stands(); stop.By != "" {
+		t.Errorf("with every node at the reanchor's own record, email is stopped for a loss: %+v", stop)
+	}
+
+	// THE BROKER TAKES NO MORE RECORDS, so the reanchor fails at its own.
 	seal(t, js, stream.Name)
 	if done, err := reanchor(stream, true); err == nil || !done.EmailStopped || stands().By != reanchorStopsAs {
 		t.Errorf("one that fails at its record answers %+v, %v, with the stop %+v; want email stopped", done, err, stands())
@@ -132,20 +139,70 @@ func TestAnEmailOnlyTheLogHoldsStopsEmailToo(t *testing.T) {
 	}
 }
 
-// THE REASON HAS ROOM FOR THE LONGEST NAME, or the stop is refused and with it the reanchor.
-func TestAReanchorsReasonHasRoomForTheLongestName(t *testing.T) {
+// EVERY REASON HAS ROOM FOR THE LONGEST NAME AND FOR WHAT IS LOST AFTER IT, in whichever order and however often, or the
+// stop is refused, and with it the reanchor, or every email that waits for the stop. No cause is lost with it.
+//
+// Mutations: gain a sentence for each loss, or name the newest cause alone.
+func TestAReasonHasRoomForTheLongestNameAndEveryLossAfterIt(t *testing.T) {
 	t.Parallel()
 	longest := omarsStop
 	longest.By = strings.Repeat("o", coord.MaxActorBytes)
 	longest.At = time.Date(2026, time.September, 30, 0, 0, 0, 0, time.UTC)
+	loss := coord.EmailLoss{After: longest.At, Upto: longest.At.Add(time.Minute)}
 	for name, reason := range map[string]string{
-		"a reanchor's": reanchoredEmailReason(longest.At, longest),
-		"a restore's":  restoredEmailReason(longest.At, longest),
+		"a reanchor's":            reanchoredEmailReason(longest.At, longest),
+		"a restore's":             restoredEmailReason(longest.At, longest),
+		"a loss's":                lossStops(loss)(longest).Reason,
+		"a log's that began anew": lossStops(coord.EmailLoss{Upto: loss.Upto})(longest).Reason,
 	} {
-		stop := gainsReanchor(coord.EmailStop{By: reanchorStopsAs, ByKind: iam.ActorSystem, At: longest.At, Reason: reason}, longest.At)
-		if err := stop.Validate(); err != nil {
-			t.Errorf("%s with a reanchor after it: %v (%d characters)", name, err, len(stop.Reason))
+		if !strings.Contains(reason, "Ask "+longest.By+" too") {
+			t.Errorf("%s names nobody to ask: %s", name, reason)
 		}
+		stood := coord.EmailStop{By: reanchorStopsAs, ByKind: iam.ActorSystem, At: longest.At, Reason: reason}
+		for _, order := range [][]words.Said{{byReanchor}, {byBroker}, {byReanchor, byBroker}, {byBroker, byReanchor, byBroker}} {
+			stop := stood
+			for _, by := range order {
+				stop = lostAgain(stop, by, longest.At)
+			}
+			if err := stop.Validate(); err != nil {
+				t.Errorf("%s with %s after it: %v (%d characters)", name, words.And(order), err, len(stop.Reason))
+			}
+			said, since, _ := strings.Cut(stop.Reason, lookAnew)
+			if said != reason || strings.Contains(since, string(byReanchor)) != slices.Contains(order, byReanchor) ||
+				strings.Contains(since, string(byBroker)) != slices.Contains(order, byBroker) {
+				t.Errorf("%s with %s after it says: %s", name, words.And(order), stop.Reason)
+			}
+		}
+	}
+}
+
+// ONE LOSS IS SAID ONCE, WHATEVER THE CLOCK OF WHOEVER STOPPED EMAIL FOR IT SAYS, and to whoever looked before a later one
+// that one is the newer: it is dated when it was noticed, by a reanchor or the broker, and never by what was lost.
+//
+// Mutations: take the stop's own date for how far its loss goes; date a loss of the broker's by its last record.
+func TestALossIsSaidOnceAndDatedWhenItWasNoticed(t *testing.T) {
+	t.Parallel()
+	lost := time.Now().UTC()
+	loss := coord.EmailLoss{After: lost.Add(-2 * time.Hour), Upto: lost, Stopped: true}
+	stop := lossStops(loss)(coord.EmailStop{})
+	stop.At = lost.Add(-time.Hour) // by a clock that is behind the broker's
+	for name, again := range map[string]coord.EmailLoss{
+		"the same loss, by another node":          loss,
+		"the same, by one that had read less far": {After: loss.After, Upto: lost.Add(-time.Minute), Stopped: true},
+	} {
+		if got := lossStops(again)(stop); got != stop {
+			t.Errorf("%s: over %+v stands %+v", name, stop, got)
+		}
+	}
+	further := coord.EmailLoss{After: loss.After, Upto: lost.Add(time.Minute), Stopped: true}
+	if got := lossStops(further)(stop); got.Lost != further || !strings.Contains(got.Reason, lookAnew+string(byBroker)) {
+		t.Errorf("a loss that goes further leaves %+v", got)
+	}
+
+	older := coord.EmailLoss{After: lost.Add(-72 * time.Hour), Upto: lost.Add(-48 * time.Hour), Stopped: true}
+	got, day := lossStops(older)(lostAgain(stop, byReanchor, lost)), older.Upto.Format("2 January 2006")
+	if !strings.Contains(got.Reason, lookAnew+"a reanchor and the broker lost more records by ") || strings.Contains(got.Reason, day) {
+		t.Errorf("after a reanchor of today, a loss of records up to %s is said so: %s", day, got.Reason)
 	}
 }
 

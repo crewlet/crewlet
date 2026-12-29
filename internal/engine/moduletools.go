@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -41,6 +42,31 @@ func (m moduleTools) Uses(ctx context.Context, name, agent string) (builtin.Modu
 		return builtin.ModuleUse{}, err
 	}
 	return use, nil
+}
+
+// LevelName is the name in the module's file, or, of a level that its program lists, the one
+// that the agent's last sync recorded: the app is not asked again.
+func (m moduleTools) LevelName(ctx context.Context, name, agent string) (string, error) {
+	c, err := m.engine.connection(name)
+	if err != nil {
+		return "", err
+	}
+	level := c.Level(agent)
+	if !c.Module.ListsLevels() {
+		return c.Module.LevelLabel(level), nil
+	}
+	rec, err := m.engine.moduleRecord(ctx, name, agent)
+	if err != nil {
+		return "", err
+	}
+	if said := rec.Lanes[seataccess.Lane(name)].Words; said != nil {
+		for _, l := range said.Levels {
+			if l.ID == level {
+				return l.Name, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 // moduleWaits reports whether an agent that is to work at c with an account of its own waits

@@ -175,11 +175,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		} else {
 			d.NotReady = health.NotReady(now, d.Stream)
 		}
-		if truncated := running.runner.Truncated(); truncated != nil {
-			d.WritesRefused = &statelog.DomainRefusal{
-				Code: string(statelog.ReasonLogTruncated), Detail: truncated.Error(),
-			}
-		}
+		d.WritesRefused = r.state.writesRefused(running)
 		// THE EVICTIONS ARE NOT GATED ON A PUBLISHED FLOOR: they are applied
 		// rows, and gating them on the duty having ticked would hide a
 		// fleet's evictions while its duty has not run, exactly when
