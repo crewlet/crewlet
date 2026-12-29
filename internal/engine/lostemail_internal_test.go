@@ -140,6 +140,7 @@ type lossBench struct {
 	fleet   coord.Fleet
 	reports *retention
 	letGo   func()
+	now     time.Time     // what time it is for the looks
 	lost    coord.StoodIn // what node-b had read ([lossBench.loses])
 	refused error         // the last email's, if it was
 }
@@ -149,26 +150,22 @@ func benchOf(t *testing.T, e *Engine) *lossBench {
 	t.Helper()
 	s := e.core.Load().log
 	b := &lossBench{T: t, e: e, s: s, running: s.Domain(emaildomain.Domain{}.Name()), fleet: e.backends.Fleet,
-		reports: quietRetention(t, e), letGo: sync.OnceFunc(s.publishing.Unlock)}
+		reports: quietRetention(t, e), letGo: sync.OnceFunc(s.publishing.Unlock), now: time.Now()}
 	quietHeartbeat(s)
 	s.publishing.Lock()
 	t.Cleanup(b.letGo)
+	s.lostEmail.looking.Lock()
+	defer s.lostEmail.looking.Unlock()
+	s.lostEmail.now = func() time.Time { return b.now }
 	return b
 }
 
-// beat is one heartbeat. later has it come as long after the one before as a heartbeat takes.
+// beat is one heartbeat. later has it come as long after the one before as a heartbeat takes, and otherwise it comes at once.
+// THE MACHINE'S OWN TIME DOESN'T COUNT: on a busy one a look would be the second at a loss, which stops email, too early.
 func (b *lossBench) beat(later bool) {
 	b.Helper()
-	if l := &b.s.lostEmail; later {
-		l.looking.Lock()
-		for r, is := range l.found {
-			is.since = is.since.Add(-statelog.PositionHeartbeat)
-			l.found[r] = is
-		}
-		if !l.again.IsZero() {
-			l.again = l.again.Add(-statelog.PositionHeartbeat)
-		}
-		l.looking.Unlock()
+	if later {
+		b.now = b.now.Add(statelog.PositionHeartbeat)
 	}
 	b.s.publishing.Unlock()
 	b.s.publishPositions(b.Context())
