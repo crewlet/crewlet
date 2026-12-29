@@ -627,12 +627,18 @@ func (s *Service) Roster() AgentRows {
 // ([authz.ActionEmailRead]): of one agent for whoever leads it, of every agent
 // for an admin, and never for the assistant, whoever asks through it.
 func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
-	every := authz.Decide(ctx, p, authz.ActionEmailRead, authz.Object{Kind: authz.KindCompany,
-		Owner: authz.UnresolvedOwner}, s.chart, s.fleet).Allowed
-	if p.Can(iam.GrantAdmin) {
-		return NewAudience(p, nil).WithEmails(every, nil)
+	record := iam.RecordOwner(p)
+	emails := EmailRights{
+		Every: authz.Decide(ctx, p, authz.ActionEmailRead, authz.Object{Kind: authz.KindCompany,
+			Owner: authz.UnresolvedOwner}, s.chart, s.fleet).Allowed,
+		// WHAT A QUESTION PUTS TO THEM is their own, whoever's agent asks it.
+		Own: authz.Decide(ctx, p, authz.ActionEmailRead, authz.Object{Kind: authz.KindPerson,
+			ID: record, Owner: record}, s.chart, s.fleet).Allowed,
 	}
-	var body, emails []string
+	if p.Can(iam.GrantAdmin) {
+		return NewAudience(p, nil).WithEmails(emails)
+	}
+	var body []string
 	undecided := 0
 	for key, seat := range s.seats() {
 		// THE AGENT SEATS, by their agent id: a human seat's key is
@@ -654,7 +660,7 @@ func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
 		if d.Allowed && seat.Handle != p.Seat && seat.Handle != p.Login && authz.Decide(ctx, p,
 			authz.ActionEmailRead, authz.Object{Kind: authz.KindPerson, ID: seat.Handle, Owner: seat.Handle},
 			s.chart, s.fleet).Allowed {
-			emails = append(emails, key)
+			emails.Seats = append(emails.Seats, key)
 		}
 	}
 	if undecided > 0 {
@@ -664,7 +670,7 @@ func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
 				"seats; they are shown their status and not their trail until "+
 				"the socket is opened again")
 	}
-	return NewAudience(p, body).WithEmails(every, emails)
+	return NewAudience(p, body).WithEmails(emails)
 }
 
 // Org is the company's role and unit tree, [Shaped] — what the `org` push

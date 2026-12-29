@@ -27,7 +27,10 @@ func throughAssistant(p iam.Principal) iam.Principal {
 // it. Whoever sits in an agent's seat got it after the agent, so what came to it before is an administrator's to read. A
 // chart that can't answer shows none.
 //
-// Mutations, each red: take the body for the emails, ask nothing for an administrator, or let a seat read its own.
+// A question put to somebody is theirs, an email's words in it included, and not Ask Crewlet's to read for them.
+//
+// Mutations, each red: take the body for the emails, ask nothing for an administrator, let a seat read its own, or let
+// whoever asks for somebody read what is put to them.
 func TestWhoseEmailsAReaderReadsIsTheTablesToSay(t *testing.T) {
 	t.Parallel()
 	seats := tokens.Seats{"agent-eng": {Handle: "eng-bot"}, "agent-ops": {Handle: "ops-bot"}}
@@ -36,29 +39,32 @@ func TestWhoseEmailsAReaderReadsIsTheTablesToSay(t *testing.T) {
 	admin := adminPrincipal
 	admin.Kind = iam.KindPerson
 	seated := iam.Principal{Kind: iam.KindPerson, Login: "sam.lee", Stage: iam.StageActive, Seat: "eng-bot"}
+	other := iam.Principal{Kind: iam.KindPerson, Login: "pat.ops", Stage: iam.StageActive, Seat: "pat"}
 	for name, tc := range map[string]struct {
-		chart           authz.Chart
-		p               iam.Principal
-		eng, ops, trail bool // whether they read eng's emails, ops's, and eng's trail
+		chart                authz.Chart
+		p                    iam.Principal
+		eng, ops, trail, own bool // whether they read eng's emails, ops's, eng's trail, and what is put to them
 	}{
-		"an administrator":                 {leading, admin, true, true, true},
-		"the assistant for one":            {leading, throughAssistant(admin), false, false, true},
-		"eng's lead":                       {leading, lead, true, false, true},
-		"the assistant for the lead":       {leading, throughAssistant(lead), false, false, true},
-		"a lead the chart can't tell of":   {authz.NoChart{}, lead, false, false, false},
-		"who sits in the agent's own seat": {leading, seated, false, false, true},
-		"anybody else":                     {leading, workletPrincipal, false, false, false},
+		"an administrator":                 {leading, admin, true, true, true, true},
+		"the assistant for one":            {leading, throughAssistant(admin), false, false, true, false},
+		"eng's lead":                       {leading, lead, true, false, true, true},
+		"the assistant for the lead":       {leading, throughAssistant(lead), false, false, true, false},
+		"a lead the chart can't tell of":   {authz.NoChart{}, lead, false, false, false, true},
+		"who sits in the agent's own seat": {leading, seated, false, false, true, true},
+		"anybody else":                     {leading, other, false, false, false, true},
+		"whoever has no record":            {leading, workletPrincipal, false, false, false, false},
 	} {
 		a := newServiceWithSeats(t, tc.chart, seats).AudienceFor(t.Context(), tc.p)
 		if a.Emails("agent-eng") != tc.eng || a.Emails("agent-ops") != tc.ops || a.Body("agent-eng") != tc.trail {
 			t.Errorf("%s reads eng's emails %v, ops's %v and eng's trail %v, want %v, %v and %v", name, a.Emails("agent-eng"),
 				a.Emails("agent-ops"), a.Body("agent-eng"), tc.eng, tc.ops, tc.trail)
 		}
-		if reach := a.Reach("agent-eng"); reach.Emails != tc.eng || a.Emails("") != a.everyEmail {
+		if reach := a.Reach("agent-eng"); reach.Emails != tc.eng || reach.OwnEmails != tc.own ||
+			a.Emails("") != a.emails.Every {
 			t.Errorf("%s: the live state of eng is masked by %+v, and an event of no seat's is read %v", name, reach, a.Emails(""))
 		}
 	}
-	if (Audience{}).WithEmails(true, nil).Emails("agent-eng") {
+	if (Audience{}).WithEmails(EmailRights{Every: true}).Emails("agent-eng") {
 		t.Error("nobody at all reads an agent's emails")
 	}
 }
@@ -67,12 +73,14 @@ func TestWhoseEmailsAReaderReadsIsTheTablesToSay(t *testing.T) {
 // by it: sharing one would hand the first one's words to the other, and comparing equal would keep a socket's rooms and
 // words after the right went.
 //
-// Mutation: leave the emails out of Equal, or out of the variant of an administrator or of anybody else.
+// Mutation: leave the emails, or whether what is put to them is theirs, out of Equal, or out of the variant of an
+// administrator or of anybody else.
 func TestReadersOfDifferentEmailsShareNoEncoding(t *testing.T) {
 	t.Parallel()
 	for name, a := range map[string]Audience{"an administrator": NewAudience(adminPrincipal, nil),
 		"a lead": NewAudience(workletPrincipal, []string{"agent-eng", "agent-ops"})} {
-		all := []Audience{a, a.WithEmails(true, nil), a.WithEmails(false, []string{"agent-eng"}), a.WithEmails(false, []string{"agent-ops"})}
+		all := []Audience{a, a.WithEmails(EmailRights{Every: true}), a.WithEmails(EmailRights{Seats: []string{"agent-eng"}}),
+			a.WithEmails(EmailRights{Seats: []string{"agent-ops"}})}
 		for i, one := range all {
 			for j, other := range all {
 				if same := i == j; one.Equal(other) != same || (one.variant(false) == other.variant(false)) != same {
@@ -81,8 +89,14 @@ func TestReadersOfDifferentEmailsShareNoEncoding(t *testing.T) {
 				}
 			}
 		}
-		if one, twin := all[2], a.WithEmails(false, []string{"agent-eng", "agent-eng"}); !one.Equal(twin) || one.variant(false) != twin.variant(false) {
+		twin := a.WithEmails(EmailRights{Seats: []string{"agent-eng", "agent-eng"}})
+		if one := all[2]; !one.Equal(twin) || one.variant(true) != twin.variant(true) {
 			t.Errorf("%s: two readers of the same agent's emails share no encoding", name)
+		}
+		// AND WHO READS WHAT IS PUT TO SOMEBODY IN THEIR PLACE shares none of what shows them a question.
+		own := a.WithEmails(EmailRights{Own: true})
+		if own.Equal(a) || own.variant(true) == a.variant(true) {
+			t.Errorf("%s: whoever is asked shares the encoding of what reads for them, %q", name, own.variant(true))
 		}
 	}
 }

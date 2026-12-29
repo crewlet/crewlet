@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/delegated"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/runanswer"
@@ -88,18 +89,49 @@ func (s Sources) executorTail(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// NO RECORD NAMES THE RUN: nothing says whose it is, and a settled
+	// run's record is deleted, so `not_running` with no status is what
+	// the tail reader would answer. Answered here because its own read
+	// is later and could find a record this decision never saw.
+	over := sandbox.TailAnswer{Outcome: sandbox.TailNotRunning, TurnID: turnID, LaunchID: launchID}
 	if gone {
-		// NO RECORD NAMES THE RUN: nothing says whose it is, and a settled
-		// run's record is deleted, so `not_running` with no status is what
-		// the tail reader would answer. Answered here because its own read
-		// is later and could find a record this decision never saw.
-		return sandbox.TailAnswer{Outcome: sandbox.TailNotRunning,
-			TurnID: turnID, LaunchID: launchID}, nil
+		return over, nil
 	}
-	return s.ExecutorTail.Tail(ctx, sandbox.TailQuery{
+	tail, err := s.ExecutorTail.Tail(ctx, sandbox.TailQuery{
 		TurnID: turnID, LaunchID: launchID,
 		Cursor: sandbox.TailCursor{Epoch: p.String("epoch"), Offset: after, Digest: p.String("digest")},
 	})
+	if err != nil {
+		return nil, err
+	}
+	if gone, err = s.mayTailEmails(ctx, turnID); gone || err != nil {
+		return over, err
+	}
+	return tail, nil
+}
+
+// mayTailEmails decides whether the caller may read what the run of turnID wrote by the emails it holds, once its
+// output IS IN HAND: a run's record says that it holds an email before the run gets it, so the record read after the
+// output knows of every email in it. A record that went meanwhile says nothing, and the run is then told as over.
+func (s Sources) mayTailEmails(ctx context.Context, turnID string) (gone bool, err error) {
+	if s.mayReadEmailOf(ctx, "executor_tail", "") == nil {
+		return false, nil
+	}
+	if s.Sandbox == nil {
+		return false, fmt.Errorf("%w: this node keeps no run records, which say whether run %s holds emails that are "+
+			"not yours to read", ErrUnavailable, turnID)
+	}
+	run, found, err := s.Sandbox.Get(ctx, turnID)
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("%w: the record of run %s, which says what emails it holds, could not be read: %w",
+			ErrUnavailable, turnID, err)
+	case !found:
+		return true, nil
+	case run.EmailsHeld() == executorkeep.EmailNone:
+		return false, nil
+	}
+	return false, s.mayReadEmailOf(ctx, "executor_tail", run.AgentHandle)
 }
 
 // mayTail decides whether the caller may read the live output of the run of
@@ -263,7 +295,7 @@ func (s Sources) executorRows(ctx context.Context, p Params) (any, error) {
 		}
 		filtered = true
 	}
-	reach := s.runReach(ctx)
+	reach, words := s.runReach(ctx), s.emailWords()
 	out := make([]any, 0, len(runs))
 	for _, run := range runs {
 		if filtered && !putTo(run, who, s.delegating) {
@@ -279,8 +311,11 @@ func (s Sources) executorRows(ctx context.Context, p Params) (any, error) {
 			return nil, err
 		}
 		out = append(out, serialiseRun(run, calls, r, s.opened(run, waiting.MayAnswer), waiting))
+		if r.Body {
+			words.shown(ctx, run.AgentHandle, run.EmailsHeld()) // so that the answer says what the row leaves out
+		}
 	}
-	return map[string]any{"runs": out}, nil
+	return words.noted(map[string]any{"runs": out}), nil
 }
 
 // runCalls is the log of a run's bridged calls as reader r is shown it.
@@ -531,6 +566,7 @@ var runKeys = map[string]runShown{
 	"command_id":          runStatus,
 	"delegation_chain":    runStatus,
 	"body_withheld":       runStatus,
+	"emails":              runStatus, // which emails it holds, by a word or a conversation's id, never one of theirs
 	"put_to":              runStatus, // who it waits on now, by handle: [runanswer.Waiting]
 	"put_to_you":          runStatus, // whether [putTo] puts it to the reader
 	"may_answer":          runStatus, // whether the reader may answer it: [runanswer.May]
@@ -548,15 +584,19 @@ var runKeys = map[string]runShown{
 // calls is the run's log as [PendingRuns.BridgeLog] read it, the zero value
 // for a reader shown no body. The row also states where the run stands for
 // the reader ([Sources.waiting]), so no screen decides "needs you" itself.
+//
+// THE BODY OF A RUN THAT HOLDS EMAILS asks the right to those too
+// ([livestate.Reach.Reads]). Whoever has the seat's trail without them is still
+// told which tools the run called and how each went ([calledTools]).
 func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.Reach,
 	opened runOpened, waiting runanswer.Waiting) map[string]any {
 
-	row := runRow(run, calls, opened)
+	row, body := runRow(run, calls, opened), r.Reads(run.EmailsHeld())
 	for key := range row {
 		switch runKeys[key] {
 		case runStatus:
 		case runBody:
-			if !r.Body {
+			if !body {
 				delete(row, key)
 			}
 		case runQuestion:
@@ -575,10 +615,13 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 			delete(row, key)
 		}
 	}
-	if !r.Body {
+	if !body {
 		row["hold"] = shownHold(run, false)
 	}
-	row["body_withheld"] = !r.Body
+	if !body && r.Body {
+		row["bridge_calls"], row["bridge_elided_calls"] = calledTools(calls)
+	}
+	row["body_withheld"] = !body
 	row["put_to"] = nonNil(waiting.PutTo)
 	row["put_to_you"] = waiting.PutToYou
 	row["may_answer"] = waiting.MayAnswer
@@ -589,7 +632,7 @@ func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.R
 // readsQuestion reports whether reader r is shown what run asks: whoever reads
 // its body, and whoever it is put to, whatever their reach to its seat.
 func readsQuestion(run sandbox.PendingRun, r livestate.Reach) bool {
-	return r.Body || r.Record != "" && slices.Contains(run.AudienceHandles, r.Record)
+	return r.Reads(run.EmailsHeld()) || r.IsAsked(run.AudienceHandles, run.EmailsHeld())
 }
 
 // runHold is a held run's hold as its row carries it: the part of
@@ -826,6 +869,9 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// draws "not shown to you" over a run's task rather than a run that
 		// was asked nothing. Set by [serialiseRun].
 		"body_withheld": false,
+		// WHAT IT HOLDS OF ITS AGENT'S EMAILS ([sandbox.PendingRun.EmailsHeld]),
+		// "" for none.
+		"emails": run.EmailsHeld(),
 		// WHERE IT STANDS FOR THE READER ([runanswer.Waiting]), set by
 		// [serialiseRun] for the reader it serialises the row for.
 		"put_to":     []string{},

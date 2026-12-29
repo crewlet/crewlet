@@ -80,11 +80,35 @@ func TestTheLiveWordsOfATurnThatHoldsEmailsAskTheRightToThem(t *testing.T) {
 			t.Errorf("%s of a turn without emails lost its words: %s", shape, sent)
 		}
 	}
-	// THE PERSON A QUESTION IS PUT TO is shown it whatever they may read: it can't be answered unread.
-	run := zebraState(janesThread).ActiveExecutors()[0]
-	run.AudienceHandles = []string{"bob"}
-	if got := run.For(livestate.Reach{Record: "bob"}); got.Question != "zebra?" || got.Task != "" {
-		t.Errorf("who is asked is shown the question %q and the task %q, want the question alone", got.Question, got.Task)
+}
+
+// THE PERSON A QUESTION IS PUT TO is shown it whatever they may read, since it can't be answered unread, and nothing else
+// of the run. Whoever reads in their place, for whom no email's words are their own, is shown it only of a run that
+// holds none.
+//
+// Mutation: ask who the question is put to and nothing else.
+func TestAQuestionOutOfAnEmailIsShownToThePersonItIsPutTo(t *testing.T) {
+	t.Parallel()
+	person := livestate.Reach{Record: "bob", OwnEmails: true}
+	for name, tc := range map[string]struct {
+		held  executorkeep.EmailHeld
+		r     livestate.Reach
+		shown bool
+	}{
+		"the person asked":                       {janesThread, person, true},
+		"who reads for them":                     {janesThread, livestate.Reach{Record: "bob"}, false},
+		"who reads for them, of a run of emails": {executorkeep.EmailWritten, livestate.Reach{Record: "bob", Body: true}, false},
+		"who reads for them, of a run of none":   {executorkeep.EmailNone, livestate.Reach{Record: "bob"}, true},
+		"somebody else":                          {janesThread, livestate.Reach{Record: "eve", OwnEmails: true}, false},
+		"nobody's record":                        {janesThread, livestate.Reach{OwnEmails: true}, false},
+	} {
+		run := zebraState(tc.held).ActiveExecutors()[0]
+		run.AudienceHandles = []string{"bob", ""}
+		got := run.For(tc.r)
+		if (got.Question == "zebra?") != tc.shown || (got.QuestionContext == "zebra") != tc.shown || got.Task != "" {
+			t.Errorf("%s is shown the question %q and the task %q, want the question %v and no task", name, got.Question,
+				got.Task, tc.shown)
+		}
 	}
 }
 

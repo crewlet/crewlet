@@ -418,11 +418,9 @@ type Audience struct {
 	// sorted. Unread for an admin, who reads every body whatever it holds.
 	body []string
 
-	// emails is the agent ids of the seats whose agents' emails this reader may
-	// read, sorted, and everyEmail is whoever may read every agent's. Neither
-	// follows from body, or from admin ([Audience.WithEmails]).
-	emails     []string
-	everyEmail bool
+	// emails is which emails this reader may read, its seats sorted. It
+	// follows neither from body nor from admin ([Audience.WithEmails]).
+	emails EmailRights
 
 	// principal is who this audience was described for. Never handed out
 	// shared: [Audience.Principal] copies its grants.
@@ -451,14 +449,20 @@ func NewAudience(p iam.Principal, body []string) Audience {
 	return a
 }
 
-// WithEmails is the audience of a reader who may read the emails of the agents of seats as well, by agent id, or
-// where every is set those of every agent. ONE WITHOUT IT READS NONE, an administrator's included: the assistant asks
-// as the administrator it is asked by, and no email is its to read, so a turn that held any reaches it without its
-// words.
-func (a Audience) WithEmails(every bool, seats []string) Audience {
-	a.everyEmail, a.emails = every, nil
-	if !every {
-		a.emails = slices.Compact(slices.Sorted(slices.Values(seats)))
+// EmailRights is which emails a reader may read.
+type EmailRights struct {
+	Every bool     // every agent's
+	Seats []string // or else those of the agents of these seats, by agent id
+	Own   bool     // the words of one in a question that is put to the reader ([livestate.Reach.OwnEmails])
+}
+
+// WithEmails is the audience of a reader who may read these emails as well. ONE WITHOUT THEM READS NONE, an
+// administrator's included: the assistant asks as the administrator it is asked by, and no email is its to read, so a
+// turn that held any reaches it without its words.
+func (a Audience) WithEmails(rights EmailRights) Audience {
+	a.emails = EmailRights{Every: rights.Every, Own: rights.Own}
+	if !rights.Every {
+		a.emails.Seats = slices.Compact(slices.Sorted(slices.Values(rights.Seats)))
 	}
 	return a
 }
@@ -538,10 +542,10 @@ func (a Audience) Body(agentID string) bool {
 
 // Emails reports whether this audience may read the emails of the agent of the seat with agentID.
 func (a Audience) Emails(agentID string) bool {
-	if !a.resolved || a.everyEmail {
+	if !a.resolved || a.emails.Every {
 		return a.resolved
 	}
-	_, found := slices.BinarySearch(a.emails, agentID)
+	_, found := slices.BinarySearch(a.emails.Seats, agentID)
 	return agentID != "" && found
 }
 
@@ -551,7 +555,7 @@ func (a Audience) Record() string { return a.record }
 // Reach is what this audience may see of the seat with agentID's live state.
 func (a Audience) Reach(agentID string) livestate.Reach {
 	return livestate.Reach{Body: a.Body(agentID), Emails: a.Emails(agentID), Tracker: a.Has(iam.GrantWorklet),
-		Config: a.resolved && a.admin, Record: a.record}
+		Config: a.resolved && a.admin, Record: a.record, OwnEmails: a.emails.Own}
 }
 
 // Equal reports whether two audiences receive exactly the same.
@@ -565,7 +569,8 @@ func (a Audience) Equal(b Audience) bool {
 	return a.resolved == b.resolved && a.admin == b.admin &&
 		slices.Equal(a.apps, b.apps) && a.record == b.record &&
 		(a.admin || slices.Equal(a.body, b.body)) &&
-		a.everyEmail == b.everyEmail && slices.Equal(a.emails, b.emails) &&
+		a.emails.Every == b.emails.Every && a.emails.Own == b.emails.Own &&
+		slices.Equal(a.emails.Seats, b.emails.Seats) &&
 		a.principal.ID == b.principal.ID && a.principal.Kind == b.principal.Kind &&
 		a.principal.Login == b.principal.Login && a.principal.Seat == b.principal.Seat &&
 		a.principal.Stage == b.principal.Stage
@@ -575,7 +580,8 @@ func (a Audience) Equal(b Audience) bool {
 // not, apps, seats' bodies and emails), so two audiences with one variant receive
 // byte-identical frames and a broadcast encodes once per variant, not per
 // client. withRecord adds the reader's own record, for a payload that shows
-// something to a person by who they are (an executor's question).
+// something to a person by who they are (an executor's question), and whether
+// they may read an email's words in it.
 //
 // THE APPS BY NAME, in [iam.Apps] order, so a new app splits variants with no
 // edit here. THE BODY SET AS A DIGEST keeps the name short however many seats
@@ -583,24 +589,22 @@ func (a Audience) Equal(b Audience) bool {
 // variant. The emails are digested apart: a reader of a seat's body who may
 // not read its agent's emails receives other bytes than one who may.
 func (a Audience) variant(withRecord bool) string {
+	name := "admin"
 	switch {
 	case !a.resolved:
 		return "nobody"
-	case a.admin && a.everyEmail:
-		return "admin"
-	case a.admin:
-		return "admin;emails=" + digestOf(a.emails)
+	case a.admin && a.emails.Every:
+		return name
+	case !a.admin:
+		apps := make([]string, 0, len(a.apps))
+		for _, app := range a.apps {
+			apps = append(apps, string(app))
+		}
+		name = fmt.Sprintf("apps=%s;body=%s", strings.Join(apps, ","), digestOf(a.body))
 	}
-	apps := make([]string, 0, len(a.apps))
-	for _, app := range a.apps {
-		apps = append(apps, string(app))
-	}
-	name := fmt.Sprintf("apps=%s;body=%s;emails=%s", strings.Join(apps, ","), digestOf(a.body), digestOf(a.emails))
-	if a.everyEmail {
-		name += ";emails=every"
-	}
+	name += fmt.Sprintf(";every=%t;emails=%s", a.emails.Every, digestOf(a.emails.Seats))
 	if withRecord {
-		name += ";record=" + a.record
+		name += fmt.Sprintf(";own=%t;record=%s", a.emails.Own, a.record)
 	}
 	return name
 }

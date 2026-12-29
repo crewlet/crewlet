@@ -2,6 +2,7 @@ package executordomain_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -387,5 +388,37 @@ func TestAFollowUpSaysWhatItsTurnHeldOfEmails(t *testing.T) {
 		if f.Emails != want[f.ID] {
 			t.Errorf("one planned in %s says %q, want %q", f.ConversationKey, f.Emails, want[f.ID])
 		}
+	}
+}
+
+// A ROW WITHOUT ITS EMAILS SAYS HOW ITS TURN ENDED, and no word of what it was asked, did or was told: of a failure it
+// has the engine's own line. The row that was read is left as it was, since other readers are shown it whole.
+//
+// Mutation: leave any of the row's prose in [executordomain.Session.WithoutEmailWords], or cut the ending it was read with.
+func TestARowWithoutItsEmailsSaysHowItsTurnEnded(t *testing.T) {
+	t.Parallel()
+	quoting := "the box refused it:\nzebra"
+	read := executordomain.Session{Handle: "ana", Turn: newTurnID(), Emails: bobsThread, AskExcerpt: "zebra", HarnessVersion: "zebra",
+		SessionID: "s1", ShedPlans: &executorkeep.ShedPlans{Files: []executorkeep.ShedPlan{{Path: "zebra.md", Bytes: 5}}}, Ending: &executorkeep.Ending{
+			Outcome: executorkeep.OutcomeFailed, Decision: "iterate", DeliveredTo: "chatlet", CompletedWork: "zebra", BlockedOn: "zebra",
+			StoppedBy: "bob", StopReason: "zebra", Failure: quoting,
+			Unkept:       &executorkeep.Unkept{LaunchSeq: 1, CaptureSeq: 2, Reason: quoting},
+			NotContinued: []executorkeep.NotContinued{{Detail: quoting}}}}
+	before := fmt.Sprintf("%+v %+v", read, *read.Ending)
+	for form, row := range map[string]executordomain.Session{"read": read, "redacted": read.Redacted()} {
+		got := row.WithoutEmailWords()
+		if left := fmt.Sprintf("%+v %+v %+v", got, *got.Ending, got.Ending.Unkept); strings.Contains(left, "zebra") {
+			t.Errorf("the row as %s has an email's words left: %s", form, left)
+		}
+		if e := got.Ending; e.Outcome != executorkeep.OutcomeFailed || e.Decision != "iterate" || e.StoppedBy != "bob" ||
+			e.Failure != "the box refused it" || got.Emails != bobsThread || got.SessionID != "s1" || got.Turn != read.Turn {
+			t.Errorf("the row as %s doesn't say how its turn ended: %+v %+v", form, got, *e)
+		}
+	}
+	if after := fmt.Sprintf("%+v %+v", read, *read.Ending); after != before || read.Ending.NotContinued[0].Detail != quoting {
+		t.Errorf("the row that was read became %s", after)
+	}
+	if got := (executordomain.Session{AskExcerpt: "zebra"}).WithoutEmailWords(); got.AskExcerpt != "" || got.Ending != nil {
+		t.Errorf("a turn that runs still is shown as %+v", got)
 	}
 }

@@ -50,11 +50,21 @@ type Reach struct {
 	// executor's parked question may be put to, which is read there by
 	// the person it is put to whatever their reach to the seat that asked.
 	Record string
+
+	// OwnEmails is whether the words of an email are the reader's where a question puts them to Record: `email.read`
+	// on what is their own, which a person is let through for and nothing that reads in a person's place is.
+	OwnEmails bool
 }
 
 // Reads reports whether the reader is shown the words of a turn that holds held of its agent's emails: the seat's
 // body is theirs, and where the turn holds any, those emails are too.
 func (r Reach) Reads(held executorkeep.EmailHeld) bool { return r.Body && r.emails(held) }
+
+// IsAsked reports whether the reader is shown a question put to audience whatever their reach to the seat that asks,
+// where its run holds held of its agent's emails: whoever is asked could not answer what they were not shown.
+func (r Reach) IsAsked(audience []string, held executorkeep.EmailHeld) bool {
+	return r.Record != "" && slices.Contains(audience, r.Record) && (r.OwnEmails || held == executorkeep.EmailNone)
+}
 
 // emails reports whether the reader may read held, which nobody has to where a turn holds none.
 func (r Reach) emails(held executorkeep.EmailHeld) bool {
@@ -343,7 +353,7 @@ func (e ExecutorEntry) For(r Reach) ExecutorEntry {
 	}
 	out.Task = ""
 	out.BodyWithheld = true
-	if r.Record == "" || !slices.Contains(e.AudienceHandles, r.Record) {
+	if !r.IsAsked(e.AudienceHandles, e.Emails) {
 		out.Question, out.QuestionContext, out.Decision, out.Questions, out.HeldCall = "", "", nil, nil, nil
 	}
 	return out

@@ -29,7 +29,8 @@ import (
 // a key some row sends (a required one on every row) and every key sent is
 // declared. Fixtures cover a page with a page after it, every ending and
 // optional entry key, a cut and an unreadable transcript, a trimmed session
-// and one whose pack shed plan files, and each launch kind the screen words beside a row in progress. The closed
+// and one whose pack shed plan files, a turn whose emails this reader may not
+// read, and each launch kind the screen words beside a row in progress. The closed
 // sets and the words the screen says as the engine does are the engine's.
 //
 // Mutation: rename a JSON key on either answer, add one, add a state or a kind
@@ -60,6 +61,9 @@ func TestTheSessionsScreenReadsWhatTheAnswersSend(t *testing.T) {
 	// ITS TURN GAVE ITS WORK TO ANOTHER RUN, which alone sends which.
 	missing.Ending = &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: "handed_over",
 		HandedTo: "t-taker"}
+	// AND HELD AN EMAIL, which somebody who doesn't lead the agent may not
+	// read: that alone sends why its words are missing.
+	missing.Emails = executorkeep.EmailWritten
 	if err := backend.Delete(t.Context(), missing.Object.Key.Name()); err != nil {
 		t.Fatal(err)
 	}

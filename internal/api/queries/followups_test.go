@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -128,7 +129,8 @@ func TestASeatsFollowUpsAreItsTrail(t *testing.T) {
 // declares is a key some row sends (a required one on every row) and every
 // key sent is declared. Fixtures cover a one-shot working for a seat within
 // its grants, a recurrence in a zone that has fired and works for nobody, one
-// working for a credential, and a person's pages with and without one after;
+// working for a credential, a person's pages with and without one after, and a
+// task out of an email that the person it works for may not read;
 // the two unions are the engine's closed sets, and the scope a fire is
 // recorded under the engine's.
 //
@@ -151,6 +153,9 @@ func TestTheFollowUpsScreenReadsWhatTheAnswerSends(t *testing.T) {
 			Until: at, Next: at, WorkingFor: &types.WorkingFor{Kind: types.WorkingForCredential,
 				Login: "ci-bot", Apps: []iam.Grant{iam.GrantWorklet}},
 			ByKind: string(iam.ActorAgent), By: "bo", ScheduledAt: at},
+		{ID: uuid.New(), Handle: "bo", Turn: uuid.NewString(), Task: "Answer Tom.", At: at, Until: at, Next: at,
+			WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ana"}, Emails: executorkeep.EmailWritten,
+			ByKind: string(iam.ActorAgent), By: "bo", ScheduledAt: at},
 	}
 	got, err := askHolding(t, followUpSources(t, &stubFollowUps{rows: rows}), "pat", "seat_followups",
 		map[string]any{"handle": "bo"}, iam.GrantAdmin)
@@ -158,7 +163,12 @@ func TestTheFollowUpsScreenReadsWhatTheAnswerSends(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := asMap(t, got)
-	holdShape(t, "FollowUpsAnswer", []map[string]any{answer}, false)
+	got, err = askHolding(t, followUpSources(t, &stubFollowUps{rows: rows}), "ana", "seat_followups",
+		map[string]any{"handle": "bo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdShape(t, "FollowUpsAnswer", []map[string]any{answer, asMap(t, got)}, false)
 	sent := rowsOf(t, answer["followups"])
 	holdShape(t, "FollowUpRow", sent, false)
 	var workingFor []map[string]any

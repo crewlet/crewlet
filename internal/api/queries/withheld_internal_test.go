@@ -24,7 +24,7 @@ func TestTheEventLogStaysOpenWhileTheAuditLogIsWithheld(t *testing.T) {
 			t.Errorf("the event log of source %q while the audit log is withheld: %v, want it read", source, err)
 		}
 		// THE AXIS READS THE SAME FILTERS ([Sources.eventFilters]).
-		if _, err := s.eventFilters(params); err != nil {
+		if _, err := s.eventFilters(t.Context(), params, s.emailWords()); err != nil {
 			t.Errorf("the event series' filters of source %q while the audit log is withheld: %v, "+
 				"want them read", source, err)
 		}
