@@ -578,7 +578,8 @@ func workHeldByPerson(ev Evidence, kind func(string) SeatKind) []Finding {
 // more into which a delegate allowed and the engine put to people because the
 // branch requires no check.
 func mergeNoChecks(ev Evidence, _ func(string) SeatKind) []Finding {
-	// Two hosts may each have an acme/web, and neither tells two by case.
+	// Two hosts may each have an acme/web, and neither tells two by case. An address is as
+	// an agent typed it, so a finding is named in small letters: its key holds the name.
 	type place struct{ path, host string }
 	type repo struct {
 		of      UncheckedMerge
@@ -616,7 +617,7 @@ func mergeNoChecks(ev Evidence, _ func(string) SeatKind) []Finding {
 				Unchanged: "Until then every merge into it waits on a person."}
 		}
 		f := stallFinding(ClassMergeNoChecks, AreaApprovals,
-			Subject{Kind: SubjectRepository, Name: r.of.Repo},
+			Subject{Kind: SubjectRepository, Name: at.path},
 			words.Count(len(r.changes), "merge", "merges"),
 			[]Fact{{Key: "merges", Value: int64(len(r.changes))}},
 			recordsOf(RecordChange, r.changes), fix)

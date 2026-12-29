@@ -313,6 +313,14 @@ func TestMergesThatWaitedForWantOfAChecksAreOnePerRepository(t *testing.T) {
 	if api.Fix.Kind != advisor.FixOpenSetting || api.Fix.Setting != "code.repos" {
 		t.Errorf("api = %+v, want Gitlet's protection in the document", api)
 	}
+	// WHICHEVER SPELLING COMES FIRST, it is the same finding: one somebody dismissed stays so.
+	slices.Reverse(ev.Merges)
+	ev.Merges = slices.Insert(ev.Merges, 0, at("forge", "r0", "ACME/web"))
+	if !slices.ContainsFunc(advisor.Detect(ev, kindOf), func(f advisor.Finding) bool {
+		return advisor.Key(f) == class+"acme/web#forge" && f.Item == "4 merges"
+	}) {
+		t.Errorf("another spelling first makes another finding of it")
+	}
 	ev.MergesUnread = true
 	for _, f := range advisor.Detect(ev, kindOf) {
 		if f.Class == advisor.ClassMergeNoChecks {
