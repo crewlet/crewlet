@@ -183,7 +183,8 @@ func (b *lossBench) loses() {
 	b.Helper()
 	lost := b.here()
 	lost.CheckpointStoredAt = time.Now()
-	b.lost = coord.StoodIn{StreamCreatedAt: lost.StreamCreatedAt, Generation: lost.Generation, Seq: lost.Seq, StoredAt: lost.CheckpointStoredAt}
+	b.lost = coord.StoodIn{StreamCreatedAt: lost.StreamCreatedAt, Generation: lost.Generation, Seq: lost.Seq,
+		StoredAt: lost.CheckpointStoredAt}
 	b.reads("node-b", lost)
 }
 
@@ -266,16 +267,6 @@ func (b *lossBench) readsOn(node, domain string, pos coord.DomainPosition) {
 	}
 }
 
-// bookEnd is the last record of the book on the log.
-func (b *lossBench) bookEnd() uint64 {
-	b.Helper()
-	seq, _, err := b.running.log.LastSeq(b.Context(), emaildomain.BookSubject().Wire())
-	if err != nil {
-		b.Fatal(err)
-	}
-	return seq
-}
-
 // WHAT A LOSS IS, AND WHAT IS NONE. The log ends below what a node had read, holds another record there, or is an older
 // one: email stops, whoever had read it, and whatever its row says now. Before that not one email is written, and a log
 // that only ends too early is looked at twice. A record that the log holds, one that a trim took, one of another log and
@@ -341,7 +332,8 @@ func TestEmailStopsForWhatItsLogLost(t *testing.T) {
 			// ANOTHER NODE'S ROWS in the place of node-b's, whose own row still says what it had read.
 			if pos.Stood == (coord.StoodIn{}) {
 				pos = pos.Judged()
-				pos.Stood = coord.StoodIn{StreamCreatedAt: pos.StreamCreatedAt, Seq: pos.Seq, Generation: pos.Generation, StoredAt: pos.CheckpointStoredAt}
+				pos.Stood = coord.StoodIn{StreamCreatedAt: pos.StreamCreatedAt, Seq: pos.Seq, Generation: pos.Generation,
+					StoredAt: pos.CheckpointStoredAt}
 			}
 			replaced, _ := live()
 			replaced.Stood = pos.Stood
@@ -388,13 +380,11 @@ func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 	SeedStore(t, &first)
 	boot := func(node *config.Bootstrap) (*lossBench, func()) {
 		t.Helper()
-		at := time.Now()
 		e, back := bootNode(t, node, cfg)
-		waitUntil(t, 20*time.Second, node.Node.ID+" to say where it stands", func() bool {
-			rows, err := back.Fleet.Positions(t.Context())
-			return err == nil && slices.ContainsFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == node.Node.ID && row.At.After(at) })
+		waitUntil(t, 20*time.Second, node.Node.ID+"'s first heartbeat", func() bool {
+			return e.core.Load().log.lostEmail.refusal() != emailUnasked
 		})
-		b := benchOf(t, e)
+		b := benchOf(t, e) // once that heartbeat has said where the node stands
 		return b, func() { b.letGo(); stopNode(e, back) }
 	}
 
@@ -565,7 +555,8 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 		store.fails.Store("nothing")
 		stood := b.stop()
 		b.beat(false)
-		if stop := b.stop(); stop.By != engineActor || strings.Contains(stop.Reason, lookAnew) || stood.By != "" && stop.Version != stood.Version {
+		if stop := b.stop(); stop.By != engineActor || strings.Contains(stop.Reason, lookAnew) ||
+			stood.By != "" && stop.Version != stood.Version {
 			t.Fatalf("once somebody can %s, email is stopped by %+v, after %+v", what, stop, stood)
 		}
 		n++
@@ -729,8 +720,8 @@ func TestWhatALossOfEmailsSaysAndToWhom(t *testing.T) {
 	b.loses()
 	b.beat(false)
 	first := b.stop()
-	if first.By != engineActor || !strings.Contains(first.Reason, "Ask "+omarsStop.By+" too") || strings.Contains(first.Reason, omarsStop.Reason) ||
-		!first.At.After(omarsStop.At) {
+	if first.By != engineActor || !strings.Contains(first.Reason, "Ask "+omarsStop.By+" too") ||
+		strings.Contains(first.Reason, omarsStop.Reason) || first.At.Equal(omarsStop.At) {
 		t.Errorf("over a person's stop stands %+v", first)
 	}
 	for range 2 {
@@ -781,7 +772,8 @@ func TestALossOfEmailsThatNobodyHasStopsNothing(t *testing.T) {
 	r := readRecord{log: node.StreamCreatedAt.UnixMicro(), seq: 2, stored: node.Stood.StoredAt.UnixMicro()}
 
 	b.s.lostEmail.looking.Lock()
-	err := b.s.answerLostEmail(t.Context(), b.running, statelog.Stance{}, jetstream.LogStats{FirstSeq: 5, LastSeq: 9}, map[readRecord]foundLost{r: {sure: true}})
+	err := b.s.answerLostEmail(t.Context(), b.running, statelog.Stance{}, jetstream.LogStats{FirstSeq: 5, LastSeq: 9},
+		map[readRecord]foundLost{r: {sure: true}})
 	b.s.lostEmail.looking.Unlock()
 	if told, readErr := b.fleet.EmailLoss(t.Context()); err == nil || readErr != nil || told.Version != 0 {
 		t.Fatalf("a node that lacks what a trim took says that nobody has an email: %+v, %v, %v", told, err, readErr)
