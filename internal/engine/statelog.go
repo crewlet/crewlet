@@ -4093,15 +4093,17 @@ const snapshotSkipFirstRetry = time.Second
 // ([Engine.watchedHolders]); one that cannot answer is left out, a lower bound
 // that declines a copy for a tick rather than failing a take over a
 // coordination blip. Unreadable eviction rows subtract none, erring toward an
-// unneeded copy; tombstones are aged on each log's clock as clockOf reads it.
+// unneeded copy, and a node whose own row can't be read counts for the same
+// reason; tombstones are aged on each log's clock as clockOf reads it.
 func (e *Engine) counted(ctx context.Context, s *stateLog, clockOf logReader) ([]string, error) {
 	if s.fleet == nil {
 		return nil, fmt.Errorf("engine: no coordination to count the fleet with")
 	}
-	rows, err := s.fleet.Positions(ctx)
+	rows, unread, err := s.fleet.ReadablePositions(ctx)
 	if err != nil {
 		return nil, err
 	}
+	rows = append(rows, mayHoldEveryLog(unread)...)
 	var live []statelog.Presence
 	if nodes, err := e.watchedHolders().LiveData(ctx); err == nil {
 		live = nodes

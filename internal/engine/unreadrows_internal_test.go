@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -441,5 +443,120 @@ func TestAHeartbeatBesideAnUnreadRowReadsALogsOpenersOnceUntilItChanges(t *testi
 	s.publishPositions(t.Context())
 	if err := running.runner.StreamIdentity(); !errors.Is(err, statelog.ErrGenerationPassed) {
 		t.Errorf("node-x opened a generation between two heartbeats, and the log's refusal is %v, want one", err)
+	}
+}
+
+// A NODE WHOSE ROW CAN'T BE READ COUNTS AS ONE A SNAPSHOT MAY BE FOR, on every log that hasn't evicted it past its window: the
+// snapshot loop goes on beside it.
+//
+// Mutations: fail the count over that row; leave the node out; count it though every log let go of it.
+func TestTheSnapshotLoopCountsANodeWhoseRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s, now := e.core.Load().log, time.Now()
+	counts := func(at time.Time) []string {
+		t.Helper()
+		all, err := e.counted(t.Context(), s, func(context.Context, string) coord.LogReading { return coord.LogAt(at) })
+		if err != nil {
+			t.Fatalf("the count beside a row that can't be read: %v", err)
+		}
+		return slices.DeleteFunc(all, func(id string) bool { return id == e.id })
+	}
+	unreadRow(t, n.back, "node-x", false)
+	if got := counts(now); !slices.Equal(got, []string{"node-x"}) {
+		t.Errorf("beside this node the fleet counts %v, want node-x, whose row can't be read", got)
+	}
+	evictsX(t, e)
+	waitUntil(t, 20*time.Second, "every log to have let go of node-x", func() bool {
+		return len(counts(now.Add(statelog.EvictionFenceWindow+time.Minute))) == 0
+	})
+	if got := counts(now); !slices.Equal(got, []string{"node-x"}) {
+		t.Errorf("inside the window of its eviction the fleet counts %v beside this node, want node-x still", got)
+	}
+}
+
+// A NODE THAT A PEER RE-ANCHORED PAST GOES ON BESIDE A ROW THAT CAN'T BE READ, by the snapshot the peer takes then: the one it
+// had is from before the reanchor, and no other node is there to offer one. With every row readable it goes the same way, and either
+// way the peer keeps as many snapshots as before and takes no further one.
+//
+// Mutation: fail the snapshot loop's count over that row, and the node waits for good.
+func TestANodeAPeerReanchoredPastGetsANewSnapshotBesideAnUnreadRow(t *testing.T) {
+	t.Parallel()
+	for name, unread := range map[string]bool{"every row reads": false, "a third node's row can't be read": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tracker := worklet.Domain{}.Name()
+			n := beforeACopy(t)
+			late := *n
+			late.node.Node.ID, late.node.Store.Path = "node-late", filepath.Join(t.TempDir(), "late", "crewlet.db")
+			if err := os.CopyFS(filepath.Dir(late.node.Store.Path), os.DirFS(filepath.Dir(n.node.Store.Path))); err != nil {
+				t.Fatal(err)
+			}
+
+			// THE PEER reads past the copy and takes a snapshot of that, before the broker is put back.
+			a, back := bootNode(t, &n.aged, n.cfg)
+			waitUntil(t, 20*time.Second, "the peer to admit seats", hydrated(t, a))
+			retitle(t, a, "op-past", "t-1", "only the peer read this")
+			offersItsRows(t, a)
+			stopNode(a, back)
+			n.brokerBack(t)
+			n.together(t)
+			late.node.Stream, late.node.Coordination = n.node.Stream, n.node.Coordination
+
+			a, back = bootPresent(t, &n.aged, n.cfg)
+			quietRetention(t, a)
+			s := a.core.Load().log
+			waitUntil(t, 20*time.Second, "the peer to find its tracker past the log", func() bool {
+				s.publishPositions(t.Context())
+				return s.Domain(tracker).runner.StreamIdentity() != nil
+			})
+
+			// ITS DIRECTORY CAN'T BE WRITTEN AS IT RE-ANCHORS, so the snapshot it takes right after is still to come.
+			away := s.snapshotDir + ".away"
+			if err := errors.Join(os.Rename(s.snapshotDir, away), os.WriteFile(s.snapshotDir, nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			reanchorWhatItIsAheadOn(t, a)
+			if unread {
+				unreadRow(t, back, "node-a", false)
+			}
+			// THE SECOND FAILURE FROM HERE is of a try that began after that row went bad: each reanchor woke the loop, and one
+			// under way has counted the fleet already.
+			for range 2 {
+				s.snapshot.Store(&snapshotHeld{})
+				s.nudgeSnapshot()
+				waitUntil(t, 60*time.Second, "the peer to fail to take one", func() bool {
+					return s.snapshot.Load().Skip == statelog.SkipFailed
+				})
+			}
+			if m, found := newestSnapshot(away); !found || m.Domains[tracker].Generation != 0 {
+				t.Fatalf("the premise: the peer holds a snapshot from before its reanchor alone: %v at generation %d",
+					found, m.Domains[tracker].Generation)
+			}
+			if err := errors.Join(os.Remove(s.snapshotDir), os.Rename(away, s.snapshotDir)); err != nil {
+				t.Fatal(err)
+			}
+
+			b, _ := bootPresent(t, &late.node, n.cfg)
+			quietRetention(t, b)
+			s.nudgeSnapshot() // as its reanchor did, rather than half a minute after it failed
+			takesTheRowsOf(t, b, a)
+			servesEveryLog(t, "the node the peer re-anchored past", b)
+
+			again, err := a.snapshotterOf(s, s.snapshotDir, time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = again.Take(t.Context())
+			if reason, skipped := statelog.Skipped(err); !skipped || reason != statelog.SkipRecent {
+				t.Errorf("asked again the peer takes a snapshot or fails to (%v), want %s", err, statelog.SkipRecent)
+			}
+			kept, err := filepath.Glob(filepath.Join(s.snapshotDir, "*.json"))
+			if err != nil || len(kept) != statelog.SnapshotsKept {
+				t.Errorf("the peer keeps %d snapshots (%v), want %d", len(kept), err, statelog.SnapshotsKept)
+			}
+		})
 	}
 }

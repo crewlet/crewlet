@@ -37,6 +37,19 @@ type registerRows struct {
 // judged is the rows that this node judges its logs by.
 func (r registerRows) judged() []coord.NodePositions { return slices.Concat(r.read, r.last) }
 
+// mayHoldEveryLog is a row for each of nodes, whose own can't be read, that names every log and no place in one: such a node may
+// hold any of them, and counts on each that hasn't evicted it.
+func mayHoldEveryLog(nodes []string) []coord.NodePositions {
+	rows := make([]coord.NodePositions, len(nodes))
+	for i, node := range nodes {
+		rows[i] = coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{}}
+		for _, name := range registeredNames() {
+			rows[i].Domains[name] = coord.DomainPosition{}
+		}
+	}
+	return rows
+}
+
 // readRegister reads the register, and says of a peer's row that it can't be read, once until it can. AN ERROR IS A STORE
 // THAT DOESN'T ANSWER, which says nothing of any row.
 func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
@@ -223,7 +236,7 @@ func (s *stateLog) openedBy(ctx context.Context, domain statelog.Domain, on stat
 		by, err := statelog.GenerationOpeners(ctx, domain, domain.Stream(), enc, on, 0)
 		if err != nil {
 			return nil, fmt.Errorf("engine: read who opened the generations of %s, since the positions row of %s can't be read: %w",
-				domain.Name(), words.Or(nodes), err)
+				domain.Name(), words.And(nodes), err)
 		}
 		read = openersRead{stood, by}
 		s.rowsRead.Lock()
