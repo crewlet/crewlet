@@ -594,13 +594,13 @@ func (m mailing) standing(s email.Standing) emailStanding {
 		is, more = "You have answered this email before, and this one was not sent. That answer", " If they need one more, call "+
 			"again with `another`."
 	}
-	later := ""
+	later, usedUp := "", " The limit for "+emailsOf(s.Room.Limit)+" is used up"
 	switch {
 	case s.Room.May == email.MayYes:
 	case s.Room.Until.IsZero(): // the places are held for answers that others wait for
-		later = " The limit for emails is used up for now, so it waits until there is room."
+		later = usedUp + " for now, so it waits until there is room."
 	default:
-		later = " The limit for emails is used up, so it waits until " + spokenTime(s.Room.Until) + "."
+		later = usedUp + ", so it waits until " + spokenTime(s.Room.Until) + "."
 	}
 	switch s.State {
 	case email.StateChecking:
@@ -649,17 +649,24 @@ func (m mailing) notSaved(ctx context.Context, s email.Standing) (tools.Result, 
 	return overTheLimit("answer", s), nil
 }
 
+// emailsOf is which emails the limit called name holds up. A part of one holds up those of outsiders alone, so
+// an agent that hears of it can still write to a colleague.
+func emailsOf(name string) string {
+	if book.Whole(name) == name {
+		return "emails"
+	}
+	return "emails with people outside the company"
+}
+
 // overTheLimit is an email that was not saved since one of the company's limits is used up: which one,
 // and until when.
 func overTheLimit(what string, s email.Standing) tools.Result {
-	why := "a limit of the company's email is used up"
+	why := "a limit for " + emailsOf(s.Room.Limit) + " is used up"
 	switch book.Whole(s.Room.Limit) {
 	case book.LimitThread:
 		why = "this conversation has had as many answers today as one gets in a day"
 	case book.LimitSpace:
-		if why = "the company has no space left for emails"; s.Room.Limit != book.LimitSpace {
-			why += " with people outside it"
-		}
+		why = "there is no space left for " + emailsOf(s.Room.Limit)
 	}
 	if !s.Room.Until.IsZero() {
 		why += ", until " + spokenTime(s.Room.Until)

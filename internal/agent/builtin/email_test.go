@@ -1455,9 +1455,10 @@ func TestTheCheckHearsOfWhatItIsNotShown(t *testing.T) {
 // A LIMIT IS SAID AS WHAT IT IS. One that ends with the day leaves the answer saved, and the
 // agent hears when it goes, also of one that has passed its check and whenever it asks. One that
 // nothing can wait for refuses it by name, with the day on which it opens. Where the places are
-// only held for what others wait for, nobody knows the time, and none is told.
+// only held for what others wait for, nobody knows the time, and none is told. A part of a limit that
+// is used up holds nobody back but outsiders, and is said so.
 //
-// Mutation: call an answer that waits for the next day one that is on its way.
+// Mutation: call an answer that waits for the next day one that is on its way, or a part the whole.
 func TestAnAgentHearsWhichLimitHoldsItsAnswer(t *testing.T) {
 	t.Parallel()
 	day := func(most int) coord.Caps { return coord.Caps{period.Day: most} }
@@ -1473,7 +1474,7 @@ func TestAnAgentHearsWhichLimitHoldsItsAnswer(t *testing.T) {
 				in := m.comes(email.WhoPerson, "Where is it?")
 				m.answerArrives(in)
 				m.set(func(m *mails) { m.limits.Sent = day(1) })
-				until := tomorrow()
+				until := "The limit for emails is used up, so it waits " + tomorrow()
 				if word != "" {
 					m.checkSays(word, time.Second)
 				}
@@ -1536,10 +1537,37 @@ func TestAnAgentHearsWhichLimitHoldsItsAnswer(t *testing.T) {
 		in := m.comes(email.WhoPerson, "Where is it?")
 		m.must(m.Close(t.Context(), in.ID, false)) // so that no place is kept for its answer
 		m.set(func(m *mails) { m.limits.Space = 100 })
-		if res := m.send(m.turnOf(in), "Here."); tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "no space") {
+		if res := m.send(m.turnOf(in), "Here."); tools.RefusalOf(res) != tools.RefusalQuotaExceeded || !strings.Contains(res.Output, "no space left for emails.") {
 			t.Errorf("the call answers %+v, want the space named", res)
 		}
 	})
+	for name, c := range map[string]struct {
+		limit func(l *book.Limits, taken int)
+		says  string
+	}{
+		"the outsiders' part of the day": {func(l *book.Limits, _ int) { l.Sent = day(2) },
+			"The limit for emails with people outside the company is used up, so it waits until "},
+		"the outsiders' part of the month": {func(l *book.Limits, _ int) { l.Sent = coord.Caps{period.Month: 2} },
+			"a limit for emails with people outside the company is used up, until 1 "},
+		"the outsiders' part of the space": {func(l *book.Limits, taken int) { l.Space = int64(taken + taken/4) },
+			"no space left for emails with people outside the company."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				in := m.comes(email.WhoOutsider, strings.Repeat("Where is it? ", 100))
+				m.answerArrives(in)
+				used, err := m.Used(t.Context())
+				m.must(err)
+				at := slices.IndexFunc(used, func(u email.Used) bool { return u.Counter == book.CounterBytes })
+				m.set(func(m *mails) { c.limit(&m.limits, used[at].Used) })
+				if res := m.call(m.turnOf(in), builtin.SendEmailTool, more); !strings.Contains(res.Output, c.says) {
+					t.Errorf("the call answers %+v, want %q", res, c.says)
+				}
+			})
+		})
+	}
 }
 
 // WHAT CAN'T BE READ OR WRITTEN IS SAID SO, with what became of the answer, and to the agent
