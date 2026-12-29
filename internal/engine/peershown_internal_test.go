@@ -112,7 +112,7 @@ func (c *shownConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.
 	return bt.BeginTx(ctx, opts)
 }
 
-// rowRefusal is one of the two that rest on a peer's row, and how that row shows it.
+// rowRefusal is one of those that rest on a peer's row, and how that row shows it.
 type rowRefusal struct {
 	name  string
 	ahead func(at *coord.DomainPosition)
@@ -125,6 +125,9 @@ var rowRefusals = []rowRefusal{
 		(*statelog.Runner).Truncated},
 	{"in a later generation", func(at *coord.DomainPosition) { at.Generation++ }, statelog.ErrGenerationPassed,
 		(*statelog.Runner).StreamIdentity},
+	// What the peer says itself is all there is, where the log no longer holds the record that its rows end at.
+	{"saying that the log diverged", func(at *coord.DomainPosition) { at.LogDiverged = true }, statelog.ErrLogTruncated,
+		(*statelog.Runner).Truncated},
 }
 
 // besidePeer is a node with a peer whose row shows what a case says.
@@ -210,7 +213,7 @@ func (p *besidePeer) keeps(when string, peers ...string) {
 	}
 }
 
-// eachRefusal runs f for both.
+// eachRefusal runs f for every one.
 func eachRefusal(t *testing.T, f func(t *testing.T, p *besidePeer)) {
 	t.Helper()
 	for _, r := range rowRefusals {
@@ -224,7 +227,8 @@ func eachRefusal(t *testing.T, f func(t *testing.T, p *besidePeer)) {
 // A REFUSAL OUTLIVES A RESTART BESIDE THE ROW IT RESTS ON, unreadable by then, and says that it goes by what that row said, and
 // when. It ends once the row says otherwise, with which nothing of it is kept, or once its node is evicted.
 //
-// Mutations: keep nothing; don't read it at a start; keep it once the row says otherwise; leave out of the refusal what it goes by.
+// Mutations: keep nothing, or not that the peer says the log diverged; don't read it at a start; keep it once the row says
+// otherwise; leave out of the refusal what it goes by.
 func TestARefusalOverAPeersRowOutlivesARestartBesideItUnreadable(t *testing.T) {
 	t.Parallel()
 	eachRefusal(t, func(t *testing.T, p *besidePeer) {
@@ -311,7 +315,7 @@ func TestARefusalSaysWhenTheRowItRestsOnSaidSo(t *testing.T) {
 // a row that reads again and is level leaves nothing behind.
 //
 // Mutations: ask the log alone beside such a row; keep which eviction it was in memory alone, or not at all; drop what is kept while
-// that is remembered; say nothing of what a new eviction gives up.
+// that is remembered; say nothing of what a new eviction gives up; remember it once the row is gone.
 func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	t.Parallel()
 	p := startsBesideAPeer(t, rowRefusals[1])
@@ -377,6 +381,22 @@ func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	p.keeps("once its row reads again and is level")
 	if remembered() {
 		t.Error("once its row reads again and is level the node remembers that it spoke against its eviction")
+	}
+
+	p.says("node-x", true)
+	p.beats()
+	unreadRow(t, p.back, "node-x", true)
+	p.beats()
+	if !remembered() {
+		t.Fatal("the premise: beside its row unreadable the node remembers that it spoke against its eviction")
+	}
+	if err := rowsBucket(t, p.back).Purge(t.Context(), coord.PositionKey("node-x")); err != nil {
+		t.Fatal(err)
+	}
+	p.beats()
+	p.keeps("once its row is gone")
+	if remembered() {
+		t.Error("once its row is gone the node remembers that it spoke against its eviction")
 	}
 }
 
