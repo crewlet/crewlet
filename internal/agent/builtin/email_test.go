@@ -162,6 +162,13 @@ func newMails(t *testing.T) *mails {
 		}
 		return holds(ctx, run, held)
 	}
+	words := deps.Emails.Words
+	deps.Emails.Words = func(ctx context.Context, run, of string) error {
+		if err := m.begin("Words"); err != nil {
+			return err
+		}
+		return words(ctx, run, of)
+	}
 	deps.Emails.Chart = mailChart{m, deps.Emails.Chart.(artifactChart)}
 	m.kept, m.plans = newKeptSessions(t), &followUpLedger{pending: map[string][]executordomain.FollowUp{}}
 	deps.Sessions, deps.FollowUps = m.kept.deps(), m.plans.deps()

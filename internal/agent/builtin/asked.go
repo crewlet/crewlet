@@ -47,7 +47,7 @@ func AskedOf(turn *turnctx.Turn, woke Woke, heard prefetch.Heard, fire *types.Fo
 		return types.TurnAsked{}
 	}
 	// AN AGENT'S EARLIER MESSAGES ARE NO ORDER EITHER where an outsider's words came with its work.
-	if w := turn.WorkingFor; w != nil && w.WordsOf != "" && !byPeople(turn, []string{turn.Requester}) {
+	if turn.WordsOf() != "" && !byPeople(turn, []string{turn.Requester}) {
 		heard.Asker, heard.Others = "", heard.Asker+"\n\n"+heard.Others
 	}
 	apart := ""
@@ -89,7 +89,7 @@ func (s SaidSince) to(ctx context.Context, turn *turnctx.Turn) ([]Said, error) {
 	if err != nil {
 		return nil, err
 	}
-	if w := turn.WorkingFor; w != nil && w.WordsOf != "" {
+	if turn.WordsOf() != "" {
 		for i := range said {
 			said[i].Orders = byPeople(turn, said[i].By)
 		}

@@ -388,6 +388,9 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// Fresh per segment too: an atlas record cites a call this
 			// segment made.
 			Seen: turnctx.NewSeen(),
+			// AND WHOSE WORDS FROM OUTSIDE IT IS SHOWN from here on, beside
+			// those that its carrier brings.
+			OutsideWords: turnctx.NewOutsideWords(),
 			// The turn's deadline, for the runs it launches to carry.
 			Deadline: t.deadline,
 			// Both off the pinned epoch, so a colleague lookup mid-turn

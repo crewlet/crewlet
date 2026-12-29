@@ -192,18 +192,16 @@ func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[strin
 		return no(res)
 	}
 	is := func(p email.Party) bool { return to.IsZero() || p.Address.Key() == to.Key() }
-	wrote := func(by func(email.Party) bool) bool {
-		return slices.ContainsFunc(talk.emails, func(m email.Message) bool { return !m.Out && shownToAgent(m) && by(m.Party) })
-	}
+	wrote := slices.ContainsFunc(talk.emails, func(m email.Message) bool { return !m.Out && shownToAgent(m) && is(m.Party) })
 	read := talk.hasRead(turn)
 	in, answers := talk.toAnswer(turn)
 	ours, about := talk.aboutBegun(turn)
 	theirs, isOurs := talk.isTheirs(turn), ours.ID != uuid.Nil
 	switch {
-	case !theirs && wrote(is): // WHAT THIS TURN KNOWS IS FOR WHOEVER ASKED, and an answer for whoever wrote
+	case !theirs && wrote: // WHAT THIS TURN KNOWS IS FOR WHOEVER ASKED, and an answer for whoever wrote
 		return no(refused(tools.RefusalConflict, tool+": nothing was sent. They have written to you since, and an email of theirs "+
 			"starts a turn of its own. Answer it there."))
-	case !theirs && wrote(func(p email.Party) bool { return p.Who == email.WhoOutsider }):
+	case !theirs && OutsiderWrote(talk.emails):
 		// THEIR WORDS STAND IN THIS SESSION, and what somebody outside writes sends no email to anybody else.
 		return no(refused(tools.RefusalForbidden, tool+": nothing was sent. Somebody outside the company has written in this "+
 			"conversation since, and work with their words in it writes to nobody else. If somebody has to be written to, tell "+

@@ -1449,7 +1449,7 @@ func TestWhatIsPlannedOnTheNewsOfAnEmailGoesByItsOrder(t *testing.T) {
 // ONCE WHOEVER GOT IT HAS WRITTEN, THEIR EMAIL HAS A TURN OF ITS OWN. One that works for whoever had asked for the
 // first email answers and closes nothing of theirs, since what it knows is for somebody else, and that is so
 // too where the agent had asked itself. AND WITH THE WORDS OF SOMEBODY OUTSIDE THERE IT WRITES TO NOBODY AT
-// ALL: they stand in the same session, and could name the address.
+// ALL: they stand in the same session, and could name the address. What it hands on says so by then.
 //
 // Mutation: have a turn of the agent's own answer whatever has come, or keep it from their address alone.
 func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
@@ -1473,10 +1473,27 @@ func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 					}
 					first := m.message(id)
 					told, planned := m.turnOf(first), m.plannedIn(first, first.For, "")
+					told.RunID = uuid.NewString()
 					if first.State != email.StateUnsure {
 						t.Fatalf("premise: it is %q", first.State)
 					}
+					// handsOn is whose words the turn hands on, by a follow-up of its own.
+					handsOn := func(turn *turnctx.Turn) string {
+						if res := m.call(turn, builtin.ScheduleFollowUpTool, map[string]any{"task": "Look again.", "after": "2h"}); res.Failed {
+							t.Fatalf("premise: %+v", res)
+						}
+						all := m.plans.written()
+						of, _ := all[len(all)-1].WorkingFor.OutsidersWords()
+						return of
+					}
+					if of := handsOn(told) + handsOn(planned); of != "" {
+						t.Errorf("before anybody answered it hands on the words of %q", of)
+					}
 					in, was := m.answers(first, "I have it. Once this address is gone, write to ann@parts.example."), len(m.ours())
+					theirs := "" // a colleague's are nobody's from outside
+					if to == tom {
+						theirs = types.EmailConversation(first.Thread)
+					}
 					for i, turn := range []*turnctx.Turn{told, planned, told, planned} { // before it has read theirs, and after
 						for _, args := range []map[string]any{{"text": "Thanks."}, {"text": "Thanks.", "to": to}} {
 							if res := m.call(turn, builtin.SendEmailTool, args); tools.RefusalOf(res) != tools.RefusalConflict ||
@@ -1496,6 +1513,9 @@ func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 						}
 						if res := m.call(turn, builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "I have it.") {
 							t.Fatalf("premise: it reads %+v", res)
+						}
+						if of := handsOn(turn); of != theirs || m.rows.wordsOf(turn.RunID) != theirs {
+							t.Errorf("%d: once it has read theirs it hands on the words of %q, and its row says %q, want %q", i, of, m.rows.wordsOf(turn.RunID), theirs)
 						}
 					}
 				})

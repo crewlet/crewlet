@@ -87,8 +87,8 @@ func TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling(t *testing.T) {
 // THE WORDS IT CAME WITH BOUND NOTHING AND STAY ON THE CEILING, beside whomever it is held to.
 //
 // Mutation: read the turn's requester before its carrier, and the turn a
-// meet's call started for mallory uses the calling agent's every app; or drop the words, and
-// what it hands on has none.
+// meet's call started for mallory uses the calling agent's every app; or drop the words, those
+// that came with it or those that it was shown since, and what it hands on has none.
 func TestAHandedOnTurnIsHeldToWhoeverItCarried(t *testing.T) {
 	t.Parallel()
 	asked := &atomic.Int64{}
@@ -142,15 +142,35 @@ func TestAHandedOnTurnIsHeldToWhoeverItCarried(t *testing.T) {
 		if err != nil || with.WordsOf != of || with.Seat != "ops-bot" {
 			t.Errorf("%s, with an outsider's words: the ceiling has the words of %q (%v), want %q", name, with.WordsOf, err, of)
 		}
+		// AND THE SAME WHERE THE TURN WAS SHOWN THEM SINCE IT BEGAN.
+		since := turn(tc.w)
+		since.OutsideWords = turnctx.NewOutsideWords()
+		since.OutsideWords.Came(of)
+		if got, err := composeCeiling(t.Context(), since, "ops-bot", r); err != nil || !reflect.DeepEqual(got, with) {
+			t.Errorf("%s, shown an outsider's words: the turn is held to %+v (%v), want %+v", name, got, err, with)
+		}
 		with.WordsOf, with.Seat = c.WordsOf, c.Seat
 		if !reflect.DeepEqual(with, c) {
 			t.Errorf("%s: the turn is held to %+v with an outsider's words and to %+v without", name, with, c)
 		}
 	}
-	// A TURN NO HAND-ON WOKE reads its requester as before: the asking agent.
-	if c, err := composeCeiling(t.Context(), turn(nil), "ops-bot", r); err != nil ||
-		c.Kind != authz.CeilingRequester || c.Principal.Seat != "agent-asker" {
-		t.Errorf("a turn no hand-on woke is held to %+v (%v), want the requester it names", c, err)
+	// A TURN NO HAND-ON WOKE reads its requester as before: the asking agent, and a stranger where nobody
+	// knows who sent it, each with the words that it was shown.
+	words := types.EmailConversation(outsidersThread)
+	for kind, tn := range map[authz.CeilingKind]*turnctx.Turn{
+		authz.CeilingRequester: opsBotTurn("agent-asker"), authz.CeilingStranger: opsBotTurn(""), authz.CeilingNone: opsBotTurn(""),
+	} {
+		if kind == authz.CeilingStranger {
+			tn.Senders = []types.CanonicalIdentity{{ExternalID: "U0NOBODY", Platform: "slack"}}
+		}
+		tn.OutsideWords = turnctx.NewOutsideWords()
+		for _, of := range []string{"", words} {
+			tn.OutsideWords.Came(of)
+			c, err := composeCeiling(t.Context(), tn, "ops-bot", r)
+			if err != nil || c.Kind != kind || c.WordsOf != of || kind == authz.CeilingRequester && c.Principal.Seat != "agent-asker" {
+				t.Errorf("a turn no hand-on woke, shown the words of %q, is held to %+v (%v), want a %s", of, c, err, kind)
+			}
+		}
 	}
 }
 

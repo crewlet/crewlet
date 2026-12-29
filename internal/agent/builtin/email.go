@@ -85,7 +85,8 @@ type EmailDeps struct {
 }
 
 func (d EmailDeps) serves() bool {
-	return d.Book != nil && d.On != nil && d.Finish != nil && d.Receiver != nil && d.Past.Chart != nil && d.Past.Holds != nil
+	return d.Book != nil && d.On != nil && d.Finish != nil && d.Receiver != nil && d.Past.Chart != nil && d.Past.Holds != nil &&
+		d.Past.Words != nil
 }
 
 // isOff is whether the company has no email now.
@@ -180,6 +181,11 @@ func (d EmailDeps) talk(ctx context.Context, turn *turnctx.Turn, tool string) (m
 	}
 	if refusal := d.Past.hold(ctx, turn, heldOf(t.emails), tool); refusal != nil {
 		return mailTalk{}, refusal
+	}
+	if OutsiderWrote(t.emails) {
+		if refusal := d.Past.comes(ctx, turn, types.EmailConversation(t.thread), tool); refusal != nil {
+			return mailTalk{}, refusal
+		}
 	}
 	return t, nil
 }
