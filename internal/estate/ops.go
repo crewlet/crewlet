@@ -609,16 +609,16 @@ var (
 	}
 )
 
-// Served is which halves a data node's copy runs natively, as a seat's
-// admission asks it ([Router.Serves]).
+// Served is which of Worklet, Doclet and Chatlet a data node answers for, as a
+// seat's admission asks it ([Router.Serves]).
 type Served struct {
 	Tracker bool
 	Pages   bool
 
-	// Chat is the engine's own chat. FALSE ON A COPY WHOSE COMPANY KEEPS NO
-	// CHATLET, which serves no chat operation either — so a seat whose
-	// company does waits for a copy that answers true rather than attaching
-	// to one whose every chat call would be answered "not here".
+	// Chat is the engine's own chat. Every data node holds all three once it has
+	// met its company, so each is false only before that — and a seat waits for a
+	// copy that answers true rather than attaching to one whose every call would
+	// be answered "not here".
 	Chat bool
 }
 

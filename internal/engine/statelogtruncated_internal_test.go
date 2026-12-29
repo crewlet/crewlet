@@ -299,8 +299,8 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := s.truncation(t.Context(), running, truncationReading{
-				rows: tc.rows, at: at, first: tc.first, last: tc.last, standing: tc.standing, looks: &peerLooks{},
+			got, _, err := s.truncation(t.Context(), running, truncationReading{
+				register: registerRows{read: tc.rows}, at: at, first: tc.first, last: tc.last, standing: tc.standing, looks: &peerLooks{},
 			})
 			if err != nil {
 				t.Fatalf("truncation: %v", err)
@@ -337,7 +337,7 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 		} {
 			rows := peer(end-1, named(step.record))
 			rows[0].At = beat.Add(step.after)
-			got, err := s.truncation(step.ctx, running, truncationReading{rows: rows, at: at, last: end, looks: &looks})
+			got, _, err := s.truncation(step.ctx, running, truncationReading{register: registerRows{read: rows}, at: at, last: end, looks: &looks})
 			if (err != nil) != step.failing || (got != nil) != step.finds {
 				t.Fatalf("beat %d, %s: truncation = %+v, %v", i, step.says, got, err)
 			}
@@ -356,8 +356,8 @@ func TestWhichPeersHoldWhatTheLogLost(t *testing.T) {
 			ask := func(rows []coord.NodePositions, last uint64) *statelog.Truncation {
 				t.Helper()
 				rows[0].At = time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
-				got, err := s.truncation(t.Context(), running, truncationReading{
-					rows: rows, at: at, first: tc.first, last: last, looks: &looks})
+				got, _, err := s.truncation(t.Context(), running, truncationReading{
+					register: registerRows{read: rows}, at: at, first: tc.first, last: last, looks: &looks})
 				if err != nil {
 					t.Fatalf("%s: %v", tc.says, err)
 				}
@@ -391,11 +391,11 @@ func TestAFindingIsAskedAboutPastAnAnswerFromBeforeIt(t *testing.T) {
 	}
 	at, looks := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC), peerLooks{}
 	looks.settle("node-peer", at)
-	got, err := s.truncation(t.Context(), running, truncationReading{
-		rows: []coord.NodePositions{{NodeID: "node-peer", At: at, Domains: map[string]coord.DomainPosition{
+	got, _, err := s.truncation(t.Context(), running, truncationReading{
+		register: registerRows{read: []coord.NodePositions{{NodeID: "node-peer", At: at, Domains: map[string]coord.DomainPosition{
 			worklet.Domain{}.Name(): {Seq: stats.LastSeq, Generation: running.runner.Committed().Generation,
 				StreamCreatedAt: running.runner.KeyedTo(), CheckpointStoredAt: stored.Add(time.Second)},
-		}}},
+		}}}},
 		at: running.runner.Committed(), last: stats.LastSeq + 1, looks: &looks,
 		standing: &statelog.Truncation{Peer: "node-peer", Seq: stats.LastSeq, Last: stats.LastSeq - 1},
 	})

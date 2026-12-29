@@ -139,7 +139,8 @@ func namesIn(root string) (map[string][]string, read, error) {
 		}
 		names, count := namesInGo, &files.engine
 		switch base := path.Base(rel); {
-		case strings.HasSuffix(base, "_test.go"), strings.Contains(base, ".test."), strings.HasPrefix(base, "testing."):
+		case strings.HasSuffix(base, "_test.go"), strings.Contains(base, ".test."), strings.HasPrefix(base, "testing."),
+			strings.HasPrefix(base, "testkit."):
 			return nil
 		case strings.HasPrefix(rel, "dashboard/src/") && (strings.HasSuffix(base, ".ts") || strings.HasSuffix(base, ".tsx")):
 			names, count = namesInScript, &files.dashboard

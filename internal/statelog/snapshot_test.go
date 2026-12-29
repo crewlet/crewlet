@@ -49,6 +49,9 @@ type snapHarness struct {
 	// them apart is a donor that was restarted onto a rebuilt stream.
 	created time.Time
 
+	// copied is what happens to the health once a take has copied the rows, nil for nothing.
+	copied func(*statelog.Health)
+
 	// asked is whether a peer needs more than the newest snapshot, nil for nobody.
 	asked func(newest statelog.Manifest) bool
 }
@@ -135,7 +138,12 @@ func (h *snapHarness) rebuildWith(interval time.Duration, domains ...statelog.Do
 	for _, d := range domains {
 		registered = append(registered, statelog.Registered{
 			Domain: d, Spec: specOf(d),
-			Health: func() statelog.Health { return h.health },
+			Health: func() statelog.Health {
+				if part, _ := filepath.Glob(filepath.Join(h.dir, "*.part.db")); h.copied != nil && len(part) > 0 {
+					h.copied(&h.health)
+				}
+				return h.health
+			},
 		})
 	}
 	s, err := statelog.NewSnapshotter(statelog.SnapshotDeps{
@@ -292,6 +300,40 @@ func TestADonorScrubsItsOwnTablesBeforeItOffersAnything(t *testing.T) {
 	}
 }
 
+// ROWS THAT ARE REPLACED WHILE A TAKE COPIES THEM leave the last snapshot in place and no other: what the copy holds can be
+// the donor's already, or what a question that opened meanwhile is about.
+//
+// Mutation: ask before the copy alone.
+func TestASnapshotOfRowsReplacedMeanwhileIsThrownAway(t *testing.T) {
+	t.Parallel()
+	for want, happens := range map[statelog.SkipReason]func(*statelog.Health){
+		statelog.SkipUnjudged:   func(h *statelog.Health) { h.Unjudged = true },
+		statelog.SkipReadBefore: func(h *statelog.Health) { h.ReadBefore = true },
+	} {
+		t.Run(string(want), func(t *testing.T) {
+			t.Parallel()
+			h := newSnapHarness(t)
+			first, err := h.snap.Take(t.Context())
+			if err != nil {
+				t.Fatalf("the first take: %v", err)
+			}
+			h.clock, h.copied = h.clock.Add(48*time.Hour), happens
+			_, err = h.snap.Take(t.Context())
+			if why, _ := statelog.Skipped(err); why != want {
+				t.Errorf("a take whose rows were replaced meanwhile ends in %v, want it skipped as %q", err, want)
+			}
+			names := []string{}
+			left, err := os.ReadDir(h.dir)
+			for _, file := range left {
+				names = append(names, file.Name())
+			}
+			if err != nil || len(names) != 2 || !slices.Contains(names, first.Artifact) {
+				t.Errorf("it leaves %q (%v), want the first snapshot and its manifest alone", names, err)
+			}
+		})
+	}
+}
+
 // EVERY PRECONDITION PUBLISHES ITS OWN REASON.
 //
 // A fleet that has silently stopped snapshotting is invisible until a node
@@ -339,6 +381,14 @@ func TestEverySnapshotPreconditionSaysWhyItSkipped(t *testing.T) {
 		"the log diverged from its rows": {
 			arrange: func(h *snapHarness) { h.health.LogDiverged = true },
 			want:    statelog.SkipLogDiverged,
+		},
+		"it had read more than its rows and the log hold": {
+			arrange: func(h *snapHarness) { h.health.ReadBefore = true },
+			want:    statelog.SkipReadBefore,
+		},
+		"nothing has judged the rows a snapshot brought": {
+			arrange: func(h *snapHarness) { h.health.Unjudged = true },
+			want:    statelog.SkipUnjudged,
 		},
 		// DRAINED AND LEVEL, as a caught-up node is for a stall grace after its
 		// peer's reanchor: a copy would take the room that peer's snapshot needs.

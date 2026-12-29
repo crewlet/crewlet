@@ -69,9 +69,6 @@ func TestARegistryIsNeverNil(t *testing.T) {
 	if driver == nil {
 		t.Fatal("Status returned nil")
 	}
-	if got := driver.Backends(); len(got) != 0 {
-		t.Fatalf("a company with no chat backend drives %v", got)
-	}
 	session := driver.Begin(
 		context.Background(), "ceo", "turn-1", "plan", map[string]string{
 			"transport": "slack", "channel": "C1", "ts": "p1",

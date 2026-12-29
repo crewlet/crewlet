@@ -143,7 +143,7 @@ func newChatAnswerRig(t *testing.T) *chatAnswerRig {
 	// CHATLET'S ACTOR IS A HANDLE, which the company's registry answers as
 	// one, as every node's does for the engine's own surfaces: a reply's
 	// writer is the seat it resolves to (sandbox.Reply.Writer).
-	reg := notify.NewRegistry(o, nil, chatlet.Source)
+	reg := notify.NewRegistry(o, chatlet.Source)
 	rig.dispatch = &engine.Dispatcher{
 		// THE NODE'S PROMPTS AND PARTIES, which a reply is labelled by as its
 		// trigger was.
@@ -223,7 +223,7 @@ func (rig *chatAnswerRig) chatletWake(t *testing.T, author, body string) *events
 		}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	reg := notify.NewRegistry(rig.org, nil, chatlet.Source)
+	reg := notify.NewRegistry(rig.org, chatlet.Source)
 	svc, err := notify.New(notify.Options{
 		Queue:    q,
 		Registry: func() *notify.Registry { return reg },

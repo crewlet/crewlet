@@ -86,17 +86,8 @@ func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 		endsInABarrier(t, running)
 	}
 	s.publishPositions(t.Context())
-	domains := make([]statelog.Registered, 0)
-	for _, r := range s.registered() {
-		domains = append(domains, r)
-	}
-	snap, err := statelog.NewSnapshotter(statelog.SnapshotDeps{Domains: domains, File: s.estate(),
-		Dir:    n.node.Store.SnapshotDirFor(),
-		NodeID: n.node.Node.ID, EngineVersion: "v0.0.0-test", Interval: 24 * time.Hour,
-		Recipients: func(context.Context) (int, error) { return 1, nil }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	snap := donatesTo(t, s, n.node.Store.SnapshotDirFor())
+	var err error
 	defer func() {
 		if t.Failed() {
 			t.Logf("its snapshot: %v", err)
@@ -112,6 +103,22 @@ func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 	}
 	s.publishPositions(t.Context())
 	stopNode(e, back)
+}
+
+// donatesTo is a snapshotter of s's rows into dir that counts one other node.
+func donatesTo(t *testing.T, s *stateLog, dir string) *statelog.Snapshotter {
+	t.Helper()
+	domains := make([]statelog.Registered, 0)
+	for _, r := range s.registered() {
+		domains = append(domains, r)
+	}
+	snap, err := statelog.NewSnapshotter(statelog.SnapshotDeps{Domains: domains, File: s.estate(), Dir: dir, NodeID: s.nodeID,
+		EngineVersion: "v0.0.0-test", Interval: 24 * time.Hour,
+		Recipients: func(context.Context) (int, error) { return 1, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
 }
 
 // endsInABarrier is one linearizable read of a log, whose barrier is then the last record there: so ends every log that
@@ -299,6 +306,45 @@ func remembersAsked(t *testing.T, e *Engine) bool {
 	return known[worklet.Domain{}.Stream().Name].Unread != nil
 }
 
+// A QUESTION OVER THE NODE'S OWN ROW WAITS FOR SOMEBODY, also where the log is whole and a snapshot of its reads: the node writes
+// over that row, so nothing else ever says what it held.
+//
+// Mutations: take a snapshot's word for the row's; forget which of them couldn't be read.
+func TestAQuestionOverTheNodesOwnRowStaysOverItsRestarts(t *testing.T) {
+	t.Parallel()
+	for name, snapshot := range map[string]bool{"beside a snapshot that reads": true, "with no snapshot": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			n := readsPastACopy(t)
+			n.drops(t, true)
+			if !snapshot {
+				n.forgetsSnapshots(t)
+			}
+			SeedStore(t, &n.node)
+			e, back := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) { unreadRow(t, back, n.node.Node.ID, false) })
+			for i, start := range []string{"started", "started again", "and once more"} {
+				if i > 0 {
+					stopNode(e, back)
+					e, back = bootNode(t, &n.node, n.cfg)
+				}
+				s := e.core.Load().log
+				running := s.Domain(worklet.Domain{}.Name())
+				waitUntil(t, 20*time.Second, "the loop to read the log to its end", running.runner.Drained)
+				s.publishPositions(t.Context())
+				lost := running.runner.LostRead()
+				if lost == nil || lost.By != statelog.WitnessRegister || lost.Unread == "" {
+					t.Fatalf("%s the node asks %+v, want the question over its row", start, lost)
+				}
+				if err := running.runner.StreamIdentity(); !errors.Is(err, statelog.ErrReadBefore) ||
+					!strings.Contains(err.Error(), "its row in the positions register") || strings.Contains(err.Error(), "repair that file") {
+					t.Fatalf("%s the refusal says %v, want its row named and no file to repair", start, err)
+				}
+			}
+			stopNode(e, back)
+		})
+	}
+}
+
 // A NODE THAT HAD READ MORE THAN ITS ROWS AND THE LOG NOW REACH ANSWERS NOTHING FROM THEM until somebody decides, by
 // whichever witness is left, and says which: its database was lost and the log came back from an older copy. Served, it
 // would give the numbers of the records that are gone out again, and nobody would hear of them.
@@ -328,6 +374,11 @@ func TestANodeAsksWhereItHadReadMoreThanIsLeft(t *testing.T) {
 			n.drops(t, true)
 			n.spoils(t)
 		}, statelog.WitnessSnapshot, true},
+		"its row in the register can't be read": {func(t *testing.T, n *lostRead) {
+			n.brokerBack(t)
+			n.drops(t, true)
+			n.forgetsSnapshots(t)
+		}, statelog.WitnessRegister, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -336,7 +387,11 @@ func TestANodeAsksWhereItHadReadMoreThanIsLeft(t *testing.T) {
 			if c.witness != statelog.WitnessNode {
 				SeedStore(t, &n.node)
 			}
-			e, back := bootNode(t, &n.node, n.cfg)
+			e, back := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
+				if c.unread && c.witness == statelog.WitnessRegister {
+					unreadRow(t, back, n.node.Node.ID, false)
+				}
+			})
 			s, tracker := e.core.Load().log, worklet.Domain{}.Name()
 			running := s.Domain(tracker)
 			lost := running.runner.LostRead()
@@ -366,7 +421,7 @@ func TestANodeAsksWhereItHadReadMoreThanIsLeft(t *testing.T) {
 			e, back = bootNode(t, &n.node, n.cfg)
 			s = e.core.Load().log
 			running = s.Domain(tracker)
-			if again := running.runner.LostRead(); again == nil || (again.Unread != "") != c.unread {
+			if again := running.runner.LostRead(); again == nil || (again.Unread != "") != c.unread || c.unread && again.By != c.witness {
 				t.Fatalf("started again, the node asks %+v, want what it asked before", again)
 			}
 			s.publishPositions(t.Context())
@@ -376,6 +431,9 @@ func TestANodeAsksWhereItHadReadMoreThanIsLeft(t *testing.T) {
 			names := lost.Read.String()
 			if c.unread {
 				names = "can't be read"
+				if c.witness == statelog.WitnessRegister {
+					names = "couldn't be read"
+				}
 			}
 
 			goesOnWithoutTheFirst(t, e)
