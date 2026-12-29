@@ -204,8 +204,10 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	}
 	ask.Discard = true
 	plan, err := e.Reanchor(t.Context(), ask)
-	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != before.Generation || plan.ReadBefore == nil {
-		t.Fatalf("the answer = %+v (%v), want case %s in generation %d", plan, err, statelog.ReanchorServed, before.Generation)
+	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != before.Generation || plan.ReadBefore == nil ||
+		plan.ReadBefore.String() != lost.Read.String() {
+		t.Fatalf("the answer = %+v (%v), want case %s in generation %d, naming %s", plan, err, statelog.ReanchorServed,
+			before.Generation, lost.Read)
 	}
 	if again := running.runner.LostRead(); again != nil {
 		t.Fatalf("answered, it asks %+v", again)
