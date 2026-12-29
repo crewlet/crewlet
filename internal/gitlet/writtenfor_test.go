@@ -327,7 +327,7 @@ func TestAnOpenAPushAMergeAndAnEnqueueCarryWhomTheyWereMadeForWhateverTheyWake(t
 // somebody gives it another title. So a seat that ada's comment wakes takes the title for something it read.
 //
 // Mutations, each red: say it of who writes the record; keep it off the open's row, the push's or the edit's;
-// or keep it when somebody else gives the change its title.
+// keep it when somebody else gives the change its title; or leave it off the notice.
 func TestACodeRecordSaysWhoseWordsItsChangesTitleIs(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -339,13 +339,15 @@ func TestACodeRecordSaysWhoseWordsItsChangesTitleIs(t *testing.T) {
 		t.Helper()
 		said := saying(repo, change, ada, "", "Look at the retry loop.")
 		said.Comment.Mentions = []string{"cto"}
-		payload, err := gitlet.DecodeMutation(n.recordAt(converse(t, w, said).Position))
-		if err != nil {
-			t.Fatal(err)
+		_, _, routed := wakesOf(t, feedRecord(t, n, converse(t, w, said).Position))
+		if len(routed) == 0 {
+			t.Fatalf("%s: ada's comment wakes nobody, want whom she names", what)
 		}
-		routings := gitlet.RoutingsOf(payload)
-		if len(routings) != 1 || routings[0].TitleFromOutside != want {
-			t.Errorf("%s: ada's comment is routed %+v, want it to say %v of the title", what, routings, want)
+		for _, r := range routed {
+			if r.SubjectFromOutside != want {
+				t.Errorf("%s: %s hears of ada's comment that an outsider's words are in the title: %v, want %v", what, r.To.Handle,
+					r.SubjectFromOutside, want)
+			}
 		}
 	}
 	repo := changeRepo(t, n, "titled")
