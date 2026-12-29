@@ -200,6 +200,7 @@ function mount(
             extra.access?.(access[1]!) ?? {
               kind: access[1],
               revision: "rev-1",
+              unconnected: false,
               syncing: false,
               options: [],
               seats: [],

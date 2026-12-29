@@ -69,6 +69,7 @@ const ACCESS = {
   kind: "robots",
   name: "Acme Robots",
   revision: "rev-3",
+  unconnected: false,
   syncing: false,
   options: [
     {

@@ -207,6 +207,7 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
       kind: "cloud",
       name: "Acme Cloud",
       revision: "rev-7",
+      unconnected: false,
       syncing: false,
       options,
       seats,

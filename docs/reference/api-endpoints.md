@@ -3186,6 +3186,7 @@ The agent's credential is never in the document or a request. The engine seals i
   "kind": "acme_tracker",
   "name": "Acme Tracker",
   "revision": "01J9...",
+  "unconnected": false,
   "syncing": false,
   "last_sync_at": "2026-10-29T17:02:11Z",
   "options": [{"lane": "acme_tracker", "live": true, "levels": [

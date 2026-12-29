@@ -113,7 +113,7 @@ type Answer struct {
 
 	// Unconnected is an integration that the company has no use of
 	// ([Unconnected]): an agent that is on waits for it.
-	Unconnected bool `json:"unconnected,omitempty"`
+	Unconnected bool `json:"unconnected"`
 
 	// Syncing is a sync in flight for this kind, started at StartedAt.
 	Syncing   bool      `json:"syncing"`

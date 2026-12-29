@@ -469,7 +469,7 @@ export interface AccessAnswer {
   /** The company document's entity tag; a save sends it back as If-Match. */
   revision: string;
   /** The company has the integration off, or never set it up: an agent that is on waits for it. */
-  unconnected?: boolean;
+  unconnected: boolean;
   syncing: boolean;
   started_at?: string;
   last_sync_at?: string;
