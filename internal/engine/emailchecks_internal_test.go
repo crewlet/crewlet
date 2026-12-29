@@ -536,27 +536,43 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 	})
 }
 
-// A FLOOD OF EMAILS WRITES ONE REFUSAL A MINUTE where a budget is used up, since how many come is for
-// strangers to say, and each stamp is a write to the store that the whole company shares.
+// A FLOOD OF EMAILS WRITES ONE REFUSAL A MINUTE where a budget is used up, or the part of it that whoever
+// writes has, since how many come is for strangers to say, and each stamp is a write to the store that the
+// whole company shares.
 //
-// Mutation: stamp the counter for each email.
+// Mutation: stamp the counter for each email, of the budget or of a part.
 func TestAFloodOfEmailsStampsAFullBudgetOnceAMinute(t *testing.T) {
 	t.Parallel()
-	r := newCheckRig(t, cappedEmailDoc("{day: 1000}", "{day: 800}"), map[string]llm.Provider{"big": plays(), "other": plays()})
-	r.spends(t, coord.EmailChecksScope, 800)
-	store, stamps := counted(r.fleet, nil)
-	r.e.backends.Fleet = store
-	now := budgetNow
-	r.e.clock = func() time.Time { return now }
-	for minute := 1; minute <= 3; minute++ {
-		for range 20 {
-			_, err := r.Ready(t.Context())
-			noWord(t, "one of many", err, noWordSpent)
-		}
-		if got := len(stamps.refused()); got != minute {
-			t.Errorf("after %d minutes of emails the counter was written %d times", minute, got)
-		}
-		now = now.Add(time.Minute)
+	in := func(isNew bool) func(r *checkRig) error {
+		return func(r *checkRig) error { _, _, err := r.In(t.Context(), letter(email.WhoOutsider, isNew)); return err }
+	}
+	for scope, tc := range map[string]struct {
+		full int
+		come func(r *checkRig) error
+	}{
+		"org":                    {1000, func(r *checkRig) error { _, err := r.Ready(t.Context()); return err }},
+		"email_checks":           {800, func(r *checkRig) error { _, err := r.Ready(t.Context()); return err }},
+		"email_checks_outsiders": {600, in(false)},
+		"email_checks_new":       {400, in(true)},
+	} {
+		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
+			r := newCheckRig(t, cappedEmailDoc("{day: 1000}", "{day: 800}"), map[string]llm.Provider{"big": plays(), "other": plays()})
+			r.spends(t, scope, tc.full)
+			store, stamps := counted(r.fleet, nil)
+			r.e.backends.Fleet = store
+			now := budgetNow
+			r.e.clock = func() time.Time { return now }
+			for minute := 1; minute <= 3; minute++ {
+				for range 20 {
+					noWord(t, "one of many", tc.come(r), noWordSpent)
+				}
+				if got := len(stamps.refused()); got != minute {
+					t.Errorf("after %d minutes of emails the counter was written %d times", minute, got)
+				}
+				now = now.Add(time.Minute)
+			}
+		})
 	}
 }
 

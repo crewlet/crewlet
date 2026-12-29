@@ -55,9 +55,17 @@ type emailChecks struct {
 	// heard is how the first and the second did at the last email they were asked about, nil where neither
 	// an answer nor a failure came since the test last looked.
 	heard [2]atomic.Pointer[emailHeard]
-	// stamped is the minute in which a full budget last heard that it turned an email away
-	// ([emailChecker.Ready]).
-	stamped atomic.Int64
+	// stamped is the minute in which each full budget last heard that it turned an email away, by the
+	// scope that a refusal of a [checkMeter] names.
+	stamped sync.Map
+}
+
+// isNews is whether the budget with this scope hears now that it turned an email away, which it does
+// once a minute.
+func (c *emailChecks) isNews(scope string, now time.Time) bool {
+	minute := now.Unix() / 60
+	last, _ := c.stamped.Swap(scope, minute)
+	return last != minute
 }
 
 // of is how the first or the second model was tried.

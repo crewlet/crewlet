@@ -49,6 +49,9 @@ type checkMeter struct {
 		PostChargeSeat(ctx context.Context, seat string, tokens int, windows coord.Windows) (coord.Usage, error)
 	}
 	shares []checkShare
+	// isNews is whether the budget with this scope is to hear now that it turned an email away
+	// ([emailChecks.isNews]).
+	isNews func(scope string) bool
 }
 
 // checkShare is a share that a question counts in, by the scope of its counter, with what may be
@@ -68,7 +71,8 @@ const checksBudget = "agent"
 func (c emailChecker) meter(company *Company, of checkFor) checkMeter {
 	m := checkMeter{fleet: c.e.backends.Fleet,
 		meter: &meter{budgets: c.e.budgets(), agentScope: coord.EmailChecksScope, basis: basisOf(company, nil),
-			clock: c.e.budgetClock}}
+			clock: c.e.budgetClock},
+		isNews: func(scope string) bool { return c.e.email.checks.isNews(scope, c.e.now()) }}
 	m.basis.seat = EmailCheckCaps(company.Config, book.ShareAll)
 	for _, share := range book.Parts() {
 		if !slices.Contains(of.shares, share) {
@@ -121,17 +125,19 @@ func (m checkMeter) room(ctx context.Context) error {
 	return nil
 }
 
-// Refused is [meter.Refused]. A refusal past a share is recorded here, on the counter of that share,
-// which a [meter] doesn't know.
+// Refused is [meter.Refused], where a budget hears of what it turned away ONCE A MINUTE: how many emails
+// come is for strangers to say, and each stamp is a write that all nodes share. A refusal past a share is
+// recorded here, on the counter of that share, which a [meter] doesn't know.
 func (m checkMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool) {
 	full, found := m.standing()
+	if !found || !m.isNews(full.Scope) {
+		return full, found
+	}
 	i := slices.IndexFunc(m.shares, func(s checkShare) bool { return s.scope == full.Scope })
-	if !found || i < 0 {
+	if i < 0 {
 		return m.meter.Refused(ctx)
 	}
-	if m.claim(full) {
-		m.stamp(ctx, full.Scope, m.shares[i].caps, full.Period, full.Window)
-	}
+	m.stamp(ctx, full.Scope, m.shares[i].caps, full.Period, full.Window)
 	return full, true
 }
 
