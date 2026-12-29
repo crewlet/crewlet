@@ -47,7 +47,7 @@ func (p PeerShown) Same(other PeerShown) bool {
 // Readmission is the last word of a log on a node, where that readmits it.
 type Readmission struct {
 	// Seq and When name the record, by the broker's instant. At is where the node's row had it as the record was written, nil
-	// where the register couldn't be read then, and zero where it held no such row.
+	// where that row couldn't be read then, whatever it had last said, and zero where the register held none.
 	Seq  uint64
 	When time.Time
 	At   *coord.DomainPosition
@@ -65,7 +65,7 @@ func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 		return nil, err
 	}
 	out := &Readmission{Seq: last.seq, When: last.at.UTC()}
-	if p := last.names; p != nil {
+	if p := last.names; p != nil && p.SaidAt.IsZero() {
 		out.At = &coord.DomainPosition{StreamCreatedAt: p.StreamCreatedAt, Generation: p.Generation, Seq: p.Seq,
 			CheckpointStoredAt: p.StoredAt, OpenerSeq: p.OpenerSeq, OpenerStoredAt: p.OpenerStoredAt}
 	}

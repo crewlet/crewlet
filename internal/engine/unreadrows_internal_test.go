@@ -383,6 +383,53 @@ func TestAnEvictionBesideAnUnreadableRowNamesWhatThatRowLastSaid(t *testing.T) {
 	}
 }
 
+// A LAST WORD IS NAMED ONLY ON A LOG THAT IT NAMES, since a node may know no more of it after a restart: there an eviction says that it
+// doesn't know, never that the node stood at no record. AND A READMISSION GOES BY NONE, though the row went bad as it was written.
+//
+// Mutations: name a place on every log; take the last word in a readmission's record for where the node stood.
+func TestALastWordIsNamedWhereItSaysOneAndOutdatesNothing(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	known, unknown := s.Domain(worklet.Domain{}.Name()), s.Domain(doclet.Domain{}.Name())
+	readsOne(t, known)
+	s.publishPositions(t.Context())
+	standsX(t, n.back, e.id, false)
+	s.publishPositions(t.Context()) // reads that row
+	unreadRow(t, n.back, "node-x", false)
+	name := known.domain.Name()
+	s.rowsRead.Lock()
+	row := s.lastRows["node-x"]
+	row.Domains = map[string]coord.DomainPosition{name: row.Domains[name]}
+	s.lastRows["node-x"] = row
+	s.rowsRead.Unlock()
+
+	if at, err := s.lastStandsOn(known.domain)(t.Context(), "node-x"); err != nil || at.Seq == 0 || at.SaidAt.IsZero() {
+		t.Fatalf("on the log that its last word names node-x is at %+v (%v), want that place", at, err)
+	}
+	if at, err := s.lastStandsOn(unknown.domain)(t.Context(), "node-x"); !errors.Is(err, coord.ErrPositionsUnreadable) || at != (statelog.PeerStands{}) {
+		t.Errorf("on a log that its last word doesn't name node-x is at %+v (%v), want no place", at, err)
+	}
+
+	evictsX(t, e)
+	// PAST THE GATE'S OWN LOOK AT THE ROW, as one that goes bad right after it.
+	res := e.NodeGate().write(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "readmit-x"), By: gateOperator}, true)
+	if !res.Complete() {
+		t.Fatalf("node-x's readmission = %+v, want every log to hold it", res)
+	}
+	verifier, err := s.verifierFor(known.domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := statelog.ReadmittedOn(t.Context(), known.domain, known.domain.Stream(), statelog.StandingOf(known.log, verifier), "node-x")
+	if err != nil || back == nil || back.At != nil {
+		t.Errorf("the readmission reads as %+v (%v), want one that doesn't say where node-x stood", back, err)
+	}
+}
+
 // A LAST WORD PAST THE LOG'S END HOLDS NOTHING BACK: the log came back from an older copy, so the evicted node's row had it at a place that
 // the log doesn't reach. The eviction names that place, says what is given up with it, and ends the trim's wait. It stands while the row
 // can't be read, as the log grows past the place, and once the row reads again and says the same. Where the copy lacks a generation
@@ -428,7 +475,7 @@ func evictsPastTheEnd(t *testing.T, opened bool) {
 		t.Fatal(err)
 	}
 	at := row.Domains[name]
-	at.Seq, at.CheckpointStoredAt = ends()+4, time.Now().UTC()
+	at.Seq, at.CheckpointStoredAt = ends()+40, time.Now().UTC()
 	at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
 	row.Domains[name] = at
 	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
