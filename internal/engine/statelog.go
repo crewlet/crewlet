@@ -2726,11 +2726,11 @@ func namesArtefact(row coord.NodePositions) bool {
 //
 //  1. The appliers end: each pins a connection on the file to be replaced.
 //     Their waiters are told, so a read in flight refuses `behind`.
-//  2. The boot's own join ([Engine.join]).
-//  3. Each runner is re-keyed to the file's checkpoint
-//     ([statelog.Runner.Rejoined]) and its consumer reset there
-//     ([stateLog.resetConsumers]), even after a CURRENT join: the file may be
-//     an artefact an earlier rejoin installed and could not open.
+//  2. The boot's own join ([Engine.join]), and where that found no snapshot to take,
+//     a lone data node's own one ([Engine.goesBackAlone]).
+//  3. Each runner is re-keyed to the file's checkpoint ([statelog.Runner.Rejoined])
+//     and its consumer reset there ([stateLog.resetConsumers]), even after a CURRENT
+//     join: the file may be an artefact an earlier rejoin installed and couldn't open.
 //  4. The appliers start again whatever happened: none is worse than one below
 //     the floor. A beat asked for then judges adopted rows ([runningLog.unjudged]).
 func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
@@ -2765,6 +2765,12 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	}()
 
 	outcome, need, err := e.join(ctx, s, s.openLogs())
+	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
+		var alone bool
+		if alone, err = e.goesBackAlone(ctx, s); alone {
+			outcome = joinAdopted
+		}
+	}
 	switch {
 	case outcome != "":
 		s.snapshotAsked(outcome, need)

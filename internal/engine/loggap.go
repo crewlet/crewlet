@@ -264,12 +264,12 @@ func (s *stateLog) leftByItsLog(ctx context.Context, m statelog.Manifest) bool {
 			continue
 		}
 		wg.Go(func() {
+			standing := statelog.CopyFollows
 			stats, err := l.Stats(ctx)
-			if err != nil {
-				return
+			if err == nil {
+				standing, err = statelog.StandingOfCopy(ctx, l, at,
+					statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, s.removedOf(domain))
 			}
-			standing, err := statelog.StandingOfCopy(ctx, l, at,
-				statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, s.removedOf(domain))
 			if err != nil || standing == statelog.CopyFollows {
 				return
 			}
