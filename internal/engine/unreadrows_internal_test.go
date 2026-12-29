@@ -60,6 +60,13 @@ func unreadRow(t *testing.T, back *Backends, node string, newer bool) {
 // readsOne has the node read a record of running's log, so that its rows hold a checkpoint there.
 func readsOne(t *testing.T, running *runningLog) {
 	t.Helper()
+	seq := writesOne(t, running)
+	waitUntil(t, 20*time.Second, "the node to read its own record", func() bool { return running.runner.Committed().Seq >= seq })
+}
+
+// writesOne puts a record on running's log that changes no row, and answers where it landed.
+func writesOne(t *testing.T, running *runningLog) uint64 {
+	t.Helper()
 	body, err := worklet.EncodeBarrier(statelog.Envelope{Kind: statelog.BarrierKind, Gen: running.runner.Committed().Generation,
 		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}}})
 	if err != nil {
@@ -69,7 +76,7 @@ func readsOne(t *testing.T, running *runningLog) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 20*time.Second, "the node to read its own record", func() bool { return running.runner.Committed().Seq >= seq })
+	return seq
 }
 
 // opensNext has node-x open the generation after the one running's rows are in, on the log alone.
@@ -364,13 +371,26 @@ func TestAnEvictionBesideAnUnreadableRowNamesWhatThatRowLastSaid(t *testing.T) {
 }
 
 // A LAST WORD PAST THE LOG'S END HOLDS NOTHING BACK: the log came back from an older copy, so the evicted node's row had it at a place that
-// the log doesn't reach, in a generation that the copy lacks. The eviction names that place, says what is given up with it, and ends the
-// trim's wait; it stands while the row can't be read, as the log grows past the place, and once the row reads again and says the same.
+// the log doesn't reach. The eviction names that place, says what is given up with it, and ends the trim's wait. It stands while the row
+// can't be read, as the log grows past the place, and once the row reads again and says the same. Where the copy lacks a generation
+// that the node had opened, it ends once the row says that the node went on.
 //
 // Mutations: name no place past the end; have an evicted node's place count for the trim; let the eviction end once the log holds
 // another record at that place.
 func TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd(t *testing.T) {
 	t.Parallel()
+	for name, opened := range map[string]bool{"in the log's generation": false, "in one that the copy lacks": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			evictsPastTheEnd(t, opened)
+		})
+	}
+}
+
+// evictsPastTheEnd is one case of [TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd]: whether node-x opened the generation it
+// stands in. This node then waits for a reanchor of the log, so it applies no eviction there and trims nothing.
+func evictsPastTheEnd(t *testing.T, opened bool) {
+	t.Helper()
 	n := openRejoinNode(t)
 	e := n.start(t)
 	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
@@ -389,7 +409,7 @@ func TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd(t *testing.T) {
 	}
 	readsOne(t, running)
 	s.publishPositions(t.Context())
-	standsX(t, n.back, e.id, true)
+	standsX(t, n.back, e.id, opened)
 	row, _, err := n.back.Fleet.PositionsOf(t.Context(), "node-x")
 	if err != nil {
 		t.Fatal(err)
@@ -433,7 +453,9 @@ func TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd(t *testing.T) {
 			t.Errorf("%s the eviction lets this node past node-x: %v (%v), want %v", when, got["node-x"], err, want)
 		}
 	}
-	trims("before the eviction", false)
+	if !opened {
+		trims("before the eviction", false)
+	}
 	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
 	if err != nil || !res.Complete() {
 		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
@@ -449,20 +471,24 @@ func TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd(t *testing.T) {
 	if named, err := s.lastStandsOn(running.domain)(t.Context(), "node-x"); err != nil || named.Seq != at.Seq || named.SaidAt.IsZero() {
 		t.Errorf("the record names %+v (%v), want the row's last word at %d", named, err, at.Seq)
 	}
-	s.publishPositions(t.Context()) // takes back the refusal over that generation
-	waitApplied(t, running)
-	trims("once it is evicted", true)
+	if !opened {
+		waitApplied(t, running)
+		trims("once it is evicted", true)
+	}
 	gone("while the log ends below that place", true)
 	for ends() <= at.Seq {
-		readsOne(t, running)
+		writesOne(t, running)
 	}
-	trims("with the log past that place", true)
+	if !opened {
+		waitApplied(t, running)
+		trims("with the log past that place", true)
+	}
 	gone("with the log past that place", true)
 	for _, reads := range []struct {
 		when string
 		more uint64
 		want bool
-	}{{"once the row reads again as it was", 0, true}, {"once the row says that the node went on", 1, false}} {
+	}{{"once the row reads again as it was", 0, true}, {"once the row says that the node went on", 1, !opened}} {
 		now := row.Domains[name]
 		now.Seq += reads.more
 		row.Domains[name] = now
