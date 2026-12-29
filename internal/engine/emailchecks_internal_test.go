@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
@@ -337,14 +339,16 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		a.Joins = stands.Joins
 		return a
 	}
-	takes := func(text string, word email.Word, want email.State) {
+	takes := func(text string, word email.Word, want email.State) uuid.UUID {
 		t.Helper()
 		b.passes(time.Second)
 		a := comes(text)
 		a.Word, a.Looks = word, []email.Look{{Entry: "a", Word: word}, {Entry: "b", Word: word}}
-		if got, err := b.Take(t.Context(), a); err != nil || got.State != want {
+		got, err := b.Take(t.Context(), a)
+		if err != nil || got.State != want {
 			t.Fatalf("premise: %q is %q, want %q: %v", text, got.State, want, err)
 		}
+		return got.ID
 	}
 	// asks has an email checked, and is what both models were shown of what came before it.
 	asks := func(a email.Arrival) (before string, asked int, err error) {
@@ -409,8 +413,10 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	if before, _, err := asks(last); reads != 1 || len(before) != mailcheck.MaxEarlier || err != nil {
 		t.Errorf("behind a long email %d are read, and %d bytes are shown: %v", reads, len(before), err)
 	}
-	for i := range email.MaxBefore {
-		takes(fmt.Sprintf("Note %d.", i), email.WordFine, email.StateAccepted)
+	for i := range email.MaxBefore { // none of which needs an answer, or there would be no room for them all
+		if err := b.Close(t.Context(), takes(fmt.Sprintf("Note %d.", i), email.WordFine, email.StateAccepted), false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for range 3 {
 		away := comes("I am away.")
