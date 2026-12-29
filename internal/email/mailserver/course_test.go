@@ -113,6 +113,7 @@ func TestWhatNoTalkAsks(t *testing.T) {
 		"nobody waits, twice":                   {mails, gone, gone},
 		"no question":                           {{talking{}, 0, false}},
 		"one that there is not":                 {{talking{What: "vrfy"}, 0, false}},
+		"the same behind an email":              append(slices.Clone(mail), said{talking{What: "vrfy"}, 0, false}),
 		"an email with a word in it":            {mails, ann, and(message, func(q *talking) { q.Address = at("ann@example.org") })},
 		"a recipient with a name":               {mails, and(ann, func(q *talking) { q.Helo = "out.example.com" })},
 		"a goodbye with a word in it":           {mails, and(gone, func(q *talking) { q.Encryption = "TLS 1.3" })},
