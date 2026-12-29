@@ -9,12 +9,14 @@
 //
 // # The fixed rules
 //
-// A password, a key or a token never leaves, and a link only where the agent has read it:
-// one that it made up leads nowhere or to somebody else, and one that it built can carry
-// what it knows to whoever owns the site. Text decides both, so they come before the check
-// and cost nothing. They are a net and no wall. A secret that somebody spelled another way
-// is one that only the check may see. So is a link that opens something for whoever has it,
-// as one with ?token= in it does: it may be made for the receiver, and no rule can tell.
+// No password, key or token leaves that its shape gives away, or that the caller says is one of
+// Crewlet's, and a link leaves only where the agent has read it: one that it made up leads nowhere
+// or to somebody else, and one that it built can carry what it knows to whoever owns the site.
+// Text decides both, so they come before the check and cost nothing. They are a net and no wall. A
+// secret that somebody spelled another way is one that only the check may see, and so is one so short
+// that it stands in half of all texts, which the caller doesn't name. So is a link that opens
+// something for whoever has it, as one with ?token= in it does: it may be made for the receiver, and
+// no rule can tell.
 //
 // A LINK IS WHAT SOME MAIL PROGRAM OPENS, and programs differ in where one begins and ends.
 // Android and Thunderbird are the two whose code can be read. What touches a link and one of
