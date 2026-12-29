@@ -31,8 +31,8 @@ const maxRecord = 8_192
 // answer, also where that is nothing: a *[net.Resolver] has an error beside it, and is none
 // for this package.
 //
-// Each call needs a limit of its own, well under the time that [Check] has. A DNS server
-// that is gone does not fail, it says nothing, and would take all of that time alone.
+// EACH CALL ENDS BY ITSELF, well within the time that all questions of a proof have ([MaxWait]):
+// a DNS server that is gone does not fail, it says nothing, and would take all of that time alone.
 type Resolver interface {
 	LookupTXT(ctx context.Context, name string) ([]string, error)
 	LookupMX(ctx context.Context, name string) ([]*net.MX, error)

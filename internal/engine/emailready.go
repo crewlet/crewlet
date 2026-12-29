@@ -46,10 +46,6 @@ const (
 	// a fraction of a second or, mostly, never. What isn't known by then is "can't tell".
 	emailShownIn = 5 * time.Second
 
-	// emailNameTime is the time for one question to the DNS, in which two servers can be asked
-	// one after the other, as in internal/email/mailready.
-	emailNameTime = 5 * time.Second
-
 	// emailNamesTest is the test whether a DNS server answers this machine at all.
 	emailNamesTest = "dns_answers"
 
@@ -349,10 +345,8 @@ func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
 	names, asked := e.emailOutside().names, time.Time{}
 	answered := slices.ContainsFunc(emailWitnesses[:], func(w emailProvider) bool {
 		asked = time.Now()
-		asking, done := context.WithTimeout(ctx, emailNameTime)
-		defer done()
 		// What it begins with tells whoever reads a DNS server's log which test asks.
-		_, err := names.LookupMX(asking, "dns-answers-"+strings.ToLower(rand.Text())+"."+w.domain+".")
+		_, err := names.LookupMX(ctx, "dns-answers-"+strings.ToLower(rand.Text())+"."+w.domain+".")
 		return err == nil || mailproof.IsNone(err)
 	})
 	if !answered && ctx.Err() != nil { // Nobody waited for them to answer.

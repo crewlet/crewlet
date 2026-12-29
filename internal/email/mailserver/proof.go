@@ -79,18 +79,6 @@ func (p proving) proves() error {
 	return nil
 }
 
-// How long the DNS may take over a proof, whose writer chose whose servers are asked.
-const (
-	// anAnswer is the time for one question: two DNS servers of this machine's can be asked,
-	// one after the other ([aServer]). It is half of all the time there is, so one domain
-	// whose servers are silent leaves time for the questions behind it.
-	anAnswer = 5 * time.Second
-	// allAnswers is the time for all of them together, beyond which nobody has said. RFC
-	// 7208 section 4.6.4 would have SPF alone take 20 seconds. But whoever brought the email
-	// waits meanwhile, and there is more to do with it than this.
-	allAnswers = 10 * time.Second
-)
-
 // questions asks the DNS for the process of one proof, and holds it to what a proof asks.
 // THE PROCESS IS NOT TO LOOK AROUND: neither whoever wrote an SPF record nor whoever got into
 // the process learns from here what is in the company's own network.
@@ -99,11 +87,11 @@ type questions struct {
 	metrics *metrics.Recorder
 	client  netip.Addr
 	asked   int
-	left    time.Duration
+	left    time.Duration // of [mailproof.MaxWait]
 }
 
 func (s *Server) questions(client netip.Addr) *questions {
-	return &questions{names: s.names, metrics: s.metrics, client: client.Unmap(), left: allAnswers}
+	return &questions{names: s.names, metrics: s.metrics, client: client.Unmap(), left: mailproof.MaxWait}
 }
 
 // answer answers what a process asks. An error is what no proof asks.
@@ -115,7 +103,7 @@ func (q *questions) answer(ctx context.Context, said proving) (answer, error) {
 		return answer{}, lie("it asked and answered at once")
 	}
 	name := said.Ask.Name
-	ctx, cancel := context.WithTimeout(ctx, min(anAnswer, q.left))
+	ctx, cancel := context.WithTimeout(ctx, q.left)
 	defer cancel()
 	began := time.Now()
 	var a answer

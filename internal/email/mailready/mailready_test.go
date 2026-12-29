@@ -55,20 +55,26 @@ func want(addresses ...netip.Addr) Want {
 	return Want{Domain: "agents.example.com", Server: theMX, Addresses: addresses, Key: ourKey()}
 }
 
-// zone is a DNS: what it has by type and name, of what it says that it can't tell, and what it
-// says nothing to until nobody waits any more.
+// zone is a DNS: what it has by type and name, of what it says that it can't tell, what it says
+// nothing to until whoever asks gives up, which he does by himself after five seconds
+// ([mailproof.Resolver]), and how long it takes to say anything else.
 type zone struct {
 	has           map[string][]string
 	silent, drops func(question string) bool
+	takes         time.Duration
 }
 
 func (z zone) ask(ctx context.Context, kind, name string) ([]string, error) {
 	question := kind + " " + strings.ToLower(strings.TrimSuffix(name, "."))
-	if z.drops != nil && z.drops(question) {
-		<-ctx.Done()
+	takes, dropped := z.takes, z.drops != nil && z.drops(question)
+	if dropped {
+		takes = 5 * time.Second
 	}
+	over, cancel := context.WithTimeout(ctx, takes)
+	defer cancel()
+	<-over.Done()
 	switch found := z.has[question]; {
-	case ctx.Err() != nil, z.silent != nil && z.silent(question):
+	case ctx.Err() != nil, dropped, z.silent != nil && z.silent(question):
 		return nil, &net.DNSError{Err: "nobody answered", IsTemporary: true}
 	case len(found) == 0:
 		return nil, &net.DNSError{Err: "there is none", IsNotFound: true}
@@ -136,7 +142,8 @@ func (z zone) with(question string, records ...string) zone {
 	if has[question] = records; len(records) == 0 {
 		delete(has, question)
 	}
-	return zone{has: has, silent: z.silent, drops: z.drops}
+	z.has = has
+	return z
 }
 
 // sent is an email of the company's as it leaves: composed, signed, and with what the other
@@ -673,23 +680,50 @@ func TestASilentDNSIsNoAnswer(t *testing.T) {
 	}
 }
 
-// NO QUESTION WAITS FOR EVER, or a server would never hear that its DNS is away.
+// A SERVER HEARS WITHIN A MINUTE THAT ITS DNS IS AWAY OR SLOW, though each question may take five seconds
+// and one entry can have many asked.
 //
-// Mutation: ask without a time of its own.
-func TestNoQuestionWaitsForEver(t *testing.T) {
+// Mutations, each red: have a proof, the look for the DMARC entry or the one for a relay go on for as long
+// as its questions take.
+func TestABadDNSIsHeardOfWithinAMinute(t *testing.T) {
 	t.Parallel()
-	w := want(one)
-	synctest.Test(t, func(t *testing.T) {
-		began := time.Now()
-		for _, test := range Judge(t.Context(), w, zone{drops: func(string) bool { return true }}) {
-			if test.Answer != coord.MailCantTell {
-				t.Errorf("behind a DNS that hangs %s is %q", test.Name, test.Answer)
+	w, far, relayed := want(one), want(one), want(one)
+	far.Domain, relayed.Relay = "a.b.c.d.agents.example.com", "smtp.relay.example"
+	slow := func(takes time.Duration, w Want, question string, records ...string) zone {
+		z := entered(Entries(w)).with(question, records...).with("A old.example.com", one.String())
+		z.takes = takes
+		return z
+	}
+	for name, c := range map[string]struct {
+		w      Want
+		dns    zone
+		unsaid []string
+	}{
+		"hangs": {w, zone{drops: func(string) bool { return true }}, theNames},
+		"is slow about an entry of six names": {w, slow(4*time.Second, w, "TXT "+w.Domain, "v=spf1 a:1.example.com a:2.example.com "+
+			"a:3.example.com a:4.example.com a:5.example.com a:6.example.com ip4:"+one.String()+" -all"), []string{TestSPF}},
+		// It is looked for at every name above.
+		"is slow about an entry that is missing": {far, slow(2*time.Second, far, "TXT _dmarc."+far.Domain), []string{TestSPF, TestDMARC}},
+		// A proof asks for a name once, however often an entry has it.
+		"is slow about a name that an entry has six times": {relayed, slow(2*time.Second, relayed, "TXT "+relayed.Domain,
+			"v=spf1"+strings.Repeat(" a:old.example.com", 6)+" -all"), []string{TestSPF}},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			for _, test := range Judge(t.Context(), c.w, c.dns) {
+				want := coord.MailYes
+				if slices.Contains(c.unsaid, test.Name) {
+					want = coord.MailCantTell
+				}
+				if test.Answer != want {
+					t.Errorf("behind a DNS that %s %s is %q, want %q: %s", name, test.Name, test.Answer, want, test.Said)
+				}
 			}
-		}
-		if took := time.Since(began); took > time.Minute {
-			t.Errorf("behind a DNS that hangs it took %v", took)
-		}
-	})
+			if took := time.Since(began); took > time.Minute {
+				t.Errorf("behind a DNS that %s it took %v", name, took)
+			}
+		})
+	}
 }
 
 // A QUESTION THAT NOBODY ANSWERS TAKES NO OTHER ITS ANSWER, however long it is waited for. A server

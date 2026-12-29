@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
@@ -15,16 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-const (
-	// aQuestion is the time for one question to the DNS, in which two servers can be asked
-	// one after the other, and aProof for the questions of one proof, as for the proof of
-	// anybody's email (internal/email/mailserver).
-	aQuestion = 5 * time.Second
-	aProof    = 10 * time.Second
-
-	// named is how many names or addresses that somebody has there one sentence says.
-	named = 3
-)
+// named is how many names or addresses that somebody has there one sentence says.
+const named = 3
 
 // DNS answers what a [Judge] asks: the questions of a proof, and whether name itself has a CAA entry
 // that says who may issue a certificate for it.
@@ -87,8 +78,6 @@ func silent(test, about string) coord.MailTest {
 
 // mx is whether email to the domain comes here, and nowhere else.
 func (j judge) mx(ctx context.Context) coord.MailTest {
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
-	defer cancel()
 	records, err := j.dns.LookupMX(ctx, j.Domain+".")
 	if err != nil && !mailproof.IsNone(err) {
 		return silent(TestMX, "the MX entry of "+j.Domain)
@@ -158,8 +147,6 @@ func both(some, others []netip.Addr) (in []netip.Addr) {
 
 // points is the IPv4 addresses that name points to, none where it has none.
 func (j judge) points(ctx context.Context, name string) ([]netip.Addr, error) {
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
-	defer cancel()
 	found, err := j.dns.LookupNetIP(ctx, "ip4", strings.TrimSuffix(name, ".")+".")
 	if err != nil && !mailproof.IsNone(err) {
 		return nil, err
@@ -334,7 +321,7 @@ func (j judge) reverse(ctx context.Context) coord.MailTest {
 	}
 	unsaid := ""
 	for _, address := range from {
-		names, err := j.names(ctx, address)
+		names, err := j.dns.LookupAddr(ctx, address.String())
 		switch {
 		case err != nil && !mailproof.IsNone(err):
 			unsaid = address.String()
@@ -356,17 +343,9 @@ func (j judge) reverse(ctx context.Context) coord.MailTest {
 	return yes(TestReverse, "The reverse name of %s is %s.", said(from), j.Outgoing)
 }
 
-func (j judge) names(ctx context.Context, address netip.Addr) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
-	defer cancel()
-	return j.dns.LookupAddr(ctx, address.String())
-}
-
 // caa is whether anything says who may issue a certificate for the domain. WHAT SOMEBODY HAS
 // THERE IS RIGHT: a company with a web page at the domain names its own authority.
 func (j judge) caa(ctx context.Context, dns DNS) coord.MailTest {
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
-	defer cancel()
 	switch has, err := dns.HasCAA(ctx, j.Domain+"."); {
 	case err != nil:
 		return silent(TestCAA, "the CAA entry of "+j.Domain)

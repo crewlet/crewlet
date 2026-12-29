@@ -129,8 +129,8 @@ type mailWorld struct {
 	mu sync.Mutex
 	// has is what the DNS has, by type and name, and answers how long it takes to say so. silent
 	// is that no DNS server answers, cut that one does and has its cache alone, as where the line
-	// behind it is down, and drops the type of a question that it says nothing to until nobody
-	// waits any more.
+	// behind it is down, and drops the type of a question that it says nothing to until whoever
+	// asks gives up ([namesGiveUp]).
 	has         map[string][]string
 	answers     time.Duration
 	silent, cut bool
@@ -257,7 +257,13 @@ func (o *mailWorld) box(_ context.Context, _ *Company, to netip.AddrPort) (sandb
 	return boxes, nil
 }
 
+// namesGiveUp is when a question to the DNS ends by itself, as with who asks for the engine
+// ([mailserver.Asker]).
+const namesGiveUp = 5 * time.Second
+
 func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error) {
+	ctx, over := context.WithTimeout(ctx, namesGiveUp)
+	defer over()
 	var comes <-chan time.Time
 	o.is(func(o *mailWorld) {
 		if o.drops != kind {
@@ -1419,7 +1425,7 @@ func TestTheEntriesAreThereBeforeEmailIsOn(t *testing.T) {
 	})
 }
 
-// slowNames is a DNS that says nothing until nobody waits any more, and counts what it is asked.
+// slowNames is a DNS that says nothing until whoever asks gives up, and counts what it is asked.
 type slowNames struct {
 	silentDNS
 	asked atomic.Int64
@@ -1427,6 +1433,8 @@ type slowNames struct {
 
 func (s *slowNames) wait(ctx context.Context) error {
 	s.asked.Add(1)
+	ctx, over := context.WithTimeout(ctx, namesGiveUp)
+	defer over()
 	<-ctx.Done()
 	return errSilentDNS
 }

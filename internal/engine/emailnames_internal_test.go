@@ -106,8 +106,8 @@ func TestAnyAnswerIsADNSServers(t *testing.T) {
 func TestASilenceFromBeforeAnAnswerIsOver(t *testing.T) {
 	t.Parallel()
 	for after, want := range map[time.Duration]coord.MailAnswer{
-		emailNameTime + time.Second: coord.MailYes, // while it asks for its second name
-		time.Second:                 coord.MailCantTell,
+		namesGiveUp + time.Second: coord.MailYes, // while it asks for its second name
+		time.Second:               coord.MailCantTell,
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			e, o := aMailServer(t, coordmem.NewFleet(), "node-a")

@@ -32,7 +32,7 @@ func check(ctx context.Context, dns mailproof.Resolver, domain string, address n
 	if err != nil {
 		return mailproof.Result{}
 	}
-	ctx, cancel := context.WithTimeout(ctx, aProof)
+	ctx, cancel := context.WithTimeout(ctx, mailproof.MaxWait)
 	defer cancel()
 	r, err := mailproof.Check(ctx, dns, mailproof.Envelope{Client: address, Helo: domain, From: from}, message)
 	if err != nil {
@@ -48,7 +48,7 @@ func listed(ctx context.Context, dns mailproof.Resolver, domain string, address 
 
 // policy is the DMARC entry that others go by for domain.
 func policy(ctx context.Context, dns mailproof.Resolver, domain string) (mailproof.DMARC, error) {
-	ctx, cancel := context.WithTimeout(ctx, aProof)
+	ctx, cancel := context.WithTimeout(ctx, mailproof.MaxWait)
 	defer cancel()
 	return mailproof.Published(ctx, dns, domain)
 }
@@ -138,7 +138,7 @@ func (j judge) spf(ctx context.Context) coord.MailTest {
 // is taken for one that lists it. One that was entered before there was a relay is found: it has
 // others refuse every email, however well it is signed.
 func (j judge) relayed(ctx context.Context, enter string) coord.MailTest {
-	ctx, cancel := context.WithTimeout(ctx, aProof)
+	ctx, cancel := context.WithTimeout(ctx, mailproof.MaxWait)
 	defer cancel()
 	others, err := j.listsOthers(ctx)
 	beside := false
@@ -211,8 +211,6 @@ func (j judge) listsOthers(ctx context.Context) (bool, error) {
 // it for one: whoever entered it sees it there, and must not hear that it is missing. begins is
 // what such an entry begins with, in lower case.
 func (j judge) meant(ctx context.Context, test, begins string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
-	defer cancel()
 	texts, err := j.dns.LookupTXT(ctx, j.at(test)+".")
 	if err != nil && !mailproof.IsNone(err) {
 		return false, err
@@ -233,8 +231,6 @@ func (j judge) dkim(ctx context.Context) coord.MailTest {
 	case r.Signatures[0].Verdict == mailproof.VerdictPass:
 		return yes(TestDKIM, "The DKIM entry holds the key that your agents' email is signed with.")
 	}
-	ctx, cancel := context.WithTimeout(ctx, aQuestion)
-	defer cancel()
 	switch _, err := j.dns.LookupTXT(ctx, at+"."); {
 	case mailproof.IsNone(err):
 		return no(TestDKIM, "%s has no entry, so nobody can check the signature of your agents' email. Enter the TXT entry for "+

@@ -240,8 +240,6 @@ func (w *emailWitness) hears(said smtptalk.Result) {
 // mailServerOf is where domain's first mail server is. An error is that it has no IPv4 address,
 // while many have none over IPv6: unsaid is that no DNS server says so, which is something else.
 func mailServerOf(ctx context.Context, names mailproof.Resolver, domain string) (at [len(nobodyThere)]netip.Addr, unsaid bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, emailNameTime)
-	defer cancel()
 	records, err := names.LookupMX(ctx, domain+".")
 	if err != nil || len(records) == 0 {
 		return at, false, cmp.Or(err, errNoAddress)
@@ -256,8 +254,6 @@ func mailServerOf(ctx context.Context, names mailproof.Resolver, domain string) 
 
 // hostAddress is the first address that the DNS has for host over protocol, "ip4" or "ip6".
 func hostAddress(ctx context.Context, names mailproof.Resolver, protocol, host string) (netip.Addr, error) {
-	ctx, cancel := context.WithTimeout(ctx, emailNameTime)
-	defer cancel()
 	found, err := names.LookupNetIP(ctx, protocol, host)
 	if err != nil || len(found) == 0 {
 		return netip.Addr{}, cmp.Or(err, errNoAddress)

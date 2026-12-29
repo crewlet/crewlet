@@ -21,7 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 )
 
-// Asker asks DNS servers, one question at a time.
+// Asker asks DNS servers, one question at a time, each of which ends by itself ([anAnswer]).
 //
 // NOT GO'S OWN RESOLVER, which reads this machine's hosts file first, and tries a name that has no
 // dot at its end in the search domains of the machine: what those say of a name is not what other
@@ -194,9 +194,15 @@ func lookup[Body dnsmessage.ResourceBody, T any](ctx context.Context, a *Asker, 
 }
 
 const (
+	// anAnswer is the time for one question: two DNS servers of this machine's can be asked,
+	// one after the other ([aServer]). It is half of what all questions of a proof have
+	// ([mailproof.MaxWait]), so one domain whose servers are silent leaves time for the
+	// questions behind it.
+	anAnswer = 5 * time.Second
+
 	// aServer is the time that one DNS server has to say something: less than half of what a
-	// question has ([anAnswer]), so that the second one has as much, or the only one is asked
-	// again where a packet was lost.
+	// question has, so that the second one has as much, or the only one is asked again where a
+	// packet was lost.
 	aServer = 2 * time.Second
 
 	// aDatagram is how long an answer over UDP may be, which no network on the way cuts up:
@@ -213,6 +219,8 @@ func (a *Asker) ask(ctx context.Context, name string, kind dnsmessage.Type) ([]d
 	if err != nil {
 		return nil, errNone // the DNS has no such names
 	}
+	ctx, over := context.WithTimeout(ctx, anAnswer)
+	defer over()
 	servers, silence := a.servers(), &net.DNSError{IsTemporary: true}
 	if last := a.last.Load(); last != nil {
 		at := max(slices.Index(servers, *last), 0)

@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/net/dns/dnsmessage"
+
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/jsonwhole"
@@ -143,7 +145,8 @@ func TestAnAnswerThatIsTooLong(t *testing.T) {
 // waits, and one that is silent leaves time for the others.
 func TestSilentServersHaveTheirTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		q := asking(aSlowOne{time.Hour})
+		silent := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, nil, false })
+		q := asking(oneAfterTheOther(silent, silent))
 		began := time.Now()
 		for n, want := range []time.Duration{5 * time.Second, 10 * time.Second, 10 * time.Second, 10 * time.Second} {
 			a, err := q.answer(t.Context(), asks1(kindTXT, "example.com."))
