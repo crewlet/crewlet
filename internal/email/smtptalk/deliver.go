@@ -114,7 +114,7 @@ type Result struct {
 }
 
 // NoSuchAddress reports whether the other server says that the recipient does not
-// exist, so that nothing should be sent there again. It takes more than a no: a server
+// exist, so that no agent writes there first any more. It takes more than a no: a server
 // that has something against us says so at RCPT too, and only the code of RFC 3463 tells
 // the two apart. Where a server gives none, as Exim does by itself, nobody can tell and
 // this is false. A no to MAIL is never one, whatever code it has.

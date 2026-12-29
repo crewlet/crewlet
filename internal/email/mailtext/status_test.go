@@ -29,8 +29,8 @@ func TestAStatusCodeIsReadOneWay(t *testing.T) {
 	}
 }
 
-// AN ADDRESS THAT IS SAID NOT TO EXIST IS NOT WRITTEN TO AGAIN, so only a code says so that means
-// nothing else, and that is one for good.
+// NO AGENT WRITES FIRST ANY MORE TO AN ADDRESS THAT IS SAID NOT TO EXIST, so only a code says so that
+// means nothing else, and that is one for good.
 func TestWhatAStatusCodeSaysOfAnEmailThatDidNotArrive(t *testing.T) {
 	for want, codes := range map[mailtext.Failure][]string{
 		mailtext.NoSuchAddress: {"5.1.1", "5.1.2", "5.1.3", "5.1.6", "5.1.10"},

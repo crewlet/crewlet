@@ -11,7 +11,7 @@ type Failure string
 
 // The failures.
 const (
-	// NoSuchAddress is an address that nobody has, so nothing should be sent there again.
+	// NoSuchAddress is an address that nobody has, so no agent writes there first any more.
 	NoSuchAddress Failure = "no_such_address"
 	// InboxFull is an inbox without room for more.
 	InboxFull Failure = "inbox_full"
