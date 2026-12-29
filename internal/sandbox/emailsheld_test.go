@@ -61,9 +61,7 @@ func TestASessionThatCannotSayWhatItHoldsIsNotKept(t *testing.T) {
 		collectLeaving(t, rig, "t1")
 		store := &refusingStore{inner: rig.coordinator.pending}
 		rig.coordinator.pending = store
-		store.mu.Lock()
-		store.refuse = []string{"Get"}
-		store.mu.Unlock()
+		store.refuses("Get")
 		close(keep.mintGate)
 		rig.awaitKeeps()
 		if captures := writes.captured(); len(captures) != 0 {

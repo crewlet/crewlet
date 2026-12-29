@@ -1067,7 +1067,8 @@ func completes(t *testing.T, rig *coordRig) {
 // completesUnreadable is the same completion with the settle's own read of the
 // row refused: the failure that reaches the coordinator INSIDE a tail it cannot
 // repeat, the turn having been re-entered. Its own drive, since the matrix
-// refuses a call for the whole drive and the claim reads the row too.
+// refuses a call for the whole drive, and the collection and the resume read the
+// row too.
 //
 // IT ASSERTS NO REPORT. [Coordinator.settleClaimed]'s two call sites sit behind
 // a resume returning nil or [ErrResumeAbandoned] (other failures give the claim
@@ -1078,9 +1079,7 @@ func completes(t *testing.T, rig *coordRig) {
 // REPORTS is held by [TestASettleWhoseRecordCannotBeReadEndsTheRunAnyway].
 func completesUnreadable(t *testing.T, rig *coordRig) {
 	t.Helper()
-	rig.coordinator.pending = &refusingStore{
-		inner: rig.coordinator.pending, refuse: []string{"Get"},
-	}
+	rig.unreadOnceResumed()
 	completes(t, rig)
 }
 
@@ -1389,6 +1388,28 @@ func (s *refusingStore) called(name string) bool {
 		s.seen = append(s.seen, name)
 	}
 	return slices.Contains(s.refuse, name)
+}
+
+// refuses is the calls it fails from now on.
+func (s *refusingStore) refuses(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuse = names
+}
+
+// unreadOnceResumed has the runs' rows unreadable from the resume of a turn on,
+// which the settle after it reads: what the claim, the collection and the resume
+// itself read before that lands.
+func (r *coordRig) unreadOnceResumed() {
+	store := &refusingStore{inner: r.coordinator.pending}
+	r.coordinator.pending = store
+	during := r.resumer.during
+	r.resumer.during = func(ctx context.Context, run PendingRun) {
+		store.refuses("Get")
+		if during != nil {
+			during(ctx, run)
+		}
+	}
 }
 
 // refusals is the set one matrix case refuses: the named call, or nothing.

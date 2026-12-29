@@ -182,6 +182,43 @@ func TestEveryCollectionWaitsForACallInFlightBeforeItReadsTheLog(t *testing.T) {
 	}
 }
 
+// A COLLECTION THAT CANNOT READ WHAT ITS RUN HOLDS OF EMAILS IS ASKED AGAIN, and resumes nothing meanwhile: the turn
+// would say that it holds none. The store's silence is no failure of the box's, so it counts towards no giving up.
+//
+// Mutation: go on by the claim's copy where the row can't be read.
+func TestACollectionThatCannotReadWhatItsRunHoldsIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	for name, over := range map[string]func(t *testing.T, rig *coordRig){
+		"a completion": func(_ *testing.T, rig *coordRig) { rig.runner.Finish(Result{Success: true, Text: "read it"}) },
+		"a job lost with its host": func(t *testing.T, rig *coordRig) {
+			rig.runner.Lose(Result{Text: "the host went"})
+			if fired := rig.tick(); fired != 1 {
+				t.Fatalf("announced %d completions for a lost job, want 1", fired)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			rig.launch("t1")
+			rig.coordinator.countRun("swe", StatusRunning)
+			over(t, rig)
+			store := &refusingStore{inner: rig.coordinator.pending, refuse: []string{"Get"}}
+			rig.coordinator.pending = store
+			payload, ev := rig.completion("t1")
+			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); !errors.Is(err, ErrStoreSilent) {
+				t.Errorf("OnCompleted = %v, want the store's silence, for the broker's retry", err)
+			}
+			if run := rig.get("t1"); run.Launch.CollectFailures != 0 || len(rig.resumer.calls()) != 0 {
+				t.Errorf("the run counts %d failed collections and was resumed %d times, want neither",
+					run.Launch.CollectFailures, len(rig.resumer.calls()))
+			}
+			store.refuses()
+			rig.resumedOnce()
+		})
+	}
+}
+
 // collectedOf is the record that the collection of turnID's job published.
 func collectedOf(t *testing.T, rig *coordRig, turnID string) *events.Event {
 	t.Helper()
