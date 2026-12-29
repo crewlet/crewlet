@@ -81,6 +81,7 @@ func (s *Service) draw(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
 		httpjson.Write(w, http.StatusOK, map[string]any{"public": nil, "needs": err.Error()})
+	case refuseUnready(w, err):
 	case err != nil:
 		log.ErrorContext(r.Context(), "setup_draw_failed", "kind", kind, "field", req.Field, "error", err.Error())
 		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeInternalError, map[string]string{
