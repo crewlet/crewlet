@@ -11,6 +11,7 @@
         "aged": 1702,
         "deleted": 12,
         "referenced": 1690,
+        "kept": 0,
         "abandoned": 1
       },
       "audit": {
@@ -48,6 +49,42 @@
         }
       }
     },
+    "held": {
+      "state": "reported",
+      "backend": "s3:https://s3.example.com/files/acme/",
+      "node": "data-a",
+      "collect": {
+        "at": "2026-09-01T12:00:00Z",
+        "completed": true,
+        "listed": 1840,
+        "aged": 1702,
+        "deleted": 0,
+        "referenced": 1690,
+        "kept": 12,
+        "held": {
+          "left": "2026-09-01T11:40:00Z",
+          "until": "2026-10-01T11:40:00Z",
+          "beside": true
+        },
+        "abandoned": 0
+      },
+      "audit": {
+        "at": "2026-09-01T09:00:00Z",
+        "completed": true,
+        "referenced": 1828,
+        "missing": 0,
+        "damaged": 0,
+        "unanswered": 0,
+        "found": {
+          "at": "2026-09-01T09:00:00Z",
+          "completed": true,
+          "referenced": 1828,
+          "missing": 0,
+          "damaged": 0,
+          "unanswered": 0
+        }
+      }
+    },
     "missing": {
       "state": "reported",
       "backend": "nats",
@@ -59,6 +96,7 @@
         "aged": 1702,
         "deleted": 12,
         "referenced": 1690,
+        "kept": 0,
         "abandoned": 1
       },
       "audit": {
@@ -109,6 +147,7 @@
         "aged": 1702,
         "deleted": 12,
         "referenced": 1690,
+        "kept": 0,
         "abandoned": 1
       },
       "audit": {
@@ -139,6 +178,7 @@
         "aged": 1702,
         "deleted": 500,
         "referenced": 0,
+        "kept": 0,
         "abandoned": 0,
         "skipped": "a record this node could not apply may refer to objects in the store",
         "sweep_error": "s3obj: list the uploads under \"acme/\": AccessDenied"

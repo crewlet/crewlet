@@ -78,6 +78,15 @@ export function draftTarget(row: SettingRow, draft: SettingDraft): SettingTarget
   }
 }
 
+/**
+ * The draft a picked `choice` is. THE DEFAULT IS ONE OF THE CHOICES, listed once: picking
+ * it leaves the key out, as every default is saved, unless the document writes it already.
+ */
+export function choiceDraft(row: SettingRow, picked: string): SettingDraft {
+  if (picked === row.default && !(row.set && row.value === picked)) return { mode: "default" };
+  return { mode: "value", value: picked };
+}
+
 /** Whether a save of `target` leaves the setting as the document writes it now. */
 export function settingUnchanged(row: SettingRow, target: SettingTarget): boolean {
   if (target === null) return !row.set;
@@ -101,7 +110,8 @@ export function settingPatch(key: string, target: SettingTarget): Record<string,
  * One setting's change against the document as it is now: nothing where the
  * document already holds it, else the patch and the summary the revision
  * history shows, opened by the page it was made on (`area`) and saying the
- * value as the page draws it (`words`).
+ * value as the page draws it (`words`). A choice's default is one of its
+ * choices, so it is said by its name.
  */
 export function settingPlan(
   row: SettingRow,
@@ -113,12 +123,13 @@ export function settingPlan(
   return (document): SettingChange | null => {
     const held = documentLimit(document, row.key) as SettingTarget | undefined;
     if (target === null ? held === undefined : sameValue(held, target)) return null;
+    const named = target ?? (row.kind === "choice" ? row.default : null);
+    const done =
+      named === null ? `${label} back to the default` : `${label} set to ${words(named)}`;
     return {
       patch: settingPatch(row.key, target),
-      summary:
-        target === null
-          ? `${area}: ${label} back to the default (${row.key})`
-          : `${area}: ${label} set to ${words(target)} (${row.key})`,
+      summary: `${area}: ${done} (${row.key})`,
+      done,
     };
   };
 }
