@@ -1023,16 +1023,30 @@ func (f *Followed) asks(in ReanchorInputs) error {
 	if !f.Asks() {
 		return nil
 	}
-	also := ""
-	if len(f.Also) > 0 {
-		also = fmt.Sprintf(" The same goes for %s, which that database held too: decide about all of them before you "+
-			"pass that flag for one.", words.And(f.Also))
-	}
 	return refuseReanchor("this node's database was replaced since generation %d of %s was opened.%s "+putBack+". The rows it "+
 		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: re-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
 		"afterwards takes this one's rows.%s", f.Generation, in.Stream, f.stoodThere(), in.Position, in.Generation, f.missing(in),
-		f.held(in), also)
+		f.held(in), f.also())
+}
+
+// also is which other logs the replaced database held.
+func (f *Followed) also() string {
+	if len(f.Also) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" The same goes for %s, which that database held too: decide about all of them before you pass that flag for one.",
+		words.And(f.Also))
+}
+
+// besides is refusal, which speaks of something else, and what these rows lack and who holds it: THE SAME FLAGS ACCEPT BOTH, so
+// one answer says both.
+func (f *Followed) besides(in ReanchorInputs, refusal error) error {
+	if !f.Asks() || f.Unread {
+		return refusal
+	}
+	return joined(refusal, fmt.Sprintf("going on from this node also gives up what its rows lack of generation %d of %s.%s %s%s",
+		f.Generation, in.Stream, f.missing(in), f.held(in), f.also()))
 }
 
 // stoodThere is who else was seen in the generation f opened, "" where a trim took of it: what those may hold says it then

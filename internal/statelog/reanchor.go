@@ -1541,8 +1541,11 @@ func (in ReanchorInputs) heldFurther() error {
 		keep, takes = "TO KEEP WHAT THEY HOLD", "it then takes those rows, which gives up what only its own hold"
 	}
 	to := furthestOf(givenOf(ahead))
-	if gives, some := in.EachWay[to]; some {
+	gives, some := in.EachWay[to]
+	if some || slices.ContainsFunc(in.Followed.Held, func(r LostRecord) bool { return !r.heldBy(to) }) {
 		keep = "TO KEEP WHAT THEY HOLD"
+	}
+	if some {
 		takes += fmt.Sprintf(". Going on there gives up %s", gives.said())
 	}
 	return refuseReanchor("this node's database was replaced, or its reanchor stopped, and its rows reach %d in generation "+
@@ -1681,11 +1684,11 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	asks := discards != nil && !guard.Discard
 	if asks && in.Skipped.Newest == nil && in.BroughtBack().Newest == nil && in.Behind.Newest() == nil &&
 		!in.unsure() {
-		return ReanchorPlan{}, in.losing(discards)
+		return ReanchorPlan{}, in.Followed.besides(in, in.losing(discards))
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
 		if in.goesOn() {
-			refusal = in.besideUnread(refusal, in.surpassed())
+			refusal = in.Followed.besides(in, in.besideUnread(refusal, in.surpassed()))
 		}
 		return ReanchorPlan{}, refusal
 	}
@@ -1895,7 +1898,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	if (in.Followed.Unseen || in.Followed.Asks()) && !guard.Force {
 		// WHAT IT ASKS ABOUT may be in the rows of a peer that counts.
 		if refusal := in.heldFurther(); refusal != nil {
-			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(refusal))
+			return ReanchorPlan{}, in.besideUnread(in.withReadElsewhere(in.Followed.besides(in, refusal)))
 		}
 	}
 	if refusal := in.Lacking(); refusal != nil && !guard.Force {

@@ -344,8 +344,12 @@ func (f *Followed) held(in ReanchorInputs) string {
 		said = append(said, way+".")
 	}
 	if len(back) > 0 {
+		node := "<node>"
+		if len(back) == 1 {
+			node = back[0]
+		}
 		said = append(said, fmt.Sprintf("Evicted and running: %s. To keep what its rows hold, readmit it here (`crewlet retention "+
-			"readmit <node> -confirm <node>`) and re-run.", words.And(back)))
+			"readmit %s -confirm %s`) and re-run.", words.And(back), node, node))
 	}
 	return strings.Join(append(said, comeBack(away, out)...), " ")
 }

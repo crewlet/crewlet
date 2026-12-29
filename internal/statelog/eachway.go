@@ -127,11 +127,39 @@ func (in ReanchorInputs) runs(node string) bool {
 	return slices.ContainsFunc(in.Others, func(row RegisterRow) bool { return row.Node == node && row.Runs })
 }
 
-// chosen is whether the force flag may go past node though it runs: each way gives something up, and the question NAMES
-// EVERYTHING that goes with node's rows. Not where they hold more than the records it names ([ReanchorInputs.pastAnyway]).
+// chosen is whether the force flag may go past node though it runs: THE ANSWER WITHOUT A FLAG NAMES the choice between its rows and
+// these. It's asked for these very facts, since what it says first can leave the rest out.
 func (in ReanchorInputs) chosen(node string) bool {
+	if !in.choosable(node) {
+		return false
+	}
+	_, refused := in.permit(ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt)})
+	said, _ := Tell(refused)
+	return strings.Contains(said, in.choice(node))
+}
+
+// choosable is whether the operator can choose between node's rows and these: it runs, each way gives something up, and the
+// question names EVERYTHING that goes with node's rows. Not where they hold more than that ([ReanchorInputs.pastAnyway]).
+func (in ReanchorInputs) choosable(node string) bool {
 	_, either := in.EachWay[node]
 	return either && in.runs(node) && !slices.Contains(in.pastAnyway(), node)
+}
+
+// choice is what each way gives up beside node, as the answer says it.
+func (in ReanchorInputs) choice(node string) string {
+	var held HeldRecords
+	for _, r := range in.Followed.Held {
+		if r.heldBy(node) {
+			held = append(held, r.Held)
+		}
+	}
+	return fmt.Sprintf("%s runs, and each way loses something. Going on here gives up %s, which its rows hold. %s",
+		words.And([]string{node}), held, in.goingOnThere(node))
+}
+
+// goingOnThere is what going on with node's rows gives up, and how that is done.
+func (in ReanchorInputs) goingOnThere(node string) string {
+	return fmt.Sprintf("Going on there gives up %s: run the verb on %s for that", in.EachWay[node].said(), words.And([]string{node}))
 }
 
 // keepsAll is whether node holds everything that the log's newest generation was opened over and the log lost.
@@ -155,20 +183,12 @@ func (in ReanchorInputs) eachWaySaid() string {
 		if !in.runs(node) {
 			continue
 		}
-		there := fmt.Sprintf("Going on there gives up %s: run the verb on %s for that", in.EachWay[node].said(), words.And([]string{node}))
-		if !in.chosen(node) {
+		if !in.choosable(node) {
 			said = append(said, fmt.Sprintf("%s runs, and its rows hold more than what is named here, so no flag goes past it. %s",
-				words.And([]string{node}), there))
+				words.And([]string{node}), in.goingOnThere(node)))
 			continue
 		}
-		var held HeldRecords
-		for _, r := range in.Followed.Held {
-			if r.heldBy(node) {
-				held = append(held, r.Held)
-			}
-		}
-		said = append(said, fmt.Sprintf("%s runs, and each way loses something. Going on here gives up %s, which its rows hold. %s",
-			words.And([]string{node}), held, there))
+		said = append(said, in.choice(node))
 	}
 	return strings.Join(said, ". ")
 }

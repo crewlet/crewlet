@@ -343,15 +343,15 @@ func (in ReanchorInputs) apart() error {
 	}
 	if keep := in.furthest(others); keep != "" {
 		if gives, some := in.EachWay[keep]; some { // THE OPERATOR CHOOSES, and hears what each way costs before taking one
-			it, takes := "it", "takes"
+			takes := "takes"
 			if len(others) > 1 {
-				it, takes = "them", "take"
+				takes = "take"
 			}
 			return refuseReanchor("%s. Each way loses something, and which is for you to choose. Going on with the rows of %s "+
 				"gives up %s: run the verb on %s for that. Its answer says whether this node is evicted first and readmitted "+
 				"afterwards. Going on from this node gives up what only the rows of %s hold: stop %s and re-run here. The answer "+
 				"then names that, and the flag that gives it up. Then start %s again, which %s this node's snapshot. %s", none,
-				words.And([]string{keep}), gives.said(), words.And([]string{keep}), words.And(others), it, it, takes, stale)
+				words.And([]string{keep}), gives.said(), words.And([]string{keep}), words.And(others), words.And(others), words.And(others), takes, stale)
 		}
 		return refuseReanchor("%s. %s holds more than this node, so go on with those rows: run the verb on %s. Its answer "+
 			"says whether this node is evicted first and readmitted afterwards. This node then takes its snapshot. %s", none,

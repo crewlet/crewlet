@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -32,13 +33,15 @@ func TestALogThatLostItsEndTwiceTellsWhoHoldsIt(t *testing.T) {
 	if os.Getenv("CREWLET_FLEET_SEEDS") != "" {
 		seeds = fleetSeeds(t)
 	}
-	asked, held := make([]bool, len(seeds)), make([]bool, len(seeds))
+	asked, held := make([]bool, 2*len(seeds)), make([]bool, 2*len(seeds))
 	t.Run("seeds", func(t *testing.T) {
 		for i, seed := range seeds {
-			t.Run(strconv.Itoa(seed), func(t *testing.T) {
-				t.Parallel()
-				asked[i], held[i] = losesItsEndTwice(t, int64(seed))
-			})
+			for j, name := range []string{"", "with one gone ahead "} {
+				t.Run(name+strconv.Itoa(seed), func(t *testing.T) {
+					t.Parallel()
+					asked[2*i+j], held[2*i+j] = losesItsEndTwice(t, int64(seed), j == 1)
+				})
+			}
 		}
 	})
 	if !slices.Contains(asked, true) || !slices.Contains(held, true) {
@@ -47,7 +50,8 @@ func TestALogThatLostItsEndTwiceTellsWhoHoldsIt(t *testing.T) {
 }
 
 // losesItsEndTwice is the history of seed. It answers whether a node asked, and whether another one held what that one lacked.
-func losesItsEndTwice(t *testing.T, seed int64) (asked, held bool) {
+// goneAhead has one node read all that the log first loses and then go away for good, past everybody else.
+func losesItsEndTwice(t *testing.T, seed int64, goneAhead bool) (asked, held bool) {
 	r := rand.New(rand.NewSource(seed))
 	w := newFleetWorld(t, "n1", "n2", "n3")
 	w.runs = map[string]bool{"n1": true, "n2": true, "n3": true}
@@ -63,10 +67,11 @@ func losesItsEndTwice(t *testing.T, seed int64) (asked, held bool) {
 	}
 	writes(w.nodes[0], w.nodes...)
 	away := map[string]bool{}
+	var gone *fleetNode
 	for range 2 + r.Intn(2) {
 		var here []*fleetNode
 		for _, n := range w.nodes {
-			if !away[n.id] && n.up() {
+			if n != gone && !away[n.id] && n.up() {
 				here = append(here, n)
 			}
 		}
@@ -84,10 +89,14 @@ func losesItsEndTwice(t *testing.T, seed int64) (asked, held bool) {
 		for range 1 + r.Intn(2) {
 			writes(first, here...)
 		}
+		if others := slices.DeleteFunc(slices.Clone(here), func(n *fleetNode) bool { return n == first }); goneAhead && gone == nil && len(others) > 0 {
+			gone = others[r.Intn(len(others))]
+			gone.sync()
+		}
 		w.restored(max(1, ends-r.Intn(2)))
 		clear(away)
 		for _, n := range w.nodes {
-			if away[n.id] = n != first && r.Intn(3) == 0; !away[n.id] {
+			if away[n.id] = n == gone || n != first && r.Intn(3) == 0; !away[n.id] {
 				n.build()
 				n.sync()
 			}
@@ -100,14 +109,18 @@ func losesItsEndTwice(t *testing.T, seed int64) (asked, held bool) {
 		}
 	}
 	lost := w.nodes[r.Intn(len(w.nodes))]
+	for lost == gone {
+		lost = w.nodes[r.Intn(len(w.nodes))]
+	}
 	lost.replaced(kept[lost.id])
 	if last := len(w.log.recs); last > 2 && r.Intn(4) == 0 {
 		w.trimmedTo(uint64(2 + r.Intn(last-1)))
 	}
 	for _, n := range w.nodes {
-		w.runs[n.id] = !away[n.id] || r.Intn(2) == 0
-		n.build()
-		n.sync()
+		if w.runs[n.id] = n != gone && (!away[n.id] || r.Intn(2) == 0); n != gone {
+			n.build()
+			n.sync()
+		}
 	}
 	return w.tellsWhoHolds(r)
 }
@@ -120,12 +133,18 @@ func (n *fleetNode) goesOnAnyhow() (said string, plan statelog.ReanchorPlan, don
 			n.sync()
 			return said, plan, true
 		}
+		if flags == [2]bool{} {
+			n.w.flagsAreNamed(n, n.w.facts, err)
+		}
 		said += err.Error() + "\n"
 	}
 	return said, plan, false
 }
 
 var sendsTo = regexp.MustCompile("(?:re-anchor on|run the verb on) `?\"?(n[0-9])")
+
+// leavesTheChoice is an answer that names both ways, and not one that its operator is sent.
+var leavesTheChoice = regexp.MustCompile("[Ee]ach way loses something|To keep them, stop this node and re-anchor on")
 
 // tellsWhoHolds asks every node that can't go on, and then one of them goes on.
 func (w *fleetWorld) tellsWhoHolds(r *rand.Rand) (asked, held bool) {
@@ -140,8 +159,10 @@ func (w *fleetWorld) tellsWhoHolds(r *rand.Rand) (asked, held bool) {
 		w.must(err)
 		ask = append(ask, n)
 		unflagged := statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt)}
+		w.sees(&in)
 		if _, refused := statelog.PermitReanchor(in, unflagged); refused != nil {
-			if to := sendsTo.FindStringSubmatch(refused.Error()); to != nil {
+			w.flagsAreNamed(n, in, refused)
+			if to := sendsTo.FindStringSubmatch(refused.Error()); to != nil && !leavesTheChoice.MatchString(refused.Error()) {
 				sent[n.id] = to[1]
 			}
 		}
@@ -242,23 +263,57 @@ func (w *fleetWorld) somebodyGoesOn(asked []*fleetNode) {
 // namedAll fails where n went past m, which runs, and one of rooms, which m alone holds, is of no record that the question named.
 func (w *fleetWorld) namedAll(n, m *fleetNode, rooms []string) {
 	w.t.Helper()
-	named := func(seq uint64) bool {
-		f := w.facts.Followed
-		return f != nil && slices.ContainsFunc(f.Lost, func(r statelog.ReanchoredRows) bool {
-			from := r.Held.Seq
-			if r.Lacked > 0 {
-				from = min(from, r.Lacked)
-			}
-			held := slices.ContainsFunc(f.Held, func(l statelog.LostRecord) bool {
-				return l.Held == r.Held && slices.ContainsFunc(l.Holders, func(h statelog.LostHolder) bool { return h.Node == m.id })
-			})
-			return held && seq >= from && seq <= r.Held.Seq
-		})
-	}
 	for _, room := range w.rooms {
-		if slices.Contains(rooms, room.name) && !named(room.seq) {
+		if slices.Contains(rooms, room.name) && questionOf(w.facts, m, room.seq) == nil {
 			w.fails("%s went past %s, which runs, and %s at %d, which that one alone holds, was named in no question", n.id, m.id,
 				room.name, room.seq)
+		}
+	}
+}
+
+// questionOf is the record by which in's question names what m's rows hold at seq, nil where none does.
+func questionOf(in statelog.ReanchorInputs, m *fleetNode, seq uint64) *statelog.LostRecord {
+	if in.Followed == nil {
+		return nil
+	}
+	for _, r := range in.Followed.Lost {
+		from := r.Held.Seq
+		if r.Lacked > 0 {
+			from = min(from, r.Lacked)
+		}
+		for _, l := range in.Followed.Held {
+			if l.Held == r.Held && seq >= from && seq <= r.Held.Seq &&
+				slices.ContainsFunc(l.Holders, func(h statelog.LostHolder) bool { return h.Node == m.id }) {
+				return &l
+			}
+		}
+	}
+	return nil
+}
+
+// flagsAreNamed fails where the flags would take n, from the very facts that refused answers without one, past a node that runs,
+// and that answer doesn't name the node and every record that its rows hold and neither n's nor the log do. WHO RUNS, WHO IS EVICTED
+// AND WHAT EACH HOLDS IS THE MODEL'S OWN, read off the rows: taken from in, a holder that in misses would be missed here too.
+func (w *fleetWorld) flagsAreNamed(n *fleetNode, in statelog.ReanchorInputs, refused error) {
+	w.t.Helper()
+	plan, err := statelog.PermitReanchor(in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Force: true, Discard: true})
+	if err != nil || plan.Case == statelog.ReanchorServed {
+		return
+	}
+	said := refused.Error()
+	for _, m := range w.nodes {
+		if m == n || !w.runs[m.id] || w.evictedBefore(m, w.log.created, uint64(len(w.log.recs))+1) {
+			continue
+		}
+		lacks := w.lacks(n, m)
+		for _, room := range w.rooms {
+			if !slices.Contains(lacks, room.name) {
+				continue
+			}
+			if l := questionOf(in, m, room.seq); l == nil || !strings.Contains(said, l.Held.String()) || !strings.Contains(said, strconv.Quote(m.id)+" runs") {
+				w.fails("the flags take %s past %s, which runs and holds %s at %d, and the answer without one doesn't say so: %s", n.id, m.id,
+					room.name, room.seq, said)
+			}
 		}
 	}
 }
@@ -685,7 +740,9 @@ func TestNoFlagGoesPastWhatTheQuestionDoesNotName(t *testing.T) {
 			t.Parallel()
 			w, a, _ := beside(t)
 			a.says(a.asksUnflagged(), tc.costs)
-			a.goesOnAsTold()
+			if err := w.goOnTogether(a); err != nil { // which evicts b where the answer says to
+				w.fails("a is told no way on: %v", err)
+			}
 			w.holdsRooms(a, tc.as...)
 			if void := w.facts.Skipped; tc.counted > 0 && void.Records+void.Evicted != tc.counted {
 				w.fails("a's rows made %d records void, by %q and %q, and b had counted %d", void.Records+void.Evicted, void.Writers,
@@ -708,6 +765,103 @@ func TestNoFlagGoesPastWhatTheQuestionDoesNotName(t *testing.T) {
 	}
 }
 
+// A NODE THAT IS AWAY AND FURTHER ALONG DOESN'T HIDE ONE THAT RUNS and holds what is lost: the answer names both, and what the
+// running one's rows hold, before the force flag goes past it. The answer is the same about that one where nobody is away.
+//
+// Mutation: say who is further along, and leave out who holds what.
+func TestANodeFurtherAlongDoesntHideOneThatRuns(t *testing.T) {
+	t.Parallel()
+	for name, away := range map[string]bool{"with one away": true, "with nobody away": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+			a.opensRoom(1)
+			for _, n := range w.nodes {
+				n.sync()
+			}
+			b.opensRoom(4)
+			b.sync()
+			if away {
+				c.sync()
+			}
+			w.goesAway(c)
+			w.onlyRuns("a", "b")
+			loses := func(n *fleetNode, end int) {
+				w.restored(end)
+				n.build()
+				n.sync()
+				if said, _, done := n.goesOnAnyhow(); !done {
+					w.fails("%s can't go on: %s", n.id, said)
+				}
+			}
+			loses(b, 1)
+			a.adoptsFrom("b")
+			w.goesAway(b)
+			w.onlyRuns("a")
+			end := len(w.log.recs)
+			a.opensRoom(5)
+			a.sync()
+			loses(a, end)
+			a.opensRoom(7)
+			a.sync()
+			a.replaced(nil)
+			w.nodes = []*fleetNode{a, b}
+			if away {
+				w.nodes = append(w.nodes, c)
+			}
+			a.sync()
+			b.build()
+			b.sync()
+			w.onlyRuns("a", "b")
+			said := a.asksUnflagged()
+			if a.says(said, `"b" runs, and each way loses something. Going on here gives up record 2 of generation 0`,
+				`run the verb on "b" for that`); away {
+				a.says(said, "c reached 2 in generation 0")
+			}
+			if said, plan, done := a.goesOnAnyhow(); !done || !slices.Contains(plan.Holders, "b") {
+				w.fails("a goes on: %v, and names %q as who still holds some of it: %s", done, plan.Holders, said)
+			}
+		})
+	}
+}
+
+// WHAT AN EVICTED NODE OPENED ISN'T THE LOG'S NEWEST GENERATION: no node applies it, so what the log lost is what the one before
+// it was opened over, and that is kept by whose rows go on. c's record lands behind its eviction, as one that was on its way.
+//
+// Mutation: go by the newest number on the log, whoever opened it.
+func TestWhatAnEvictedNodeOpenedIsNotWhatIsKept(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b", "c")
+	a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+	a.opensRoom(1)
+	a.sync()
+	a.lostTo(2, b, c)
+	end := len(w.log.recs)
+	c.opensRoom(3)
+	c.sync()
+	w.restored(end)
+	c.build()
+	c.sync()
+	if said, plan, done := c.goesOnAnyhow(); !done || plan.Generation != 2 {
+		w.fails("the premise: c opens generation 2 over room-3: %v, %+v: %s", done, plan, said)
+	}
+	late := w.log.recs[len(w.log.recs)-1]
+	w.restored(end)
+	a.takes("c", false)
+	if _, _, err := w.log.put(late.subject, late.id, nil, late.frame); err != nil {
+		t.Fatal(err)
+	}
+	a.sync()
+	b.replaced(nil)
+	b.sync()
+	in, err := b.inputs(t.Context())
+	w.must(err)
+	if len(in.Kept) != 1 || in.Kept[0].Held.Seq != 2 {
+		w.fails("the log lost %+v, want room-2's record alone, which generation 1 was opened over", in.Kept)
+	}
+}
+
 // holdsRooms fails where n's rows lack one of rooms.
 func (w *fleetWorld) holdsRooms(n *fleetNode, rooms ...int) {
 	w.t.Helper()
@@ -722,7 +876,8 @@ func (w *fleetWorld) holdsRooms(n *fleetNode, rooms ...int) {
 // generation, which gives up nothing, make the newer one void with the run after that. And going on in one below the newest
 // gives up the newest.
 //
-// Mutations: count the next step alone; count nothing where these rows go on in an open generation.
+// Mutations: count the next step alone; count nothing where these rows go on in an open generation; call a count that broke off a
+// whole one.
 func TestWhatAnEvictionGivesUpIsCountedToTheEnd(t *testing.T) {
 	t.Parallel()
 	t.Run("past the one they go on in", func(t *testing.T) {
@@ -754,6 +909,15 @@ func TestWhatAnEvictionGivesUpIsCountedToTheEnd(t *testing.T) {
 		a.replaced(zero)
 		w.onlyRuns("a")
 		a.says(a.asksUnflagged(), "GIVES UP 3 records that the log holds, by \"c\"")
+		a.evicts = []string{"c"}
+		after, err := a.inputs(t.Context())
+		w.must(err)
+		w.log.answers = 1 // none from now on
+		d := chatlet.Domain{}
+		if cost := statelog.OnceEvicted(t.Context(), d, d.Stream(), chatlet.GenerationRecord{}, a.standing(), after, a.peerGone); !cost.Uncounted {
+			w.fails("the log can't be read, and evicting c is said to cost %+v", cost)
+		}
+		w.log.answers, a.evicts = 0, nil
 		a.takes("c", false)
 		for range 3 {
 			if a.goesOnAnyhow(); a.up() {
