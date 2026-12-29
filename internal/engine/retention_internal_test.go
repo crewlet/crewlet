@@ -1351,7 +1351,7 @@ func TestABackupFromBeforeAReanchorStandsForNoLaterOne(t *testing.T) {
 		t.Errorf("beside a peer's older copy of the log as it is the term says %+v", got)
 	}
 	// WHERE THE FLEET'S GENERATION IS UNREAD no copy is skipped for being ahead of it.
-	present, upTo := r.presentGenerations(t.Context(), s.running(), nil, readFloorsOf(t.Context(), nil, registeredNames()))
+	present, upTo := r.presentGenerations(t.Context(), s.running(), s.statsNow(), nil, readFloorsOf(t.Context(), nil, registeredNames()))
 	if name := tracker.domain.Name(); present[name] != was || upTo[name] != statelog.MaxGeneration {
 		t.Errorf("with every floor unread the log is at %d and counts copies up to %d, want %d and every one", present[name], upTo[name], was)
 	}

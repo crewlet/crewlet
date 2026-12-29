@@ -1389,7 +1389,7 @@ A node down long enough, or never run, can wake below what the log holds; waitin
 
 Three things make that work, all per data node (a node without `data` holds no copy to fall behind with):
 
-- **Every data node publishes its own position**, every ten seconds and at once when it takes a snapshot. The trim reads it; a node that publishes nothing is invisible, and the log is trimmed past records it still needs.
+- **Every data node publishes its own position**, every ten seconds, also while a log has no leader, and at once when it takes a snapshot. The trim reads it; a node that publishes nothing is invisible, and the log is trimmed past records it still needs.
 - **Every data node takes snapshots**, into `store.snapshot_dir` (default `snapshots/` beside the store file), no more often than `stream.tracker_retention.snapshot_interval` (default 24h). It declines while catching up, holding a record it cannot decode, short of disk, or counting no other data node, and retries shortly rather than waiting out the interval.
 - **Every data node serves them.** There is no designated donor: one that was down would leave nothing to give.
 

@@ -874,7 +874,7 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 	}
 	in.gone = statelog.EvictedFromAll(r.evictions(ctx))
 	if r.state != nil {
-		_, in.upTo = r.presentGenerations(ctx, r.state.running(), in.positions, floors)
+		_, in.upTo = r.presentGenerations(ctx, r.state.running(), r.state.statsNow(), in.positions, floors)
 	}
 	return in, nil
 }
