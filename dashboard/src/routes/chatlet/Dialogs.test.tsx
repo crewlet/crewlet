@@ -16,7 +16,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { MAX_TOPIC_CHARS } from "~/contract/chat.ts";
-import { ADA, actEngine, applied, pending, type Pressed } from "~/test/chat.tsx";
+import { ADA, actEngine, applied, pending, refused, type Pressed } from "~/test/chat.tsx";
 import { toastText } from "~/testing.tsx";
 import { CHAT_ORG, SERVED, WRITE_READERS, heldWith } from "~/test/chatAccess.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
@@ -353,6 +353,22 @@ describe("New room", () => {
       tool: "create_channel",
       args: { channel: "core", members: ["bo", { handle: "ops", follow_all: true }] },
     });
+  });
+
+  // THE NAME IS FAR ABOVE THE BUTTON, past who is in the room, so the foot says that
+  // the press came to nothing and the name is gone to. Mutation: leave the foot silent
+  // (`StartNote` of a report that isn't `taken`), as it was.
+  test("a name that another room has is said at the name and on the foot, and is gone to", async () => {
+    presses = actEngine((tool) => refused(tool, "exists", "held", 409));
+    const { onClose } = await open({ kind: "new-room" });
+    const name = await screen.findByLabelText(/^Name/);
+    fireEvent.change(name, { target: { value: "launch" } });
+    fireEvent.click(screen.getByRole("button", { name: /create room/i }));
+    expect(await screen.findByText("Another room already has that name. Pick another.")).toBeTruthy();
+    const foot = screen.getByRole("dialog").querySelector(".modal-outcome")!;
+    expect(foot.textContent).toBe("The room wasn’t createdFix what is marked above.");
+    await waitFor(() => expect(document.activeElement).toBe(name));
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   // DURABLE AND NOT HERE YET is said by its toast, as every pending write

@@ -40,7 +40,9 @@ import {
   Textarea,
   useToast,
 } from "@crewlethq/ui";
+import { FIX_MARKED, useMarkedFields } from "~/components/FormRefused.tsx";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   AtSignGlyph,
   CalendarClockGlyph,
@@ -261,6 +263,7 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
   const [members, setMembers] = useState<string[]>([]);
   const [following, setFollowing] = useState<RoomFollowing>("named");
   const [report, setReport] = useState<StartReport | null>(null);
+  const { id, goToMarked } = useMarkedFields();
   const say = useSayPending();
 
   const name = normalizeName(typed);
@@ -300,10 +303,12 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
     const left = say(answer);
     if (left) setReport(left);
     else onClose();
+    if (left?.taken) goToMarked();
   }
 
   return (
     <Modal
+      id={id}
       open
       onClose={onClose}
       size="md"
@@ -329,7 +334,15 @@ export function NewRoomDialog({ onClose }: { onClose: () => void }) {
           </WriteButton>
         </>
       }
-      outcome={<StartNote report={report?.taken ? null : report} />}
+      outcome={
+        report?.taken ? (
+          <Refused variant="warning" title="The room wasn’t created">
+            {FIX_MARKED}
+          </Refused>
+        ) : (
+          <StartNote report={report} />
+        )
+      }
     >
       <div className="chat-form">
         <FormField
