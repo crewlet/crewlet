@@ -868,6 +868,7 @@ test("a search of the catalogue finds its servers and the store's integrations",
   await search("acme forge");
   expect(screen.queryByRole("radio", { name: /Sentry/ })).toBeNull();
   expect(screen.getByText("Acme Forge has an integration")).toBeDefined();
+  expect(screen.getByText("Code and pull requests")).toBeDefined();
   expect(inTheStore()).toEqual([
     "Open Acme Forge in the store #/company/integrations/store/acme_forge",
   ]);

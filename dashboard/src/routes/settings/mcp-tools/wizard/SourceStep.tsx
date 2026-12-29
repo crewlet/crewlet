@@ -139,7 +139,8 @@ function InTheStore({ modules }: { modules: readonly StoreModule[] }) {
           id: m.name,
           name: `${m.title} has an integration`,
           avatar: <ModuleLogo logo={m.logo} size="lg" />,
-          fact: "Its tools come with it, for each agent under its own account",
+          // The app's own words, since not every one brings tools.
+          fact: m.summary,
           action: (
             <ButtonLink
               size="small"
