@@ -310,7 +310,7 @@ func TestAConversationGoesOnWithTheTurnsItsNextOneMaySee(t *testing.T) {
 // WHAT A TURN HOLDS ONLY GROWS, from its first record to its last, and its own conversation is in it without anybody
 // saying so. A later record that says less takes nothing back, an end that kept no session says it too, and what is
 // kept of a turn whose row a later one took still says it, or reading an email once and being absorbed would be a
-// way to show it to everybody.
+// way to show it to everybody. What such a turn took along, it took from everybody.
 //
 // Mutation: write a record's word over the row's, leave the conversation out of a row, don't keep the word with the
 // end that is taken, or drop the sight from takenOf or from the turn that it names, and a case goes red.
@@ -386,6 +386,12 @@ func TestWhatATurnHoldsOfEmailsStaysOnItsRow(t *testing.T) {
 			taken.Turn != plain || taken.CarriedIn != want {
 			t.Errorf("a turn that sees %+v is answered %v, want the taken turn, carried on in %q", sight, err, want)
 		}
+	}
+	// SO THE CONVERSATION STARTS ANEW for who may not see that turn (docs/concepts/conversation-sessions.md), told
+	// of none and not of how many.
+	head, err = n.reader().SeenHead(t.Context(), "ana", "chat:e", executordomain.HeadSight{Emails: noEmail}, stale)
+	if err != nil || head.Session != nil || len(head.Endings)+head.EndingsOmitted+len(head.Siblings)+head.SiblingsOmitted != 0 {
+		t.Errorf("a turn that sees none goes on with %+v (%v), want nothing at all", head, err)
 	}
 }
 

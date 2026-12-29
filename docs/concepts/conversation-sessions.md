@@ -110,7 +110,10 @@ leaves out every other ended turn that held an [email](email.md#in-chat): this
 turn is neither told of it nor handed its session, and doesn't absorb it, so it
 is there for a turn that may. One that only wrote emails also counts for a turn
 that works for the same requester. Where nobody can tell what this turn may
-see, it may see none.
+see, it may see none. The turns a hidden one was told are gone with it, since its
+end absorbed them (below). So in a chat that several people write in, the next
+turn for somebody who may not see the email goes on with none of those either,
+and where no other is left it begins anew, as the chat's first turn did.
 
 **Bounded by whole endings.** The block tells the head, then the others newest
 first while they fit **24 000 bytes** (about six thousand tokens), and counts the
