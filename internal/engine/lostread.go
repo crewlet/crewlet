@@ -119,8 +119,7 @@ func (s *stateLog) keptRead(ctx context.Context) error {
 // what it says that this node had read of any log, or gave up.
 //
 // EACH BEAT ASKS IT BEFORE IT JUDGES A LOG, and by that database alone. It judges all of them at once, so set by one of them
-// it would answer another by which came first. And the rows that a beat judges are those of a swap, which say what the donor
-// had read.
+// it would answer another by which came first.
 func (s *stateLog) keepsRead(rows bool) {
 	s.knowing.Lock()
 	defer s.knowing.Unlock()

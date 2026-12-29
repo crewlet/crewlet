@@ -276,7 +276,8 @@ type stateLog struct {
 	silentOn   map[string][]string
 
 	// readKept is whether either database says that this node had read any log ([stateLog.keptRead]). Written
-	// before the logs are judged, as this node starts and in each beat, NEVER WHILE THEY ARE.
+	// before the logs are judged, as this node starts and in each beat, NEVER WHILE THEY ARE. A beat doesn't go by
+	// the rows: those that it judges came with a swap, so they say what the donor had read, not this node.
 	readKept bool
 
 	// snapshotDir is where this node keeps its snapshots, whose manifests say it a third time.

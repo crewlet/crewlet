@@ -336,8 +336,8 @@ func TestNoLogsQuestionHangsOnWhichIsJudgedFirst(t *testing.T) {
 }
 
 // WHAT IS WRITTEN DOWN OF SEVERAL LOGS AT ONCE IS ALL KEPT: how far this node read each, and where it stood, as the judgements
-// of one beat write them. APART FROM A BEAT, where what the judgements do before and after mostly puts these writes in an order:
-// the race detector sees one that nothing guards only where nothing else does that.
+// of one beat write them. APART FROM A BEAT, which shows a write that nothing guards in most runs and not in each: what the
+// judgements do before and after can put two of them in an order, and the race detector sees them only where nothing does.
 //
 // Mutations: write where the node stood without a lock, or how far it read.
 func TestWhatIsWrittenOfSeveralLogsAtOnceIsAllKept(t *testing.T) {
