@@ -225,7 +225,10 @@ export interface EmailParty {
   /** A person's seat, a system's name, or the domain of a site. */
   seat?: string;
   proof?: string;
-  /** Why an outsider with the address of one of the company's people is one, as a sentence. */
+  /**
+   * Why an outsider with the address of one of the company's people is one, and that nothing shows
+   * that an outsider sent the email to the company, in sentences.
+   */
   doubt?: string;
 }
 
@@ -249,7 +252,10 @@ export interface EmailRow {
   subject: string;
   at: string;
   due?: string;
-  /** When its writer has to have heard something, and whether that has passed. */
+  /**
+   * When its writer has to have heard something, and whether that has passed. Absent where nothing
+   * shows that they sent it to the company, since they were promised nothing.
+   */
   answer_by?: string;
   late: boolean;
   tries: number;

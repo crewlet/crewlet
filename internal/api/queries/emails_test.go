@@ -494,6 +494,27 @@ func TestWhyAColleagueCountsAsAnOutsiderIsSaid(t *testing.T) {
 	}
 }
 
+// OF A STRAY THE ROW SAYS WHAT NOTHING SHOWS, and no time by which its writer has to hear something, since
+// they were promised nothing. One from a colleague's address says both.
+//
+// Mutation: show its day as a promise, or leave out what makes it a stray.
+func TestAStrayPromisesNobodyAnAnswer(t *testing.T) {
+	t.Parallel()
+	const says = "Nothing shows that they sent it to the company: it may be a copy that somebody else sent on."
+	day := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	for _, doubt := range []email.Doubt{"", email.DoubtReturn} {
+		m := email.Message{Kind: email.KindMail, State: email.StateHanded, Due: day, AnswerBy: day, Late: true,
+			Party: email.Party{Who: email.WhoOutsider, Address: tom.Address, Doubt: doubt}}
+		sent := queries.NewEmailRow(m)
+		m.Stray = true
+		got, want := queries.NewEmailRow(m), sent
+		want.AnswerBy, want.Late, want.Party.Doubt = time.Time{}, false, strings.TrimSpace(sent.Party.Doubt+" "+says)
+		if got != want || !sent.AnswerBy.Equal(day) || !sent.Late {
+			t.Errorf("a stray is shown as\n%+v\nand what was sent here as\n%+v", got, sent)
+		}
+	}
+}
+
 // failingFile is a book whose files can't be read.
 type failingFile struct {
 	*booktest.Shelf

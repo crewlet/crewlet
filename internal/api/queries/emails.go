@@ -76,7 +76,8 @@ type EmailRow struct {
 	Party   EmailParty `json:"party"`
 	Subject string     `json:"subject" untrusted:"name"`
 	// At is when it came or was written, Due when Crewlet looks at it again, and AnswerBy
-	// when whoever wrote it has to have heard something. Late is that this has passed.
+	// when whoever wrote it has to have heard something. Late is that this has passed. Of a stray
+	// ([email.Message.Stray]) neither is said, since its writer was promised nothing.
 	At       time.Time `json:"at"`
 	Due      time.Time `json:"due,omitzero"`
 	AnswerBy time.Time `json:"answer_by,omitzero"`
@@ -101,8 +102,8 @@ type EmailParty struct {
 	Seat string `json:"seat,omitempty"`
 	// Proof is what proves the address.
 	Proof string `json:"proof,omitempty"`
-	// Doubt says why an outsider with the address of one of the company's people is one, and is
-	// absent for everybody else.
+	// Doubt says what nothing shows of an outsider's email: that the person of the company whose
+	// address they have sent it, and that they sent it to the company at all.
 	Doubt string `json:"doubt,omitempty"`
 }
 
@@ -385,6 +386,11 @@ func NewEmailRow(m email.Message) EmailRow {
 	if m.Party.Doubt != "" && !m.Out {
 		row.Party.Doubt = "This is the address of one of your people. The email counts as an outsider's, for nothing shows that " +
 			"they sent it to the agent then" + m.Party.Doubt.Because() + "."
+	}
+	if m.Stray {
+		row.AnswerBy, row.Late = time.Time{}, false
+		row.Party.Doubt = strings.TrimSpace(row.Party.Doubt + " Nothing shows that they sent it to the company: it may be a copy that " +
+			"somebody else sent on.")
 	}
 	if m.State == email.StateRefused && slices.Contains(email.WordsIn, email.Word(m.Reason)) {
 		row.Ref = email.Ref(m.ID) // which only a refusal of the checks ends in: a rule says itself what is wrong
