@@ -1829,6 +1829,10 @@ func (s *Store) lifecycleAnswer(ctx context.Context, req LifecycleRequest, id st
 		pattern = req.Protect.Pattern
 	}
 	switch {
+	case result.Outcome == statelog.OutcomePending:
+		// DURABLE, NOT YET APPLIED HERE: the row is the one the decide read. FIRST, since an earlier
+		// try's record can be pending too, and these rows don't hold what it wrote.
+		return LifecycleResult{Outcome: statelog.OutcomePending, Repo: d.row, Position: result.Position}, nil
 	case result.Collapsed:
 		// THIS OPERATION ALREADY APPLIED: answered from the row as it stands
 		// now, at the first copy's position, its rule read back too, never
@@ -1851,9 +1855,6 @@ func (s *Store) lifecycleAnswer(ctx context.Context, req LifecycleRequest, id st
 		return LifecycleResult{Outcome: statelog.OutcomeUnknown, Repo: d.row, Detail: fmt.Sprintf(
 			"whether the %s of %s landed is unknown (operation %s); make the same request again",
 			req.Kind, cmpName(req, d.row), req.OpID)}, nil
-	case result.Outcome == statelog.OutcomePending:
-		// DURABLE, NOT YET APPLIED HERE: the row is the one the decide read.
-		return LifecycleResult{Outcome: statelog.OutcomePending, Repo: d.row, Position: result.Position}, nil
 	}
 	back, rule, err := s.readRepo(ctx, id, pattern)
 	if err != nil {

@@ -137,6 +137,40 @@ func invokeOperator(t *testing.T, tool tools.Callable, raw map[string]any) tools
 	return got
 }
 
+// A GESTURE THAT LANDED AS ANOTHER COPY, NOT APPLIED HERE YET, IS ANSWERED WITH THE ROOM'S ID: an
+// empty name or topic, or `archived: false`, would read as the room's.
+//
+// Mutation: state the settings whatever the answer holds.
+func TestAGestureOfAnotherCopyStatesNoSettings(t *testing.T) {
+	t.Parallel()
+	settings := []string{`"name"`, `"kind"`, `"topic"`, `"purpose"`, `"archived"`, `"auto_join"`}
+	for _, c := range []struct {
+		tool   string
+		args   map[string]any
+		states []string
+	}{
+		{chatlet.UpdateChannelTool, map[string]any{"channel": chatRoomID, "archived": true},
+			[]string{`"name"`, `"topic"`, `"purpose"`, `"archived"`, `"auto_join"`}},
+		{chatlet.CreateChannelTool, map[string]any{"channel": "launch"}, []string{`"name"`, `"kind"`}},
+		{chatlet.SetChannelMembersTool, map[string]any{"channel": chatRoomID, "members": []any{}}, []string{`"name"`}},
+	} {
+		for _, elsewhere := range []bool{true, false} {
+			f := newFakeChat()
+			f.elsewhere = elsewhere
+			got := callOperator(t, operatorChat(t, f, nil, nil)[c.tool], c.args)
+			if got.Failed || !strings.Contains(got.Output, `"channel": "`+chatRoomID+`"`) {
+				t.Fatalf("%s answered %s", c.tool, got.Output)
+			}
+			for _, field := range settings {
+				want := !elsewhere && slices.Contains(c.states, field)
+				if strings.Contains(got.Output, field) != want {
+					t.Errorf("%s, landed as another copy %v, has %s: %v, want %v: %s", c.tool, elsewhere, field, !want, want, got.Output)
+				}
+			}
+		}
+	}
+}
+
 // EVERY GESTURE HANDS THE STORE WHAT THE PERSON ASKED, AS THE PERSON.
 //
 // A field dropped on the way is a setting a person believes they made: a
