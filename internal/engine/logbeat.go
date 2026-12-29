@@ -108,7 +108,9 @@ func (s *stateLog) beatOn(ctx context.Context, running *runningLog, look logLook
 	// covers a node with nothing to apply (a restored log written
 	// exactly to its checkpoint), a stopped one, and a broker
 	// restored between the loop's moments. One direct read a beat.
-	s.verifyCheckpoint(ctx, name, running.runner)
+	if s.verifyCheckpoint(ctx, name, running.runner) {
+		running.unverified.Store(false)
+	}
 	of.below = s.observeLacking(ctx, running, at, stats) || of.below
 	// ON THE READING THE PASSED VERDICT WAS JUDGED FROM, both of these: whether the
 	// log lost the record this node applies next, which a peer that applied it brings

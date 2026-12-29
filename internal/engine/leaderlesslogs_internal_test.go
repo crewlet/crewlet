@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -65,10 +66,11 @@ func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again
 }
 
 // A NODE STARTS WHILE NONE OF ITS LOGS HAS A LEADER, by what a member says of its own copy, waiting out a lookup's half
-// minute at none of them, and admits seats once they have one.
+// minute at none of them. IT SERVES NOTHING OF A LOG until its rows were held against it: with a leader that says where
+// the log ends, and answers no read of a record yet, a read is refused as with no leader. Then it admits seats.
 //
 // Mutations: have a start wait for a leader at any of the reads it makes of a log; verify its rows of each with nobody
-// who leads it.
+// who leads it; serve them by the log's ends alone, as asked or as a look left them.
 func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	e, srv, again := engineWithRecords(t)
@@ -81,9 +83,25 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	if took := time.Since(began); took > time.Minute { //fixedwait:measure thirteen lookups' half minutes are six and a half, and a start is seconds
 		t.Errorf("a node whose logs have no leader started after %s, want it to wait for none", took)
 	}
+	logs := next.core.Load().log.running()
+	silent := jsapitest.Hold(t, srv.NATS(), jsapitest.MsgGet(logs[0].spec.Name), nats.Token(externaltest.Token))
 	for _, log := range held {
 		log.Release()
 	}
+	served := func(log *runningLog) error {
+		_, err := log.reader.Read(t.Context(), statelog.Query{Level: statelog.ReadConsistentPrefix}, func(*sql.Tx) error { return nil })
+		return err
+	}
+	waitUntil(t, 60*time.Second, "a log whose leader answers to be served", func() bool { return served(logs[1]) == nil })
+	if looks := looksAt(t.Context(), logs[:1], nil); looks[0].err != nil {
+		t.Fatalf("premise: %s's leader says where it ends: %v", logs[0].domain.Name(), looks[0].err)
+	}
+	var refused *statelog.Refused
+	if err := served(logs[0]); !errors.As(err, &refused) || refused.Code != statelog.RefuseBrokerUnreachable {
+		t.Errorf("a read of %s, which nobody could hold its rows against, ends with %v, want it refused %s",
+			logs[0].domain.Name(), err, statelog.RefuseBrokerUnreachable)
+	}
+	silent.Release()
 	waitUntil(t, 60*time.Second, "the node to admit seats once the logs have a leader", hydrated(t, next))
 }
 

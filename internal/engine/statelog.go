@@ -137,6 +137,11 @@ type runningLog struct {
 	verifier *recordseal.Verifier
 	signer   *recordseal.Signer
 
+	// unverified is that this node started with nobody who leads the log, so verify has still to
+	// hold its rows against it ([runningLog.verified]).
+	unverified atomic.Bool
+	verify     func(context.Context) bool
+
 	// reader is this domain's read authority. Nil for a domain with no
 	// barrier encoder, whose reads make no freshness claim: usage days are
 	// compacted, one writer each, so "as of a position" has no answer about
@@ -1166,8 +1171,9 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	//
 	// BY A LEADER'S WORD ALONE: a member's own copy may end before these rows and
 	// prove nothing by it, and asking on for a leader would hold the start up for a
-	// lookup's time at each log. The loop applies nothing past the checkpoint before
-	// it has asked, and the first heartbeat that hears a leader judges both.
+	// lookup's time at each log. Until one was heard and the rows held against the log
+	// nothing is served from them ([runningLog.verified]) or applied to them.
+	verify := func(ctx context.Context) bool { return s.verifyCheckpoint(ctx, domain.Name(), runner) }
 	if stats.Led {
 		s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
 		// And whether the log still holds, at that checkpoint, the record the row
@@ -1176,7 +1182,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		// which also recalls a divergence recorded before a restart. An unreadable
 		// log or estate is warned of and left to the loop, which will not apply
 		// past the checkpoint before answering it.
-		s.verifyCheckpoint(ctx, domain.Name(), runner)
+		verify(ctx)
 	}
 
 	reserve, err := reserveFor(domain, spec, appendTo)
@@ -1192,8 +1198,9 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		domain: domain, spec: spec,
 		runner: runner, publisher: publisher,
 		log: appendTo, consumer: consumer, evicted: evicted, reserve: reserve,
-		verifier: verifier, signer: signer,
+		verifier: verifier, signer: signer, verify: verify,
 	}
+	running.unverified.Store(!stats.Led)
 	// After the struct exists: the reader's health closure reads through it,
 	// and one built first would report progress as never observed.
 	if running.reader, err = s.readerFor(domain, spec, appendTo, runner, running); err != nil {
@@ -1918,8 +1925,8 @@ type checkpointVerifier interface {
 // it established one, and apart from it a failure to read the log or to record
 // the verdict. A divergence whose record failed is held all the same, and no
 // later verification establishes it again, so a line skipped here is never
-// written. Boot and the heartbeat share it.
-func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) {
+// written. Boot and the heartbeat share it. verified is whether it found either way.
+func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkpointVerifier) (verified bool) {
 	established, err := v.VerifyCheckpoint(ctx)
 	if established != nil {
 		s.logDiverged(ctx, domain, established)
@@ -1933,6 +1940,7 @@ func (s *stateLog) verifyCheckpoint(ctx context.Context, domain string, v checkp
 				"node's database; the applier asks again before it applies "+
 				"past the checkpoint, and so does every heartbeat")
 	}
+	return err == nil
 }
 
 // logDiverged names the one transition a divergence has: established. Never
@@ -2108,10 +2116,15 @@ func (s *stateLog) healthBy(ctx context.Context, running *runningLog, look logLo
 	floors publishedFloors) (statelog.Health, error) {
 
 	health, err := s.observeWith(ctx, running, func(_ context.Context, at statelog.Position) (streamEnds, error) {
-		if look.err == nil && !look.ends.of(at) {
+		switch {
+		case look.err != nil:
+			return streamEnds{}, look.err
+		case running.unverified.Load():
+			return streamEnds{}, errUnverified
+		case !look.ends.of(at):
 			return streamEnds{}, errUnusableRead
 		}
-		return look.ends, look.err
+		return look.ends, nil
 	})
 	if err != nil {
 		return health, err
@@ -4370,7 +4383,9 @@ func looksAt(ctx context.Context, held []*runningLog, clockOf func(*runningLog) 
 			look.stats, look.err = running.log.Stats(ctx)
 			if look.err == nil {
 				look.ends = streamEnds{first: look.stats.FirstSeq, last: look.stats.LastSeq, before: before}
-				running.ends.store(look.ends, time.Now())
+				if !running.unverified.Load() { // Its ends would have the rows served.
+					running.ends.store(look.ends, time.Now())
+				}
 			}
 			if clockOf != nil {
 				look.clock, _ = readLog(ctx, clockOf(running))
