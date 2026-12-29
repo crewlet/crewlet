@@ -103,8 +103,6 @@ subcommand below is served by it.
 | `crewlet llm logout <KEY>` | Revoke locally and delete the provider's login: credential files, or the login document a CLI like OpenCode 2 exports |
 | `crewlet llm export <KEY> [-secret-store]` | Pack the login into one portable blob: stdout, or the secret store under the name the engine restores from on a fresh host |
 | `crewlet llm import <KEY>` | Restore a bundle from **stdin** onto this host; refuses to overwrite an existing login |
-| `crewlet confluence provision <company.yaml>` | Register the inbound [Confluence](../integrations/confluence.md) webhooks and mint each one's credential: Cloud one token-bearing hook per event, Data Center one signed hook for all. A rerun converges |
-| `crewlet jira provision <company.yaml>` | Report a [Jira](../integrations/jira.md) instance against the config: which account each seat's credential authenticates as, whether every org-chart project exists and agrees about its lead, and on Data Center register the inbound webhook with a minted secret. Jira issues no credentials for a provisioner, so it reports far more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
 | `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
@@ -140,18 +138,16 @@ subcommand below is served by it.
 
 ### Where a command reads the company's values
 
-**Every command that reads the Tier B company document** (`crewlet llm`, every
-`crewlet <vendor> provision`) resolves `${VAR}` as the engine does:
-**the secret store first, the process environment behind it**. The environment
-alone would give an empty string for every value rotated into the store, and for
-`integrations.jira.webhook_secret` empty means *mint*, so a rerun would replace a
-working webhook secret at the third-party app. Each takes `-config PATH` (default
+**`crewlet llm`, which reads the Tier B company document,** resolves `${VAR}` as
+the engine does: **the secret store first, the process environment behind it**.
+The environment alone would give an empty string for every value rotated into
+the store. It takes `-config PATH` (default
 `./crewlet.yaml`), the Tier A file naming this node's store and keyring, and
 `-api URL`, a node to read through instead, as [`crewlet secrets`](#crewlet-secrets) does.
 
 A run decides **once** how it reaches the fleet's one store, and everything goes that
-way: values read, what a `-secret-store` sink records, seat tokens read back, and what
-`crewlet llm login` and `crewlet llm export -secret-store` store. Its first line says which.
+way: values read, and what `crewlet llm login` and `crewlet llm export -secret-store`
+store. Its first line says which.
 
 | Where the run is | What it reads |
 |---|---|
@@ -159,10 +155,9 @@ way: values read, what a `-secret-store` sink records, seat tokens read back, an
 | **This node's engine is stopped**, on a solo node (an embedded broker naming no `stream.cluster`) or a client of an external broker (`stream.type: nats`) | The fleet's store itself. The command checks the database lock without claiming it, starts this node's own broker on `stream.store_dir` with no listener and stops it when done (on `stream.type: nats`, it dials the external broker with Tier A's credentials). One invocation starts one broker for all its reads and writes; while it holds the store directory an engine started there is refused, naming the command's pid. On a never-booted node it creates the fleet's buckets as the engine's first boot would, and the engine adopts them. No node logs these reads: this node's Tier A (keyring, broker files or credentials) opens every value without an API. The first line names the broker, so a run from the wrong directory shows |
 | **This node's engine is stopped, on a member of a cluster** (`stream.cluster`) | **Refused** before the command reads, plans, prints or changes anything, naming `-api URL` with a running member's Tier A token in `CREWLET_API_TOKEN`, or starting this node's engine and rerunning: alone its broker never reaches the quorum the store needs, and beside running peers it would rejoin the cluster as this node for one command |
 | **Another process holds `stream.store_dir`**: another `crewlet` command reaching the store, or an engine part way through a start with `-import-company` (any other start holds the database from the read it decides on, so the run goes through its API) | **Refused**, naming the holder (`pid N (PROGRAM) on HOST since T`): rerun once it has finished or the engine is up. Two brokers on one store directory would corrupt it |
-| **No Tier A file at `-config`, and no `-api`** | The environment alone, said on the first line: how these commands run on a non-node machine |
+| **No Tier A file at `-config`, and no `-api`** | The environment alone, said on the first line: how the command runs on a non-node machine |
 
-**A run reads its command's values and nothing else.**
-Through a node it lists the node's names (`GET /secrets`, revealing nothing), then
+**A run reads the values it needs and nothing else.** Through a node it lists the node's names (`GET /secrets`, revealing nothing), then
 asks `POST /secrets/reveal` for the variables the command reads that the node lists,
 at most 64 per request: one reveal or a few, never one per name, and a name the node
 lacks costs no request. A listed name gone when asked falls to the environment as an
@@ -177,26 +172,14 @@ no row it was not asked for; its first line: `resolving
 ${VAR} from the fleet's store, reached through this node's broker on
 <stream.store_dir> (this node's engine is stopped): N of the stored values this
 command reads held there` (`the external broker at <host:port>` on
-`stream.type: nats`). What each command reads:
+`stream.type: nats`). `login`, `status`, `logout`, `export`, `import` and
+`doctor KEY` read the entry named only, whatever the other keys look like;
+`list` and a bare `doctor` every one.
 
-- **`crewlet llm`** the entries it works on: `login`, `status`, `logout`,
-  `export`, `import` and `doctor KEY` the one named only, whatever the
-  other keys look like; `list` and a bare `doctor` every one.
-- **`jira provision`** `integrations.jira`'s address, account and
-  `webhook_secret`, and the Jira token spellings and address keys in each
-  agent seat's `mcp_env.jira` and `mcp_env.atlassian`, never a
-  Confluence-only credential.
-- **`confluence provision`** `integrations.confluence`'s address and account,
-  `.webhook_secret` and `.webhook_token`.
-
-A signing or webhook secret's whole `${VAR}`, which a provisioner's sink reads
-back before minting, is among those names. They are read **before
-the command does anything**, so a refused reveal or a value the keyring cannot
-open stops it there (a stored value read as unset would make a provisioning
-run mint over a working secret). A held name the command resolves beyond them is
+The names are read **before the command does anything**, so a refused reveal or a
+value the keyring cannot open stops it there. A held name the command resolves beyond them is
 read as it comes up, and the run says so (through a node, one name per
-request, revealed and logged by name); a seat token its sink reads
-back beyond them likewise; a failed read stops the run. Nothing is filled from the environment in place of a value the store
+request, revealed and logged by name); a failed read stops the run. Nothing is filled from the environment in place of a value the store
 could not be asked for. The error names the token only when the node
 refused it (401 or 403): a node that is down answers the same for any token,
 and a draining one answers 503; name another with `-api`.
@@ -207,38 +190,6 @@ never silently resolves from a stale export. A node that holds no data (`store.s
 company's, so a command there without `-api` is refused, naming the flag
 for a node that does.
 
-#### A sink the store outranks
-
-`-env-file` and `-print` hand you what a provisioning run mints, for the
-engine to read from its environment, but the engine resolves every `${VAR}`
-from the secret store **first**. Where the store holds a name the
-run mints into, the new value is never read: the third-party app holds it and
-the engine keeps the stored one. The hook is re-keyed with a key the engine
-lacks, so every delivery is refused: `jira provision -recreate-webhook
--env-file`, the remedy for a leaked key, would leave the engine verifying with
-the leaked one.
-
-So a real run with `-env-file` or `-print` that has a store to ask (a
-running node, the node `-api` names, or the fleet's store reached directly
-with this node's engine stopped) is
-**refused before it reaches the third-party app** where the store holds any
-name it can mint into. The refusal names the store, the names and the sink, and
-the two ways forward: record with `-secret-store`, which reads each stored value
-back and writes into that store, or remove the stored value first (`crewlet
-secrets unset NAME`). The store is asked by its listing alone, revealing
-nothing.
-
-| Command | The names it can mint into |
-|---|---|
-| `jira provision` | `webhook_secret`'s `${VAR}`, where the run registers a hook (it has a webhook address to register at) and the secret resolves to nothing, or `-recreate-webhook` asks for a fresh one |
-| `confluence provision` | `webhook_secret`'s and `webhook_token`'s `${VAR}`s, on the same terms with `-recreate-webhooks`; which of the two the instance's hooks use is the instance's answer, not yet asked |
-
-A webhook secret
-that resolves is registered as is, so it counts only where the run would mint
-one. A run with no store (no Tier A file, no `-api`) has nothing to be
-outranked by, and a `-dry-run` mints nothing, so neither asks. The question is a
-store read like any other, so a run that cannot reach the store (a stopped
-cluster member, a no-data node without `-api`) is refused as every reader is.
 ## `crewlet run`
 
 ```
@@ -1108,7 +1059,7 @@ The token comes from `CREWLET_API_TOKEN` and needs `admin`.
 crewlet knowledge import <folder> [-prune] [-dry-run] [-config PATH] [-api URL]
 ```
 
-Publishes every `.md` file under the folder, dot-folders left out, into [Confluence](../integrations/confluence.md) or [a module's app](../getting-started/configuration.md#knowledge), whichever `knowledge.backend` names. In Doclet [your own assistant](../concepts/knowledge-system.md#on-doclet-your-own-assistant) publishes a folder, and the command says so. A module that has the agents' accounts alone can't be published to.
+Publishes every `.md` file under the folder, dot-folders left out, into the [module's app](../getting-started/configuration.md#knowledge) that `knowledge.backend` names. In Doclet [your own assistant](../concepts/knowledge-system.md#on-doclet-your-own-assistant) publishes a folder, and the command says so. A module that has the agents' accounts alone can't be published to.
 
 **The file says what it is, not its folder.** One whose head has a `trigger:` is a tool skill and goes to `knowledge.skills_container`. Every other file is a page of the space that its own folder is named by, with its first `# H1` as the title. Its head may name another `title:` or `space:`, a `parent:` and `labels:` ([Publishing knowledge docs](../concepts/knowledge-system.md#publishing-knowledge-docs)).
 
@@ -2294,7 +2245,7 @@ crewlet doctor [-json] [-words] [<config.yaml>] [-api URL]
 
 The [Advisor](../guides/advisor.md)'s open findings about the running node's company, most costly first: what its document costs it, what its integrations' last check reported, and the patterns the engine read in its last 7 days of work, as its latest run left them, neither snoozed nor applied. It is a client of [`GET /advisor/findings`](api-endpoints.md), and the token in `CREWLET_API_TOKEN` takes `admin`.
 
-Each row is a class of finding: its number, its **severity** (`blocks`, `costs`, `note`), its **actor** (`owner` for a change you send, `engine` for a pattern the engine is reducing), its **class**, every **subject** it is raised for, and each subject's **evidence** as counts, separated by `;`. A subject is `company`, or a seat, unit, schedule, repository or integration as its kind and the order the answer first names it in (`seat#1`, `schedule#2`; one subject keeps one ordinal), never a handle. Below the table, `Not read:` names what the node could not read (its integrations' state), so a short or empty list never reads as all clear. That is all it prints by default, so the output can be pasted into an issue or chat without the company's names; `-words` prints subjects by handle (`schedule:sre:health-check`, an integration by its product, `integration:Jira`) and, under the table, each class's title and why once, with each subject's item under it. `-json` prints the node's answer as JSON, keys sorted, with every name in it.
+Each row is a class of finding: its number, its **severity** (`blocks`, `costs`, `note`), its **actor** (`owner` for a change you send, `engine` for a pattern the engine is reducing), its **class**, every **subject** it is raised for, and each subject's **evidence** as counts, separated by `;`. A subject is `company`, or a seat, unit, schedule, repository or integration as its kind and the order the answer first names it in (`seat#1`, `schedule#2`; one subject keeps one ordinal), never a handle. Below the table, `Not read:` names what the node could not read (its integrations' state), so a short or empty list never reads as all clear. That is all it prints by default, so the output can be pasted into an issue or chat without the company's names; `-words` prints subjects by handle (`schedule:sre:health-check`, an integration by its product, `integration:SSH`) and, under the table, each class's title and why once, with each subject's item under it. `-json` prints the node's answer as JSON, keys sorted, with every name in it.
 
 The command **exits 2** while any finding is `blocks`, so a script can hold a go-live or configuration change on it, and **1** when it could not ask (no node, a refused token, an unreadable answer), the latest run could not read a source (`Not read:`) or the Advisor has not run yet, since a finding that blocks may be missing; a listed block still exits 2. `costs` and `note` findings exit zero. It sends nothing: a fix is previewed and sent from the dashboard, or with `PUT /config` as the advisor's guide shows.
 
@@ -3024,7 +2975,7 @@ same verdict:
 ### Credential positions: `x-crewlet-secret`
 
 Every position that holds a credential carries `"x-crewlet-secret": true`: on
-the field for a single value (`integrations.jira.webhook_secret`, a
+the field for a single value (`integrations.ssh.provisioning.certificate_authority`, a
 `providers.llm` entry's `auth.api_key`), and on `additionalProperties` for each
 value of a map (`mcp_servers[].headers`, a `providers.llm` entry's `env`, a
 seat's `sandbox.env`, and both levels down in `mcp_env`, whose values are
@@ -3268,7 +3219,7 @@ expect:
   steps:                          # steps of the active plan once the turn ends, as the person reads it
     - {id: revoke-old, state: done, run: already, held: false}  # its state, its run's outcome, a hold for a press
     - {id: tell-team, gone: true} #   or gone from the plan
-  links: [atlassian:home]            # vendor pages linked, each kind:root[/path prefix]
+  links: [acme_cloud:home]            # vendor pages linked, each kind:root[/path prefix]
   plan:                           # one plan card holding all of these, as the engine bound them
     kinds: [outside, change]      # step kinds in this order (others may come between)
     min_steps: 2                  # its fewest steps
@@ -3702,61 +3653,3 @@ with nothing said. See
   not the one there, it exits saying so.
 - It does not report the command's exit status: a job writes its result to its
   box's files.
-
-## `crewlet jira provision`
-
-```
-crewlet jira provision <company.yaml> [-secret-store | -env-file PATH | -print]
-                                      [-public-url URL]
-                                      [-recreate-webhook] [-dry-run]
-                                      [-config PATH] [-api URL]
-```
-
-The Atlassian tracker's reconcile, a different shape from its peers: **Jira issues no credentials on a provisioner's behalf.** A Cloud API token is created by its owner at Atlassian's account site, and a Data Center personal access token can only be minted for the calling user. The command does the three things Jira allows, each answering a question otherwise invisible until an issue reaches nobody:
-
-1. **Which account each seat's credential authenticates as.** It calls `/myself` with every seat's own token, read from `mcp_env.atlassian` or `mcp_env.jira`, and reports the seats that resolved and those that did not. A seat with no account id receives **no Jira events at all** (the routing gate drops every target naming it) and nothing else in the engine says so. Human seats are never probed: they hold no tool credential and are reached by `contact.atlassian_account_id` or by email.
-2. **Whether every project the org chart names exists**, and whether Jira's project lead agrees with the org chart's. A typo in a key is a routing gap with no error anywhere; a lead disagreement is reported and never failed, since a human manager owning the project while an agent triages it is ordinary.
-3. **The inbound webhook**, on Data Center only, at `<public-url>/webhooks/jira`, subscribed to exactly the events the parser routes, delivering the whole body, signed with an HMAC secret. On **Cloud** the step is skipped with a note: a dynamic webhook there belongs to an app, so the endpoint refuses an API token however privileged, and reporting that 403 would send an operator to rotate a fine credential. Cloud events arrive through the [Forge app](../integrations/jira.md#jira-cloud--the-forge-app-optional) instead.
-
-**A working webhook secret is never replaced.** If `integrations.jira.webhook_secret` already resolves, that value is registered as-is; minting every run would be an outage, since the engine holds the *old* secret and the instance would sign every delivery with a key nothing can verify. A secret that resolves to nothing is minted into the `${VAR}` the config points at and recorded in the sink you chose. `-recreate-webhook` forces a rotation, which invalidates the secret every other deployment of this company holds.
-
-| Flag | Description |
-|------|-------------|
-| `-secret-store` / `-env-file PATH` / `-print` | Where a minted webhook secret goes: exactly one, no default. See [the secret store](../concepts/secret-store.md). With `-env-file` or `-print`, a real run that would mint the secret (it resolves to nothing, or `-recreate-webhook` asks for a fresh one) is refused before it reaches Jira where the company's store holds its `${VAR}` ([A sink the store outranks](#a-sink-the-store-outranks)). |
-| `-public-url` | This deployment's public base URL; the webhook is registered at `<url>/webhooks/jira`. **Overrides the Tier A webhook address (`api.public.external_url` when the file sets a [public listener](../guides/deployment.md#exposing-webhooks-without-the-admin-api), `api.external_url` otherwise) for this run.** Registration is skipped only when both are empty: a hook pointing at the wrong host is worse than none, since the instance reports a healthy integration that delivers into the void. |
-| `-recreate-webhook` | Delete and remake the hook to mint a fresh secret. The only recovery for a lost secret, since the value cannot be read back off the hook, and destructive for every other deployment holding the old one. A literal `webhook_secret` has no variable to mint into, so the run is refused: point the field at a whole `${VAR}`, or run without the flag to register the literal as it is. It reads the company's values by the same route as any run. |
-| `-dry-run` | Read the instance and report; register nothing. No sink is opened, so it needs none of `-secret-store`, `-env-file` and `-print`, and an env file it names that does not exist is not created. It reads the company's values as a real run does. |
-| `-config PATH` | Tier A config naming this node's store and keyring (default `./crewlet.yaml`): where the run reads the company's values and where `-secret-store` records ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
-| `-api URL` | The node to read the company's values through and record into: a node that holds data, named from a `seats` node, a member of a cluster whose engine is stopped, or a machine that is not a node. Default: this node's engine when it runs, the fleet's store itself when stopped ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
-
-A hook somebody else registered is reported and never touched.
-
-The run refuses outright when the org credential in `integrations.jira.token` is rejected, since nothing else it reported would be trustworthy.
-
-See [Jira Integration — Provisioning](../integrations/jira.md#provisioning) for the full walkthrough.
-## `crewlet confluence provision`
-
-```
-crewlet confluence provision <company.yaml> [-secret-store|-env-file PATH|-print]
-                             [-public-url URL] [-recreate-webhooks] [-dry-run]
-                             [-config PATH] [-api URL]
-```
-
-Registers the inbound webhooks that make Confluence push page and comment events to this deployment, and mints the credential each carries into the `${VAR}` the company document already points at.
-
-**The two deployments authenticate differently, so they register differently.**
-- **Cloud**: one hook per event at `<public-url>/webhooks/confluence/<event>?token=…`. Cloud signs nothing and honours no registration field for a header, so a shared token in the URL is the whole authentication; one hook per event is how the engine knows which event fired (a Cloud payload does not say).
-- **Data Center**: one signed hook at `<public-url>/webhooks/confluence` covering every event, verified by HMAC over the body against `integrations.confluence.webhook_secret`.
-
-A re-run **converges**: hooks are found by the `crewlet:` name prefix this engine registers under, so a hook whose address moved is re-pointed, not duplicated, and one registered by hand is never touched. A correct hook is left as is, and an event this instance refuses is reported without stopping the rest.
-
-| Flag | Meaning |
-|---|---|
-| `-secret-store` / `-env-file PATH` / `-print` | Where a minted token or secret goes. The same three sinks every provisioning command takes; a run with none refuses rather than mint a credential it cannot record. With `-env-file` or `-print`, a real run that would mint either value (it resolves to nothing, or `-recreate-webhooks` asks for a fresh one) is refused before reaching Confluence where the company's store holds its `${VAR}` ([A sink the store outranks](#a-sink-the-store-outranks)). |
-| `-public-url URL` | This deployment's public base URL, which the hooks are registered against. **Overrides the Tier A webhook address (`api.public.external_url` when the file sets a [public listener](../guides/deployment.md#exposing-webhooks-without-the-admin-api), `api.external_url` otherwise) for this run**; registration is skipped only when both are empty. |
-| `-recreate-webhooks` | Delete and remake every hook with a fresh token or secret. **Destructive across deployments**: the previous value stops working everywhere else this company runs, so use it to recover a leaked or lost credential, not in an ordinary run. A literal `webhook_token` or `webhook_secret` has no variable to mint into, so the run is refused: point the field at a whole `${VAR}`, or run without the flag to register the literal as is. Reads the company's values like any other run, by the same route. |
-| `-dry-run` | Read and report; register nothing. Reads the company's values as a real run does. |
-| `-config PATH` | Tier A config naming this node's store and keyring (default `./crewlet.yaml`); where the run reads the company's values and `-secret-store` records. |
-| `-api URL` | As in [`crewlet jira provision`](#crewlet-jira-provision), ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
-
-See [Confluence Integration — Webhooks](../integrations/confluence.md#webhooks-confluence-pushes-to-agents).

@@ -243,8 +243,8 @@ The two search alarms are kept apart because they cost different things:
 | `search_slow` | The searches this node coordinated (a seat's `search_knowledge` or `search_work_items`, a person's) are over their one-second p95 target. | Nothing yet. The corpus has outgrown what one node's share can scan in the budget. |
 
 Each search is timed in `crewlet.tracker.search.scan.duration` by the node
-that coordinated the scan, whichever node's request asked. A Confluence
-knowledge base is searched by the wiki and not timed.
+that coordinated the scan, whichever node's request asked. A
+connected wiki does its own searching and is not timed.
 
 **The asking data node never needs the broker for what it can scan itself.** It
 scans its own range directly. When it has given itself no range (its last search
