@@ -1557,10 +1557,11 @@ func TestTheBucketUsageIsReportedOnlyByTheDutyHolder(t *testing.T) {
 	}
 }
 
-// THE BUCKET'S USAGE GOES WITH THE FILES: once they are in a store that has no
-// reservation, the bucket they left raises no alarm by its last reading.
+// THE BUCKET'S USAGE GOES WITH THE FILES: it is read as long as some of them may be
+// in it, and once they are all in a store that has no reservation, the bucket they
+// left raises no alarm by its last reading.
 //
-// Mutation: leave the last reading standing as the duty turns to another store; leave the gauges.
+// Mutations: leave the last reading standing as the last of them left; leave the gauges.
 func TestABucketThatTheFilesLeftIsNearNoCeiling(t *testing.T) {
 	t.Parallel()
 	e, duty, fleet := collectorNodeOn(t, &namedNothing{}, &reservedBackend{Backend: memobj.New(),
@@ -1580,14 +1581,26 @@ func TestABucketThatTheFilesLeftIsNearNoCeiling(t *testing.T) {
 		}
 		return r.ObjectsBucketBytes, exported
 	}
-	e.collectorTurn(t.Context(), nil, duty)
-	if bytes, exported := says(); bytes != 9<<30 || exported != 2 {
-		t.Fatalf("the premise: the holder reads %d bytes in the bucket and exports %d of its two gauges", bytes, exported)
-	}
-	filesMoveTo(t, e, fleet, bucketNamed("next"))
-	e.collectorTurn(t.Context(), nil, duty)
-	if bytes, exported := says(); bytes != 0 || exported != 0 {
-		t.Errorf("once the files left the bucket the holder reads %d bytes in it and exports %d of its gauges", bytes, exported)
+	broker, next := config.StoreObjects{}, bucketNamed("next")
+	for _, step := range []struct {
+		name   string
+		to     config.StoreObjects
+		also   []config.StoreObjects
+		bytes  int64
+		gauges int
+	}{
+		{"with every file in the bucket", broker, nil, 9 << 30, 2},
+		{"with some of them in it still", next, []config.StoreObjects{broker}, 9 << 30, 2},
+		{"once the last of them left it", next, nil, 0, 0},
+		{"once they are back", broker, nil, 9 << 30, 2},
+		{"once they all left it at once", next, nil, 0, 0},
+	} {
+		filesMoveTo(t, e, fleet, step.to, step.also...)
+		e.collectorTurn(t.Context(), nil, duty)
+		if bytes, exported := says(); bytes != step.bytes || exported != step.gauges {
+			t.Errorf("%s the holder reads %d bytes in it and exports %d of its gauges, want %d and %d",
+				step.name, bytes, exported, step.bytes, step.gauges)
+		}
 	}
 }
 

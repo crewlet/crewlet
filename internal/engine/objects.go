@@ -474,12 +474,7 @@ func (e *Engine) collectorPass(ctx context.Context, duty *collectorDuty, resume 
 // the last one, since unknown is not empty, and says so.
 func (e *Engine) sampleObjectsUsage(ctx context.Context, duty *collectorDuty) {
 	usage, held, err := e.objects.store.Usage(ctx)
-	switch {
-	case !held:
-		// NONE, OR NONE ANY MORE: the files may have left the bucket since the last turn.
-		e.unsetObjectsUsage()
-		return
-	case err != nil:
+	if err != nil {
 		if ctx.Err() == nil {
 			log.WarnContext(ctx, "objects_usage_unread", "error", err,
 				"detail", "the bucket's gauges and its near-ceiling alarm keep the last reading")
@@ -487,9 +482,12 @@ func (e *Engine) sampleObjectsUsage(ctx context.Context, duty *collectorDuty) {
 		return
 	}
 	duty.mu.Lock()
-	duty.usage = usage
+	duty.usage = usage // None once the last files have left the bucket, which would else be near its ceiling for good.
 	duty.mu.Unlock()
-	if e.metrics != nil {
+	switch {
+	case !held:
+		e.unsetObjectsUsage()
+	case e.metrics != nil:
 		e.metrics.Set(metrics.ObjectsBucketBytes, float64(usage.Bytes), nil)
 		e.metrics.Set(metrics.ObjectsBucketMaxBytes, float64(usage.MaxBytes), nil)
 	}
@@ -585,7 +583,7 @@ func (d *collectorDuty) about(in string) bool {
 	}
 	if d.in != "" {
 		d.collector.Forget()
-		d.collected, d.audited, d.resumed, d.usage = time.Time{}, time.Time{}, false, objstore.Usage{}
+		d.collected, d.audited, d.resumed = time.Time{}, time.Time{}, false
 	}
 	d.in = in
 	return false
