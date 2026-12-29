@@ -329,10 +329,7 @@ test("a finding with an address at the app links there by the app's name", () =>
       }),
     }),
   );
-  expect(tool.issues.map((i) => i.external)).toEqual([
-    { label: "Fix on Acme", href: "https://acme.example.com/admin" },
-    undefined,
-  ]);
+  expect(tool.issues.map((i) => i.external)).toEqual(["https://acme.example.com/admin", undefined]);
 });
 
 // AN ADVISORY IS SAID AND NEVER RAISED: it leaves the agent ready and the

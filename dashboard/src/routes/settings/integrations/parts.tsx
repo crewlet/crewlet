@@ -26,7 +26,7 @@ import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
 import type { SetupRequirement } from "~/contract/setup.ts";
 import { asSentence, relTime } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
-import { WordForWord } from "../VerdictResult.tsx";
+import { FixAtVendor, WordForWord } from "../VerdictResult.tsx";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { href } from "~/app/router.tsx";
 import { DisconnectDialog } from "../DisconnectDialog.tsx";
@@ -238,9 +238,7 @@ export function IssueRow({
         {issue.fix.label}
       </ButtonLink>
     ) : issue.external ? (
-      <ButtonLink size="small" variant={variant} external href={issue.external.href}>
-        {issue.external.label}
-      </ButtonLink>
+      <FixAtVendor app={tool.entry.name} href={issue.external} variant={variant} />
     ) : go ? (
       <ButtonLink size="small" variant="secondary" href={go}>
         Open {tool.entry.name}

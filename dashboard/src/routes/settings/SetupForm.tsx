@@ -1427,7 +1427,7 @@ export function SetupForm({
           return verdict === undefined || isTesting(verdict) ? null : (
             <div key={key} className="int-setup-tested">
               {checks.length > 1 && <h4 className="t-label">{section.name}</h4>}
-              <VerdictResult verdict={verdict} />
+              <VerdictResult verdict={verdict} app={title} />
             </div>
           );
         })}

@@ -3201,6 +3201,32 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   );
 });
 
+// WHAT IS DONE AT THE APP IS A BUTTON THAT GOES THERE, as on a finding, and stands in the
+// callout of its own warning. Mutation: leave the address out of the callout.
+test("a warning that says where it is done has a button to there", async () => {
+  stubCheck({
+    outcome: "partly",
+    summary: "Not everything works.",
+    warnings: [
+      {
+        title: "Pager does not let the key read its log.",
+        action: "Add Log: Read.",
+        action_url: "https://pager.example.com/keys",
+      },
+      { title: "Some alerts are hidden.", action: "Look at Pager." },
+    ],
+  });
+  renderCheckable();
+  await screen.findByText("Not everything works.");
+  const [there, nowhere] = Array.from(
+    document.querySelectorAll<HTMLElement>(".int-verdict .crewlet-callout"),
+  );
+  const link = within(there!).getByRole("link", { name: /^Fix on Pager/ });
+  expect(link.getAttribute("href")).toBe("https://pager.example.com/keys");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(within(nowhere!).queryByRole("link")).toBeNull();
+});
+
 // AN ANSWER WITH NOTHING BEHIND IT DRAWS NOTHING BEHIND IT: an outage that said
 // only its status, and an unchecked field, leave no empty block under the
 // control. Mutation: always render the block and the query finds it.
