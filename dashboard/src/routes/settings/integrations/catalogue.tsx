@@ -47,6 +47,7 @@ import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { href, useNavigator } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import {
+  fmtAt,
   fmtDate,
   fmtDateTime,
   inTime,
@@ -1128,8 +1129,9 @@ function useSetupRun(
   refused: RestError | null;
   loading: boolean;
 } {
-  // FOLLOWED TO ITS END, and only while it is going: the row that opened this
-  // may have been a pass that was running when the list answered.
+  // FOLLOWED TO ITS END: the row that opened this may have been a pass that was
+  // running when the list answered. Then at the list's own pace, since a later
+  // pass of the loop's that finds the same takes this row.
   const [running, setRunning] = useState(false);
   const answer = useRest(
     kind === "" || id === "" ? null : `${kind}/${id}`,
@@ -1138,7 +1140,7 @@ function useSetupRun(
         `/setup/integrations/${pathSegment(kind)}/runs/${pathSegment(id)}`,
         signal,
       ) as Promise<SetupRun>,
-    { pollMs: running ? PASS_POLL_MS : undefined },
+    { pollMs: running ? PASS_POLL_MS : PASS_IDLE_POLL_MS, refetchOnFocus: true },
   );
   const run = answer.data;
   const nowRunning = run?.state === "running";
@@ -1249,6 +1251,8 @@ function concludedLine(run: SetupRun): string {
 export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] }) {
   const now = useNow();
   const { runs, scope, guarded, refused, loading } = useSetupRuns(kinds);
+  const org = useOrg();
+  const seat = useMemo(() => seatLookup(indexOrg(org)), [org]);
   // WHICH PASS IS OPEN, as the surface AND the id rather than the id alone:
   // the detail route is keyed on both, and a tool has several kinds — an id on
   // its own could not say which surface's pass it was once the listing that
@@ -1299,9 +1303,9 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
       key: "by",
       header: "Started by",
       shrink: true,
-      sortValue: (run) => startedBy(run).who,
+      sortValue: (run) => startedBy(run, seat).who,
       cell: (run) => {
-        const { who, act } = startedBy(run);
+        const { who, act } = startedBy(run, seat);
         return <TableTwoLineCell value={who || act} detail={who ? act : undefined} />;
       },
     },
@@ -1357,7 +1361,18 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
     {
       key: "detail",
       header: "What it concluded",
-      cell: (run) => <TableTextCell>{concludedLine(run)}</TableTextCell>,
+      // SINCE WHEN, beside "Ran", where the loop's passes share the row: the last
+      // look alone would date what it found hours late.
+      cell: (run) =>
+        run.since ? (
+          <TableTwoLineCell
+            value={concludedLine(run)}
+            detail={`since ${fmtAt(run.since, now)}`}
+            titleWhenCut
+          />
+        ) : (
+          <TableTextCell>{concludedLine(run)}</TableTextCell>
+        ),
     },
   ];
 
@@ -1409,6 +1424,7 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
             kind={open.kind}
             id={open.id}
             name={named.get(open.kind) ?? open.kind}
+            seat={seat}
             now={now}
           />
         </Card.Footer>
@@ -1430,12 +1446,14 @@ function PassDetail({
   kind,
   id,
   name,
+  seat,
   now,
 }: {
   kind: string;
   id: string;
   /** The surface in the reader's words, from the catalogue. */
   name: string;
+  seat: ReturnType<typeof seatLookup>;
   now: number;
 }) {
   const { run, missing, guarded, refused, loading } = useSetupRun(kind, id);
@@ -1463,7 +1481,7 @@ function PassDetail({
   if (!run) return null;
 
   const state = passState(run);
-  const start = startedBy(run);
+  const start = startedBy(run, seat);
   const findings = run.findings ?? [];
   return (
     <div className="int-row-note">
@@ -1476,6 +1494,11 @@ function PassDetail({
           {start.who ? ` by ${start.who}` : ""}
           {run.ended_at ? `, ended ${fmtDateTime(run.ended_at)}` : ""}
         </span>
+        {run.since && (
+          <span className="int-row-note-when">
+            Each of Crewlet’s passes since {fmtDateTime(run.since)} found the same.
+          </span>
+        )}
         {/* THE FAULT, WHERE THERE IS ONE. A pass that could not run has no
             findings to show and the engine's sentence is the whole answer. */}
         {run.error && <p className="int-note-problem">{run.error}</p>}
