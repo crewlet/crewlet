@@ -476,9 +476,9 @@ An email that its server brings again on the same day counts once. If the writer
 
 ## What opens an email
 
-The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one. A fourth takes emails in. It talks with every mail server that connects, and lives as long as the engine does.
+The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one. A fourth takes emails in: it talks with every mail server that connects, and lives as long as the engine does.
 
-Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, takes and opens its connections, logs in at [your relay](#through-a-relay) and passes on what the two say to each other, says which address gets an email, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine does for it what it can't: asks the DNS, takes and opens its connections, logs in at [your relay](#through-a-relay) and says which address gets an email. It believes nothing the process says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
 
 **Whoever broke into the process that takes emails in** could read them all while it lives, change them, and write one of their own in the name of anybody whose mail server is connected at that moment and whose emails no signature proves. An email in the name of your own domains needs [both proofs](#what-is-turned-away) for that reason. The key for its encryption is one that this process makes for itself, so no other key is there to be found.
 
@@ -494,7 +494,9 @@ It takes Linux 5.13 or newer with Landlock switched on, and no right that a cont
 
 Each process takes some more to start, and [Memory lines](../reference/memory.md#every-line) has what it all comes to. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
 
-An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later. When the process that takes emails in ends, every connection to it is cut, whoever was connected comes again, and the next connection starts another process. If it ends again and again, each new start waits longer, up to a minute. Where the machine can't hand it a connection, as with too many files open, whoever connects is told to come again too, and the log says why as `email_not_served`.
+An email that brings its process down, or needs more than the table allows, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later.
+
+When the process that takes emails in ends, every connection to it is cut, whoever was connected comes again, and the next connection starts another one. If it ends again and again, each new start waits longer, up to a minute. Where the machine can't hand it a connection, as with too many files open, whoever connects is told to come again too, and the log says why as `email_not_served`.
 
 ### Where an email lies until it is judged
 
@@ -512,13 +514,18 @@ Where the room is all taken, an email that is still coming in from the network w
 
 ## What is kept
 
-Every email that was taken, checked or written is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; the seat and the account of whoever asked for one that answers nobody, and the apps they could use; what the checks said of it, and whether it may shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; whether it is a [stray](#who-wrote); which emails belong together; and the signs that a refusal ended in.
+Every email that was taken, checked or written is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. Sealed in it are the other side's address and name, the subject and the ids of messages, under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). An email is found by keyed hashes of them. In the clear stand
 
-**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of one that an agent wrote, the finished email, what the agent was asked to do, what it had said to whoever asked, what they had forwarded, and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
+- the agent's handle, times, sizes, how far an email got, and which emails belong together;
+- the seat and the account of whoever asked for one that answers nobody, and the apps they could use;
+- whether the other side is one of your people, a system, a site or an outsider, whether they are new, and whether it is a [stray](#who-wrote);
+- what the checks said of it, whether it may shut its writer out, and the signs that a refusal ended in.
+
+**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of one that an agent wrote, the finished email, what the agent was asked to do, what it had said to whoever asked, what they had forwarded, and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it, so an original that is damaged or cut off never passes for a whole one.
 
 A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself. Such a question holds who wrote to whom and the subject, signed and [not encrypted](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes), and never what the email says.
 
-**The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and the seat of a colleague whom the turn works for and the id of their account. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **Erasing an email reaches none of these**, nor what the agent has written down elsewhere.
+**The wake takes the text to the agent unsealed**, with the address and the name of whoever wrote, and the seat and the account of a colleague whom the turn works for. [It crosses the event stream](event-system.md#email-wakes) and lies there until its turn is over. One that failed every time it was tried stays with the [dead letters](event-system.md#dead-letters) for `stream.event_retention_hours`, 30 days unless you set it. The [event log](../guides/deployment.md#the-event-store) keeps the wake, and what the agent read and did in the turn, for 30 days, and the thread's [session](conversation-sessions.md#where-a-session-lives) holds it as long as sessions are kept. **[Erasing](#erasing) an email reaches none of these.**
 
 The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
@@ -541,7 +548,10 @@ The engine deletes them by itself, by the hour, also while email is off. The row
 
 A fifth of the file store: of what the fleet's own bucket [reserves](object-store.md#its-byte-reservation), or of [the company's storage limit](object-store.md#the-companys-storage-limit) where that is less. On an S3-compatible bucket, in a company without such a limit, it is 10 GiB. Outsiders can fill three quarters of it together, and those no agent has answered yet half.
 
-**Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of either part, the alarm `email_space_near_limit` says so, with the largest email and its agent. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation) with `crewlet fleet set`, or have the company's storage limit raised. On an S3-compatible bucket without a limit, setting one sets the room. `crewlet email list -largest` shows which emails take the most, and [erasing](#erasing) gives room back at once.
+**Nothing is deleted to make room.** While there is none, a new email is told to come again later, which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of either part, the alarm `email_space_near_limit` says so, with the largest email and its agent. Then
+
+- raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation) with `crewlet fleet set`, or have the company's storage limit raised. On an S3-compatible bucket without a limit, setting one sets the room;
+- or [erase](#erasing) what takes the most, which `crewlet email list -largest` shows. That gives room back at once.
 
 ## Who can read it
 
@@ -550,9 +560,13 @@ An agent's email is read by the people who read [what it did](identity-and-acces
 - whom Crewlet took the other side for, one of your people, a system, a site or an outsider, what proves it, why an email from a colleague's address counts as [an outsider's](#who-wrote), and whether it is a stray;
 - how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks. Beside that there are its writer, its subject and when it came: what it says is never kept. Of emails that a rule refused, of automatic replies and of notices the company keeps a thousand a day, and the metric [`crewlet.email.messages`](../reference/metrics.md) counts them all.
 
-Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the dashboard asks over its socket, and the command and the API send it in a body.
+Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said.
 
-One email is shown as plain text: one that came in as the agent got it, and one that goes out in the agent's words as they leave. Below those stands how many signs that nobody sees were taken out of them, and what they say where they are letters, since that alone can be why the check stopped an email. In one that came in, what Crewlet found stands in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
+An email is shown as plain text.
+
+- One that came in stands there as the agent got it. What Crewlet found is in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words.
+- One that goes out stands there in the agent's words, as they leave. Below them it says how many signs that nobody sees were taken out, and what they say where they are letters, since that alone can be why the check stopped it.
+- The email as it came is a download, for people only. It is a stranger's file, so Crewlet never shows it as a page: open it only with a program that such a file can't harm.
 
 **No agent reads email this way, and [Ask Crewlet](assistant.md) reads none at all.** An email can carry a link that signs somebody in, and what the checks refused or held must reach no AI. An agent gets only the emails that the checks let through.
 
@@ -574,11 +588,11 @@ An administrator erases emails for good, with a recent proof, as with messages o
 
 **A date leaves what somebody still waits for**, however old it is: after a stop of a week a writer has had no word yet, and Crewlet tries for days to deliver an answer. Both go with their address, or with everything.
 
-**What waits to go out is what is written by now.** Crewlet's fixed sentence for somebody who still waits isn't, until their day is over. `crewlet email list -state accepted,handed` shows whom it would go to once no finished answer for them is left: whoever wrote an email that has a line `answer`.
+**What waits to go out is what is written by now.** Crewlet's fixed sentence is written only once somebody has waited for 24 hours, so it still goes. `crewlet email list -state accepted,handed` shows to whom, where no finished answer for them is left: whoever wrote an email that has a line `answer`.
 
 Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, neither of the two goes.
 
-You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. You are told as well to how many of them somebody still waits for an answer, also one that another mail server has put off: once those are erased, their writers get none, and no word that there is none. An email that is just being delivered ends there, although it may have arrived already.
+You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. You are told as well to how many of them somebody still waits for an answer, also one that another mail server has put off. Once those are erased, their writers get no word at all. An email that is just being delivered ends there, although it may have arrived already.
 
 **What an erase doesn't reach:**
 
@@ -616,13 +630,16 @@ The processes that open emails and the programs of the two models that check the
 | `TXT` | `_dmarc.agents.example.com` | `v=DMARC1; p=reject; aspf=s` | DMARC: asks others to refuse what neither SPF nor DKIM proves, and to go by no SPF entry of another domain of yours |
 | `CAA` | `agents.example.com` | `0 issue ";"` | advice: forbids everybody to issue a certificate for the domain |
 
-Some providers put the domain behind each name by themselves, and then you enter only what stands before it. Some put a proxy for web pages before each address as well, such as Cloudflare's, which takes no email: turn it off for the `A` entry. The DKIM value comes in two pieces as well, for a form that takes no more than 255 characters. Where several of your servers can take email, the entries list all of them until `server_name` points to some, and then those alone.
+- **The name.** Some providers put the domain behind each one by themselves. There you enter only what stands before it.
+- **The `A` entry.** Some put a proxy for web pages before each address, such as Cloudflare's, which takes no email. Turn it off for this one.
+- **The DKIM value** comes in two pieces as well, for a form that takes no more than 255 characters.
+- **Several mail servers.** The entries list all of your servers that can take email, until `server_name` points to some, and then those alone.
 
 **With [`outgoing_name`](#on-kubernetes)** there is an `A` entry for that name too, with the address that your server sends from, and the SPF entry lists that one as neutral, with `?ip4:` in front of it: other programs may send from there, so your emails prove themselves by their signature alone. The address behind `server_name` is one that only you know, so its entry is printed without.
 
 What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none. An SPF entry that lets everybody send, such as one with `+all`, counts as wrong.
 
-**A new entry can take an hour or longer to be seen.** DNS servers keep what they have heard, that there is no such entry too. Asked are the ones your server is set up with, and never its own `/etc/hosts`: Crewlet itself asks those in `/etc/resolv.conf` at port 53, or in `/run/systemd/resolve/resolv.conf` where that names systemd-resolved alone. So other programs there may find names while it finds none. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
+**A new entry can take an hour or longer to be seen**, since DNS servers keep what they have heard, that there is no such entry too. Crewlet asks the ones in `/etc/resolv.conf` at port 53, or in `/run/systemd/resolve/resolv.conf` where that names systemd-resolved alone, and never looks into `/etc/hosts`. So other programs there may find names while it finds none. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
 
 **The reverse name** of the address that your server sends from has to be `mx.agents.example.com` too, or `outgoing_name` where you have one. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
 
@@ -669,7 +686,7 @@ The value of the password goes into the [secret store](secret-store.md): `crewle
 2. **Have the SPF entry list the relay's servers.** Its own pages name them, mostly as `v=spf1 include:NAME -all`. Take your own server's address out: nothing leaves from there, and [an agent's container](#no-agents-container-at-port-25) could pass for your company.
 3. **Choose the port.** At 465 the connection is encrypted from its first byte, at every other by STARTTLS, and 587 is the usual one. Where your host shuts those as well, many relays answer at 2525.
 
-**The engine logs in itself**, since [no process that opens an email](#what-opens-an-email) may hold a password. It does so once the connection is encrypted and the certificate is good and is for `host`. Without a good certificate, or without encryption, the relay gets neither the password nor an email. The process that delivers an email speaks with the relay through the engine, which keeps the connection and its encryption to itself.
+**The engine logs in itself**, since [no process that opens an email](#what-opens-an-email) may hold a password. It does so only once the connection is encrypted and the certificate is good and is for `host`. Else the relay gets neither the password nor an email.
 
 The test [`out_25`](#a-servers-tests) then asks the relay instead of port 25 whether it takes an email from your domain to your domain's own `postmaster`, and says what is wrong and what to do. It sends none, so only an agent's email finds out that your account has sent all that it may. Nothing more is sent then, the test says why, and the next email after ten minutes tries again. Crewlet tries a password that the relay refused again after ten minutes at the earliest, and a new one at once, since many relays lock an account behind a few wrong ones.
 
@@ -679,7 +696,9 @@ The test [`out_25`](#a-servers-tests) then asks the relay instead of port 25 whe
 
 ### No agent's container at port 25
 
-An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. With [a relay](#through-a-relay) you need none where your host keeps that port shut for them as well, nor on a server that the SPF entry doesn't list while the DMARC entry says `aspf=s`. The line needs root. Either of these does, the first where Docker keeps its chains for lines of yours, one for IPv4 and one for IPv6, the second with Docker and with Podman, for both protocols at once:
+An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. With [a relay](#through-a-relay) you need none where your host keeps that port shut for them as well, nor on a server that the SPF entry doesn't list while the DMARC entry says `aspf=s`.
+
+The line needs root, and either of these does. The first is for Docker, where it keeps its chains for lines of yours: one for IPv4 and one for IPv6. The second is for Docker and Podman, and for both protocols at once:
 
 ```bash
 iptables -I DOCKER-USER -p tcp --dport 25 -j REJECT
