@@ -1,5 +1,13 @@
 import { expect, test } from "vitest";
-import { CONNECT_HINT, homeFacts, type HomeFacts, type InUse } from "./home.ts";
+import {
+  agentsFigure,
+  CONNECT_HINT,
+  homeFacts,
+  standing,
+  type HomeFacts,
+  type InUse,
+} from "./home.ts";
+import type { Tool } from "./model.ts";
 
 // A HINT IS A WHOLE SENTENCE in the engine's voice.
 test("the connect hint is a whole sentence", () => {
@@ -27,4 +35,45 @@ test.each<[string, InUse[], boolean, HomeFacts]>([
   ["reader, nothing", [], false, facts(0)],
 ])("%s", (_, items, admin, want) => {
   expect(homeFacts(items, admin)).toEqual(want);
+});
+
+/** An app as the home reads it: what state it is in, and each agent there, on or off, ready or not. */
+function app(name: string, bucket: Tool["bucket"], seats: [on: boolean, ready: boolean][]): Tool {
+  return {
+    entry: { name },
+    configured: bucket !== "available",
+    bucket,
+    seats: seats.map(([enrolled, ready]) => ({
+      status: ready ? "ready" : "missing",
+      seat: { enrolled },
+    })),
+  } as unknown as Tool;
+}
+
+const OFF: [boolean, boolean] = [false, true];
+const ON: [boolean, boolean] = [true, true];
+const WAITS: [boolean, boolean] = [true, false];
+
+// AN AGENT THAT IS OFF IS NOT READY FOR ANYTHING, though it lacks nothing.
+// Mutation: count every agent and a new connection reads "3 of 3 agents ready".
+test("an app is read by the agents that are on it", () => {
+  expect(agentsFigure(app("Slack", "ready", [OFF, OFF, OFF]))).toBe("No agent on it yet");
+  expect(agentsFigure(app("Slack", "ready", [ON, OFF, WAITS]))).toBe("1 of 2 agents ready");
+  expect(agentsFigure(app("Slack", "ready", [ON]))).toBe("1 of 1 agent ready");
+  expect(agentsFigure(app("SSH", "ready", []))).toBe("");
+});
+
+// ALL GOOD IS SAID OF ALL OF THEM. Mutation: say it once nothing waits for a person.
+test("the home says every app works only where each does and is used", () => {
+  const words = (...tools: Tool[]) => standing(tools).map((l) => l.words);
+  const good = ["All good. Every connected app is working, and nothing is waiting on you."];
+  expect(words(app("Slack", "ready", [ON, OFF]), app("SSH", "ready", []))).toEqual(good);
+  expect(words(app("Slack", "available", [OFF]))).toEqual([]);
+  expect(words(app("Slack", "ready", [OFF]), app("SSH", "ready", []))).toEqual([
+    "No agent is on Slack yet. Turn one on under Agents on its page.",
+  ]);
+  expect(words(app("Slack", "working", [ON]), app("Jira", "attention", [ON]))).toEqual([
+    "Jira needs attention.",
+    "Crewlet is still setting up Slack.",
+  ]);
 });
