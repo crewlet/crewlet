@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Module is what a plan reads of the module a connection is to.
@@ -217,13 +218,13 @@ func usesStep(in Input, name string) (step, bool) {
 	if in.Setup.Module == nil || in.Seat != nil || len(in.Setup.Module.CanBe) == 0 {
 		return step{}, false
 	}
-	jobs := make([]string, len(in.Setup.Module.CanBe))
+	jobs := make([]words.Said, len(in.Setup.Module.CanBe))
 	for i, use := range in.Setup.Module.CanBe {
-		jobs[i] = use.As
+		jobs[i] = words.Said(use.As)
 	}
 	s := step{PlanStep: wire.PlanStep{ID: UsesStep, Kind: wire.PlanCrewlet, Where: setup.Here,
 		Title: "Choose what your company uses " + name + " for",
-		Text:  "It can be your company's " + either(jobs) + ". Nothing changes until you choose."}}
+		Text:  "It can be your company's " + words.Or(jobs) + ". Nothing changes until you choose."}}
 	if in.Settings.Href != "" {
 		s.Open = &in.Settings
 	}
@@ -241,15 +242,6 @@ func askUses(card wire.PlanCard) string {
 		" Ask it now, once and as one question, with leaving everything as it is among its " +
 		"options. For what they choose, propose PATCH /config with its setting (tracker.backend, " +
 		"knowledge.backend, chat.backend) as " + strconv.Quote(card.Kind) + "."
-}
-
-// either is words as a sentence offers them: "a", "a or b", "a, b or c".
-func either(words []string) string {
-	last := len(words) - 1
-	if last == 0 {
-		return words[0]
-	}
-	return strings.Join(words[:last], ", ") + " or " + words[last]
 }
 
 // sentences are what words say, and linksOf the pages they link.
