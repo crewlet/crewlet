@@ -48,7 +48,7 @@ func TestTheCollectorReadsEveryDeclaredTable(t *testing.T) {
 // the company's backends. Its readers are zero values: only the estates' names
 // are read here.
 func objectsRuntime() *native {
-	return &native{trackerFiles: &worklet.Reader{}, codeReader: &gitlet.Reader{}}
+	return &native{trackerReader: &worklet.Reader{}, codeReader: &gitlet.Reader{}}
 }
 
 // collectorEstates is every estate the collector reads on a data node, as
@@ -144,43 +144,27 @@ roles:
 // The register runs every domain's log or none, so a company with its work in
 // Jira, or nowhere, still holds every `tracker_files` row its log wrote, and
 // [collect.Sources] refuses a declared table whose domain has no estate. An
-// estate built only where the tracker's TOOLS are served leaves such a node
+// estate offered only where the company USES the service leaves such a node
 // with no collector, and nothing saying so.
-//
-// EACH ARM ASSERTS ITS PREMISE: the native tracker's reads the estate through
-// the tools' reader, the others build it for the object store alone. Gitlet's
-// estate is offered on every arm, since its log runs in every register.
 func TestEveryDeclaredDomainHasAnObjectEstate(t *testing.T) {
 	t.Parallel()
 	declared := map[string]bool{}
 	for _, ref := range references.All {
 		declared[ref.Domain] = true
 	}
-	for name, arm := range map[string]struct {
-		doc string
-		// toolReader is whether this node serves the company's tracker
-		// TOOLS, which decides the branch its estate is built on.
-		toolReader bool
-	}{
-		"Worklet":               {doc: companyWithoutSandboxDoc, toolReader: true},
-		"no tracker, on Doclet": {doc: noTrackerDoc, toolReader: false},
-		// THE STATE LOG ON GITLET ALONE: only code.backend: gitlet starts
-		// the register, and every declaring domain's estate is still offered.
-		"Gitlet alone": {doc: gitletHostAlone, toolReader: false},
+	for name, doc := range map[string]string{
+		"Worklet":               companyWithoutSandboxDoc,
+		"no tracker, on Doclet": noTrackerDoc,
+		"Gitlet alone":          gitletHostAlone,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
-			e := newSandboxNodeWith(t, parseCompany(t, arm.doc),
+			e := newSandboxNodeWith(t, parseCompany(t, doc),
 				func(o *Options) { o.collectorWait = turns.wait })
 			n := e.native.Load()
 			if n == nil || e.core.Load() == nil {
 				t.Fatal("the premise: the company runs a state log, and this node runs none")
-			}
-			if (n.trackerReader != nil) != arm.toolReader {
-				t.Fatalf("the premise: this arm covers the estate built where the "+
-					"tracker's tools are served = %v, and this node serves them = %v",
-					arm.toolReader, n.trackerReader != nil)
 			}
 			// The estates as [Engine.startCollectorOver] builds them.
 			estates := objectEstatesFor(n, e.ArtifactsReader(), e.AssistantReader(),

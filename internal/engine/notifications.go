@@ -346,8 +346,8 @@ var firstPartySources = []string{worklet.Source, doclet.Source, chatlet.Source, 
 // partyRegistry is the ONE construction of a party registry on this node: the
 // org's seats, with the engine's own surfaces declared as the namespaces whose
 // ids are handles ([firstPartySources]).
-func partyRegistry(o *org.Organization, lookup org.EnvLookup) *notify.Registry {
-	return notify.NewRegistry(o, lookup, firstPartySources...)
+func partyRegistry(o *org.Organization) *notify.Registry {
+	return notify.NewRegistry(o, firstPartySources...)
 }
 
 // rebuildPartiesLocked builds a WHOLE registry for c under one directory
@@ -357,11 +357,8 @@ func partyRegistry(o *org.Organization, lookup org.EnvLookup) *notify.Registry {
 // touch, and a patch to the live one mutates a value a running turn may be
 // reading.
 func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
-	// ONE SNAPSHOT for both halves: a seat's address and its contact ids may
-	// both be `${VAR}` references, and two reads could straddle a refresh.
-	lookup := e.resolver().LookupOK
-	reg := partyRegistry(c.Org, lookup)
-	rec := reg.ReconcileHumanContacts(c.Org, lookup, standing)
+	reg := partyRegistry(c.Org)
+	rec := reg.ReconcileHumanContacts(c.Org, e.resolver().LookupOK, standing)
 
 	// Who each agent is at the apps the company connected is CARRIED ACROSS, not
 	// rebuilt: it is a fact of the ledger, not of this revision, and losing it

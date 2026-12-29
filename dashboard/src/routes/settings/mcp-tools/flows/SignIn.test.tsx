@@ -14,7 +14,7 @@ import { engineJson } from "~/test/engineAnswer.ts";
 import type { McpServerAnswer, McpSignIn } from "~/contract/mcp.ts";
 import { readSignIn, signOut, startSignIn, storeValue } from "../api.ts";
 import type { McpData } from "../data.ts";
-import { LINEAR_DETAIL, LINEAR_OAUTH, SERVICE_OAUTH, mcpData, withOAuth } from "../fixtures.ts";
+import { LINEAR_DETAIL, LINEAR_OAUTH, SERVICE_OAUTH, mcpData, withOAuth } from "../testkit.ts";
 import { useFlow } from "../parts.tsx";
 import { Flows } from "./Flows.tsx";
 import { SIGN_IN_POLL_MS } from "./SignInDialog.tsx";

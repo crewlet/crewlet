@@ -80,7 +80,7 @@ func TestASealedCredentialReachesWhatTheLastApplyBuilt(t *testing.T) {
 	apply := func(context.Context) error {
 		mu.Lock()
 		defer mu.Unlock()
-		built = append(built, e.Resolve("${DESK_KEY}"))
+		built = append(built, e.resolver().Value("${DESK_KEY}"))
 		return nil
 	}
 	writer := &reloadingWriter{reload: apply}
@@ -240,7 +240,7 @@ func TestSealingOnANodeWithNoConfigSurfaceIsLoggedRatherThanFatal(t *testing.T) 
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	if got := e.Resolve("${DESK_KEY}"); got != "value" {
+	if got := e.resolver().Value("${DESK_KEY}"); got != "value" {
 		t.Errorf("the snapshot did not pick the sealed value up: %q", got)
 	}
 }

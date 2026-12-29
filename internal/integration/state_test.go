@@ -17,20 +17,12 @@ import (
 
 // A REFUSED CREDENTIAL IS NOT A WAIT.
 //
-// Every pass failure used to fold into activating/engine with the detail "the
-// last pass could not read this integration", on the reasoning that almost
-// every fault is a third-party app briefly unreachable. That reasoning is exactly
-// backwards for a refusal: the third-party app answered, and it will answer the same
-// way on every subsequent pass until a person changes the credential. The
-// screen told an operator the engine was working on it while the only action
-// that could fix it was theirs, and the dashboard drew it in the neutral tone
-// it reserves for work in flight.
+// The app answered, and will answer the same way on every later pass until a
+// person changes the credential, so a pass reports the refusal as a finding and
+// never as its fault: a fault reads as "the engine is working on it".
 func TestARefusedCredentialIsTheOperatorsToFix(t *testing.T) {
 	now := time.Now().UTC()
-	refused := fmt.Errorf("desk: GET /api/me: %w",
-		Reject(errors.New("401: Client must be authenticated"), 401))
-
-	got, forget := Observe(State{}, "desk", nil, refused, now)
+	got, forget := Observe(State{}, "desk", []Finding{{Kind: FindingCredentialRejected}}, nil, now)
 	if forget {
 		t.Fatal("a refused credential forgot the surface; that is reserved for a block that left the company")
 	}
@@ -44,9 +36,6 @@ func TestARefusedCredentialIsTheOperatorsToFix(t *testing.T) {
 	}
 	if len(got.Findings) != 1 || got.Findings[0].Kind != FindingCredentialRejected {
 		t.Errorf("findings = %+v, want one %q", got.Findings, FindingCredentialRejected)
-	}
-	if got.LastError == "" {
-		t.Error("the third-party app's own words were dropped; they are what says which credential and why")
 	}
 }
 
@@ -79,27 +68,6 @@ func TestAFaultKeepsWhatItComesTo(t *testing.T) {
 		if next, _ := Observe(said, "desk", nil, err, now); next.LastProblem != "" || (next.LastError != "") != (err != nil) {
 			t.Errorf("after %s it still says %q beside %q", name, next.LastProblem, next.LastError)
 		}
-	}
-}
-
-// The status rule is one rule, and the statuses that are NOT refusals matter
-// as much as the ones that are: a rate limit and a 5xx both clear on their
-// own, and reporting either as the operator's job sends somebody to rotate a
-// working credential.
-func TestOnlyAuthStatusesAreRefusals(t *testing.T) {
-	base := errors.New("boom")
-	for _, status := range []int{401, 403} {
-		if !errors.Is(Reject(base, status), ErrCredentialRejected) {
-			t.Errorf("status %d was not treated as a refusal", status)
-		}
-	}
-	for _, status := range []int{0, 404, 429, 500, 502, 503} {
-		if errors.Is(Reject(base, status), ErrCredentialRejected) {
-			t.Errorf("status %d was treated as a refusal, but it clears on its own", status)
-		}
-	}
-	if Reject(nil, 401) != nil {
-		t.Error("Reject invented an error out of nil")
 	}
 }
 

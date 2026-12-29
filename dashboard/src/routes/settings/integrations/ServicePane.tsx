@@ -37,7 +37,7 @@
  * A service the company runs elsewhere, or not at all, says what replaces it
  * and what running it here would mean, with the row that brings it back: None is
  * chosen on that row, and an app's own page is there only while one is connected.
- * Gitlet is never run elsewhere: GitHub and GitLab are apps a seat
+ * Gitlet is never run elsewhere: another code host is an app a seat
  * calls, never a host the engine runs in its place, so Gitlet off says that
  * Crewlet hosts none of the company's code rather than naming a replacement.
  */
@@ -204,16 +204,16 @@ function Gives({ service, would }: { service: BuiltInService; would: boolean }) 
 
 /**
  * Gitlet off: Crewlet hosts none of the company's code. NEVER "nothing does
- * this": a company on GitHub or GitLab keeps its code there, and its agents
- * reach it through those integrations, with Gitlet on or off.
+ * this": a company on another code host keeps its code there, and its agents
+ * reach it through that integration, with Gitlet on or off.
  */
 function GitletOff({ service }: { service: BuiltInService }) {
   return (
     <div className="int-service-off">
       <Callout variant="neutral" title="Crewlet hosts none of your company's code">
         The company document leaves {service.name} off, so its repositories live elsewhere, if
-        anywhere. Your agents reach GitHub and GitLab through their own integrations, with{" "}
-        {service.name} on or off.
+        anywhere. Your agents reach another code host through its integration, with {service.name}{" "}
+        on or off.
       </Callout>
       <Gives service={service} would />
       <p className="t-caption">

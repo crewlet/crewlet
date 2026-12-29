@@ -205,14 +205,14 @@ func spendingEngine(t *testing.T) (*Engine, *servedWriter) {
 	// one included ([Engine.writers]), and the charge is a write.
 	e := withSessions(t, &Engine{backends: &Backends{Queue: q, Fleet: coordmem.NewFleet()},
 		router: router, mode: statelog.ModeNormal})
-	e.remote.Store(&remoteNative{tracker: true})
+	e.remote.Store(&remoteNative{built: onOurs(true, false, false)})
 	e.epoch.current.Store(&Company{
 		Org: organization, Models: models, Tools: tools.NewRegistry(),
 		Config: &config.Company{Name: "Acme", TurnEngine: config.TurnEngine{
 			MaxIterations: 1, DelegationDepthLimit: 1,
 		}},
 	})
-	e.notify.registry = notify.NewRegistry(organization, nil)
+	e.notify.registry = notify.NewRegistry(organization)
 	return e, served
 }
 

@@ -67,12 +67,12 @@ func (accessVendor) Steps(seataccess.SeatRef, seataccess.Lane, seataccess.Op, se
 }
 
 // Reach is every host the company registers, which a seat's hosts must be
-// within. Never open: a company with no host reaches none.
-func (accessVendor) Reach(c *config.Company, _ *org.Organization, _ seataccess.Lane) seataccess.Reach {
+// within: a company with no host reaches none.
+func (accessVendor) Reach(c *config.Company, _ *org.Organization, _ seataccess.Lane) []string {
 	if c == nil {
-		return seataccess.Reach{}
+		return nil
 	}
-	return seataccess.Reach{Scope: c.Integrations.SSH.HostIDs()}
+	return c.Integrations.SSH.HostIDs()
 }
 
 // Open builds a session from the company's SSH block. An integration that is
