@@ -146,6 +146,11 @@
   - `internal/agent/builtin.TestNobodyIsAskedInATurnAnEmailStarted`
   - `internal/worklet.TestWhatTheEngineTellsOfAnItemIsForWhoeverTheItemIsFor`
   - `internal/gitlet.TestAConflictAndReadinessWakeForWhomTheHeadWasPushed`
+  - `internal/agent/builtin.TestAFirstEmailSaysWhoAskedForIt`
+  - `internal/agent/builtin.TestOtherWordsAreWrittenOnlyForWhoeverMayAskForThem`
+  - `internal/emailwake.TestTheNewsOfAFirstEmailWorksForWhoeverAskedForIt`
+  - `internal/engine.TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt`
+  - `internal/engine.TestTheTurnOfAFirstEmailsNewsAsksForWhoeverWantedIt`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
 - **Tag-status:** unreleased
@@ -704,7 +709,9 @@ conflicts or may be merged. The engine asks for nobody, but each of these starts
 somebody's, and an outsider's item that had waited would come back from one that carried nobody as its
 holder's own. So **the engine's record about an item carries whom the item is for**, by the pickup's own
 rule and read in the snapshot the record is decided on (internal/worklet's `toldFor`), and a mergeability
-carries whom its head was pushed for, off the revision's row, as a failed check of that head does.
+carries whom its head was pushed for, off the revision's row, as a failed check of that head does. **The
+news of an email that an agent began is for whoever asked for it**, off the email's row and within what
+the turn that wrote it held, whoever the email went to; the news of an answer stays the other side's.
 
 Two carry nobody still. A removed seat's lead is told of everything it left unassigned in one record,
 and each of those items may be for another. A broken landing is a person's override.
