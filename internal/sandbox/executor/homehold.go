@@ -1050,10 +1050,11 @@ func sharedRelease(restore bool, reap, look string) string {
 		// WHILE THE PATH IS A FILE THE RUN'S ENTRY STAYS (`hzkeeps`), and with it what every launch wrote: the
 		// file is given back, the lock let go, the link made again, and then the hold looked at once more, since
 		// another run may have come by then. Killed at any of it, the next look finds the hold as it was. One whose
-		// path another run had as a link becomes a hold of that link then (`hzturn`), and ends as one.
+		// path another run had as a link becomes a hold of that link then (`hzturn`), and ends as one. A path
+		// another run holds is that one's to make the link: this end goes on to the next on the way.
 		first = `hzgo= hzst= hzn3=0; while :; do `
 		again = `if hzkeeps && [ -n "$mo" ]; then exit 7; fi; `
-		relinked = `if [ "$hly" = 7 ]; then hzst=1 hzn3=$((hzn3+1)) hzx=0; if ! hzowes && hzmid; then hzn3=0; hznext || hzgo=1; elif ! hzowes && hzword; then hzst=; hzturn || hzgo=1; else hrelink || hzx=$?; if [ "$hzx" = 8 ]; then :; elif [ "$hzx" != 0 ]; then exit "$hzx"; elif [ -n "$hwk" ] && hzplain; then hzgo=1; fi; fi; if [ -z "$hzgo" ] && [ "$hzn3" -ge 5 ]; then hzgo=2; fi; continue; fi; `
+		relinked = `if [ "$hly" = 7 ]; then hzst=1 hzn3=$((hzn3+1)) hzx=0; if ! hzowes && hzmid; then hzn3=0; hznext || hzgo=1; elif ! hzowes && hzword; then hzst=; hzturn || hzgo=1; else hrelink || hzx=$?; if [ "$hzx" = 8 ]; then :; elif [ "$hzx" != 0 ]; then exit "$hzx"; elif [ -n "$hwk" ] && hzplain; then { hheld "$hwa" && hzmid && hznext && hzn3=0; } || hzgo=1; fi; fi; if [ -z "$hzgo" ] && [ "$hzn3" -ge 5 ]; then hzgo=2; fi; continue; fi; `
 		done = `break; done; hzst=; `
 		net = `[ -n "$b" ] || hznet || exit 1; `
 		back = `if [ -n "$hzst" ] && ! hzwants && { hsame "$k" "$t" || { [ -e "$kNONE" ] && ! hhas "$t"; }; }; then hqb=1; elif { [ -n "$m" ] || [ -n "$r" ]; } && { [ -e "$k" ] || [ -e "$kNONE" ]; }; then hcut "$t" || :; ` +

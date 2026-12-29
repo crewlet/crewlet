@@ -185,7 +185,8 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	`[ "$hzj" = 0 ] && [ "$1" != "${hwt-}" ] && [ -n "${crh-}" ] || return 0; for hzf in "$crhMINE"/*; do [ -d "$hzf" ] || continue; hzx=${hzf##*/}; if LATER; then hzj=$hzx hze=$hzf; fi; done; }; ` +
 	`hzname() { hzg=$(printf %s "$1" | cksum) && hzg=${hzg%% *} && [ -n "$hzg" ]; }; ` +
 	`hzplain() { [ -f "$hwa" ] && [ ! -L "$hwa" ]; }; hzwants() { [ -n "${hwk-}" ] && [ -z "${hqa-}" ] && [ "$hwa" != "$hwt" ] && hzplain && ! hheld "$hwa"; }; ` +
-	`hzsteady() { if [ -n "$hzp" ]; then ! hzplain || hsame "$hwa" "$hzbOVER"; else ! hzwants; fi; }; ` +
+	// A path another run holds by now is that run's to look at, whatever was taken up further on.
+	`hzsteady() { ! hzplain || { [ -n "$hzp" ] && hsame "$hwa" "$hzbOVER"; } || ! hzwants; }; ` +
 	// ONE THAT READS AS IT WAS TAKEN UP says nothing more, and one changed since is held to that, where
 	// what it had said is in the copy by now and no record of it. WITH NO LAUNCH'S RECORD, what it is held to is what an earlier look read there, the records gone
 	// since, or the copy, as if a launch had written nothing.
@@ -224,7 +225,7 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	// where all are known, before the file is given back. Another run's look may have been first, its records standing.
 	`hzway() { [ -n "${hwk-}" ] && [ -z "${hqa-}" ] && [ "$hwa" != "$hwt" ] || return 0; hzfar; hzways hztakes "$@"; }; ` +
 	// Of each before the file, hzwq, hzwx is what it read.
-	`hzways() { [ -f "$hzwf" ] || return 0; { IFS= read -r hzwx; IFS= read -r hzwx; IFS= read -r hzwx; while IFS= read -r hzwq && IFS= read -r hzwx; do hzwy=$((hzwy-1)); ` +
+	`hzways() { [ -f "$hzwf" ] && [ "$hwa" != "$hwt" ] || return 0; { IFS= read -r hzwx; IFS= read -r hzwx; IFS= read -r hzwx; while IFS= read -r hzwq && IFS= read -r hzwx; do hzwy=$((hzwy-1)); ` +
 	`[ "$hzwq" != "$hwt" ] || break; [ -f "$hzwq" ] && [ ! -L "$hzwq" ] && [ "$hzwq" != "$hwa" ] && hstill "$hzwq" || continue; "$@" || return 1; done; } < "$hzwf"; }; ` +
 	`hztakes() { ! hheld "$hzwq" || return 0; hzone "$hzwq" "$@" || { echo "crewlet: $hzwq could not be looked at, so nothing was put back there" >&2; return 1; }; hzp=$hzwq; }; ` +
 	`hzone() { hzwr=0 hzwl=${hzwf%PLACE}ALONG; ( umask 077; cat < "$1" > "$hzwl.new" ) && hzfurther "$@" || hzwr=1; rm -f "$hzwl.new"; return "$hzwr"; }; ` +
