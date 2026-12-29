@@ -6,13 +6,14 @@
 // sub-agent itself, and for no detached shell, so the extension registers a
 // client task as its main agent stops, which Copilot waits for whatever else
 // runs, and completes it as the run is to end: Copilot then exits by itself,
-// with status 0. NEVER BY THE STOP HOOK: a job's end is not told while the hook
-// waits, its answer is lost where one ends at the same moment, and Copilot takes
-// eight blocks in a row at most. All of this measured on 1.0.129 and 1.0.130-6.
+// with status 0, or 1 after a prompt a hook refused, or seldom stays (sayEnded). NEVER BY
+// THE STOP HOOK: a job's end is not told while the hook waits, its answer is lost
+// where one ends at the same moment, and Copilot takes eight blocks in a row at
+// most. All of this measured on 1.0.129 and 1.0.130-6.
 import { execFileSync } from "node:child_process"
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 
-import { boundedName, commandName, dated, holdThrough, turnOpenings } from "./hold_client.mjs"
+import { boundedName, commandName, dated, holdThrough, toldSteps, turnOpenings } from "./hold_client.mjs"
 
 // lookMs is how often a run being held looks at what runs.
 const lookMs = 1_000
@@ -176,24 +177,34 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
   }
 
   // tell tells the main agent of the ends Copilot told nobody: a sub-agent's
-  // shell that ended after the sub-agent did.
+  // shell that ended after the sub-agent did. WITH STEPS SHORT NOBODY IS TOLD OF
+  // ANY, Copilot's own word refused too (copilot_steer.js), so none is waited for.
   const tell = async () => {
     const now = Date.now()
-    if (!settled() || now - restedAt < untoldMs) return
-    const ends = jobs.untold(now - untoldMs)
+    const short = stepsLeft() < toldSteps
+    if (!settled() || (!short && now - restedAt < untoldMs)) return
+    const ends = jobs.untold(short ? now : now - untoldMs)
     if (ends.length === 0) return
     const mark = () => ends.forEach((job) => (job.told = true))
-    if (stepsLeft() === 0) return mark() // no request is left to hear it in
+    if (short) return mark()
     const lines = ends.map((job) => `- ${job.kind} ${job.task}: ${job.name}`)
     const words = "Background work left running has ended:\n" + lines.join("\n")
     if (await give(toldPrefix + ends[0].key, words)) mark()
   }
 
-  // sayStopped writes the shells that end with the run for its script to put on
-  // the stream (copilotevents.go), which nothing else says of them.
-  const sayStopped = (running) => {
-    const shells = running.filter((t) => t.type === "shell").map((t) => ({ id: t.id, command: commandName(t.command ?? "") }))
-    if (shells.length === 0) return
+  // running is the work that runs, undefined where Copilot does not say.
+  const running = async () => {
+    const listed = await bounded(() => session().rpc.tasks.list())
+    if (Array.isArray(listed?.tasks)) return listed.tasks.filter((t) => t.id !== task?.id && t.status === "running")
+  }
+
+  // sayStopped writes the shells that end with the run for its script to put on the
+  // stream (copilotevents.go), WHOLE: nothing else says that one ended whose agent was
+  // not told (copilot_steer.js, NO TURN ON WORK THAT ENDED).
+  let said = false
+  const sayStopped = (work) => {
+    const shells = work.filter((t) => t.type === "shell").map((t) => ({ id: t.id, command: commandName(t.command ?? "") }))
+    said = true
     try {
       writeFileSync(hold.stopped, JSON.stringify({ type: hold.stoppedType, shells }) + "\n", { mode: 0o600 })
     } catch (error) {
@@ -201,21 +212,32 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
     }
   }
 
+  // sayEnded marks the run over for its script, which ends a Copilot that stays: 1.0.129
+  // did once, nothing running and no request out, and in no run like it since.
+  const sayEnded = () => {
+    try {
+      writeFileSync(hold.ended, "ended\n", { mode: 0o600 })
+    } catch (error) {
+      warn("crewlet: this run's end could not be marked, so its script may not end a Copilot that stays: " + String(error?.message ?? error))
+    }
+  }
+
   // leave ends the hold, and with abort the run: EVERYTHING RUNNING CANCELLED,
   // THEN THE TASK COMPLETED, THEN THE ABORT, the one place that does any of
   // them. Copilot exits only once nothing runs, and its abort never returns
   // while a client task does (measured: the run hung). One leave at a time.
-  const leave = (abort = false) => {
+  // signalled is a Copilot ending by itself, whose end is its signal's sender's to see to.
+  const leave = ({ abort = false, signalled = false } = {}) => {
     over = true
     ending()
     client?.stop()
     clearInterval(timer)
     left = left.catch(() => {}).then(async () => {
       if (client !== null) {
-        const tasks = (await bounded(() => session().rpc.tasks.list()))?.tasks ?? []
-        const running = tasks.filter((t) => t.id !== task?.id && t.status === "running")
-        sayStopped(running)
-        await Promise.all(running.map((t) => bounded(() => session().rpc.tasks.cancel({ id: t.id }))))
+        const work = await running()
+        if (work !== undefined && task !== null) sayStopped(work)
+        await Promise.all((work ?? []).map((t) => bounded(() => session().rpc.tasks.cancel({ id: t.id }))))
+        if (task !== null && !signalled) sayEnded()
       }
       if (task !== null) {
         const { id, sequence } = task
@@ -280,7 +302,8 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
           client.changed()
           return true
         }
-        if (over || !settled()) return false
+        // NOR WITH ITS STEPS SPENT SINCE by a sub-agent at work: reported anew.
+        if (over || !settled() || stepsLeft() < toldSteps) return false
         put = { said, given: false }
         if (await give(notePrefix + said, text)) return true
         put = null
@@ -292,8 +315,10 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
   }
 
   return {
-    // held is whether the run is held open, so notes are still taken at rest.
+    // held is whether the run is held open, so notes are still taken at rest,
+    // and over whether it is to end.
     held: () => task !== null && !over,
+    over: () => over,
     // stopping comes as the main agent stops, awaited by Copilot, so the run is
     // held before the agent is idle.
     async stopping() {
@@ -321,11 +346,23 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
       client?.changed()
     },
     turn(at) {
+      // What ran as a prompt was refused is not what runs once another opened a turn.
+      if (said && task === null && !over) rmSync(hold.stopped, { force: true })
+      said = false
       if (stopped) turns.opened(Number.isFinite(at) ? at : Date.now())
       stopped = false
       resting = false
       client?.changed()
     },
+    // refused is that Copilot's own prompt on an end was: A RUN NOTHING HOLDS says then
+    // what runs on, as its script may end it from here on (shellsover.go, copilotOver).
+    async refused() {
+      if (task !== null || over) return
+      const work = await running()
+      if (work !== undefined) sayStopped(work)
+    },
+    // counted is that what the cap leaves changed with the main agent at rest.
+    counted: () => client?.changed(),
     // sending, unsent and seen follow a person's note: the run ends only once
     // the agent has had it. seen is any message in front of the agent.
     sending: (id) => sent.set(id, 0),

@@ -2241,6 +2241,8 @@ func (d *openCodeEvents) Line(line []byte) {
 		d.transcript.add(activityline.Words(activityline.TagError, d.errText))
 	case openCodeShellEvent:
 		d.shellEnded(line)
+	case openCodeUnheardEvent:
+		d.subagentUnheard(ev.Session)
 	case openCodeJobsEvent:
 		// A SUBAGENT AMONG THEM is said by its session's outcome
 		// ([openCodeEvents.settled]).
@@ -2544,9 +2546,10 @@ func (d *openCodeEvents) settled() {
 // subagentGap implements [subagentGapper]. A RUN CUT BETWEEN ITS MAIN AGENT'S
 // FIRST STEP AFTER A WAIT AND ITS NEXT STOP is unknown: a sub-agent's end, a
 // shell's and a note each open one, and no line says which. So is one whose
-// sessions went unread where no wait line was printed.
+// sessions went unread where no wait line was printed. One the plugin kept from the
+// main agent is told of whatever the rest say.
 func (d *openCodeEvents) subagentGap() types.SubagentGap {
-	if d.woken || d.presumed && d.open.len() > 0 {
+	if !d.unheard && (d.woken || d.presumed && d.open.len() > 0) {
 		return types.SubagentUnknown
 	}
 	return d.subagentLedger.subagentGap()

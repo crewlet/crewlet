@@ -353,7 +353,7 @@ func (s *stateLog) clockOf() *fleetClock {
 type clockFleet interface {
 	PutClock(ctx context.Context, c coord.NodeClock) error
 	Clocks(ctx context.Context) ([]coord.NodeClock, error)
-	Positions(ctx context.Context) ([]coord.NodePositions, error)
+	ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error)
 }
 
 // runClock is the clock beat of a node without `data`: one beat now and then
@@ -383,7 +383,8 @@ func (e *Engine) runClock(ctx context.Context, fleet clockFleet) {
 // clockBeat writes this node's clock row, reads it back beside the data
 // nodes' positions rows, and measures: its own row never joins the fleet's
 // median, so no number of nodes without `data` outvotes those holding the
-// estate.
+// estate. A data node whose row can't be read has no say in it, as one whose
+// row is old has none.
 func (e *Engine) clockBeat(ctx context.Context, fleet clockFleet) {
 	self := e.selfNode()
 	row := e.clockOnStart(ctx, fleet, self)
@@ -399,7 +400,7 @@ func (e *Engine) clockBeat(ctx context.Context, fleet clockFleet) {
 		e.fleetTime.observe(nil, nil, false, readFailure(err))
 		return
 	}
-	rows, err := fleet.Positions(ctx)
+	rows, _, err := fleet.ReadablePositions(ctx)
 	if err != nil {
 		e.fleetTime.observe(nil, nil, false, readFailure(err))
 		return

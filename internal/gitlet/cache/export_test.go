@@ -1622,6 +1622,18 @@ func StateWriteFails(o *Options, f func(repo string, round bool) error) {
 	o.knobs.stateWrite = f
 }
 
+// MappingWith makes every reader of an index's files (the runs of an index of
+// pushes, a code index's) call f with the path of each as it is about to open
+// it to map it.
+func MappingWith(f func(path string)) func(*Options) {
+	return func(o *Options) {
+		if o.knobs == nil {
+			o.knobs = &knobs{}
+		}
+		o.knobs.mapping = f
+	}
+}
+
 // MappedRunsAt bounds the runs held mapped at once at n, in place of the
 // process's map-count share.
 func MappedRunsAt(n int) func(*Options) {
