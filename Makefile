@@ -268,7 +268,7 @@ COMPOSE ?= docker compose
 
 .PHONY: help build crewlet install fmt tidy image schema derived gate-answer ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
-        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-gates test-units test-solo-units test-prebuild \
+        check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test listed-modules vet lint test test-norace test-cross cross-targets test-solo test-gates test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test keep-issue-test chromium node playwright-tree \
         snapshot clean require-node
 
@@ -802,7 +802,7 @@ SUITE_ENV = $(REQUIRED) $(GIT_ENV) $(CHROMIUM_ENV) $(NODE_FLOOR_ENV) $(PLAYWRIGH
 # environment and a sub-make inherits the parent's command line, so a value
 # exported in the shell or given to `make check` would run one shard of each
 # half and print that every gate passed.
-check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test keep-issue-test playwright-tree-test vet lint build test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
+check: fmt-check tidy-check signoff-check signoff-test adr-number-test release-commit-test git-test chromium-test node-test speech-pin-test docs-changed-test keep-issue-test playwright-tree-test vet lint build listed-modules test-cross dashboard-lint dashboard-check ## every gate CI runs on a PR
 	@status=0; \
 	$(MAKE) test-gates GATES_RACE= || status=1; \
 	$(MAKE) dashboard-test || status=1; \
@@ -970,6 +970,31 @@ node-test: ## run the floor Node's recipe's and the pin check's own suite (ci: b
 # sha256sum (or shasum).
 playwright-tree-test: ## run the Playwright tree's recipe's own suite (ci: build + vet)
 	@scripts/playwright-tree_test.sh
+
+# THE MODULES COMPANIES RUN. An engine that refuses a version Crewlet's store
+# lists stops it for every company that has it, and the store's own check would
+# say so only after the merge, from main's image. So this has the engine built
+# from this tree fetch, read and compile every listed version, as a node does.
+# It needs the network. The store's checkout is kept in build/ and brought to its
+# main each time. STORE names a folder to check instead, such as one that lists a
+# module of yours.
+STORE_REPO ?= https://github.com/crewlet/integrations
+STORE      ?=
+listed-modules: ## fail if this engine refuses a module version Crewlet's store lists (ci: listed modules)
+	@set -e; store="$(STORE)"; \
+	if [ -z "$$store" ]; then \
+	  export GIT_TERMINAL_PROMPT=0; tries=1; \
+	  until { [ -d build/store/.git ] || git clone -q --depth 1 --sparse "$(STORE_REPO)" build/store; } && \
+	    git -C build/store fetch -q --depth 1 "$(STORE_REPO)" main; do \
+	    [ "$$tries" -lt 4 ] || { echo "NOT CHECKED: no module version was held to this engine, because the store's list could not be fetched from $(STORE_REPO). Run it again with a network." >&2; exit 1; }; \
+	    sleep $$((tries * 5)); tries=$$((tries + 1)); \
+	  done; \
+	  git -C build/store sparse-checkout set store; \
+	  git -C build/store checkout -q --detach FETCH_HEAD; \
+	  echo "the store's list at $$(git -C build/store rev-parse HEAD)"; \
+	  store=build/store/store; \
+	fi; \
+	$(GO) run ./cmd/crewlet module store "$$store"
 
 vet: ## run go vet (ci: build + vet)
 	$(GO) vet ./...
