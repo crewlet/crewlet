@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +85,18 @@ func TestALiteralIsNotAReference(t *testing.T) {
 		if strings.HasPrefix(ref.Path, "providers.llm.zulu.auth.api_key") {
 			t.Errorf("a literal api key was reported as a reference to %q", ref.Name)
 		}
+	}
+}
+
+// EACH NAME THAT IS ASKED ABOUT COMES WITH EVERY PATH THAT READS IT, in their order; one that nothing reads isn't there.
+//
+// Mutations: answer for names that nobody asked about; keep one path of each.
+func TestEachNameComesWithWhateverReadsIt(t *testing.T) {
+	t.Parallel()
+	refs := []Reference{{Path: "a.key", Name: "KEY"}, {Path: "b", Name: "OTHER"}, {Path: "c", Name: "KEY"}}
+	want := map[string][]string{"KEY": {"a.key", "c"}}
+	if got := ReadBy(refs, []string{"KEY", "NOBODYS"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("they are read by %v, want %v", got, want)
 	}
 }
 
