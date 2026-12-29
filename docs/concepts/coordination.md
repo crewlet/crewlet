@@ -102,9 +102,10 @@ A member that was taken out of the stream is awaited no more. So no copy is take
 that doesn't answer, or that the stream's leader doesn't hear, until it does again or has ended,
 whether [its node is removed](../guides/fleet.md#removing-a-node) or [the streams are to have
 fewer copies](../guides/node-settings.md#settings-of-the-whole-fleet). What is left is a server
-whose process runs on with a disk that hangs after it was taken for gone, or out by force, or
-whose disk began to hang as a copy was already going: a listing that it answers names what held
-before that.
+whose process runs on with a disk that hangs after it was taken for gone, or lost its copy by
+force, as by a forced removal or a forced [restore](../guides/backup.md#restoring) on an external
+broker, or whose disk began to hang as a copy was already going: a listing that it answers names
+what held before that.
 
 **Up to about two seconds are left.** Where only the link between the leader and the member elected
 in its place is cut, the old leader still hears from a majority, and leads on until a member

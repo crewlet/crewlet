@@ -192,7 +192,8 @@ back, and the streams stay as they are.
   everything. A node that is away holds this up only where nobody had compared its copy before.
 - **No copy is given up while a server with one may hang**, as one with a disk that no longer answers
   does: it says nothing, or the server that leads the stream doesn't hear it. The stream keeps all of
-  its copies until that server is heard again, or [ended on its machine](fleet.md#removing-a-node).
+  its copies until that server is heard again, or [ended on its machine](fleet.md#removing-a-node). One
+  that is down holds this up for a few minutes at most, until the others see it.
 - **No stream changes while one of its servers may store less than its streams may take**, as one may
   that started on a fuller volume. It would refuse the change for its own copy, and not open that copy
   at its next start. `crewlet fleet settings` names it: give it a larger volume, or more

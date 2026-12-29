@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -133,7 +134,7 @@ func TestNoCopyIsGivenUpThatMayBeTheLastWholeOne(t *testing.T) {
 		"one written no more, and the others whole":  {copies: map[string]has{"node-a": whole, "node-b": {Last: 90, Stopped: true}, "node-c": whole}},
 		"one written no more, and none known to be":  {copies: map[string]has{"node-a": unsure, "node-b": {Last: 100, Stopped: true}, "node-c": unsure}, want: "node-b" + stopped + "node-b`"},
 		"one with its streams off, none known to be": {copies: map[string]has{"node-a": unsure, "node-b": unsure}, off: "node-c", want: "node-c" + stopped + "node-c`"},
-		"one that doesn't say":                       {copies: map[string]has{"node-a": whole, "node-b": whole}, want: "node-c doesn't answer; if node-c hangs, end it on its machine"},
+		"one that doesn't say":                       {copies: map[string]has{"node-a": whole, "node-b": whole}, want: "node-c doesn't answer. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"},
 		"one not opened, and the others whole":       {copies: map[string]has{"node-a": whole, "node-b": whole}, closed: &shortcopy.Member{Node: "node-c", Limit: -1}},
 		"one not opened, and none known to be": {copies: map[string]has{"node-a": unsure, "node-b": unsure}, closed: &shortcopy.Member{Node: "node-c", Limit: -1},
 			want: "node-c hasn't opened its copy, which may hold what the others lack: restart it with `crewlet fleet restart node-c`"},
@@ -294,7 +295,7 @@ func TestNothingIsChangedThatAServerWouldRefuse(t *testing.T) {
 	t.Parallel()
 	const (
 		more   = ": give it a larger volume, or more `stream.store_max_bytes` where that is set, and restart it"
-		silent = "node-c doesn't answer; if node-c hangs, end it on its machine"
+		silent = "node-c doesn't answer. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"
 	)
 	short := func(node string) string {
 		return node + " may store 1.0 GiB, less than the 2.0 GiB that its streams may take together" + more
@@ -376,8 +377,8 @@ func TestWhoMayHangWithItsCopy(t *testing.T) {
 	t.Parallel()
 	const (
 		it      = "node-b"
-		unheard = "the server that leads it doesn't hear node-b; if node-b hangs, end it on its machine"
-		silent  = "node-b doesn't answer; if node-b hangs, end it on its machine"
+		unheard = "the server that leads it doesn't hear node-b. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"
+		silent  = "node-b doesn't answer. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"
 	)
 	says := func(of map[string]shortcopy.Copy) []shortcopy.Member {
 		return []shortcopy.Member{{Node: it, Copies: of}}
@@ -413,10 +414,11 @@ func TestWhoMayHangWithItsCopy(t *testing.T) {
 // NO COPY IS TAKEN OFF A SERVER THAT MAY HANG, WHICHEVER WAY IT WOULD GO: moved to another, given up of those that count, or taken back of those
 // that were only asked for, where the broker picks whose goes and that server is as likely as any. One that is taken for gone keeps nothing up.
 //
-// Mutations: hold any one of the ways to less; look at the leader alone where the broker picks; wait for one that is away, or still joins.
+// Mutations: hold any one of the ways to less; look at the leader alone where the broker picks; wait for one that is away, or still joins; say
+// more than a record of the fleet's settings takes.
 func TestNoCopyIsTakenOffAServerThatMayHang(t *testing.T) {
 	t.Parallel()
-	const it, end = "node-b", "; if node-b hangs, end it on its machine"
+	const it, end = "node-b", ". If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"
 	for name, tc := range map[string]struct {
 		unheard, silent, away, joins bool
 		want                         string
@@ -456,6 +458,12 @@ func TestNoCopyIsTakenOffAServerThatMayHang(t *testing.T) {
 				t.Errorf("%s: it can't be %s as %q, want %q", name, way, got, tc.want)
 			}
 		}
+	}
+	// What to do stands at the end, so it isn't to be cut there.
+	node, stream := "a-company-of-many-nodes-node-12", "KV_crewlet_fleet_settings_state"
+	why := membersOf(groupOf(node).Peers, nil, nil).hinders(jetstream.FleetStream{Name: stream, Copies: 3, Sure: 2, On: peersOf(node), Unheard: peersOf(node)}, 2)
+	if says := cantKeep(map[string]string{stream: why, "Z": why}, "2 copies"); !strings.Contains(says, node) || coord.TextBytes(says) > coord.MaxFleetSettingWaitsBytes {
+		t.Errorf("a record of the fleet's settings takes %d bytes of it, and not %q", coord.MaxFleetSettingWaitsBytes, says)
 	}
 }
 

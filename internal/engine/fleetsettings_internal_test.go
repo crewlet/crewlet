@@ -496,7 +496,8 @@ func TestACopyCountsByBothWords(t *testing.T) {
 // stream after the other. One whose copy only goes to another server has them all along, and so has one whose server is only down.
 //
 // Mutations: leave the streams as they are; have one that is being moved, or whose server is only down, ask for fewer; count one as done by what
-// it is asked for; ask the broker for more copies than it has servers; leave out what they wait for.
+// it is asked for; ask the broker for more copies than it has servers; leave out what they wait for; have one ask for fewer whose leader
+// doesn't hear a server, by its servers' word or where none of them says, or leave out why it doesn't.
 func TestAStreamAsksForNoMoreCopiesThanItHasServers(t *testing.T) {
 	t.Parallel()
 	w := streamsOf(t, map[string]uint64{"A": 10, "B": 20})
@@ -514,6 +515,13 @@ func TestAStreamAsksForNoMoreCopiesThanItHasServers(t *testing.T) {
 	w.looks(f, copiesPath, "2 of 2 have 3")
 
 	w.loses("node-c")
+	a.Unheard, w.streams["B"].Unheard, w.unsaid = peersOf("node-b"), peersOf("node-b"), errors.New("no member answers")
+	const held = `0 of 2 have 3: "A" and 1 more can't keep 2 copies: `
+	w.looks(f, copiesPath, held+"the broker's servers don't say what they hold: no member answers")
+	w.unsaid = nil
+	w.looks(f, copiesPath, held+"the server that leads it doesn't hear node-b. If it hangs, it goes on with the copy it loses, "+
+		"so end it on its machine; if it is down, this goes on within minutes")
+	a.Unheard, w.streams["B"].Unheard = nil, nil
 	const waits = `0 of 2 have 2: "A" and 1 more can't keep 3 copies: the broker has 2 servers, and each copy takes one of its own`
 	if next := w.looks(f, copiesPath, waits, "A=2", "B=2"); next != fleetSettingsStep {
 		t.Errorf("it looks again after %s once it has asked for fewer, want %s", next, fleetSettingsStep)

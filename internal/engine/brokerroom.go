@@ -442,13 +442,13 @@ func (b *brokerMembers) hangs(s jetstream.FleetStream, goes string) string {
 			continue
 		}
 		node, _, lacks := b.copyOn(s, id)
-		end := "; if " + node + " hangs, end it on its machine"
+		const why = ". If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"
 		switch {
 		case lacks == copyAway, lacks == copyStopped, lacks == copyClosed:
 		case slices.Contains(s.Unheard, id):
-			return "the server that leads it doesn't hear " + node + end
+			return "the server that leads it doesn't hear " + node + why
 		case lacks == copyUnsaid:
-			return node + " doesn't answer" + end
+			return node + " doesn't answer" + why
 		}
 	}
 	return ""

@@ -203,7 +203,7 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 		s.Unheard = peersOf(unheard...)
 		return s
 	}
-	const deaf = "TWO can't leave it yet: the server that leads it doesn't hear node-c; if node-c hangs, end it on its machine"
+	const deaf = "TWO can't leave it yet: the server that leads it doesn't hear node-c. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"
 	onlyIngress := seenFleet{needed: []placement.NodeRole{placement.RoleIngress}, roles: map[string][]placement.NodeRole{
 		"node-a": {placement.RoleData, placement.RoleWorkers}, "node-b": {placement.RoleData, placement.RoleSeats}}}
 	finishing := onlyIngress
@@ -369,7 +369,7 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
 		"one whose leader heard it before it went silent": {fleet: seenFleet{silent: []string{goes}, unseen: []string{goes},
 			streams: []jetstream.FleetStream{twoOn("node-a", goes)}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1,
-			waits: "TWO can't leave it yet: node-c doesn't answer; if node-c hangs, end it on its machine"}},
+			waits: "TWO can't leave it yet: node-c doesn't answer. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"}},
 		"one that it no longer writes, since its disk failed": {fleet: seenFleet{streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)},
 			copies: map[string]map[string]shortcopy.Copy{"TWO": {goes: {Last: 90, Stopped: true}}}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, copies: 1, deed: removalMoves, streams: []string{"TWO"}, peer: raftpeer.IDOf(goes)}},

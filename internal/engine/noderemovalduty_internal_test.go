@@ -364,7 +364,7 @@ func TestACopyStaysWhileItsServerIsNotHeard(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if is := removalOf(t, records, goes); len(f.did) != 0 || is.Step != coord.RemovalMoves || !strings.HasSuffix(is.Waits, "end it on its machine") {
+			if is := removalOf(t, records, goes); len(f.did) != 0 || is.Step != coord.RemovalMoves || !strings.HasSuffix(is.Waits, "within minutes") {
 				t.Fatalf("while it isn't heard %q was done, and it is on record as %q, waiting for %q", f.did, is.Step, is.Waits)
 			}
 			tc.then(f)
@@ -667,7 +667,7 @@ func givenUpUntilItRuns(t *testing.T, hangs []string) {
 	if _, err := d.look(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if is := removalOf(t, records, goes); !is.WithoutCopies || !strings.HasSuffix(is.Waits, "node-c doesn't answer; if node-c hangs, end it on its machine") {
+	if is := removalOf(t, records, goes); !is.WithoutCopies || !strings.HasSuffix(is.Waits, "node-c doesn't answer. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes") {
 		t.Errorf("while the broker's servers take it for one that runs the record says %+v", is)
 	}
 	f.unseen = nil
