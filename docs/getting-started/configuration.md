@@ -1800,9 +1800,8 @@ units:
                                         #   and NOT vendor-specific — the same keys name a
                                         #   Worklet/Doclet project/space or another app's
         mcp_env:                        # optional: MCP creds shared by the unit's direct agent roles
-          atlassian:                    #   (tool credentials only; mcp-atlassian takes a
-            JIRA_USERNAME: "${BACK_JIRA_USER}"    #   token only beside its account's
-            JIRA_API_TOKEN: "${BACK_JIRA_TOKEN}"  #   address)
+          postgres:                     #   (tool credentials only)
+            DATABASE_URI: "${BACK_DATABASE_URI}"
         roles:
           - name: Tech Lead             # required — unique agent identity
             title: Engineering Lead     # optional — what the seat does, beside its name
@@ -1825,11 +1824,10 @@ units:
               acme_tracker:             #   by the connection's name
                 enabled: true
             mcp_env:                    # optional — per-agent MCP server credentials
-              atlassian:
-                JIRA_USERNAME: "${TL_JIRA_USER}"
-                JIRA_API_TOKEN: "${TL_JIRA_TOKEN}"
-              github:
-                Authorization: "Bearer ${GITHUB_TOKEN_TL}"
+              postgres:
+                DATABASE_URI: "${TL_DATABASE_URI}"
+              linear:
+                Authorization: "Bearer ${TL_LINEAR_KEY}"
 ```
 
 ### Role Fields Summary
@@ -1855,7 +1853,7 @@ units:
 | `manages` | list[string] | no | Seat **handles** or unit **keys** this agent manages; a unit key expands to that unit's seats. Never a display name: a name gets renamed, a handle does not |
 | `responsibilities` | list[string] | no | Role responsibilities |
 | `behavioral_guidelines` | list[string] | no | Behavioral rules |
-| `mcp_env` | dict | no | Per-agent MCP server credentials, keyed by server name: env vars for `stdio` servers, HTTP headers for `http` servers (e.g. `atlassian.JIRA_USERNAME` / `atlassian.JIRA_API_TOKEN`, `github.Authorization: "Bearer …"`). Per-agent tool credentials only; scope a server via its own filter, where it has one (mcp-atlassian's `JIRA_PROJECTS_FILTER`). The unit's project / space identity is `project` and `space` (below). **Every key must name a declared [`mcp_servers`](#mcp-servers) entry**: credentials are looked up per *server*, so a block keyed on an undeclared name is never read and looks configured while the server starts with none. |
+| `mcp_env` | dict | no | Per-agent MCP server credentials, keyed by server name: env vars for `stdio` servers, HTTP headers for `http` servers (e.g. `postgres.DATABASE_URI`, `linear.Authorization: "Bearer …"`). Per-agent tool credentials only; scope a server via its own filter, where it has one. The unit's project / space identity is `project` and `space` (below). **Every key must name a declared [`mcp_servers`](#mcp-servers) entry**: credentials are looked up per *server*, so a block keyed on an undeclared name is never read and looks configured while the server starts with none. |
 | `code.access` | string | no | **Agent seats only.** How much of a repository this seat may do on [Gitlet](../concepts/gitlet.md): `read_only` (default when unset), `review` or `full_access`, spelled exactly (no hyphen, capital or space). It caps what the chart grants the seat ([who may read and push](../concepts/gitlet.md#who-may-read-and-push)). A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person acts as their own identity on Gitlet, so a tier would cap nothing; what keeps a person off the company's code is the Gitlet permission (`gitlet`). On an agent seat of a company hosting no code of its own (`code.backend` is not `gitlet`) it caps nothing, and `crewlet validate` **warns**, never fails, at the seat's `code.access`. |
 | `health_tools` | bool | no | **Agent seats only.** Offer this seat the two [health tools](../guides/fleet.md#the-health-tools), `fleet_health` and `code_status` (the administrator's reads of the deployment's health), and wake it each time an alarm fires or clears on a node ([alarm wakes](../concepts/event-system.md#alarm-wakes)). `false` (default) offers neither and wakes it for none: the authority table refuses the seat both tools and leaves them off its surfaces. Setting or clearing it **takes `admin`**, even inside a team the writer leads, because a lead who could set it would read the fleet's health through that seat's trail. It never widens what the seat may read of a repository: `code_status` holds it to its own repository grant. A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person reads health through their own permissions |
 | `mcp_limits` | dict | no | **Agent seats, and units.** Narrows the MCP servers granted to this seat, or to every agent seat beneath the unit at any depth, keyed by server name, or by a [connected module's](#connecting-an-installed-module) connection for its tools: `enabled: false` turns a server off for them (grant and values stay; `true` is refused), and `tools` holds a tool, by the server's own name, at `approve` (each call waits for a person) or `blocked` (never offered). It never widens: a seat is held to the strictest of its own block, every enclosing unit's and the server's entry. A unit's lead writes it for their own teams; lifting or loosening a limit is an administrator's. See [Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team) |
@@ -2254,7 +2252,7 @@ An installed [module](#modules) can connect an app that people talk on. The ques
 
 - A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
 - A person with no account there is told of as somebody that messages don't reach.
-- Chatlet is off, at once for agents and on the dashboard. A node that was built with it answers other readers until it [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
+- Chatlet is off, at once for agents and on the dashboard. A node that started with it answers other readers until it [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
 - The connection can't be disconnected until another chat is chosen.
 
 ### Chatlet's own policy
@@ -2467,22 +2465,19 @@ mcp_servers:
       tavily_map:      { read_only: true, open_world: true }
       tavily_research: { read_only: true, open_world: true }
 
-  # per-role stdio server — mcp-atlassian, for Jira and Confluence
-  - name: atlassian
-    shared: false                       # per-role: each agent's own token, from role.mcp_env.atlassian
+  # per-role stdio server — Postgres MCP Pro, reading one database
+  - name: postgres
+    shared: false                       # per-role: each agent's own account, from role.mcp_env.postgres
     command: uvx
-    args: ["mcp-atlassian==0.23.1"]
-    env:                                # each product it is to serve; every ${VAR} must resolve
-      JIRA_URL: "${JIRA_URL}"
-      CONFLUENCE_URL: "${CONFLUENCE_URL}"
+    args: ["postgres-mcp==0.3.0", "--access-mode=restricted"]
     access:
       units: [backend]
 
-  # per-role http server — remote GitHub MCP
-  - name: github
+  # per-role http server — remote Linear MCP
+  - name: linear
     transport: http                     # stdio | http (default: stdio)
-    shared: false                       # per-role: each agent's own token, from role.mcp_env.github
-    url: "https://api.githubcopilot.com/mcp/"
+    shared: false                       # per-role: each agent's own key, from role.mcp_env.linear
+    url: "https://mcp.linear.app/mcp"
     enabled: true                       # optional, default true; false keeps the entry and starts nothing
     tool_prefix: ""                     # optional — prefix tool names
     tool_annotations: {}                # optional — behavioural-hint overrides (see Tool Capabilities)

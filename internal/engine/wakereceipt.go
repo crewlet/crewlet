@@ -126,7 +126,7 @@ func (e *Engine) markTaken(ctx context.Context, handle, turnID string, as chatle
 	}
 	rooms := e.receipts
 	if rooms == nil {
-		chat, ok := e.chatHalves()
+		chat, ok := e.chatUsedOrNot()
 		if !ok {
 			return errors.New("engine: this node hands out no chat writer")
 		}

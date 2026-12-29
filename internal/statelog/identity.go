@@ -302,6 +302,9 @@ type Truncation struct {
 	Last     uint64
 	Diverged bool
 
+	// Said is set where the peer's row can't be read now, and this rests on what it last said.
+	Said PeerSaid
+
 	// since is when the runner holding this verdict first held one
 	// ([Runner.Rewound]).
 	since time.Time
@@ -313,14 +316,14 @@ func (t Truncation) err(stream string) error {
 	if t.Diverged {
 		what = fmt.Sprintf("applied another record at %d than %s holds there, or held until it was trimmed", t.Seq, stream)
 	}
-	return fmt.Errorf("%w: peer %s %s — the broker was restored from a copy older "+
+	return fmt.Errorf("%w: peer %s %s%s — the broker was restored from a copy older "+
 		"than that node's rows, which hold records the log lost; a write from here "+
 		"would be applied nowhere if the operator keeps those rows (a restored "+
 		"reanchor of that node), so this node refuses its writes of the log until "+
 		"the operator decides — `crewlet retention reanchor -stream %s` on the "+
 		"one node chosen for every such log, that peer's rows replaced with "+
 		"another's, or its eviction (`crewlet retention evict`) — and serves its reads, which are the log's own history",
-		ErrLogTruncated, t.Peer, what, stream)
+		ErrLogTruncated, t.Peer, what, t.Said.goesBy(), stream)
 }
 
 // RowsPast asks log, which ends at last, which record it holds where a peer's rows at stand, whose row says itself whether
@@ -392,6 +395,9 @@ type passedGeneration struct {
 	// that opened it ([Runner.RecheckPassed]).
 	seq    uint64
 	stored time.Time
+
+	// said is the peer whose row shows it and can't be read now, zero where that isn't so.
+	said PeerSaid
 
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
@@ -508,17 +514,20 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		return fmt.Errorf("%w: %s and the log continues in generation %d, which %s "+
 			"opened and only nodes the fleet has evicted hold — there is no snapshot "+
 			"at that generation to adopt, so neither a read nor a write can be answered "+
-			"from these rows until an operator re-anchors this stream (`crewlet "+
+			"from these rows until an operator re-anchors this stream on this node (`crewlet "+
 			"retention reanchor -stream %s`), which goes on in that generation where these "+
 			"rows hold all it was opened over, and past it from their own checkpoint otherwise",
 			ErrGenerationPassed, lead, p.fleet, who, stream)
 	}
-	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+
+	if p.said.Peer != "" {
+		who = "peer " + p.said.Peer
+	}
+	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d%s, so the "+
 		"history the log now continues is that peer's rows rather than these — "+
 		"neither a read nor a write can be answered from them, and nothing on the log "+
 		"can bring them level; this node adopts a snapshot from a peer at generation "+
 		"%d, which it asks the fleet for on its own",
-		ErrGenerationPassed, lead, who, p.fleet, p.fleet)
+		ErrGenerationPassed, lead, who, p.fleet, p.said.goesBy(), p.fleet)
 	if rebuilt {
 		// BOTH ARE WRAPPED: this node's expectations are sequences on another
 		// stream, so the one write it still makes takes them off the live log

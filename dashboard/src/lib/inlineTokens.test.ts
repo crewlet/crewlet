@@ -41,12 +41,14 @@ const FORGE: LinkHost = {
       {
         address: "https://forge.example.com/{repository}/issues/{number}",
         shown: "{repository}#{number}",
+        change: false,
       },
       {
         address: "https://forge.example.com/{repository}/changes/{number}",
         shown: "{repository}!{number}",
+        change: true,
       },
-      { address: "https://forge.example.com/{repository}", shown: "{repository}" },
+      { address: "https://forge.example.com/{repository}", shown: "{repository}", change: false },
     ],
   },
 };
@@ -55,7 +57,9 @@ const TRACKER: LinkHost = {
   app: {
     title: "Acme Tracker",
     logo: "<svg/>",
-    forms: [{ address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}" }],
+    forms: [
+      { address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}", change: false },
+    ],
   },
 };
 /** A module's tracker whose items are at `/browse/<key>` under its own address. */
@@ -64,7 +68,7 @@ const browsed = (url: string): LinkHost => ({
   app: {
     title: "Acme Tracker",
     logo: "<svg/>",
-    forms: [{ address: `${url}/browse/{key}`, shown: "{key}" }],
+    forms: [{ address: `${url}/browse/{key}`, shown: "{key}", change: false }],
   },
 });
 
@@ -282,7 +286,7 @@ describe("what an address is", () => {
   test("a page of a module's wiki reads as its space and id, and one without a space as its id", () => {
     const shelf = (address: string, shown: string): LinkHost => ({
       url: "https://acme.shelf.example.com",
-      app: { title: "Acme Shelf", logo: "<svg/>", forms: [{ address, shown }] },
+      app: { title: "Acme Shelf", logo: "<svg/>", forms: [{ address, shown, change: false }] },
     });
     const spaced = shelf(
       "https://acme.shelf.example.com/s/{space}/pages/{id}",
@@ -374,7 +378,13 @@ describe("what an address is", () => {
       url: "https://forge.example.com/acme/web/tickets",
       app: {
         ...TRACKER.app,
-        forms: [{ address: "https://forge.example.com/acme/web/tickets/{key}", shown: "{key}" }],
+        forms: [
+          {
+            address: "https://forge.example.com/acme/web/tickets/{key}",
+            shown: "{key}",
+            change: false,
+          },
+        ],
       },
     };
     const said = (path: string, hosts = [FORGE, inside]) =>
@@ -396,7 +406,11 @@ describe("what an address is", () => {
         title,
         logo: "<svg/>",
         forms: [
-          { address: `https://work.example.com${root}/${form}`, shown: form.replace("/", " ") },
+          {
+            address: `https://work.example.com${root}/${form}`,
+            shown: form.replace("/", " "),
+            change: false,
+          },
         ],
       },
     });

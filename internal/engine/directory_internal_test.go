@@ -105,7 +105,7 @@ func TestEveryDataNodeReadsItsOwnDirectoryWhateverItsRoles(t *testing.T) {
 				t.Fatalf("the directory is %T (position gate %v), want this "+
 					"node's own rows gated on its own applier", dir, at != nil)
 			}
-			if reg := e.Registry(); !reg.Standing().Consulted() || reg.Standing().Unread() {
+			if reg := e.Registry(); !reg.Standing().Consulted() || reg.Standing().Equal(notify.Unread()) {
 				t.Errorf("the registry was built from %+v, want this node's "+
 					"own reading", reg.Standing())
 			}
@@ -150,9 +150,11 @@ func TestAnEngineHandedNoDirectoryIsChartOnly(t *testing.T) {
 	}
 	chartOnly := notify.NewRegistry(company.Org, nil)
 	chartOnly.ReconcileHumanContacts(company.Org, e.resolver().LookupOK, notify.Standing{})
-	want, got := chartOnly.Identities("desk"), reg.Identities("desk")
-	if len(want) == 0 || fmt.Sprint(want) != fmt.Sprint(got) {
-		t.Errorf("the identities at the desk = %v, want the chart-only set %v", got, want)
+	for _, id := range []string{founderAccount, colleagueAccount} {
+		want, _ := chartOnly.ByExternalID("desk", id)
+		if got, ok := reg.ByExternalID("desk", id); !ok || got != want {
+			t.Errorf("%s at the desk is %+v (%t), want the chart-only %+v", id, got, ok, want)
+		}
 	}
 	e.nudgeDirectory()
 	e.refreshDirectory(t.Context(), true)

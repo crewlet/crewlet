@@ -20,7 +20,8 @@ func roomsNode(t *testing.T) *Engine {
 	t.Helper()
 	e, _ := statelessOver(t)
 	e.mode = statelog.ModeNormal
-	e.native.Store(&native{chat: &chatlet.Store{}, chatReader: &chatlet.Reader{}})
+	e.native.Store(&native{built: onOurs(false, false, true),
+		chat: &chatlet.Store{}, chatReader: &chatlet.Reader{}})
 	return e
 }
 
@@ -36,7 +37,7 @@ func TestChatDepsReachTheRoomsThroughTheRouter(t *testing.T) {
 	// PUBLISHING, as a node outside a maintenance mode is: a node in one
 	// hands out no chat writer, on every node ([Engine.writers]).
 	stateless.mode = statelog.ModeNormal
-	stateless.remote.Store(&remoteNative{chat: true})
+	stateless.remote.Store(&remoteNative{built: onOurs(false, false, true)})
 	for name, e := range map[string]*Engine{
 		"a data node running chat": roomsNode(t),
 		"a node holding no data":   stateless,
@@ -85,20 +86,14 @@ func TestChatDepsAreEmptyWhereNoRoomsAreServed(t *testing.T) {
 	t.Parallel()
 	c := &Company{Config: &config.Company{}, Org: &org.Organization{}}
 
-	// A HALF-BUILT NODE IS STILL NOTHING. The reader and the store are built
-	// in one step and a node that has one without the other is a bring-up
-	// that failed, not a surface to serve half of.
-	half := roomsNode(t)
-	half.native.Store(&native{chat: &chatlet.Store{}})
 	// MAINTENANCE MODE PUBLISHES NOTHING, and a seat's chat tools are
 	// publishers ([Engine.writeSide]).
 	still := roomsNode(t)
 	still.mode = statelog.ModeMaintenance
 	vendors, _ := statelessOver(t)
-	vendors.remote.Store(&remoteNative{tracker: true, wiki: true})
+	vendors.remote.Store(&remoteNative{built: onOurs(true, true, false)})
 	for name, e := range map[string]*Engine{
 		"no native runtime":                     {},
-		"a node holding only the write side":    half,
 		"a data node in maintenance mode":       still,
 		"a stateless node of a vendor-chat one": vendors,
 	} {
@@ -119,7 +114,7 @@ func TestChatDepsAreEmptyWhereNoRoomsAreServed(t *testing.T) {
 func TestChatSearchFollowsTheCompanysChat(t *testing.T) {
 	t.Parallel()
 	stateless, _ := statelessOver(t)
-	stateless.remote.Store(&remoteNative{chat: true})
+	stateless.remote.Store(&remoteNative{built: onOurs(false, false, true)})
 	sealed := roomsNode(t)
 	sealed.mode = statelog.ModeMaintenance
 	for name, e := range map[string]*Engine{
@@ -133,7 +128,7 @@ func TestChatSearchFollowsTheCompanysChat(t *testing.T) {
 		}
 	}
 	vendors, _ := statelessOver(t)
-	vendors.remote.Store(&remoteNative{tracker: true})
+	vendors.remote.Store(&remoteNative{built: onOurs(true, false, false)})
 	if _, ok := OperatorChatSearch(vendors); ok {
 		t.Error("a company whose chat is a vendor's was offered a Chatlet search")
 	}
