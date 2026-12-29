@@ -530,6 +530,63 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 	}
 }
 
+// A SWAP THAT BEGINS WHILE AN OPEN QUESTION IS JUDGED keeps its mark: that judgement was of the rows before. Ended by them,
+// the question is asked again over the new ones, which lack what this node had read.
+//
+// Mutation: take the mark away after every judgement.
+func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	between := &readBetween{fleetRegister: n.back.Fleet}
+	n.back.Fleet = between
+	e, back, q := n.start(t), n.back, n.q
+	presentAsDataNode(t, e, e.id)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s, ctx := e.core.Load().log, t.Context()
+	quietHeartbeat(s)
+	quietRetention(t, e) // which reads the register as well
+	running, at, last := pushBelowTheFloor(t, e, q)
+	rows := filepath.Join(t.TempDir(), "crewlet-replicated.db")
+	copyAdvancedTo(t, back, running, at, last, rows)
+	keyed := running.runner.KeyedTo()
+	standUpDonor(t, e, q, rows, statelog.Position{Stream: at.Stream, Generation: at.Generation, Seq: last}, keyed)
+	standsStill(t, s)
+
+	had := coord.StoodIn{StreamCreatedAt: keyed, Generation: at.Generation, Seq: last + 1000, StoredAt: keyed.Add(time.Millisecond)}
+	s.stood[running.domain.Name()] = had
+	s.setOwnRead(running.spec.Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: had})
+	if _, _, err := running.runner.ObserveRead(running.runner.Stance(), &statelog.LostRead{By: statelog.WitnessNode,
+		Read: statelog.HeldRecord{Generation: had.Generation, Seq: had.Seq, StoredAt: had.StoredAt}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The judgement reads the register once it has judged the rows. There the swap begins, and is held as it reads that too.
+	joins, goesOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	held := sync.OnceFunc(func() { close(joins); <-goesOn })
+	swaps := func() {
+		between.happens.Store(&held)
+		go func() { done <- e.rejoin(s.run, s) }()
+		<-joins
+	}
+	between.happens.Store(&swaps)
+	s.judgesReadAgain(ctx, running)
+	between.happens.Store(nil)
+	began := running.unjudged.Load()
+	running.runner.GivesUpRead() // as where the rows before held it after all
+	close(goesOn)
+	if err := <-done; err != nil {
+		t.Fatalf("rejoin: %v", err)
+	}
+	if !began || !running.unjudged.Load() {
+		t.Errorf("the rows of a swap that began within a judgement count as judged by it (before they are in: %v)", !began)
+	}
+	waitUntil(t, 20*time.Second, "the next beat to ask over the new rows", func() bool {
+		s.judgesReadAgain(ctx, running)
+		lost := running.runner.LostRead()
+		return lost != nil && lost.Read.Seq == had.Seq && !running.unjudged.Load()
+	})
+}
+
 // AN ESTATE THAT WAS OPENED AGAIN asks for a beat too: the file may hold another node's rows.
 //
 // Mutation: leave them to the next tick.

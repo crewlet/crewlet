@@ -568,9 +568,11 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 		// ONCE MORE: a loop reads its checkpoint once as it starts, which is when a beat asked for by a swap comes.
 		err = s.judgeRead(ctx, running.domain, running.runner, running.log, known)
 	}
-	if err == nil {
+	switch {
+	case err == nil && adopted:
+		// ONLY WHAT THIS HELD [stateLog.recovering] FOR: without it a swap can begin meanwhile, and its mark is for the new rows.
 		running.unjudged.Store(false)
-	} else if ctx.Err() == nil {
+	case err != nil && ctx.Err() == nil:
 		log.WarnContext(ctx, "statelog_read_before_unjudged", "node", s.nodeID, "domain", running.domain.Name(),
 			"error", err.Error(), "detail", "whether this node's rows and the log hold what it had read couldn't be read, so "+
 				"nothing changes for this log; the next beat asks again")
