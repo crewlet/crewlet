@@ -177,7 +177,7 @@ func TestCodexsPutBackAndHoldAreNoArgument(t *testing.T) {
 	}
 	for what, step := range map[string]string{
 		"put-back": codexRestoreHome(p),
-		"hold":     holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box),
+		"hold":     holdHomeShell(p.CodexLiveConfig(), p.CodexHomeConfig(), p.Box, p.codexSettings().settle()),
 	} {
 		if !strings.Contains(script, step) {
 			t.Errorf("the script the box sourced (%d bytes) lacks the %s", len(script), what)
@@ -241,7 +241,7 @@ func TestAHomeFileLargerThanACommandsOutputIsReadWhole(t *testing.T) {
 	for name, hold := range map[string]func(sandbox.Sandbox, Paths) (live string, got []byte, err error){
 		"Grok's config.toml": func(b sandbox.Sandbox, p Paths) (string, []byte, error) {
 			putAt(t, p.GrokConfig(), own)
-			got, err := holdHomeBytes(t.Context(), b, p.GrokConfig(), p.GrokConfigBox())
+			got, err := holdHomeBytes(t.Context(), b, p.grokSettings())
 			return p.GrokConfig(), got, err
 		},
 		"Codex's config.toml": func(b sandbox.Sandbox, p Paths) (string, []byte, error) {

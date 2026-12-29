@@ -148,6 +148,21 @@ func TestNoWebhookIsAskedForThatCouldNotBe(t *testing.T) {
 	}
 }
 
+// TestARefusedKeyThatOnlyOnePartNeedsStopsNothingElse holds that the webhook is still seen to
+// where the program finds an optional key refused, such as the atlas's. A required one that is
+// refused ends the look ([TestNoWebhookIsAskedForThatCouldNotBe]).
+func TestARefusedKeyThatOnlyOnePartNeedsStopsNothingElse(t *testing.T) {
+	var asked []string
+	l := lookAsking(t, registers(t, true), ready, variables{"KEY": "sk-1", signer: "made"}, fine, asktest.Program{
+		"company": answering(&asked, "company", ask.CompanyAnswer{Found: []ask.Found{{
+			Kind: integration.FindingGrantShort, Title: "Atlas token refused", Said: "The desk did not accept it.", About: "key"}}}, nil),
+		"webhook": answering(&asked, "webhook", ask.WebhookAnswer{}, nil),
+	})
+	if got := l.found(t); !slices.Equal(got, []string{"grant_short integrations.desk.settings.key"}) || !slices.Equal(asked, []string{"company", "webhook"}) {
+		t.Errorf("asked %v, it leaves %v", asked, got)
+	}
+}
+
 // TestWhatAProgramFindsOfItsWebhookIsOnTheCard holds what a person reads of it, beside
 // what the check found, and that a program without an answer ends nothing else.
 func TestWhatAProgramFindsOfItsWebhookIsOnTheCard(t *testing.T) {

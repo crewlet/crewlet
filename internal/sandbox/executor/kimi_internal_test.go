@@ -687,7 +687,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 	var mcp struct {
 		Servers map[string]map[string]any `json:"mcpServers"`
 	}
-	readJSON(t, box, paths.KimiMCPConfig(), &mcp)
+	readJSON(t, box, paths.LaunchedSettings(), &mcp)
 	bridge := mcp.Servers["crewlet"]
 	if bridge["url"] != "http://engine:1/mcp" || bridge["deferred"] != false || bridge["toolTimeoutMs"] != float64(600000) ||
 		bridge["startupTimeoutMs"] != float64(kimiServerStartMs) || settings.ServerStartMs != kimiServerStartMs ||
