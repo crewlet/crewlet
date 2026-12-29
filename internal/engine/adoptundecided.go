@@ -49,7 +49,8 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 		if askErr != nil || !found {
 			return false, askErr
 		}
-		if untold, askErr := s.emailRowsUntold(ctx, domain, logs[name], stats[name], cp); askErr != nil || untold != nil {
+		untold, askErr := s.emailRowsUntold(ctx, domain, logs[name], stats[name], cp)
+		if askErr != nil || untold != nil {
 			lost[i], need.untold = untold, untold // of one log, so of one ask alone
 			return untold != nil, askErr
 		}

@@ -712,7 +712,7 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 			t.Errorf("of a loss of the log %v an operator reads: %s", record["domain"], detail)
 		}
 	}
-	if err := b.s.Domain(worklet.Domain{}.Name()).runner.Truncated(); err == nil {
+	if b.s.Domain(worklet.Domain{}.Name()).runner.Truncated() == nil {
 		t.Fatal("the premise: the tracker's log lost nothing")
 	}
 	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "gone"), By: gateOperator})
