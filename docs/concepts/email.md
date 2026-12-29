@@ -185,7 +185,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 | No word yet, email went off, or today's budget is used up | that it is saved and leaves by itself, with the time where a budget holds it | may end |
 | One was sent before | how that one stands | may end. Nothing is sent unless the agent asks for one more |
 
-**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. Where no turn gets that far, whoever wrote still gets the fixed sentence after 24 hours. The turn of a [stray](#who-wrote) has to end the same way, but where it doesn't nobody gets a word.
+**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. Where no turn gets that far, whoever wrote still gets the fixed sentence after 24 hours. The turn of a [stray](#who-wrote) has to end the same way, but where it doesn't nobody gets a word, and what it says of wanting no more email is not noted.
 
 **An answer is one to what the agent has read**: the email that started its turn, or a newer one that `read_email` showed it. One that came meanwhile and that it doesn't know stays open, and starts a turn of its own. A turn that something else started, as a colleague who hands work back, reads the conversation before it answers or closes. A turn that starts over, as after a server has stopped, answers once.
 

@@ -386,7 +386,8 @@ func (w *writing) isToGo(but uuid.UUID) func(r Row) (bool, error) {
 
 // Close ends the promise to answer an email, and those of the earlier ones of its thread
 // that its agent has: it says that they need no answer. noMail notes that nobody writes
-// first to that address any more.
+// first to that address any more. Of a stray that is not noted, since its writer may have said so to
+// somebody else.
 //
 // AN ANSWER THAT IS UNDER WAY IS NOT LOST BY IT: the email it answers then stays as it is,
 // and only noMail is noted. A draft whose check wants other words is not under way. Its
@@ -403,7 +404,7 @@ func Close(v View, l Limits, id uuid.UUID, noMail bool) (Change, error) {
 	if !found || r.Out || r.Kind != email.KindMail {
 		return Change{}, email.ErrLost
 	}
-	if noMail {
+	if noMail && !r.Stray {
 		d.block = append(d.block, Block{Address: d.key(ColumnAddress, untagged(r.Party.Address)), Why: ReasonNoMail})
 	}
 	owed, err := d.owed(r)

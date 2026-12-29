@@ -969,6 +969,28 @@ func TestAStoppedAnswerToAStrayIsSaidToLeaveNoWord(t *testing.T) {
 	})
 }
 
+// THAT A STRAY WANTS NO MORE EMAIL IS NOTED OF NOBODY, since its writer may have said so to somebody else.
+// The agent hears that it was not.
+//
+// Mutation: say that it was, or note it.
+func TestAStraysWishForNoEmailIsNotNoted(t *testing.T) {
+	t.Parallel()
+	m := newMails(t)
+	a := m.written(email.WhoOutsider, "Write to me no more.", "agent-cto")
+	a.Stray = true
+	in := m.takes(a)
+	res := m.call(m.turnOf(in), builtin.CloseEmailTool, map[string]any{"reason": "wants_no_email"})
+	if statusOf(t, res) != "closed" || m.message(in.ID).State != email.StateClosed ||
+		!strings.Contains(res.Output, "was not noted, since nothing shows that they sent this to the company") {
+		t.Errorf("the call answers %+v", res)
+	}
+	s, err := m.Book.Write(t.Context(), email.Draft{ID: uuid.New(), To: in.Party, Subject: "An offer", Agent: "agent-ceo",
+		Body: email.Body{Text: "x", Bytes: []byte("x")}})
+	if m.must(err); s.State != email.StateChecking {
+		t.Errorf("an agent that writes there first hears %+v", s)
+	}
+}
+
 // answerArrives has another run answer the email in, and that answer arrive.
 //
 //fixedwait:bubble

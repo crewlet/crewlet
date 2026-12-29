@@ -753,7 +753,11 @@ func (t *closeEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 	}) {
 		said = "Your answer still goes, and no other one is needed."
 	}
-	if reason == closeWantsNone {
+	switch {
+	case reason != closeWantsNone:
+	case in.Stray: // a conversation of its own, so nothing else is closed with it
+		said += " That they want no more email was not noted, since nothing shows that they sent this to the company."
+	default:
 		said += " No agent writes to this address first from now on."
 	}
 	return jsonResult(emailStanding{"closed", said})

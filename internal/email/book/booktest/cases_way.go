@@ -441,7 +441,10 @@ func aStrayIsAConversationOfItsOwn(w *world) {
 		w.Errorf("four strays, what he sent here and what names a stray are %d conversations, want 6", len(alone))
 	}
 
-	w.must(w.book.Close(w.Context(), in[0].ID, false), "no answer")
+	w.must(w.book.Close(w.Context(), in[0].ID, true), "no answer, and no email any more")
+	if s := w.write(w.unasked("ben", tom)); s.State == "" {
+		w.Errorf("because of a stray no agent writes to its writer first: %s", words(s))
+	}
 	w.hand(after.ID)
 	ours := w.answered(in[1])
 	for _, m := range []email.Message{own, next, after, in[2], in[3]} {
