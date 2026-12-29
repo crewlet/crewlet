@@ -10,6 +10,7 @@ import "~/test/layout.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import type { AccessAnswer } from "~/contract/access.ts";
 import { AppAnnouncer } from "~/app/announcer.tsx";
+import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
 import { Router } from "~/app/router.tsx";
 import { AgentsAccess } from "./AgentsAccess.tsx";
 import { cloudGrantsAnswer, harborAnswer, robotsGrantsAnswer } from "./fixtures.ts";
@@ -108,6 +109,48 @@ test.each([684, 390])(
     expect(lead.getBoundingClientRect().right).toBeLessThanOrEqual(width);
   },
 );
+
+// THE BAR DOCKS OVER THE FOOT ON A PHONE, and the choice that is led to stood behind
+// it: focused, and out of sight.
+test("a choice led to on a phone stands clear of the docked bar", async () => {
+  await mount(390, cloudGrantsAnswer());
+  // The shell's scroller, with room round the list to put a row where it is wanted.
+  host!.id = SCREEN_SCROLL_ID;
+  host!.style.cssText += "height: 100dvh; overflow-y: auto;";
+  const list = host!.querySelector<HTMLElement>(".agent-access")!;
+  list.style.marginBlock = "900px";
+  const box = (el: Element) => el.getBoundingClientRect();
+  const turnOn = document.querySelector<HTMLElement>('[role="switch"]:not(:checked)')!;
+  turnOn.click();
+  await laidOut();
+  const led = document.activeElement!;
+  expect(led.closest(".agent-access-choice")).not.toBeNull();
+  const bar = document.querySelector<HTMLElement>(".agent-access-bar")!;
+  const lead = bar.querySelector<HTMLElement>(".agent-access-lead")!;
+  // BEHIND THE BAR, and inside the window. Mutation: take the choices' scroll margin off.
+  host!.scrollTop += box(led).top - (box(bar).top + 4);
+  expect(box(led).bottom).toBeGreaterThan(box(bar).top);
+  expect(box(led).bottom).toBeLessThan(window.innerHeight);
+  lead.click();
+  await laidOut();
+  expect(document.activeElement).toBe(led);
+  expect(box(led).top).toBeGreaterThan(-1);
+  expect(box(led).bottom).toBeLessThanOrEqual(box(bar).top);
+  // THE SENTENCE HAS A LINE OF ITS OWN, over the review and Discard on one.
+  // Mutation: keep the actions a box of their own.
+  const [review, discard] = ["Review changes", "Discard"].map((words) =>
+    [...bar.querySelectorAll("button")].find((b) => b.textContent === words)!,
+  );
+  expect(Math.abs(box(review!).top - box(discard!).top)).toBeLessThan(4);
+  expect(box(lead).bottom).toBeLessThanOrEqual(box(review!).top);
+  expect(box(lead).right).toBeLessThanOrEqual(box(bar).right);
+  expect(box(lead).height).toBeLessThan(56);
+  // THE LIST'S END COMES CLEAR OF THE BAR. Mutation: take the room at its foot away.
+  list.style.marginBlockEnd = "0";
+  host!.scrollTop = host!.scrollHeight;
+  const table = document.querySelector('[role="table"]')!;
+  expect(box(table).bottom).toBeLessThanOrEqual(box(bar).top);
+});
 
 // THE LEVEL IS WHAT AGENTS ARE COMPARED BY, so it outlasts every other column
 // that may go. Mutation: let it go before the projects or the grants.

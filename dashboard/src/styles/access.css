@@ -106,6 +106,38 @@
   white-space: normal;
   text-align: start;
 }
+/* THE BAR DOCKS OVER THE FOOT OF A PHONE'S SCREEN: what is led to stops clear of
+   it, and the last row can be scrolled clear of it. The count and the sentence
+   have a line each, over the two buttons, where beside them the sentence was a
+   column of five lines. */
+@media (width < 640px) {
+  .agent-access {
+    --agent-access-foot: 8rem;
+  }
+  .agent-access:has(> .agent-access-bar) {
+    padding-block-end: var(--agent-access-foot);
+  }
+  .agent-access-choice :is(button, a) {
+    scroll-margin-block-end: var(--agent-access-foot);
+  }
+  /* Over the kit's own rule for the bar, which keeps it to one line. */
+  .agent-access > .crewlet-toolbar.agent-access-bar {
+    flex-wrap: wrap;
+    row-gap: var(--spacing-1);
+  }
+  .agent-access-bar > .crewlet-selection-bar__actions {
+    display: contents;
+  }
+  .agent-access-bar > .crewlet-selection-bar__count,
+  .agent-access .agent-access-lead {
+    flex: 1 0 100%;
+  }
+  /* The sentence starts where the count does: less the button's own padding. */
+  .agent-access .agent-access-lead {
+    justify-content: flex-start;
+    margin-inline-start: calc(-1 * var(--spacing-2));
+  }
+}
 /* Whose account the agent works with, over its facts and as wide as the row. */
 .agent-access-identity {
   flex: 1 0 100%;
