@@ -1182,19 +1182,23 @@ func followUpCarrier(w *types.WorkingFor, seat string) *types.WorkingFor {
 // for ([types.NotificationWriter.WorkingFor]): its FIRST constituent's, since
 // the partition splits on it (notify.KeyOf), or the notification's own where
 // nothing was coalesced. The engine's writer counts too, carrying whom what it
-// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). Nil for a
-// vendor's notification and for a person's or credential's writer, who write
-// for nobody but themselves.
+// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). A VENDOR'S
+// notification carries its delivery's answer ([types.ExternalNotification.SentFor]),
+// nil but where an agent of ours wrote it at work with an outsider's words. Nil for
+// a person's or credential's writer, who write for nobody but themselves.
 //
 // THE ONE READING for the turn it wakes, a parked run's reply
 // ([replyWorkingFor]) and a chat edit's worked-through key, so none drifts
 // from the partition that grouped the delivery.
 func writtenForIn(n *types.ExternalNotification) *types.WorkingFor {
-	w := n.Writer
+	w, sent := n.Writer, n.SentFor
 	if len(n.Messages) > 0 {
-		w = n.Messages[0].Writer
+		w, sent = n.Messages[0].Writer, n.Messages[0].SentFor
 	}
-	if w == nil || (w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem) {
+	switch {
+	case w == nil:
+		return sent.Clone()
+	case w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem:
 		return nil
 	}
 	return w.WorkingFor.Clone()

@@ -189,6 +189,16 @@ type Options struct {
 	Valve     Valve
 	RateLimit func() int
 
+	// WordsAt is whose words from outside the company the work of the agent handle had at
+	// the instant at, as [types.WorkingFor.WordsOf] spells them: "" for none, and
+	// [types.WordsUntold] where that can't be told, which a nil one answers.
+	//
+	// ASKED OF EVERY VENDOR'S NOTICE THAT AN AGENT CAUSED (ADR-0109): the app that sends it
+	// doesn't know whom the agent worked for, and the engine's own runs do. AS IT IS
+	// DELIVERED, since the run that wrote is then most often still there, and ONCE, so the
+	// turn, the run it may join and the partition go by one answer.
+	WordsAt func(ctx context.Context, handle string, at time.Time) string
+
 	// Admits gates the tick on the config posture. Nil is always.
 	Admits Admitter
 
@@ -244,6 +254,7 @@ type Service struct {
 	parsers  map[string]Parser
 	valve    Valve
 	limit    func() int
+	wordsAt  func(ctx context.Context, handle string, at time.Time) string
 	admits   Admitter
 	now      func() time.Time
 	observe  func(ctx context.Context, source string, w types.RawWebhook)
@@ -307,6 +318,7 @@ func New(opts Options) (*Service, error) {
 		parsers:  make(map[string]Parser, len(opts.Parsers)),
 		valve:    opts.Valve,
 		limit:    opts.RateLimit,
+		wordsAt:  opts.WordsAt,
 		admits:   opts.Admits,
 		now:      opts.Now,
 		observe:  opts.Observe,
@@ -823,6 +835,7 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	// fenced under it before the prompt renders it ([Render]), and the turn
 	// that reads the trigger moves those fences onto its own token.
 	r.Fence = provenance.NewBoundary()
+	r.SentFor = s.sentFor(ctx, reg, r, party)
 
 	out := types.ExternalNotification{
 		NotificationSource: r.Source,
@@ -832,8 +845,10 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 		Sender:             r.Sender,
 		SenderName:         senderName(reg, r.Inbound),
 		Writer:             r.Writer,
+		SentFor:            r.SentFor,
 		Subject:            r.Subject,
 		SubjectRefs:        r.SubjectRefs,
+		SubjectFromOutside: r.SubjectFromOutside,
 		Body:               Render(prompt, r.Inbound, reg),
 		FenceBoundary:      string(r.Fence),
 		SalientBody:        &salient,
@@ -927,6 +942,45 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	log.InfoContext(ctx, "notification_routed", "source", r.Source, "handle", party.Handle,
 		"agent_id", party.AgentID.String())
 	return nil
+}
+
+// sentFor is the work of the company's own agent that a vendor's notice r came out of, where an
+// outsider's words were in that ([types.ExternalNotification.SentFor]).
+//
+// WHAT AN AGENT'S OWN ACT CAME TO (a check that failed on its push) wakes that agent, often once the
+// run that acted is gone: its turn has the words of a run that is still told, and starts as its own work
+// where none is.
+func (s *Service) sentFor(ctx context.Context, reg *Registry, r Routed, to Party) *types.WorkingFor {
+	wrote := agentBehind(reg, r.Inbound)
+	if wrote == "" {
+		return nil
+	}
+	words := types.WordsUntold
+	if s.wordsAt != nil {
+		words = s.wordsAt(ctx, wrote, r.WakeAt)
+	}
+	if wrote == to.Handle && words == types.WordsUntold {
+		return nil
+	}
+	return types.WithWords(nil, wrote, words)
+}
+
+// agentBehind is the agent seat that caused a vendor's notice, by the actor its parser stamped, else its
+// sender: "" for a person, for anybody the company doesn't know, and on a notice of the engine's own,
+// whose writer carries whom it was written for.
+func agentBehind(reg *Registry, in Inbound) string {
+	if reg == nil || in.Writer != nil {
+		return ""
+	}
+	for _, id := range []string{ActorOf(in.Metadata), in.Sender} {
+		if party, ok := reg.ByExternalID(in.Source, strings.TrimSpace(id)); ok {
+			if party.Human {
+				return ""
+			}
+			return party.Handle
+		}
+	}
+	return ""
 }
 
 // DeliveryWakeID is the id of the wake delivery makes for the seat handle

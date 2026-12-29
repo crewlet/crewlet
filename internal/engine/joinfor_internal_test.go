@@ -98,8 +98,8 @@ func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 func messagesJoinTheirOwn(t *testing.T) {
 	item := &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1"}
 	change := gitlet.ChangeConversation("c-1")
-	said := events.New(types.ExternalNotification{Addressed: true, Comment: &types.NotificationComment{}},
-		events.TraceContext{})
+	said := events.New(types.ExternalNotification{Addressed: true, Comment: &types.NotificationComment{},
+		Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil)}, events.TraceContext{})
 	runs := map[string]sandbox.PendingRun{}
 	for name, whom := range map[string]*types.WorkingFor{"bob's": bob, "lead's": nil} {
 		runs[name] = sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", ConversationKey: "chat:C1", WorkItem: item,
@@ -155,6 +155,21 @@ func messagesJoinTheirOwn(t *testing.T) {
 					t.Errorf("%s about %s joins %s run (%q), want none, %q", writer, about, name, why, stays)
 				}
 			}
+		}
+	}
+
+	// WHAT BECAME OF THE SEAT'S OWN ACT AT A VENDOR'S joins the run it is about, whosever words the seat's runs
+	// have as it is told; what a colleague wrote there at such work does not.
+	vendors := events.New(types.ExternalNotification{Addressed: true, Comment: &types.NotificationComment{}},
+		events.TraceContext{})
+	for name, run := range runs {
+		own := wakeOrigin{requester: "swe", self: true, workingFor: withWordsOf("swe", bob), conversation: "chat:C1"}
+		if to, why := routeOf([]sandbox.PendingRun{run}, vendors, own, false, false, work, aLead); len(to) != 1 {
+			t.Errorf("the seat's own check at a vendor's about %s run joins none (%q), want it", name, why)
+		}
+		ops := wakeOrigin{requester: "ops", workingFor: withWordsOf("ops", bob), conversation: "chat:C1"}
+		if to, why := routeOf([]sandbox.PendingRun{run}, vendors, ops, false, false, work, aLead); len(to) != 0 || why != stayOtherWhom {
+			t.Errorf("a colleague's comment at a vendor's with bob's words joins %s run (%q), want none", name, why)
 		}
 	}
 

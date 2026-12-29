@@ -49,11 +49,19 @@ func whomOf(w *types.WorkingFor) types.WorkingFor {
 // WHAT IS NOBODY'S WORK JOINS WHOEVER'S RUN IT IS ABOUT: the outcome of the seat's own
 // act and the engine's own record, each carrying nobody, and the notice that the run's
 // task is over ([tellsOwnEnd]), which asks for nothing and starts no turn. Kept from an
-// outsider's run, a check that failed on its push would start the seat's own turn on it.
-// One that says whose words it came with is somebody's, and asks as any other does.
+// outsider's run, a check that failed on its push would start the seat's own turn on it: AT
+// A VENDOR'S TOO, whoever's words the seat's runs have as it fails
+// ([types.ExternalNotification.SentFor]), since no word of theirs is in it. Any other that
+// says whose words it came with is somebody's, and asks as any does.
 func joins(ev *events.Event, o wakeOrigin, run sandbox.PendingRun) bool {
-	return tellsOwnEnd(ev) || (o.self || o.engine) && o.workingFor == nil ||
+	return tellsOwnEnd(ev) || (o.self || o.engine) && (o.workingFor == nil || vendors(ev)) ||
 		mayJoinFor(whomOf(o.workingFor), runsFor(run))
+}
+
+// vendors reports whether ev is a vendor's notice, no writer of the engine's behind it.
+func vendors(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	return ok && n != nil && n.Writer == nil
 }
 
 // mayJoin reports whether every one of evs, mail of handle's seat, may join run ([joins]).

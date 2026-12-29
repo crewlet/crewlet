@@ -538,6 +538,8 @@ func (e *Engine) inboundService(c *Company, parsers []notify.Parser,
 		Parsers:   parsers,
 		Valve:     e.notifyValve(),
 		RateLimit: e.notificationRateLimit(c),
+		// Whose words an agent's work had as it wrote in a vendor's app (wordsat.go).
+		WordsAt: e.wordsAt,
 		// The config posture: a shedding node PARKS inbound deliveries rather
 		// than routing against a company it is unsure of. Nil admits everything
 		// (a single node, or no control plane yet).

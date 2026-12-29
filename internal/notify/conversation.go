@@ -351,11 +351,13 @@ func writerOf(ev *events.Event) string {
 			return "system" + forOf(w)
 		}
 	}
+	// A VENDOR'S NOTICE BY WHOSE WORDS ITS WRITER WORKED WITH TOO ([types.ExternalNotification.SentFor]):
+	// a turn has the words of every message in it, or of none.
 	if actor := strings.TrimSpace(n.Metadata[ActorField]); actor != "" {
-		return "actor:" + url.PathEscape(actor)
+		return "actor:" + url.PathEscape(actor) + WorkingForKey(n.SentFor)
 	}
 	if sender := strings.TrimSpace(n.Sender); sender != "" {
-		return "sender:" + url.PathEscape(sender)
+		return "sender:" + url.PathEscape(sender) + WorkingForKey(n.SentFor)
 	}
 	return ""
 }
