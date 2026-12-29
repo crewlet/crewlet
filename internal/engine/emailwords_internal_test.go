@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -131,12 +132,17 @@ func TestATurnCarriesTheWordsThatStandInItsConversation(t *testing.T) {
 type theirBook struct {
 	allEmails
 
+	first func() // what happens as somebody asks it
+
 	mu     sync.Mutex
 	emails []email.Message
 	unread error
 }
 
 func (b *theirBook) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
+	if b.first != nil {
+		b.first()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
@@ -376,19 +382,34 @@ func TestAMeetHearsNoWordsThatCameToARunSinceItJoined(t *testing.T) {
 	}
 }
 
-// A SEAT WHOSE STARTED TURN FAILED LEAVES THE MEET: that start is spent, and no run of the turn's has an ending that
-// says it, so the others would wait for it until the meet closes for being idle.
+// A SEAT WHOSE STARTED TURN FAILED BEFORE IT HAD A RUN LEAVES THE MEET, and never as one whose turn ended: that start is
+// spent, and no run of the turn's has an ending that says it, so the others would wait for it until the meet closes for
+// being idle. Where a person stopped it they hear that.
 //
-// Mutation: log the failure alone.
+// Mutations, each red: log the failure alone; tell of a turn that ended; or of a stopped one as of any other.
 func TestASeatWhoseStartedTurnFailedLeavesTheMeet(t *testing.T) {
 	t.Parallel()
-	r := newMeetRig(t)
-	book := &theirBook{}
-	book.away(true)
-	r.e.email.book = book
-	id, run := r.startedIn(t, bob.Login)
-	run()
-	if p := r.participant(t, id, "swe"); p.State != meet.StateLeft || p.Reason != meet.ReasonEnded {
-		t.Errorf("swe, whose turn couldn't begin, is %s %q, want left %q", p.State, p.Reason, meet.ReasonEnded)
+	for why, meanwhile := range map[meet.Reason]func(*testing.T, *meetRig, *theirBook){
+		meet.ReasonUnavailable: func(_ *testing.T, _ *meetRig, b *theirBook) { b.away(true) },
+		meet.ReasonStopped: func(t *testing.T, r *meetRig, _ *theirBook) {
+			seat, err := r.e.seatID("swe")
+			if err != nil {
+				t.Error(err)
+			}
+			r.e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: seat, Pause: &coord.SeatPause{Seat: seat, By: "jane",
+				ByKind: iam.ActorHuman, StopRunning: true, At: time.Now()}})
+		},
+	} {
+		t.Run(string(why), func(t *testing.T) {
+			t.Parallel()
+			r, book := newMeetRig(t), &theirBook{}
+			book.first = func() { meanwhile(t, r, book) }
+			r.e.email.book = book
+			id, run := r.startedIn(t, bob.Login)
+			run()
+			if p := r.participant(t, id, "swe"); p.State != meet.StateLeft || p.Reason != why {
+				t.Errorf("swe, whose turn had no run, is %s %q, want left %q", p.State, p.Reason, why)
+			}
+		})
 	}
 }
