@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -203,8 +202,7 @@ func makeHeld(ctx context.Context, surface *tools.Surface, held *HeldCall) (err 
 		// run it may or may not have taken effect.
 		return fmt.Errorf("runner: making the held call to %s: %w", held.Tool, err)
 	}
-	result := sandbox.HeldResult{Output: textcut.Within(res.Output, sandbox.MaxHeldResultBytes),
-		Failed: res.Failed}
+	result := sandbox.NewHeldResult(surface.Turn().FenceBoundary(), res.Output, res.Failed)
 	// AN OUTPUT NO RECORD KEEPS reaches this run alone: the row keeps its
 	// size and digest, which a later attempt is told in its place.
 	recorded := result
@@ -287,7 +285,7 @@ func (h *HeldCall) what(by string) string {
 }
 
 // told is what became of the call, under fence token b: its result is the
-// server's words, defused so nothing in them opens or closes a fence.
+// server's words, in a fence ([sandbox.HeldResult.Told]).
 func (h *HeldCall) told(b provenance.Boundary) string {
 	switch o := h.outcome; o.kind {
 	case heldMade:
@@ -295,12 +293,12 @@ func (h *HeldCall) told(b provenance.Boundary) string {
 		if o.result.Failed {
 			said = "The call was made, and the tool reported a failure:"
 		}
-		return said + "\n\n" + provenance.Neutralise(b, o.result.Output)
+		return said + "\n\n" + o.result.Told(b)
 	case heldDenied:
 		return "The call was not made. Don't make it again for this: carry on without it, and say in your " +
 			"report what it would have done."
 	case heldNotMade:
-		return "The call was not made: " + o.why + "."
+		return "The call was not made: " + provenance.Neutralise(b, o.why) + "."
 	case heldUnknown:
 		return "The node making the call stopped before its result was recorded, so it may have taken effect: " +
 			"check before making it again."
@@ -358,12 +356,21 @@ func (a Asked) heldReseed(b provenance.Boundary) string {
 }
 
 // heldSaid is what whoever answered a held call said with it, as its own
-// paragraph, "" for an answer that said nothing beyond its choice: a delegate's
-// reason for a denial, and the rule it decided under (ADR-0125).
-func (a Asked) heldSaid(b provenance.Boundary) string {
-	said := strings.TrimSpace(a.Answer)
-	if said == "" {
+// paragraph; see [saidWith].
+func (a Asked) heldSaid(b provenance.Boundary) string { return saidWith(a.Answer, a.Label, b) }
+
+// saidWith is the words with a held call's answer, "" for a choice alone. As with
+// any answer ([Asked.answered]), what a label names the writers of is fenced: a
+// delegate's reason for a denial (ADR-0125). A person's words have none and are only
+// defused, being their instruction: they answer by turn, never from a chat
+// (internal/sandbox's ConversationRef.Answers).
+func saidWith(words string, label *provenance.Label, b provenance.Boundary) string {
+	said := strings.TrimSpace(words)
+	switch {
+	case said == "":
 		return ""
+	case label != nil:
+		return "They said:\n" + label.Fence(b, said) + "\n\n"
 	}
 	return "They said: " + provenance.Neutralise(b, said) + "\n\n"
 }
