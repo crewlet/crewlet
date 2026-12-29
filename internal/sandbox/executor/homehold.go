@@ -1008,7 +1008,7 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 	records := h + " " + none + ` "$crt" "$cro" "$hbk" "$crm" "$haw" "$crh` + heldPlace + `"`
 	// The longer tokens first: a replacer tries its pairs in order.
 	return strings.NewReplacer(
-		"PARTGONE", removeAny(part), "SEENGONE", removeAny(`"$crh`+heldSeen+`"`)+"; "+removeAny(`"$crh`+heldAlong+`"`)+"; "+removeAny(`"$crh`+heldAlong+`.new"`)+"; "+removeAny(`"$crh`+heldTurned+`"`)+"; "+removeAny(`"$crh`+heldTurned+`.new"`)+"; "+removeAny(`"$crh`+heldLinked+`"`)+"; "+removeAny(`"$crh`+heldLed+`"`)+"; "+removeAny(`"$crh`+heldLeft+`"`), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
+		"PARTGONE", removeAny(part), "SEENGONE", removeAny(`"$crh`+heldSeen+`"`, `"$crh`+heldAlong+`"`, `"$crh`+heldAlong+`.new"`, `"$crh`+heldTurned+`"`, `"$crh`+heldTurned+`.new"`, `"$crh`+heldLinked+`"`, `"$crh`+heldLed+`"`, `"$crh`+heldLeft+`"`), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
 		"SHAREDBACK", sharedRelease(true, reap, look), "CLEARRELEASE", `{ [ -z "${chl-}" ] || [ -z "$crs" ] || `+sharedRelease(false, reap, "")+`; }`,
 		"SHAREDHERE", `{ [ -e "$crt" ] || [ -L "$crt" ] || [ -e "$cro" ] || [ -L "$cro" ] || [ -e "$crm" ] || { [ -z "$hqt" ] && `+sharedStands(`"$hwt"`)+`; }; }`,
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),
@@ -1149,11 +1149,15 @@ func lostFile(at string) string {
 	return `{ [ -L ` + at + ` ] || { [ -e ` + at + ` ] && [ ! -f ` + at + ` ]; }; }`
 }
 
-// removeAny is the shell removing whatever stands at the shell word at, a
+// removeAny is the shell removing whatever stands at the shell words paths, a
 // link and never its target, a directory whole once it is opened (the run's
-// files being the box user's).
-func removeAny(at string) string {
-	return `{ [ -L ` + at + ` ] || [ ! -d ` + at + ` ] || chmod -R u+rwx -- ` + at + ` 2> /dev/null; rm -rf -- ` + at + `; }`
+// files being the box user's): by one program, however many they are.
+func removeAny(paths ...string) string {
+	var opens strings.Builder
+	for _, at := range paths {
+		opens.WriteString(`[ -L ` + at + ` ] || [ ! -d ` + at + ` ] || chmod -R u+rwx -- ` + at + ` 2> /dev/null; `)
+	}
+	return `{ ` + opens.String() + `rm -rf -- ` + strings.Join(paths, " ") + `; }`
 }
 
 // everyStep is the shell running each of steps whatever came of the ones
