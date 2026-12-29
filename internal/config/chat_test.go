@@ -14,114 +14,23 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 )
 
-// THE THIRD AXIS DERIVES FROM THE VENDOR IT WOULD DUPLICATE, as the tracker
-// and the knowledge base do.
-//
-// The signal is the connection's PRESENCE and nothing inside it: a connection to a
-// module that is a chat says where a company's people are, and writing none says
-// its seats need somewhere to talk.
-//
-// AND THE FIELD'S DESCRIPTION NAMES THAT SOURCE: an editor shows it beside
-// `chat.backend`, so a company that never wrote the field would derive `vendor`
-// with nothing saying why.
-func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
-	t.Parallel()
-	backend, ok := reflect.TypeFor[Chat]().FieldByName("Backend")
-	if !ok {
-		t.Fatal("Chat has no Backend field")
-	}
-	desc := backend.Tag.Get("desc")
-	for name, tc := range map[string]struct {
-		doc  string
-		want ChatBackend
-		// names is what the field's description must say for this
-		// source; empty on a row that derives nothing from a vendor.
-		names string
-	}{
-		"a company that configures nothing talks natively": {
-			"name: Acme\n", ChatChatlet, "",
-		},
-		"a connection to a module that is a chat is a vendor surface": {
-			"name: Acme\n" + onVendorChat, ChatVendor, "a connection to a module that is a chat",
-		},
-		"a named backend wins over the derivation": {
-			"name: Acme\nchat: {backend: none}\n" + onVendorChat, ChatNone, "",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			cfg := mustCompany(t, tc.doc)
-			if got := cfg.ChatBackendFor(); got != tc.want {
-				t.Errorf("chat = %q, want %q", got, tc.want)
-			}
-			if tc.names != "" && !strings.Contains(desc, tc.names) {
-				t.Errorf("chat.backend's description does not name %q, which "+
-					"this company derives `vendor` from: %q", tc.names, desc)
-			}
-		})
-	}
-}
-
 // EACH REFUSAL NAMES THE FIELD AN AUTHOR HAS TO EDIT. A conflict reported
 // without a path is one an operator searches their file for by guessing.
 func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 	t.Parallel()
-
-	// A BACKEND BESIDE ITS VENDOR IS THE MIRROR THE DOCTRINE FORBIDS, and
-	// chat is where it cannot be repaired afterwards: a person replied in
-	// one surface and the agents are reading the other.
-	t.Run("Chatlet beside a vendor chat surface is refused", func(t *testing.T) {
-		t.Parallel()
-		err := rejects(t, "name: Acme\nchat: {backend: chatlet}\n"+onVendorChat,
-			"chat.backend")
-		if !errors.Is(err, ErrConflict) {
-			t.Fatalf("want ErrConflict, got %v", err)
-		}
-		for _, want := range []string{"integrations.lounge", "Remove one"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("refusal = %q, want it to say %q", err, want)
-			}
-		}
-	})
-
-	t.Run("a vendor backend with no chat connected is refused", func(t *testing.T) {
-		t.Parallel()
-		err := rejects(t, "name: Acme\nchat: {backend: vendor}\n", "chat.backend")
-		if !errors.Is(err, ErrConflict) {
-			t.Fatalf("want ErrConflict, got %v", err)
-		}
-		if !strings.Contains(err.Error(), "Install the module and connect it") {
-			t.Errorf("refusal = %q, want it to say what to add", err)
-		}
-	})
 
 	// A CHATLET POLICY BLOCK ON A COMPANY THAT DOES NOT RUN CHATLET describes
 	// nothing, and the failure it produces is silence: a horizon no message
 	// this company holds will ever be measured against.
 	t.Run("a Chatlet block on a vendor company is refused", func(t *testing.T) {
 		t.Parallel()
-		err := rejects(t, "name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n"+
-			onVendorChat, "chat.chatlet")
+		err := rejects(t, "name: Acme\nchat:\n  backend: lounge\n  chatlet:\n    message_retention_days: 90\n"+
+			connectsChat, "chat.chatlet")
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("want ErrConflict, got %v", err)
 		}
-		// AGAINST THE DERIVED BACKEND, so the message says which one this
-		// company actually runs rather than "" for the field nobody wrote.
-		if !strings.Contains(err.Error(), string(ChatVendor)) {
-			t.Errorf("refusal = %q, want it to name the derived backend", err)
-		}
-	})
-
-	t.Run("a backend outside the closed set is refused", func(t *testing.T) {
-		t.Parallel()
-		err := rejects(t, "name: Acme\nchat: {backend: lounge}\n", "chat.backend")
-		if !errors.Is(err, ErrShape) {
-			t.Fatalf("want ErrShape, got %v", err)
-		}
-		// THE SET IS OFFERED, because "invalid value" leaves an author
-		// guessing at exactly the moment they have already guessed once.
-		if want := `must be one of "chatlet", "vendor" or "none"`; !strings.Contains(err.Error(), want) {
-			t.Errorf("refusal = %q, want it to offer the backends as %s", err, want)
+		if !strings.Contains(err.Error(), `"lounge"`) {
+			t.Errorf("refusal = %q, want it to name the chat the company is on", err)
 		}
 	})
 
@@ -161,11 +70,9 @@ func TestTheChatAxisRefusesInShortSentences(t *testing.T) {
 			"      - name: Ann\n  - name: Beta\n    channel: eng\n    roles:\n      - name: Bob\n"
 	)
 	refusals := []struct{ name, doc, path string }{
-		{"a backend outside the set", "name: Acme\nchat: {backend: lounge}\n", "chat.backend"},
-		{"Chatlet beside a vendor", "name: Acme\nchat: {backend: chatlet}\n" + onVendorChat, "chat.backend"},
-		{"a vendor with no surface", "name: Acme\nchat: {backend: vendor}\n", "chat.backend"},
+		{"a chat there is none of", "name: Acme\nchat: {backend: lounge}\n", "chat.backend"},
 		{"a Chatlet block on a vendor company",
-			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n" + onVendorChat, "chat.chatlet"},
+			"name: Acme\nchat:\n  backend: lounge\n  chatlet:\n    message_retention_days: 90\n" + connectsChat, "chat.chatlet"},
 		{"a retention out of range",
 			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 3\n", "chat.chatlet.message_retention_days"},
 		{"two units on one channel", twoTeams, "units[0].channel"},
@@ -363,7 +270,7 @@ func TestTheWorkingIndicatorIsTheCompanysOnWhicheverChatItIs(t *testing.T) {
 	t.Parallel()
 	for name, on := range map[string]string{
 		"the engine's own chat": "  backend: chatlet\n",
-		"a vendor's":            "  backend: vendor\n",
+		"a vendor's":            "  backend: lounge\n",
 		"none":                  "  backend: none\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -371,8 +278,8 @@ func TestTheWorkingIndicatorIsTheCompanysOnWhicheverChatItIs(t *testing.T) {
 			for _, status := range WorkingStatuses {
 				doc := "name: Acme\nchat:\n" + on + "  typing_status: " + string(status) +
 					"\n  status_phrases: {review: [\"is reading it over...\"]}\n"
-				if strings.Contains(on, "vendor") {
-					doc += onVendorChat
+				if strings.Contains(on, "lounge") {
+					doc += connectsChat
 				}
 				cfg := mustCompany(t, doc)
 				if got := cfg.Chat.Status(); got != status {
@@ -498,7 +405,7 @@ func TestAChannelTwoUnitsDeclareIsWarnedAboutBesideBoth(t *testing.T) {
 		"    roles:\n      - name: PM\n"+
 		"  - name: Engineering\n    id: engineering\n    channel: delivery\n"+
 		"    roles:\n      - name: CTO\n")
-	if got := c.ChatBackendFor(); got != ChatVendor {
+	if got := c.ChatBackendFor(); got != "lounge" {
 		t.Fatalf("the fixture's chat is %q — the advisory is the vendor surface's", got)
 	}
 
@@ -589,9 +496,13 @@ func TestAChatletCompanyWithNoChannelsIsWarnedAbout(t *testing.T) {
 
 	// AND A VENDOR COMPANY IS NOT WARNED, because the rooms are already
 	// there: somebody made them in that chat, and a unit that names none
-	// costs a line in a prompt rather than a place to talk.
+	// costs a line in a prompt rather than a place to talk. One that only
+	// connected the chat still has its rooms in Chatlet.
 	if got := channelWarnings(mustCompany(t, chart+onVendorChat)); len(got) != 0 {
 		t.Errorf("a vendor-chat company warned about channels: %v", got)
+	}
+	if got := channelWarnings(mustCompany(t, chart+connectsChat)); len(got) != 1 {
+		t.Errorf("a Chatlet company connected to another chat has the warnings %v, want one", got)
 	}
 
 	// AND SO IS A COMPANY WITH NO UNITS. There is no line to write the

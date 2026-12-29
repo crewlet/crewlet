@@ -151,9 +151,9 @@ const JOBS: Readonly<
 > = {
   chat: {
     glyph: <MessagesSquareGlyph size="sm" aria-hidden />,
-    says: "Becomes your company's chat",
+    says: "Can be your company's chat",
     opened:
-      "Your people and your agents talk with each other there, in place of Crewlet's own chat, and it can show there that an agent works.",
+      "You choose it as your company's chat, in place of Chatlet. Until you do, an agent named in a message there answers there, and nothing else changes.",
   },
   chat_thread: {
     glyph: <ScrollTextGlyph size="sm" aria-hidden />,

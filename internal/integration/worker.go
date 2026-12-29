@@ -266,7 +266,15 @@ type Registration struct {
 	// does for a surface this build has itself. Empty is a module that can't be read
 	// now, and its row keeps the address it has.
 	Ingress Ingress
+
+	// RestsOn is the surface this one comes after and is never visited beside, "" for
+	// none: what a module's product rests on, whose guard its visit takes too, and
+	// Atlassian for Jira and Confluence, which sign in as the accounts it makes.
+	RestsOn Kind
 }
+
+// row is the surface whose row r is visited in ([Worker.sweep]).
+func (r Registration) row() Kind { return cmp.Or(r.RestsOn, r.kind()) }
 
 // ingress is who keeps the address of kind, the surface r is for.
 func (r Registration) ingress(kind Kind) Ingress {
@@ -412,8 +420,9 @@ type Worker struct {
 	// whatever their cadence. See [Worker.takeOwed].
 	owed sync.Map
 
-	// places bounds the visits at work ([AtOnce]), visits counts them, and visiting
-	// holds the surface of each, so no sweep begins a second at one.
+	// places bounds the rows at work ([AtOnce]), visits counts them, and visiting
+	// holds what each one rests on and its surfaces, so no sweep begins a visit
+	// beside them.
 	places   chan struct{}
 	visits   sync.WaitGroup
 	visiting sync.Map
@@ -704,10 +713,11 @@ func (w *Worker) sweep(ctx context.Context) {
 		// longer the current one.
 		w.unconfigured.Clear()
 	}
-	// THIS BUILD'S OWN ARE ONE VISIT AFTER ANOTHER, in [ConvergeOrder], which is the order
-	// they rest on each other in. A connection is visited beside whatever else is.
-	var own []look
-	var visits [][]look
+	// WHAT RESTS ON ONE SURFACE IS ONE ROW: visited one after another in one place, that
+	// surface first. No two of them may be at work together (setup.Runner.Hold), so in
+	// places of their own they would turn each other away until the next sweep.
+	var rows [][]look
+	rowOf := map[Kind]int{}
 	for _, reg := range w.registered(states) {
 		kind := reg.kind()
 		state, known := states[kind]
@@ -740,31 +750,33 @@ func (w *Worker) sweep(ctx context.Context) {
 				continue
 			}
 		}
-		if _, at := w.visiting.Load(kind); at {
+		if _, at := w.visiting.Load(reg.row()); at {
 			if forced {
 				w.owed.Store(kind, struct{}{})
 			}
 			continue
 		}
-		if kind.Valid() {
-			own = append(own, look{reg, forced})
+		i, begun := rowOf[reg.row()]
+		if !begun {
+			i = len(rows)
+			rowOf[reg.row()], rows = i, append(rows, nil)
+		}
+		if kind == reg.row() {
+			rows[i] = slices.Insert(rows[i], 0, look{reg, forced})
 			continue
 		}
-		visits = append(visits, []look{{reg, forced}})
+		rows[i] = append(rows[i], look{reg, forced})
 	}
-	if len(own) > 0 {
-		visits = slices.Insert(visits, 0, own)
-	}
-	for i, looks := range visits {
+	for i, looks := range rows {
 		if !w.begin(ctx, looks) {
-			w.owe(slices.Concat(visits[i:]...))
+			w.owe(slices.Concat(rows[i:]...))
 			return
 		}
 	}
 }
 
-// begin has looks made one after another beside the visits at work, once there is a place
-// for them, and reports whether the sweep may go on.
+// begin has looks, a row's, made one after another beside the rows at work, once there is a
+// place for them, and reports whether the sweep may go on.
 //
 // THE DUTY IS CLAIMED AGAIN BEFORE EACH, since its TTL covers one pass and a wait for a
 // place may take as long: one that lapsed is a second node already sweeping the surfaces
@@ -780,21 +792,26 @@ func (w *Worker) begin(ctx context.Context, looks []look) bool {
 		<-w.places
 		return false
 	}
-	for _, l := range looks {
-		w.visiting.Store(l.reg.kind(), struct{}{})
+	at := []Kind{looks[0].reg.row()}
+	for _, l := range looks { // each one's own too: a save may take it off the row
+		at = append(at, l.reg.kind())
+	}
+	for _, kind := range at {
+		w.visiting.Store(kind, struct{}{})
 	}
 	w.visits.Go(func() {
-		defer func() { <-w.places }()
+		defer func() {
+			for _, kind := range at {
+				w.visiting.Delete(kind)
+			}
+			<-w.places
+		}()
 		for i, l := range looks {
 			if i > 0 && (ctx.Err() != nil || !w.stillHoldsDuty(ctx)) {
 				w.owe(looks[i:])
-				for _, left := range looks[i:] {
-					w.visiting.Delete(left.reg.kind())
-				}
 				return
 			}
 			w.visit(ctx, l.reg, l.forced)
-			w.visiting.Delete(l.reg.kind())
 		}
 	})
 	return true

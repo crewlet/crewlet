@@ -493,9 +493,10 @@ func TestAHumanSeatNobodyCanMentionIsAdvisedOnlyOnAVendorSurface(t *testing.T) {
 	}{
 		"the engine's own chat": {"name: Acme\n" + person, nil},
 		"no chat at all, beside a vendor's": {
-			"name: Acme\nchat: {backend: none}\n" + onVendorChat + person, nil,
+			"name: Acme\nchat: {backend: none}\n" + connectsChat + person, nil,
 		},
-		"no contact at all": {"name: Acme\n" + onVendorChat + person, lounge},
+		"Chatlet, beside a vendor's": {"name: Acme\n" + connectsChat + person, nil},
+		"no contact at all":          {"name: Acme\n" + onVendorChat + person, lounge},
 		"an account there": {
 			"name: Acme\n" + onVendorChat + person + "    contact: {accounts: {lounge: u-founder}}\n", nil,
 		},

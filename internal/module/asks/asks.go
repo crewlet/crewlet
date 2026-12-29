@@ -122,11 +122,11 @@ type Product struct {
 // Job is a part of the engine that a module answers for, whose word on it the engine takes.
 type Job string
 
-// JobChat is the company's chat: its people and agents talk there and nowhere else, and it
-// shows there that an agent works.
+// JobChat is the company's chat, where the company names the connection for that. An agent
+// that is written to there wakes and is shown at work whether or not it does.
 const JobChat Job = "chat"
 
-// JobChatThread is what was said in a thread of that chat, which an agent is shown as its
+// JobChatThread is what was said in a thread there, which an agent is shown as its
 // program tells it.
 const JobChatThread Job = "chat_thread"
 

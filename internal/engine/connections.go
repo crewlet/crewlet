@@ -419,6 +419,7 @@ func (e *Engine) connectionPasses(recorded []integration.State) []integration.Re
 		out = append(out, integration.Registration{
 			Module:       pass.module,
 			Ingress:      pass.Ingress(),
+			RestsOn:      pass.RestsOn(),
 			Reconciler:   &passConverger{pass: pass, engine: e},
 			Disconnector: vendorDisconnect{engine: e, kind: pass.Kind(), pass: pass},
 		})

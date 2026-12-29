@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -94,14 +95,12 @@ type notifications struct {
 	// ([Engine.reconcileModules]).
 	modules map[string]bool
 
-	// chatStatus is the working-indicator driver of the company's chat, and
-	// chatStatusOf what it was built of: the engine's own, over the attached
-	// live hub ([Engine.SetChatLive]), or connectedChat, the connection that
-	// the company talks with people on. Each is nil where the company is on
-	// another chat. See [Engine.applyChatStatus].
-	chatStatus    *notify.StatusDriver
-	chatStatusOf  chatStatusOf
-	connectedChat *connection.Chat
+	// chats are the connections to apps that people talk on, and chatStatuses the
+	// working-indicator drivers, by the source whose messages each shows a seat
+	// at work on: a connection's name, or the engine's own chat's over the
+	// attached live hub ([Engine.SetChatLive]). See [Engine.applyChatStatus].
+	chats        []*connection.Chat
+	chatStatuses map[string]chatStatus
 
 	// confluence is the knowledge base's parser, searcher and skills-space
 	// reader. No lifecycle: it is inbound-only, so an unreachable instance
@@ -166,8 +165,8 @@ func (e *Engine) RoutedSources() []string {
 // Status is the working-indicator driver set for chat-triggered turns.
 //
 // A SET because a driver refuses a trigger whose transport is not its own:
-// the set hands each turn to the driver of the surface that triggered it, a
-// vendor's or the engine's own chat's, whichever the company runs.
+// the set hands each turn to the driver of the chat that triggered it, the
+// engine's own or a connected app's.
 //
 // NEVER NIL: with no chat backend it is an empty set whose Begin reports no
 // session and whose nil session's methods are no-ops, so a turn never asks
@@ -176,22 +175,24 @@ func (e *Engine) Status() *notify.Statuses {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	var drivers []*notify.StatusDriver
-	if e.notify.chatStatus != nil {
-		drivers = append(drivers, e.notify.chatStatus)
+	for _, on := range slices.Sorted(maps.Keys(e.notify.chatStatuses)) {
+		drivers = append(drivers, e.notify.chatStatuses[on].driver)
 	}
 	return notify.NewStatuses(drivers...)
 }
 
-// chatStatusOf is what a working-indicator driver is built of. The zero value
-// is none.
+// chatStatus is a working-indicator driver and what it was built of.
+type chatStatus struct {
+	driver *notify.StatusDriver
+	of     chatStatusOf
+}
+
+// chatStatusOf is what a working-indicator driver is built of.
 type chatStatusOf struct {
-	// hub is the engine's own chat's, and app what a connected one shows: the
-	// connection, and the version of its module.
+	// hub is the engine's own chat's, and app the module of a connected one, in the
+	// version that says what it shows.
 	hub *ChatLive
-	app struct {
-		connection string
-		module     *module.Definition
-	}
+	app *module.Definition
 
 	mode    notify.StatusMode
 	phrases config.StatusPhrases
@@ -214,76 +215,77 @@ func statusPhrases(p config.StatusPhrases) notify.Phrases {
 	})
 }
 
-// applyChatStatus brings the working indicator of the company's chat in line
-// with c, as `chat.typing_status` and `chat.status_phrases` have it: a driver
-// over the attached hub wherever the company runs Chatlet — on every node, not
-// only data nodes, since a node holding no data runs Chatlet seats too
-// (remote.go) — or over the connection it is on.
+// applyChatStatus brings the working indicators in line with c: a driver over the
+// attached hub wherever the company runs Chatlet, on a node with no data too (it runs
+// Chatlet seats, remote.go), and one over each connection whose app has an indicator.
+//
+// A SEAT IS SHOWN AT WORK WHERE THE MESSAGE CAME FROM, as a turn is read from the
+// chat that woke it ([Engine.ChatThreads]): somebody waits there, whichever chat
+// is the company's own.
 //
 // Called at boot from [Engine.startNotifications], on every apply, and when a
 // hub is attached ([New] starts notifications before one can be). Replacing
-// a driver takes its running turns' indicators down, so it is rebuilt only
+// a driver takes its running turns' indicators down, so each is rebuilt only
 // when one of what it is built of changed ([chatStatusOf]).
 func (e *Engine) applyChatStatus(ctx context.Context, c *Company) {
-	var (
-		want   chatStatusOf
+	type shown struct {
 		poster notify.StatusPoster
-	)
-	chat := e.chatConnection(ctx, c)
+		of     chatStatusOf
+	}
+	want := map[string]shown{}
+	chats := e.connectedChats(ctx, c)
+	for _, chat := range chats {
+		if chat.Shows() {
+			want[chat.Of().Name] = shown{chat, chatStatusOf{app: chat.Of().Module}}
+		}
+	}
 	e.notify.mu.Lock()
 	// Read under the lock, so of an apply and an attachment racing, the last
 	// to take it decides and sees the latest hub.
 	hub := e.chatLive.Load()
-	switch {
-	case chat != nil && chat.Shows():
-		poster, want.app.connection, want.app.module = chat, chat.Of().Name, chat.Of().Module
-	case hub != nil && *hub != nil && c != nil && c.Config != nil && c.Config.ChatBackendFor() == config.ChatChatlet:
-		poster, want.hub = *hub, hub
+	if hub != nil && *hub != nil && c != nil && c.Config != nil && c.Config.ChatBackendFor() == config.ChatChatlet {
+		want[chatlet.Source] = shown{*hub, chatStatusOf{hub: hub}}
 	}
-	if poster != nil {
-		want.mode, want.phrases = notify.StatusMode(c.Config.Chat.Status()), c.Config.Chat.StatusPhrases
+	old, next := e.notify.chatStatuses, make(map[string]chatStatus, len(want))
+	for on, w := range want {
+		w.of.mode, w.of.phrases = notify.StatusMode(c.Config.Chat.Status()), c.Config.Chat.StatusPhrases
+		if was, up := old[on]; up && w.of.same(was.of) {
+			next[on] = was
+			continue
+		}
+		next[on] = chatStatus{of: w.of, driver: notify.NewStatusDriver(notify.StatusOptions{
+			Poster: w.poster, Mode: w.of.mode, Phrases: statusPhrases(w.of.phrases),
+		})}
 	}
-	e.notify.connectedChat = chat
-	old := e.notify.chatStatus
-	if want.same(e.notify.chatStatusOf) {
-		e.notify.mu.Unlock()
-		return
-	}
-	var next *notify.StatusDriver
-	if poster != nil {
-		next = notify.NewStatusDriver(notify.StatusOptions{
-			Poster: poster, Mode: want.mode, Phrases: statusPhrases(want.phrases),
-		})
-	}
-	e.notify.chatStatus, e.notify.chatStatusOf = next, want
+	e.notify.chats, e.notify.chatStatuses = chats, next
 	e.notify.mu.Unlock()
 	// Outside the lock: a stop is a request per live session, and
 	// [Engine.Status] takes this lock on every turn's raise.
-	if old != nil {
-		old.Stop(ctx)
+	for on, was := range old {
+		if next[on].driver != was.driver {
+			was.driver.Stop(ctx)
+		}
 	}
 }
 
-// chatConnection is the connection that c talks with people on, and nil where c does so
-// elsewhere, or this node cannot reach the app.
-func (e *Engine) chatConnection(ctx context.Context, c *Company) *connection.Chat {
+// connectedChats is c's connections to apps that people talk on, but for one that this
+// node cannot reach.
+func (e *Engine) connectedChats(ctx context.Context, c *Company) []*connection.Chat {
 	if c == nil || c.Config == nil {
 		return nil
 	}
-	on, _ := c.Config.VendorChat()
+	var out []*connection.Chat
 	for _, conn := range connectionsTo(c.Config, func(d *module.Definition) bool { return d.Jobs.Chat != nil }) {
-		if conn.Name != on.Name {
-			continue
-		}
 		by, err := e.moduleSender(conn)
 		if err != nil {
 			log.ErrorContext(ctx, "module_chat_unwired", "connection", conn.Name, "error", err,
 				"detail", "the company is running, and nothing there shows that an agent works")
-			return nil
+			continue
 		}
-		return connection.NewChat(conn, connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name)})
+		out = append(out, connection.NewChat(conn,
+			connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name)}))
 	}
-	return nil
+	return out
 }
 
 // ChatThreads is the read half of every chat surface this node runs, as one.
@@ -304,8 +306,10 @@ func (e *Engine) ChatThreads() *notify.ThreadReaders {
 	if chatletReader != nil {
 		readers = append(readers, chatletReader)
 	}
-	if chat := e.notify.connectedChat; chat != nil && chat.Reads() {
-		readers = append(readers, chat)
+	for _, chat := range e.notify.chats {
+		if chat.Reads() {
+			readers = append(readers, chat)
+		}
 	}
 	return notify.NewThreadReaders(readers...)
 }
@@ -488,7 +492,7 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
 	e.routeModules(moduleParsers)
 
-	// And the working indicator of the company's chat ([Engine.applyChatStatus]).
+	// And the working indicators ([Engine.applyChatStatus]).
 	e.applyChatStatus(ctx, c)
 
 	// The native backends' edge last, so a vendor parser stays first. The order
@@ -737,9 +741,8 @@ func (e *Engine) resumeInbound(ctx context.Context) {
 func (e *Engine) stopNotifications(ctx context.Context) {
 	e.notify.mu.Lock()
 	service := e.notify.service
-	chatStatus := e.notify.chatStatus
-	e.notify.connectedChat = nil
-	e.notify.chatStatus, e.notify.chatStatusOf = nil, chatStatusOf{}
+	statuses := e.notify.chatStatuses
+	e.notify.chats, e.notify.chatStatuses = nil, nil
 	e.notify.mu.Unlock()
 	if service != nil {
 		// The service's replay goroutine reads the queue this teardown is about
@@ -751,10 +754,10 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 					"still running when the stop's allowance ran out")
 		}
 	}
-	if chatStatus != nil {
+	for _, status := range statuses {
 		// Else the chat would show a seat working on a turn this process is
 		// about to stop running.
-		chatStatus.Stop(ctx)
+		status.driver.Stop(ctx)
 	}
 }
 
