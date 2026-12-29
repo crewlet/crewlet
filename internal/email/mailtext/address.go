@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/mail"
 	"strings"
+	"unicode/utf8"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -49,6 +51,39 @@ func (a Address) String() string {
 // Key is what two spellings of one address have in common: all of it in lower case. It
 // is for comparing and counting, and never for writing to.
 func (a Address) Key() string { return strings.ToLower(a.String()) }
+
+// StandsIn is whether the address stands in a text, and is no part of a longer one there. The name before
+// the @ is as it stands there or all in small letters: a choice between the two at each letter would tell
+// something that the text does not. A domain leaves no such choice, and may be in its own alphabet there.
+func (a Address) StandsIn(text string) bool {
+	domains := []string{a.domain}
+	if own, err := idna.Punycode.ToUnicode(a.domain); err == nil && own != a.domain {
+		domains = append(domains, own)
+	}
+	for at := range len(text) {
+		if text[at] != '@' || a.IsZero() || at < len(a.local) {
+			continue
+		}
+		before, name := text[:at-len(a.local)], text[at-len(a.local):at]
+		if name != a.local && strings.ToLower(name) != a.local {
+			continue
+		}
+		ahead := before[len(strings.TrimRightFunc(before, func(r rune) bool { return isAlphanumeric(r) || strings.ContainsRune("._+'-", r) })):]
+		if strings.ContainsFunc(ahead, isAlphanumeric) {
+			continue
+		}
+		for _, domain := range domains {
+			end := at + 1 + len(domain)
+			if end > len(text) || !strings.EqualFold(text[at+1:end], domain) {
+				continue
+			}
+			if behind, _ := utf8.DecodeRuneInString(strings.TrimPrefix(text[end:], ".")); !isAlphanumeric(behind) && behind != '-' {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // MarshalText is [Address.String].
 func (a Address) MarshalText() ([]byte, error) { return []byte(a.String()), nil }
