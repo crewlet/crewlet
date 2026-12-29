@@ -476,7 +476,6 @@ var contract = []Entry{
 	{"LinkApp", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
 	{"LinkForm", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
 	{"LinkHostsAnswer", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
-	{"LinkHostKind", ReadUnion, "internal/api/queries.TestTheDashboardKnowsExactlyTheLinkHostKinds"},
 	{"OperatorNotice", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticesAnswer", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticeKind", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},

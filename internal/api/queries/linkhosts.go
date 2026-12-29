@@ -2,38 +2,19 @@ package queries
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
 )
 
-// LinkHostKind names the third-party app a link host belongs to. A named
-// string with a closed set, so the dashboard's mark for a host is chosen from
-// values this file states rather than from whatever a row happens to say.
-type LinkHostKind string
-
-// LinkHostModule is an app that a module connects, whose row says how its
-// addresses are read ([LinkHost.App]).
-const LinkHostModule LinkHostKind = "module"
-
-// LinkHostKinds is every kind this answer sends, the closed set the
-// dashboard's `LinkHostKind` declares.
-var LinkHostKinds = []LinkHostKind{LinkHostModule}
-
-// Valid reports whether k is one of the kinds this answer sends.
-func (k LinkHostKind) Valid() bool { return slices.Contains(LinkHostKinds, k) }
-
 // LinkHost is one configured app's browser address and, for a code host, the
 // owners whose repositories the company works in.
 type LinkHost struct {
-	Kind LinkHostKind `json:"kind"`
-	URL  string       `json:"url"`
-	// Owners are a code host's organizations or top-level groups, in small letters, sorted, each once. Absent on
-	// every other kind. See [config.CodeOwners].
+	URL string `json:"url"`
+	// Owners are a code host's organizations or top-level groups, in small letters, sorted, each once. Absent for
+	// every other app. See [config.CodeOwners].
 	Owners []string `json:"owners,omitempty"`
-	// App is a module's app, on that kind alone.
-	App *LinkApp `json:"app,omitempty"`
+	App    LinkApp  `json:"app"`
 }
 
 // LinkApp is an app that a module connects, as links to it are drawn: its name
@@ -62,7 +43,7 @@ type LinkForm struct {
 // linkHosts answers where the company's own apps live in a browser: the base
 // a person opens a pull request, a channel or an issue at, per configured app.
 // The `integrations` answer is an administrator's; THIS IS THE LEAST A READER
-// NEEDS, AND IT IS EVERYBODY'S: a kind and a base address per app, a code
+// NEEDS, AND IT IS EVERYBODY'S: a base address per app, a code
 // host's OWNERS and what a module publishes of its app ([LinkApp]), no
 // repository, credential or health.
 //

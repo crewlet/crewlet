@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -21,10 +20,10 @@ import (
 // forgeLinks are what the engine says of links to a module's code host.
 func forgeLinks(context.Context) []queries.LinkHost {
 	return []queries.LinkHost{{
-		Kind: queries.LinkHostModule, URL: "https://forge.example.com/code",
+		URL: "https://forge.example.com/code",
 		// Two groups, and a repository of one that the company named by itself.
 		Owners: []string{"other/tools/REPOMARK", "acme/GROUPBELOWMARK", "acme"},
-		App: &queries.LinkApp{Title: "Acme Forge", Logo: "<svg/>", Forms: []queries.LinkForm{
+		App: queries.LinkApp{Title: "Acme Forge", Logo: "<svg/>", Forms: []queries.LinkForm{
 			{Address: "https://forge.example.com/code/{repository}/changes/{number}", Shown: "{repository}!{number}"},
 			{Address: "https://forge.example.com/code/{repository}", Shown: "{repository}"},
 		}},
@@ -38,8 +37,7 @@ func forgeLinks(context.Context) []queries.LinkHost {
 // reference; one more field and it is a second `integrations` answer without
 // the administrator's gate. So the fixture's connection holds what a reader must
 // not read (a credential, the repositories), and the case fails on any of it
-// reaching the wire, on any field a row's kind doesn't have, and on any kind outside
-// the closed set.
+// reaching the wire, and on any field beside a row's three.
 func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	const secret = "SECRETMARK"
@@ -65,14 +63,10 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 
 	var got []string
 	for _, row := range rows {
-		kind, _ := row["kind"].(string)
-		if len(row) != 4 {
-			t.Errorf("a %s row carries %d fields, want 4: %v", kind, len(row), row)
+		if len(row) != 3 {
+			t.Errorf("a row carries %d fields, want 3: %v", len(row), row)
 		}
-		if !queries.LinkHostKind(kind).Valid() {
-			t.Errorf("a host row names kind %q, outside the closed set", kind)
-		}
-		line := kind + " " + row["url"].(string)
+		line := row["url"].(string)
 		if owners, ok := row["owners"].([]any); ok {
 			for _, owner := range owners {
 				line += " " + owner.(string)
@@ -82,7 +76,7 @@ func TestTheLinkHostsAnswerCarriesHostsAndNothingElse(t *testing.T) {
 	}
 	want := []string{
 		// As the engine says it, and its owners no further than their first part.
-		"module https://forge.example.com/code acme other",
+		"https://forge.example.com/code acme other",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("hosts:\n got %q\nwant %q", got, want)
@@ -130,26 +124,6 @@ func TestACompanyWithNoAppsHasNoLinkHosts(t *testing.T) {
 	}, "link_hosts", nil))
 	if hosts, sent := body["hosts"].([]any); !sent || len(hosts) != 0 {
 		t.Errorf("hosts = %v, want an empty list", body["hosts"])
-	}
-}
-
-// THE DASHBOARD KNOWS EXACTLY THE KINDS THIS ANSWER SENDS: a kind it has not
-// heard of is a host it draws no mark for, and one it declares that the
-// engine never sends is a branch nothing reaches.
-func TestTheDashboardKnowsExactlyTheLinkHostKinds(t *testing.T) {
-	t.Parallel()
-	got, err := clientsource.Union(clientsource.Tree(t), "LinkHostKind")
-	if err != nil {
-		t.Fatalf("%v: this gate cannot run without the client's declaration", err)
-	}
-	want := make([]string, 0, len(queries.LinkHostKinds))
-	for _, k := range queries.LinkHostKinds {
-		want = append(want, string(k))
-	}
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("the dashboard's LinkHostKind is %v; the engine sends %v", got, want)
 	}
 }
 

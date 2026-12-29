@@ -169,7 +169,7 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 		Builtins: catalogueOffer,
 		MCPListings: fakeListings{listings: []coord.MCPListing{{Server: "desk", Node: "node-a",
 			Epoch: epochs(t, backend)["node-a"], At: down, Instances: 1,
-			Info:         &coord.MCPServerInfo{Name: "desk-mcp", Version: "1.4.0"},
+			Info:         &coord.MCPServerInfo{Name: "desk-tools", Version: "1.4.0"},
 			Instructions: "instructions-sentinel: search before you create",
 			Tools:        []coord.MCPListedTool{listed("gh_get_issue", "Read one issue", readOnly, 1)}}}},
 		MCPInstances: &fakeInstances{read: coord.MCPInstanceRead{
@@ -263,7 +263,7 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 			`"down_since":"2026-11-01T09:00:00Z"`},
 		"desk's detail": {`"name":"gh_get_issue"`, `"class":"credential_rejected"`, `"seat":"swe"`,
 			`"state":"waiting"`, `"answered":false`, `"count":2`, `"auth":"headers"`,
-			`"name":"desk-mcp"`, `"version":"1.4.0"`},
+			`"name":"desk-tools"`, `"version":"1.4.0"`},
 		"docs's detail": {`"auth":"headers"`, `"runs_on":"engine_host"`, `"startup_seconds":120`},
 	} {
 		for _, fact := range facts {

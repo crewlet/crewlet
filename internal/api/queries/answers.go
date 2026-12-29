@@ -128,8 +128,8 @@ type Sources struct {
 	// (delegatedcode.go); nil serves none of its three questions.
 	DelegatedCode DelegatedCode
 
-	// ModuleLinks are the link hosts that the company's modules bring, each of
-	// kind [LinkHostModule] (linkhosts.go); nil brings none.
+	// ModuleLinks are the link hosts that the company's modules bring
+	// (linkhosts.go); nil brings none.
 	ModuleLinks func(ctx context.Context) []LinkHost
 
 	// Atlas is the atlas's reads on this node (atlas.go); nil serves no
