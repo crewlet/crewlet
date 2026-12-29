@@ -312,6 +312,7 @@ func (r Run) apply(in, home Text, changes []Change) (Result, error) {
 		return back, nil
 	case want == nil || same(want, h):
 		if back.Text = home; in.equal(home) || err != nil {
+			//nolint:nilerr // Nothing is to go into the home's own, so one that doesn't read is given back as it is.
 			return back, nil
 		}
 		want, back.Text = h, in
