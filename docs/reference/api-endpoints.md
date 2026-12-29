@@ -9169,7 +9169,8 @@ count, drain state, start time and `admin`, and no posture, never the `serve`
 its readiness probe falls back to.
 
 `appliers_ready` of `appliers_total` counts the node's state-log appliers (one
-per domain, run by every data node from boot) and how many are current. It
+per domain, run by every data node from boot) and how many are current; one
+whose log has no leader can't tell, and counts as not. It
 differs from `config_epoch`: a node can hold the current revision and still be
 applying the records its copy derives from, and a node that is behind keeps its
 seats but claims no new ones until level ([a copy that is

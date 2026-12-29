@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -20,12 +21,14 @@ import (
 // A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its
 // row in the positions register is written within a beat or two, or the fleet takes it for silent,
 // and its alarms are judged as soon, by the report that a person's command waits for too. A log that
-// has a leader is read beside those that have none, and nothing stops the appliers for a join that could
-// not begin.
+// has a leader is read beside those that have none. Whether the node may claim seats is a no in time,
+// for its own pass over them and for a peer that asks, and nothing stops the appliers for a join that
+// could not begin.
 //
 // Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its
-// gauge, its row in the alarms' report, the fleet's generation or who opened a later one; begin a join
-// with the logs unheard.
+// gauge, its row in the alarms' report, the fleet's generation or who opened a later one; give what a node
+// says of itself its whole budget to read them; wait for a leader to say whether seats may be claimed,
+// or for all of the time that a peer has; begin a join with the logs unheard.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
@@ -67,6 +70,22 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	if looks := looksAt(look, logs, nil); look.Err() != nil || looks[last].err != nil || looks[0].err == nil {
 		t.Errorf("a look says %v of a log that has a leader, beside %d without one, the first of which says %v (%v); want the one with a leader read, within a beat",
 			looks[last].err, last, looks[0].err, look.Err())
+	}
+	budget, cancel := context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
+	defer cancel()
+	if status, unsaid := e.nodeStatus(budget); unsaid != nil || status.AppliersReady == 0 || status.AppliersReady >= status.AppliersTotal {
+		t.Errorf("with %d of %d logs without a leader the node says of itself %+v, %v; want its other logs' state in time",
+			last, len(logs), status, unsaid)
+	}
+	pass, cancel := context.WithTimeout(t.Context(), 2*servingRead)
+	defer cancel()
+	if may, _ := s.Established(pass, true); may || pass.Err() != nil {
+		t.Errorf("with logs that have no leader, whether the node may claim seats is %v (%v), want a no within %v", may, pass.Err(), servingRead)
+	}
+	asker, cancel := context.WithTimeout(t.Context(), servingRead)
+	defer cancel()
+	if e.estateBackend(e.core.Load(), nil).Admits(asker) || asker.Err() != nil {
+		t.Errorf("a peer that asks for seats got no refusal in the time it has (%v)", asker.Err())
 	}
 	unled(logs[last:])
 	// ONE LOG THAT A PEER STANDS PAST THIS NODE ON, and the others held as passed by somebody who is gone:

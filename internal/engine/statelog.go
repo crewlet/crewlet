@@ -1931,10 +1931,16 @@ func (s *stateLog) logDiverged(ctx context.Context, domain string, established e
 // coverage number, and withholding seats over it would be the outage the
 // number avoids. Admission only; whether a copy is WRONG is
 // [stateLog.judgeCopy]'s (ADR-0079).
+//
+// WITHIN [servingRead], and no where it can't be told: a log without a leader answers nothing, while
+// a pass over the seats waits for this, the first before the node is announced ([seat.Host.Start]).
+// Every pass asks again.
 func (s *stateLog) Established(ctx context.Context, strict bool) (bool, statelog.ReadRefusal) {
 	if s == nil {
 		return true, ""
 	}
+	ctx, cancel := context.WithTimeout(ctx, servingRead)
+	defer cancel()
 	gating := slices.DeleteFunc(s.running(), func(running *runningLog) bool {
 		return !running.domain.GatesSeatAdmission()
 	})
@@ -3622,11 +3628,9 @@ func (s *stateLog) Status(ctx context.Context) []ReplicationStatus {
 	}
 	held := s.running()
 	out := make([]ReplicationStatus, 0, len(held))
-	floors := s.readFloors(ctx)
-	for _, running := range held {
-		name := running.domain.Name()
-		row := ReplicationStatus{Name: name}
-		health, err := s.health(ctx, running, floors)
+	for _, read := range s.readHealths(ctx, held) {
+		row := ReplicationStatus{Name: read.running.domain.Name()}
+		health, err := read.health, read.err
 		switch {
 		case err != nil:
 			// Unreadable is not ready: the alternative reads as caught up on
