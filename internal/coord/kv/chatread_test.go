@@ -530,12 +530,12 @@ func (k *inFlightForever) publish(context.Context, *nats.Msg, ...jetstream.Publi
 // IT IS NOT A CHANGE.
 //
 // A node's hub re-syncs every tab from the answer after watching again, so a
-// record missing from it leaves a tab stale. The client ends its initial values
-// on a count guess; here that ends the pass before either record, and the answer
-// must still hold both as the leader does — founder with its newer cursor.
+// record missing from it leaves a tab stale. Here the pass ends before either
+// record, and the answer must still hold both as the leader does — founder with
+// its newer cursor.
 //
-// The consumer then delivers founder as it stood BEFORE that flush, as a pass
-// behind the leader would: not a change, and sent as one it would push an older
+// The watcher then delivers founder as it stood BEFORE that flush, as a copy that
+// is behind would: not a change, and sent as one it would push an older
 // state onto that seat's tabs. A flush after the answer is the next update.
 func TestAChatReadWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *testing.T) {
 	t.Parallel()
@@ -563,8 +563,7 @@ func TestAChatReadWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *t
 		t.Fatalf("AdvanceChatRead: %v", err)
 	}
 
-	script := make(chan jetstream.KeyValueEntry, 3)
-	script <- nil // the end of the initial values, before either record
+	script := make(chan jetstream.KeyValueEntry, 2)
 	f.chatReads = scriptedKV{KeyValue: f.chatReads, script: script}
 	updates, err := f.WatchChatReads(ctx)
 	if err != nil {
@@ -582,8 +581,8 @@ func TestAChatReadWatchsFirstAnswerIsCertifiedAndNotUndoneByAnOlderRevision(t *t
 		answer[u.Handle] = *u.State
 	}
 	if len(answer) != 2 {
-		t.Fatalf("the first answer held %v, want founder and designer: the client's "+
-			"marker came before either record, and an answer that trusted it holds "+
+		t.Fatalf("the first answer held %v, want founder and designer: no pass "+
+			"delivered either record, and an answer that trusted one holds "+
 			"neither", answer)
 	}
 	if got := answer["founder"]; got.Cursors[coordtest.ChatID("room-a")] != 8 || got.Revision != newer.Revision {

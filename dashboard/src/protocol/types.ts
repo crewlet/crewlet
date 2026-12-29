@@ -6520,6 +6520,10 @@ export interface SecretRow {
   /** Whether no reveal answers the value: one stored from Settings › MCP &
    *  tools, which the engine reads for its `${VAR}` and never hands back. */
   write_only: boolean;
+  /** The setup of an integration that this key was made for and nobody has finished: the
+   *  connection it would make, what that is to, and what a person reads for it. Null for a
+   *  key of no such setup, and absent where the node could not read the settings. */
+  made_for?: { connection: string; title: string; name: string } | null;
 }
 
 /**

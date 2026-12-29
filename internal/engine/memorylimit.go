@@ -52,11 +52,12 @@ func (m gitletMemory) figures() statelog.NodeMemory {
 }
 
 // budgetNode is what this node's memory lines are computed from
-// ([nodeshape.Node]), with how its page cache is sized, what its company runs
-// beside the engine and whether a parent process does. Gitlet's reserve and the
-// runtime's limit both read it.
-func (e *Engine) budgetNode(boot *config.Bootstrap) nodebudget.Node {
-	n := nodeshape.Node(e.profile, boot, e.cores)
+// ([nodeshape.Node]), with the stores the company's files may be in and more
+// beside them, how its page cache is sized, what its company runs beside the
+// engine and whether a parent process does. Gitlet's reserve and the runtime's
+// limit both read it.
+func (e *Engine) budgetNode(boot *config.Bootstrap, more ...config.StoreObjects) nodebudget.Node {
+	n := nodeshape.Node(e.profile, boot, append(e.backends.filesIn(boot.Store.Objects), more...), e.cores)
 	n.PageCacheSized, n.Parent = pageCacheSized(), e.hasParent
 	if held := e.companyWork.Load(); held != nil {
 		n.Runs, n.Programs, n.Assistant, n.Email = held.runs, held.programs, held.assistant, held.email
@@ -169,22 +170,23 @@ func (e *Engine) limitMemory(boot *config.Bootstrap, git *gitletMemory) error {
 	var m nodememory.Memory
 	var held, outside int64
 	var lines nodebudget.Lines
+	budget := e.budgetNode(boot)
 	if git != nil {
 		m, held, lines = git.memory, git.git, git.lines
 	} else {
 		var err error
 		if m, err = e.readMemory(); err != nil {
 			log.Warn("engine_memory_limit_unset", "error", err)
-			e.readingsBudget.Store(e.budgetNode(boot).UnsizedReadingBudget())
+			e.readingsBudget.Store(budget.UnsizedReadingBudget())
 			e.keepLiveAdvances(boot, nodememory.Memory{}, nil)
 			e.keepRestores(boot, nil)
 			return nil
 		}
-		lines, _, _ = e.linesOn(boot, e.budgetNode(boot), m, false)
+		lines, _, _ = e.linesOn(boot, budget, m, false)
 	}
 	e.readingsBudget.Store(lines.ReadingBudget)
 	outside = held + lines.Outside()
-	f, err := e.floorsHold(boot, e.budgetNode(boot), m, lines, git)
+	f, err := e.floorsHold(boot, budget, m, lines, git)
 	if err != nil {
 		return err
 	}

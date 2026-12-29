@@ -111,6 +111,36 @@ func migrationNode(t *testing.T, mode statelog.MaintenanceMode) (*Engine, *coord
 	return e, fleet, src, objects, srv
 }
 
+// THE FILES GO ONE WAY AT A TIME: while the fleet's record names another store beside the one that new ones go into, some may be there, which a pass
+// doesn't read, or are about to go there. Nothing is copied, nor is the record another.
+//
+// Mutations: copy all the same; look at the stores that files were in alone.
+func TestNoFileIsMigratedWhileTheyMoveAlready(t *testing.T) {
+	t.Parallel()
+	broker, other := config.StoreObjects{}, bucketNamed("other")
+	next, ahead := inStores(t, other).In, inStores(t, broker)
+	ahead.Next = &next
+	for name, record := range map[string]coord.ObjectBackends{
+		"some may be in another": inStores(t, broker, other), "they go into another": ahead} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, fleet, src, objects, srv := migrationNode(t, statelog.ModeNormal)
+			version := recordFiles(t, fleet, record)
+			e.backends.Objects = filesIn(t, fleet, aStore{broker, memobj.New()}, aStore{other, memobj.New()})
+			for _, final := range []bool{false, true} {
+				_, err := e.migrateTo(t.Context(), final, objects, collect.References{src}, ObjectMigrationReport{From: "nats", To: objects.Identity()})
+				if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "already") {
+					t.Errorf("a pass that is the last: %v, answered %v, want a refusal", final, err)
+				}
+			}
+			is, _, err := fleet.ObjectBackends(t.Context())
+			if err != nil || is.Version != version || len(srv.Keys()) != 0 {
+				t.Errorf("the record is %+v (%v) and the bucket holds %q, want nothing done", is, err, srv.Keys())
+			}
+		})
+	}
+}
+
 // A FINAL PASS IS REFUSED WHILE A NEWER BUILD'S ROWS MAY NAME A FILE: a data
 // node the fleet counts running a log this build does not know is a refusal
 // naming that log, before anything is copied or sealed. It says to run one build
@@ -206,7 +236,7 @@ func sizedOn(t *testing.T, e *Engine, roles []string, from config.StoreObjects, 
 // it copies its files to objects, from nodebudget's lines at their floors.
 func floorsOn(t *testing.T, e *Engine, objects config.StoreObjects) int64 {
 	t.Helper()
-	return nodeFloor(t, e.migrationBudget(objects))
+	return nodeFloor(t, e.budgetWith(objects))
 }
 
 // nodeFloor is the least memory a seats node whose work is n keeps its floors
@@ -282,7 +312,7 @@ func TestAMigrationIsRefusedWhereTheNodeCouldNotKeepItsFloorsOnTheTarget(t *test
 	at := floorsOn(t, e, nats)
 	for memory, fits := range map[int64]bool{at: true, at - 1<<20: false} {
 		e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max"})
-		if err := e.objectsFit(nats); (err == nil) != fits {
+		if err := e.memoryHolds(nats); (err == nil) != fits {
 			t.Errorf("a node of %d bytes on the bucket judged for nats: %v, want fitting %v", memory, err, fits)
 		}
 	}
@@ -311,7 +341,7 @@ func TestAMigrationIsJudgedOnThePassAndTheMovedNodeTogether(t *testing.T) {
 	} {
 		e := &Engine{}
 		sizedOn(t, e, []string{"data", "seats"}, c.from, 0)
-		judged := e.migrationBudget(c.to)
+		judged := e.budgetWith(c.to)
 		want := e.budgetNode(e.boot).Work
 		want.ObjectBuffers = nodeshape.ObjectBuffers(c.from) + nodeshape.ObjectBuffers(c.to)
 		want.Archives = onBucket(c.from) || onBucket(c.to)
@@ -342,7 +372,7 @@ func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
 	sizedOn(t, e, []string{"data", "gitlet"}, nats, 0)
 	fits := func(memory int64, objects config.StoreObjects) error {
 		e.boxMemory.Store(&boxMemory{memory: memory, from: "/sys/fs/cgroup/memory.max", gitlet: true})
-		return e.objectsFit(objects)
+		return e.memoryHolds(objects)
 	}
 	lo, hi := int64(0), int64(16)<<30
 	if err := fits(hi, bucket); err != nil {
@@ -355,7 +385,7 @@ func TestAGitletNodesMigrationIsJudgedOnItsLanes(t *testing.T) {
 			lo = mid
 		}
 	}
-	if err := fits(hi, bucket); !errors.Is(err, ErrMigrationRefused) || !errors.Is(err, ErrMaintenanceFloorShort) {
+	if err := fits(hi, bucket); !errors.Is(err, ErrMaintenanceFloorShort) {
 		t.Fatalf("a Gitlet node at nats' floors, %d bytes, judged for the bucket: %v, want its background's "+
 			"floor refused", hi, err)
 	}

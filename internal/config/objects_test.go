@@ -55,6 +55,45 @@ func TestTheObjectsBlockIsValidated(t *testing.T) {
 	}
 }
 
+// WHAT EVERY NODE IS TOLD OF NAMES ITS CREDENTIALS AND HOLDS NONE: one that is written out, on its own or beside a name, is refused, and the
+// refusal doesn't quote it.
+//
+// Mutations: take what is written for a name; take a name with something around it; say which credential it was by quoting it.
+func TestAStoreThatEveryNodeIsToldOfNamesItsCredentials(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		id, secret string // as written
+		names      [2]string
+		refuses    []string
+	}{
+		"two names": {"${FILES_ID}", "${FILES_KEY}", [2]string{"FILES_ID", "FILES_KEY"}, nil},
+		"none":      {"", "", [2]string{}, nil},
+		"both written out": {"AKIAEXAMPLE", "example-secret", [2]string{},
+			[]string{"store.objects.s3.access_key_id", "store.objects.s3.secret_access_key"}},
+		"a name within": {"${FILES_ID}", "example-${FILES_KEY}", [2]string{}, []string{"store.objects.s3.secret_access_key"}},
+	} {
+		id, secret, err := config.StoreObjects{Backend: config.ObjectBackendS3,
+			S3: config.S3Bucket{AccessKeyID: tc.id, SecretAccessKey: tc.secret}}.KeyNames()
+		if (err != nil) != (len(tc.refuses) > 0) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err == nil {
+			if got := [2]string{id, secret}; got != tc.names {
+				t.Errorf("%s: they are kept as %q, want %q", name, got, tc.names)
+			}
+			continue
+		}
+		for _, field := range tc.refuses {
+			if !strings.Contains(err.Error(), field) {
+				t.Errorf("%s: the refusal doesn't name %s: %v", name, field, err)
+			}
+		}
+		if strings.Contains(err.Error(), "example-") || strings.Contains(err.Error(), "AKIA") {
+			t.Errorf("%s: the refusal holds the credential: %v", name, err)
+		}
+	}
+}
+
 // AN S3 ENDPOINT NO REQUEST CAN REACH IS REFUSED, naming the field, and every
 // form the client reaches is accepted. Refused: a port outside 1 to 65535, an
 // IPv6 zone holding `]`, `%` or a space, and an endpoint the client refuses at

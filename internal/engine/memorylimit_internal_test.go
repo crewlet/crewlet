@@ -113,7 +113,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 					"budget, the page cache, the read lane, its stores' rebuilds (%d) and its engine's parent (%d)",
 					got, limit, lines.Rebuild, lines.Parent)
 			}
-			pools := nodeshape.Work(boot.Profile("node-a"), &boot).MemoryPools(shape.memory)
+			pools := nodeshape.Work(boot.Profile("node-a"), &boot, []config.StoreObjects{boot.Store.Objects}).MemoryPools(shape.memory)
 			if overhead := runtimeOverhead(); limit < pools+overhead {
 				t.Errorf("the limit %d is short of the pools %d with the runtime's overhead %d", limit, pools,
 					overhead)
@@ -128,7 +128,8 @@ func defaultTransfers(t *testing.T, roles []string, cores int, memory int64) int
 	t.Helper()
 	boot := testBootstrap(t)
 	boot.Node.Roles = roles
-	d, err := nodeshape.Divide(nodeshape.Node(boot.Profile("node-a"), &boot, cores), config.Gitlet{}, memory, cores)
+	d, err := nodeshape.Divide(nodeshape.Node(boot.Profile("node-a"), &boot, []config.StoreObjects{boot.Store.Objects}, cores),
+		config.Gitlet{}, memory, cores)
 	if err != nil {
 		t.Fatalf("the premise: %d cores, %d bytes, roles %v size no lanes: %v", cores, memory, roles, err)
 	}

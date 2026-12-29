@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -250,6 +251,21 @@ func (s *Service) Reads(ctx context.Context, names []string) (map[string][]strin
 		}
 	}
 	return out, nil
+}
+
+// SetupKeys is each of names that is a key made for the setup of an integration
+// nobody has finished, and which ([connection.SetupKeys]): what the listing of
+// secrets says of a key that no path reads. With nothing active nothing is
+// installed, so there is none.
+func (s *Service) SetupKeys(ctx context.Context, names []string) (map[string]connection.Setup, error) {
+	company, _, err := s.activeCompany(ctx)
+	if errors.Is(err, ErrNoActiveRevision) {
+		return map[string]connection.Setup{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return connection.SetupKeys(company, names)
 }
 
 // ActiveRevision is the id of the fleet's revision ([Service.current]),

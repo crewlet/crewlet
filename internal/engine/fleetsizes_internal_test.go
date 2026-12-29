@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
@@ -325,7 +326,7 @@ func TestASizeIsJudgedByEachServersRoom(t *testing.T) {
 
 // THE SIZE OF A BUCKET THAT THE FILES AREN'T IN IS REFUSED, as a node's file with both is, and one that was set before is taken back.
 //
-// Mutations: take it; refuse a log's size as well, or the null.
+// Mutations: take it; refuse a log's size as well, or the null; go by the node's own file, or by where new files go alone.
 func TestASizeForFilesThatAreElsewhereIsRefused(t *testing.T) {
 	t.Parallel()
 	const gib = 1 << 30
@@ -347,5 +348,16 @@ func TestASizeForFilesThatAreElsewhereIsRefused(t *testing.T) {
 	}
 	if version, _, _ := fleet.kept(t); version == 0 {
 		t.Error("nothing is kept")
+	}
+	in, broker := bucketNamed("a"), config.StoreObjects{Backend: config.ObjectBackendNATS}
+	e.backends.Objects = filesTold(t, coordmemory.NewFleet(), in, broker)
+	if _, err := e.FleetSettings().Change(t.Context(), fleetAsks(sizeAt(bucketSize, 9*gib))); err != nil {
+		t.Errorf("while the files leave the broker it ends with %v, want it taken", err)
+	}
+	e.backends.Objects = filesTold(t, coordmemory.NewFleet(), in)
+	e.boot.Store.Objects = broker
+	_, err = e.FleetSettings().Change(t.Context(), fleetAsks(sizeAt(bucketSize, 8*gib)))
+	if refused, is := errors.AsType[*SettingsInvalid](err); !is || !strings.Contains(refused.Problems[0].Message, `store.objects.backend is "s3"`) {
+		t.Errorf("once they have left it, which every node is told, it ends with %v, want it refused", err)
 	}
 }
