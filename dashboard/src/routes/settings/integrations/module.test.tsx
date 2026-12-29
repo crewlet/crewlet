@@ -95,6 +95,14 @@ test("a module nobody connected is set up from its own page", async () => {
   expect(link.getAttribute("href")).toBe(`${PAGE}?edit=settings`);
 });
 
+// THE PAGE SAYS WHAT THE MODULE IS, so the form on it doesn't. Mutation: have the engine's
+// answer carry the module's summary too and this is red.
+test("a module's page says once what it is while it is set up", async () => {
+  await open(`${PAGE}?edit=settings`, []);
+  await screen.findByRole("button", { name: "Connect" });
+  expect(screen.getAllByText(DESK.summary)).toHaveLength(1);
+});
+
 // THE HIDDEN FIELD MAKES THE CONNECTION: without it, a module that asks for
 // nothing could never be connected. Mutation: leave a hidden field's default
 // out of the save and this is red.
