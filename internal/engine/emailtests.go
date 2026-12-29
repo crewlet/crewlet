@@ -15,13 +15,14 @@ import (
 
 // THE TESTS OF A MAIL SERVER, AND SO ITS DOOR. Each test is asked every minute until all of
 // them say yes, which opens the door, and then every hour; one marked so is asked every
-// minute all the same, and so is one whose no holds back sending, as long as it says no yes. A no
+// minute all the same, and so is one whose no holds back sending, until it says yes. A no
 // shuts an open door only from a test that says so, and "can't tell" neither opens nor shuts. The
 // answers go onto the node's status record, for the other nodes and for whoever asks why email isn't
 // taken.
 //
 // THE TESTS OF THE WAY OUT HAVE NO SAY IN THE DOOR. They let agents' emails leave as the others let
-// emails in: once all of them have said yes, until one says no.
+// emails in: once all of them have said yes, until one says no. Whether a DNS server answers counts
+// at each moment, and only its yes lets them leave, but through a relay ([emailTest.straight]).
 //
 // A SERVER THAT NOBODY MADE A MAIL SERVER is asked for its address and hardly anything else
 // ([emailWhere]): each with the role `mail` could be one, and a node that lists no roles has it.

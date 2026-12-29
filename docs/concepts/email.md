@@ -756,7 +756,7 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 
 **Behind a shut door a server goes on with what was taken**: it wakes agents, and has what they write checked and sent. That begins as soon as the tests say yes that are about whether it is safe there, `builds`, `settings`, `boxes_25`, `other_boxes_25`, `lock` and `memory`, and ends when one of the first five says no, or when `address` does while the door is shut. The second model, `port` and `room` are about new email alone. The first one also reads what agents write, which waits for it while its test says no, or hasn't answered since a start or a change of the settings.
 
-**Nothing leaves before the way out is in order once**: `address` and those three have to have said yes. After that a no of theirs has your agents' emails wait, and "can't tell" doesn't. With another `domain`, `server_name`, `outgoing_name` or `relay` it is a new way out, which begins anew. So a server that comes back with another address, as a pod on another node does, goes on taking email while you mend the entries.
+**Nothing leaves before the way out is in order once**: `address` and those three have to have said yes. After that a no of theirs has your agents' emails wait, and "can't tell" doesn't. Without a relay `dns_answers` has to say yes as well, and holds back sending whenever it doesn't, also while it can't tell. With another `domain`, `server_name`, `outgoing_name` or `relay` it is a new way out, which begins anew. So a server that comes back with another address, as a pod on another node does, goes on taking email while you mend the entries.
 
 | Test | Yes when | Asked | A later no |
 |---|---|---|---|

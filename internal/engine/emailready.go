@@ -52,9 +52,9 @@ const (
 	// emailNamesTest is the test whether a DNS server answers this machine at all.
 	emailNamesTest = "dns_answers"
 
-	// emailSilentCounts is for how long none has to answer until that test says no, which an operator hears
-	// of at once: as long as nobody may reach the agents before that is an alarm, since nobody can meanwhile.
-	// A DNS server that starts anew is back sooner, and what came or waited by then goes on by itself.
+	// emailSilentCounts is for how long none has to answer until that test says no, which an operator hears of
+	// at once: the time after which it is an alarm that nobody can reach the agents, since nobody can while no
+	// DNS server answers. One that starts anew is back sooner, and what came or waited by then goes on by itself.
 	emailSilentCounts = statelog.EmailNotTakenAlarm
 )
 
