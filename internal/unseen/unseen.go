@@ -1,4 +1,5 @@
-// Package unseen is the one rule for the signs that take no room where a text is shown.
+// Package unseen knows the signs that take no room where a text is shown, and is the one rule for
+// which of them a text needs.
 //
 // Such a sign parts a word that a person reads whole, and enough of them carry a message past
 // everybody's eyes to a program or a model that reads the text. Yet many a text needs one: a
@@ -127,8 +128,8 @@ func sift(text string, expose bool) (string, Signs) {
 
 // IsUsual is whether people write c, a sign that nobody sees, beside another one, needed there or
 // not. It is a joiner beside a letter of an alphabet that is written with joiners, and behind a sign
-// that can be drawn in several ways the one that chooses between them (a variation selector): an
-// emoji, what becomes one, or one of the letters that Chinese and Japanese share.
+// that may be drawn in several ways, such as an emoji or a letter that Chinese and Japanese share,
+// the one that chooses between them (a variation selector).
 func IsUsual(beside, c rune) bool {
 	switch {
 	case c == parts || c == joins:
@@ -140,7 +141,7 @@ func IsUsual(beside, c rune) bool {
 	case c >= 0xe0100: // the later ones are for those letters alone
 		return unicode.Is(unicode.Han, beside)
 	}
-	// Below U+1000 Unicode lists other ways to draw a sign for these alone (StandardizedVariants.txt of 17.0).
+	// Below U+1000 Unicode lists several ways to draw a sign for these alone (StandardizedVariants.txt of 17.0).
 	return beside >= 0x1000 || strings.ContainsRune(onKeys+"\u00a9\u00ae", beside)
 }
 
