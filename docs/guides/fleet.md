@@ -80,7 +80,8 @@ create sent to a leaderless group is dropped, not refused. If the other members 
 arrived, the stream cannot be placed and the node says so
 (`jetstream_stream_awaiting_peers`) while it retries inside the per-create
 provisioning deadline: **two minutes** on a member with peers, thirty seconds
-on a solo node (the two creates differ underneath). See
+on a solo node (the two creates differ underneath). A new reader of a stream waits
+in the same way for the servers that keep it (`jetstream_consumer_awaiting_peers`). See
 [Deployment](deployment.md#a-clustered-node-is-given-longer-to-create-them).
 
 **A member restarts beside a lost one.** Making the fleet's streams takes every
