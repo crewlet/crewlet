@@ -44,22 +44,13 @@ func TestMailHandedBackOutlivesItsMailboxesLeader(t *testing.T) {
 		t.Fatalf("conn: %v", err)
 	}
 	t.Cleanup(nc.Close)
-	// THE LEADER'S OWN WORD that a hand-back reached it.
-	taken, err := nc.SubscribeSync("$JS.EVENT.ADVISORY.CONSUMER.MSG_NAKED.>")
-	if err != nil {
-		t.Fatalf("subscribe the leader's advisories: %v", err)
-	}
-	if err := nc.Flush(); err != nil {
-		t.Fatalf("flush: %v", err)
-	}
+	await := takenBack(t, nc)
 	if err := q.Subscribe(ctx, topic, group, func(context.Context, *events.Event) queue.Result {
 		return queue.Defer(queue.DeferDraining, "the node drains")
 	}); err != nil {
 		t.Fatalf("Subscribe: %v", err)
 	}
-	if _, err := taken.NextMsg(30 * time.Second); err != nil {
-		t.Fatalf("no hand-back reached the mailbox's leader: %v", err)
-	}
+	await(1)
 	held := awaitMailbox(t, nc, func(i *jetstream.ConsumerInfo) bool {
 		return i.NumAckPending == 1 && i.Cluster != nil
 	})
@@ -88,6 +79,29 @@ func TestMailHandedBackOutlivesItsMailboxesLeader(t *testing.T) {
 	case <-got:
 	case <-time.After(30 * time.Second): //fixedwait:liveness
 		t.Fatal("the message handed back never ran under the new leader: it is held as outstanding")
+	}
+}
+
+// takenBack listens from now on for the mailbox's leader taking a message handed back,
+// and returns a wait for n of them: the leader's own word, since a hand-back is not
+// answered and one sent is not one taken. nc is on the member the hand-backs go out from,
+// so the leader hears of the listener before them.
+func takenBack(t *testing.T, nc *nats.Conn) (await func(n int)) {
+	t.Helper()
+	taken, err := nc.SubscribeSync("$JS.EVENT.ADVISORY.CONSUMER.MSG_NAKED.>")
+	if err != nil {
+		t.Fatalf("subscribe the leader's advisories: %v", err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	return func(n int) {
+		t.Helper()
+		for i := range n {
+			if _, err := taken.NextMsg(30 * time.Second); err != nil {
+				t.Fatalf("the mailbox's leader took %d of %d messages handed back: %v", i, n, err)
+			}
+		}
 	}
 }
 
