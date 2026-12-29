@@ -3,7 +3,6 @@ package provenance
 import (
 	"crypto/rand"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -577,17 +576,23 @@ const MaxPlaceRunes = 256
 // limit characters of it, defused under b, and "" where nothing is left to show. A
 // line break could otherwise end the engine's line and open another, and a rune
 // with no glyph (a format or private-use one) shows as U+FFFD: it hides what a
-// reader sees, and quoting would spell it as up to ten.
+// reader sees. One that the name is written with stays ([draws]).
 func OneLine(b Boundary, value string, limit int) string {
-	value = strings.TrimSpace(strings.Map(func(r rune) rune {
+	var line strings.Builder
+	var base rune // the last one that is no mark on another
+	for _, r := range value {
 		switch {
 		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
-			return ' '
-		case !unicode.IsGraphic(r):
-			return unicode.ReplacementChar
+			r = ' '
+		case !unicode.IsGraphic(r) && !draws(base, r):
+			r = unicode.ReplacementChar
 		}
-		return r
-	}, value))
+		line.WriteRune(r)
+		if !unicode.IsMark(r) {
+			base = r
+		}
+	}
+	value = strings.TrimSpace(line.String())
 	if runes := []rune(value); len(runes) > limit {
 		value = string(runes[:limit])
 	}
@@ -597,15 +602,34 @@ func OneLine(b Boundary, value string, limit int) string {
 	return Neutralise(b, value)
 }
 
+// draws is whether r, a rune with no glyph of its own, changes what a reader sees
+// behind base and its marks. A sign that stands around a number does, as Arabic has
+// them. So does a joiner, in the many alphabets that write two letters as one or keep
+// them apart, as Persian and Hindi do, and in a picture that is made of two. Behind
+// Latin, Greek and Cyrillic letters it only hides, and behind all else in ASCII.
+func draws(base, r rune) bool {
+	switch {
+	case unicode.Is(unicode.Prepended_Concatenation_Mark, r):
+		return true
+	case !unicode.Is(unicode.Join_Control, r) || base <= unicode.MaxASCII:
+		return false
+	}
+	return unicode.In(base, unicode.L, unicode.S) && !unicode.In(base, unicode.Latin, unicode.Greek, unicode.Cyrillic)
+}
+
 // Quoted is [OneLine] in quotes, which say where a value ends that could read as
-// the engine's own words, "" for nothing to show.
+// the engine's own words, "" for nothing to show. A quote or a backslash in it is
+// escaped, and nothing else has to be behind [OneLine]: strconv would spell out a
+// joiner too.
 func Quoted(b Boundary, value string, limit int) string {
 	shown := OneLine(b, value, limit)
 	if shown == "" {
 		return ""
 	}
-	return strconv.QuoteToGraphic(shown)
+	return `"` + inQuotes.Replace(shown) + `"`
 }
+
+var inQuotes = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // Place is on, the part of an item a comment was written on, as [Quoted] shows it.
 func Place(b Boundary, on string) string {

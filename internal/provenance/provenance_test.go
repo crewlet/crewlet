@@ -189,6 +189,36 @@ func TestALabelCannotBreakTheOpeningLine(t *testing.T) {
 	}
 }
 
+// A NAME IN A LINE OF THE ENGINE'S OWN STANDS THERE AS ITS OWNER WRITES IT. A rune
+// with no glyph shows as U+FFFD, since it hides what a reader sees. But a joiner is
+// how many a Persian or Hindi name is written, and what makes one picture of two:
+// anything in its place would break them apart. A Latin letter needs none, whatever
+// marks it has, so a name that looks like another one doesn't pass for it.
+//
+// Mutation: show every joiner as U+FFFD, keep one behind any letter, or have strconv
+// quote the name, which spells a joiner out.
+func TestANameStandsInALineAsItIsWritten(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{
+		"\u0639\u0644\u06cc\u200c\u0631\u0636\u0627":              "\"\u0639\u0644\u06cc\u200c\u0631\u0636\u0627\"",
+		"\u0932\u0915\u094d\u0937\u094d\u200d\u092e\u0940":        "\"\u0932\u0915\u094d\u0937\u094d\u200d\u092e\u0940\"",
+		"\U0001f469\u200d\U0001f467 \u2764\ufe0f\u200d\U0001f525": "\"\U0001f469\u200d\U0001f467 \u2764\ufe0f\u200d\U0001f525\"",
+		"no. \u0600\u0661":                      "\"no. \u0600\u0661\"", // the sign around a number in Arabic shows
+		"A\u200dda \u200cL.\u200d+\u200d":       "\"A\ufffdda \ufffdL.\ufffd+\ufffd\"",
+		"J\u00fc\u200crgen Jo\u0308\u200drg":    "\"J\u00fc\ufffdrgen Jo\u0308\ufffdrg\"",
+		"\u0410\u200d\u0434\u0430 \u0391\u200c": "\"\u0410\ufffd\u0434\u0430 \u0391\ufffd\"",
+		"\u06cc\u200c\u200d\u062e":              "\"\u06cc\u200c\ufffd\u062e\"", // the second of two joins nothing
+		"a\u200bb\u00ad\u202e\U000e0041\ue000":  "\"a\ufffdb\ufffd\ufffd\ufffd\ufffd\"",
+		`Ada "the first" \o/`:                   `"Ada \"the first\" \\o/"`,
+		" Ada\nLove\u2028lace\t":                "\"Ada Love lace\"",
+		"\t \n":                                 "",
+	} {
+		if got := Quoted(fixed, value, 100); got != want {
+			t.Errorf("%+q stands there as %+q, want %+q", value, got, want)
+		}
+	}
+}
+
 // TestAFenceIsNeverWrittenWithoutAnUnguessableToken: a caller that passes no
 // boundary, or a malformed one, still gets a fence a guess cannot close.
 func TestAFenceIsNeverWrittenWithoutAnUnguessableToken(t *testing.T) {

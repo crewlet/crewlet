@@ -594,6 +594,25 @@ func TestNothingAStrangerChoseBeginsALine(t *testing.T) {
 	}
 }
 
+// A NAME AND A SUBJECT REACH THE AGENT AS THEY ARE WRITTEN, with the joiners that the letters of many
+// an alphabet need. Anything in the place of one would break a word in two.
+//
+// Mutation: have the engine's lines show a joiner as a sign that hides something.
+func TestANameReachesTheAgentAsItIsWritten(t *testing.T) {
+	t.Parallel()
+	const name, subject = "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \U0001f469\u200d\U0001f467"
+	m := mail(t)
+	m.ID, m.Party.Name = theEmail, name
+	r := emailwake.Of(m, "x", "")
+	r.Begun = emailwake.BegunWith(email.Message{At: came, Subject: subject}, email.Body{}, false)
+	got := told(t, r)
+	for _, line := range []string{`They call themselves "` + name + `", which nothing proves.`, `with an email about "` + subject + `".`} {
+		if !strings.Contains(got, line) {
+			t.Errorf("the agent is not told %+q, but\n%+q", line, got)
+		}
+	}
+}
+
 // THE REASON IS NEVER ANOTHER SERVER'S WORDS. What the book keeps of an email that did not
 // arrive can be the line somebody's mail server answered with, and none of it reaches the
 // agent, in the wake or in what it reads.
