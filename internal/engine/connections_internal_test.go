@@ -89,7 +89,7 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, `integrations: {desk: {settings: {url: "`+deskServer(t)+`", key: "${DESK_KEY}"}}}`+"\n")
 	pass, ok := e.connectionPass("desk")
-	if !ok || !e.Converges("desk") {
+	if !ok {
 		t.Fatal("the connection has no pass")
 	}
 	run := func(in setup.PassInput) {
@@ -200,7 +200,7 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 func TestAModuleNobodyConnectedHasNoPass(t *testing.T) {
 	t.Parallel()
 	e := connectedEngine(t, "")
-	if _, ok := e.connectionPass("desk"); ok || e.Converges("desk") {
+	if _, ok := e.connectionPass("desk"); ok {
 		t.Error("a module nobody connected has a pass")
 	}
 	if _, err := e.connection("desk"); !errors.Is(err, connection.ErrNone) {

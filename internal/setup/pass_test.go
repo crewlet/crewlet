@@ -26,7 +26,6 @@ type gatePass struct {
 }
 
 func (p *gatePass) Kind() integration.Kind { return p.kind }
-func (p *gatePass) Needs() *Requirement    { return nil }
 
 func (p *gatePass) Run(context.Context, PassInput) ([]integration.Finding, error) {
 	p.mu.Lock()

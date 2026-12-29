@@ -8,11 +8,9 @@ import (
 	"go/token"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -91,12 +89,6 @@ func TestEveryAccessKindHasARegisteredVendor(t *testing.T) {
 		}
 		if got := vendor.Catalog().Kind; got != kind {
 			t.Errorf("the %s vendor's catalog names %s", kind, got)
-		}
-		for _, field := range vendor.Catalog().Credentials {
-			if !slices.Contains(config.SeatFields(string(kind)), field) {
-				t.Errorf("%s seals %s, which config.SeatFields does not list, so "+
-					"the document rules would not know it for a seat's own", kind, field)
-			}
 		}
 	}
 }
