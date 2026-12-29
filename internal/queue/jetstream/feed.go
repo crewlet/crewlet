@@ -289,7 +289,7 @@ func (f *feed) create(ctx context.Context, start uint64) (jetstream.Consumer, er
 	}, func(id string, _ jetstream.Consumer) { f.q.discard(f.stream, f.q.ownConsumer("feed", id)) })
 	if err != nil {
 		return nil, fmt.Errorf("create a stream consumer on %s: %w%s", f.pattern, f.q.brokerFailed(ctx, err),
-			jsprovision.ConsumerLimitCause(f.stream, err))
+			jsprovision.ConsumerRefusal(f.stream, err))
 	}
 	return cons, nil
 }

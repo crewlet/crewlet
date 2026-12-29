@@ -10,15 +10,15 @@ import (
 // THE ANTIGRAVITY CLI HOOK ADAPTER (-adapter agy-hook), a one-shot one: the run
 // directory's `.agents/hooks.json` runs the helper once per firing of its
 // PreInvocation and Stop hooks, the hook's JSON on stdin (measured on 1.5.30).
-// A PreInvocation at or past -step-cap, which counts the run's main-loop
-// requests from 0 (`invocationNum`, carried on across a Stop's continue, an
-// error's too: 0, 1, Stop, 2, measured), ends the turn ([agyCapAnswer]); one
-// after the first takes at the bridge's after-a-batch boundary, as its request
-// follows a step's results; a Stop takes at the finish. The answer goes on
-// stdout, the token on stderr. A PreInvocation under the cap is recorded in
-// -fired ([agyFired]). The engine's own count of the run's steps holds the cap
-// too, never a checkpoint's summary requests, which fire no PreInvocation
-// (measured) and are spend; this is its fast stop.
+// A PreInvocation at or past -step-cap ends the turn ([agyCapAnswer]), by the more
+// of two counts of the run's main-loop requests: agy's own from 0 (`invocationNum`,
+// carried on across a Stop's continue, an error's too: 0, 1, Stop, 2, but started
+// over in a turn agy opens itself, measured), and those under the cap recorded in
+// -fired ([agyFired]). One after the first takes at the bridge's after-a-batch
+// boundary, as its request follows a step's results; a Stop takes at the finish.
+// The answer goes on stdout, the token on stderr. The engine's own count of the
+// run's steps holds the cap too, never a checkpoint's summary requests, which fire
+// no PreInvocation (measured) and are spend; this is its fast stop.
 
 // agyInputBytes bounds the hook's input read: ids, paths, the model's name and
 // the turn's last user input, which is the brief.
@@ -29,8 +29,14 @@ type agyHookInput struct {
 	Event      string `json:"hookEventName"`
 	Invocation int    `json:"invocationNum"`
 	FullyIdle  bool   `json:"fullyIdle"`
+	Ended      string `json:"terminationReason"`
 	Transcript string `json:"transcriptPath"`
 }
+
+// agySaidAll is the `terminationReason` of a turn its agent ended, the one after which
+// Antigravity CLI opens another on a message that waits: after one that failed it opens
+// none, and leaves neither (measured on 1.5.30 and 1.6.4).
+const agySaidAll = "NO_TOOL_CALL"
 
 // agyCapWords is the error the cap's stop writes, which 1.5.30 hands on as its
 // result's error: internal/sandbox/executor's agyCapWords, which reads it.
@@ -44,6 +50,11 @@ var agyCapAnswer = func() string {
 		"terminationBehavior": "terminate"})
 	return string(answer) // strings alone cannot fail to encode
 }()
+
+// agyLets is a Stop's answer that changes nothing and lets agy open its agent's turn
+// itself. AN ANSWER, NOT SILENCE: the run's script keeps the record of a rest whose
+// Stop said nothing, and ends the run on it (internal/sandbox/executor's agyRests).
+const agyLets = "{}"
 
 // runAgyHook is one firing: the exit status, the answer on stdout and the
 // take's token on stderr. Every failure exits 0 with nothing on stdout, so the
@@ -68,9 +79,15 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 		logger.Print("the hook's input is not the JSON object Antigravity CLI hands a hook")
 		return exitDone
 	}
-	if in.Event == "PreInvocation" && f.stepCap > 0 && in.Invocation >= f.stepCap {
-		_, _ = io.WriteString(stdout, agyCapAnswer)
-		return exitDone
+	if in.Event == "PreInvocation" && f.stepCap > 0 {
+		made := 0
+		if f.fired != "" {
+			made, _ = agyFirings(f.fired) // unread, agy's own count stands
+		}
+		if max(in.Invocation, made) >= f.stepCap {
+			_, _ = io.WriteString(stdout, agyCapAnswer)
+			return exitDone
+		}
 	}
 	if in.Event == "PreInvocation" && f.fired != "" {
 		if err = agyFired(f.fired); err != nil {
@@ -118,12 +135,22 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	if in.Event != "Stop" || !hookHoldWired(f) {
 		return exitDone
 	}
-	// TELLS IS FALSE: agy opens a turn as a background command ends (measured),
-	// but not while its agent rests in this hook, so the engine says it. Its
-	// `end` needs no mark: the hook answers nothing, the run's script keeps the
-	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
-	word, said := ask.ask(ctx, f, cfg, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look, left)
+	// AGY TELLS ITS AGENT ITSELF, opening a turn, but only once this hook returns
+	// ([agyWatch.asked]). Where it would open none, or one with no steps to act in, an
+	// end that waits is reported untold, for the engine to say.
+	watch := newAgyWatch(in.Transcript, in.FullyIdle, f.pointer)
+	look := watch.look
+	if in.Ended == agySaidAll && !fewerSteps(ctx, left, toldSteps) {
+		look = watch.asked
+	}
+	g := f
+	g.tells = true
+	word, said := ask.ask(ctx, g, cfg, stderr, "agy-hook", look, left)
 	switch {
+	case word.Do == doLet:
+		if _, err = io.WriteString(stdout, agyLets); err == nil {
+			ask.given(ctx, f, said, stderr)
+		}
 	case word.Do == doNote && word.note.write(stdout, stderr):
 		ask.given(ctx, f, said, stderr)
 	case word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0):

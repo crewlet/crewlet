@@ -31,7 +31,7 @@ func theListFindsWhatAFilterNames(w *world) {
 	w.pass(time.Minute)
 	large := w.mail(eve, "ben")
 	large.Copy += string(make([]byte, 5000))
-	large.SPF = false
+	large.SPF, large.Own = false, false
 	second := w.accepted(w.take(fine(large)))
 	w.pass(time.Minute)
 	refused := w.take(says(w.mail(eve, "maya"), email.WordSpam))
@@ -91,8 +91,9 @@ func theListFindsWhatAFilterNames(w *world) {
 	}
 }
 
-// PORT 25 IS SEEN TO BE OPEN BY AN EMAIL THAT ITS WRITER'S OWN SERVER BROUGHT, also by one that a
-// rule refused. Another server can bring a signed one, and an email of an agent's shows nothing.
+// PORT 25 IS SEEN TO BE OPEN BY AN EMAIL THAT A SERVER OF ITS WRITER'S DOMAIN BROUGHT, also where it
+// can be a copy, and by one that a rule refused. Any server can bring a signed one, and an email of
+// an agent's shows nothing.
 func theWayInIsSeen(w *world) {
 	seen := func(what string, want time.Time) {
 		w.Helper()
@@ -105,13 +106,15 @@ func theWayInIsSeen(w *world) {
 	seen("an empty book", time.Time{})
 	signed := func(from email.Party) email.Arrival {
 		a := w.mail(from, "maya")
-		a.SPF = false
+		a.SPF, a.Own = false, false
 		return a
 	}
 	w.accepted(w.take(fine(signed(eve))))
 	seen("a signature alone", time.Time{})
 	w.pass(time.Minute)
-	first := w.taken(tom, "maya")
+	sentOn := w.mail(tom, "maya")
+	sentOn.Own = false
+	first := w.accepted(w.take(fine(sentOn)))
 	seen("SPF", first.At)
 	w.pass(time.Minute)
 	w.answered(first)

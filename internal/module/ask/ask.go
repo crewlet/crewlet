@@ -67,7 +67,7 @@ const (
 	DoTrip     Do = "trip"
 	DoTripBack Do = "trip_back"
 
-	// DoChatThread is what was said in a thread of the company's chat ([Asker.ChatThread]).
+	// DoChatThread is what was said in a thread people talk in there ([Asker.ChatThread]).
 	DoChatThread Do = "chat_thread"
 
 	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the
@@ -321,12 +321,17 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMessage, answer answers) error {
 	bounded, cancel := context.WithTimeout(ctx, calls.may.within)
 	defer cancel()
+	calls.silence.over = bounded.Done()
 	said, err := a.Runner.Run(bounded, a.Program, asked, calls)
 	switch {
 	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
-		return a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
+		slow := a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
+		if no := calls.silence.atEnd(); no != nil {
+			return &Unreached{Err: slow, No: no}
+		}
+		return slow
 	case err != nil:
-		return a.heard(ctx, do, &calls.may, err)
+		return a.heard(ctx, do, calls, err)
 	}
 	if err := jsonv2.Unmarshal(said, answer, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return a.fault(host.Broke, "its answer to %q is not in the shape of one: %s", do, calls.may.quiet(err.Error()))
@@ -340,16 +345,21 @@ func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMess
 // heard is why a run came to nothing, in words that may be shown. What the program
 // wrote to its standard error is for the log alone, and all its words there are at
 // debug ([logging]).
-func (a *Asker) heard(ctx context.Context, do Do, may *allowed, err error) error {
+func (a *Asker) heard(ctx context.Context, do Do, calls *calls, err error) error {
 	run, ok := errors.AsType[*host.RunError](err)
 	if !ok {
 		return err
 	}
+	may := &calls.may
 	log.WarnContext(ctx, "module_program_failed", "connection", a.Connection, "do", do, "reason", run.Reason,
 		"hint", "its own words are in this node's log at debug, as module_program_failed_why")
 	why := may.quiet(run.Why)
 	log.DebugContext(ctx, "module_program_failed_why", "connection", a.Connection, "do", do, "why", why, "said", may.quiet(run.Said))
-	return a.fault(run.Reason, "%s", Said(why))
+	fault := a.fault(run.Reason, "%s", Said(why))
+	if no := calls.silence.behind(run.Why); no != nil {
+		return &Unreached{Err: fault, No: no}
+	}
+	return fault
 }
 
 // Said is a program's sentence as it may be shown: one line, without what nobody sees,
@@ -357,7 +367,7 @@ func (a *Asker) heard(ctx context.Context, do Do, may *allowed, err error) error
 func Said(s string) string { return said(s, maxSaid) }
 
 // fault is a run that came to nothing in a way only its asker sees.
-func (a *Asker) fault(r host.Reason, format string, args ...any) error {
+func (a *Asker) fault(r host.Reason, format string, args ...any) *host.RunError {
 	return &host.RunError{Module: a.Program.Module, Reason: r, Why: fmt.Sprintf(format, args...)}
 }
 

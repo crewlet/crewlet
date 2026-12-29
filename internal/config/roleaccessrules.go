@@ -91,7 +91,6 @@ func (c *Company) validateSeatBlocks() error {
 		}
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
-		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
 	}
 	return p.err()
@@ -101,11 +100,6 @@ func (c *Company) validateSeatBlocks() error {
 // work without, where there is one: Jira's and Confluence's sites, which the
 // engine's own tools read (a Data Center site included, whose seats'
 // credentials are external, D4b), and the company's SSH block.
-//
-// GOOGLE CLOUD NEEDS NONE OF ITS OWN: where the engine provisions it the company
-// block is there by definition ([Company.SeatCredentialMode]), and where it does
-// not, an agent's account was made outside Crewlet and is bound to its tool from
-// the seat alone.
 func (c *Company) connected(lane string) bool {
 	in := c.Integrations
 	switch lane {

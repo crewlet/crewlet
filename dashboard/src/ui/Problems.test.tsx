@@ -307,3 +307,13 @@ test("a chip takes the punctuation around it, and the words keep the rest", () =
   render(<span data-testid="said">{nodes}</span>);
   expect(screen.getByTestId("said").textContent).toBe(sentence.replace(/`/g, ""));
 });
+
+// A NAME ON THE APP'S SCREEN IN BOLD, as a module's program writes one in what to do, is
+// drawn as a step's is. Mutation: leave it to the prose, and the asterisks are on the page.
+test("a name in bold is drawn as the app's own, a menu path level by level", () => {
+  render(<p>{marked("Press **Copy** on **Settings > API keys**, not ** or 2 * 3.")}</p>);
+  expect(screen.getByText("Copy").closest(".crewlet-vendor-ui")).toBeTruthy();
+  const levels = screen.getByText("API keys").closest(".crewlet-vendor-ui");
+  expect(levels?.querySelectorAll(".crewlet-vendor-ui__level")).toHaveLength(2);
+  expect(document.body.textContent).toContain(", not ** or 2 * 3.");
+});

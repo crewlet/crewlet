@@ -99,7 +99,7 @@ func (b *askedBook) takes(t *testing.T, from string, bySPF bool, to ...string) e
 	}
 	b.asked++
 	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: writer}, Copy: fmt.Sprint("Text ", b.asked)},
-		With: "prompt 1", SPF: bySPF, Kind: email.KindMail, MessageID: uuid.NewString() + "@client.example", Original: strings.NewReader("text"),
+		With: "prompt 1", SPF: bySPF, Own: bySPF, Kind: email.KindMail, MessageID: uuid.NewString() + "@client.example", Original: strings.NewReader("text"),
 		Size: 4, Word: email.WordFine, Looks: []email.Look{{Entry: "big", Word: email.WordFine}}}
 	for _, agent := range to {
 		a.To = append(a.To, email.Target{Agent: agent})

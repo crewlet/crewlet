@@ -38,6 +38,8 @@
   - `internal/engine.TestWhatComesNextForANodeThatGoes`
   - `internal/engine.TestWhatComesNextForANodeThatComesBack`
   - `internal/engine.TestWhatRemovingANodeComesTo`
+  - `internal/engine.TestNoNodeGoesByWhoseCopyAnotherGoes`
+  - `internal/engine.TestWhatARemovedServerLeavesIsSeenToAtOnce`
   - `internal/engine.TestNobodyStartsANodeThatIsToStayOut`
   - `internal/engine.TestARemovedNodeIsNotReadmittedToTheLogsAlone`
   - `internal/engine.TestOnlyARemovalThatSomebodyCanSeeToIsSaidToWait`
@@ -69,12 +71,14 @@ whose copy of them hasn't caught up, or which they count no more, leaves it to a
 that may lead is known to be whole, and until each server that could be given it keeps a tenth of
 what it may store free, as a copy that is made does
 ([ADR-3988](3988-what-the-whole-fleet-has-one-value-of-is-a-record-and-one-duty-brings-the-streams-to-it.md)).
-One that nobody else can take, as in a fleet of three, stays until the node goes down.
+One that nobody else can take, as in a fleet of three, stays until the node goes down. Its stream is
+kept in one copy less from then on, until there is another server.
 
 **What the company can't do without is refused, and looked at again at each step**: a node without
-which fewer than two are left to keep the company's data, too few of the broker's servers run to
-decide anything, or none does the fleet's own work. Nothing gets past that, since nobody would be
-left to finish the removal or to take it back. Whoever is being removed counts as gone already.
+which fewer than two are left to keep the company's data, or fewer copies of it than one of them
+needs, too few of the broker's servers run to decide anything, or none does the fleet's own work.
+Nothing gets past that, since nobody would be left to finish the removal or to take it back. Whoever
+is being removed counts as gone already.
 
 **What the company would lose with it takes a word for that loss.** There are two. A role that only
 this node has is given up by `without_roles`, and what a node that is down may have alone, a stream

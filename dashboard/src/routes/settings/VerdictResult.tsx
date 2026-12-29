@@ -1,16 +1,19 @@
 /**
- * What a credential check found, wherever one reports back: a connect form's
- * Test control and an agent's pasted token. One renderer, so every vendor's
- * answer reads the same way.
+ * What a credential check found, for every form with a Test control. One
+ * renderer, so every vendor's answer reads the same way.
  */
-import { Callout, DescriptionList, StatusDot } from "@crewlethq/ui";
+import { Callout, DescriptionList, Disclosure, StatusDot } from "@crewlethq/ui";
 import type { SetupVerdict, VerifyOutcome } from "~/protocol/index.ts";
 import { marked } from "~/ui/Problems.tsx";
 import "~/styles/integrations.css";
 
-/** The outcome's tone. A refusal is never drawn as success, nor an outage as a refusal. */
+/**
+ * The outcome's tone. A refusal is never drawn as success, nor an outage as a
+ * refusal, and what works in part is not the green of what works.
+ */
 const VERDICT_TONE: Record<VerifyOutcome, "success" | "danger" | "warning" | "neutral"> = {
   works: "success",
+  partly: "warning",
   refused: "danger",
   unreachable: "warning",
   unchecked: "neutral",
@@ -18,26 +21,20 @@ const VERDICT_TONE: Record<VerifyOutcome, "success" | "danger" | "warning" | "ne
 
 /**
  * Its answer, what it read as pairs, and each thing to act on as its own
- * callout. None of it waits behind a disclosure, because a risk that has to be
- * opened to be read is one that goes unread.
- *
- * TWO SIBLINGS OF WHATEVER HOLDS IT, in `.int-key-check`: the answer beside a
- * control if there is one, and the rest on a line of its own, so a long result
- * never moves the control.
+ * callout. None of that waits behind a disclosure, because a risk that has to be
+ * opened to be read is one that goes unread. What a program or a network said,
+ * word for word, does ([WordForWord]): the answer already says what it comes to.
  */
 export function VerdictResult({ verdict }: { verdict: SetupVerdict }) {
   const facts = verdict.facts ?? [];
   const warnings = verdict.warnings ?? [];
   return (
     <>
-      {/* THE ANSWER WRAPS rather than being cut: on a narrow pane it is the
-          one line under the button that has to be read whole. */}
-      <span className="int-verdict-status">
-        <StatusDot tone={VERDICT_TONE[verdict.outcome] ?? "neutral"} wrap>
-          {verdict.summary}
-        </StatusDot>
-      </span>
-      {(facts.length > 0 || warnings.length > 0) && (
+      {/* THE ANSWER WRAPS rather than being cut, since it has to be read whole. */}
+      <StatusDot tone={VERDICT_TONE[verdict.outcome] ?? "neutral"} wrap>
+        {verdict.summary}
+      </StatusDot>
+      {(facts.length > 0 || warnings.length > 0 || verdict.said) && (
         <div className="int-verdict">
           {/* A VALUE IS DRAWN AS IT CAME, because it is not a sentence the engine
               wrote: an address must not be read as a config path, and a vendor's
@@ -55,8 +52,18 @@ export function VerdictResult({ verdict }: { verdict: SetupVerdict }) {
               <span className="int-verdict-action">{marked(w.action, "inherit")}</span>
             </Callout>
           ))}
+          {verdict.said && <WordForWord said={verdict.said} />}
         </div>
       )}
     </>
+  );
+}
+
+/** What a program or a network said of a failure, word for word, folded away under what it comes to. */
+export function WordForWord({ said }: { said: string }) {
+  return (
+    <Disclosure title="Details" size="compact" flush headingLevel="none">
+      <p className="mono int-said-words">{said}</p>
+    </Disclosure>
   );
 }

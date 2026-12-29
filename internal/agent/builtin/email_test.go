@@ -96,12 +96,14 @@ func receiverAt(_ context.Context, to mailtext.Address) (email.Party, error) {
 }
 
 // mailRequesters are whom a turn can work for there, beside those of [codeRequesters]: lena, who
-// leads nobody.
+// leads nobody, and has an account.
 func mailRequesters() requesters {
 	all := codeRequesters()
-	all["lena"] = iam.Principal{Kind: iam.KindPerson, Login: "lena@example.com", Seat: "lena", Stage: iam.StageActive, Grants: iam.Apps}
+	all["lena"] = iam.Principal{Kind: iam.KindPerson, ID: lenasAccount, Login: "lena@example.com", Seat: "lena", Stage: iam.StageActive, Grants: iam.Apps}
 	return all
 }
+
+var lenasAccount = uuid.MustParse("0198f2a4-6c1e-7d3a-9b52-4f8e0c7a1d63")
 
 // signUpsAt gives an agent an address at each of sites.
 func signUpsAt(sites ...string) func(context.Context, string, string) (string, []string, error) {
@@ -307,7 +309,7 @@ func (m *mails) written(who email.Who, text string, agents ...string) email.Arri
 	m.came++
 	subject := fmt.Sprintf("Subject %d", m.came)
 	a := email.Arrival{Case: email.Case{Writer: partyOf(m.T, who), Copy: "\u27e6subject\u27e7 " + subject + "\n\n\u27e6text\u27e7\n" + text},
-		With: "prompt 1, model a, model b", SPF: true, Kind: email.KindMail, Subject: subject, MessageID: fmt.Sprintf("%d@client.example", m.came),
+		With: "prompt 1, model a, model b", SPF: true, Own: true, Kind: email.KindMail, Subject: subject, MessageID: fmt.Sprintf("%d@client.example", m.came),
 		Date: time.Now().UTC(), Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine,
 		Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 	for _, agent := range agents {
@@ -407,23 +409,22 @@ func (m *mails) leaves(id uuid.UUID, o email.Outcome) {
 	m.must(m.End(m.Context(), id, "the delivery", o))
 }
 
-// turnOf is a turn of agent-cto's that these emails of one conversation started, as the
-// engine makes one. One of its own is there because of what became of it.
+// turnOf is a turn of agent-cto's that these emails of one conversation started, for whom their wakes
+// say. One of its own is there because of what became of it.
 func (m *mails) turnOf(by ...email.Message) *turnctx.Turn {
 	m.Helper()
 	turn := turnFor(m.T, "agent-cto")
 	turn.Seen = turnctx.NewSeen()
 	turn.ConversationKey = types.EmailConversation(by[0].Thread)
-	switch {
-	case by[0].Party.Who == email.WhoOutsider:
-		turn.WorkingFor = types.OutsiderOf(by[0].Thread)
-	case by[0].Party.Who == email.WhoPerson && by[0].Out:
-		turn.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: by[0].Party.Seat}
-	case by[0].Party.Who == email.WhoPerson:
-		turn.Requester = by[0].Party.Seat
-	}
 	for _, e := range by {
-		turn.WakeIDs = append(turn.WakeIDs, emailwake.WakeID(emailwake.Of(e, "", "")).String())
+		r := emailwake.Of(e, "", "")
+		r.Account = "the one in " + e.Party.Seat
+		w, err := emailwake.Encode(r)
+		m.must(err)
+		wakes, err := emailwake.Parser{}.Parse(m.Context(), w, nil)
+		m.must(err)
+		turn.WakeIDs = append(turn.WakeIDs, wakes[0].WakeID.String())
+		turn.Requester, turn.WorkingFor = wakes[0].Writer.Seat, wakes[0].Writer.WorkingFor
 	}
 	return turn
 }
@@ -585,12 +586,12 @@ func TestAnAnswerGoesOnlyToWhoWrote(t *testing.T) {
 		}, tools.RefusalInvalid, "about no email, so there is nobody to answer"},
 		"another agent's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
-		}, "", "Nothing is sent"},
+		}, tools.RefusalForbidden, "is another agent's, who alone writes in it"},
 		"another agent's email, handed on": {func(m *mails) *turnctx.Turn {
 			turn := m.turnOf(m.takes(m.written(email.WhoOutsider, "x", "agent-ceo")))
 			turn.ConversationKey = "worklet:ENG-1"
 			return turn
-		}, tools.RefusalForbidden, "to another agent, who alone can answer them"},
+		}, tools.RefusalForbidden, "is another agent's, who alone writes in it"},
 		"a system's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.comes(email.WhoSystem, "x"))
 		}, tools.RefusalForbidden, "A system or a site that the company listed sent this email, and nobody reads an answer to it"},

@@ -123,9 +123,8 @@ type mailTalk struct {
 }
 
 // mailThread is the conversation that a turn is about: that of the outsider it works for, and
-// otherwise the one that an email started it in. itsOwn is whether an email of it started the
-// turn. It didn't where the turn is handed work back that it gave to a colleague for whoever
-// wrote.
+// otherwise the one that it stands in. itsOwn is whether it stands in that one. It doesn't where
+// the turn is handed work back that it gave to a colleague for whoever wrote.
 func mailThread(turn *turnctx.Turn) (thread uuid.UUID, itsOwn, ok bool) {
 	begun, isBegun := types.EmailThread(turn.ConversationKey)
 	if thread, ok = turn.WorkingFor.Outsider(); ok {
@@ -157,10 +156,18 @@ func (d EmailDeps) talk(ctx context.Context, turn *turnctx.Turn, tool string) (m
 	if t.emails, t.more, err = d.Book.List(ctx, filter); err != nil {
 		return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", "Nothing was sent or changed."))
 	}
-	if len(t.emails) == 0 && !itsOwn {
-		return no(refused(tools.RefusalForbidden, tool+" didn't run: you have no email of whoever this work is for. They wrote "+
-			"to another agent, who alone can answer them, or somebody deleted the email. Say what you found out where you were "+
-			"asked."))
+	if len(t.emails) == 0 {
+		if itsOwn { // or that of the agent that called this one into a meet
+			all, _, err := d.Book.List(ctx, email.Filter{Thread: t.thread, Kinds: shownKinds, UpToDate: true})
+			if err != nil {
+				return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", "Nothing was sent or changed."))
+			}
+			itsOwn = len(all) == 0
+		}
+		if !itsOwn {
+			return no(refused(tools.RefusalForbidden, tool+" didn't run: the conversation that this work is about is another "+
+				"agent's, who alone writes in it, or somebody deleted the email. Say what you found out where you were asked."))
+		}
 	}
 	for _, m := range t.emails {
 		is := func(id string) bool {
@@ -362,6 +369,9 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
+		if draft.For, draft.ForAccount, err = t.deps.worksFor(ctx, turn); err != nil {
+			return nodeFailure(ctx, tool, err, "Could not tell whom this turn works for", "Nothing was sent."), nil
+		}
 	}
 	stands, err := t.deps.Book.Write(ctx, draft)
 	switch {
@@ -709,6 +719,9 @@ func (t *closeEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 	switch {
 	case len(talk.emails) == 0:
 		return jsonResult(emailDeleted)
+	case !talk.isTheirs(turn):
+		return refused(tools.RefusalConflict, tool+": nothing was changed. This turn is about an email that you wrote first, and "+
+			"nobody has to answer that. An email of theirs starts a turn of its own. Close it there."), nil
 	case !ok:
 		return refused(tools.RefusalConflict, sentence(tool+": nothing was changed. You haven't read the email that you would close.",
 			ifOffers(ctx, ReadEmailTool, "Read the conversation with "+ReadEmailTool+" first."))), nil

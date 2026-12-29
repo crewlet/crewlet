@@ -676,15 +676,15 @@ func (f *filler) company() *config.Company {
 	c.MCPServers[0].Name = f.label()
 	c.MCPServers[0].Shared = org.On()
 	c.MCPServers[0].Access = nil
-	c.Tracker.Backend = config.TrackerJira
-	c.Knowledge.Backend = config.KnowledgeConfluence
-	c.Chat.Backend = config.ChatVendor
+	c.Tracker.Backend = "acme_tracker"
+	c.Knowledge.Backend = "acme_shelf"
+	c.Chat.Backend = "acme_lounge"
 	// THE CODE BLOCK IS GUARDED and filled above, its backend named with the
 	// rest of it, so its one resolved fact must reach the answer while every
 	// repository, owner, rule and limit filled beside it reaches nothing.
 	c.Code.Backend = config.CodeGitlet
 	f.publicValues = append(f.publicValues,
-		`"tracker":"jira"`, `"knowledge":"confluence"`, `"chat":"vendor"`, `"code":"gitlet"`)
+		`"tracker":"vendor"`, `"knowledge":"vendor"`, `"chat":"vendor"`, `"code":"gitlet"`)
 	c.Roles = f.seats()
 	c.Units = []config.Unit{f.unit(2)}
 	// Every provider key a seat names is configured, each entry filled with
@@ -1058,12 +1058,12 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 		tracker, knowledge, chat, code string
 	}{
 		{"nothing written", &config.Company{Name: "Acme"}, "worklet", "doclet", "chatlet", "none"},
-		{"the vendor blocks connected", &config.Company{Name: "Acme",
-			Integrations: config.Integrations{
-				Jira:       &config.Jira{URL: "https://jira.example.com"},
-				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
-			}}, "jira", "confluence", "chatlet", "none"},
-		{"a module's chat connected", onTheLounge(t), "worklet", "doclet", "vendor", "none"},
+		{"connections named", &config.Company{Name: "Acme",
+			Tracker:   config.Tracker{Backend: "acme_tracker"},
+			Knowledge: config.Knowledge{Backend: "acme_shelf"},
+			Chat:      config.Chat{Backend: "acme_lounge"},
+		}, "vendor", "vendor", "vendor", "none"},
+		{"a module's chat connected, and not named", onTheLounge(t), "worklet", "doclet", "chatlet", "none"},
 		{"all named none", &config.Company{Name: "Acme",
 			Tracker:   config.Tracker{Backend: config.TrackerNone},
 			Knowledge: config.Knowledge{Backend: config.KnowledgeNone},
@@ -1072,17 +1072,16 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 		{"one of each", &config.Company{Name: "Acme",
 			Tracker:   config.Tracker{Backend: config.TrackerNone},
 			Knowledge: config.Knowledge{Backend: config.KnowledgeDoclet},
-			Chat:      config.Chat{Backend: config.ChatVendor},
+			Chat:      config.Chat{Backend: "acme_lounge"},
 		}, "none", "doclet", "vendor", "none"},
 		// GITLET IS ITS OWN AXIS: run beside a company on vendors
 		// for the tracker and the knowledge base, and never inferred from
 		// them.
 		{"code hosted beside the vendors", &config.Company{Name: "Acme",
-			Code: config.Code{Backend: config.CodeGitlet},
-			Integrations: config.Integrations{
-				Jira:       &config.Jira{URL: "https://jira.example.com"},
-				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
-			}}, "jira", "confluence", "chatlet", "gitlet"},
+			Code:      config.Code{Backend: config.CodeGitlet},
+			Tracker:   config.Tracker{Backend: "acme_tracker"},
+			Knowledge: config.Knowledge{Backend: "acme_shelf"},
+		}, "vendor", "vendor", "chatlet", "gitlet"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1233,14 +1232,7 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 	t.Parallel()
 	for _, b := range config.TrackerBackends {
 		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
-			Company: companySource(t, &config.Company{Name: "Acme",
-				Tracker: config.Tracker{Backend: b},
-				Integrations: config.Integrations{Jira: func() *config.Jira {
-					if b == config.TrackerJira {
-						return &config.Jira{URL: "https://jira.example.com"}
-					}
-					return nil
-				}()}}),
+			Company: companySource(t, &config.Company{Name: "Acme", Tracker: config.Tracker{Backend: b}}),
 		}}), overviewReader)
 		if got.Services == nil || got.Services.Tracker != string(b) {
 			t.Errorf("a company running tracker %q is projected as %+v", b, got.Services)
@@ -1250,20 +1242,14 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 	// reader's.
 	if got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, &config.Company{Name: "Acme", Tracker: config.Tracker{Backend: "acme_tracker"},
-			Knowledge: config.Knowledge{Backend: "acme_shelf"}}),
-	}}), overviewReader); got.Services == nil || got.Services.Tracker != api.VendorService || got.Services.Knowledge != api.VendorService {
-		t.Errorf("a company whose tracker and wiki are connections is projected as %+v", got.Services)
+			Knowledge: config.Knowledge{Backend: "acme_shelf"}, Chat: config.Chat{Backend: "acme_lounge"}}),
+	}}), overviewReader); got.Services == nil || got.Services.Tracker != api.VendorService ||
+		got.Services.Knowledge != api.VendorService || got.Services.Chat != api.VendorService {
+		t.Errorf("a company whose tracker, wiki and chat are connections is projected as %+v", got.Services)
 	}
 	for _, b := range config.KnowledgeBackends {
 		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
-			Company: companySource(t, &config.Company{Name: "Acme",
-				Knowledge: config.Knowledge{Backend: b},
-				Integrations: config.Integrations{Confluence: func() *config.Confluence {
-					if b == config.KnowledgeConfluence {
-						return &config.Confluence{URL: "https://wiki.example.com"}
-					}
-					return nil
-				}()}}),
+			Company: companySource(t, &config.Company{Name: "Acme", Knowledge: config.Knowledge{Backend: b}}),
 		}}), overviewReader)
 		if got.Services == nil || got.Services.Knowledge != string(b) {
 			t.Errorf("a company running knowledge %q is projected as %+v", b, got.Services)
@@ -1339,16 +1325,16 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 		MCPServers: []config.MCPServer{
 			{Name: "github", Shared: org.Off(), Access: &config.MCPAccess{Units: []string{"Engineering"}}},
 			{Name: "search"},
-			{Name: "jira", Shared: org.Off(), Access: &config.MCPAccess{Seats: []string{"cto"}}},
+			{Name: "tracker", Shared: org.Off(), Access: &config.MCPAccess{Seats: []string{"cto"}}},
 		},
 		Roles: []config.Role{
 			{
 				Name: "CTO", LLM: config.PhaseLLM{Default: config.ProviderKeys{"fast"}, Review: config.ProviderKeys{"fast"}},
 				LLMReview:   config.ProviderKeys{"big", "fast"},
 				TokenBudget: config.TokenBudget{Day: ceiling(2_000_000)},
-				MCPEnv:      org.MCPEnv{"jira": {"JIRA_TOKEN": "${CTO_JIRA}"}},
+				MCPEnv:      org.MCPEnv{"tracker": {"TRACKER_TOKEN": "${CTO_TRACKER}"}},
 			},
-			{Name: "Founder", Kind: org.KindHuman, Contact: &org.HumanContact{AtlassianAccountID: "acc-founder"}},
+			{Name: "Founder", Kind: org.KindHuman},
 		},
 		Units: []config.Unit{{
 			Name:   "Engineering",
@@ -1400,9 +1386,9 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 				"review":  {"big", "fast"},
 				"execute": {"fast"}, "intake": {"fast"},
 			},
-			// jira's grant names it; github's names a unit it does not
+			// tracker's grant names it; github's names a unit it does not
 			// sit in. Declaration order, builtins first.
-			tools: []string{"builtin", "mcp:search", "mcp:jira", "mcp:desk"},
+			tools: []string{"builtin", "mcp:search", "mcp:tracker", "mcp:desk"},
 		},
 		{
 			seat: "SRE",
@@ -1476,7 +1462,7 @@ func TestTheOrgProjectionPublishesHowEachAgentIsDrawn(t *testing.T) {
 			{Name: "CTO", Avatar: &config.RoleAvatar{Character: "hexlet", Color: config.AvatarCyan}},
 			{Name: "PM", Avatar: &config.RoleAvatar{Color: config.AvatarRose}},
 			{Name: "SWE"},
-			{Name: "Founder", Kind: org.KindHuman, Contact: &org.HumanContact{AtlassianAccountID: "acc-founder"}},
+			{Name: "Founder", Kind: org.KindHuman},
 		},
 	}
 	a := newApp(t, api.Options{

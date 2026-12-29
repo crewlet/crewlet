@@ -89,6 +89,10 @@
 // comes ([Returned]), only where a copy of that one may have arrived, and once. No address is
 // given up but the one that the notice names.
 //
+// WHOEVER HAS WRITTEN IN THE THREAD THAT AN AGENT BEGAN HAS ITS EMAIL. So no notice ends that one any
+// more, nor does their server's no to a second copy. Its news is for whoever asked for the email, and
+// starts a turn in the session that holds what the receiver wrote: the receiver is not to bring it about.
+//
 // # New writers
 //
 // AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can
@@ -102,6 +106,11 @@
 // A thread belongs to one agent and to one address as one kind of writer, since the agent's
 // session goes on by it. Naming an email of a thread is not enough to join it: whoever was
 // forwarded one has its id too.
+//
+// An email of one of the company's people that comes in twice, sent by them and sent on by
+// somebody, is one of theirs and one of an outsider's ([email.Party.Doubt]). Where theirs is
+// first the copy is the same email again. Where the copy is first theirs is another one, with a
+// thread and an answer of its own: twice is better than an order that nobody works on.
 //
 // # Clocks
 //

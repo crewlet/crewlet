@@ -564,6 +564,9 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 			"revision", req.Revision, "detail", err.Error())
 		return false
 	}
+	if req.Company {
+		return true
+	}
 	// NO SYNC HOLDS IT LONGER than a pass may run, so one still held then is
 	// held by others in turn, each of which reads the saved revision.
 	for waited := time.Duration(0); waited <= setup.PassDeadline; waited += heldRetry {
@@ -596,17 +599,19 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 }
 
 // waitApplied waits until this node runs the fleet's setting for every seat of
-// kind, or [appliedWait] passes.
+// kind, and the company's own where kind is a connection to a module, or
+// [appliedWait] passes.
 func (a *SeatAccessAPI) waitApplied(ctx context.Context, kind integration.Kind) error {
 	fleet, _, err := a.fleet(ctx)
 	if err != nil {
 		return err
 	}
-	want := settingsOf(fleet, kind)
+	want, connected := settingsOf(fleet, kind), fleet.Integrations.Connections[string(kind)]
 	deadline := time.Now().Add(appliedWait)
 	for {
 		if running := a.engine.Company(); running != nil &&
-			equalSettings(settingsOf(running.Config, kind), want) {
+			equalSettings(settingsOf(running.Config, kind), want) &&
+			reflect.DeepEqual(running.Config.Integrations.Connections[string(kind)], connected) {
 			return nil
 		}
 		if time.Now().After(deadline) {

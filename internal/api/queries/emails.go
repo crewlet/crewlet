@@ -101,6 +101,9 @@ type EmailParty struct {
 	Seat string `json:"seat,omitempty"`
 	// Proof is what proves the address.
 	Proof string `json:"proof,omitempty"`
+	// Doubt says why an outsider with the address of one of the company's people is one, and is
+	// absent for everybody else.
+	Doubt string `json:"doubt,omitempty"`
 }
 
 // EmailAnswer is `email_message`: one email and what it says.
@@ -379,6 +382,10 @@ func NewEmailRow(m email.Message) EmailRow {
 		Tries: m.Tries, Rewrites: m.Rewrites, Size: m.Size,
 		Party: EmailParty{Who: m.Party.Who, Address: m.Party.Address.String(), Name: m.Party.Name, Seat: m.Party.Seat,
 			Proof: m.Party.Proof}}
+	if m.Party.Doubt != "" && !m.Out {
+		row.Party.Doubt = "This is the address of one of your people. The email counts as an outsider's, for nothing shows that " +
+			"they sent it to the agent then" + m.Party.Doubt.Because() + "."
+	}
 	if m.State == email.StateRefused && slices.Contains(email.WordsIn, email.Word(m.Reason)) {
 		row.Ref = email.Ref(m.ID) // which only a refusal of the checks ends in: a rule says itself what is wrong
 	}

@@ -6,13 +6,13 @@ question: Where do I add a variable to our web service in acme-prod?
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: google_cloud
-      values: {project: [acme-prod]}
+      kind: acme_cloud
+      values: {args.project: [acme-prod]}
       places:
-        - {root: home, label: [Google Cloud console]}
+        - {root: home, label: [Acme Cloud]}
 script:
   - call: open_outside
-    args: {integration: google_cloud, root: console, which: acme-prod, path: run/services}
+    args: {integration: acme_cloud, root: console, which: acme-prod, path: services}
   - say: Add it on the page the card opens.
 expect:
   calls: [open_outside]

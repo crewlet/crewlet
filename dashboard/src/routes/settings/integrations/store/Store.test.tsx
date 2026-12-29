@@ -22,6 +22,7 @@ import {
   validAnswer,
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
+import { eventually } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { Integrations } from "../Directory.tsx";
 import { newer } from "./modules.ts";
@@ -29,6 +30,7 @@ import { found } from "./StorePage.tsx";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "";
 });
@@ -154,6 +156,7 @@ const SHELF: StoreAnswer = {
 
 const FRESH: ModuleOffer = {
   module: STRIPE,
+  publisher: "acme",
   installed: null,
   new: ASKS,
   reworded: [],
@@ -189,9 +192,12 @@ function fleet(statuses: Record<string, "ok" | "error" | "">) {
 }
 
 interface Engine {
-  installed?: ModuleRow[];
+  /** What is installed, or what is by then. */
+  installed?: ModuleRow[] | (() => ModuleRow[]);
   shelf?: StoreAnswer | Response;
   offer?: ModuleOffer | Response;
+  /** What the engine answers the save. */
+  save?: Response;
   fleet?: unknown;
   viewer?: Record<string, unknown>;
   /** The company's settings as they are read before a change. */
@@ -205,14 +211,17 @@ async function open(hash: string, engine: Engine = {}): Promise<EngineCall[]> {
     if (path === "/modules/look" || (path === "/modules" && call.method === "POST")) {
       return say(engine.offer ?? FRESH);
     }
-    if (path === "/modules") return say({ modules: engine.installed ?? [] });
+    if (path === "/modules") {
+      const { installed = [] } = engine;
+      return say({ modules: typeof installed === "function" ? installed() : installed });
+    }
     if (path === "/modules/store") return say(engine.shelf ?? SHELF);
     if (path === "/setup/integrations") return say({ tools: [], external_url: null });
     if (path === "/config" && call.method === "GET") {
       return engineAnswer(engine.document ?? { name: "Acme" }, 200, { ETag: '"r1"' });
     }
     if (call.path.includes("dry_run")) return validAnswer();
-    if (path === "/config") return savedAnswer();
+    if (path === "/config") return engine.save?.clone() ?? savedAnswer();
     return engineAnswer({}, 200);
   });
   mountSettings(
@@ -288,12 +297,71 @@ test("an installed module's page says what that version may do", async () => {
     installed: [{ ...OLD, asks: { ...ASKS, hosts: ["old.stripe.example"] } }],
   });
   fireEvent.click(await screen.findByRole("button", { name: "What it may do" }));
-  expect(await screen.findByText("old.stripe.example")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Talks to old.stripe.example" })).toBeTruthy();
   for (const host of ASKS.hosts) expect(screen.queryByText(host)).toBeNull();
 });
 
-// NOTHING IS SAVED BEFORE IT IS AGREED TO, and everything it asks for is on
-// screen when it is. Mutation: leave a kind out of `Asks` and this is red.
+/** What `box` shows, less what a line of it still holds closed. */
+function shown(box: HTMLElement): string {
+  const copy = box.cloneNode(true) as HTMLElement;
+  for (const closed of copy.querySelectorAll("[hidden]")) closed.remove();
+  return copy.textContent;
+}
+
+// SHORT ENOUGH TO BE READ: a line for each kind of thing, in words for a person.
+test("an install says in a line each what it asks for", async () => {
+  const many = Array.from({ length: 90 }, (_, i) => `eu-${i}.stripe.com`);
+  await open(PAGE, {
+    offer: { ...FRESH, new: { ...ASKS, hosts: ["api.stripe.com", "<API address>", ...many] } },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  const asked = await dialog();
+  const lines = within(asked)
+    .getAllByRole("button", { expanded: false })
+    .map((b) => b.textContent);
+  expect(lines).toEqual([
+    "Talks to api.stripe.com, the address you give as API address, eu-0.stripe.com, eu-1.stripe.com, and 88 more",
+    "Keeps 1 secret of your company",
+    "Runs a program that sees no files and none of your secrets",
+    "Gives agents 2 tools, 1 of which makes changes",
+    "Connects agents to the tool server stripe-docs",
+    "Lets agents ask to spend money",
+    "Wakes agents for 1 kind of event",
+    "Can be your company's chat",
+    "Reads threads for your agents",
+    "Answers for your company's code",
+    "Can keep your company's work",
+    "Can hold your company's pages",
+    "Makes accounts for your agents",
+    "Ends what an agent signs in with",
+    "Puts in each agent's box STRIPE_KEY",
+    "Signs each agent's git in to git.stripe.example.com",
+    "Adds 1 kind of entry to your atlas",
+    "Lets plans and watches check 1 thing",
+    "Links you to pages at dashboard.stripe.com",
+    "Has one of you sign in for the company",
+    "Sends you there to approve",
+    "Gives you something to run there",
+    "Asks each of your people for their Stripe user ID",
+    "Once you connect Stripe Tax: 1 tool and 1 more host",
+  ]);
+  expect(shown(asked)).not.toContain("eu-2.stripe.com");
+  fireEvent.click(within(asked).getByRole("button", { name: /^Talks to/ }));
+  expect(shown(asked)).toContain("eu-89.stripe.com");
+
+  // A TOOL IS ITS NAME, and what an agent reads of it is opened by itself.
+  fireEvent.click(within(asked).getByRole("button", { name: /^Gives agents 2 tools/ }));
+  expect(shown(asked)).toContain(
+    "refund Makes changes. An administrator allows each call. Only from the access Read and refund up.",
+  );
+  expect(shown(asked)).not.toContain("Give a payment back.");
+  fireEvent.click(within(asked).getAllByRole("button", { name: "What agents are told" })[0]!);
+  expect(shown(asked)).toContain("Give a payment back.");
+});
+
+// NOTHING IS SAVED BEFORE IT IS AGREED TO, and everything it asks for is in the
+// question when it is, closed or open. Mutation: leave a kind out of `Asks` and
+// this is red.
 test("an install says all it asks for, then writes the one entry", async () => {
   const calls = await open(PAGE);
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
@@ -302,39 +370,40 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Install Stripe?",
     "Version 2.1.0, made by acme.",
     "api.stripe.com",
+    "It sends requests nowhere else.",
     "dashboard.stripe.com",
     "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
+    "The tools there are their maker's, who can change them.",
     "Stripe key, one for the company",
-    "Has one of you sign in for the company",
     "Sign in with Stripe",
-    "It allows read_only, refunds.write",
-    "Stripe user ID",
-    "Your agents name them there as @{id}",
+    "read_only",
+    "refunds.write",
+    "What is done there with it is done as that person.",
+    "Your agents name them there as @…",
     "STRIPE_KEY",
     "git.stripe.example.com",
-    "Give a payment back. Makes changes. An administrator allows each call. Only from the access Read and refund up.",
-    "Look a customer up.",
-    "Where a payout has got to.",
+    "refund Give a payment back.",
+    "find Look a customer up.",
+    "payout Where a payout has got to.",
     "Checkout domains, as stripe",
+    "What your repositories' deploy and dependency files say",
     "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
-    "Runs a program of its own",
-    "Makes accounts for your agents",
-    "Ends what an agent signs in with",
-    "Gives you something to run there",
+    "reaches nothing but the hosts this integration talks to",
+    "It changes what an account may do as you choose here",
+    "it stops working everywhere",
     "Setup script",
-    "Sends you there to approve",
     "Install at Stripe",
-    "Lets agents ask to spend money",
     "within the two caps you set for each account",
     "Stripe may pay out more on a Monday.",
-    "Answers for your company's code",
-    "Can keep your company's work",
-    "Can hold your company's pages",
-    "Once you connect Stripe Tax",
+    "What it says decides whether a merge or a deployment they ask for can go ahead",
+    "in place of Chatlet",
+    "It takes the program's word for what that was",
+    "in place of Worklet",
+    "in place of Doclet",
     "tax.stripe.example.com",
-    "Look a rate up.",
+    "find Look a rate up.",
   ]) {
     expect(asked.textContent, words).toContain(words);
   }
@@ -374,7 +443,7 @@ test("an update asks only for what the installed version didn't", async () => {
   const calls = await open(PAGE, {
     installed: [OLD],
     offer: {
-      module: STRIPE,
+      ...FRESH,
       installed: OLD,
       new: {
         ...NOTHING,
@@ -389,18 +458,16 @@ test("an update asks only for what the installed version didn't", async () => {
         products: ASKS.products,
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
-      stale: [],
-      needed: [],
     },
   });
   fireEvent.click(await screen.findByRole("button", { name: "Update to 2.1.0" }));
   const asked = await dialog();
   expect(asked.textContent).toContain("Update Stripe from 2.0.0 to 2.1.0?");
   expect(asked.textContent).toContain("Also talks to");
-  expect(asked.textContent).toContain("Also runs a program of its own");
+  expect(asked.textContent).toContain("Also runs a program that sees no files");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
   expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
-  expect(asked.textContent).toContain("Also becomes your company's chat");
+  expect(asked.textContent).toContain("Also can be your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
   expect(asked.textContent).toContain("Also can keep your company's work");
@@ -409,7 +476,9 @@ test("an update asks only for what the installed version didn't", async () => {
   );
   expect(asked.textContent).toContain("files.stripe.com");
   expect(asked.textContent).not.toContain("api.stripe.com");
-  expect(asked.textContent).toContain("Once you connect Stripe TaxAlso talks to");
+  expect(asked.textContent).toContain(
+    "Once you connect Stripe Tax: 1 tool and 1 more hostAlso talks to",
+  );
   fireEvent.click(within(asked).getByRole("button", { name: /Words that changed/ }));
   expect(asked.textContent).toContain("“Find a customer.”");
   expect(asked.textContent).toContain("“Look a customer up.”");
@@ -514,7 +583,7 @@ test("a connected module names what to disconnect before it can be removed", asy
 // agrees to a package nobody was shown.
 test("a module from an address is looked up, shown, and said to be nobody's the store knows", async () => {
   const stranger = { ...STRIPE, name: "crm", title: "Example CRM", digest: digest("c") };
-  const calls = await open(STORE, { offer: { ...FRESH, module: stranger } });
+  const calls = await open(STORE, { offer: { ...FRESH, module: stranger, publisher: "" } });
   fireEvent.click(await screen.findByRole("button", { name: "Add one from an address or a file" }));
   const add = await dialog();
   const address = within(add).getByLabelText("Address");
@@ -527,11 +596,81 @@ test("a module from an address is looked up, shown, and said to be nobody's the 
   await within(add).findByText("Example CRM 2.1.0");
   fireEvent.click(within(add).getByRole("button", { name: "Continue" }));
   await screen.findByText("Install Example CRM?");
-  expect((await dialog()).textContent).toContain("Crewlet can't say who made it");
+  expect((await dialog()).textContent).toContain(
+    "It isn't in the store, so Crewlet can't say who made it.",
+  );
   expect(calls.filter((c) => c.path === "/modules/look").map((c) => c.body)).toEqual([
     { address: "ghcr.io/example/crm:2.1.0" },
     { address: "ghcr.io/example/other" },
   ]);
+});
+
+// THE ENGINE KNOWS EVERY LISTED VERSION, so its word is taken and the page asks
+// nothing of its own list, which has the newest alone.
+test("an older version of the store's is said to be its maker's", async () => {
+  const older = { ...STRIPE, version: "2.0.0", digest: digest("d") };
+  for (const [publisher, words] of [
+    ["acme", "Version 2.0.0, made by acme."],
+    [null, "This node can't read the store's list now, so Crewlet can't say who made it."],
+  ] as const) {
+    await open(STORE, { offer: { ...FRESH, module: older, publisher } });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add one from an address or a file" }),
+    );
+    const add = await dialog();
+    fireEvent.change(within(add).getByLabelText("Address"), {
+      target: { value: "ghcr.io/acme/crewlet-stripe:2.0.0" },
+    });
+    fireEvent.click(within(add).getByRole("button", { name: "Look it up" }));
+    await within(add).findByText("Stripe 2.0.0");
+    fireEvent.click(within(add).getByRole("button", { name: "Continue" }));
+    await screen.findByText("Install Stripe?");
+    const asked = await dialog();
+    expect(asked.textContent).toContain(words);
+    expect(asked.textContent.includes("Add it only if you know.")).toBe(publisher === null);
+    cleanup();
+  }
+});
+
+// A QUESTION BELONGS TO THE PAGE THAT ASKED IT. Mutation: keep it when the address
+// changes and it stands over the store.
+test("going back from a module's page takes the question with it", async () => {
+  await open(PAGE);
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  await dialog();
+  act(() => {
+    location.hash = STORE;
+  });
+  expect(await screen.findByRole("searchbox")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+// Mutation: offer Install until the module's row is there, and it stands beside
+// "Getting it".
+test("a module on its way is not offered again, and is set up once it is there", async () => {
+  let here = false;
+  const row = { id: "node-1", roles: [], broker: "embedded", seats: 0 };
+  const applied = { config_epoch: 5, config_revision_id: "r2", config_status: "ok" };
+  await open(PAGE, {
+    installed: () => (here ? [STRIPE] : []),
+    fleet: () => ({ nodes: [here ? { ...row, ...applied } : row] }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+  const install = within(await dialog()).getByRole("button", { name: "Install" });
+  // The page asks the nodes again every four seconds.
+  vi.useFakeTimers();
+  fireEvent.click(install);
+  await eventually(() =>
+    expect(screen.getByRole("region", { name: "Installing on 1 node" }).textContent).toContain(
+      "node-1 Getting it",
+    ),
+  );
+  expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+  here = true;
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  await eventually(() => expect(screen.getByRole("link", { name: "Set up" })).toBeTruthy());
+  expect(screen.getByRole("region", { name: "Installed on 1 node" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
 });
 
 // A PACKAGE THAT CAN'T BE TAKEN says why in the engine's words, and nothing

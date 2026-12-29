@@ -643,8 +643,8 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 type ObjectStoreMismatchError struct {
 	// Configured is the identity this node's store.objects names.
 	Configured string
-	// Fleet is the identity the fleet recorded when its first node opened a
-	// store ([coord.Fleet.AgreeObjectBackend]).
+	// Fleet is the identity of the one that the fleet's record names
+	// ([coord.ObjectBackends]).
 	Fleet string
 }
 
@@ -670,12 +670,20 @@ func (e *ObjectStoreMismatchError) Error() string {
 func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js natsjs.JetStream, rec *metrics.Recorder) error {
 	objects := b.Store.Objects
 	identity := objects.Identity()
-	agreed, err := out.Fleet.AgreeObjectBackend(ctx, identity)
+	held, err := agreeObjects(ctx, out.Fleet, objects)
+	var in config.StoreObjects
+	if err == nil {
+		in, err = storeObjectsOf(held.In)
+	}
 	if err != nil {
 		return fmt.Errorf("engine: check store.objects against the fleet's object store: %w", err)
 	}
-	if agreed != identity {
+	if agreed := in.Identity(); agreed != identity {
 		return &ObjectStoreMismatchError{Configured: identity, Fleet: agreed}
+	}
+	if len(held.Named()) > 1 {
+		return errors.New("engine: the company's files are being moved from one object store to another, which this " +
+			"build knows nothing of. Run this node on the build that the others run")
 	}
 	out.objectsIdentity = identity
 	switch objects.BackendOrDefault() {

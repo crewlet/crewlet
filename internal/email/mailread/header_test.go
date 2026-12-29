@@ -72,8 +72,9 @@ func TestHeaderLinesThatCannotBeRead(t *testing.T) {
 	}{
 		{"a date that is none", "Date: yesterday", mailread.Header{}, true},
 		{"a date that JSON has no form for", "Date: Fri, 31 Dec 9999 23:59:59 -0100", mailread.Header{}, true},
-		{"an address that is none", "To: a@example.com, b@", mailread.Header{}, true},
+		{"an address that is none", "To: a@example.com, b@", mailread.Header{More: true}, true},
 		{"nobody", "Cc: ", mailread.Header{}, false},
+		{"nobody whom it names", "To: undisclosed-recipients:;", mailread.Header{}, false},
 		{"an ID without brackets", "Message-ID: a@example.com", mailread.Header{MessageID: "a@example.com"}, false},
 		{"words in place of an ID", "In-Reply-To: Your message of Monday", mailread.Header{}, false},
 		{"an ID with a blank in it", "Message-ID: <a b@example.com>", mailread.Header{}, false},
@@ -117,8 +118,12 @@ func TestLongHeaderLinesAreCut(t *testing.T) {
 		h.References[1] != "151@example.com" || h.References[mailread.MaxIDs-1] != "199@example.com" {
 		t.Errorf("the references are %q", h.References)
 	}
-	if len(h.To) != 80 || len(h.Cc) != mailread.MaxRecipients-80 {
-		t.Errorf("there are %d and %d recipients", len(h.To), len(h.Cc))
+	if len(h.To) != 80 || len(h.Cc) != mailread.MaxRecipients-80 || !h.More {
+		t.Errorf("there are %d and %d recipients, and more: %v", len(h.To), len(h.Cc), h.More)
+	}
+	m = mailread.Read(lines("To: "+strings.Join(people[:80], ","), "Cc: "+strings.Join(people[80:mailread.MaxRecipients], ","), "", "x"))
+	if h := m.Header; len(h.To)+len(h.Cc) != mailread.MaxRecipients || h.More {
+		t.Errorf("of as many as there may be there are %d and %d, and more: %v", len(h.To), len(h.Cc), h.More)
 	}
 	if h.Subject != strings.Repeat("a", 998) {
 		t.Errorf("the subject has %d characters", len(h.Subject))
@@ -126,7 +131,7 @@ func TestLongHeaderLinesAreCut(t *testing.T) {
 	// Names and addresses that take much in JSON are fewer.
 	wide := strings.Repeat("&", 50) + " <" + strings.Repeat("&", 60) + "@" + strings.Repeat("d", 60) + ".example.com>"
 	m = mailread.Read(lines("To: "+strings.Repeat(wide+",\r\n ", 99)+wide, "Cc: a@example.com", "", "x"))
-	if n := len(m.Header.To); n < 90 || n > 99 || len(m.Header.Cc) > 0 || m.Validate() != nil {
+	if n := len(m.Header.To); n < 90 || n > 99 || len(m.Header.Cc) > 0 || !m.Header.More || m.Validate() != nil {
 		t.Errorf("%d long recipients are left, and %d behind them: %v", n, len(m.Header.Cc), m.Validate())
 	}
 	// IDs as long as a line may be are fewer.

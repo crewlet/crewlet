@@ -84,6 +84,12 @@ func (e *Error) clear() bool {
 	return !e.page && (e.Outcome == module.Refused || e.Outcome == module.Forbidden || e.Outcome == module.Gone)
 }
 
+// Unanswered reports that nothing came back that a vendor could have said: no connection, no
+// answer in time, or something that speaks no HTTP.
+func (e *Error) Unanswered() bool {
+	return e.Status == 0 && (e.Outcome == module.Down || e.Outcome == module.Wrong)
+}
+
 // Unissued is what whoever wrote a request reads where err kept it here ([Caller.Pass]): the
 // vendor's clear no to the credential it is to be signed with. Nil is any other error.
 //

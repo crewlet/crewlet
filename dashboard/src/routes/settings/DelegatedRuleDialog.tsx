@@ -230,6 +230,20 @@ export function DelegatedRuleDialog({
             </Button>
           </>
         }
+        outcome={
+          <SettingWriteStatus
+            write={write}
+            unchanged="The rule already says that."
+            onReload={onReload}
+            refused={
+              refused === null
+                ? undefined
+                : refused.rest.length > 0
+                  ? refused.rest.join(" ")
+                  : "Fix the fields marked above."
+            }
+          />
+        }
       >
         {filled.kind === "reading" && <Skeleton variant="text" rows={6} label="Loading" />}
         {filled.kind === "refused" && (
@@ -349,18 +363,6 @@ export function DelegatedRuleDialog({
                 />
               </Section>
             )}
-            <SettingWriteStatus
-              write={write}
-              unchanged="The rule already says that."
-              onReload={onReload}
-              refused={
-                refused === null
-                  ? undefined
-                  : refused.rest.length > 0
-                    ? refused.rest.join(" ")
-                    : "Fix the fields marked above."
-              }
-            />
           </>
         )}
       </Modal>

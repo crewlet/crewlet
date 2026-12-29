@@ -45,6 +45,10 @@ type ModuleState struct {
 	// typed, the secret a person pastes at the vendor among them.
 	Kept []connection.Kept `json:"kept,omitempty"`
 
+	// CanBe is what its app could also be for the company: its chat, its work tracker or its
+	// knowledge base, where the company has not made it that already.
+	CanBe []config.Use `json:"can_be,omitempty"`
+
 	of *connection.Connection
 }
 
@@ -137,7 +141,7 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 		return true
 	}
 	log.InfoContext(r.Context(), "setup_credential_refused", "kind", state.Kind, "field", field, "seat", seat,
-		"outcome", string(verdict.Outcome), "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
+		"outcome", string(verdict.Outcome), "said", verdict.Said, "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
 	return false
 }

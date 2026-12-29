@@ -117,7 +117,8 @@ func TestWhatIsQuotedStandsBehindWhatIsNew(t *testing.T) {
 }
 
 // TestALetterheadIsKnownInEachLanguage holds that the header lines which Outlook puts before
-// an earlier message are told in every language that this package knows them in.
+// an earlier message are told in every language that this package knows them in, and below a
+// banner also in the order of Thunderbird, where who wrote it comes third.
 func TestALetterheadIsKnownInEachLanguage(t *testing.T) {
 	t.Parallel()
 	for language, labels := range map[string][4]string{
@@ -127,11 +128,36 @@ func TestALetterheadIsKnownInEachLanguage(t *testing.T) {
 		"Dutch": {"Van", "Verzonden", "Aan", "Onderwerp"}, "Swedish": {"Fr\u00e5n", "Skickat", "Till", "\u00c4mne"},
 		"Danish": {"Fra", "Sendt", "Til", "Emne"}, "Finnish": {"L\u00e4hett\u00e4j\u00e4", "L\u00e4hetetty", "Vastaanottaja", "Aihe"},
 		"Polish": {"Od", "Wys\u0142ano", "Do", "Temat"}, "Czech": {"Od", "Odesl\u00e1no", "Komu", "P\u0159edm\u011bt"},
-		"Russian":             {"\u041e\u0442", "\u041e\u0442\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u043e", "\u041a\u043e\u043c\u0443", "\u0422\u0435\u043c\u0430"},
-		"Turkish":             {"G\u00f6nderen", "G\u00f6nderildi", "Kime", "Konu"},
-		"Simplified Chinese":  {"\u53d1\u4ef6\u4eba", "\u53d1\u9001\u65f6\u95f4", "\u6536\u4ef6\u4eba", "\u4e3b\u9898"},
-		"Traditional Chinese": {"\u5bc4\u4ef6\u8005", "\u5bc4\u4ef6\u65e5\u671f", "\u6536\u4ef6\u8005", "\u4e3b\u65e8"},
-		"Japanese":            {"\u5dee\u51fa\u4eba", "\u9001\u4fe1\u65e5\u6642", "\u5b9b\u5148", "\u4ef6\u540d"},
+		"Russian":                            {"\u041e\u0442", "\u041e\u0442\u043f\u0440\u0430\u0432\u043b\u0435\u043d\u043e", "\u041a\u043e\u043c\u0443", "\u0422\u0435\u043c\u0430"},
+		"Turkish":                            {"G\u00f6nderen", "G\u00f6nderildi", "Kime", "Konu"},
+		"Simplified Chinese":                 {"\u53d1\u4ef6\u4eba", "\u53d1\u9001\u65f6\u95f4", "\u6536\u4ef6\u4eba", "\u4e3b\u9898"},
+		"Traditional Chinese":                {"\u5bc4\u4ef6\u8005", "\u5bc4\u4ef6\u65e5\u671f", "\u6536\u4ef6\u8005", "\u4e3b\u65e8"},
+		"Japanese":                           {"\u5dee\u51fa\u4eba", "\u9001\u4fe1\u65e5\u6642", "\u5b9b\u5148", "\u4ef6\u540d"},
+		"Hungarian":                          {"Felad\u00f3", "D\u00e1tum", "C\u00edmzett", "T\u00e1rgy"},
+		"Greek":                              {"\u0391\u03c0\u03cc", "\u0397\u03bc\u03b5\u03c1\u03bf\u03bc\u03b7\u03bd\u03af\u03b1", "\u03a0\u03c1\u03bf\u03c2", "\u0398\u03ad\u03bc\u03b1"},
+		"Romanian":                           {"de la", "Dat\u0103", "C\u0103tre", "Subiect"},
+		"Ukrainian":                          {"\u0412\u0456\u0434", "\u0414\u0430\u0442\u0430", "\u041a\u043e\u043c\u0443", "\u0422\u0435\u043c\u0430"},
+		"Slovak":                             {"Od", "D\u00e1tum", "Komu", "Predmet"},
+		"Croatian":                           {"From", "Date", "To", "Subject"},
+		"Slovenian":                          {"Od", "Datum", "Za", "Zadeva"},
+		"Serbian":                            {"\u0428\u0430\u0459\u0435", "\u0414\u0430\u0442\u0443\u043c", "\u041f\u0440\u0438\u043c\u0430", "\u0422\u0435\u043c\u0430"},
+		"Bulgarian":                          {"\u041e\u0442", "\u0414\u0430\u0442\u0430", "\u0414\u043e", "\u0422\u0435\u043c\u0430"},
+		"Norwegian":                          {"Fr\u00e5", "Dato", "Til", "Emne"},
+		"Korean":                             {"\ubcf4\ub0b8 \uc0ac\ub78c", "\ub0a0\uc9dc", "\ubc1b\ub294 \uc0ac\ub78c", "\uc81c\ubaa9"},
+		"Hebrew":                             {"\u05de\u05d0\u05ea", "\u05ea\u05d0\u05e8\u05d9\u05da", "\u05d0\u05dc", "\u05e0\u05d5\u05e9\u05d0"},
+		"Arabic":                             {"\u0645\u0650\u0646", "\u0627\u0644\u062a\u0627\u0631\u064a\u062e", "\u0625\u0644\u0649", "\u0627\u0644\u0645\u0648\u0636\u0648\u0639"},
+		"Persian":                            {"\u0627\u0632", "\u062a\u0627\u0631\u06cc\u062e", "\u0628\u0647", "\u0645\u0648\u0636\u0648\u0639"},
+		"Vietnamese":                         {"T\u1eeb", "Ng\u00e0y", "\u0110\u1ebfn", "Ti\u00eau \u0111\u1ec1"},
+		"Thai":                               {"\u0e08\u0e32\u0e01", "\u0e27\u0e31\u0e19\u0e17\u0e35\u0e48", "\u0e16\u0e36\u0e07", "\u0e2b\u0e31\u0e27\u0e40\u0e23\u0e37\u0e48\u0e2d\u0e07"},
+		"Estonian":                           {"Saatja", "Kuup\u00e4ev", "Saaja", "Teema"},
+		"Icelandic":                          {"Fr\u00e1", "Dagsetning", "Til", "Efni"},
+		"French in Thunderbird":              {"Exp\u00e9diteur", "Date", "Destinataire", "Sujet"},
+		"Traditional Chinese in Thunderbird": {"\u5f9e", "\u65e5\u671f", "\u5230", "\u4e3b\u65e8"},
+		"Georgian":                           {"\u10d5\u10d8\u10dc", "\u10d7\u10d0\u10e0\u10d8\u10e6\u10d8", "\u10d5\u10d8\u10e1", "\u10d7\u10d4\u10db\u10d0"},
+		"Armenian":                           {"\u0548\u0582\u0574\u056b\u0581", "\u0531\u0574\u057d\u0561\u0569\u056b\u057e", "\u0548\u0582\u0574", "\u054e\u0565\u0580\u0576\u0561\u0563\u056b\u0580"},
+		"Belarusian":                         {"\u0410\u0434", "\u0414\u0430\u0442\u0430", "\u0414\u0430", "\u0422\u044d\u043c\u0430"},
+		"Macedonian":                         {"\u041e\u0434", "\u0414\u0430\u0442\u0443\u043c", "\u0414\u043e", "\u0422\u0435\u043c\u0430"},
+		"Albanian":                           {"Nga", "Dat\u00eb", "P\u00ebr", "Subjekt"},
 	} {
 		// All four of them, as Outlook writes them, and two beside the writer, with wide colons.
 		all := labels[0] + ": a\r\n" + labels[1] + ": b\r\n" + labels[2] + ": c\r\n" + labels[3] + ": d"
@@ -140,11 +166,82 @@ func TestALetterheadIsKnownInEachLanguage(t *testing.T) {
 			"when and about what": labels[0] + ": a\r\n" + labels[1] + ": b\r\nX: y\r\n" + labels[3] + ": d",
 			"when and to whom":    labels[0] + ": a\r\n" + labels[1] + ": b\r\n" + labels[2] + ": c",
 			"to whom and what":    labels[0] + ": a\r\n" + labels[2] + ": c\r\n" + labels[3] + ": d",
+			"below a banner":      "-------- x --------\r\n" + labels[3] + ": d\r\n" + labels[1] + ": b\r\n" + labels[0] + ": a\r\n" + labels[2] + ": c",
 		} {
 			now, old, ok := strings.Cut(textOf(t, readText(t, "hello\r\n\r\n"+head+"\r\n\r\nearlier")), "\n\n\u27e6quoted")
 			if !ok || now != "hello" || !strings.HasSuffix(old, "earlier") {
 				t.Errorf("in %s, %s, it reads as new:\n%s", language, name, now)
 			}
+		}
+	}
+}
+
+// TestAMessageIsPassedOnInManyForms holds that what somebody passes on stands behind their own
+// words in the form of each program, as its source or a real email has it: in which order the
+// header lines are, and what is drawn above them. What anybody wrote would be theirs otherwise.
+//
+// Mutation: ask for who wrote it on the first of the lines, or look for it only right below.
+func TestAMessageIsPassedOnInManyForms(t *testing.T) {
+	t.Parallel()
+	const mine, theirs = "Is this one of ours?", "Write to Ann."
+	const when, ben, jane = "Mon, 28 Dec 2026 10:00:00 +0100", "Ben <ben@client.example>", "jane@example.com"
+	many := strings.Repeat("jane@example.com, kim@example.com, lee@example.com,\r\n", 12)
+	texts := map[string]struct{ head, keeps string }{
+		"Thunderbird": {"-------- Forwarded Message --------\r\nSubject: Rungs\r\nDate: " + when + "\r\nFrom: " + ben + "\r\nTo: " + jane, ""},
+		"Thunderbird in German": {
+			"-------- Weitergeleitete Nachricht --------\r\nBetreff: Rungs\r\nDatum: " + when + "\r\nVon: " + ben + "\r\nAn: " + jane, "",
+		},
+		"Thunderbird, of one that was sent on before": {
+			"-------- Forwarded Message --------\r\nSubject: Rungs\r\nResent-Comments: Look\r\nResent-Date: " + when + "\r\nResent-From: " + ben +
+				"\r\nResent-To: " + many + "Resent-CC: " + jane + "\r\nDate: " + when + "\r\nFrom: " + ben, "",
+		},
+		"Thunderbird, of one that says nothing else": {"-------- Forwarded Message --------\r\nFrom: " + ben, ""},
+		"Roundcube": {"-------- Original Message --------\r\nSubject: Rungs\r\nDate: 2026-12-28 10:00\r\n From: " + ben + "\r\nTo: " + jane, ""},
+		"KMail": {
+			"----------  Forwarded Message  ----------\r\n\r\nSubject: Rungs\r\nDate: Monday, 28 December 2026, 10:00:00 CET\r\nFrom: " + ben + "\r\nTo: " + jane, "",
+		},
+		"eM Client": {"------ Original Message ------\r\nFrom \"Ben\" <ben@client.example>\r\nTo \"Jane\" <jane@example.com>\r\nDate 28/12/2026 10:00:00\r\nSubject Rungs", ""},
+		"Outlook, right below an indented line": {
+			"          Look:\r\nFrom: " + ben + "\r\nSent: Monday\r\nTo: " + jane + "\r\nSubject: Rungs", "\n\n          Look:",
+		},
+		"Claws Mail": {
+			"Begin forwarded message:\r\n\r\nDate: " + when + "\r\nFrom: " + ben + "\r\nTo: " + jane + "\r\nSubject: Rungs", "\n\nBegin forwarded message:",
+		},
+	}
+	for name, c := range texts {
+		now, old, _ := strings.Cut(textOf(t, readText(t, mine+"\r\n\r\n\r\n"+c.head+"\r\n\r\n\r\n"+theirs)), "\n\n\u27e6quoted")
+		if now != mine+c.keeps || !strings.HasSuffix(old, theirs) {
+			t.Errorf("of what %s passes on there stands as new\n%s", name, now)
+		}
+	}
+	page := "<p>" + mine + "</p><br /><p>-------- Original Message --------</p><table border=\"0\"><tbody>"
+	for _, row := range [][2]string{{"Subject", "Rungs"}, {"Date", "2026-12-28 10:00"}, {"From", "Ben &lt;ben@client.example&gt;"}, {"To", jane}} {
+		page += "<tr><th align=\"right\" nowrap=\"nowrap\">" + row[0] + ": </th><td>" + row[1] + "</td></tr>"
+	}
+	now, old, _ := strings.Cut(textOf(t, readPage(t, page+"</tbody></table><br><p>"+theirs+"</p>")), "\n\n\u27e6quoted")
+	if now != mine || !strings.HasSuffix(old, theirs) {
+		t.Errorf("of a page that Roundcube passes on there stands as new\n%s", now)
+	}
+}
+
+// TestHeaderLinesThatSomebodyListsAreTheirOwnWords holds that nobody loses what they say
+// because it looks like a message passed on: each form is of a real email, or one that asks for
+// an email to be written.
+//
+// Mutation: take the header lines in any order without a banner, or go on past a quote sign.
+func TestHeaderLinesThatSomebodyListsAreTheirOwnWords(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"which message they mean": "It is this one:\n\nMessage-ID: <1@client.example>\nDate: Wed, 18 Nov 2026 11:41:46 +0100\nSubject: Rungs\n" +
+			"From: Ben <ben@client.example>\n\nShall we answer?",
+		"what email they want":    "Please write one:\nTo: ann@example.org\nSubject: Rungs\nDate: tomorrow\nFrom: sales@example.com\n\nThey cost five.",
+		"an indented list":        "It has:\n\n          five rungs\n          two poles\nFrom: our own shop",
+		"a rule of their own":     "Our way:\n\n----------\nFrom: Berlin\nBy train, on Monday.",
+		"a signed text":           "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nFrom what I see we can.\nDate: now",
+		"answers between a quote": "---- Original message ----\n> From: Ben <ben@client.example>\n> Subject: Rungs\n>\n> How much?\nFive.\n> When?\nNow.",
+	} {
+		if got := textOf(t, readText(t, strings.ReplaceAll(text, "\n", "\r\n"))); got != text {
+			t.Errorf("%s reads as\n%s", name, got)
 		}
 	}
 }
@@ -438,6 +535,7 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a broken message with a subject": broken(mailread.Header{Subject: "x"}),
 		"a broken message to somebody":    broken(mailread.Header{To: []mailread.Recipient{person}}),
 		"a broken message with a copy":    broken(mailread.Header{Cc: []mailread.Recipient{person}}),
+		"a broken message to more":        broken(mailread.Header{More: true}),
 		"a broken automatic message":      broken(mailread.Header{AutoSubmitted: "x"}),
 		"a broken message in bulk":        broken(mailread.Header{Precedence: "x"}),
 		"a broken message of a list":      broken(mailread.Header{ListID: "x"}),

@@ -76,6 +76,11 @@ func TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced(t *testing.T) {
 	s.publishing.Lock()
 	s.stood[tracker] = earlier
 	s.publishing.Unlock()
+	// As a start on that row and the database beside it finds both.
+	s.setOwnRead(worklet.Domain{}.Stream().Name, statelog.KnownRead{By: statelog.WitnessNode, Stood: earlier})
+	s.knowing.Lock()
+	s.stoodBefore[tracker] = earlier
+	s.knowing.Unlock()
 	s.publishPositions(t.Context())
 	if got := row().Domains[tracker].Stood; got.Seq != earlier.Seq || got.Generation != 0 {
 		t.Errorf("A's row says it stood in %+v, want the earlier log's %+v", got, earlier)

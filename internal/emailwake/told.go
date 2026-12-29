@@ -12,8 +12,9 @@ import (
 // fate is what became of an email of an agent's, as the agent is told it.
 type fate struct {
 	// became follows "An email of yours", because is the reason in a sentence, and next what
-	// the agent does about it. THE TURN OF A FIRST EMAIL WRITES TO NOBODY ELSE, since it works for
-	// whom that went to, so what is left to do there is to tell whoever asked for it.
+	// the agent does about it. THE TURN OF AN EMAIL THAT ANSWERS NOBODY WORKS FOR WHOEVER ASKED FOR
+	// IT, so the agent can write to somebody else for them, or tell them that nobody gets it. That of
+	// an answer works for whom it went to, and for somebody outside it writes to nobody but them.
 	became  string
 	because func(why Why) string
 	next    func(why Why, kind email.Kind) string
@@ -37,6 +38,9 @@ var fates = map[email.State]fate{
 		because: checked,
 		next: func(why Why, kind email.Kind) string {
 			switch {
+			case why == WhyLeft && kind != email.KindAnswer:
+				return "if somebody else looks after it now, write to them, with `to`. If not, tell whoever asked for it that " +
+					"it has not left."
 			case unchecked(why):
 				return "write a new one if it is still needed. If not, there is nothing to do."
 			case kind != email.KindAnswer:
@@ -68,22 +72,23 @@ var fates = map[email.State]fate{
 		next: func(why Why, kind email.Kind) string {
 			switch why {
 			case WhyAddress:
-				if kind == email.KindFirst {
-					return "nobody writes to this address again. Tell whoever asked for it, and the right address if you find it: " +
-						"in this turn you can write to no other one."
+				if kind == email.KindAnswer {
+					return "nobody writes to this address again. If the work needs it, find another way to reach them."
 				}
-				return "nobody writes to this address again. If the work needs the email, look for the right address."
+				return "nobody writes to this address again. Look for the right one, and write there with `to`. If you find " +
+					"none, tell whoever asked for it."
 			case WhySpam:
-				return "do not write the same again in other words, which makes it worse. If the work needs it, find another way."
+				return "do not write the same again in other words, which makes it worse. If the work needs it, find another way." +
+					tellAsker(kind)
 			}
-			return "it is not sent again. If the work needs it, write a new one later, or find another way."
+			return "it is not sent again. If the work needs it, write a new one later, or find another way." + tellAsker(kind)
 		},
 	},
 	email.StateUnsure: {
 		became:  "may have arrived, and nobody can tell.",
 		because: func(Why) string { return "the mail server it went to took all of it twice, and gave no answer." },
-		next: func(Why, email.Kind) string {
-			return "it is not sent a third time. Do not write the same again, since they may have it twice."
+		next: func(_ Why, kind email.Kind) string {
+			return "it is not sent a third time. Do not write the same again, since they may have it twice." + tellAsker(kind)
 		},
 	},
 	email.StateDropped: {
@@ -93,6 +98,14 @@ var fates = map[email.State]fate{
 			return "write it again if it is still needed. If not, there is nothing to do."
 		},
 	},
+}
+
+// tellAsker ends what to do about an email that nobody waits for an answer to.
+func tellAsker(kind email.Kind) string {
+	if kind == email.KindAnswer {
+		return ""
+	}
+	return " Tell whoever asked for it."
 }
 
 // Tells is whether a wake was to tell an agent what became of m, an email of its own. IT WAS SO

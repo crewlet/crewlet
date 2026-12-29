@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -193,4 +194,80 @@ func TestAServerThatPromisedTooMuchCanBeEmptied(t *testing.T) {
 	if is := s.CachedInfo().State.Msgs; is != 100 {
 		t.Errorf("the stream it had alone holds %d messages, want the hundred", is)
 	}
+}
+
+// A READER IS MADE ONCE ITS LOG ASKS FOR NO MORE COPIES THAN IT HAS SERVERS. After one of three is gone for good the broker refuses each new
+// reader of a log of three copies, whoever asks and for as long as it has no other server for the third. Nothing goes with asking for two:
+// the same servers keep the log, under the same leader, and it holds all it held.
+//
+// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
+//
+// Mutation: wait out none but a stream's refusal ([jsprovision.Unplaceable]), and the reader isn't made.
+func TestAReaderIsMadeOnceItsLogFitsItsServers(t *testing.T) {
+	const goes, wrote = 2, 200
+	log := js.DomainStream{Name: "CREWLET_READ_LOG", Subjects: []string{"read.log.>"}, MaxBytes: 64 << 20, Duplicates: time.Minute}
+	c := StartCluster(t, 3, js.Config{Replicas: 3})
+	q := c.Client(t, 0)
+	if err := q.EnsureDomainStream(t.Context(), log); err != nil {
+		t.Fatal(err)
+	}
+	_, api := memberAPI(t, c, 0)
+	for i := range wrote {
+		if _, err := api.Publish(t.Context(), "read.log.a", []byte(strconv.Itoa(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.StopMember(goes)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := c.Servers[0].RemovePeer(ctx, raftpeer.IDOf(c.Configs[goes].ServerName)); err != nil {
+		t.Fatal(err)
+	}
+	was := awaitLog(t, q, log.Name, "it having a server fewer than its copies", func(s js.FleetStream) bool {
+		return !s.Moving && s.Copies == 3 && s.Placed == 2 && s.Full == 2
+	})
+
+	before, made := q.ConsumerProposals(), make(chan error, 1)
+	go func() {
+		_, err := q.DomainConsumer(t.Context(), log.Name, "node-a", 0)
+		made <- err
+	}()
+	eventually(t, time.Minute, "the reader being refused and asked for again", func() bool {
+		select {
+		case err := <-made:
+			t.Fatalf("with a server fewer than the log's copies the reader ended with %v", err)
+		default:
+		}
+		return q.ConsumerProposals() >= before+2
+	})
+	if err := q.SetStreamCopies(t.Context(), log.Name, was.Placed, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-made; err != nil {
+		t.Errorf("once the log asked for as many copies as it has servers the reader ended with %v", err)
+	}
+	is := awaitLog(t, q, log.Name, "it standing with two copies", func(s js.FleetStream) bool {
+		return !s.Moving && s.Copies == 2 && s.Placed == 2 && s.Full == 2
+	})
+	if !slices.Equal(is.On, was.On) || is.Last != was.Last || is.Bytes != was.Bytes {
+		t.Errorf("asking for fewer copies, it is on %v with %d messages of %d bytes, want it as it was: on %v with %d of %d", is.On, is.Last,
+			is.Bytes, was.On, was.Last, was.Bytes)
+	}
+	if _, err := api.Publish(t.Context(), "read.log.a", nil); err != nil {
+		t.Errorf("afterwards it takes no write: %v", err)
+	}
+}
+
+// awaitLog waits until the stream called name is as the text says, and answers how it is then.
+func awaitLog(t *testing.T, q *js.Queue, name, as string, is func(js.FleetStream) bool) (found js.FleetStream) {
+	t.Helper()
+	awaitStreams(t, q, as, func(all []js.FleetStream) bool {
+		at := slices.IndexFunc(all, func(s js.FleetStream) bool { return s.Name == name && s.Unread == nil })
+		if at < 0 || !is(all[at]) {
+			return false
+		}
+		found = all[at]
+		return true
+	})
+	return found
 }

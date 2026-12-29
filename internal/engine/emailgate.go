@@ -20,14 +20,14 @@ import (
 // can have waited in the inbox for hours, behind other work or a pause. By then
 //   - THE EMAIL CAN BE OVER: whoever wrote has got the fixed sentence or gets it next, or
 //     somebody erased it. No turn starts, since its answer would go nowhere.
-//   - WHO WROTE CAN HAVE LEFT THE COMPANY, though the agent would work for them as for a
-//     colleague. No turn starts either, and the fixed sentence goes once their day is over.
+//   - WHOM THE TURN WORKS FOR CAN HAVE LEFT THE COMPANY: a colleague who wrote, or whoever asked for the
+//     email it tells of. No turn starts, and who wrote gets the fixed sentence once their day is over.
 //   - A SYSTEM OR A SITE CAN BE LISTED NO MORE, and with the entry its job is gone. No turn starts.
 //   - EMAIL CAN BE OFF, and the turn would have nothing to answer with. The wake waits aside on
 //     the inbox, whose other mail goes on. To work it now would use it up: a copy starts none.
 //
-// WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what it writes is held to the book once
-// more. Where nobody can tell who wrote it waits, since nothing later asks that again.
+// WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what it writes is held to the book once more. Where
+// nobody can tell whether whom it works for is still there it waits, since nothing later asks that again.
 
 // emailAskedFor is how long a delivery waits for each of the two answers about its emails. A
 // node without the rows asks one that has them, and a second one where the first is silent, so
@@ -35,7 +35,7 @@ import (
 const emailAskedFor = 2 * estate.ReadAttempt
 
 // emailIsOver is said in the log of a wake whose turn is not to start any more.
-const emailIsOver = "the email got the fixed sentence or gets it next, was erased, needs nothing more, is with a " +
+const emailIsOver = "the email got the fixed sentence or gets it next, was erased, needs nothing more, is work for a " +
 	"colleague who has left since, or came from a system or a site that the company lists no more, so no turn runs for it"
 
 // emailWaitsLine is why the wake of an email waits aside.
@@ -150,36 +150,66 @@ func (e *Engine) emailStands(ctx context.Context, about emailwake.About) (bool, 
 	return false, nil
 }
 
-// stillAColleague is asked as the wake for m is made: whether its address is still that of
-// somebody active in the seat they had as it came, and whose account that is. Nobody but a
-// colleague is trusted with anything that could end.
+// stillAColleague is asked as the wake for m is made: whether the colleague whom its turn works for may
+// still act for the company, and whose account that is. Of an email that answers nobody that is whoever
+// asked for it, by the seat and the account they had then, and that its receiver has left stops no news of
+// it. Of any other one it is whoever is on its other side, by the address and the seat they had as it came.
+// Nobody but a colleague is trusted with anything that could end.
 func (e *Engine) stillAColleague(ctx context.Context, m email.Message) (account string, still bool, err error) {
-	if m.Party.Who != email.WhoPerson {
+	switch {
+	case m.Kind == email.KindFirst || m.Kind == email.KindColleague:
+		return e.stillActs(ctx, m.Agent, m.For, m.ForAccount)
+	case m.Party.Who != email.WhoPerson:
 		return "", true, nil
 	}
 	account, seat, err := e.emailPeople().At(ctx, m.Party.Address)
 	if err != nil {
-		return "", false, fmt.Errorf("whether a colleague is still one can't be read: %w", err)
+		return "", false, leftUnread(err)
 	}
 	return account, seat == m.Party.Seat, nil
 }
 
 // stillTheCompanys is asked before the turn of a wake starts, and an outsider's always may: whether
-// whoever had the seat as the wake was made has it still and may act, and whether the company still
-// lists the system or the site.
+// the colleague whom it works for may still act and is the one who had their seat as the wake was made,
+// and whether the company still lists the system or the site.
 func (e *Engine) stillTheCompanys(ctx context.Context, handle string, about emailwake.About) (bool, error) {
+	by := about.For // of an email that answers nobody
 	switch {
+	case by != nil:
 	case about.Who.Program():
 		listed, err := e.listedNow(ctx, targetOf(about.Who, handle, about.Seat))
 		return listed != nil, err
 	case about.Who != email.WhoPerson:
 		return true, nil
+	default:
+		by = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: about.Seat}
 	}
-	account, err := e.emailPeople().In(ctx, about.Seat)
+	_, still, err := e.stillActs(ctx, handle, by, about.Account)
+	return still, err
+}
+
+// stillActs is whether by, whom agent's work is for and who had the account then, may still act for the
+// company, and which account they have now. WHO IS IN THEIR SEAT CAN BE SOMEBODY ELSE BY NOW, which the
+// account tells. One who had none is known by the seat alone, and may have got one since. ONLY SOMEBODY IN
+// A SEAT CAN HAVE LEFT IT: the agent is there itself, where it wrote of its own accord, and a stranger, for
+// whom an email counts that says nobody, may do nothing anyway.
+func (e *Engine) stillActs(ctx context.Context, agent string, by *types.WorkingFor, then string) (
+	account string, still bool, err error) {
+
+	as := types.ActingAs(agent, "", "", nil, by)
+	if as.Kind != types.ActsAsSeat {
+		return "", true, nil
+	}
+	account, acts, err := e.emailPeople().In(ctx, as.Seat)
 	if err != nil {
-		return false, fmt.Errorf("whether a colleague is still one can't be read: %w", err)
+		return "", false, leftUnread(err)
 	}
-	return account == about.Account, nil
+	return account, acts && (then == "" || account == then), nil
+}
+
+// leftUnread is that nobody can tell now whether a colleague has left.
+func leftUnread(err error) error {
+	return fmt.Errorf("whether a colleague is still one can't be read: %w", err)
 }
 
 // letGo drops the wake of each email of evs, once the book is to send it again. It does so by itself

@@ -247,14 +247,6 @@ var replaced = []struct {
 }{
 	{"atlassian", "atlassian", []key{{"TOKEN", "JIRA_API_TOKEN", "", ""}, {"EMAIL", "JIRA_USERNAME", "", ""},
 		{"TOKEN", "CONFLUENCE_API_TOKEN", "", ""}, {"EMAIL", "CONFLUENCE_USERNAME", "", ""}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
 }
 
 func keysOf(in []catalogue.SeatKey) []key {
@@ -304,13 +296,8 @@ func TestRecognitionMatchesTheSeatBindingsItReplaces(t *testing.T) {
 		{"scw serving MCP", stdio("scw", "mcp", "server", "serve"), "", nil},
 		{"scw by its path", stdio("/usr/local/bin/scw", "mcp", "server", "serve", "namespaces=instance"), "", nil},
 		{"scw doing something else", stdio("scw", "instance", "server", "list"), "", nil},
-		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "google_cloud", bound(1)},
-		{"Google's Storage server", remote("https://storage.googleapis.com/storage/mcp"), "google_cloud", bound(7)},
-		{"Google's Resource Manager server", remote("https://cloudresourcemanager.googleapis.com/mcp"), "google_cloud", bound(8)},
-		{"a host under a Google server's", remote("https://x.monitoring.googleapis.com/mcp"), "", nil},
+		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "", nil},
 		{"a lookalike of a Google server", remote("https://monitoring.googleapis.com.example.net/mcp"), "", nil},
-		{"a Google API nobody recognises", remote("https://bigquery.googleapis.com/mcp"), "", nil},
-		{"a Google host spelled on stdio", stdio("curl", "https://compute.googleapis.com/mcp"), "", nil},
 		{"a server nobody recognises", stdio("uvx", "some-server==1.0.0"), "", nil},
 		{"an address nobody recognises", remote("https://mcp.example.com/"), "", nil},
 		{"an address that does not parse", remote("://mcp.cloudflare.com"), "", nil},

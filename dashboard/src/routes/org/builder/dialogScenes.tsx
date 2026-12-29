@@ -54,7 +54,6 @@ function ledState(): BuilderState {
   const on = { enabled: true };
   doc.units![0]!.roles![1]!.integrations = {
     jira: on,
-    google_cloud: on,
     ssh: on,
   };
   return scopedState(doc, "engineering");

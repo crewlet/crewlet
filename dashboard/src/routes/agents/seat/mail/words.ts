@@ -139,12 +139,15 @@ export function conversationCameTo(talk: Talk, now: number): CameTo {
 export const whyOf = (row: EmailRow): string => row.said ?? row.reason ?? "";
 
 /**
- * What proves who wrote an email that came in. The agent's own needs no proof, and of an automatic
- * reply and a notice the engine keeps nothing about that.
+ * What proves who wrote an email that came in, and why one from a colleague's address counts as an
+ * outsider's. The agent's own needs no proof, and of an automatic reply and a notice the engine keeps
+ * nothing about that.
  */
 export function proofOf(row: EmailRow): string {
   if (row.kind !== "mail") return "";
-  return row.party.proof ? `Proven by ${row.party.proof}.` : "Nothing proves who wrote it.";
+  const { proof, doubt } = row.party;
+  const proven = proof ? `Proven by ${proof}.` : "Nothing proves who wrote it.";
+  return doubt ? `${proven} ${doubt}` : proven;
 }
 
 /**

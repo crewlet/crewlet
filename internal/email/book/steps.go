@@ -585,6 +585,16 @@ func (d *decision) over(r *Row, to email.State) error {
 	return d.step(r, to)
 }
 
+// theyHave is whether whoever r went to has it for certain: an agent began a thread with it, and they
+// have written there since. No mail server's word about a copy changes that (the package doc).
+func (d *decision) theyHave(r Row) (bool, error) {
+	if r.Kind != email.KindFirst && r.Kind != email.KindColleague {
+		return false, nil
+	}
+	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(r.Thread)})
+	return slices.ContainsFunc(rows, func(in Row) bool { return in.Kind == email.KindMail }), err
+}
+
 // Ahead asks whether the last bytes of a delivery may go. Without a nil error they may
 // not: the claim is another server's by now, or over, or somebody erased the email.
 //
@@ -803,13 +813,20 @@ func (l Limits) forward(due, sooner time.Time) time.Time {
 	return due
 }
 
-func (d *decision) endTry(r *Row, by string, o email.Outcome) error {
-	if o.State == email.StateDelivered && r.Tries > 0 {
+func (d *decision) endTry(r *Row, by string, o email.Outcome) (err error) {
+	arrived := o.State == email.StateDelivered && r.Tries > 0
+	switch {
+	case arrived:
+	case by == "" || r.By != by:
+		return email.ErrLost
+	default: // one that nobody said had arrived, and an earlier copy did
+		if arrived, err = d.theyHave(*r); err != nil {
+			return err
+		}
+	}
+	if arrived {
 		r.Reason, r.By, r.Leaving, r.Due = "", "", false, time.Time{}
 		return d.step(r, email.StateDelivered)
-	}
-	if by == "" || r.By != by {
-		return email.ErrLost
 	}
 	if r.Leaving && !o.Unsure {
 		r.Copies-- // they answered, so this one did not arrive

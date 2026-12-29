@@ -6,7 +6,7 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (Jira, Confluence, Google Cloud,
+  (Jira, Confluence, SSH,
   an app from the integration store, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
@@ -370,8 +370,8 @@ and writing the masked value back keeps the stored one.
 
 **An agent's own account at a managed integration is the engine's.** Turn a
 seat on with `roles[].integrations.<kind>.enabled: true` and its access in
-the vendor's own terms (Google Cloud's `viewer`, `operator` or `administer` level with the
-`projects` it applies on, and so on), or on the integration's
+the vendor's own terms (SSH's `read` or `operate` level with the `hosts` it
+applies on, and so on), or on the integration's
 Agents tab. The engine creates the account and seals its token under a name
 it derives for the seat, `<KIND>_<FIELD>_<HANDLE>` (for example
 `ATLASSIAN_TOKEN_CEO`), and binds it to the seat's tools itself. Do not
@@ -394,13 +394,11 @@ backend switched off is refused, because it reads as a working narrowing
 and narrows nothing.
 
 **Chat is a third axis on the same terms, and it is `chat.backend`.**
-`chatlet` (the engine is the chat system), `vendor` (a connection to an
-installed module that is a chat, such as Slack's), or `none`. Unset derives
-`vendor` when the company has such a connection and `chatlet` otherwise.
-Two of them are refused, and so is `chatlet` beside one: a person would
-reply in one place while the agents read the other, and no rule could say
-which thread was real. The value is `vendor` rather than a product name: it names a posture,
-a vendor's chat, whichever it is. On `chatlet`, the founder's
+`chatlet` (the default: the engine is the chat system), `none`, or the name of
+a connection to an installed module that people talk on, such as Slack's.
+Connecting one never makes it the company's chat: until it is named, an agent
+named in a message there answers there, and the units' rooms and everything
+an agent writes unasked stay on Chatlet. On `chatlet`, the founder's
 own policy lives in `chat.chatlet` — and `message_retention_days` is
 three-valued: leave it out for a year, write `0` to keep messages **for
 ever**, or 30..3650 for a horizon. (`inbox.retention_days`

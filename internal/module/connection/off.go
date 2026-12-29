@@ -44,7 +44,12 @@ func (v vendor) offParts() []offPart {
 	return out
 }
 
+// offSteps are none for an agent that only works as the company: nothing is kept of it, and
+// nothing of it is at the vendor.
 func (v vendor) offSteps(op seataccess.Op) []seataccess.Step {
+	if v.Module.AsCompany() {
+		return nil
+	}
 	var out []seataccess.Step
 	for _, part := range v.offParts() {
 		out = append(out, seataccess.Step{Op: op, Verb: part.verb, By: seataccess.ByCrewlet, Text: part.text})

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -186,10 +188,12 @@ func (b *sharedBook) loses(err error, only ...uuid.UUID) {
 }
 
 // scriptedAccounts are the company's accounts as a test says they are: whose every address is,
-// and the seat they are in.
+// and the seat they are in. others are the accounts of whoever acts in one more seat, "" for one
+// that has none.
 type scriptedAccounts struct {
 	mu            sync.Mutex
 	account, seat string
+	others        map[string]string
 	err           error
 }
 
@@ -199,13 +203,20 @@ func (s *scriptedAccounts) At(context.Context, mailtext.Address) (account, seat 
 	return s.account, s.seat, s.err
 }
 
-func (s *scriptedAccounts) In(_ context.Context, seat string) (string, error) {
+func (s *scriptedAccounts) In(_ context.Context, seat string) (account string, acts bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if seat != s.seat {
-		return "", s.err
+	if account, acts = s.others[seat]; seat == s.seat {
+		account, acts = s.account, s.account != ""
 	}
-	return s.account, s.err
+	return account, acts, s.err
+}
+
+// alsoSit has these accounts be in these seats from now on, beside the one that has every address.
+func (s *scriptedAccounts) alsoSit(others map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.others = others
 }
 
 // says has the accounts say so from now on.
@@ -334,7 +345,7 @@ func (s *mailLoop) takes(who email.Who, agent string) uuid.UUID {
 	party, text := email.Party{Who: who, Address: from, Proof: "DKIM"}, fmt.Sprintf("Text %d.", s.taken)
 	party.Seat = map[email.Who]string{email.WhoPerson: "dana", email.WhoSystem: "Bills", email.WhoSite: "tool.example.com"}[who]
 	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: party, Copy: text}, With: "prompt 1",
-		SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@client.example", s.taken), To: []email.Target{{Agent: agent}},
+		SPF: true, Own: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@client.example", s.taken), To: []email.Target{{Agent: agent}},
 		Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
 	if err != nil || got.State != email.StateAccepted {
@@ -812,6 +823,16 @@ func theWakeBringsWhatTheAgentWroteFirst(t *testing.T, who email.Who) {
 // beginsOne has maya write to who, who has not written, by order, and the check say word.
 func (s *mailLoop) beginsOne(who email.Who, to, order string, word email.Word) uuid.UUID {
 	s.Helper()
+	return s.beginsFor(&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "maya"}, who, to, order, word)
+}
+
+// beginsFor is [mailLoop.beginsOne] for by, with the account that is in their seat.
+func (s *mailLoop) beginsFor(by *types.WorkingFor, who email.Who, to, order string, word email.Word) uuid.UUID {
+	s.Helper()
+	account := ""
+	if by != nil {
+		account, _, _ = s.people.In(s.Context(), by.Seat)
+	}
 	address, err := mailtext.ParseAddress(to)
 	if err != nil {
 		s.Fatal(err)
@@ -820,8 +841,8 @@ func (s *mailLoop) beginsOne(who email.Who, to, order string, word email.Word) u
 	if who == email.WhoPerson {
 		receiver.Seat = "dana"
 	}
-	got, err := s.book.Write(s.Context(), email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Parts", To: receiver,
-		Body: email.Body{Text: "We need forty rungs.", Order: order, Bytes: []byte("finished")}})
+	got, err := s.book.Write(s.Context(), email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Parts", To: receiver, For: by,
+		ForAccount: account, Body: email.Body{Text: "We need forty rungs.", Order: order, Bytes: []byte("finished")}})
 	if err != nil || got.State != email.StateChecking {
 		s.Fatalf("the first email is %q for %q: %v", got.State, got.Reason, err)
 	}
@@ -861,7 +882,7 @@ func (s *mailLoop) answersAs(first uuid.UUID, as func(a *email.Arrival)) uuid.UU
 	s.taken++
 	text := fmt.Sprintf("Text %d.", s.taken)
 	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: m.Party.Who, Address: m.Party.Address, Seat: m.Party.Seat,
-		Proof: "DKIM"}, Copy: text}, With: "prompt 1", SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@parts.example", s.taken),
+		Proof: "DKIM"}, Copy: text}, With: "prompt 1", SPF: true, Own: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@parts.example", s.taken),
 		Refers: m.Answering(), To: []email.Target{{Agent: m.Agent}}, Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 	as(&a)
@@ -909,6 +930,87 @@ func TestWhoHasLeftWakesNobody(t *testing.T) {
 			}
 		}
 	})
+}
+
+// THE NEWS OF AN EMAIL THAT ANSWERS NOBODY IS FOR WHOEVER ASKED FOR IT, within what they held as it was
+// written: a colleague, whoever got the email and though they have left since, an agent, who has no
+// account, and maya herself where nobody asked. ONE WHO HAS LEFT THEIR SEAT HEARS NOTHING, and nobody else
+// does who has it by the time that the wake is made. One who had no account may have one by then. While
+// nobody can tell, it waits. Of one whose words can't be read any more it says the same.
+//
+// Mutation: ask whether the receiver is still there, take a seat without an account for one that somebody
+// left, tell it to whoever has the seat, or tell whoever asked by what the email says and not by its row.
+func TestTheNewsOfAFirstEmailIsForWhoeverAskedForIt(t *testing.T) {
+	t.Parallel()
+	pin := []iam.Grant{iam.GrantWorklet}
+	seat := func(handle string) *types.WorkingFor {
+		by := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: handle}
+		if handle != "maya" {
+			by.Grants = &pin
+		}
+		return by
+	}
+	const account = "account of lena"
+	for _, to := range []email.Who{email.WhoOutsider, email.WhoPerson} {
+		for name, c := range map[string]struct {
+			by *types.WorkingFor
+			// sits is who has which seat as it is written, and then as the wake is made, nil for the same.
+			sits, then map[string]string
+			away       bool // whether the accounts answer nobody for an hour
+			reads      error
+			// heard is whether maya is told, and account whose.
+			heard   bool
+			account string
+		}{
+			"a colleague":                     {by: seat("lena"), sits: map[string]string{"lena": account}, heard: true, account: account},
+			"one that nobody can tell of":     {by: seat("lena"), sits: map[string]string{"lena": account}, away: true, heard: true, account: account},
+			"words that can't be read":        {by: seat("lena"), sits: map[string]string{"lena": account}, reads: errors.New("the file is damaged"), heard: true, account: account},
+			"one who has left":                {by: seat("lena"), sits: map[string]string{"lena": account}, then: map[string]string{}},
+			"one whose seat another one has":  {by: seat("lena"), sits: map[string]string{"lena": account}, then: map[string]string{"lena": "account of lee"}},
+			"one who has another seat":        {by: seat("lena"), sits: map[string]string{"lena": account}, then: map[string]string{"lena": "", "lee": account}},
+			"one who has got an account":      {by: seat("ben"), sits: map[string]string{"ben": ""}, then: map[string]string{"ben": "account of ben"}, heard: true, account: "account of ben"},
+			"an agent":                        {by: seat("ben"), sits: map[string]string{"ben": ""}, heard: true},
+			"nobody, while accounts are away": {by: seat("maya"), away: true, heard: true},
+			"somebody the row doesn't say":    {heard: true},
+		} {
+			t.Run(name+", to "+string(to), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
+					s.people.says("", "", nil) // whoever gets it is nobody of the company's any more
+					if s.people.alsoSit(c.sits); c.away {
+						s.people.says("", "", errors.New("the accounts are away"))
+					}
+					s.book.loses(c.reads)
+					first := s.beginsFor(c.by, to, "tom@parts.example", "Ask them.", email.WordRewriteSecret)
+					if c.then != nil {
+						s.people.alsoSit(c.then)
+					}
+					time.Sleep(16 * time.Minute) // the call that wrote it may be waiting for the word
+					woken, _ := s.since()
+					if wait := c.away && c.by.Seat != "maya" || c.reads != nil; wait {
+						if len(woken) > 0 {
+							t.Fatalf("too early maya is told %+v", woken)
+						}
+						s.people.says("", "", nil)
+						time.Sleep(emailTextAwaited)
+						woken, _ = s.since()
+					}
+					if !c.heard {
+						time.Sleep(12 * time.Hour)
+						if later, _ := s.since(); len(woken)+len(later) > 0 {
+							t.Errorf("for one who has left maya is told %+v", append(woken, later...))
+						}
+						return
+					}
+					if len(woken) != 1 || woken[0].Email != first || woken[0].Unread != (c.reads != nil) || woken[0].Account != c.account ||
+						!reflect.DeepEqual(woken[0].For, c.by) {
+						t.Errorf("maya is told %+v, want it for %+v, of the account %q", woken, c.by, c.account)
+					}
+				})
+			})
+		}
+	}
 }
 
 // script is a lane whose step does what its test says, and what was seen of it.

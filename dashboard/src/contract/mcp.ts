@@ -641,7 +641,7 @@ interface McpTimeouts {
 
 /** The integration a per-agent server reads each agent's credential from. */
 interface McpMemberBinding {
-  /** The integration (`atlassian`, `google_cloud`, ...). */
+  /** The integration (`atlassian`, ...). */
   vendor: string;
   /** `declared` by the server's `seat_credentials`, or `recognised` from its address or command. */
   by: string;

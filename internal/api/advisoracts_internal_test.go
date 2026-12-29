@@ -27,7 +27,7 @@ providers:
     fast: {model: claude-sonnet-5}
 roles:
   - {name: CTO, handle: cto, llm: fast}
-  - {name: Founder, handle: founder, kind: human, contact: {atlassian_account_id: acc-founder}}
+  - {name: Founder, handle: founder, kind: human}
 mcp_servers:
   - {name: linear, transport: http, url: "https://mcp.example.com/linear"}
 `

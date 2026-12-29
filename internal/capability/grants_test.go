@@ -9,9 +9,9 @@ import (
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	_ "github.com/crewlet/crewlet/internal/googlecloud" // names the levels TestEveryKindOfChangeIsTold reads
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	_ "github.com/crewlet/crewlet/internal/ssh" // names the levels TestEveryKindOfChangeIsTold reads
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 

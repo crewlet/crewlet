@@ -2,8 +2,11 @@ package emaildomain
 
 import (
 	"database/sql/driver"
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // THE COLUMNS OF email_messages, each beside the field it holds, in one list: the applier's
@@ -36,7 +39,8 @@ func (r *Row) columns() []column {
 		{"message_key", &r.MessageKey}, {"return_key", &r.ReturnKey}, {"address_key", &r.AddressKey},
 		{"writer_key", &r.WriterKey}, {"domain_key", &r.DomainKey}, {"ref", &r.Ref}, {"sealed", &r.Sealed},
 		{"size", &r.Size}, {"object", orNull{&r.Object}}, {"object_hash", &r.ObjectHash},
-		{"object_size", &r.ObjectSize},
+		{"object_size", &r.ObjectSize}, {"working_for", carrier{&r.WorkingFor}},
+		{"working_for_account", orNull{&r.WorkingForAccount}},
 	}...)
 }
 
@@ -80,6 +84,39 @@ func (n orNull) Scan(v any) error {
 		*n.text = string(v)
 	default:
 		return fmt.Errorf("emaildomain: a text is stored as a %T", v)
+	}
+	return nil
+}
+
+// carrier is whom an email was written for as the table holds it: its JSON, and NULL for nobody
+// named, as in every other table that keeps one (ADR-0109).
+type carrier struct{ of **types.WorkingFor }
+
+// Value is [driver.Valuer]. A pin that no seat's carrier holds is kept as a stranger's
+// ([types.WorkingFor.Kept]).
+func (c carrier) Value() (driver.Value, error) {
+	if *c.of == nil {
+		return nil, nil
+	}
+	text, err := json.Marshal((*c.of).Kept())
+	if err != nil {
+		return nil, fmt.Errorf("emaildomain: encode whom an email was written for: %w", err)
+	}
+	return string(text), nil
+}
+
+// Scan is [database/sql.Scanner]. What doesn't read as anybody is a stranger, who holds nothing.
+func (c carrier) Scan(v any) error {
+	var text string
+	if err := (orNull{&text}).Scan(v); err != nil {
+		return err
+	}
+	*c.of = nil
+	if text == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(text), c.of); err != nil || *c.of == nil {
+		*c.of = &types.WorkingFor{Kind: types.WorkingForStranger}
 	}
 	return nil
 }

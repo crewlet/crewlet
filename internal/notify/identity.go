@@ -395,8 +395,8 @@ func (r *Registry) ReconcileHumanContacts(o *org.Organization, lookup org.EnvLoo
 	seats := standing.Seats(o)
 	if o != nil {
 		for role := range o.AllRoles() {
-			if !role.IsHuman() || role.Contact == nil {
-				continue
+			if !role.IsHuman() {
+				continue // one with no contact has a standing all the same
 			}
 			handle := role.Handle()
 			if handle == "" {

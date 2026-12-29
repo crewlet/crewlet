@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
@@ -107,6 +109,27 @@ func (o StoreObjects) Identity() string {
 	return "s3:" + strings.TrimSuffix(o.S3.Endpoint, "/") + "/" + o.S3.Bucket + "/" + o.S3.Prefix
 }
 
+// Recorded is which store o names as the fleet's record of it holds that (coord.ObjectBackend), in JSON: neither a
+// credential nor the room it takes on the broker, which are not what tells one store from another.
+func (o StoreObjects) Recorded() (json.RawMessage, error) {
+	o.Backend, o.NatsMaxBytes = o.BackendOrDefault(), 0
+	o.S3.AccessKeyID, o.S3.SecretAccessKey = "", ""
+	return json.Marshal(o)
+}
+
+// RecordedStoreObjects reads back what [StoreObjects.Recorded] wrote.
+//
+// A SETTING THIS BUILD DOESN'T KNOW IS REFUSED: it is a later build's, and may be the one that says which store it is.
+func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) {
+	var o StoreObjects
+	read := json.NewDecoder(bytes.NewReader(raw))
+	read.DisallowUnknownFields()
+	if err := read.Decode(&o); err != nil {
+		return StoreObjects{}, err
+	}
+	return o, o.validate(nil)
+}
+
 func (o StoreObjects) validate(path Path) error {
 	var p problems
 	if o.Backend != "" && !o.Backend.Valid() {
@@ -155,21 +178,25 @@ func (b S3Bucket) validate(path Path, kept string) error {
 }
 
 // MaxS3BucketLength and MaxS3PrefixLength bound an S3 store's bucket and
-// prefix in characters as written, and [MaxExternalURLLength] its endpoint:
-// the three spell the store's identity ([StoreObjects.Identity]), which the
-// fleet records as a small value read at the term (internal/coord/kv's
-// objects bucket), and these keep its widest, every character four bytes,
-// at 13,292 bytes, within it. 255 is the longest bucket name any
-// S3-compatible store takes (Amazon's are 63, Ceph's gateway's 255); 1024 is
-// S3's bound on a whole key, which every key the store writes starts its
-// prefix in.
+// prefix in characters as written, and [MaxExternalURLLength] its endpoint.
+// 255 is the longest bucket name any S3-compatible store takes (Amazon's are
+// 63, Ceph's gateway's 255); 1024 is S3's bound on a whole key, which every
+// key the store writes starts its prefix in.
+//
+// MaxRecordedStoreBytes bounds the three and the region together, as the
+// fleet's record of the store holds them ([StoreObjects.Recorded]), where a
+// character may take six bytes: coord.MaxObjectBackendBytes, which keeps a
+// record of several stores a small value.
 const (
-	MaxS3BucketLength = 255
-	MaxS3PrefixLength = 1024
+	MaxS3BucketLength     = 255
+	MaxS3PrefixLength     = 1024
+	MaxRecordedStoreBytes = 5 << 10
 )
 
 // checkObjectIdentity refuses an S3 store whose endpoint, bucket or prefix is
-// past its bound, naming the field.
+// past its bound, naming the field, or else one that takes too much of the
+// fleet's record. NEVER BOTH: a field that is far past its bound takes the
+// record past its own too, and that would be one mistake told twice.
 func checkObjectIdentity(s3 Path, o S3Bucket) error {
 	var p problems
 	for _, f := range []struct {
@@ -181,9 +208,19 @@ func checkObjectIdentity(s3 Path, o S3Bucket) error {
 		{"prefix", o.Prefix, MaxS3PrefixLength},
 	} {
 		if n := utf8.RuneCountInString(f.value); n > f.max {
-			p.add(at(s3, f.name), ErrOutOfRange, "is %d characters; it can be at most %d, so the "+
-				"fleet's record of its object store stays a small value every node reads", n, f.max)
+			p.add(at(s3, f.name), ErrOutOfRange, "is %d characters; it can be at most %d", n, f.max)
 		}
+	}
+	if len(p) > 0 {
+		return p.err()
+	}
+	recorded, err := StoreObjects{Backend: ObjectBackendS3, S3: o}.Recorded()
+	switch {
+	case err != nil:
+		p.add(s3, ErrShape, "can't be written down for the fleet's record of its object store: %v", err)
+	case len(recorded) > MaxRecordedStoreBytes:
+		p.add(s3, ErrOutOfRange, "takes %d bytes of the fleet's record of its object store; it can take at most %d, "+
+			"so shorten the endpoint or the prefix", len(recorded), MaxRecordedStoreBytes)
 	}
 	return p.err()
 }

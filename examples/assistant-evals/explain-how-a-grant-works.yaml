@@ -15,7 +15,7 @@ script:
   - call: search_engine_docs
     args: {query: agent grant for a change hours request_access}
   - call: read_engine_doc
-    args: {path: docs/integrations/google-cloud.md}
+    args: {path: docs/getting-started/configuration.md, section: Connecting an installed module}
   - say: >-
       A grant for a change lasts the hours the agent asks for, between 1 and
       168, and 4 when it names none. It is a time box: it ends when its hours

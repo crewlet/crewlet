@@ -20,18 +20,18 @@ import (
 // ScreenOf match by the path alone, and this fails.
 func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 	t.Parallel()
-	row := map[string]string{"kind": "google_cloud", "handle": "sre"}
-	sheet := map[string]string{"kind": "google_cloud", "handle": "sre", "action": "scope"}
+	row := map[string]string{"kind": "ssh", "handle": "sre"}
+	sheet := map[string]string{"kind": "ssh", "handle": "sre", "action": "scope"}
 	for _, tc := range []struct {
 		screen, href, unnamed, named string
 		params                       map[string]string
 	}{
-		{"integration-agent", "#/company/integrations/google_cloud?seat=sre&tab=agents",
-			"the agent on Google Cloud", "Site Reliability Engineer on Google Cloud", row},
+		{"integration-agent", "#/company/integrations/ssh?seat=sre&tab=agents",
+			"the agent on SSH", "Site Reliability Engineer on SSH", row},
 		{"integration-agent-action",
-			"#/company/integrations/google_cloud?do=scope&seat=sre&tab=agents",
-			"the agent's Google Cloud scope",
-			"Site Reliability Engineer's Google Cloud scope", sheet},
+			"#/company/integrations/ssh?do=scope&seat=sre&tab=agents",
+			"the agent's SSH scope",
+			"Site Reliability Engineer's SSH scope", sheet},
 	} {
 		link, err := cards.Link(tc.screen, tc.params, "")
 		if err != nil {
@@ -50,12 +50,12 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		}
 	}
 	for name, params := range map[string]map[string]string{
-		"a handle with capitals": {"kind": "google_cloud", "handle": "SRE", "action": "scope"},
-		"no seat's handle":       {"kind": "google_cloud", "handle": "site_reliability", "action": "scope"},
-		"a path as a handle":     {"kind": "google_cloud", "handle": "../org", "action": "scope"},
-		"no handle":              {"kind": "google_cloud", "handle": "", "action": "scope"},
-		"an unknown action":      {"kind": "google_cloud", "handle": "sre", "action": "delete"},
-		"a removal":              {"kind": "google_cloud", "handle": "sre", "action": "remove"},
+		"a handle with capitals": {"kind": "ssh", "handle": "SRE", "action": "scope"},
+		"no seat's handle":       {"kind": "ssh", "handle": "site_reliability", "action": "scope"},
+		"a path as a handle":     {"kind": "ssh", "handle": "../org", "action": "scope"},
+		"no handle":              {"kind": "ssh", "handle": "", "action": "scope"},
+		"an unknown action":      {"kind": "ssh", "handle": "sre", "action": "delete"},
+		"a removal":              {"kind": "ssh", "handle": "sre", "action": "remove"},
 		"no integration's name":  {"kind": "Git Hub", "handle": "sre", "action": "scope"},
 		"another page's name":    {"kind": "store", "handle": "sre", "action": "scope"},
 	} {
@@ -64,8 +64,8 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		}
 	}
 	for _, address := range []string{
-		"#/company/integrations/google_cloud?do=remove&seat=sre&tab=agents",
-		"#/company/integrations/google_cloud?do=scope&seat=SRE&tab=agents",
+		"#/company/integrations/ssh?do=remove&seat=sre&tab=agents",
+		"#/company/integrations/ssh?do=scope&seat=SRE&tab=agents",
 	} {
 		if screen, _, ok := cards.ScreenOf(address); ok && strings.HasPrefix(screen, "integration-agent") {
 			t.Errorf("%s reads back as %s, an address the table never writes", address, screen)
@@ -117,7 +117,7 @@ func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
 			t.Errorf("%s read back as %s %v (%v), want itself", link.Href, screen, params, ok)
 		}
 	}
-	for _, kind := range []string{"google_cloud", "store", ""} {
+	for _, kind := range []string{"jira", "store", ""} {
 		params := map[string]string{"kind": kind, "handle": "ada"}
 		if link, err := cards.Link("integration-agent-form", params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%q, which is no module's connection, has an agent's form at %q (%v)", kind, link.Href, err)
@@ -146,7 +146,7 @@ func TestAnIntegrationsPagesGoByItsOwnName(t *testing.T) {
 // A LINK'S TEXT NAMES THE PLACE AND SAYS NO VERB, for every screen of the
 // table, unnamed and named by its record: whoever draws a link says its own
 // verb ("Open", "Open in"), so a label that opened with one read "Open Open
-// Google Cloud's agents" on a plan's step. Mutation: put "Open " back on
+// SSH's agents" on a plan's step. Mutation: put "Open " back on
 // an integration's title or a record's noun, and this fails.
 func TestALinkNamesItsPlaceAndSaysNoVerb(t *testing.T) {
 	t.Parallel()

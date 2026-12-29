@@ -52,7 +52,7 @@ func TestTheFullestIsNoLie(t *testing.T) {
 
 	full := mailread.Message{
 		Text: "\u27e6subject\u27e7 Hello\n\n\u27e6text\u27e7\n" + strings.Repeat("\u20ac", 30_000),
-		Header: mailread.Header{MessageID: strings.Repeat("m", 900), Date: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC), Subject: strings.Repeat(`"`, 900),
+		Header: mailread.Header{MessageID: strings.Repeat("m", 900), More: true, Date: time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC), Subject: strings.Repeat(`"`, 900),
 			AutoSubmitted: "auto-replied", Precedence: "bulk", ListID: "<list.example.com>", ListUnsubscribe: "<https://example.com/>"},
 	}
 	for n := range mailread.MaxIDs {

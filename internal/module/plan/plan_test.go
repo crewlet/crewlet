@@ -36,7 +36,7 @@ func drawn(t *testing.T, args map[string]any) *plan.Plan {
       note: {about: What the customer reads, optional: true}
     asks: {for: admin, to: "refund ticket {args.ticket}", final: true}
     post: "{company.url}/api/refunds"
-    json: {ticket: "{args.ticket}", note: "{args.note}"}
+    json: {ticket: "{args.ticket}", amount: "{args.amount}", items: "{args.line_items}", note: "{args.note}"}
 `))
 	if err != nil {
 		t.Fatal(err)

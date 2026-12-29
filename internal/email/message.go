@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // The two errors every part of the engine that carries an email knows.
@@ -194,6 +195,58 @@ type Party struct {
 	Seat string
 	// Proof says in the engine's words what proves the address.
 	Proof string
+	// Doubt is why somebody who writes from the address of one of the company's people is an
+	// outsider all the same. It is empty for everybody else. IT SAYS THAT THE ADDRESS IS A
+	// COLLEAGUE'S, so nothing of it goes outside.
+	Doubt Doubt
+}
+
+// Doubt is why nothing shows that one of the company's own people sent an email to this agent, now.
+// SPF and DKIM prove whose words they are, and both also hold where somebody sends them on.
+type Doubt string
+
+// The doubts.
+const (
+	// DoubtReturn is an email that goes back to another address than its writer's if it can't be
+	// delivered, as one does that somebody sends on.
+	DoubtReturn Doubt = "another_return_address"
+	// DoubtReceiver is one whose To and Cc don't name the agent, and DoubtUnread one of which
+	// nobody can tell: there are too many on them, or one who can't be read.
+	DoubtReceiver Doubt = "not_to_the_agent"
+	DoubtUnread   Doubt = "receivers_unread"
+	// DoubtUnsigned is one that names the agent only on the one of the two that no signature is
+	// over, though one is over the other. So somebody else can have put it there.
+	DoubtUnsigned Doubt = "receiver_unsigned"
+	// DoubtDate is one of which no signature says that it is from the last week.
+	DoubtDate Doubt = "no_recent_date"
+	// DoubtProof is one that SPF alone proves, or DKIM alone. Others can bring about either.
+	DoubtProof Doubt = "one_proof"
+)
+
+// Doubts is every [Doubt].
+var Doubts = []Doubt{DoubtReturn, DoubtReceiver, DoubtUnread, DoubtUnsigned, DoubtDate, DoubtProof}
+
+// Valid reports one of [Doubts].
+func (d Doubt) Valid() bool { return slices.Contains(Doubts, d) }
+
+// Because is d as the end of a sentence, for whoever is told that nothing shows it. One that this
+// build doesn't know is told without.
+func (d Doubt) Because() string {
+	switch d {
+	case DoubtReturn:
+		return ", since its return address isn't theirs"
+	case DoubtReceiver:
+		return ", since neither To nor Cc names the agent"
+	case DoubtUnread:
+		return ", since To and Cc can't be read whole, and what can be read doesn't name the agent"
+	case DoubtUnsigned:
+		return ", since no signature covers the line that names the agent"
+	case DoubtDate:
+		return ", since no signature says that it is from the last week"
+	case DoubtProof:
+		return ", since SPF and DKIM don't both prove it"
+	}
+	return ""
 }
 
 // Target is whom an address of the company's stands for: an agent, or an email of ours.
@@ -258,8 +311,13 @@ type Arrival struct {
 	// name is no word about this email.
 	With string
 	// SPF is whether the writer's own domain lists the client's address. Where it doesn't, a
-	// signature alone proves the writer, and that holds on every copy that anybody sends on.
+	// signature alone proves the writer, and anybody can have sent the email on.
 	SPF bool
+	// Own is whether the writer himself sent it here now, as far as SPF and the email can say it: a
+	// server that his domain lists brought it, under his own return address, it names the agent who
+	// answers it, and it is from the last week. Any other can be one that such a server sends on. WHAT
+	// CAN BE SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM (internal/email/book).
+	Own bool
 	// To is whom it was written to. The first of them answers.
 	To   []Target
 	Kind Kind
@@ -373,6 +431,12 @@ type Message struct {
 	Kind   Kind
 	State  State
 	Party  Party
+	// For is whom the turn worked for that wrote an email which answers none, within what it held:
+	// the agent's own seat where nobody had asked for it. What becomes of the email is told for them.
+	// It is nil of every other email. ForAccount is the account that they had in their seat then, and
+	// empty where they had none: an agent, and somebody whom the chart knows by their contacts alone.
+	For        *types.WorkingFor
+	ForAccount string
 	// Return is the return address of an email of ours.
 	Return             mailtext.Address
 	Subject, MessageID string   `untrusted:"name"`
@@ -458,9 +522,12 @@ type Draft struct {
 	Another, Again bool
 	Agent          string
 	Subject        string
-	// To is whom it goes to where it answers nobody.
-	To   Party
-	Body Body
+	// To is whom it goes to where it answers nobody, and For whom the turn works for that writes it,
+	// with their account ([Message.For]).
+	To         Party
+	For        *types.WorkingFor
+	ForAccount string
+	Body       Body
 	// Size is the Body's where that is left out ([Draft.Unread]).
 	Size int64
 }

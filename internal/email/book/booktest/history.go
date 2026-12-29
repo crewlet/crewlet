@@ -484,7 +484,8 @@ func (h *history) there(id uuid.UUID) bool {
 }
 
 // sendsBack has a mail server that a copy of an email of ours arrived at say that it could not
-// deliver it. Nobody hears yes and has the email stand as one that arrived.
+// deliver it. Nobody hears yes and has the email stand as one that arrived, unless whoever it went to has
+// written in the thread that it began.
 func (h *history) sendsBack(which int) {
 	all := slices.DeleteFunc(h.list(email.Filter{}), func(m email.Message) bool { return !m.Out || h.sentRow(m.ID).copies == 0 })
 	if !h.on || len(all) == 0 {
@@ -496,8 +497,13 @@ func (h *history) sendsBack(which int) {
 	h.mine(err, "take a notice")
 	h.tell("a %s that is %s comes back: %s", kindOf(m), m.State, words(s))
 	after, there := h.find(m.ID)
+	has := m.ID == m.Thread && slices.ContainsFunc(h.list(email.Filter{Thread: m.Thread}), func(in email.Message) bool {
+		return in.Kind == email.KindMail
+	})
 	switch arrived := there && (after.State == email.StateDelivered || after.State == email.StateUnsure); {
-	case s.State == email.StateClosed && arrived:
+	case has && after.State != m.State:
+		h.breaks("whoever a %s went to has written since, and it came back and is %s", kindOf(m), after.State)
+	case s.State == email.StateClosed && arrived && !has:
 		h.breaks("a %s came back, and is %s", kindOf(m), after.State)
 	case s.State != email.StateClosed && m.State != email.StateWaiting:
 		h.breaks("the notice of a %s that is %s is %s", kindOf(m), m.State, words(s))

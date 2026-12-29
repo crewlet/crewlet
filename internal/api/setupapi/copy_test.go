@@ -2,7 +2,6 @@ package setupapi_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -134,9 +133,7 @@ func checkTool(t *testing.T, tool integration.Tool, byKind map[integration.Kind]
 		checkGuide(t, tool.Key, guides[0], fields)
 		checkStepLinks(t, tool.Key, guides[0], fields)
 		for i, step := range guides[0].Prepare {
-			for _, text := range stepTexts(step) {
-				samePage(t, tool.Key+" step "+string(rune('1'+i)), text, pages)
-			}
+			samePage(t, tool.Key+" step "+string(rune('1'+i)), step.Text, pages)
 		}
 	default:
 		t.Errorf("%s: %d surfaces carry a guide, and one form opens on one", tool.Key, len(guides))
@@ -189,11 +186,7 @@ func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setu
 	ids := map[string]bool{}
 	for i, step := range g.Prepare {
 		label := tool + " step " + string(rune('1'+i))
-		end := "."
-		if len(step.Grants) > 0 {
-			end = ":"
-		}
-		said(t, label, step.Text, end)
+		said(t, label, step.Text, ".")
 		checkStepParts(t, label, step)
 		if step.Title != "" {
 			placed++
@@ -208,11 +201,6 @@ func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setu
 		for _, asked := range step.Asks {
 			if _, ok := fields[asked]; !ok {
 				t.Errorf("%s: asks %q, which is no field of %s", label, asked, tool)
-			}
-		}
-		for _, grant := range step.Grants {
-			if grant != strings.TrimSpace(grant) || grant == "" || strings.ContainsAny(grant, "\"\n\u2014") {
-				t.Errorf("%s: grant %q is not a name a person can find at the vendor", label, grant)
 			}
 		}
 	}
@@ -233,8 +221,8 @@ func checkGuide(t *testing.T, tool string, g setup.Guide, fields map[string]setu
 // maxTitleWords is the most words a step's heading says.
 const maxTitleWords = 6
 
-// checkStepParts holds a step's heading, place, result and troubles to the
-// rules: a heading and a place together, the rest each one finished line.
+// checkStepParts holds a step's heading and place to the rules: both or neither, and
+// the heading a few words.
 func checkStepParts(t *testing.T, label string, step setup.Step) {
 	t.Helper()
 	if (step.Title == "") != (step.Where == "") {
@@ -248,13 +236,6 @@ func checkStepParts(t *testing.T, label string, step setup.Step) {
 		if n := setuptest.Words(step.Title); n > maxTitleWords {
 			t.Errorf("%s: the title %q runs to %d words, past %d", label, step.Title, n, maxTitleWords)
 		}
-	}
-	if len(step.Result) > 0 {
-		said(t, label+" result", step.Result, ".")
-	}
-	for i, trouble := range step.Trouble {
-		said(t, fmt.Sprintf("%s trouble %d sign", label, i+1), trouble.Sign, ".")
-		said(t, fmt.Sprintf("%s trouble %d fix", label, i+1), trouble.Fix, ".")
 	}
 }
 
@@ -313,22 +294,13 @@ func waitsOn(texts ...vendortext.Text) []string {
 	return out
 }
 
-// stepTexts is every text a step says: its words, its result and its troubles.
-func stepTexts(step setup.Step) []vendortext.Text {
-	out := []vendortext.Text{step.Text, step.Result}
-	for _, trouble := range step.Trouble {
-		out = append(out, trouble.Sign, trouble.Fix)
-	}
-	return out
-}
-
 // checkStepLinks holds each step's link to a page it can open: a value its
 // address waits on is one an earlier step produces, or has a default.
 func checkStepLinks(t *testing.T, tool string, g setup.Guide, fields map[string]setup.Requirement) {
 	t.Helper()
 	yielded := map[string]bool{}
 	for i, step := range g.Prepare {
-		for _, field := range waitsOn(stepTexts(step)...) {
+		for _, field := range waitsOn(step.Text) {
 			if !yielded[field] && fields[field].Default == "" {
 				t.Errorf("%s step %d: links a page that waits on %s, and no earlier step "+
 					"produces it, so the step names a page it cannot open", tool, i+1, field)

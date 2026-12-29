@@ -225,6 +225,8 @@ export interface EmailParty {
   /** A person's seat, a system's name, or the domain of a site. */
   seat?: string;
   proof?: string;
+  /** Why an outsider with the address of one of the company's people is one, as a sentence. */
+  doubt?: string;
 }
 
 /** One email as a list shows it, without a word of its text. */

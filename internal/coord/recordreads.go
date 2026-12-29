@@ -25,7 +25,7 @@ import (
 // room for: a record at its widest is about 3.4 KiB, 0.16 s across a link at the
 // slowest pace allowed, 30 s a mebibyte, so reading the widest fleet's for one log
 // ([WidestFleet] nodes) crosses one in 2.6 s. The media gate makes those reads beside
-// its others in 28.7 s of its 30 (sandbox.MediaReadersRoom), and half as many bytes
+// its others in 28.9 s of its 30 (sandbox.MediaReadersRoom), and half as many bytes
 // again would take one more. Computed, never timed, from the widest records.
 const (
 	MaxReadFieldBytes  = 48

@@ -152,7 +152,9 @@ type DomainReport struct {
 	// NotReady is why THIS node refuses every read of this domain (the
 	// [Health.Refusal] its readiness reads), nil while it serves them.
 	// WritesRefused is why it refuses the domain's writes while serving its
-	// reads: a peer's rows hold records the log lost ([ErrLogTruncated]).
+	// reads: a peer's rows hold records the log lost ([ErrLogTruncated]) or, on
+	// the log of emails, email isn't stopped yet for what it lost, or this node
+	// can't tell whether it lost any ([ReasonFloorUnknown]).
 	// Both are this node's facts and carry the refusal's own sentence, which
 	// the guide tells an operator the status prints.
 	NotReady      *DomainRefusal `json:"not_ready,omitempty"`
@@ -245,6 +247,10 @@ const (
 	// ([ErrLogDiverged]).
 	CauseLogDiverged IdentityCause = "log_diverged"
 
+	// CauseReadBefore — this node had read more of the log than its rows and the log now
+	// hold ([ErrReadBefore]).
+	CauseReadBefore IdentityCause = "read_before"
+
 	// CauseGenerationPassed — a peer re-anchored the log past this node's
 	// generation ([ErrGenerationPassed]).
 	CauseGenerationPassed IdentityCause = "generation_passed"
@@ -253,7 +259,7 @@ const (
 // IdentityCauses is every [IdentityCause] this build names.
 func IdentityCauses() []IdentityCause {
 	return []IdentityCause{CauseRecreated, CauseAheadOfLog, CauseLogDiverged,
-		CauseGenerationPassed}
+		CauseReadBefore, CauseGenerationPassed}
 }
 
 // Valid reports whether c is a cause this build names.
@@ -262,7 +268,8 @@ func (c IdentityCause) Valid() bool { return slices.Contains(IdentityCauses(), c
 // DomainRefusal is why this node is refusing a domain right now.
 type DomainRefusal struct {
 	// Code is the refusal's word: a [ReadRefusal] on a report's NotReady,
-	// and a [Reason] on its WritesRefused (`log_truncated`, today).
+	// and a [Reason] on its WritesRefused: `log_truncated` or, on the log of
+	// emails, `floor_unknown` too.
 	Code string `json:"code"`
 
 	// Causes names each identity finding that holds behind a
@@ -322,6 +329,9 @@ func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 		}
 		if h.LogDiverged {
 			out.Causes = append(out.Causes, CauseLogDiverged)
+		}
+		if h.ReadBefore {
+			out.Causes = append(out.Causes, CauseReadBefore)
 		}
 		if h.GenerationPassed {
 			out.Causes = append(out.Causes, CauseGenerationPassed)
@@ -397,6 +407,11 @@ type NodeReport struct {
 	// the last word where Live is true beside it: the lease is then that of a
 	// process that was killed.
 	Away *NodeAwayReport `json:"away,omitempty"`
+
+	// Removal is how far somebody's removal of it is, empty for a node that
+	// nobody removed. Its gate is that removal's then: taken back, it is
+	// readmitted with everything else that counts it.
+	Removal coord.RemovalStep `json:"removal,omitempty"`
 
 	// At is when it last wrote its row, zero for a live node that has never
 	// reported: rendered as counted with no position yet, not position zero,
@@ -739,6 +754,10 @@ type ReportInputs struct {
 	Away             map[string]coord.NodeAway
 	PresenceReadable bool
 
+	// Removals is how far the removal is of each node that somebody removed,
+	// by its id, empty where that couldn't be read.
+	Removals map[string]coord.RemovalStep
+
 	// Tombstones is one per node evicted on EVERY identity log, the latest,
 	// which the node block renders as evicted; each log's own are its
 	// [DomainInputs.Tombstones].
@@ -1041,7 +1060,7 @@ func (in ReportInputs) nodes() []NodeReport {
 
 	out := make([]NodeReport, 0, len(ids))
 	for _, id := range ids {
-		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id]}
+		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id], Removal: in.Removals[id]}
 		if away, is := in.Away[id]; is {
 			row.Away = awayReport(away)
 		}

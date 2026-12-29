@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // answerCases are about the promise of an answer: what ends it, and what an agent may
@@ -28,6 +31,7 @@ var answerCases = []suiteCase{
 	{"TheSameWordsAreAskedAboutAgainOnlyWhereTheyRestOnMore", theSameWordsAreAskedAboutAgain},
 	{"WhatStandsThereSaysHowLongItWaits", whatStandsThereSaysHowLongItWaits},
 	{"AnEmailGoesToWhomItWasWritten", anEmailGoesToWhomItWasWritten},
+	{"WhoAskedForAnEmailIsKeptWithIt", whoAskedForAnEmailIsKept},
 	{"TheThirdRewriteIsAStop", theThirdRewriteIsAStop},
 	{"ARewriteNobodyTakesUpEnds", aRewriteNobodyTakesUpEnds},
 	{"AStoppedAnswerIsTheSentenceAtOnce", aStoppedAnswerIsTheSentence},
@@ -546,6 +550,54 @@ func anEmailGoesToWhomItWasWritten(w *world) {
 	// And under the subject that it leaves with: a cut one would hide the end of it from its check.
 	if s, err := w.book.Write(w.Context(), to(ada, strings.Repeat("s", mailtext.MaxSubject+1))); err == nil {
 		w.Errorf("an email whose subject is too long to be kept: %s", words(s))
+	}
+}
+
+// WHO ASKED FOR AN EMAIL THAT ANSWERS NOBODY IS KEPT WITH IT, all that says who they are, by which
+// account, and what they held, wherever it comes to stand: its agent is told for them what became of
+// it. Other words can be somebody else's wish, and are told for that one. An answer is for whoever
+// wrote, so it keeps nobody, whatever its draft says.
+func whoAskedForAnEmailIsKept(w *world) {
+	// ONE WHO MAY USE NOTHING is not one of whom nobody said what they may use.
+	ann := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ann", Grants: &[]iam.Grant{}}
+	token := &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}
+	for _, to := range []email.Party{outsider("new@far.example"), person("ada")} {
+		asked := func(who *types.WorkingFor, account string) uuid.UUID {
+			d := w.unasked("ben", to)
+			d.For, d.ForAccount = who, account
+			return w.written(d)
+		}
+		id := asked(ann, "ann's account")
+		kept := func(who *types.WorkingFor, account string, state email.State) {
+			w.Helper()
+			due := w.due(email.Ripe{States: []email.State{state}})
+			i := slices.IndexFunc(due, func(m email.Message) bool { return m.ID == id })
+			if i < 0 {
+				w.Fatalf("the email to %q is %q, and none that is %q is due", to.Who, w.message(id).State, state)
+			}
+			for _, m := range []email.Message{w.message(id), due[i]} {
+				if !reflect.DeepEqual(m.For, who) || m.ForAccount != account {
+					w.Errorf("the email to %q that is %q is for %+v by the account %q, want %+v by %q", to.Who, state, m.For, m.ForAccount, who, account)
+				}
+			}
+		}
+		kept(ann, "ann's account", email.StateChecking)
+		w.check(id, email.WordRewritePrivate)
+		w.pass(15 * time.Minute) // by when its agent is told
+		kept(ann, "ann's account", email.StateRewrite)
+		if anew := asked(token, ""); anew != id {
+			w.Fatal("the other words are another email")
+		}
+		kept(token, "", email.StateChecking)
+		w.check(id, email.WordSend)
+		_, by := w.claim(id)
+		w.end(id, by, email.Outcome{State: email.StateUndelivered, Dead: true, Reason: "no such user"})
+		kept(token, "", email.StateUndelivered)
+	}
+	answer := w.draft(w.taken(tom, "maya"))
+	answer.For, answer.ForAccount = ann, "ann's account"
+	if m := w.message(w.written(answer)); m.For != nil || m.ForAccount != "" {
+		w.Errorf("an answer is for %+v by the account %q, want nobody but whoever wrote", m.For, m.ForAccount)
 	}
 }
 

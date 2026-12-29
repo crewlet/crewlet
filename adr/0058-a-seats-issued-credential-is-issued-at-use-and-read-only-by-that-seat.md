@@ -18,9 +18,9 @@
 ## The decision
 
 **A credential an app issues for a while, under an identity of the agent's own,
-is issued by the engine when a value naming it is read, and never sealed.** A
-Google Cloud service account's access token is one, and what the program of an
-installed module has its app issue. It is named as a `${VAR}` of the seat's
+is issued by the engine when a value naming it is read, and never sealed.** What
+the program of an installed module has its app issue is one, a cloud's
+hour-long access token among them. It is named as a `${VAR}` of the seat's
 own, wherever a seat's own credentials are read: its tool servers' `mcp_env`,
 its coding box's environment and files, which the integration fills itself
 ([ADR-0102](0102-an-integration-puts-its-agents-own-credential-in-the-agents-box.md)),

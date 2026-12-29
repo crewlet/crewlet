@@ -73,7 +73,7 @@ func Prints(a email.Arrival) (same, word [32]byte) {
 	same = digest(tells...)
 	// The name and the subject are shown to the agent beside the text, so a word is about
 	// them too: nobody changes them once an email with other ones was found fine.
-	return same, digest(address, string(a.Writer.Who), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, text,
+	return same, digest(address, string(a.Writer.Who), string(a.Writer.Doubt), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, text,
 		a.With, fmt.Sprint(a.Postmaster), string(says.Facts[:]))
 }
 
@@ -199,6 +199,10 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 		t.isCounted = t.isCounted || t.counted(r)
 		_, known := t.known[r.Keys.Agent]
 		switch {
+		case a.Writer.Who == email.WhoPerson && r.Party.Who != email.WhoPerson:
+			// A COPY THAT SOMEBODY SENT ON DECIDES NOTHING FOR WHAT A COLLEAGUE SENDS, or whichever comes
+			// first would say whose order it is, as where they write to an agent and to a list that
+			// it is on. So the agent has theirs beside the copy.
 		case !wasTaken(r) && r.Keys.Word != question: // a no, or a "later", is for what was asked
 		case !slices.Contains(t.agents, r.Keys.Agent):
 			t.others = append(t.others, r)
@@ -488,7 +492,7 @@ func (t *arriving) of(agent string) Row {
 	}
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
 	r.Subject = textcut.Within(t.a.Subject, mailtext.MaxSubject)
-	r.SPF, r.New = r.SPF || t.a.SPF, t.isNew // whoever sends a copy on takes nothing back
+	r.SPF, r.Own, r.New = r.SPF || t.a.SPF, r.Own || t.a.Own, t.isNew // whoever sends a copy on takes nothing back
 	r.Keys.Agent, r.Keys.Same, r.Keys.Word = agent, t.sameKey, t.wordKey
 	t.party(&r, t.a.Writer)
 	return r
@@ -600,7 +604,9 @@ func (t *arriving) accept(r Row, to email.State) (email.Standing, error) {
 	if room.May != email.MayYes || t.a.Gone {
 		return t.leave(r, room)
 	}
-	copied := t.answered()
+	// A COLLEAGUE IS SEEN TO WRITE TO THE FIRST AGENT, and to no other one (internal/email/door). So
+	// their email wakes nobody else, not even where it was refused for the first one.
+	copied := t.answered() || t.a.Writer.Who == email.WhoPerson && r.Agent != t.agents[0]
 	if !copied || t.asked() {
 		if err := t.count(&r); err != nil {
 			return email.Standing{}, err
@@ -715,7 +721,11 @@ func (t *arriving) early() bool {
 func (t *arriving) cameBack() (email.Standing, error) {
 	for _, agent := range t.agents {
 		r := t.about[agent]
-		if r.State != email.StateDelivered && r.State != email.StateUnsure {
+		has, err := t.theyHave(r)
+		if err != nil {
+			return email.Standing{}, err
+		}
+		if has || r.State != email.StateDelivered && r.State != email.StateUnsure {
 			continue
 		}
 		if r.Reason = t.why(r); r.Reason == ReasonGone {
@@ -875,11 +885,12 @@ var stoppedStates = []email.State{email.StateChecked, email.StateRefused, email.
 func stops(w email.Word) bool { return w == email.WordSpam || w == email.WordAttack }
 
 // speaks is whether r counts against the writer of this email, for his day and for shutting him
-// out. WHAT A SIGNATURE ALONE PROVES SAYS NOTHING AGAINST WHAT HIS OWN SERVER BRINGS. It holds on
-// every copy that anybody sends on, so whoever has three bad ones, such as automatic answers that
-// quote him, would shut out everybody at their writer's domain. Among each other they count, and
-// what his own server brought counts for both.
-func (t *arriving) speaks(r Row) bool { return r.SPF || !t.a.SPF }
+// out. WHAT SOMEBODY CAN HAVE SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM. A
+// signature holds on every copy, and SPF where a server of his domain's sends it on, so whoever
+// has three bad ones, such as automatic answers that quote him, would shut out everybody there.
+// SPF counts beside his own return address, or it would be so for everybody who writes under
+// another one, as help desks and shops do. Against what is no surer everything counts.
+func (t *arriving) speaks(r Row) bool { return r.Own || !t.a.Own && (r.SPF || !t.a.SPF) }
 
 // stop notes on an email that the check stopped whether it shuts its writer out: whether it
 // is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the

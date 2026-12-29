@@ -47,8 +47,9 @@
 //  13. writer: does the From line name one, not from the agents' own mail domain, whom SPF
 //     or DKIM proves, and both for a domain of the company's? At a private address this is
 //     the company's answer to the next question.
-//  14. person: who is that to the company? Whoever is not the one that a private address was
-//     given hears yes there, and the email is dropped.
+//  14. person: who is that to the company? One of its people only where nothing speaks against
+//     it that they sent it here now (see below). Whoever is not the one that a private address
+//     was given hears yes there, and the email is dropped.
 //  15. form: could the message be read, and in one way?
 //  16. files: does it carry one that nobody should open?
 //  17. reply: did a program write it, for somebody who is away? It is taken then, and no
@@ -90,14 +91,24 @@
 // brought again. It is the [Door]'s and not the talk's, it keeps the place that it had, and
 // [Door.Close] ends it. Two talks that bring the same email at one moment share one check.
 //
-// # What a signature says
+// # Who sent it
 //
-// SPF proves who brings an email, and a signature only who wrote it. THAT ONE HOLDS ON EVERY
-// COPY, and anybody can send one on, to whomever he likes and whenever. So where a signature
-// alone proves the writer, the book is told so and counts such emails apart from what his own
-// server brings. The check is told what speaks for a copy (facts.go). And the book knows such an
-// email by its text, and by its Message-ID and date only as far as those are signed, or it would
-// be a new one with each other ID or date.
+// SPF says which server brings an email, and a signature who wrote it. NEITHER SAYS WHO SENT IT
+// HERE, to whom and when. A signature holds on every copy, and anybody can send one on. One of the
+// servers that a domain lists can be sending on too, as where an address leads to another one, and
+// then both hold on an email of last year's, or on one to somebody else.
+//
+// So the door asks besides whether an email goes back to its writer, names the agent who is to
+// answer it, and is from the last week by a date that is signed (sent.go). Only then one of the
+// company's people is taken for one. What is left is that a server of their own domain's keeps their
+// return address and sends on, within the week, what they wrote to that agent, or to anybody where
+// no signature is over the lines that say to whom.
+//
+// Of an email that isn't seen to be sent here by its writer the book is told so, and counts it apart
+// from those that are. The check is told why a colleague counts as an outsider, and what speaks for a
+// copy (facts.go). And where a signature proves the writer and his own server didn't bring the email
+// for him, the book knows it by its text, and by its Message-ID and date only as far as those are
+// signed, or it would be a new one with each other ID or date.
 //
 // # One message, one set of rules
 //

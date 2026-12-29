@@ -1447,7 +1447,7 @@ var table = []rule{
 			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
 			"if its own rows end within that log and `log_stopped` does not name that log " +
 			"there: stop the other node, " + MoveAside + " and start it " +
-			"again, which gives up what only its rows hold. Otherwise the command refuses there, and `-force` gives up what only " +
+			"again, which gives up what only its rows hold. " + AsksOnce + ". Otherwise the command refuses there, and `-force` gives up what only " +
 			"the other node holds. Only the usage days are re-anchored on each data " +
 			"node, as their line says. To give up a node's newer rows, while " +
 			"another data node still serves the log, stop it, " + MoveAside +
@@ -2611,8 +2611,9 @@ var table = []rule{
 		remedy: "Crewlet goes on trying by itself, and the streams work with what they have. Where the alarm names " +
 			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
 			"little room, give the volume under that server's stream.store_dir more, or raise its " +
-			"stream.store_max_bytes. To take the change back, set what the streams had before, " +
-			"such as `crewlet fleet set stream.replicas=1`. `crewlet fleet settings` shows how far each setting " +
+			"stream.store_max_bytes. Where the broker has fewer servers than each stream is to have copies, add one, " +
+			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. To take a " +
+			"change back, set what the streams had before. `crewlet fleet settings` shows how far each setting " +
 			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{
@@ -3353,7 +3354,8 @@ var table = []rule{
 		}),
 		remedy: "Crewlet goes on by itself as soon as what the line names is there. A server that is away or " +
 			"stopped: start it, or remove that one first. The server itself, where it is down and it alone may have " +
-			"something: start it, so that the others can be given that. If it is lost for good, `crewlet fleet remove " +
+			"something: start it, so that the others can be given that. One that runs and asks about more than a log " +
+			"holds: re-anchor that log on it, or stop it to go without that. If it is lost for good, `crewlet fleet remove " +
 			"<node> -without-copies` says what was there alone, and goes on without that once `-confirm <node>` is " +
 			"added. A role that no other server has: give one that role, or go on without it in the same way with " +
 			"`-without-roles`. `crewlet fleet readmit <node>` takes the removal back, and `crewlet fleet removals` " +

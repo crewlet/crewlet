@@ -13,17 +13,17 @@ import (
 func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 	t.Parallel()
 	for answer, want := range map[string][]string{
-		"In Jira open acme/web, then Settings, Secrets and variables, Actions.": {"jira"},
-		"Go to the Google Cloud console and enable the API.":                    {"google_cloud"},
-		"Click Create project in Jira.":                                         {"jira"},
-		"Visit https://admin.atlassian.com/o/x to see it.":                      {"atlassian"},
-		"In Jira, Settings and administration > Manage apps holds it.":          {"jira"},
-		"Open the Variables tab in Jira. Then in Google Cloud click IAM.":       {"google_cloud", "jira"},
-		"Your Jira connection is working.":                                      nil,
-		"Google Cloud has 3 projects connected, and Jira holds 2 projects.":     nil,
-		"I opened the page for you above.":                                      nil,
-		"Click Approve on the card to change the agent's budget.":               nil,
-		"The instance is up, and Jira shows the work item as done.":             nil,
+		"In Jira open acme/web, then Settings, Secrets and variables, Actions.":         {"jira"},
+		"Go to the Atlassian Administration and create a key.":                          {"atlassian"},
+		"Click Create project in Jira.":                                                 {"jira"},
+		"Visit https://admin.atlassian.com/o/x to see it.":                              {"atlassian"},
+		"In Jira, Settings and administration > Manage apps holds it.":                  {"jira"},
+		"Open the Variables tab in Jira. Then in Atlassian Administration click Users.": {"atlassian", "jira"},
+		"Your Jira connection is working.":                                              nil,
+		"Confluence has 3 spaces connected, and Jira holds 2 projects.":                 nil,
+		"I opened the page for you above.":                                              nil,
+		"Click Approve on the card to change the agent's budget.":                       nil,
+		"The instance is up, and Jira shows the work item as done.":                     nil,
 	} {
 		if got := outside.BuiltIn().Mentions(answer); !slices.Equal(got, want) {
 			t.Errorf("Mentions(%q) = %v, want %v", answer, got, want)

@@ -10,9 +10,8 @@
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; Google Cloud's `viewer`, `operator` or
- * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
- * under the vendor's exact name, which `options` carries. Jira's and
+ * sorted "<op>:<target>" permissions) and is drawn under the vendor's exact
+ * name, which `options` carries. Jira's and
  * Confluence's lists are read live from the vendor, so no list of them lives
  * here. A lane with no levels has permissions, one at a time.
  */
@@ -61,8 +60,8 @@ interface AccessLevel {
 }
 
 /**
- * One permission a lane's live catalogue offers a seat beside its level (a
- * Google Cloud role), as the company's connection can grant it now.
+ * One permission a lane's live catalogue offers a seat beside its level (one of
+ * a cloud's roles, say), as the company's connection can grant it now.
  */
 export interface AccessGrantEntry {
   /** The vendor's own name for it, which a grant stores ("Origin Write"). */

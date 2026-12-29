@@ -21,7 +21,7 @@ func (unlisted) SeatAccessRecords(context.Context, string) (map[string][]byte, e
 }
 
 // ONE SEAT'S ACCESS RECORD IS READ BY ITS KEY wherever one seat's is asked for:
-// a Google Cloud token, issued on every launch and every 15 s poll of a running
+// a module's credential, issued on every launch and every 15 s poll of a running
 // box. A listing of the integration's ledger would carry every other seat's
 // record, each up to coord.MaxSeatAccessBytes, across a node's link, and fail
 // on any other seat's unreadable one.
@@ -29,16 +29,14 @@ func (unlisted) SeatAccessRecords(context.Context, string) (map[string][]byte, e
 // Mutation: read it through ledger.Records, and it fails on the listing.
 func TestOneSeatsAccessRecordIsReadByItsKey(t *testing.T) {
 	t.Parallel()
-	g := newSeatGoogle(t)
-	c := googleCloudCompany(t)
-	e := googleCloudEngine(t, c, g, time.Now().Add(-time.Hour))
+	e, c := deskEngine(t, deskIssues(time.Hour))
 	e.backends.Fleet = unlisted{wholeFleet: e.backends.Fleet}
-	issue := e.seatIssuers(nil)[0].issuing(c, c.Org.AgentSeatByHandle("builder"), e.resolver())
-	if issue == nil {
+	_, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
+	own := tokens.link(buildersDesk)
+	if own == nil {
 		t.Fatal("premise: builder is on and issued nothing")
 	}
-	if _, err := issue(t.Context(), toolTokenLife); err != nil {
-		t.Errorf("the Google Cloud token: %v", err)
+	if _, issued := own.Lookup(buildersDesk); !issued {
+		t.Errorf("the desk's session: %v", own.err)
 	}
-
 }

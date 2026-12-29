@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
-	_ "github.com/crewlet/crewlet/internal/googlecloud"
 	_ "github.com/crewlet/crewlet/internal/ssh"
 )
 

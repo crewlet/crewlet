@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -89,16 +90,27 @@ func TestTheReferenceHasEveryWord(t *testing.T) {
 	}
 }
 
-// TestTheGuidesExampleIsAModule holds the file that the guide calls a whole module to the
-// reader, and to what the guide says the engine makes of it.
-func TestTheGuidesExampleIsAModule(t *testing.T) {
+// TestTheGuidesExamplesAreModules holds each file that the guide calls a whole module to the
+// reader, and to what the guide says of it.
+func TestTheGuidesExamplesAreModules(t *testing.T) {
 	t.Parallel()
-	_, rest, _ := strings.Cut(docsPage(t, guide), "```yaml\n")
-	file, _, _ := strings.Cut(rest, "```")
-	d := mustParse(t, []byte(file))
-	refund, _ := d.Tool("refund")
-	if d.Webhook == nil || len(d.Tools) != 2 || refund.Asks == nil || !refund.Asks.Final {
-		t.Errorf("the example has the webhook %+v and the tools %+v", d.Webhook, d.Tools)
+	found := map[string]*Definition{}
+	for _, rest := range strings.Split(docsPage(t, guide), "```yaml\n")[1:] {
+		if file, _, _ := strings.Cut(rest, "```"); strings.HasPrefix(file, "format: ") {
+			d := mustParse(t, []byte(file))
+			found[d.Name] = d
+		}
+	}
+	first, desk := found["acme_translate"], found["acme_desk"]
+	if len(found) != 2 || first == nil || desk == nil {
+		t.Fatalf("the guide has the modules %v", slices.Collect(maps.Keys(found)))
+	}
+	if translate, _ := first.Tool("translate"); translate.Request.Method != "POST" || translate.Request.Writes || translate.Request.As != "company" {
+		t.Errorf("the first example has the tool %+v", translate)
+	}
+	refund, _ := desk.Tool("refund")
+	if desk.Webhook == nil || len(desk.Tools) != 2 || refund.Asks == nil || !refund.Asks.Final {
+		t.Errorf("the second example has the webhook %+v and the tools %+v", desk.Webhook, desk.Tools)
 	}
 }
 

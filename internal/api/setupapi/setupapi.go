@@ -91,7 +91,9 @@
 // (`AccessSync.Then`, `Service.recheck`), run through the held pass
 // (`runHeld`) and recorded through the loop's fold while the integration still
 // reads as syncing. Without it the integration's issues, notes and card stay as
-// the last pass left them until somebody presses Check now. One agent's lane
+// the last pass left them until somebody presses Check now. A save of the
+// company's own answers at a module has no seat to sync, and starts one that is
+// that pass alone (`AccessSync.Company`). One agent's lane
 // (`accessview.go`) is the Agents tab's answer narrowed and worded by
 // `seataccess.ViewOf`, for a reader showing one agent's access, Ask Crewlet's
 // `get_seat_access` among them.
@@ -131,7 +133,6 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -234,11 +235,6 @@ type Options struct {
 	// module names one of for each. Nil where the atlas is not there to read.
 	OnAtlas func(ctx context.Context, c *connection.Connection) (connection.OnAtlas, error)
 
-	// Drawers redraw a live view from what a form holds, for the kinds whose
-	// requirements carry one: what answers POST
-	// /setup/integrations/{kind}/draw. Nil draws none.
-	Drawers map[integration.Kind]setup.Drawer
-
 	// Sink builds the recorder a pass writes minted credentials through, under
 	// the party the pass runs for.
 	Sink func(by iam.Actor) (provision.TokenSink, error)
@@ -323,7 +319,6 @@ type Service struct {
 	probes  map[integration.Kind]setup.Probe
 	means   connection.Means
 	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
-	drawers map[integration.Kind]setup.Drawer
 	sink    sinkFactory
 	status  Status
 	// sshTests is [Options.SSHTests].
@@ -398,7 +393,6 @@ func New(opts Options) (*Service, error) {
 		probes:         maps.Clone(opts.Probes),
 		means:          opts.Means,
 		onAtlas:        opts.OnAtlas,
-		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,
 		status:         opts.Status,
 		consents:       opts.Consents,
@@ -885,17 +879,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductAny, "Atlassian",
 			block != nil, s.passes.Serves(kind))
 		configured, enabled = block != nil, block != nil
-	case integration.KindGoogleCloud:
-		// No roster: the token is issued at use, never named
-		// in the document.
-		block := company.Integrations.GoogleCloud
-		guide = googlecloud.Guide()
-		reqs = googlecloud.Requirements(company.Name, block, s.resolve)
-		// THE KEY ALONE IS NOT A CONNECTION ANYBODY STARTED: the form makes it
-		// when it opens (MintFirst), and a form opened and closed is nothing
-		// to pause or finish.
-		configured = block.Started()
-		enabled = block != nil && block.Enabled
 	case integration.KindSSH:
 		// No roster; certificates are issued at use, never named in the
 		// document.
@@ -908,7 +891,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		if c == nil {
 			return ToolState{}, false
 		}
-		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
+		guide, reqs = c.Guide(s.resolve), c.Requirements("", s.resolve)
 		if chat := c.Module.Jobs.Chat; chat != nil && chat.Status != nil {
 			reqs = append(reqs, workingStatus(company.Chat))
 		}
@@ -918,7 +901,8 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		of = &ModuleState{
 			Name: c.Installed, Product: c.Product, Base: c.RestsOn(),
 			Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
-			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,
+			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve),
+			CanBe: company.UsesLeft(string(kind), c.Module), of: c,
 		}
 	}
 	// A handle field is a picker and needs the roster to pick from; without it
@@ -1570,11 +1554,16 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		"kind", kind, "revision", result.RevisionID, "epoch", result.Epoch,
 		"secrets", strings.Join(result.Secrets, ","), "reloaded", result.Reloaded,
 		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-	if state.Module != nil && req.Seat != "" {
-		// THE AGENT SIGNS IN NOW, so who it is there, or why the vendor refuses
-		// it, is on its row while the person still looks at it.
-		s.startSync(r.Context(), AccessSync{Kind: kind, Revision: result.RevisionID, By: attributionOf(r),
-			Handles: []string{req.Seat}, AfterSave: true})
+	if state.Module != nil {
+		// WHAT WAS SAVED IS TRIED NOW, so who the agent is there, or why the vendor
+		// refuses it or the company, is on the page while the person still looks at
+		// it. The loop's own pass can come minutes later: it looks at every
+		// connection in turn.
+		sync := AccessSync{Kind: kind, Revision: result.RevisionID, By: attributionOf(r), Company: true, AfterSave: true}
+		if req.Seat != "" {
+			sync.Company, sync.Handles = false, []string{req.Seat}
+		}
+		s.startSync(r.Context(), sync)
 	}
 
 	after, afterErr := s.readCompany(r.Context())
@@ -1682,7 +1671,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Nor one that the company named as its tracker, or its knowledge base.
+	// Nor one that the company named as its tracker, its knowledge base or its chat.
 	if uses := company.UsesOf(string(kind)); len(uses) > 0 {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
 			"detail": seataccess.KindNameIn(company, kind) + " is the company's " + uses[0].As + ", so it can't be disconnected",
@@ -1780,7 +1769,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		// Named, not deleted (`crewlet secrets unset`).
 		"orphaned_secrets": orphaned,
 	}
-	// A consent grant given up with the block, and what Google was asked.
+	// A consent grant given up with the block, and what its vendor was asked.
 	if applied.Consent != nil {
 		answer["oauth"] = applied.Consent
 	}

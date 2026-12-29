@@ -101,7 +101,7 @@ type Asks struct {
 	Jobs []Job `json:"jobs"`
 
 	// Products are the module's, each with what it asks for beside that once it is
-	// connected.
+	// connected: a host the module talks to anyway is not said again.
 	Products []Product `json:"products"`
 
 	// levels are what an agent may be given there, least first: whether an update
@@ -122,11 +122,11 @@ type Product struct {
 // Job is a part of the engine that a module answers for, whose word on it the engine takes.
 type Job string
 
-// JobChat is the company's chat: its people and agents talk there and nowhere else, and it
-// shows there that an agent works.
+// JobChat is the company's chat, where the company names the connection for that. An agent
+// that is written to there wakes and is shown at work whether or not it does.
 const JobChat Job = "chat"
 
-// JobChatThread is what was said in a thread of that chat, which an agent is shown as its
+// JobChatThread is what was said in a thread there, which an agent is shown as its
 // program tells it.
 const JobChatThread Job = "chat_thread"
 
@@ -330,9 +330,6 @@ type AtlasPart struct {
 func Of(d *module.Definition) Asks {
 	a := Asks{Hosts: hosts(d, d.Hosts), Links: hosts(d, d.PageHosts()), Secrets: secrets(d.Company, false),
 		Program: d.Program != nil && d.Base == nil}.Beyond(Asks{})
-	for _, p := range d.Products {
-		a.Products = append(a.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category, Asks: Of(p)})
-	}
 	if d.Agent != nil {
 		a.Secrets = append(a.Secrets, secrets(d.Agent.Party, true)...)
 		for _, v := range d.Agent.Box.Env {
@@ -416,6 +413,19 @@ func Of(d *module.Definition) Asks {
 	for _, k := range d.Atlas.Owns {
 		a.Owns = append(a.Owns, string(k))
 	}
+	for _, p := range d.Products {
+		a.Products = append(a.Products, Product{Name: p.Name, Title: p.Title, Summary: p.Summary, Category: p.Category,
+			Asks: Of(p).beside(a)})
+	}
+	return a
+}
+
+// beside is a product's a less the names its module has already, which is connected before
+// the product is. ONLY WHAT IS THE SAME THING FOR BOTH, a host or a kind of name: two
+// secrets or tools that are called the same are still two.
+func (a Asks) beside(m Asks) Asks {
+	a.Hosts, a.Links = without(a.Hosts, m.Hosts, itself), without(a.Links, m.Links, itself)
+	a.Git, a.Owns = without(a.Git, m.Git, itself), without(a.Owns, m.Owns, itself)
 	return a
 }
 
@@ -720,3 +730,14 @@ func stands(d *module.Definition, place string, given map[string]string) (string
 
 // typed is how an answer that somebody types is written.
 func typed(s *module.Setting) string { return "<" + s.Label + ">" }
+
+// HostSaid is one of a's hosts as a person is told of it: a whole address that somebody
+// types has no name before they do.
+func HostSaid(host string) string {
+	label, opens := strings.CutPrefix(host, "<")
+	label, closes := strings.CutSuffix(label, ">")
+	if !opens || !closes || strings.ContainsAny(label, "<>") {
+		return host
+	}
+	return "the address you give as " + label
+}

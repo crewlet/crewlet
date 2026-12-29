@@ -676,13 +676,13 @@ var stageBytes = sync.OnceValue(func() int {
 const keysBytes = pieceBytes + 4*keyReach + stageAdvance + keyAhead
 
 // feedMost is the largest bound a stage's input is given: the keys' stage's,
-// keysBytes and the stream's hold ([holdBytes]), which is 26 rules each a
+// keysBytes and the stream's hold ([holdBytes]), which is 27 rules each a
 // step, a piece and the longest replacement (31 bytes); a rule's stage's
 // ([stageBytes]) is far below it. holdBytes is read off the rules at run
 // time, so this restates it as a constant that bounds every buffer a feed
 // makes ([feed.reserve]), and TestEveryStagesInputIsBoundWithinFeedMost
 // holds the two equal: a rule added or a replacement lengthened moves both.
-const feedMost = keysBytes + 26*(stageStep+pieceBytes+31)
+const feedMost = keysBytes + 27*(stageStep+pieceBytes+31)
 
 // feed hands the stages b, the next of the text, a piece at a time
 // ([pieceBytes]): the pieces of the text as written, each ending at an offset

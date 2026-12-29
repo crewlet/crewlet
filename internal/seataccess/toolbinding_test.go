@@ -1,13 +1,10 @@
 package seataccess_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -50,9 +47,6 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 	server := func(name, command string) config.MCPServer {
 		return config.MCPServer{Name: name, Transport: config.TransportStdio, Command: command, Shared: org.Off()}
 	}
-	monitoring := func(name string) config.MCPServer {
-		return config.MCPServer{Name: name, Transport: config.TransportHTTP, URL: "https://monitoring.googleapis.com/mcp", Shared: org.Off()}
-	}
 	off := func(s config.MCPServer) config.MCPServer {
 		s.Enabled = org.Off()
 		return s
@@ -64,10 +58,8 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 		lane seataccess.Lane
 		want seataccess.ToolState
 	}{
-		{"a recognised server under another name", &config.Company{MCPServers: []config.MCPServer{
-			monitoring("metrics")}}, seataccess.LaneGoogleCloud, seataccess.ToolLive},
 		{"a server reading another integration", &config.Company{MCPServers: []config.MCPServer{
-			server("atl", "mcp-atlassian")}}, seataccess.LaneGoogleCloud, seataccess.ToolNoServer},
+			server("jira", "scw")}}, seataccess.LaneJira, seataccess.ToolBuiltin},
 		{"Jira on the engine's own tools", &config.Company{}, seataccess.LaneJira, seataccess.ToolBuiltin},
 		{"Jira through mcp-atlassian", &config.Company{MCPServers: []config.MCPServer{
 			server("atl", "mcp-atlassian")}}, seataccess.LaneJira, seataccess.ToolLive},
@@ -77,37 +69,12 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 			off(server("atl", "mcp-atlassian"))}}, seataccess.LaneJira, seataccess.ToolBuiltin},
 		// One server on is the lane's tool, whatever else is off.
 		{"one of two servers turned off", &config.Company{MCPServers: []config.MCPServer{
-			off(monitoring("metrics")), monitoring("metrics-2")}},
-			seataccess.LaneGoogleCloud, seataccess.ToolLive},
+			off(server("atl", "mcp-atlassian")), server("atl-2", "mcp-atlassian")}},
+			seataccess.LaneJira, seataccess.ToolLive},
 	}
 	for _, tc := range cases {
 		if got := seataccess.ToolStateOf(tc.c, tc.lane, on("a"), live); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-// THE KEYS A RECOGNISED SERVER READS ARE THE VENDOR'S CREDENTIAL KEYS, so the
-// document rules refuse a writer naming them in a seat's mcp_env and the
-// migration finds them there: the binding table sits beside each vendor's
-// CredentialKeys and this holds the two together.
-func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
-	t.Parallel()
-	vendors := map[string][]string{
-		"google_cloud": googlecloud.CredentialKeys,
-	}
-	for _, b := range catalogue.Bindings() {
-		keys, ok := vendors[b.Vendor]
-		if !ok {
-			continue
-		}
-		for _, k := range b.Keys {
-			for _, key := range []string{k.Env, k.Header} {
-				if key != "" && !slices.Contains(keys, key) {
-					t.Errorf("%s's recognised server reads %q, which %s.CredentialKeys %q lacks",
-						b.Vendor, key, b.Vendor, keys)
-				}
-			}
 		}
 	}
 }
@@ -117,9 +84,9 @@ func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 func TestABoxNamingACredentialIsNoTool(t *testing.T) {
 	t.Parallel()
 	boxed := &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
-		Sandbox: &config.RoleSandbox{Env: map[string]string{"GCP_TOKEN": "${GOOGLE_CLOUD_ACCESS_TOKEN_QA}"}}}}}
-	if got := seataccess.ToolStateOf(boxed, seataccess.LaneGoogleCloud, on("a"), held("a")); got != seataccess.ToolNoServer {
-		t.Errorf("Google Cloud with its token in the box = %q, want no_server", got)
+		Sandbox: &config.RoleSandbox{Env: map[string]string{"JIRA_TOKEN": "${ATLASSIAN_TOKEN_QA}"}}}}}
+	if got := seataccess.ToolStateOf(boxed, seataccess.LaneJira, on("a"), held("a")); got != seataccess.ToolBuiltin {
+		t.Errorf("Jira with its token in the box = %q, want builtin", got)
 	}
 }
 
@@ -131,7 +98,7 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 	for lane, want := range map[seataccess.Lane]string{
 		robots:              "",
 		seataccess.LaneJira: "atlassian", seataccess.LaneConfluence: "atlassian",
-		seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
+		seataccess.LaneSSH: "",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {
 			t.Errorf("%s: %q, want %q", lane, got, want)
