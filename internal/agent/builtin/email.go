@@ -443,7 +443,7 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, m mailing, tex
 	r readings, err error) {
 
 	settings := prompts.CompanyWords(prompts.Seat{Org: turn.Org, Role: turn.Seat})
-	var own mailcheck.Own
+	own := mailcheck.Own{To: m.to.Address}
 	for _, known := range []string{m.to.Name, settings, m.ask.Order, m.ask.forwarded, m.ask.Others} {
 		own.Read(known)
 	}
