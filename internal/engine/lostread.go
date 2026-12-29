@@ -511,6 +511,15 @@ func (s *stateLog) replacesRows() (takeBack func()) {
 	}
 }
 
+// asksForABeat has the heartbeat judge the rows that a swap put in place, not up to [statelog.PositionHeartbeat] later:
+// until then an old question refuses every call. ONCE THE SWAP HAS LET GO OF [stateLog.recovering], so the caller defers
+// it before it takes that: a beat that meets the swap leaves the rows as they are, and nothing would follow it.
+func (s *stateLog) asksForABeat(swapped *bool) {
+	if *swapped {
+		s.nudgeHeartbeat()
+	}
+}
+
 // decidedRead takes back that this node asks what it had read of stream, once a reanchor asked about it.
 func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 	s.publishing.Lock()
@@ -535,8 +544,10 @@ func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 // up with the old ones is settled then, and what nobody gave up is asked. What can't be judged is left to the next beat.
 //
 // BY THE BEAT ALONE, never by what replaced the rows: that would wait for a beat under way, as long as the coordination
-// store takes for each of its reads, with every applier stopped. UNTIL A BEAT HAS JUDGED THEM, mostly
-// the next one, the node reads and writes on the donor's rows as the donor does, and its row says no word of a question.
+// store takes for each of its reads, with every applier stopped. So the swap asks for a beat once it is over
+// ([stateLog.asksForABeat]). UNTIL ONE HAS JUDGED THEM the node's row says no word of a question, and a question that was
+// open stands and refuses: ended with the old rows, it would let a write through that the new ones have to ask about as
+// well. Where none was open, the node reads and writes on the donor's rows as the donor does.
 func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 	adopted := running.unjudged.Load()
 	if s.stood == nil || !adopted && running.runner.LostRead() == nil {
@@ -551,7 +562,12 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 	} else if stance := running.runner.Stance(); stance.At.Seq > 0 && stance.StoredAt.IsZero() {
 		return // the loop hasn't read yet which record its rows end with, so nothing has held them to the log
 	}
-	err := s.judgeRead(ctx, running.domain, running.runner, running.log, s.knownReads(running.domain))
+	known := s.knownReads(running.domain)
+	err := s.judgeRead(ctx, running.domain, running.runner, running.log, known)
+	if errors.Is(err, statelog.ErrRowsMoved) {
+		// ONCE MORE: a loop reads its checkpoint once as it starts, which is when a beat asked for by a swap comes.
+		err = s.judgeRead(ctx, running.domain, running.runner, running.log, known)
+	}
 	if err == nil {
 		running.unjudged.Store(false)
 	} else if ctx.Err() == nil {
