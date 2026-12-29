@@ -265,10 +265,12 @@ func anAnswerOutlivesItsAgent(w *world) {
 		if list := w.list(email.Filter{Agent: "maya"}); len(list) != but {
 			w.Errorf("the next Maya has %d emails, and wrote %d", len(list), but)
 		}
-		for _, counter := range []string{book.CounterSent, book.CounterReceived} {
-			w.seat("maya", caps{received: day(9), sent: day(9)})
-			if u := w.used("maya", counter, "day"); u.Used != 0 || u.Held != 0 {
-				w.Errorf("the next Maya begins with %+v", u)
+		w.seat("maya", caps{received: day(9), sent: day(9)})
+		for _, share := range book.Shares() {
+			for _, counter := range []string{book.CounterSent, book.CounterReceived} {
+				if u := w.used("maya", share.Named(counter), "day"); u.Used != 0 || u.Held != 0 {
+					w.Errorf("the next Maya begins with %+v", u)
+				}
 			}
 		}
 	}
