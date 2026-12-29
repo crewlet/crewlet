@@ -24,21 +24,16 @@ import (
 )
 
 // THE SESSION TOOLS: a seat's executor lists and reads its own seat's other
-// executor sessions (ADR-0073, "A seat reads its own sessions").
+// executor sessions (ADR-0073, "A seat reads its own sessions"), whoever the
+// reading turn acts for. Neither takes a seat: both read the bound turn's
+// ([turnctx.Turn.Handle]), so another seat's turn id is answered as one nobody has.
 //
-// Neither takes a seat: both read the bound turn's ([turnctx.Turn.Handle]),
-// which the tool bridge sets whatever the request carried, so another seat's
-// turn id reads a row that does not exist and is answered as one nobody has.
-// The seat reads them whoever the reading turn acts for, BUT FOR THOSE THAT HOLD
-// ITS EMAILS: a session has them word for word, so a turn is shown one where it
-// may see those emails themselves ([EmailSightOf]), and any other is answered as
-// one nobody has. What a tool hands out of one the run then holds too
-// ([EmailPast.hold]), or one detour would undo that.
-// Each call is one linearizable read of the executor log at the seat's level,
-// which executordomain.LinearizableReadsPerSeatDay counts. A read writes no
-// record and no hold: a hold would be a write a model originates, and would keep
-// the seat's budget from releasing for its own next capture. A session released
-// while read is said as released (internal/executorread).
+// SO IS ONE THAT HOLDS EMAILS THE TURN MAY NOT SEE ([EmailSightOf]): a session has
+// them word for word. What a tool hands out of one the run then holds too
+// ([EmailPast.hold]), or one detour would undo that. Each call is one linearizable
+// read, which executordomain.LinearizableReadsPerSeatDay counts. It writes no hold: a
+// model would originate that write, and it would keep the seat's budget from releasing
+// for its own next capture. A session released while read is said as released.
 
 // The tool wire names.
 const (

@@ -585,9 +585,8 @@ var runKeys = map[string]runShown{
 // for a reader shown no body. The row also states where the run stands for
 // the reader ([Sources.waiting]), so no screen decides "needs you" itself.
 //
-// THE BODY OF A RUN THAT HOLDS EMAILS asks the right to those too
-// ([livestate.Reach.Reads]). Whoever has the seat's trail without them is still
-// told which tools the run called and how each went ([calledTools]).
+// THE BODY OF A RUN THAT HOLDS EMAILS asks the right to those too ([livestate.Reach.Reads]).
+// Whoever has the trail alone still reads which tools it called and how each went ([calledTools]).
 func serialiseRun(run sandbox.PendingRun, calls sandbox.BridgeLog, r livestate.Reach,
 	opened runOpened, waiting runanswer.Waiting) map[string]any {
 

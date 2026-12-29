@@ -1505,15 +1505,13 @@ func (s Sources) agent(ctx context.Context, p Params) (any, error) {
 }
 
 // reach is what the asking principal may see of the live state of the seat
-// with handle: its body where the authority table's `audit.seat.read` admits
-// them to the seat — an admin, or its lead — through the SAME decision the
-// seat's turns, memory and sessions are read under, never a second copy
-// of who that is; the work item it is on where they hold Worklet; the
-// company's configuration (which entries served a run, a failure's own text)
-// where they are an admin; the emails of the seat's agent, which the words of a
-// turn that held any ask beside the body, where `email.read` admits them; and
-// their own record, to which an executor's question may be put, with whether an
-// email's words in one are theirs to read.
+// with handle: its body where the authority table's `audit.seat.read` admits them
+// to the seat (an admin, or its lead), THE SAME decision the seat's turns, memory
+// and sessions are read under; the work item it is on where they hold Worklet; the
+// company's configuration (which entries served a run, a failure's own text) where
+// they are an admin; its agent's emails, which the words of a turn that held any ask
+// beside the body, where `email.read` admits them; and their own record, to which a
+// run's question may be put, with whether an email's words in one are theirs to read.
 //
 // AN UNDECIDABLE DECISION IS NO BODY: a chart this node cannot read withholds
 // the transcript and still shows the status, because what is withheld is the

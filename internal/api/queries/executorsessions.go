@@ -46,10 +46,11 @@ import (
 // Pages are held to [executor.TranscriptReadBounds], and the answer says why one
 // ends. Entry text, the ask's excerpt and the ending's prose pass through
 // [redact.Secrets] at this read (the row by [executordomain.Session.Redacted]).
-// Of a turn that held emails its reader may not read, the row and the entries come
-// without their words ([executordomain.Session.WithoutEmailWords], [emailWords]).
 // A node decodes at most [executor.TranscriptReadsAtOnce] at once (each up to
 // [executor.TranscriptReadHeldBytes]); more wait for a slot as long as their caller waits.
+
+// Of a turn that held emails its reader may not read, the row and the entries come
+// without their words ([executordomain.Session.WithoutEmailWords], [emailWords]).
 
 // A live turn's row naming a session is `in_progress`: the newest its runs kept,
 // which the run may have gone past. An ended row kept up to a session its turn
@@ -259,6 +260,9 @@ type SessionRow struct {
 	// `brief`.
 	BaseTurn string `json:"base_turn,omitempty"`
 
+	// Emails is what the turn holds of its agent's emails, by which its words are shown too.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+
 	// ContinuedBy is the launch the rest is about ([sandbox.ContinuedBy]): a
 	// relaunch while the turn is live, its conversation's next turn once it has
 	// ended or is ending (`next_fire` for a schedule's), absent where none would
@@ -271,14 +275,10 @@ type SessionRow struct {
 	// now: an unknown is never sent as a no (see the file comment).
 	// NotContinuable can quote what refused a capture, an error a box or store
 	// wrote, so it is declared somebody else's words.
-	//
-	// Emails is what the turn holds of its agent's emails, which its words are
-	// shown by as well.
-	Emails         executorkeep.EmailHeld `json:"emails,omitempty"`
-	ContinuedBy    sandbox.ContinuedBy    `json:"continued_by,omitempty"`
-	Continuable    *bool                  `json:"continuable"`
-	ContinuesIn    sandbox.ContinuesIn    `json:"continues_in,omitempty"`
-	NotContinuable string                 `json:"not_continuable,omitempty" untrusted:"fence"`
+	ContinuedBy    sandbox.ContinuedBy `json:"continued_by,omitempty"`
+	Continuable    *bool               `json:"continuable"`
+	ContinuesIn    sandbox.ContinuesIn `json:"continues_in,omitempty"`
+	NotContinuable string              `json:"not_continuable,omitempty" untrusted:"fence"`
 }
 
 // SessionsAnswer is one page of a seat's executor sessions, the latest begun

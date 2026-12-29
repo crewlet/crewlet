@@ -44,20 +44,18 @@ func qwenMemoryOf(meta, dream string) *sandbox.HarnessMemory {
 	return m
 }
 
-// THE RUN IS HANDED EARLIER SESSIONS EXACTLY WHERE QWEN CODE'S OWN GATE TAKES
-// THEM FOR A DREAM. Each case of earlier.json is a run of the real release, by
-// the engine's own script, over whole sessions kept that many hours before it
-// and a dream that ran that many hours before it: the runner's word on which
-// sessions a launch hands must give a dream its five where the release started
-// one, and none where it did not, the last dream having searched all kept before
-// it. So a release that moves either number turns this red once it is measured.
-// AND IT SAYS THAT WHAT IT MAKES OF THEM IS FOR LATER TURNS, whoever those work
-// for, so that a launch hands it none with an email in it.
+// THE RUN IS HANDED EARLIER SESSIONS EXACTLY WHERE QWEN CODE'S OWN GATE TAKES THEM
+// FOR A DREAM. Each case of earlier.json is a run of the real release, by the engine's
+// own script, over whole sessions kept that many hours before it and a dream that ran
+// that many hours before it: the runner's word on which sessions a launch hands must
+// give a dream its five where the release started one, and none where it did not, the
+// last dream having searched all kept before it. So a release that moves either number
+// turns this red once it is measured. AND IT SAYS THAT WHAT IT MAKES OF THEM IS FOR
+// LATER TURNS, whoever those work for, so that a launch hands it none with an email in it.
 //
-// Mutations, each red: the five moved by one; the day by two hours either way;
-// the instant left out; a dream's time read off the user's file; the session
-// that dreamed last, or that a capacity dream ran in, handed some as another is;
-// the word on later turns left out.
+// Mutations, each red: the five moved by one; the day by two hours either way; the
+// instant left out; a dream's time read off the user's file; the session that dreamed last,
+// or that a capacity dream ran in, handed some as another is; the word on later turns left out.
 func TestAQwenRunIsHandedSessionsWhereItsDreamTakesThem(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob(filepath.Join("testdata", "qwen", "*", "dream", "earlier.json"))

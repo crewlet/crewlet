@@ -27,11 +27,10 @@ import (
 //
 // `contract/sessions.ts` types the Sessions view; every member it declares is
 // a key some row sends (a required one on every row) and every key sent is
-// declared. Fixtures cover a page with a page after it, every ending and
-// optional entry key, a cut and an unreadable transcript, a trimmed session
-// and one whose pack shed plan files, a turn whose emails this reader may not
-// read, and each launch kind the screen words beside a row in progress. The closed
-// sets and the words the screen says as the engine does are the engine's.
+// declared. Fixtures cover a page with a page after it, every ending and optional
+// entry key, a cut and an unreadable transcript, a trimmed session, one whose pack
+// shed plan files, one of emails this reader may not read, and each launch kind the
+// screen words beside a row in progress. The closed sets and shared words are the engine's.
 //
 // Mutation: rename a JSON key on either answer, add one, add a state or a kind
 // on one side only, drop the schedule's row or the row in progress, or respell

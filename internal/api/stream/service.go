@@ -611,17 +611,13 @@ func (s *Service) Roster() AgentRows {
 }
 
 // AudienceFor is what principal p may receive on this node: [NewAudience] over
-// the agent seats whose trail p may read, each decided by the authority
-// table's own `audit.seat.read` ([authz.ActionSeatTrailRead]) — its lead, or
-// an admin — against the chart this node runs.
+// the agent seats whose trail p may read, each decided by the authority table's own
+// `audit.seat.read` ([authz.ActionSeatTrailRead]: its lead, or an admin) against the
+// chart this node runs. SO WHO READS A SEAT'S BODY over the socket is exactly who
+// reads its turns, its memory and its sessions through the questions beside it.
 //
-// THE TABLE'S ROW AND NOT A SECOND COPY OF IT, so who reads a seat's body over
-// the socket is exactly who reads its turns, its memory and its sessions
-// through the questions beside it, and moving the rule moves both.
-//
-// AN UNDECIDABLE SEAT IS NOT BODY: a chart this node cannot read withholds a
-// transcript rather than serving one, and the reader still sees the seat's
-// status. An admin reads every body and is decided without the walk.
+// AN UNDECIDABLE SEAT IS NOT BODY: its transcript is withheld, and the reader still
+// sees its status. An admin reads every body and is decided without the walk.
 //
 // WHOSE EMAILS P MAY READ is `email.read`'s own to say, beside the trail
 // ([authz.ActionEmailRead]): of one agent for whoever leads it, of every agent

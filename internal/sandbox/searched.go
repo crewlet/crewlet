@@ -73,17 +73,15 @@ type searchedSet struct {
 
 // searchedSessions is the seat's other sessions a launch on runner hands its
 // run, started on memory: those its harness searches now ([SessionSearcher]),
-// and none, said, where the company keeps no session
-// ([Coordinator.continuesNoKept]), it searches none or too few, or the log
-// cannot be read. Each row is taken newest first while its plaintext fits
-// [executorkeep.SearchedPlainMaxBytes] (one stating none counted at
-// [executorkeep.SessionPlainMaxBytes]), never the session continuing names;
-// each read whole once, within [searchedReadWait] for them all, and opened
-// again as the runner writes it, held to that read ([Coordinator.fetchSession]).
-// One left out, the read's cut included, is named with why; the launch never
-// fails on one. One that holds an email the turn does not see is no session of
-// the seat's here, and what the others hold the run's row says before its
-// harness starts ([Coordinator.holdSearched]).
+// and none, said, where the company keeps no session ([Coordinator.continuesNoKept]),
+// it searches none or too few, or the log cannot be read. Each row is taken newest
+// first while its plaintext fits [executorkeep.SearchedPlainMaxBytes] (one stating none
+// counted at [executorkeep.SessionPlainMaxBytes]), never the session continuing names;
+// each read whole once, within [searchedReadWait] for them all, and opened again as the
+// runner writes it, held to that read ([Coordinator.fetchSession]). One left out, the
+// read's cut included, is named with why; the launch never fails on one. One that holds
+// an email the turn does not see is no session of the seat's here, and what the others
+// hold the run's row says before its harness starts ([Coordinator.holdSearched]).
 func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, runner Runner,
 	memory *HarnessMemory, continuing string) searchedSet {
 

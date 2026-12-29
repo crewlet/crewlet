@@ -299,11 +299,10 @@ func (w *waitsRig) answers() []wokenRun {
 // recorded on its job as a question put to nobody, and nothing answers it while
 // the run it waits for holds its slot; once that run parks on a person, ends
 // with its end owed (the first lines of its reviewer's account told, whoever it
-// worked for), finishes (its turn over and its end owed, or
-// logged where it could not be owed, its harness's passes after it running), or
-// is gone with nothing on record, the
-// wait's own job is woken once, its holder reading how. Of a run that holds an
-// email of the agent's the holder is told how it ended and none of its words.
+// worked for), finishes (its turn over and its end owed, or logged where it could
+// not be owed, its harness's passes after it running), or is gone with nothing on
+// record, the wait's own job is woken once, its holder reading how. Of a run that
+// holds an email of the agent's the holder is told how it ended and none of its words.
 //
 // Mutation: answer a wait while its run still holds a slot (answer-early), withhold
 // the report of a run that worked for somebody else, tell that of one that holds an email,
