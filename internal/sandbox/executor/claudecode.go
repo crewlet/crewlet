@@ -1016,8 +1016,8 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	}
 	if req.Steer.Set() {
 		if err = writeClaudeSettingsPair(ctx, box, paths.ClaudeNotesSettings(), paths.ClaudeNotesSettingsPinned(),
-			claudeSteerSettings(req.Steer, newClaudeSettings(plain)),
-			claudeSteerSettings(req.Steer, newClaudeSettings(pin))); err != nil {
+			claudeSteerSettings(req, newClaudeSettings(plain)),
+			claudeSteerSettings(req, newClaudeSettings(pin))); err != nil {
 			return "", err
 		}
 		told := withNoteInstruction(system, c.NoteInstruction())

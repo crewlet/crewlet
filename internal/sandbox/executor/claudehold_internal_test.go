@@ -84,6 +84,45 @@ func TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold(t *testing.T) {
 	}
 }
 
+// A CAPPED RUN'S NOTE AT ITS FINISH IS LEFT TO THE HOOK THAT COUNTS: every settings
+// file hands the bridge's own hook the finish of a run with no cap alone, since Claude
+// Code ends a run that is handed anything at its --max-turns with its answer lost. A
+// step's notes are the bridge's hook's in both.
+//
+// Mutations, each red: the finish hooked whatever the cap; hooked for neither; a step's
+// notes left out with it.
+func TestACappedClaudeRunsLastNoteIsLeftToTheHookThatCounts(t *testing.T) {
+	t.Parallel()
+	for _, turns := range []int{0, 30} {
+		box := sandbox.NewFakeSandbox("b")
+		p := PathsFor(box)
+		req := claudeHeldRequest()
+		req.Limits.MaxTurns, req.AutoMode = turns, &sandbox.AutoMode{}
+		req.MCPServers["crewlet"] = sandbox.MCPServer{URL: "https://engine.example.com/mcp/tok", Transport: "http", AlwaysLoaded: true}
+		if _, err := (ClaudeCode{}).WriteConfig(t.Context(), box, req, Session{ID: "s"}, p); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{p.ClaudeNotesSettings(), p.ClaudeNotesSettingsPinned(), p.ClaudeNotesSettingsGuarded(),
+			p.ClaudeAutoSettings()} {
+			raw, err := box.ReadFile(t.Context(), file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings struct {
+				Hooks map[string]json.RawMessage `json:"hooks"`
+			}
+			if err = json.Unmarshal(raw, &settings); err != nil {
+				t.Fatalf("%s: %v", file, err)
+			}
+			for event, want := range map[string]bool{claudeEventToolBatch: true, claudeEventFinish: turns == 0} {
+				if got := strings.Contains(string(settings.Hooks[event]), `"steer_take"`); got != want {
+					t.Errorf("a cap of %d: %s has the bridge take notes at %s: %v, want %v", turns, file, event, got, want)
+				}
+			}
+		}
+	}
+}
+
 // claudeGate is what the gate made of a box running release, its environment env
 // set first: the arguments it added, the two variables, and what it said.
 func claudeGate(t *testing.T, p Paths, release, env string) (args, shell, blocks, said string) {

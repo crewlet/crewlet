@@ -11,8 +11,8 @@
 //       answer a hook of the home's settings handed the model with a take's
 //       token at its end is a line of its own after the message that carried
 //       it, {user, hook: <event>, take: <token>}, out of that message's words,
-//       its words without the token
-//   over <session.sqlite> <summary's opening> <stop feedback's opening>
+//       its words without the token; a prompt Grok wrote itself is {user, own: true}
+//   over <session.sqlite> <stop feedback's opening>
 //       whether the main agent is done with its run, exit 0: it has answered,
 //       and every sub-agent its record shows it started has ended and been
 //       answered since; exit 1 where not
@@ -121,19 +121,25 @@ const text = (t) => ({ text: { text: t } })
 // out, as no one wrote it to the model.
 const queryOpen = '<user_query>\n'
 const queryClose = '\n</user_query>'
+const framed = (t) => t.startsWith(queryOpen) && t.endsWith(queryClose)
 function userWords(t) {
   if (t.startsWith('<system_reminder>')) return null
-  if (t.startsWith(queryOpen) && t.endsWith(queryClose)) return t.slice(queryOpen.length, -queryClose.length)
-  return t
+  return framed(t) ? t.slice(queryOpen.length, -queryClose.length) : t
 }
 
-function userContent(content) {
-  const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
-  return parts
+// userLine is a prompt's line, null for one that holds no words. GROK'S OWN ARE TOLD BY
+// THE FRAME THEY LACK, never by words this build knows: a brief and a Stop hook's feedback
+// stand in it whole, and no notice of a sub-agent's or a command's end does, nor a
+// compaction's summary (measured on 2.0.15 and 2.0.30).
+function userLine(content) {
+  const parts = (typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [])
     .filter((p) => isObject(p) && p.type === 'text' && typeof p.text === 'string')
-    .map((p) => userWords(p.text))
-    .filter((t) => t !== null)
-    .map(text)
+    .map((p) => p.text)
+  const words = parts.map(userWords).filter((t) => t !== null)
+  if (words.length === 0) return null
+  const line = { user: { content: words.map(text) } }
+  if (!parts.some(framed)) line.own = true
+  return JSON.stringify(line)
 }
 
 // A CALL TO AN MCP SERVER'S TOOL is named as the stream names it,
@@ -254,8 +260,8 @@ async function sessionLines(store) {
           for (const a of stop) lines.push(hookLine('Stop', a))
           return
         }
-        const words = userContent(m.content)
-        if (words.length) lines.push(JSON.stringify({ user: { content: words } }))
+        const line = userLine(m.content)
+        if (line) lines.push(line)
         return
       }
       case 'assistant':
@@ -279,12 +285,12 @@ async function sessionLines(store) {
 // (measured on 2.0.15).
 const background = /^Subagent is running in the background\.[^]*?\/([0-9a-f-]{36})\.jsonl/
 
-async function over(store, summary, feedback) {
+async function over(store, feedback) {
   let calls = new Map()
   let agents = new Map()
   let answered = false
   for (const line of await sessionLines(store)) {
-    const { user, hook, assistant, tool } = JSON.parse(line)
+    const { user, own, hook, assistant, tool } = JSON.parse(line)
     answered = false
     if (assistant) {
       for (const [id, ended] of calls) if (ended) calls.delete(id)
@@ -300,9 +306,10 @@ async function over(store, summary, feedback) {
       }
     } else if (user && !hook) {
       const words = user.content[0].text.text
-      if (words.startsWith('<system_notification>')) {
-        for (const [, id] of words.matchAll(/^tool_call_id: (.+)$/gm)) if (calls.has(id)) calls.set(id, true)
-      } else if (!words.startsWith(summary) && !words.startsWith(feedback)) {
+      if (own) {
+        if (words.startsWith('<system_notification>'))
+          for (const [, id] of words.matchAll(/^tool_call_id: (.+)$/gm)) if (calls.has(id)) calls.set(id, true)
+      } else if (!words.startsWith(feedback)) {
         calls = new Map()
         agents = new Map()
       }
@@ -477,7 +484,7 @@ try {
       await exportSession(args[0], args[1])
       break
     case 'over':
-      if (args.length !== 3) refuse("over takes <session.sqlite> <summary's opening> <stop feedback's opening>")
+      if (args.length !== 2) refuse("over takes <session.sqlite> <stop feedback's opening>")
       process.exit((await over(...args)) ? 0 : 1)
       break
     case 'snapshot':

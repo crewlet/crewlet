@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -78,7 +81,7 @@ func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
 	_, _, changed, _ := src.now()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go watchCodex(ctx, a, "run", 3, src, quickPacing)
+	go watchCodex(ctx, a, "run", 3, nil, src, quickPacing)
 	changedWithin(t, changed)
 	r, _, changed, err := src.now()
 	if want := (&holdReport{Work: []heldWork{{ID: "call_1", Kind: "shell", Name: "make watch"}}, Said: 3}); err != nil ||
@@ -139,6 +142,113 @@ func TestACappedCodexRunHasLeftItsCapLessTheMoreOfItsResponsesAndTurns(t *testin
 			t.Errorf("a cap of %d after %d turns and three responses left %v (%v), want %d",
 				c.limit, c.turns, left, err, c.want)
 		}
+	}
+}
+
+// A CODEX RUN HELD FOR A SUB-AGENT IS REPORTED AS THAT ONE SPENDS THE LAST STEP, off the
+// sub-agent's own rollout, and ended by the engine then: its watch counts as its reports
+// do, since nothing else of the run changes.
+//
+// Mutation: watch the run's work and count none of its steps.
+func TestACodexRunIsReportedAsItsSubAgentSpendsTheLastStep(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	run, busy, thread := filepath.Join(dir, "run.jsonl"), filepath.Join(dir, "busy.jsonl"), filepath.Join(dir, "thread")
+	write(t, run, settleResponse()+"\n")
+	write(t, busy, settleSubResponse()+"\n")
+	writeThread(t, thread, "run")
+	app := newFakeAppServer(t, "", 0)
+	app.held = map[string]heldThread{"run": {path: run}, "busy": {parent: "run", path: busy, active: true, preview: "survey"}}
+	left := make(chan *int, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var report holdReport
+		_ = json.NewDecoder(r.Body).Decode(&report)
+		left <- report.StepsLeft
+		word := `{"do":"end","why":"spent"}`
+		if report.StepsLeft == nil || *report.StepsLeft > 0 {
+			word = `{"do":"hold","wait_seconds":3600}`
+			write(t, busy, settleSubResponse()+"\n"+settleSubResponse()+"\n")
+		}
+		w.Header().Set("X-Crewlet-Engine", "1")
+		_, _ = io.WriteString(w, word)
+	}))
+	defer srv.Close()
+	f := flags{holdEnv: "CREWLET_HOLD_URL", tries: filepath.Join(dir, "tries"), say: filepath.Join(dir, "say"),
+		limit: 3, turns: 1, rollout: run, handed: filepath.Join(dir, "handed")}
+	f.socket, f.threadFile = app.path, thread
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	status := runCodexHold(ctx, f, nil, &stdout, &stderr, func(string) string { return srv.URL })
+	if status != exitDone || !strings.HasPrefix(stdout.String(), "end ") {
+		t.Fatalf("it exited %d saying %q (%s), want the engine's end once its last step was spent", status, &stdout, &stderr)
+	}
+	close(left)
+	var told []int
+	for n := range left {
+		told = append(told, *n)
+	}
+	if want := []int{1, 0}; !reflect.DeepEqual(told, want) {
+		t.Errorf("it reported %v left, want %v", told, want)
+	}
+}
+
+// A NOTE ENDS ON THE RESULTS ITS AGENT WAS NOT GIVEN, the engine's own words first: a
+// sub-agent it says has finished has its answer in the same message, kept as handed
+// over; one whose answers cannot be read goes alone, that said, and a later message
+// hands them over. A run whose rollout was not found is told its note.
+//
+// Mutations, each red: leave them out; hand over the one still at work; hold the note
+// back where they cannot be read.
+func TestANoteEndsOnTheResultsItsAgentWasNotGiven(t *testing.T) {
+	t.Parallel()
+	const note = "Work you started has finished: /root/kid. Read the result and go on with it.\n"
+	for name, c := range map[string]struct {
+		unread, unfound bool
+		want, errs      string
+	}{
+		"given":                 {want: note + "\n\n" + answeredBy("/root/kid", "answered", "kid-result")},
+		"unread":                {unread: true, want: note, errs: "results: "},
+		"its rollout not found": {unfound: true, want: note},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, spawned := settleFixture(t, "0.180.0", "v2-atend")
+			standsAt(t, run, 25)
+			app := newFakeAppServer(t, "", 0)
+			app.held = map[string]heldThread{"run": {path: run}, "busy": {parent: "run", agent: "/root/busy", active: true}}
+			for id, sub := range spawned {
+				app.held[id] = heldThread{parent: "run", path: sub.Path, agent: sub.agent}
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("X-Crewlet-Engine", "1")
+				_ = json.NewEncoder(w).Encode(map[string]any{"do": "say", "say": note, "said": 1, "wait_seconds": 60})
+			}))
+			defer srv.Close()
+			f := settleFlags(t, app, run)
+			dir := t.TempDir()
+			f.holdEnv, f.tries, f.say = "CREWLET_HOLD_URL", filepath.Join(dir, "tries"), filepath.Join(dir, "say")
+			switch {
+			case c.unread:
+				f.handed = dir
+			case c.unfound:
+				f.rollout = ""
+			}
+			var stdout, stderr bytes.Buffer
+			if status := runCodexHold(t.Context(), f, nil, &stdout, &stderr, func(string) string { return srv.URL }); status != exitDone ||
+				stdout.String() != "say 1 1\n" {
+				t.Fatalf("it exited %d saying %q (%s)", status, &stdout, &stderr)
+			}
+			if got := boundaries.ReplaceAllString(contents(t, f.say), "untrusted"); got != c.want {
+				t.Errorf("the agent is told %q, want %q", got, c.want)
+			}
+			if got := stderr.String(); !strings.Contains(got, c.errs) || c.errs == "" && got != "" {
+				t.Errorf("it says %q of the results, want %q", got, c.errs)
+			}
+			if kept := contents(t, f.handed+map[bool]string{true: "/none"}[c.unread]); (kept != "") != (name == "given") {
+				t.Errorf("it kept %q as handed over", kept)
+			}
+		})
 	}
 }
 

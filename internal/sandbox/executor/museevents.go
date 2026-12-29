@@ -453,7 +453,7 @@ func (d *museEvents) Line(line []byte) {
 	case "run.terminal.completed", "run.terminal.failed":
 		d.flush()
 		d.ending(env.PayloadType, p, line)
-		if d.failure != "" {
+		if d.failure != "" && d.failure != overWords {
 			d.transcript.add(activityline.Words(activityline.TagError, d.failure))
 		}
 	case museEndedEvent:
