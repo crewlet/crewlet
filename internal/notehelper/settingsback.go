@@ -289,6 +289,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	}
 	stood, out := exitDone, exitSettingsOut // or exitSettingsStood and exitSettingsOver, where a text told nothing for sure
 	var changes []homesettings.Change
+	var itself homesettings.Change // what the file itself tells, of those
 	if f.now != "" {
 		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
 		change, why, changeErr := settingsChange(run, texts, f.file, f.say, f.half)
@@ -308,8 +309,9 @@ func settingsBack(f flags) (code int, said []string, err error) {
 				change = homesettings.Change{}
 			}
 		}
-		changes = append(changes, change)
+		changes, itself = append(changes, change), change
 	}
+	var beside []overText // each path's, to hold to what the file itself tells
 	for _, over := range overs {
 		over.texts.Home, over.texts.Launches = home, wrote
 		made, madeErr := run.Apply(home, changes...)
@@ -355,6 +357,9 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		} else {
 			changes = append(changes, change)
 		}
+		if why == "" { // the last of those saved at one path is the word of whoever saves there
+			beside = append(slices.DeleteFunc(beside, func(o overText) bool { return o.path == over.path }), over)
+		}
 	}
 	back, err := run.Apply(home, changes...)
 	switch {
@@ -390,6 +395,12 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	} else if len(back.Dropped) > 0 {
 		said = append(said, fmt.Sprintf("%s was changed during the run where the run had its own entries, and there it is as it was before the run: %s",
 			f.say, entriesNamed(back.Dropped)))
+	}
+	for _, over := range beside {
+		if stood := run.Stood(home, itself, back, over.texts); len(stood) > 0 {
+			said = append(said, fmt.Sprintf("%s was saved over a link to %s, and lacks what was changed there during the run, or has it as it was before. That change was kept there: %s",
+				over.path, f.file, entriesNamed(stood)))
+		}
 	}
 	if len(back.Outdone) > 0 {
 		said = append(said, fmt.Sprintf("%s was changed during the run both where the link at %s leads and in a file saved over that link, whose own counts: %s",

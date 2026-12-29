@@ -33,6 +33,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		out                       string
 		said                      string // a piece of what is said, "" for nothing
 		kept                      string // what is kept beside the file
+		unsaid                    string // what it must not say
 	}{
 		"the run's alone": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "b = 1\na = 1\n",
 			code: exitDone, out: none, kept: none},
@@ -68,7 +69,11 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"saved over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nb = 1\n", over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"saved over a link and at its end": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 2\nc = 1\nb = 1\n", over: "a = 1\nc = 2\nb = 1\n",
-			code: exitSettingsOut, out: "a = 2\nc = 2\n", kept: none},
+			code: exitSettingsOut, out: "a = 2\nc = 2\n", said: ", or has it as it was before. That change was kept there: a", kept: none},
+		"added at its end, taken out over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nmine = 1\nb = 1\n", over: "a = 1\nb = 1\n",
+			code: exitSettingsOut, out: "a = 1\nmine = 1\n", said: "/path.toml was saved over a link to DIR/config.toml, and lacks what was changed there during the run, or has it as it was before. That change was kept there: mine", kept: none},
+		"that, with a line of its own": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nmine = 1\nb = 1\n", over: "a = 1\nd = 4\nb = 1\n",
+			code: exitSettingsOut, out: "a = 1\nd = 4\nmine = 1\n", said: "during the run, or has it as it was before. That change was kept there: mine\n", kept: none},
 		"one entry in both": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "a = 3\nb = 1\n",
 			code: exitSettingsOut, out: "a = 3\n", said: "whose own counts: a", kept: none},
 		"one server's fields in both": {home: "[mcp_servers.s]\ncommand = \"c\"\n", from: "[mcp_servers.s]\ncommand = \"c\"\n", launched: "[mcp_servers.s]\ncommand = \"c\"\n",
@@ -80,7 +85,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"the same in both": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"removed in one, changed in the other": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\n", now: "c = 1\n", over: "a = 1\nc = 2\n",
-			code: exitSettingsOut, out: "c = 2\n", kept: none},
+			code: exitSettingsOut, out: "c = 2\n", said: ", or has it as it was before. That change was kept there: a", kept: none},
 		"deleted at its end, saved over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"moved from its end over the link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 1\nb = 1\n",
@@ -95,7 +100,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"an entry gone over a link, another changed at its end": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 2\nc = 1\nb = 1\n", over: "a = 1\nd = 4\n",
 			code: exitSettingsOut, out: "a = 2\nd = 4\n", said: "/path.toml was saved over a link to DIR/config.toml, and what it lacks was taken out there. That file as it was before is DIR/config.toml.crewlet-kept-", kept: "a = 2\nc = 1\n"},
 		"left empty over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "\n",
-			code: exitSettingsOut, out: "a = 2\n", said: "/path.toml was left empty", kept: none},
+			code: exitSettingsOut, out: "a = 2\n", said: "/path.toml was left empty", unsaid: "was kept there", kept: none},
 		"left empty where the link leads": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "", over: "a = 2\nb = 1\n",
 			code: exitSettingsOver, out: "a = 2\n", said: "config.toml was left empty", kept: none},
 		"trust for the home of a run before it": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\n", now: "a = 1\n[projects.\"DIR/earlier/x\"]\ntrust_level = \"trusted\"\n",
@@ -175,6 +180,9 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			if (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) || strings.Contains(said, "twelve") {
 				t.Errorf("it said %q, want it to say %q and no value", said, tc.said)
 			}
+			if tc.unsaid != "" && strings.Contains(said, tc.unsaid) {
+				t.Errorf("it said %q, want nothing of %q", said, tc.unsaid)
+			}
 			kept, err := filepath.Glob(dir + "/*.toml" + settingsKept + "*")
 			if err != nil || (len(kept) == 1) != (tc.kept != none) || len(kept) > 1 {
 				t.Fatalf("beside the file are kept %q (%v), want %q", kept, err, tc.kept)
@@ -197,10 +205,12 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 }
 
 // A FILE SAVED OVER A LINK AFTER ANOTHER THAT WAS TAKEN UP goes on top of that one: what it took out of it stays out, what a
-// file made anew lacks stays and is named, and so is what it changed that was changed where the link leads meanwhile. One saved
-// over ANOTHER link to the file knew of neither, and stands beside them, whichever is read first.
+// file made anew lacks stays and is named, and so is what it changed that was changed where the link leads meanwhile, or
+// that it has as it was, each path by its last save. One saved over ANOTHER link to the file knew of neither, and
+// stands beside them, whichever is read first.
 //
-// Mutations, each red: take the two side by side; say nothing of a change it didn't know.
+// Mutations, each red: take the two side by side; say nothing of a change it didn't know; name what an earlier save at the
+// path lacked.
 func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
 	const (
 		home  = "a = 1\nc = 1\n"
@@ -214,7 +224,8 @@ func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
 		"made anew":                  {ran, "m = 1\n", "a = 1\nc = 1\nk = 1\nm = 1\n", "it may never have held that: a, c, k"},
 		"left empty":                 {ran, "\n", "a = 1\nc = 1\nk = 1\n", "was left empty"},
 		"changed where it leads too": {strings.Replace(ran, "a = 1", "a = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 1\nk = 1\n", "whose own counts: a"},
-		"another entry there":        {strings.Replace(ran, "c = 1", "c = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 2\nk = 1\n", ""},
+		"another entry there":        {strings.Replace(ran, "c = 1", "c = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 2\nk = 1\n", "That change was kept there: c"},
+		"that entry so in the last":  {strings.Replace(ran, "c = 1", "c = 2", 1), strings.Replace(first, "c = 1", "c = 2", 1), "a = 1\nc = 2\nk = 1\n", ""},
 	} {
 		for _, other := range []string{"", "0", "2"} { // the other link's save, read before that second one or after
 			dir := t.TempDir()
@@ -237,7 +248,17 @@ func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
 			var stderr bytes.Buffer
 			code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
 				"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
-			out, said := readSettings(base+".out"), stderr.String()
+			out, said, others := readSettings(base+".out"), "", ""
+			for line := range strings.Lines(strings.ReplaceAll(stderr.String(), dir, "DIR")) {
+				if strings.Contains(line, "DIR/other.toml was saved over") { // of that one alone
+					others += line
+				} else {
+					said += line
+				}
+			}
+			if stood := other != "" && strings.Contains(tc.now, "c = 2"); stood != strings.HasSuffix(others, "kept there: c\n") || !stood && others != "" {
+				t.Errorf("%s, another link's save %q: of that one it said %q", name, other, others)
+			}
 			if out == "-" { // it is as the copy
 				out = home
 			}

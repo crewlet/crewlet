@@ -300,6 +300,55 @@ func TestAnEntryTakenOutOfTheFileStaysOutThoughASaveHadIt(t *testing.T) {
 	}
 }
 
+// WHAT WAS CHANGED IN THE FILE AND STAYS IS NAMED WHERE A TEXT SAVED OVER A LINK LACKS IT, OR HAS IT AS IT WAS: set back there
+// by somebody who saw it, it reads as a save from an older text does. What such a text has too, what it has in place of the
+// file's, and what the file got only after that text was taken up, are not.
+//
+// Mutations, each red: name what the text has as the file does; go by the file now alone; leave out what the file ends with;
+// go through a server's own entries; name a table that only one entry was put into; leave out what stands in a table changed since.
+func TestAChangeThatStaysThoughASaveLacksItIsNamed(t *testing.T) {
+	const (
+		home   = "a = 1\nc = 1\n"
+		server = "[mcp_servers.docs]\ncommand = \"docs\"\n"
+		more   = "[mcp_servers.docs]\ncommand = \"docs\"\nargs = [\"-v\"]\n"
+	)
+	for name, c := range map[string]struct{ home, now, save, beside, want string }{
+		"added, and lacking":        {home, "mine = 1\n" + home, home, none, "mine"},
+		"changed, and as it was":    {home, "a = 2\nc = 1\n", "a = 1\nc = 2\n", none, "a"},
+		"removed, and still there":  {home, "a = 1\n", home, none, "c"},
+		"changed in both":           {home, "a = 2\nc = 1\n", "a = 3\nc = 1\n", none, ""},
+		"the same in both":          {home, "a = 2\nc = 1\n", "a = 2\nc = 1\n", none, ""},
+		"nothing changed there":     {home, home, "a = 3\n", none, ""},
+		"there as it was taken up":  {home, "mine = 1\n" + home, home, "mine = 1\n" + home, "mine"},
+		"there only since":          {home, "mine = 1\n" + home, home, home, ""},
+		"in a table of theirs":      {home + "[t]\nx = 1\n", home + "[t]\nx = 1\ny = 1\n", home + "[t]\nx = 1\n", none, "t.y"},
+		"a table added":             {home, home + "[t]\nx = 1\n", home, none, "t"},
+		"that, changed since":       {home, home + "[t]\nx = 1\ny = 1\n", home, home + "[t]\nx = 1\n", "t.x"},
+		"a server's own entry":      {home + server, home + more, home + server, none, "mcp_servers.docs"},
+		"a server changed since":    {home + server, home + more + "cwd = \"/d\"\n", home + server, home + more, ""},
+		"a server beside one there": {home + server, home + server + "[mcp_servers.mine]\ncommand = \"m\"\n", home + server, none, "mcp_servers.mine"},
+	} {
+		run := known("codex")
+		laid := func(text string) string {
+			return text + "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4101/mcp/crewlet_rt1.x\"\n"
+		}
+		wrote := laid(c.home)
+		save := one(c.home, wrote, laid(c.save))
+		if c.beside != none {
+			save.Beside = text(laid(c.beside))
+		}
+		file, ferr := run.Changed(one(c.home, wrote, laid(c.now)))
+		saved, serr := run.Changed(save)
+		back, err := run.Apply(text(c.home), file, saved)
+		if got := strings.Join(run.Stood(text(c.home), file, back, save), " "); ferr != nil || serr != nil || err != nil || got != c.want {
+			t.Errorf("%s: it names %q (%v, %v, %v), want %q", name, got, ferr, serr, err, c.want)
+		}
+		if got := run.Stood(text(c.home), file, Result{Text: text(c.home)}, save); len(got) > 0 {
+			t.Errorf("%s: with nothing of it there in the end, it names %q", name, got)
+		}
+	}
+}
+
 // A VALUE CHANGED BEFORE A LAUNCH AND CHANGED BACK AFTER IT IS BACK, whichever launch the file's place names: the
 // text holds that later launch's own, and against what that one wrote the value is a change, though an earlier
 // one wrote it so.

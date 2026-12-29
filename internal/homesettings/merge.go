@@ -352,6 +352,34 @@ func (r Run) unknown(path []string, h, k, m, w entry) []string {
 	return names
 }
 
+// stood is each entry, by path, that m has otherwise than the home's own h, and w otherwise than m, where each of had has it
+// as m does. A server is one entry here too.
+func (r Run) stood(path []string, h, m, w entry, had ...entry) []string {
+	if m.equal(h) || w.equal(m) {
+		return nil
+	}
+	mt, mok := m.value.(map[string]any)
+	wt, wok := w.value.(map[string]any)
+	whole := r.server(path)
+	if !slices.ContainsFunc(had, func(e entry) bool { return !e.equal(m) }) && (!mok || !wok || whole) {
+		return []string{strings.Join(path, ".")}
+	}
+	if !mok || whole {
+		return nil
+	}
+	ht, _ := h.table()
+	var names []string
+	for _, key := range slices.Compact(slices.Sorted(slices.Values(slices.AppendSeq(slices.Collect(maps.Keys(ht)), maps.Keys(mt))))) {
+		within := make([]entry, len(had))
+		for i, e := range had {
+			t, _ := e.value.(map[string]any)
+			within[i] = at(t, key)
+		}
+		names = append(names, r.stood(append(slices.Clone(path), key), at(ht, key), at(mt, key), at(wt, key), within...)...)
+	}
+	return names
+}
+
 // texts is every text in v by its path in it.
 func texts(v any) map[string]string {
 	all := map[string]string{}

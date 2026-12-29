@@ -260,6 +260,23 @@ func (r Run) Upon(home Text, changes []Change, made Result, t Texts, c Change) [
 	return append(before, c)
 }
 
+// Stood is each entry, by path, that file, what the settings file itself tells, changed in home, that back still has so, and
+// that t.Now, a text saved over a link to the file, has not: SOMEBODY MAY HAVE SET IT BACK THERE, which looks the same as a
+// save from an older text, so it stays, and the caller says so. Of a text taken up before, only what the file had by then (t.Beside).
+func (r Run) Stood(home Text, file Change, back Result, t Texts) []string {
+	h, herr := r.Form.values(home.Bytes)
+	b, berr := r.Form.values(back.Bytes)
+	n, nerr := r.Form.values(t.Now.Bytes)
+	if errors.Join(herr, berr, nerr) != nil || file.want == nil {
+		return nil
+	}
+	had := []entry{{b, true}}
+	if beside, err := r.Form.values(t.Beside.Bytes); t.Beside.Exists && err == nil {
+		had = append(had, entry{beside, true})
+	}
+	return r.stood(nil, entry{h, true}, entry{file.want, true}, entry{n, true}, had...)
+}
+
 // Apply is home with changes, each of which [Run.Changed] told of that same home: an entry
 // one of them changed is as that one has it, and one that two changed as the later has it, named
 // ([Result.Outdone]). A DELETION COUNTS ONLY WHERE EVERY TEXT IS GONE: one that stands and says
