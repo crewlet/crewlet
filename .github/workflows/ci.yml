@@ -1305,7 +1305,10 @@ jobs:
   modules:
     name: listed modules
     runs-on: *linux
-    timeout-minutes: 15 # inferred: no green run is measured yet
+    # Its first green run took 2.1, a minute of it the check of 18 versions, on
+    # main's build cache. It grows with the list, by up to five seconds a version,
+    # and compiles the engine anew where go.mod moved: room for a hundred more.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - *setup-go
