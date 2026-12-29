@@ -3,6 +3,8 @@ package door
 import (
 	"fmt"
 	"net/netip"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -75,7 +77,18 @@ func TestAShortageIsAStateAndNoVisitor(t *testing.T) {
 	})
 }
 
-// fillUp has strangers of so many networks connect, ten of each.
+// waiting is a talk with somebody from an address who has been let in, and whether he was told goodbye.
+func waiting(t *testing.T, d *Door, from string) (*Talk, *atomic.Int32) {
+	t.Helper()
+	told, talk := new(atomic.Int32), d.Talk()
+	talk.HangUp = func() { told.Add(1) }
+	if said := talk.Connect(t.Context(), netip.MustParseAddr(from)); said.Code != yes {
+		t.Fatalf("one from %s hears %d %s", from, said.Code, said.Text)
+	}
+	return talk, told
+}
+
+// fillUp has strangers of so many networks connect whom nobody can end, ten of each.
 func fillUp(t *testing.T, d *Door, networks int) (talks []*Talk) {
 	t.Helper()
 	for n := range networks {
@@ -88,6 +101,73 @@ func fillUp(t *testing.T, d *Door, networks int) (talks []*Talk) {
 		}
 	}
 	return talks
+}
+
+// TestWhoSaysNothingGivesWay while others find no room, ten seconds after he had the word last: before he
+// has begun an email and in the middle of one. While there is room he may take his time, nobody goes for
+// others who has said something or whom this server keeps waiting, and nobody does who is known.
+func TestWhoSaysNothingGivesWay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		d := w.door()
+		d.know(ip("94.3.9.1"))
+		silent, silentTold := waiting(t, d, "94.3.1.1")
+		_, knownTold := waiting(t, d, "94.3.9.1")
+		halfway, halfwayTold := waiting(t, d, "94.3.2.1")
+		envelope := smtptalk.Envelope{Helo: "mail.customer.example", From: address("tom@customer.example")}
+		halfway.Mail(t.Context(), envelope)
+		time.Sleep(time.Hour)
+		if silentTold.Load()+halfwayTold.Load() != 0 {
+			t.Error("somebody was told goodbye while there is room for everybody")
+		}
+
+		late, lateTold := waiting(t, d, "94.3.3.1")
+		others := fillUp(t, d, 17)
+		time.Sleep(quietTime - time.Second)
+		active, activeTold := waiting(t, d, "94.3.4.1")
+		if silentTold.Load()+halfwayTold.Load() != 0 {
+			t.Error("somebody was told goodbye while there are six more places")
+		}
+		for i := range 6 { // the last that strangers can have
+			waiting(t, d, fmt.Sprintf("94.4.%d.1", i))
+		}
+		if silentTold.Load() != 1 || halfwayTold.Load() != 1 || lateTold.Load() != 0 {
+			t.Errorf("as the last place is taken two who have said nothing for an hour are told goodbye %d and %d times, and one of nine seconds %d",
+				silentTold.Load(), halfwayTold.Load(), lateTold.Load())
+		}
+		pass := func(d time.Duration) { time.Sleep(d); synctest.Wait() } // so that whoever is to go then has been told
+		pass(time.Second)
+		if lateTold.Load() != 1 {
+			t.Error("the third goes on after ten seconds without a word")
+		}
+		for range 5 { // within each ten seconds one word
+			active.Mail(t.Context(), envelope)
+			pass(quietTime - time.Second)
+		}
+		w.now = func() error { time.Sleep(4 * time.Second); return nil } // this server takes its time
+		active.Mail(t.Context(), envelope)
+		if activeTold.Load() != 0 {
+			t.Error("somebody was told goodbye who says something every nine seconds")
+		}
+		pass(quietTime)
+		if activeTold.Load() != 1 || silentTold.Load() != 1 || halfwayTold.Load() != 1 || lateTold.Load() != 1 {
+			t.Errorf("each of four who say nothing is told goodbye once, and they were %d, %d, %d and %d times",
+				activeTold.Load(), silentTold.Load(), halfwayTold.Load(), lateTold.Load())
+		}
+		if knownTold.Load() != 0 {
+			t.Error("somebody whose network is known was told goodbye")
+		}
+
+		for _, talk := range slices.Concat(others, []*Talk{silent, halfway, late, active}) {
+			talk.End()
+		}
+		_, laterTold := waiting(t, d, "94.3.5.1")
+		pass(time.Hour)
+		if laterTold.Load() != 0 {
+			t.Error("somebody was told goodbye once there was room again")
+		}
+	})
 }
 
 // TestTheDoorSaysWhoHasItsRoom: since when strangers have found none, at the port before the check, how much
@@ -115,7 +195,7 @@ func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 		}
 
 		d.know(ip("93.184.216.14"))
-		d.Talk().Connect(t.Context(), netip.MustParseAddr("93.184.216.14"))
+		waiting(t, d, "93.184.216.14")
 		talks := fillUp(t, d, 18)
 		port := time.Now()
 		time.Sleep(time.Minute)

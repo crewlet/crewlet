@@ -16,7 +16,8 @@ type Outcome string
 // What becomes of a connection. All but the first two end it.
 const (
 	// Open is one that began to bring a message, and Silent one that left without: a load balancer
-	// that looks whether the server is well, or somebody who looks who is there.
+	// that looks whether the server is well, somebody who looks who is there, or one who said nothing
+	// while others found no room ([Talk.HangUp]).
 	Open   Outcome = "open"
 	Silent Outcome = "silent"
 	// Closed is that no email may come at this moment, or not any more ([Company.Now]).

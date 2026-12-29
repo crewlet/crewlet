@@ -97,6 +97,7 @@ type crowd struct {
 	known map[netip.Prefix]bool
 	owes  map[netip.Prefix]time.Time // when a network has paid for what it held
 	short shortage                   // for how long strangers have found no room
+	hurry *time.Timer                // for the next one who gives way ([crowd.giveWay])
 }
 
 func newCrowd(most, each, kept int) *crowd {
@@ -115,6 +116,10 @@ type place struct {
 	// asked is whether a model was asked about its message, which the book counts. It is the
 	// talk's own.
 	asked bool
+	// quiet is since when its client has had the word, zero while somebody works for him, and goodbye
+	// how to tell him that he has to go. A place that nobody can take back has neither.
+	quiet   time.Time
+	goodbye func()
 }
 
 // room is whether one more from n would be let in now.

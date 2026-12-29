@@ -153,5 +153,9 @@
 //
 // What is left to strangers somebody can still fill who has networks enough, and nobody but the operator
 // can shut him out. So the door knows since when strangers have found no room, and from how many networks
-// those came who had it ([Door.Full]).
+// those came who had it ([Door.Full]). By itself it ends the cheapest way to fill it, which is to
+// connect and wait: while strangers find no room, one who for ten seconds has neither begun an email nor
+// gone on with one hears goodbye. His server comes again, and no email is lost, since it was not taken
+// yet. It is no way to have others thrown out either: one network has ten connections, so it fills
+// nothing alone, and nobody goes who speaks when it is his turn.
 package door

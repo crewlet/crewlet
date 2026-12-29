@@ -19,6 +19,11 @@ import (
 // Talk is what answers for one connection. It is a [smtptalk.Door], so it is asked one
 // question at a time, and in their order.
 type Talk struct {
+	// HangUp has the client told goodbye, and comes back at once. Whoever took the connection sets it
+	// before the first question. The door calls it for a stranger who says nothing while others find
+	// no room, so without it nobody gives way.
+	HangUp func()
+
 	door    *Door
 	client  netip.Addr
 	network email.Network
@@ -73,6 +78,16 @@ func (d *Door) reportPanic(p *panics.Panic) {
 	log.Error("email_door_panicked", "kind", string(p.Kind), "function", p.Function(), "stack", p.Stack)
 }
 
+// asked says that the client waits for this server, and what it gives back that he has his answer.
+func (t *Talk) asked() (answered func()) {
+	p := t.place
+	if p == nil {
+		return func() {}
+	}
+	p.speaks()
+	return func() { p.waits(t.HangUp) }
+}
+
 // say counts what the door came to, and is what the client hears of it.
 func (t *Talk) say(v verdict) smtptalk.Answer {
 	t.door.asks.Count(v.Outcome)
@@ -118,6 +133,7 @@ func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.An
 		return t.say(v)
 	}
 	t.silent = true
+	t.place.waits(t.HangUp)
 	return goodClient
 }
 
@@ -161,6 +177,7 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 // so only here is somebody turned away whose address nobody can tell, and it is known that one was.
 func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	defer t.asked()()
 	ctx, stop := soon(ctx)
 	defer stop()
 	t.begin()
@@ -182,6 +199,7 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 // Rcpt is asked at each RCPT TO, and is the last question before the text.
 func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	defer t.asked()()
 	ctx, stop := soon(ctx)
 	defer stop()
 	target, v := t.recipient(ctx, to)
@@ -268,6 +286,7 @@ func (t *Talk) isNotice() bool { return len(t.to) > 0 && t.to[0].target.Returned
 // Message is handed the text.
 func (t *Talk) Message(ctx context.Context, _ smtptalk.Envelope, message io.Reader) (said smtptalk.Answer) {
 	defer t.contain(&said)
+	defer t.asked()()
 	return t.say(t.message(ctx, message))
 }
 
