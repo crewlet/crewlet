@@ -12,13 +12,18 @@ import (
 // field such a record takes from its writer is bounded here, as the store
 // encodes it (a byte JSON escapes counted as six), and every backend refuses
 // one past its bound with [ErrValueTooLarge] before anything is written: each
-// is an identifier or a word the engine chose, which a cut would turn into one
-// naming nothing, so it is refused, never cut.
+// is an identifier, a word the engine chose or a record of those, which a cut
+// would turn into one naming nothing, so it is refused, never cut.
 
 // MaxLedgerDetailBytes is the most a completion's detail holds
-// ([Ledger.Record]): the turn's id that did the work, a UUID, or a short tag a
-// watcher names its touches by ("confluence_touch").
-const MaxLedgerDetailBytes = 128
+// ([Ledger.Record]): the turn's id that did the work, a UUID; a short tag that
+// says what became of it; or the first and the last run that left a message
+// unanswered (internal/engine's givenBackKey), the widest: 431 bytes, with four
+// turn ids and two of the longest logins. FIVE HUNDRED AND TWELVE holds that,
+// and not one more turn id for each run, so internal/engine's test of the
+// widest record fails before an ending does: one whose record is refused is
+// tried again for ever, its seat's messages waiting.
+const MaxLedgerDetailBytes = 512
 
 // MaxSeenMarkBytes is the most a seen-through mark holds ([SeenMarks]): a
 // state log position's token, a stream name of at most 64 bytes, a generation

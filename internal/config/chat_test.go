@@ -64,9 +64,7 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 func TestTheChatAxisRefusesInShortSentences(t *testing.T) {
 	t.Parallel()
 	const (
-		jira       = "integrations:\n  jira: {url: \"https://acme.example.com\", token: t, webhook_secret: s}\n"
-		confluence = "integrations:\n  confluence: {url: \"https://wiki.example.com\", token: t, webhook_secret: s}\n"
-		twoTeams   = "name: Acme\nunits:\n  - name: Alpha\n    channel: eng\n    roles:\n" +
+		twoTeams = "name: Acme\nunits:\n  - name: Alpha\n    channel: eng\n    roles:\n" +
 			"      - name: Ann\n  - name: Beta\n    channel: eng\n    roles:\n      - name: Bob\n"
 	)
 	refusals := []struct{ name, doc, path string }{
@@ -83,9 +81,9 @@ func TestTheChatAxisRefusesInShortSentences(t *testing.T) {
 		// were copied from and read alike
 		{"an inbox retention out of range",
 			"name: Acme\ninbox:\n  retention_days: 3\n", "inbox.retention_days"},
-		{"Worklet beside jira", "name: Acme\ntracker: {backend: worklet}\n" + jira, "tracker.backend"},
-		{"Doclet beside confluence",
-			"name: Acme\nknowledge: {backend: doclet}\n" + confluence, "knowledge.backend"},
+		{"a tracker nobody connected", "name: Acme\ntracker: {backend: linear}\n", "tracker.backend"},
+		{"a knowledge base nobody connected",
+			"name: Acme\nknowledge: {backend: notion}\n", "knowledge.backend"},
 	}
 	var said []struct{ name, message string }
 	for _, tc := range refusals {

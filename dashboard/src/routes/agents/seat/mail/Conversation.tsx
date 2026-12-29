@@ -21,7 +21,7 @@ import { href } from "~/app/router.tsx";
 import { PageFailed, QueryState } from "~/components/common.tsx";
 import type { EmailRow } from "~/contract/email.ts";
 import { clipUtf8 } from "~/lib/clip.ts";
-import { fmtAt, fmtDateTime } from "~/lib/format.ts";
+import { fmtAt, fmtDateTime, plural } from "~/lib/format.ts";
 import type { Seat } from "~/lib/seats.ts";
 import { pathSegment } from "~/lib/segment.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -288,7 +288,10 @@ function Email({
   );
 }
 
-/** What an email says, who asked for it, and the ways on: its turns, and the email as it came. */
+/**
+ * What an email says, who asked for it, what was taken out of it, and the ways on: its turns, and the
+ * email as it came.
+ */
 function Said({
   row,
   agent,
@@ -298,10 +301,10 @@ function Said({
   agent: Pick<Seat, "handle" | "name">;
   side: Side;
 }) {
-  const [whole, setWhole] = useState(false);
   const one = useQuery("email_message", { id: row.id });
   const text = one.data?.text ?? "";
-  const drawn = whole ? text : clipUtf8(text, DRAWN_BYTES);
+  const unseen = one.data?.unseen ?? 0;
+  const unseenText = one.data?.unseen_text ?? "";
   return (
     <>
       {one.loading && !one.data && <Skeleton variant="text" rows={3} label="Loading its words" />}
@@ -327,12 +330,16 @@ function Said({
                     {text.includes("⟦") && REMARKS}
                   </figcaption>
                 )}
-                <div className="mail-words">{drawn}</div>
-                {drawn !== text && (
-                  <Button size="small" variant="ghost" onClick={() => setWhole(true)}>
-                    Show all
-                  </Button>
-                )}
+                <Words text={text} />
+              </figure>
+            )}
+            {unseen > 0 && (
+              <figure className="mail-said">
+                <figcaption className="t-caption">
+                  {plural(unseen, "sign that nobody sees was", "signs that nobody sees were")} taken
+                  out of it.{unseenText && " They say:"}
+                </figcaption>
+                {unseenText && <Words text={unseenText} />}
               </figure>
             )}
           </>
@@ -354,6 +361,22 @@ function Said({
           </span>
         )}
       </div>
+    </>
+  );
+}
+
+/** What somebody wrote, cut until a press where it is long. */
+function Words({ text }: { text: string }) {
+  const [whole, setWhole] = useState(false);
+  const drawn = whole ? text : clipUtf8(text, DRAWN_BYTES);
+  return (
+    <>
+      <div className="mail-words">{drawn}</div>
+      {drawn !== text && (
+        <Button size="small" variant="ghost" onClick={() => setWhole(true)}>
+          Show all
+        </Button>
+      )}
     </>
   );
 }

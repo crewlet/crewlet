@@ -115,7 +115,7 @@ var gitAccessCases = []gitAccessCase{
 	{http.MethodGet, "/gitx", auth.GitNone},
 	{http.MethodGet, "/git", auth.GitNone},
 	{http.MethodGet, "/gitlet/repos", auth.GitNone},
-	{http.MethodPost, "/webhooks/jira", auth.GitNone},
+	{http.MethodPost, "/webhooks/desk", auth.GitNone},
 	{http.MethodGet, "/box/gitx", auth.GitNone},
 	{http.MethodGet, "/box/", auth.GitNone},
 }

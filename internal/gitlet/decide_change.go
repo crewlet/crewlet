@@ -92,16 +92,19 @@ func (p ChangeProposal) record() (OpKind, any) {
 
 // stamped is the op and the payload of p's record as the committer forms it:
 // its asker as the change's owner or as who wrote it, head as an open's or a
-// reopen's head, and whom an open and a reopen were made for, as p states it
-// ([ChangeOpen.WorkingFor]) — the fields no asker sends.
+// reopen's head, whom an open and a reopen were made for, as p states it
+// ([ChangeOpen.WorkingFor]), and whose words a title it sets came with
+// ([ChangeOpen.TitleFromOutside]) — the fields no asker sends.
 func (p ChangeProposal) stamped(head string) (OpKind, any) {
 	op, payload := p.record()
+	_, words := p.WrittenFor.Carrier().OutsidersWords()
 	switch r := payload.(type) {
 	case ChangeOpen:
 		r.Owner, r.Head, r.WorkingFor = p.Asker, head, p.WrittenFor.Carrier()
+		r.TitleFromOutside = words
 		return op, r
 	case ChangeEdit:
-		r.By = p.Asker
+		r.By, r.TitleFromOutside = p.Asker, words && r.Title != nil
 		return op, r
 	case ChangeDraft:
 		r.By = p.Asker
@@ -572,6 +575,7 @@ func routeChange(ctx context.Context, tx *sql.Tx, p ChangeProposal, repo pushRep
 		c.mentions = p.Edit.Mentions
 		if p.Edit.Title != nil {
 			c.change.title = *p.Edit.Title
+			_, c.change.titleFromOutside = p.WrittenFor.Carrier().OutsidersWords()
 		}
 		switch {
 		case p.Edit.WorkItem != nil:
@@ -604,8 +608,9 @@ func opened(ctx context.Context, tx *sql.Tx, p ChangeProposal) (changeRow, error
 		return changeRow{}, fmt.Errorf("gitlet: read the next number of repository %s: %w", p.RepoID(), err)
 	}
 	owner, kind := p.Asker.party()
-	row := changeRow{id: o.ChangeID, repoID: p.RepoID(), number: next, title: o.Title, owner: owner,
-		ownerKind: kind}
+	_, words := p.WrittenFor.Carrier().OutsidersWords()
+	row := changeRow{id: o.ChangeID, repoID: p.RepoID(), number: next, title: o.Title, titleFromOutside: words,
+		owner: owner, ownerKind: kind}
 	if o.WorkItem != nil {
 		row.work = *o.WorkItem
 	}
@@ -1210,14 +1215,18 @@ type changeRow struct {
 	id, repoID string
 	number     int64
 	title      string
-	bodyBytes  int64
-	state      ChangeState
-	source     string
-	target     string
-	head       string
-	revision   int64
-	owner      string
-	ownerKind  PartyKind
+	// titleFromOutside is [ChangeOpen.TitleFromOutside] of title, which no
+	// read answers: the notices alone say it.
+	titleFromOutside bool
+
+	bodyBytes int64
+	state     ChangeState
+	source    string
+	target    string
+	head      string
+	revision  int64
+	owner     string
+	ownerKind PartyKind
 	// operator is the credential a person opened it with, "" for a seat's.
 	operator string
 	work     types.WorkItem
@@ -1272,7 +1281,7 @@ func scanChange(scan func(...any) error) (changeRow, error) {
 		&r.revision, &r.owner, &ownerKind, &r.operator, &backend, &r.work.ID, &r.work.Key, &r.work.Project,
 		&r.turn, &r.run, &r.openedAt, &r.opened, &r.closedAt, &r.closeReason, &r.closedBy, &closedByKind,
 		&r.mergedAt, &via, &r.mergeOID, &r.mergedBy, &mergedByKind, &r.mergedOperator, &r.overrideReason,
-		&r.version, &r.position, &r.updatedAt, &r.reverts)
+		&r.version, &r.position, &r.updatedAt, &r.reverts, &r.titleFromOutside)
 	r.state, r.ownerKind, r.work.Backend, r.mergedVia = ChangeState(state), PartyKind(ownerKind),
 		types.WorkBackend(backend), MergedVia(via)
 	r.mergedByKind, r.closedByKind = PartyKind(mergedByKind), PartyKind(closedByKind)
@@ -1362,7 +1371,7 @@ const (
 		owner, owner_kind, owner_operator_id, work_backend, work_id, work_key, work_project, created_turn,
 		created_run, opened_at, opened_position, closed_at, close_reason, closed_by, closed_by_kind, merged_at,
 		merged_via, merge_oid, merged_by, merged_by_kind, merged_operator_id, override_reason, version, position,
-		updated_at, reverts`
+		updated_at, reverts, title_from_outside`
 	changeRowSQL = `SELECT ` + changeColumns + ` FROM code_changes WHERE id = ?`
 	// changesNamedSQL is the changes a list names, each by its key, driven
 	// from the list ([changeRowsIn]).

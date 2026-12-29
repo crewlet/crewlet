@@ -73,7 +73,8 @@ func at(column book.Column) string {
 	return `INDEXED BY ` + c.index + ` WHERE ` + c.name + ` = ? AND ` + c.name + ` != ''`
 }
 
-const pickedRows = ` AND at >= ? AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))
+const pickedRows = ` AND at >= ? AND (? = '[]' OR kind IN (SELECT value FROM json_each(?)))
+	AND (? = '[]' OR state IN (SELECT value FROM json_each(?)))
 	AND (? = '[]' OR who IN (SELECT value FROM json_each(?)))` + newestFirst
 
 // Rows are the rows p asks for, the newest first.
@@ -96,6 +97,10 @@ func (v *view) pick(p book.Pick) ([]book.Row, error) {
 	if p.Key == "" {
 		return nil, nil
 	}
+	kinds, err := list(p.Kinds)
+	if err != nil {
+		return nil, err
+	}
 	states, err := list(p.States)
 	if err != nil {
 		return nil, err
@@ -104,7 +109,7 @@ func (v *view) pick(p book.Pick) ([]book.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return v.query(selectRows+at(p.Column)+pickedRows, p.Key, micros(p.Since), states, states, whos, whos, atMost(p.Most))
+	return v.query(selectRows+at(p.Column)+pickedRows, p.Key, micros(p.Since), kinds, kinds, states, states, whos, whos, atMost(p.Most))
 }
 
 const dueRows = `INDEXED BY email_messages_due_idx WHERE due_at != 0 AND due_at > ? AND due_at <= ?

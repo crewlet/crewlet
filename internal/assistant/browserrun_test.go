@@ -55,7 +55,7 @@ func TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
 		evals.Call("h1", catalog.BrowserHandoffTool, map[string]any{"kind": "sign-in",
-			"message": "Sign in to Atlassian, then press Continue."}),
+			"message": "Sign in to Acme Cloud, then press Continue."}),
 		evals.Say("You did not finish signing in; press the step's button again when ready."),
 		end("e1", wire.PlanRunDone, "A key already exists for this project."),
 		evals.Say("A key already exists, so nothing was made."),
@@ -129,9 +129,9 @@ func TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated(t *testing.T) {
 func TestAnAnswerLeavingItsBrowserStepOpenIsSentBack(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
-		evals.Say("The page is asking you to sign in to Atlassian, so I'll hand it to you."),
+		evals.Say("The page is asking you to sign in to Acme Cloud, so I'll hand it to you."),
 		evals.Call("h1", catalog.BrowserHandoffTool, map[string]any{"kind": "sign-in",
-			"message": "Sign in to Atlassian, then press Continue."}))
+			"message": "Sign in to Acme Cloud, then press Continue."}))
 	_, frames := browse(t, f, card, "signin")
 	if done := evals.Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnWaitingForApproval {
 		t.Fatalf("the turn ended %+v, want it waiting on the person's sign-in", done)
@@ -145,7 +145,7 @@ func TestAnAnswerLeavingItsBrowserStepOpenIsSentBack(t *testing.T) {
 			label = fr.Step.Label
 		}
 	}
-	if label != "Your turn in your browser: Sign in to Atlassian, then press Continue." {
+	if label != "Your turn in your browser: Sign in to Acme Cloud, then press Continue." {
 		t.Errorf("the hand-off's step reads %q, want the person's cue", label)
 	}
 }
@@ -163,7 +163,7 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Say("Choose how to work the plan first."),
 		evals.Say("The plan is working that step in your browser."),
-		evals.Say("Do it at Atlassian."))
+		evals.Say("Do it at Acme Cloud."))
 	ask := func(name string, desktop bool) string {
 		before := len(f.Model.Requests())
 		accepted, err := f.Svc.Start(context.Background(), assistant.TurnStart{Person: f.Person,
@@ -208,14 +208,14 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	}
 	desktop := ask("desktop", true)
 	if !strings.Contains(desktop, "The plan is running") || !strings.Contains(desktop,
-		"Now on step “Generate an API key” (Atlassian): the dashboard works it in the "+
+		"Now on step “Generate an API key” (Acme Cloud): the dashboard works it in the "+
 			"person's desktop browser by itself, with nothing to press") ||
 		!strings.Contains(desktop, "desktop app") {
 		t.Errorf("the desktop question was not told the plan works the step itself:\n%s", desktop)
 	}
 	browser := ask("browser", false)
 	if strings.Contains(browser, "The plan is running") ||
-		!strings.Contains(browser, "do it at Atlassian from the page the step links") {
+		!strings.Contains(browser, "do it at Acme Cloud from the page the step links") {
 		t.Errorf("a question from a browser was told the desktop plan's words:\n%s", browser)
 	}
 }
@@ -227,8 +227,8 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 func TestALinkThePlansCurrentStepCarriesIsNotShownAgain(t *testing.T) {
 	t.Parallel()
 	f, _, _ := browserRigWith(t, []string{catalog.OpenOutsideTool},
-		evals.Call("o1", catalog.OpenOutsideTool, map[string]any{"integration": "atlassian",
-			"place": "api_keys"}),
+		evals.Call("o1", catalog.OpenOutsideTool, map[string]any{"integration": "acme_cloud",
+			"root": "console", "which": "acme-prod", "path": "api-keys"}),
 		evals.Say("Next is Generate an API key: the plan works it in your browser."))
 	accepted, err := f.Ask("again", "where do I make the key?", nil)
 	if err != nil {
@@ -260,7 +260,7 @@ func TestALinkThePlansCurrentStepCarriesIsNotShownAgain(t *testing.T) {
 func TestAReplacedPlanIsNotWorkedInTheBrowser(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
-		evals.Call("p2", catalog.StartSetupPlanTool, map[string]any{"integration": "atlassian"}),
+		evals.Call("p2", catalog.StartSetupPlanTool, map[string]any{"integration": "acme_cloud"}),
 		evals.Say("Here is the plan again."))
 	accepted, err := f.Ask("again", "start over", nil)
 	if err != nil {
@@ -288,14 +288,14 @@ var keyPlan = map[string]any{"title": "Give the SRE agent its key", "steps": []a
 		"open": map[string]any{"screen": "integration-agent-form", "kind": "desk", "handle": "sre"}},
 }}
 
-// fileKeyPlan is start_plan's call making a key at Atlassian, whose file the
+// fileKeyPlan is start_plan's call making a key at Acme Cloud, whose file the
 // company's setup form takes ([keyRig]).
 var fileKeyPlan = map[string]any{"title": "Give Crewlet its key", "steps": []any{
-	map[string]any{"id": "make-key", "title": "Generate a key at Atlassian", "kind": "outside",
-		"open":   map[string]any{"integration": "atlassian", "place": "api_keys"},
+	map[string]any{"id": "make-key", "title": "Generate a key at Acme Cloud", "kind": "outside",
+		"open":   map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "api-keys"},
 		"verify": "The key is listed under API Keys."},
 	map[string]any{"id": "hand-in-key", "title": "Hand in its key", "kind": "crewlet",
-		"open": map[string]any{"screen": "integration-setup", "kind": "atlassian"}},
+		"open": map[string]any{"screen": "integration-setup", "kind": "acme_cloud"}},
 }}
 
 // A RUN'S END COUNTS ONLY A FILE HELD FOR THE NEXT STEP, AND ONLY AN END THE
@@ -340,7 +340,7 @@ func TestTheBrowserStepSendBackEndsOnTheSecondAnswer(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
 		evals.Say("I'll hand the page to you."),
-		evals.Say("Sign in to Atlassian, then press the step's button again."))
+		evals.Say("Sign in to Acme Cloud, then press the step's button again."))
 	_, frames := browse(t, f, card, "prose")
 	if done := evals.Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnCompleted {
 		t.Fatalf("the turn ended %+v, want completed on its second answer", done)

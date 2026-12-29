@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -182,22 +183,22 @@ roles:
 	})
 }
 
-// A RUNNER'S ROSTER KNOWS WHICH CHAT THE COMPANY RUNS: on Chatlet a person is
-// mentioned by their seat's handle, on `none` they have no account to mention.
-// Read off the prompt, because [Company.RunnerFor] hands the epoch's backend
-// to the roster, which cannot see it alone.
-func TestARunnersRosterKnowsWhichChatTheCompanyRuns(t *testing.T) {
+// A RUNNER'S ROSTER KNOWS WHETHER ITS AGENT WRITES ON CHATLET: there a person is
+// mentioned by their seat's handle, elsewhere this one has no account to mention.
+// Read off the prompt, because [Company.RunnerFor] hands what the epoch was equipped
+// with to the roster, which cannot see it alone.
+func TestARunnersRosterKnowsWhetherItsAgentWritesOnChatlet(t *testing.T) {
 	t.Parallel()
-	for backend, want := range map[string]string{
-		"chatlet": "  - Chat: @founder",
-		"none":    "nobody to @-mention",
+	for writes, want := range map[bool]string{
+		true:  "  - Chat: @founder",
+		false: "nobody to @-mention",
 	} {
-		t.Run(backend, func(t *testing.T) {
+		t.Run(strconv.FormatBool(writes), func(t *testing.T) {
 			t.Parallel()
 			cfg, err := config.ParseCompany([]byte(`
 name: Acme
 chat:
-  backend: ` + backend + `
+  backend: chatlet
 roles:
   - name: CEO
     handle: ceo
@@ -213,9 +214,9 @@ roles:
 			if err != nil {
 				t.Fatalf("NewCompany: %v", err)
 			}
+			c.chatlet = writes
 			if prompt := leadPrompt(t, c); !strings.Contains(prompt, want) {
-				t.Errorf("on %s chat the CEO's prompt never says %q about its "+
-					"human report:\n%s", backend, want, prompt)
+				t.Errorf("the CEO's prompt never says %q about its human report:\n%s", want, prompt)
 			}
 		})
 	}

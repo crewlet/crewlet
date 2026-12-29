@@ -2,11 +2,8 @@ package config
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/crewlet/crewlet/internal/org"
 )
 
 // THE FIVE RULES ONLY A WHOLE FILE CAN CHECK.
@@ -93,13 +90,11 @@ units:
 	}
 }
 
-// A BOX ENTRY NAMING NO SERVER IS REFUSED, a vendor's name included.
+// A BOX ENTRY NAMING NO SERVER IS REFUSED, an integration's name included.
 //
 // An executor box is given each listed server the company declares, and an
-// entry naming none gives it nothing but a log line on every launch. A vendor's
-// name is no exception: the engine reads a seat's `mcp_env.jira` without a
-// server, but a box is only ever given a declared one. A server turned off is
-// declared, so listing it stays legal.
+// entry naming none gives it nothing but a log line on every launch. A server
+// turned off is declared, so listing it stays legal.
 //
 // Mutation: skip the sandbox field in the rule, and the first two cases pass
 // validation.
@@ -108,7 +103,7 @@ func TestABoxEntryNamingNoServerIsRefused(t *testing.T) {
 
 	for _, tc := range []struct{ name, entry, path string }{
 		{"a misspelt server", "trakcer", "roles[0].sandbox.mcp.servers[1]"},
-		{"a vendor block's name", org.MCPEnvJira, "roles[0].sandbox.mcp.servers[1]"},
+		{"an integration's name", "ssh", "roles[0].sandbox.mcp.servers[1]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -541,76 +536,6 @@ roles:
       env: {DATABASE_URL: "postgres://${DB_HOST}/test"}
       optional_keys: [DATABASE_URL]
 `)
-}
-
-// A VENDOR BLOCK IS READ WITHOUT ANY SERVER AT ALL, so refusing it would
-// refuse a company that works.
-//
-// # Why this is the case that matters most
-//
-// The rule above is a strictness, and a strictness that is one name too wide
-// refuses documents the engine runs perfectly — which is a worse failure than
-// the silence it was written to end, because it happens at boot, to a
-// configuration somebody already deployed. Three blocks are read by the ENGINE
-// directly rather than through `mcp_servers`: a company whose agents work in Jira
-// through the engine's own tools declares no Jira one.
-func TestTheVendorBlocksTheEngineReadsNeedNoServer(t *testing.T) {
-	t.Parallel()
-
-	for _, block := range org.EngineReadMCPEnv() {
-		t.Run(block, func(t *testing.T) {
-			t.Parallel()
-			// NO `mcp_servers:` AT ALL, which is the shape the rule has to
-			// admit rather than merely tolerate.
-			doc := "name: Acme\nroles:\n  - {name: CEO, handle: ceo, mcp_env: {" +
-				block + ": {TOKEN: \"${T}\"}}}\n"
-			if _, err := ParseCompany([]byte(doc)); err != nil {
-				t.Fatalf("a seat holding its %s credential with no tool server "+
-					"was refused, and the engine reads that block by name: %v",
-					block, err)
-			}
-		})
-	}
-}
-
-// THE VENDOR TABLE IS THE ONE EVERY READER USES.
-//
-// Each vendor package reads its own block through a constant, and this rule
-// admits a block through [org.EngineReadMCPEnv]. If those come apart, the
-// validator refuses a document the reader would have found a credential in —
-// silently, from the operator's side, because the message says the name is
-// not a server and the name is exactly right.
-//
-// THE ASSERTION IS THE TABLE'S CONTENT rather than the constants' equality,
-// because they are now the same identifiers: what can still drift is a
-// vendor adding a block and not adding it here.
-func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
-	t.Parallel()
-
-	table := org.EngineReadMCPEnv()
-	if !slices.IsSorted(table) {
-		t.Errorf("the table is not sorted: %v — the message it feeds lists it "+
-			"verbatim, and an unsorted list reorders between runs", table)
-	}
-	// EVERY BLOCK A READER IN THIS TREE LOOKS UP. Derived by reading the
-	// callers rather than by copying the table, which is the only direction
-	// that catches an omission: grep `MCPEnv[` across internal/ and every
-	// key is one of these.
-	for _, block := range []string{
-		org.MCPEnvAtlassian, org.MCPEnvConfluence, org.MCPEnvJira,
-	} {
-		if !slices.Contains(table, block) {
-			t.Errorf("%q is read by a vendor package and is not in the table, "+
-				"so a seat holding that credential is refused by a rule that "+
-				"says the name is not a server", block)
-		}
-	}
-	// AND NOTHING ELSE IS IN IT. A block in the table that nothing reads is
-	// a hole in the rule: it admits a key that is as inert as any typo.
-	if len(table) != 3 {
-		t.Errorf("the table holds %d blocks, want the three the engine reads: %v",
-			len(table), table)
-	}
 }
 
 // TWO SEATS SHARING AN EMAIL ARE REFUSED, AND BOTH ARE NAMED.

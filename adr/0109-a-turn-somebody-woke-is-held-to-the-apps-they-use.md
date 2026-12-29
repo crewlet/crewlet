@@ -146,6 +146,21 @@
   - `internal/agent/builtin.TestNobodyIsAskedInATurnAnEmailStarted`
   - `internal/worklet.TestWhatTheEngineTellsOfAnItemIsForWhoeverTheItemIsFor`
   - `internal/gitlet.TestAConflictAndReadinessWakeForWhomTheHeadWasPushed`
+  - `internal/events/types.TestWhoseWordsWorkCameWithHasOneAnswer`
+  - `internal/events/types.TestWordsStandBesideWhomTheWorkIsFor`
+  - `internal/worklet.TestAPickupSaysWhoseWordsAreOnItsItem`
+  - `internal/worklet.TestAnItemFiledWithAnOutsidersWordsKeepsThemThroughEveryHand`
+  - `internal/worklet.TestAWaitSetWithAnOutsidersWordsSaysSoForGood`
+  - `internal/worklet.TestAWatchHandsOnWhoseWordsItWasSetWith`
+  - `internal/worklet.TestAWriteThatWakesNobodyCarriesOnlyAnOutsidersWords`
+  - `internal/worklet.TestANoticeSaysWhoseWordsTheTitleInItIs`
+  - `internal/doclet.TestANoticeSaysWhoseWordsItsPagesTitleIs`
+  - `internal/gitlet.TestACodeRecordSaysWhoseWordsItsChangesTitleIs`
+  - `internal/artifactsdomain.TestARemarksNoticeSaysWhoseWordsTheArtifactsTitleIs`
+  - `internal/notify.TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith`
+  - `internal/engine.TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith`
+  - `internal/sandbox.TestWhoseWordsARunHadIsKeptBeforeItsRecordGoes`
+  - `internal/engine.TestAnOutsidersWordsAreNoOrderWhoeversChangeWokeTheTurn`
   - `internal/agent/builtin.TestAFirstEmailSaysWhoAskedForIt`
   - `internal/agent/builtin.TestOtherWordsAreWrittenOnlyForWhoeverMayAskForThem`
   - `internal/emailwake.TestTheNewsOfAFirstEmailWorksForWhoeverAskedForIt`
@@ -364,7 +379,9 @@ every record whose patch moves the item's assignee, whatever kind it ends with a
 wake, a status move that takes the item included, because the work pickup reads an item's
 creation and the rows that moved its assignee (ADR-0112). A reassertion to the seat that already
 holds the item moves nothing and no read asks its carrier, so it carries one only as any other
-record does. Any other record carries it only where its decide proves from the record's own Notify
+record does. An agent's write on an item, or its watch, at work with an outsider's words carries them
+whatever it wakes ([the last amendment](#amendment-work-says-whose-words-it-came-with)). Any other
+record carries it only where its decide proves from the record's own Notify
 that an agent other than the writer may start a turn: in Worklet, some candidate the record offers,
 ordinary or the fallback chain's, that hears it and whose notice starts a turn, since the parser's
 live roster wakes the lead when the one candidate it heard has left; in Doclet, a change that
@@ -523,9 +540,11 @@ a roll:
   build admits a newer run's box by its colleague's ceiling and ignores the carrier until it
   upgrades ([ADR-0093](0093-a-box-reaches-git-with-its-runs-credential.md)'s amendment).
 
-**The edges.** A vendor's surface (Jira, Confluence, an installed module's app) carries no requester:
+**The edges.** A vendor's surface (a connected app's) carries no requester:
 the agent writes through the vendor's MCP server and the wake comes back by webhook with no field of
-the engine's, so the turn it wakes works for the writing seat. A company that wants the bound to
+the engine's, so the turn it wakes works for the writing seat. Whether that seat was at work with an
+outsider's words the engine looks up ([the last
+amendment](#amendment-work-says-whose-words-it-came-with)). A company that wants the bound to
 hold keeps agent-to-agent work on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and
 `a2a_ask`. On Gitlet, what the engine records about no agent's act carries nobody: a broken landing,
 which a person's override made, wakes its seats for themselves. What it records about an agent's
@@ -715,3 +734,61 @@ the turn that wrote it held, whoever the email went to; the news of an answer st
 
 Two carry nobody still. A removed seat's lead is told of everything it left unassigned in one record,
 and each of those items may be for another. A broken landing is a person's override.
+
+## Amendment: work says whose words it came with
+
+Whom a piece of work is for is not always whose words are in it. An agent that answers an email edits
+a colleague's item: the item stays the colleague's, and so does its next pickup, but the reason of its
+wait or its title holds what somebody outside wrote. Worked as the colleague's alone, that sentence is
+the colleague's order. **So a carrier says, beside whom it is for, which email's words came with the
+work** (`types.WorkingFor.WordsOf`, spelled as `types.OutsiderOf` spells its thread), and such work
+[writes to nobody first](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md).
+Everything else stays as it was: whose apps bound it, and who may be asked in it. One function answers
+whether an outsider's words are in a piece of work, for the outsider's own and for anybody else's
+(`types.WorkingFor.OutsidersWords`).
+
+It rides wherever the carrier does. An agent's own work with such words, which carried nobody, carries
+that agent's seat. Such work joins no run without them, and is no order there, as an outsider's isn't.
+In a run that has them only the company's people order: what one of them writes to it lets it write
+first, and what an agent writes there is something it read.
+
+**One of the company's people ends it, and nobody else.** Words are on an item from whatever an agent
+wrote on it with them, but a mark, such as its status or the day it is due, until a person writes on
+that item, whatever they write. Its place among the items doesn't count, as its project, its parent or
+what it waits for: a change of another item gives it a new one too. An agent's or the engine's write,
+an assignment included, ends nothing: what it wrote says nothing of what stands there. The words of a
+wait stay an outsider's for as long as the wait does.
+
+**A title says for itself whose words it is**, on an item, a page, a change and an artifact: it stands
+in the notice of every later change, whoever makes that one. A notice says it of the title it carries
+(`types.ExternalNotification.SubjectFromOutside`), so the title is something the agent read, and what
+the colleague wrote or did is still their order.
+
+**In an app of somebody else's the engine looks it up.** A notice from there names the agent that
+wrote and no work. As it is delivered, the engine asks which runs that agent had that may have written
+it, begun by then and not stopped before, and the turn takes the words of any of them
+(`notify.Options.WordsBetween`): which of several runs wrote, no app says. Who wrote is the one account
+that the notice names, never the name beside it, which anybody gives themselves there
+(`notify.CausedBy`). Where it cannot be told, because no run of then is known, the read failed or two
+runs had two outsiders' words, the turn starts and says so (`types.WordsUntold`), and writes to nobody
+first.
+
+**A run with such words is still known once it is over**, since a notice may come after the run's record
+is gone. Its ending keeps, before that, whose words they were and between when the run may have written
+(`coord.OutsidersRuns`): the last 32 such runs of a seat, for the week that the completion ledger keeps,
+and of one there is no more room for only when it ended, by which it can't be told whose they were. A run
+without such words leaves nothing, and its ending asks nothing.
+
+An agent's own act there whose outcome comes later, such as a failed check of what it pushed, doesn't
+say when it was made. It takes the words of a run whose record is still there, however long ago that
+began or stopped, and of none that is over: each one of that week would answer for it.
+
+**What is not tracked** is what an agent reads: a page, a repository, a file, its own notes, and the
+outcome of its act in an app of somebody else's once the run that acted is over. That is something it
+read, and the check of what leaves is told so.
+
+**During a roll** an older node keeps back a record that carries the field, and hands its wake on, as
+with every field it does not read. What it writes itself says nothing of the words.
+
+**Making the whole pickup the outsider's was refused**: their colleague could be asked nothing in work
+that is theirs, and their apps would bound it no more.

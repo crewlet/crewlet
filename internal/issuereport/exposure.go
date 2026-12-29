@@ -31,8 +31,6 @@ var beforeAuthentication = []Component{
 	"internal/gitlet/host",
 	// An exchange another node received and relayed here.
 	"internal/httprelay",
-	// A key set an issuer publishes.
-	"internal/jwks",
 	// A per-run endpoint's token.
 	"internal/runtoken",
 	// Signed requests and the answers to them.

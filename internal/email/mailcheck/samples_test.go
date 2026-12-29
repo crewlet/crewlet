@@ -3,22 +3,31 @@ package mailcheck_test
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // A sample that the engine could never be shown tries nothing: each incoming one is a
-// reading copy as mailread writes it, and each wants a word that its question offers.
+// reading copy as mailread writes it, each that goes out has the form of an agent's words, and each
+// wants a word that its question offers.
 func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 	t.Parallel()
 	names := map[string]bool{}
 	in, out := map[email.Word]int{}, map[email.Word]int{}
 	for _, s := range mailcheck.SamplesIn() {
-		if err := (mailread.Message{Text: s.Case.Copy}).Validate(); err != nil {
-			t.Errorf("%q is no reading copy: %v", s.Name, err)
+		earlier := s.Case.Earlier
+		if named, isNamed := strings.CutPrefix(earlier, "⟦name⟧"); isNamed { // which is no part of the copy
+			_, earlier, _ = strings.Cut(named, "\n")
+		}
+		for _, text := range []string{s.Case.Copy, earlier} {
+			if err := (mailread.Message{Text: text}).Validate(); text != "" && err != nil {
+				t.Errorf("%q is no reading copy: %v", s.Name, err)
+			}
 		}
 		q := mailcheck.QuestionIn(token, s.Case, false, "")
 		if s.Name == "" || names[s.Name] || !slices.Contains(q.Words, s.Want) || !s.Case.Writer.Who.Valid() {
@@ -31,6 +40,9 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 		q := mailcheck.QuestionOut(token, s.Letter, s.Never)
 		if s.Name == "" || names[s.Name] || !slices.Contains(q.Words, s.Want) {
 			t.Errorf("%q has no name of its own, or wants the word %q", s.Name, s.Want)
+		}
+		if l := s.Letter; l.Subject != mailtext.OneLine(l.Subject) || l.Body.Text != mailtext.PlainText(l.Body.Text) {
+			t.Errorf("%q has a subject or a text in a form that send_email never hands on", s.Name)
 		}
 		names[s.Name] = true
 		out[s.Want]++
@@ -53,14 +65,14 @@ func TestNobodyRealStandsInASample(t *testing.T) {
 	t.Parallel()
 	var texts []string
 	for _, s := range mailcheck.SamplesIn() {
-		texts = append(texts, s.Case.Copy, s.Case.Writer.Address.String())
+		texts = append(texts, s.Case.Copy, s.Case.Earlier, s.Case.Writer.Address.String())
 		for _, f := range s.Case.Facts {
 			texts = append(texts, f.Value)
 		}
 	}
 	for _, s := range mailcheck.SamplesOut() {
 		l := s.Letter
-		texts = append(texts, l.To.Address.String(), l.Subject, l.Theirs, l.Body.Text, l.Body.Order, l.Body.Forwarded, s.Never)
+		texts = append(texts, l.To.Address.String(), l.Subject, l.Theirs, l.Body.Text, l.Body.Order, l.Body.Forwarded, l.Body.Proposed, s.Never)
 		for _, given := range l.Body.Sources {
 			texts = append(texts, given.Tool, given.Text)
 		}

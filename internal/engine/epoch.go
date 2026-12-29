@@ -245,11 +245,8 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	}
 	e.refreshParties(ctx, next)
 	if e.inboundStarted() {
-		// Each vendor's parser derives its lead map from the org, so a kept
-		// boot-time parser routes the revision's work by the old org chart
-		// (TestEveryVendorReconcilerRunsOnApply).
-		e.reconcileConfluence(next)
-		e.reconcileJira(ctx, next)
+		// Each connection's parser is built from the revision, so a kept
+		// boot-time parser routes its work by the old org chart.
 		e.reconcileModules(ctx, next)
 		// The chat's indicator: its mode is live founder policy and a revision
 		// can switch its surface ([Engine.applyChatStatus]).
@@ -274,7 +271,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 	// ([Engine.reconcileNative]).
 	e.reconcileNative(ctx, next)
 	// The tool skills' source after the knowledge base's reconcile, whose
-	// wiring the Confluence source reads ([Engine.reconcileSkills]).
+	// wiring a connected one's source reads ([Engine.reconcileSkills]).
 	e.reconcileSkills(next)
 	applied = append(applied, "integrations")
 

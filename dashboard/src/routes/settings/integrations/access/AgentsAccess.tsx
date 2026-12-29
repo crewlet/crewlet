@@ -97,21 +97,12 @@ import {
   emptyScopeHint,
   FORGETS,
   identityIn,
-  joinLevels,
   lanesOf,
-  levelIds,
   levelName,
-  managedOutside,
-  MANAGED_OUTSIDE,
-  menuName,
   levelsHeading,
-  levelSummary,
-  noToolRemedy,
   offSentence,
   permissionCount,
   permissionWords,
-  productOnlyNote,
-  providedExternally,
   refusedLevel,
   refusedScope,
   sameDesired,
@@ -226,23 +217,19 @@ const UNSAVED_WORDS = {
 };
 
 function levelOptions(lane: Lane): SelectOption[] {
-  // WHERE THE LIST COMES FROM is the menu's own heading; the empty level
-  // (product access only) carries the vendor's note on what it then sees. A
-  // multi-select has no empty row: choosing nothing is that level. A level the
+  // WHERE THE LIST COMES FROM is the menu's own heading. A level the
   // connection cannot grant yet is offered disabled, saying why.
   const group = levelsHeading(lane);
-  return lane.levels
-    .filter((l) => !(lane.multiple && l.id === ""))
-    .map((l) => ({
-      value: l.id,
-      label: menuName(l),
-      ...(l.unavailable
-        ? { description: l.unavailable, disabled: true }
-        : l.note
-          ? { description: l.note }
-          : {}),
-      group,
-    }));
+  return lane.levels.map((l) => ({
+    value: l.id,
+    label: l.name,
+    ...(l.unavailable
+      ? { description: l.unavailable, disabled: true }
+      : l.note
+        ? { description: l.note }
+        : {}),
+    group,
+  }));
 }
 
 /**
@@ -420,8 +407,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // ONE ROW PER AGENT AND PRODUCT: Atlassian's agents have two, every other
-  // integration's one. The agent is named on its first.
+  // ONE ROW PER AGENT AND PRODUCT, where an integration has several. The agent
+  // is named on its first.
   const rows: AccessRow[] = seats.flatMap((seat) =>
     lanes.flatMap((lane, i) => {
       const saved = seat.lanes[lane.key];
@@ -457,17 +444,12 @@ export const AgentsAccess = memo(function AgentsAccess({
         ? "Waiting for the last change"
         : undefined);
   const editsPermissions = ({ seat, lane, want }: AccessRow) =>
-    !offRow(seat, want) &&
-    !managedOutside(lane) &&
-    !readOnly &&
-    lane.levels.length === 0 &&
-    Boolean(lane.permissions);
+    !offRow(seat, want) && !readOnly && lane.levels.length === 0 && Boolean(lane.permissions);
   const editsScope = ({ seat, lane, want }: AccessRow) =>
     Boolean(laneWords(lane).scope) &&
     Boolean(lane.scoped) &&
-    !managedOutside(lane) &&
     !offRow(seat, want) &&
-    scopeApplies(lane, want) &&
+    scopeApplies(lane) &&
     !readOnly &&
     !scopeUnavailable(lane, want.scope);
   const grantsShown = ({ seat, lane, want }: AccessRow) =>
@@ -586,7 +568,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const marked = (row: AccessRow) => arrived?.key === row.key && wantSeat === row.seat.handle;
 
   // ONE ORDER OVER WHAT THE CLIENT HOLDS WHOLE: every agent is in the answer,
-  // so Agent and Status sort here. Not across two products (Atlassian), whose
+  // so Agent and Status sort here. Not across two products, whose
   // rows for one agent must stay together under its name.
   const sortable = lanes.length === 1 && !only;
   const whoWord = only ? "Product" : "Agent";
@@ -672,33 +654,12 @@ export const AgentsAccess = memo(function AgentsAccess({
                   onClick={() => setEditing({ seat, lane })}
                 />
               </Inline>
-            ) : managedOutside(lane) ? (
-              <span className="agent-access-quiet">{MANAGED_OUTSIDE}</span>
             ) : readOnly ? (
               <span className="agent-access-quiet">
                 {lane.permissions
                   ? permissionCount(lane, want.permissions)
                   : levelName(lane, want.level)}
               </span>
-            ) : lane.multiple && lane.levels.length > 0 ? (
-              <Select
-                size="sm"
-                width="full"
-                multiple
-                ariaLabel={`${seat.name}'s ${lane.name} permissions`}
-                {...refusedProps(seat, lane, "level")}
-                value={levelIds(want.level)}
-                options={levelOptions(lane)}
-                disabled={locked || seat.departed}
-                placeholder={levelName(lane, "")}
-                onChange={(v) => {
-                  const level = joinLevels(lane, (Array.isArray(v) ? v : [v]).map(String));
-                  change(seat, lane, (d) => withLevel(d, seat, lane, level));
-                }}
-                renderMultiLabel={(sel) =>
-                  levelSummary(lane, sel.map((x) => String(x.value)).join(" "))
-                }
-              />
             ) : lane.levels.length > 0 ? (
               <Select
                 size="sm"
@@ -727,9 +688,8 @@ export const AgentsAccess = memo(function AgentsAccess({
       cell: (row) => {
         const { seat, lane, want } = row;
         const words = laneWords(lane).scope;
-        if (!words || !lane.scoped || managedOutside(lane)) return null;
+        if (!words || !lane.scoped) return null;
         if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
-        if (!scopeApplies(lane, want)) return null;
         const label = `${seat.name}'s ${lane.name} ${words.noun.toLowerCase()}`;
         const held = want.scope ?? [];
         // THE CHOICE, READ-ONLY, ON ONE LINE: the first entry as a chip and
@@ -862,21 +822,9 @@ export const AgentsAccess = memo(function AgentsAccess({
     );
   }
 
-  const withoutTool = seats.filter((s) =>
-    Object.values(s.lanes).some((l) => l.tool === "no_server"),
-  );
-
   return (
     <div className="agent-access" ref={box}>
       {readOnly && <p className="t-caption">{readOnly}</p>}
-      {withoutTool.length > 0 && (
-        <Callout
-          variant="warning"
-          title={`No ${name} tool for ${only ? "this agent" : "its agents"}`}
-        >
-          {`${withoutTool.map((s) => s.name).join(", ")} ${withoutTool.length === 1 ? "has" : "have"} an account at ${name} and nothing to use it with: ${noToolRemedy(lanes[0]!)}`}
-        </Callout>
-      )}
 
       {/* ONE KEY PER INTEGRATION: an agent's Access tab draws a grid for each
           integration it reaches, and one shared `access` key re-sorted them all. */}
@@ -961,7 +909,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                 onFollow: () => dropLink(row.key),
                 onRemove: () => setRemoving({ seat: row.seat, lane: row.lane }),
               });
-          const hint = emptyScopeHint(row.lane, row.want) ?? productOnlyNote(row.lane, row.want);
+          const hint = emptyScopeHint(row.lane, row.want);
           const placed = refusalAt(row.seat, row.lane, "level", "permissions", "scope");
           const ceiling = row.seat.departed
             ? null
@@ -1422,7 +1370,6 @@ function Details({
 }) {
   const o = saved.observed;
   const signsIn = lane.signed_in;
-  const outside = managedOutside(lane);
   const shares = identityIn(lane, saved.desired) === "company";
   // WHAT ELSE CREWLET PUTS IN THE SEAT'S BOX, beside the credentials its tool reads.
   const settings = boxSettings(saved);
@@ -1470,9 +1417,7 @@ function Details({
                       ? IDENTITY_NAMES.company
                       : o.exists
                         ? (o.account ?? "Created")
-                        : outside
-                          ? (o.account ?? MANAGED_OUTSIDE)
-                          : "Not created yet",
+                        : "Not created yet",
                   ] as const,
                 ]),
             ...(choosesAccess(lane)
@@ -1481,7 +1426,7 @@ function Details({
                     laneWords(lane).access,
                     shares
                       ? accessWords(lane, { ...o, level: saved.desired.level })
-                      : o.exists || outside
+                      : o.exists
                         ? accessWords(lane, o)
                         : "Not granted yet",
                   ] as const,
@@ -1497,8 +1442,6 @@ function Details({
                         <span className="mono">{o.credential.variable}</span>
                         <Clocked text={(now) => credentialNote(lane, o, now)} />
                       </span>
-                    ) : providedExternally(lane, o) ? (
-                      "Provided externally"
                     ) : saved?.identity?.holds === "company" ? (
                       "The company's, held by Crewlet"
                     ) : (

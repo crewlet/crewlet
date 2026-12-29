@@ -31,7 +31,8 @@ import (
 // ([PersonsNamed], ADR-0122); and a dead wait is ready once per head, never
 // rechecked, unless a reviewer holds it ([DeadWait], ADR-0128). A pickup keys on
 // [ReadyItem.Moved], rechecks [ReadyItem.Quiet] daily (ADR-0122), and holds its
-// turn to [ReadyItem.For]'s apps (ADR-0109).
+// turn to [ReadyItem.For]'s apps (ADR-0109), which says too whether an outsider's
+// words are on the item.
 
 // ReadyRows is one page of ready work: the pickup reads the next page only
 // when every item on this one was already offered.
@@ -90,7 +91,9 @@ type ReadyItem struct {
 
 	// For is whom the item's work is for: whom its last assignment
 	// ([readyAssignedArm]), else its creation ([readyCreatedArm]), was
-	// written for ([whomFor]); nil for the seat's own work.
+	// written for ([whomFor]); nil for the seat's own work. It has the words of
+	// an outsider that nobody of the company's people wrote after
+	// ([readyWordsArm]), the seat's own work by its name then.
 	For *types.WorkingFor `json:"for,omitempty"`
 
 	// SubmittedBy is who moved an item in review into review (or filed it
@@ -110,6 +113,10 @@ type ReadyItem struct {
 	// set it ([types.PickupDue]); empty on every other item.
 	WaitReason string             `json:"wait_reason,omitempty" untrusted:"name"`
 	WaitBy     *provenance.Author `json:"wait_by,omitempty"`
+
+	// WaitFromOutside says the wait was set in work that came with an outsider's
+	// words, whoever wrote on the item since: its reason stays theirs.
+	WaitFromOutside bool `json:"wait_from_outside,omitempty"`
 
 	// CheckBack says a due item's wait was its person's "not yet" to an ask
 	// ([Deferral]), so the pickup asks for the question again.
@@ -299,8 +306,9 @@ type dueWait struct {
 	reason string
 	by     *provenance.Author
 
-	// checkBack says a person's "not yet" to an ask set the wait.
-	checkBack bool
+	// checkBack says a person's "not yet" to an ask set the wait, and
+	// fromOutside work that came with an outsider's words.
+	checkBack, fromOutside bool
 }
 
 // readyDue is which of handle's started items are due, each with its wait's
@@ -347,13 +355,13 @@ func readyDue(ctx context.Context, tx *sql.Tx, handle string, started []TaskRow,
 	}
 	for writers.Next() {
 		var id, actor, kind, reason string
-		var deferred bool
-		if serr := writers.Scan(&id, &actor, &kind, &reason, &deferred); serr != nil {
+		var deferred, fromOutside bool
+		if serr := writers.Scan(&id, &actor, &kind, &reason, &deferred, &fromOutside); serr != nil {
 			_ = writers.Close()
 			return nil, fmt.Errorf("worklet: read who set %s's due work aside: %w", handle, serr)
 		}
 		by := notify.FirstPartyAuthor(actor, iam.ActorKind(kind), nil)
-		due[id] = dueWait{reason: due[id].reason, by: &by, checkBack: deferred}
+		due[id] = dueWait{reason: due[id].reason, by: &by, checkBack: deferred, fromOutside: fromOutside}
 	}
 	if cerr := closeRows(writers); cerr != nil {
 		return nil, fmt.Errorf("worklet: read who set %s's due work aside: %w", handle, cerr)
@@ -504,14 +512,15 @@ func passedStart(item ReadyItem, now time.Time) (time.Time, bool) {
 	return *item.Start, true
 }
 
-// readyWaitArm is who last set one item's wait, why it waits, and whether
-// that was a person's "not yet" to an ask ([Deferral]): the newest row that
-// moved its start or its reason, since a start moved without a reason takes the
-// old reason off.
+// readyWaitArm is who last set one item's wait, why it waits, whether that was
+// a person's "not yet" to an ask ([Deferral]), and whether an outsider's words came
+// with it: the newest row that moved its start or its reason, since a start moved
+// without a reason takes the old reason off.
 const readyWaitArm = `SELECT h.subject_id, h.actor, h.actor_kind,
 	COALESCE(json_extract(t.document, '$.wait_reason'), ''),
 	EXISTS (SELECT 1 FROM tracker_comments c WHERE c.id = h.comment_id
-	  AND c.task_id = h.subject_id AND json_extract(c.document, '$.deferral') IS NOT NULL)
+	  AND c.task_id = h.subject_id AND json_extract(c.document, '$.deferral') IS NOT NULL),
+	` + outsidersWords + `
 	FROM tracker_history h JOIN tracker_tasks t ON t.id = h.subject_id
 	WHERE h.subject_id = ? AND (json_extract(h.fields_json, '$.start') IS NOT NULL
 	  OR json_extract(h.fields_json, '$.wait_reason') IS NOT NULL)
@@ -566,8 +575,8 @@ func readyWaits(ctx context.Context, tx *sql.Tx, q ReadyWorkQuery, at rowsAt,
 	waits := map[string]wait{}
 	for rows.Next() {
 		var id, actor, kind, reason string
-		var deferred bool
-		if serr := rows.Scan(&id, &actor, &kind, &reason, &deferred); serr != nil {
+		var deferred, fromOutside bool
+		if serr := rows.Scan(&id, &actor, &kind, &reason, &deferred, &fromOutside); serr != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("worklet: read who set %s's work aside: %w", q.Handle, serr)
 		}
@@ -642,7 +651,7 @@ func orderReady(started []TaskRow, due map[string]dueWait, reviews, own []review
 		if w, ok := due[item.ID]; ok && item.Why == types.PickupInProgress {
 			// ITS WAIT ENDED, which the brief says whatever its urgency.
 			item.Why, item.WaitReason, item.WaitBy = types.PickupDue, w.reason, w.by
-			item.CheckBack = w.checkBack
+			item.CheckBack, item.WaitFromOutside = w.checkBack, w.fromOutside
 		}
 		switch {
 		case item.Priority == PriorityUrgent:
@@ -784,13 +793,13 @@ const readyFirstArm = `SELECT h.subject_id, h.log_seq, h.created_at FROM tracker
 // field's kind ([ChangeKind.MovedFields]). A reassertion to the holder records
 // no delta and is none; a creation filed already assigned is the oldest row,
 // so any later assignment wins. The seat's own rows stay out but for a take
-// carrying `working_for` (ADR-0109): its uncarried moves and its moves away
-// from itself (a hand-away, an unassignment) read through to the newest
-// admitted row, so whom the seat works for is never itself.
+// carrying `working_for` for somebody ([carriesAnother], ADR-0109): its other
+// moves and its moves away from itself (a hand-away, an unassignment) read
+// through to the newest admitted row, so whom the seat works for is never itself.
 const readyAssignedArm = `SELECT h.subject_id, h.actor, h.actor_kind, h.actor_apps, h.working_for
 	FROM tracker_history h
 	WHERE h.subject_id = ? AND json_extract(h.fields_json, '$.assignee.to') IS NOT NULL
-	  AND (h.actor <> ? OR (h.actor_kind = 'agent' AND h.working_for IS NOT NULL
+	  AND (h.actor <> ? OR (h.actor_kind = 'agent' AND ` + carriesAnother + `
 	    AND json_extract(h.fields_json, '$.assignee.to') = h.actor))
 	  AND h.actor_kind <> 'system'
 	ORDER BY h.log_seq DESC LIMIT 1`
@@ -804,9 +813,33 @@ const readyAssignedArm = `SELECT h.subject_id, h.actor, h.actor_kind, h.actor_ap
 const readyCreatedArm = `SELECT h.subject_id, h.actor, h.actor_kind, h.actor_apps, h.working_for
 	FROM tracker_history h
 	WHERE h.subject_id = ? AND h.kind = 'created'
-	  AND (h.actor <> ? OR (h.actor_kind = 'agent' AND h.working_for IS NOT NULL))
+	  AND (h.actor <> ? OR (h.actor_kind = 'agent' AND ` + carriesAnother + `))
 	  AND h.actor_kind <> 'system'
 	ORDER BY h.log_seq LIMIT 1`
+
+// carriesAnother is whether a history row `h` carries somebody but its own actor: an
+// agent's own work names itself where an outsider's words came with it
+// ([types.WithWords]), which is nobody else's work all the same.
+const carriesAnother = `(h.working_for IS NOT NULL AND NOT (json_extract(h.working_for, '$.kind') = 'seat'
+	AND COALESCE(json_extract(h.working_for, '$.seat'), '') = h.actor))`
+
+// outsidersWords is whether what a history row `h` records came with an outsider's
+// words, by its carrier: [types.WorkingFor.OutsidersWords] as SQL.
+const outsidersWords = `(COALESCE(json_extract(h.working_for, '$.kind'), '') = '` +
+	string(types.WorkingForOutsider) + `' OR COALESCE(json_extract(h.working_for, '$.words_of'), '') <> '')`
+
+// readyWordsArm is the newest change to one item that decides whether an outsider's
+// words are on it: one of a person of the company's to the item itself ([movedItself]),
+// who has seen it since, or words that came with an outsider's ([putsWords]). WHAT
+// ANYBODY ELSE WRITES DECIDES NOTHING, an agent's assignment in a turn of its own as
+// little as the engine's word: nobody of the company has answered for the words by that.
+const readyWordsArm = `SELECT h.subject_id, h.working_for
+	FROM tracker_history h
+	WHERE h.subject_id = ? AND ((h.actor_kind = '` + string(AuthorHuman) + `'
+	    AND (h.kind = '` + string(ChangeCreated) + `' OR ` + movedItself + ` OR h.kind IN ` + conversationKinds + `))
+	  OR (h.actor_kind IN ('` + string(AuthorAgent) + `', '` + string(AuthorSystem) + `')
+	    AND ` + outsidersWords + ` AND ` + putsWords + `))
+	ORDER BY h.log_seq DESC LIMIT 1`
 
 // loadMoved stamps each item with the last change that would have woken handle,
 // and that change's instant; an item no such change reached takes the instant
@@ -898,7 +931,8 @@ func seqAt(ctx context.Context, tx *sql.Tx, query string, args []any) (map[strin
 
 // loadFor stamps each item with whom its work is for: whom its last admitted
 // assignment was written for, else whom its admitted creation was ([whomFor]);
-// nil for the seat's own work.
+// nil for the seat's own work. AND WITH AN OUTSIDER'S WORDS WHERE THEY ARE ON THE ITEM
+// NOW ([readyWordsArm]), whatever the row that says whom it is for came with.
 func loadFor(ctx context.Context, tx *sql.Tx, handle string, items []ReadyItem) error {
 	if len(items) == 0 {
 		return nil
@@ -915,14 +949,50 @@ func loadFor(ctx context.Context, tx *sql.Tx, handle string, items []ReadyItem) 
 	if err != nil {
 		return fmt.Errorf("worklet: read who filed %s's ready work: %w", handle, err)
 	}
+	words, err := wordsOn(ctx, tx, items)
+	if err != nil {
+		return fmt.Errorf("worklet: read whose words are on %s's ready work: %w", handle, err)
+	}
 	for i := range items {
-		if w, ok := assigned[items[i].ID]; ok {
-			items[i].For = w
-		} else {
-			items[i].For = filed[items[i].ID]
+		id := items[i].ID
+		whom, ok := assigned[id]
+		if !ok {
+			whom = filed[id]
 		}
+		if whom == nil && handle == "" {
+			// NOBODY'S ITEM, which has no seat to name: whom its words were written for.
+			items[i].For = words[id]
+			continue
+		}
+		of, _ := words[id].OutsidersWords()
+		items[i].For = types.WithWords(whom.WithoutWords(), handle, of)
 	}
 	return nil
+}
+
+// wordsOn is whom the outsider's words on each of items now were written for
+// ([readyWordsArm]), by the item's id: nothing for an item with none, or that a person,
+// whose change is written for nobody, has changed since.
+func wordsOn(ctx context.Context, tx *sql.Tx, items []ReadyItem) (map[string]*types.WorkingFor, error) {
+	args := make([]any, 0, len(items))
+	for _, item := range items {
+		args = append(args, item.ID)
+	}
+	rows, err := tx.QueryContext(ctx, arms(len(items), readyWordsArm), args...)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*types.WorkingFor{}
+	for rows.Next() {
+		var id string
+		var workingFor sql.NullString
+		if serr := rows.Scan(&id, &workingFor); serr != nil {
+			_ = rows.Close()
+			return nil, serr
+		}
+		out[id] = storedCarrier(workingFor)
+	}
+	return out, closeRows(rows)
 }
 
 // itemHolderStatement is who holds one item, "" for nobody.
@@ -983,12 +1053,22 @@ func whomFor(kind AuthorKind, actor, apps string, workingFor sql.NullString,
 	if !workingFor.Valid || kind != AuthorAgent {
 		return workingForWriter(kind, actor, apps)
 	}
-	var carried *types.WorkingFor
-	if err := json.Unmarshal([]byte(workingFor.String), &carried); err != nil || carried == nil {
-		return &types.WorkingFor{Kind: types.WorkingForStranger}
-	}
+	carried := storedCarrier(workingFor)
 	if carried.Kind == types.WorkingForSeat && strings.TrimSpace(carried.Seat) == reader {
 		return nil
+	}
+	return carried
+}
+
+// storedCarrier is a carrier as a row holds it, nil for none and a stranger's for one
+// this build cannot read ([whomFor]).
+func storedCarrier(column sql.NullString) *types.WorkingFor {
+	if !column.Valid {
+		return nil
+	}
+	var carried *types.WorkingFor
+	if err := json.Unmarshal([]byte(column.String), &carried); err != nil || carried == nil {
+		return &types.WorkingFor{Kind: types.WorkingForStranger}
 	}
 	return carried
 }

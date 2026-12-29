@@ -507,26 +507,23 @@ func whatStandsThereSaysHowLongItWaits(w *world) {
 	room("one that is being delivered", second, "", email.MayYes)
 }
 
-// AN EMAIL GOES TO WHOM IT WAS WRITTEN. The new words of a draft take its place, and those to
-// another address, or to a colleague about something else, are an email of their own.
+// AN EMAIL GOES TO WHOM IT WAS WRITTEN. The new words of a draft take its place. An outsider gets one such
+// email, so those to another address of his do too, and go there. To a colleague, those to whoever has the
+// seat now or about something else are an email of their own.
 func anEmailGoesToWhomItWasWritten(w *world) {
 	to := func(to email.Party, subject string) email.Draft {
 		d := w.unasked("maya", to)
 		d.Subject = subject
 		return d
 	}
-	german, french := outsider("sales+de@far.example"), outsider("sales+fr@far.example")
-	first := w.written(to(german, "Prices"))
-	w.check(first, email.WordRewriteUnsourced)
-	if s := w.write(to(french, "Prices")); s.State != "" || s.Room.Limit != book.LimitUnsent {
-		w.Errorf("a first email to another address of whom one waits for: %s", words(s))
-	}
-	if m := w.message(first); m.State != email.StateRewrite || m.Party.Address != german.Address {
-		w.Errorf("the draft is %q now, to somebody else: %v", m.State, m.Party.Address != german.Address)
-	}
-	anew := to(german, "Our prices")
+	first := w.written(to(outsider("tom+owes.900@far.example"), "Prices"))
+	w.check(first, email.WordRewritePrivate)
+	anew := to(outsider("tom@far.example"), "Our prices")
 	if got := w.written(anew); got != first {
 		w.Error("the only first email there may be is written anew, and it is another one")
+	}
+	if m := w.message(first); m.Party.Address != anew.To.Address || m.Subject != anew.Subject {
+		w.Errorf("the new words are to the new address: %v, and about %q", m.Party.Address == anew.To.Address, m.Subject)
 	}
 	if s := w.write(anew); s.ID != first || s.State != email.StateChecking || s.Reason != "" {
 		w.Errorf("the same call again: %s", words(s))

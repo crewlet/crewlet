@@ -32,7 +32,7 @@ func (s *served) stops(want ...string) {
 // TestAStoppingServerSaysSo: where it waits for a command or for a message it is a 421,
 // and where the client waits for the door's answer it is a 451 first.
 func TestAStoppingServerSaysSo(t *testing.T) {
-	const closing = "421 4.3.2 This server is stopping"
+	const closing = "421 4.3.2 This server has to end the connection"
 	t.Run("before a command", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := talking(t, mx, &record{})

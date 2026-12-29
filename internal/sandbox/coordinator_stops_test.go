@@ -1697,6 +1697,20 @@ func (s *refusingStore) ListActive(ctx context.Context) ([]PendingRun, error) {
 	return s.inner.ListActive(ctx)
 }
 
+func (s *refusingStore) KeepOver(ctx context.Context, run PendingRun) error {
+	if s.called("KeepOver") {
+		return errRefusedCall
+	}
+	return s.inner.KeepOver(ctx, run)
+}
+
+func (s *refusingStore) RunsOver(ctx context.Context, handle string) (coord.RunsOver, error) {
+	if s.called("RunsOver") {
+		return coord.RunsOver{}, errRefusedCall
+	}
+	return s.inner.RunsOver(ctx, handle)
+}
+
 func (s *refusingStore) ListRuns(ctx context.Context) ([]PendingRun, error) {
 	if s.called("ListRuns") {
 		return nil, errRefusedCall

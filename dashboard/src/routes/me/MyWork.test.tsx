@@ -156,13 +156,13 @@ const flatOrg = {
       name: "Ada Okonkwo",
       handle: "ada",
       kind: "human",
-      contact: { atlassian_account_id: "acc-a" },
+      contact: { accounts: { desk: "acc-a" } },
     },
     {
       name: "Rui Santos",
       handle: "rui",
       kind: "human",
-      contact: { atlassian_account_id: "acc-r" },
+      contact: { accounts: { desk: "acc-r" } },
     },
   ],
   derived: {

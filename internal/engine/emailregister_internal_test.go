@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // emailSettingsDoc is a company that has settled its agents' email and not turned it on: the
@@ -54,6 +56,45 @@ func emailToSWE(t *testing.T, n int) email.Arrival {
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 }
 
+// emailsWithin is how long a case waits for a running node to take an email, room for a few heartbeats that could not look
+// at the log of emails, as on a busy machine: each has the node refuse them all for up to half a minute ([rowsAnewAfter]).
+const emailsWithin = 2 * time.Minute
+
+// takeEmail has b take a, and brings it again while the node can't take it for now, as whoever brings one does: it refuses
+// every email ([refusedForNow]), or answered too late. Any other answer is the case's to judge.
+func takeEmail(t *testing.T, b *emaildomain.Book, a email.Arrival) (email.Standing, error) {
+	t.Helper()
+	return bringEmail(t, b, a, func(err error) bool { return refusedForNow(err) || answeredTooLate(err) })
+}
+
+// answeredTooLate is whether an email wasn't taken because something that its node asks first, as how large the file store
+// is or where the log ends, didn't answer in time, as on a busy machine. It is no refusal, though one can come of such a
+// question.
+func answeredTooLate(err error) bool {
+	if read, unread := errors.AsType[*statelog.Refused](err); unread {
+		return read.Code == statelog.RefuseBrokerStalled
+	}
+	return errors.Is(err, context.DeadlineExceeded) && !errors.As(err, new(*statelog.Unavailable))
+}
+
+// bringEmail has b take a, and again while again says so of the answer.
+func bringEmail(t testing.TB, b *emaildomain.Book, a email.Arrival, again func(error) bool) (s email.Standing, err error) {
+	t.Helper()
+	defer func() {
+		if again(err) {
+			t.Logf("the email was refused last over: %v", err)
+		}
+	}()
+	waitUntil(t, emailsWithin, "the node to take an email", func() bool {
+		if original, ok := a.Original.(io.Seeker); ok {
+			_, _ = original.Seek(0, io.SeekStart) // the try before may have read it
+		}
+		s, err = b.Take(t.Context(), a)
+		return !again(err)
+	})
+	return s, err
+}
+
 // THE COMPANY'S KEYS FOR EMAIL ARE MADE WHEN ITS BOOK IS FIRST ASKED FOR ANYTHING, AND NEVER
 // OVER A LOST ONE. An email sealed under a key that was deleted opens under no other, and an
 // address hashed under another is found by nobody: whoever is told so puts the key back. That
@@ -72,7 +113,7 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 		}
 	}
 	b := emailBook(t, e)
-	first, err := b.Take(t.Context(), emailToSWE(t, 1))
+	first, err := takeEmail(t, b, emailToSWE(t, 1))
 	if err != nil || first.State != email.StateAccepted {
 		t.Fatalf("the first email: %+v, %v", first, err)
 	}
@@ -204,7 +245,7 @@ func TestACompanyThatTookEmailOutStillErases(t *testing.T) {
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(5)), func(*Options) {})
 	b := emailBook(t, e)
 	for n := range 2 {
-		if s, err := b.Take(t.Context(), emailToSWE(t, n)); err != nil || s.State != email.StateAccepted {
+		if s, err := takeEmail(t, b, emailToSWE(t, n)); err != nil || s.State != email.StateAccepted {
 			t.Fatalf("an email: %+v, %v", s, err)
 		}
 	}
@@ -231,7 +272,7 @@ func TestARaisedEmailBudgetCountsForTheNextEmail(t *testing.T) {
 	b := emailBook(t, e)
 	take := func(n int, state email.State, limit string) {
 		t.Helper()
-		if s, err := b.Take(t.Context(), emailToSWE(t, n)); err != nil || s.State != state || s.Room.Limit != limit {
+		if s, err := takeEmail(t, b, emailToSWE(t, n)); err != nil || s.State != state || s.Room.Limit != limit {
 			t.Errorf("email %d stands %q for %q, %v; want %q for %q", n, s.State, s.Room.Limit, err, state, limit)
 		}
 	}
@@ -261,7 +302,7 @@ func TestAnEndNeedsNoWordOfTheFileStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { back.Close(context.WithoutCancel(t.Context())) })
-		back.Objects = &reservedBackend{Backend: memobj.New(), err: errors.New("the broker is away")}
+		back.Objects = filesIn(t, back.Fleet, aStore{Backend: &reservedBackend{Backend: memobj.New(), err: errors.New("the broker is away")}})
 		o.Backends = back
 	})
 	heard := func(room int64) {

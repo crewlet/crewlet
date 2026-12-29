@@ -446,6 +446,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
 			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody},
 			Asked: types.Asked{Order: "jane, in chat: Yes, tomorrow.", Proposed: "Shall I check it tomorrow?"}}
+	case "FollowUpSet.WorkingFor.WordsOf":
+		// A FOLLOW-UP OF WORK THAT CAME WITH AN OUTSIDER'S WORDS: an older build
+		// retains the record rather than hold a row that says nothing of them.
+		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpSet, seatScope(id)
+		payload = executordomain.FollowUpSet{Handle: id, ID: suiteFollowUp(id), Turn: suiteTurn(id),
+			Task: "Check the deploy.", At: suiteStamped.Add(time.Hour), Until: suiteStamped.Add(time.Hour),
+			Next: suiteStamped.Add(time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody,
+				WordsOf: types.EmailConversation(uuid.NewSHA1(uuid.Nil, []byte("carrying")))}}
 	case "RecordEnvelope.Op followup_cancel":
 		subject, op, scope = executordomain.SeatSubject(id), executordomain.OpFollowUpCancel, seatScope(id)
 		payload = executordomain.FollowUpCancel{Handle: id, ID: suiteFollowUp(id)}

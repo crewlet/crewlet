@@ -38,9 +38,14 @@ func (c *Connection) Draw(ctx context.Context, field string, value func(string) 
 	if err != nil {
 		return nil, err
 	}
+	if err = ready(ctx, asker); err != nil {
+		return nil, err
+	}
 	answer, err := asker.Draw(ctx, of)
 	run, failed := errors.AsType[*host.RunError](err)
 	switch {
+	case host.Unready(err):
+		return nil, err
 	case failed:
 		return nil, setup.Unusable("The " + c.Module.Title + " module could not write this text: " + unstopped(run.Why) + ".")
 	case err != nil:

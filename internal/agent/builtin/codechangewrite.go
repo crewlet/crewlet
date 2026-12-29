@@ -237,11 +237,11 @@ func (d CodeDeps) workItemOf(ctx context.Context, tool, arg, named string) (*typ
 		"a change carrying an item that does not exist names nothing it implements")
 }
 
-// tracks reports a tracker the company's items can be of: a built-in one or a
+// tracks reports a tracker the company's items can be of: Worklet or a
 // connected app. Another word before a colon names none, and a change filed under it
 // would be found by nobody.
 func (d CodeDeps) tracks(b types.WorkBackend) bool {
-	return b.BuiltIn() || d.Connected != nil && d.Connected(string(b))
+	return b == types.WorkWorklet || d.Connected != nil && d.Connected(string(b))
 }
 
 // listedWorkItem is the work item code_list_changes' `work` names, spelled as

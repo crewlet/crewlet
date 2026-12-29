@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -77,55 +76,32 @@ func TestADisconnectOnANodeWithNoCompanyIsDeferredRatherThanFatal(t *testing.T) 
 
 // A DISCONNECT THAT IS ASKED TO REMOVE ACCOUNTS IT CANNOT REACH REFUSES.
 //
-// The block dropped after the vendor step carries the organization key's
-// `${VAR}`, so answering nil when the key does not resolve orphans every
-// account the ledger records with nothing left to authenticate a retry. The
-// refusal is the access sync's; without remove_seats no key is needed.
+// The block dropped after the vendor step is the only way to them, so answering
+// nil when the integration cannot be opened orphans every account the ledger
+// records with nothing left to authenticate a retry. Without remove_seats nothing
+// is owed there, and it goes.
 func TestATeardownThatCannotReachTheAccountsItMustRemoveRefuses(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
-	cfg, err := config.ParseCompany([]byte(`
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  atlassian:
-    org_id: "f1240761-c455-41b5-a7f5-4a64f9c6e729"
-    api_key: "${ATLASSIAN_ORG_KEY_NOBODY_SET}"
-roles:
-  - name: CEO
-    handle: ceo
-    llm: zulu
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	company, err := NewCompanyWith(cfg, e.resolver())
-	if err != nil {
-		t.Fatalf("company: %v", err)
-	}
-	e.epoch.current.Store(company)
+	e, _ := sealingEngine(t, "https://desk.example.com")
+	e.epoch.current.Store(specCompany(t, strings.Replace(sshPassDoc, "enabled: true", "enabled: false", 1)))
 	ledger, err := e.SeatAccessLedger()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.Put(t.Context(), seataccess.Record{
-		Kind: integration.KindAtlassian, Handle: "ceo",
-		Account: &seataccess.Account{ID: "557058:ceo", State: seataccess.AccountActive},
+		Kind: integration.KindSSH, Handle: "ceo",
+		Account: &seataccess.Account{ID: "ceo", State: seataccess.AccountActive},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	by := iam.Actor{Name: "founder", Kind: iam.ActorOperator}
 
-	if err := e.tearDownSeatAccess(t.Context(), integration.KindAtlassian, by, true); err == nil ||
+	if err := e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, true); err == nil ||
 		!strings.Contains(err.Error(), "1 agent account(s) to remove") {
 		t.Fatalf("tearDownSeatAccess with remove_seats = %v; want a refusal naming the "+
 			"account it cannot reach", err)
 	}
-	if err := e.tearDownSeatAccess(t.Context(), integration.KindAtlassian, by, false); err != nil {
+	if err := e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, false); err != nil {
 		t.Errorf("a disconnect that keeps the accounts refused: %v", err)
 	}
 }
@@ -136,42 +112,41 @@ roles:
 // the removal while the operator is told it finished.
 func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	ledger, err := e.SeatAccessLedger()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindAtlassian, true, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, "desk", true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
 	off := seataccess.LaneRecord{Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK}}
 	if err := ledger.Put(t.Context(), seataccess.Record{
-		Kind: integration.KindAtlassian, Handle: "swe",
-		Account: &seataccess.Account{ID: "712020:swe", State: seataccess.AccountDisabled},
-		Lanes:   map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: off, seataccess.LaneConfluence: off},
+		Kind: "desk", Handle: "swe",
+		Account: &seataccess.Account{ID: "acct-swe", State: seataccess.AccountDisabled},
+		Lanes:   map[seataccess.Lane]seataccess.LaneRecord{"desk": off},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindAtlassian, true, nil); err == nil ||
+	if err := accountsLeft(t.Context(), ledger, "desk", true, nil); err == nil ||
 		!strings.Contains(err.Error(), "swe") {
 		t.Errorf("an account still held answered %v, want a refusal naming it", err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindAtlassian, false, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, "desk", false, nil); err != nil {
 		t.Errorf("one that is off held a disconnect that removes nothing: %v", err)
 	}
 }
 
-// THE CREDENTIALS AN ACCOUNT HELD GO WITH THE ACCOUNT: a credential left
-// sealed and resolving keeps the tracker's identity cache, keyed on the
-// CREDENTIAL, mapping the seat to an account that no longer exists.
+// THE CREDENTIALS AN ACCOUNT HELD GO WITH THE ACCOUNT: one left sealed goes on
+// resolving for an account that no longer exists.
 func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	sink, err := e.SetupSink(testParty)
 	if err != nil {
 		t.Fatalf("SetupSink: %v", err)
 	}
-	for _, name := range []string{"SRE_ATLASSIAN_TOKEN", "SRE_ATLASSIAN_EMAIL", "SHARED_ADMIN"} {
+	for _, name := range []string{"SRE_DESK_TOKEN", "SRE_DESK_EMAIL", "SHARED_ADMIN"} {
 		if err := sink.Record(t.Context(), name, "sealed-"+name); err != nil {
 			t.Fatalf("Record %s: %v", name, err)
 		}
@@ -179,14 +154,14 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	if got := e.Resolve("${SRE_ATLASSIAN_TOKEN}"); got == "" {
+	if got := e.Resolve("${SRE_DESK_TOKEN}"); got == "" {
 		t.Fatal("precondition: the seat's token was never sealed")
 	}
 
-	err = e.forgetRemoved(t.Context(), integration.KindAtlassian, provision.Removed{
+	err = e.forgetRemoved(t.Context(), "desk", provision.Removed{
 		Accounts: []provision.Removal{{
 			Handle:  "sre-lead",
-			Secrets: []string{"SRE_ATLASSIAN_TOKEN", "SRE_ATLASSIAN_EMAIL"},
+			Secrets: []string{"SRE_DESK_TOKEN", "SRE_DESK_EMAIL"},
 		}},
 	}, testParty)
 	if err != nil {
@@ -194,7 +169,7 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 	}
 
 	e.refreshSecrets(t.Context())
-	for _, gone := range []string{"SRE_ATLASSIAN_TOKEN", "SRE_ATLASSIAN_EMAIL"} {
+	for _, gone := range []string{"SRE_DESK_TOKEN", "SRE_DESK_EMAIL"} {
 		if got := e.Resolve("${" + gone + "}"); got != "" {
 			t.Errorf("%s still resolves to %q after its account was removed", gone, got)
 		}
@@ -210,7 +185,7 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 // disconnect that only withdrew a webhook from touching the store at all.
 func TestATeardownThatRemovedNothingDeletesNothing(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	sink, err := e.SetupSink(testParty)
 	if err != nil {
 		t.Fatalf("SetupSink: %v", err)
@@ -222,7 +197,7 @@ func TestATeardownThatRemovedNothingDeletesNothing(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	if err := e.forgetRemoved(t.Context(), integration.KindJira, provision.Removed{},
+	if err := e.forgetRemoved(t.Context(), "desk", provision.Removed{},
 		testParty); err != nil {
 		t.Fatalf("forgetRemoved: %v", err)
 	}
@@ -244,14 +219,14 @@ func TestATeardownWithNoSecretStoreFailsRatherThanDroppingTheBlock(t *testing.T)
 		t.Fatal("precondition: an engine with no secret store must refuse a sink")
 	}
 
-	err := e.forgetRemoved(t.Context(), integration.KindAtlassian, provision.Removed{
+	err := e.forgetRemoved(t.Context(), "desk", provision.Removed{
 		Accounts: []provision.Removal{{Handle: "sre-lead", Secrets: []string{"SRE_TOKEN"}}},
 	}, testParty)
 	if err == nil {
 		t.Fatal("forgetRemoved = nil over credentials it could not delete, so the " +
 			"block would drop with them still sealed and nothing would retry")
 	}
-	if !strings.Contains(err.Error(), "atlassian teardown") {
+	if !strings.Contains(err.Error(), "desk teardown") {
 		t.Errorf("the failure does not name the teardown it failed: %v", err)
 	}
 }
@@ -264,7 +239,7 @@ type removingPass struct {
 	ran     bool
 }
 
-func (*removingPass) Kind() integration.Kind { return integration.KindAtlassian }
+func (*removingPass) Kind() integration.Kind { return "desk" }
 
 func (p *removingPass) Teardown(context.Context, setup.TeardownInput) (provision.Removed, error) {
 	p.ran = true
@@ -276,7 +251,7 @@ func (p *removingPass) Teardown(context.Context, setup.TeardownInput) (provision
 // "the engine deletes it before the block drops" are two facts.
 func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 	t.Parallel()
-	e, company := sealingEngine(t, "https://jira.example.com")
+	e, company := sealingEngine(t, "https://desk.example.com")
 	e.epoch.current.Store(company)
 	e.UseConfigWriter(noopWriter{})
 
@@ -284,19 +259,19 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetupSink: %v", err)
 	}
-	if err := sink.Record(t.Context(), "SRE_ATLASSIAN_TOKEN", "sealed"); err != nil {
+	if err := sink.Record(t.Context(), "SRE_DESK_TOKEN", "sealed"); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	if e.Resolve("${SRE_ATLASSIAN_TOKEN}") == "" {
+	if e.Resolve("${SRE_DESK_TOKEN}") == "" {
 		t.Fatal("precondition: nothing was sealed")
 	}
 
-	d := vendorDisconnect{engine: e, kind: integration.KindAtlassian, pass: &removingPass{
+	d := vendorDisconnect{engine: e, kind: "desk", pass: &removingPass{
 		removed: provision.Removed{Accounts: []provision.Removal{{
-			Handle: "sre-lead", Secrets: []string{"SRE_ATLASSIAN_TOKEN"},
+			Handle: "sre-lead", Secrets: []string{"SRE_DESK_TOKEN"},
 		}}},
 	}}
 	removed, err := d.Disconnect(t.Context(), integration.TeardownRequest{RemoveSeats: true})
@@ -308,8 +283,8 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 	}
 
 	e.refreshSecrets(t.Context())
-	if got := e.Resolve("${SRE_ATLASSIAN_TOKEN}"); got != "" {
-		t.Errorf("SRE_ATLASSIAN_TOKEN = %q after its account was removed: the "+
+	if got := e.Resolve("${SRE_DESK_TOKEN}"); got != "" {
+		t.Errorf("SRE_DESK_TOKEN = %q after its account was removed: the "+
 			"seat still maps to an account that no longer exists", got)
 	}
 }
@@ -320,12 +295,12 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 // FORCED disconnect inside the request does.
 // Mutation: drop the block as the loop and the case goes red.
 func TestADisconnectIsRecordedAsWhoeverAskedForIt(t *testing.T) {
-	e, company := sealingEngine(t, "https://jira.example.com")
+	e, company := sealingEngine(t, "https://desk.example.com")
 	e.epoch.current.Store(company)
 	writer := &droppingWriter{}
 	e.UseConfigWriter(writer)
 
-	d := vendorDisconnect{engine: e, kind: integration.KindAtlassian, pass: &removingPass{}}
+	d := vendorDisconnect{engine: e, kind: "desk", pass: &removingPass{}}
 	if _, err := d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty}); err != nil {
 		t.Fatalf("Disconnect: %v", err)
 	}
@@ -359,7 +334,7 @@ func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, ia
 // WHAT PRODUCTS REST ON IS NOT TORN DOWN: the settings will refuse the revision without it,
 // and a teardown before it would have taken away what they sign in with.
 func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	new(standInHost).on(e)
 	const suite, ads = "  suite: {settings: {account: acme, key: k}}\n", "  suite_ads: {base: suite}\n"
 	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite+ads, moduletest.Suite()))
@@ -379,7 +354,7 @@ func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 // THE COMPANY'S TRACKER AND ITS WIKI ARE NOT TORN DOWN, for the same reason: the settings
 // still name them.
 func TestADisconnectOfWhatTheCompanyUsesTakesNothingAway(t *testing.T) {
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	const connected = "integrations: {desk: {settings: {url: \"https://desk.example.com\"}}}\n"
 	e.UseConfigWriter(noopWriter{})
 	for backend, held := range map[string]bool{"desk": true, "worklet": false} {
@@ -405,24 +380,24 @@ func TestADisconnectOfWhatTheCompanyUsesTakesNothingAway(t *testing.T) {
 // Mutation: wrap the refused revision as any other teardown failure and the
 // row reads "vendor".
 func TestADisconnectTheSettingsRefuseSaysTheSettingsHoldIt(t *testing.T) {
-	e, company := sealingEngine(t, "https://jira.example.com")
+	e, company := sealingEngine(t, "https://desk.example.com")
 	e.epoch.current.Store(company)
-	refused := errors.New("units[0].roles[0].integrations.jira.project_role: conflicting settings")
+	refused := errors.New("units[0].roles[0].integrations.desk.level: conflicting settings")
 	e.UseConfigWriter(refusingWriter{err: refused})
 
 	pass := &removingPass{}
-	d := vendorDisconnect{engine: e, kind: integration.KindAtlassian, pass: pass}
+	d := vendorDisconnect{engine: e, kind: "desk", pass: pass}
 	_, err := d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
 	if !errors.Is(err, integration.ErrBlockNotRemoved) || !errors.Is(err, refused) {
 		t.Fatalf("Disconnect = %v, want the settings' refusal under ErrBlockNotRemoved", err)
 	}
-	state, forget := integration.ObserveTeardown(integration.State{}, integration.KindAtlassian, err, time.Now())
+	state, forget := integration.ObserveTeardown(integration.State{}, "desk", err, time.Now())
 	if forget || state.TeardownHeldBy != integration.TeardownHeldBySettings {
 		t.Errorf("the row is held by %q (forget %v), want the settings", state.TeardownHeldBy, forget)
 	}
 	// THE CONTROL: the vendor's half failing is the vendor's.
-	state, _ = integration.ObserveTeardown(integration.State{}, integration.KindAtlassian,
-		errors.New("engine: atlassian teardown: 401"), time.Now())
+	state, _ = integration.ObserveTeardown(integration.State{}, "desk",
+		errors.New("engine: desk teardown: 401"), time.Now())
 	if state.TeardownHeldBy != integration.TeardownHeldByVendor {
 		t.Errorf("a vendor failure is recorded as held by %q", state.TeardownHeldBy)
 	}

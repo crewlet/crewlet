@@ -506,7 +506,7 @@ func (w *world) taken() []email.Arrival {
 func (c *crowd) holds() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.in
+	return len(c.held)
 }
 
 // underWay is how many checks there are.

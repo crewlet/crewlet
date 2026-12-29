@@ -214,21 +214,12 @@ type MemberMCPInstanceNodeView struct {
 }
 
 // MemberMCPResolved is what the engine decides about the server, a member's
-// reading: how it signs in, where it runs and the bounds it is held to, and the
-// integration it reads, without the headers or variables that credential goes
-// in, the seats' boxes or the placements expected to fail.
+// reading: how it signs in, where it runs and the bounds it is held to,
+// without the seats' boxes or the placements expected to fail.
 type MemberMCPResolved struct {
-	Auth     MCPAuth           `json:"auth"`
-	RunsOn   string            `json:"runs_on"`
-	Timeouts MCPTimeouts       `json:"timeouts"`
-	Binding  *MemberMCPBinding `json:"binding"`
-}
-
-// MemberMCPBinding is the integration a per-agent server reads each agent's
-// credential from, and how the engine knows.
-type MemberMCPBinding struct {
-	Vendor string `json:"vendor"`
-	By     string `json:"by"`
+	Auth     MCPAuth     `json:"auth"`
+	RunsOn   string      `json:"runs_on"`
+	Timeouts MCPTimeouts `json:"timeouts"`
 }
 
 // MemberMCPStatus is a member's reading of the servers' status: the admin's
@@ -278,11 +269,7 @@ func MemberMCPServer(a MCPServerAnswer) MemberMCPServerAnswer {
 			Answered: n.Answered, Count: n.Count})
 	}
 	if r := a.Resolved; r != nil {
-		resolved := &MemberMCPResolved{Auth: r.Auth, RunsOn: r.RunsOn, Timeouts: r.Timeouts}
-		if b := r.Binding; b != nil {
-			resolved.Binding = &MemberMCPBinding{Vendor: b.Vendor, By: b.By}
-		}
-		out.Resolved = resolved
+		out.Resolved = &MemberMCPResolved{Auth: r.Auth, RunsOn: r.RunsOn, Timeouts: r.Timeouts}
 	}
 	return out
 }

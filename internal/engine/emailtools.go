@@ -68,8 +68,9 @@ func (e *Engine) emailReceiver(ctx context.Context, to mailtext.Address) (email.
 func (e *Engine) finishEmail(ctx context.Context, m email.Message, text string, given []email.Source) (
 	finished []byte, faults []string, err error) {
 
-	house := emailHouse(e.Company())
-	held, err := e.secretsNotIn(ctx, house)
+	c := e.Company()
+	house := emailHouse(c)
+	secrets, err := e.secretsNotIn(ctx, c, house)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -78,7 +79,10 @@ func (e *Engine) finishEmail(ctx context.Context, m email.Message, text string, 
 	if m.Kind != email.KindAnswer { // whose subject is the other side's
 		written = m.Subject + "\n" + text
 	}
-	if faults = mailout.Faults(written, given, held); len(faults) > 0 {
+	if m.Kind == email.KindFirst { // whose address is the agent's words too
+		faults = mailout.AddressFaults(m.Party.Address, given, secrets)
+	}
+	if faults = append(faults, mailout.Faults(written, given, redact.NewKnown(secrets, math.MaxInt))...); len(faults) > 0 {
 		return nil, faults, nil
 	}
 	finished, err = mailout.Compose(house, m, text)
@@ -89,19 +93,22 @@ func (e *Engine) finishEmail(ctx context.Context, m email.Message, text string, 
 // searched for: a shorter one stands in half of all texts, and what a vendor issues is far longer.
 const shortestSecret = 8
 
-// secretsNotIn finds the values of the company's secret store in a text, as the store holds
-// them now, and each line of those: a key that an agent quotes from a file rarely comes whole.
-// What the company writes into every email of house itself is none, though somebody keeps it
-// there.
-func (e *Engine) secretsNotIn(ctx context.Context, house mailout.House) (*redact.Known, error) {
+// secretsNotIn are the values of the company's secret store, as it holds them now, and each line
+// of those: a key that an agent quotes from a file rarely comes whole. What the company writes into
+// every email of house itself is none, though somebody keeps it there. The letters of the private
+// addresses that c lists are among them.
+func (e *Engine) secretsNotIn(ctx context.Context, c *Company, house mailout.House) ([]string, error) {
 	stored, err := e.secretSnapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the secrets that no email may hold: %w", err)
 	}
-	said := strings.Join([]string{house.Company, house.Domain, house.Contact, house.Footer}, "\n")
+	private, err := e.privateLetters(ctx, c)
+	if err != nil {
+		return nil, fmt.Errorf("engine: make the private addresses that no email may hold: %w", err)
+	}
+	said := strings.ToLower(strings.Join([]string{house.Company, house.Domain, house.Contact, house.Footer}, "\n"))
 	values := slices.Collect(maps.Values(stored.Values))
-	values = slices.DeleteFunc(append(values, redact.Lines(values)...), func(v string) bool {
-		return len(v) < shortestSecret || strings.Contains(said, v)
-	})
-	return redact.NewKnown(values, math.MaxInt), nil
+	return append(slices.DeleteFunc(append(values, redact.Lines(values)...), func(v string) bool {
+		return len(v) < shortestSecret || strings.Contains(said, strings.ToLower(v))
+	}), private...), nil
 }

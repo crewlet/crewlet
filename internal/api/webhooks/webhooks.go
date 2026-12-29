@@ -1,31 +1,25 @@
 // Package webhooks is the API's inbound edge: the endpoints external systems
 // POST to, and the provider credential each one is authenticated by.
 //
-// THESE ROUTES ARE EXEMPT FROM THE API'S BEARER TOKEN, which is why every one
-// of them verifies a provider credential BEFORE the delivery is recorded,
-// broadcast or republished. That ordering is the whole security property, and
-// an earlier edge lost it twice: one route skipped verification entirely
-// when no secret was configured — so anyone who could reach the port could
-// publish a raw_webhook addressed at any seat, and the engine woke that agent
-// and drove a turn — while Jira and Confluence verified only inside their
-// transports, by which point the payload had already been written to the event
-// store and fanned out to every connected dashboard socket. Here the check is
-// structural: accept takes a [verified], and only the guard below mints one.
+// THESE ROUTES ARE EXEMPT FROM THE API'S BEARER TOKEN, which is why a delivery's
+// provider credential is verified BEFORE it is recorded, broadcast or
+// republished. That ordering is the whole security property: an unverified
+// delivery that reached the queue would wake any seat it named, and one written
+// first would fan a stranger's words out to every connected dashboard. The check
+// is structural: accept takes a [verified], and only [Receiver.prove] mints one.
 //
-// A ROUTE WITH NOTHING TO VERIFY WITH ANSWERS 503, NEVER 200 AND NEVER 4xx. A
-// 4xx tells the sender its request was malformed and should be discarded — and
+// NO APP HAS A ROUTE OF ITS OWN: a delivery arrives at its connection's address,
+// and the module that the connection is made with says how it is proven and read
+// (module.go).
+//
+// A CONNECTION WITH NOTHING TO VERIFY WITH ANSWERS 503, NEVER 200 AND NEVER 4xx.
+// A 4xx tells the sender its request was malformed and should be discarded — and
 // the request is fine; what is missing is on this side. 503 with Retry-After is
 // the honest answer: nothing crashed, this node cannot serve this delivery yet,
 // and the delivery waits at the provider until somebody sets the secret. A
 // signature that does not MATCH is the other case entirely and stays 401.
 //
-// Confluence Cloud signs nothing, so a shared token IS the
-// authentication there and [secrets.CheckSharedToken] gives it a length floor;
-// the other providers verify a signature over the body, except Forge, whose
-// Atlassian-signed token must name the app AND the company's own Cloud site for
-// the event's product (forge_site.go): one app id is shared by every site that
-// installs the app, and a product with no Cloud site is a missing secret. The
-// MCP sign-in callback and the engine's client metadata document live here
+// The MCP sign-in callback and the engine's client metadata document live here
 // too; mcp_oauth.go says what the callback trusts.
 package webhooks
 
@@ -53,7 +47,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/redeliver"
-	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -85,32 +78,34 @@ const (
 
 // verified is proof that a delivery authenticated.
 //
-// Only a check mints one ([Receiver.authenticate], Forge's route, and
-// [Receiver.prove] for a module) and [Receiver.accept] requires one, so
-// a handler cannot reach the event store or the queue without having checked a
-// provider credential first. The compiler holds an ordering that was previously
-// a convention, and conventions are what the two regressions in this package's
-// doc comment broke.
+// Only [Receiver.prove] mints one and [Receiver.accept] requires one, so a
+// handler cannot reach the event store or the queue without having checked a
+// provider credential first. The compiler holds an ordering that would
+// otherwise be a convention.
+//
+// IT CARRIES WHERE THE DELIVERY IS FILED: the connection and the agent whose
+// secret checked it. A [delivery] names neither, so one can't be filed under
+// another connection, or for another agent, than it was proven for.
 type verified struct {
-	// source is the ROUTE that authenticated, which is not always the
-	// integration the payload belongs to: Forge relays Jira and Confluence
-	// events under its own JWT.
+	// source is the connection whose secret checked it.
 	source string
+
+	// handle is the agent whose own secret did, empty for the company's.
+	handle string
 }
+
+// label is the event type the dashboard files a delivery under.
+func (v verified) label() string { return "webhook:" + v.source }
 
 // Options wire the receiver.
 //
-// Secrets, Publisher, Claims, Configured and SettingsAt are
-// REQUIRED, and [New] refuses a missing one by name. The API mounts this beside
+// Publisher, Claims, Configured and SettingsAt are REQUIRED, and [New] refuses a
+// missing one by name. The API mounts this beside
 // an engine that supplies every one, so a nil is a wiring mistake, and a
 // receiver that quietly did less around it (refusing every delivery, recording
 // none, deduplicating nothing, reading as configured) would hide the mistake
 // until a duplicate turn or an empty feed gave it away.
 type Options struct {
-	// Secrets reads the current epoch's verification material. Called per
-	// request; see [Secrets]. A route whose secret is unset answers 503.
-	Secrets func() Secrets
-
 	// Publisher republishes an accepted delivery for the transports — the
 	// wake — and publishes its record, [types.InboundDelivery], which the
 	// node's publish listener files as the delivery's row and every node's
@@ -152,15 +147,6 @@ type Options struct {
 	// Now is injectable so a test can pin the replay windows.
 	Now func() time.Time
 
-	// Keys verifies Forge invocation tokens. Nil uses Atlassian's
-	// published JWKS.
-	Keys KeySource
-
-	// CloudIDs reads the cloud id of a Cloud site the company names by url,
-	// to bind a Forge token to it. REQUIRED, and the engine's own, so the
-	// route and the node's passes share one lookup.
-	CloudIDs CloudIDSource
-
 	// Modules answers for the company's modules, whose deliveries arrive at
 	// `/webhooks/{connection}`. The zero value is a company with none; one
 	// that has a Definition has the rest, or [New] refuses it.
@@ -169,14 +155,11 @@ type Options struct {
 
 // Receiver serves the inbound edge.
 type Receiver struct {
-	secrets    func() Secrets
 	publisher  queue.Publisher
 	claims     coord.Claims
 	configured func() bool
 	settingsAt func() time.Time
 	now        func() time.Time
-	forge      *forgeVerifier
-	cloudIDs   CloudIDSource
 	modules    Modules
 
 	oauthSignIns OAuthSignIns
@@ -196,12 +179,10 @@ func New(opts Options) (*Receiver, error) {
 		name   string
 		absent bool
 	}{
-		{"Secrets", opts.Secrets == nil},
 		{"Publisher", opts.Publisher == nil},
 		{"Claims", opts.Claims == nil},
 		{"Configured", opts.Configured == nil},
 		{"SettingsAt", opts.SettingsAt == nil},
-		{"CloudIDs", opts.CloudIDs == nil},
 		{"Modules.Place", opts.Modules.Definition != nil && opts.Modules.Place == nil},
 		{"Modules.Keep", opts.Modules.Definition != nil && opts.Modules.Keep == nil},
 		{"Modules.Address", opts.Modules.Definition != nil && opts.Modules.Address == nil},
@@ -216,7 +197,6 @@ func New(opts Options) (*Receiver, error) {
 			strings.Join(missing, ", "))
 	}
 	r := &Receiver{
-		secrets:   opts.Secrets,
 		publisher: opts.Publisher,
 
 		oauthSignIns: opts.OAuthSignIns,
@@ -226,13 +206,11 @@ func New(opts Options) (*Receiver, error) {
 		configured:   opts.Configured,
 		settingsAt:   opts.SettingsAt,
 		now:          opts.Now,
-		cloudIDs:     opts.CloudIDs,
 		modules:      opts.Modules,
 	}
 	if r.now == nil {
 		r.now = func() time.Time { return time.Now().UTC() }
 	}
-	r.forge = newForgeVerifier(opts.Keys, r.now)
 	return r, nil
 }
 
@@ -251,19 +229,12 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 		builtIn.HandleFunc(pattern, h)
 		names[strings.Split(pattern, "/")[2]] = true
 	}
-	handle("POST /webhooks/jira", r.jira)
-	handle("POST /webhooks/confluence", r.confluence)
-	// The Cloud form, one path per event. Registered after the bare one
-	// so a reader sees the pair together; the mux matches on the pattern,
-	// not the order.
-	handle("POST /webhooks/confluence/{event}", r.confluenceCloud)
-	handle("POST /webhooks/forge", r.forgeWebhook)
 	handle("GET /webhooks/mcp-oauth", r.mcpOAuthLanding)
 	handle("GET /webhooks/mcp-oauth/client-metadata.json", r.mcpClientMetadata)
 	// THE COMPANY'S MODULES, at every name nothing above has. The mux takes the
-	// more exact pattern, but a GET at a built-in's POST address would still
-	// land here: it is answered by the built-ins alone, a 405 as ever, so a
-	// connection of that name gets nothing through either method.
+	// more exact pattern, but a POST at a built-in's GET address would still
+	// land here: it is answered by the built-ins alone, a 405, so a connection
+	// of that name gets nothing through either method.
 	own := httpjson.Mux(builtIn)
 	module := func(w http.ResponseWriter, req *http.Request) {
 		if names[req.PathValue("connection")] {
@@ -279,32 +250,6 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 }
 
 // --- the shared pipeline ---------------------------------------------------
-
-// scheme is how one provider's deliveries are authenticated: TWO questions.
-//
-// verify: does this body, under this secret, produce this signature. Schemes
-// needing a header or a clock close over them, keeping [Receiver.authenticate]
-// one function.
-//
-// usable is what a scheme needs OF ITS OWN CONFIGURED SECRET, so it cannot be
-// forgotten per route. Nil for the signing schemes. For the two providers that CANNOT
-// SIGN it is the whole of the security: a guessable shared token authenticates
-// nothing, and a ${VAR} pointing at a weak one is refused as a weak literal is.
-type scheme struct {
-	verify func(body []byte, secret, signature string) bool
-	usable func(secret string) error
-}
-
-// signed is a scheme whose secret needs nothing of it but existence.
-func signed(verify func(body []byte, secret, signature string) bool) scheme {
-	return scheme{verify: verify}
-}
-
-// sharedToken is the scheme for a provider that signs nothing, where the
-// token IS the authentication — Confluence Cloud.
-//
-//nolint:gochecknoglobals // a value, not state
-var sharedToken = scheme{verify: verifyToken, usable: secrets.CheckSharedToken}
 
 // serving answers 503 when no company revision is active here.
 //
@@ -330,67 +275,19 @@ func (r *Receiver) serving(w http.ResponseWriter, source, event string) bool {
 	return false
 }
 
-// authenticate is the gate the whole package rests on.
-//
-// One function for the five HMAC routes AND the shape every other guard
-// returns, so the refusal vocabulary — 503 with nothing to verify against, 401
-// with a credential that did not match — is written once. Each route supplies
-// its own scheme; nothing else about them differs.
-func (r *Receiver) authenticate(w http.ResponseWriter, source, secret, signature string,
-	body []byte, check scheme,
-) (verified, bool) {
-	if secret == "" {
-		noSecret(w, source)
-		return verified{}, false
-	}
-	// A SECRET THIS SCHEME CANNOT WORK WITH IS A SECRET IT DOES NOT HAVE,
-	// and it gets the same 503: the route has nothing it can check a
-	// delivery against, and a sender that retries while an operator fixes
-	// the configuration is the outcome worth having.
-	if check.usable != nil {
-		if err := check.usable(secret); err != nil {
-			weakSecret(w, source, err)
-			return verified{}, false
-		}
-	}
-	if signature == "" || !check.verify(body, secret, signature) {
-		log.Warn("webhook_signature_invalid", "source", source)
-		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidSignature)
-		return verified{}, false
-	}
-	return verified{source: source}, true
-}
-
 // delivery is one accepted webhook, in the one shape every record of it comes
 // from — the queue envelope, the stored row and the live push. Building three
 // shapes from three readings of the payload is how a feed row ends up
 // describing a different event from the one that woke the agent.
+//
+// Whose it is stands in what proved it ([verified]), and [filed] is the two.
 type delivery struct {
-	// source is the integration the PAYLOAD belongs to. Equal to the route
-	// for six of the seven; Forge relays Jira and Confluence.
-	source string
-
-	// label is the event type the dashboard files this under.
-	label   string
 	summary string
 
-	// body is what the provider SENT, parsed. It is what both records
-	// show, so the delivery an operator opens is the one that was signed.
+	// body is what the provider SENT, parsed, nil where that is no object.
 	body map[string]any
 
-	// routed is what the transports receive, when that differs from what
-	// arrived. Only Forge sets it: it relays Jira and Confluence events in
-	// its own shape, and the transports read the native one. Nil means the
-	// two are the same, which is the case for the others.
-	routed map[string]any
-
 	raw []byte
-
-	// handle names the seat a per-seat delivery was addressed to.
-	handle string
-
-	// forgeID is the Atlassian account behind a relayed Cloud event.
-	forgeID string
 
 	// key is the provider's own delivery id, empty when it sends none.
 	key string
@@ -412,6 +309,13 @@ type delivery struct {
 	query map[string]string
 }
 
+// filed is a delivery under the connection and the agent it was proven for,
+// which only [Receiver.accept] puts together.
+type filed struct {
+	verified
+	delivery
+}
+
 // accept claims, republishes, records and answers one verified delivery.
 //
 // THE ORDER IS THE POINT. The claim comes first, so two concurrent retries
@@ -423,7 +327,8 @@ type delivery struct {
 // A failed republish RELEASES the claim and answers 503, so the retry finds the
 // delivery unclaimed. Recording first would leave a feed row for a webhook the
 // agent never heard about, and a retry refused by the claim.
-func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, d delivery) {
+func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, taken delivery) {
+	d := filed{v, taken}
 	ctx := req.Context()
 	if r.remembered(ctx, d) {
 		duplicate(w, d)
@@ -463,18 +368,13 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 	defer span.End()
 
 	trace := tracing.TraceOf(ctx)
-	routed := d.routed
-	if routed == nil {
-		routed = d.body
-	}
 	ev := events.New(types.RawWebhook{
-		Body:             routed,
-		Headers:          d.headers,
-		Query:            d.query,
-		BodyRaw:          d.raw,
-		Handle:           d.handle,
-		ForgeAtlassianID: d.forgeID,
-		SettingsAt:       r.settingsAt(),
+		Body:       d.body,
+		Headers:    d.headers,
+		Query:      d.query,
+		BodyRaw:    d.raw,
+		Handle:     d.handle,
+		SettingsAt: r.settingsAt(),
 	}, trace)
 	ev.Source = d.source
 
@@ -492,7 +392,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 		// body passed the reader's own cap, and what made it too big
 		// happened during encoding.
 		if errors.Is(err, queue.ErrTooLarge) {
-			log.WarnContext(req.Context(), "webhook_event_too_large", "source", d.source, "route", v.source,
+			log.WarnContext(req.Context(), "webhook_event_too_large", "source", d.source,
 				"body_bytes", len(d.raw), "error", err,
 				"detail", "the delivery was verified and is too large to publish; "+
 					"refused permanently so the provider does not retry it")
@@ -500,7 +400,7 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 				map[string]string{"detail": "too large to queue"})
 			return
 		}
-		log.ErrorContext(req.Context(), "webhook_publish_failed", "source", d.source, "route", v.source,
+		log.ErrorContext(req.Context(), "webhook_publish_failed", "source", d.source,
 			"error", err, "detail", "the delivery was verified and could not be "+
 				"queued; releasing its claim so the provider's retry is not refused")
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable,
@@ -512,14 +412,14 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 
 	r.remember(ctx, d)
 	r.noteAddress(ctx, d)
-	log.InfoContext(req.Context(), "webhook_received", "source", d.source, "route", v.source,
-		"event", d.label, "handle", d.handle)
-	r.record(ctx, v, d)
+	log.InfoContext(req.Context(), "webhook_received", "source", d.source,
+		"event", d.label(), "handle", d.handle)
+	r.record(ctx, d)
 	accepted(w, map[string]string{"status": "ok"})
 }
 
 // duplicate answers a delivery the fleet already took.
-func duplicate(w http.ResponseWriter, d delivery) {
+func duplicate(w http.ResponseWriter, d filed) {
 	log.Debug("webhook_delivery_duplicate", "source", d.source, "key", d.key)
 	accepted(w, map[string]string{"status": "duplicate"})
 }
@@ -530,7 +430,7 @@ func duplicate(w http.ResponseWriter, d delivery) {
 // cannot be reached, yields true. A duplicate is recoverable noise (the
 // completion ledger collapses the turn), while a delivery dropped because the
 // store blinked is a message nobody ever answers.
-func (r *Receiver) claim(ctx context.Context, d delivery) bool {
+func (r *Receiver) claim(ctx context.Context, d filed) bool {
 	if d.key == "" {
 		return true
 	}
@@ -545,7 +445,7 @@ func (r *Receiver) claim(ctx context.Context, d delivery) bool {
 	return won
 }
 
-func (r *Receiver) release(ctx context.Context, d delivery) {
+func (r *Receiver) release(ctx context.Context, d filed) {
 	if d.key == "" {
 		return
 	}
@@ -565,7 +465,7 @@ func (r *Receiver) release(ctx context.Context, d delivery) {
 // id do not suppress each other — a UUID from one and a sequence number from
 // another collide far more easily than either third-party app's own ids do. And so
 // is the agent whose own address it came to ([redeliver.DeliveryKey]).
-func claimKey(d delivery) string {
+func claimKey(d filed) string {
 	return redeliver.DeliveryKey(d.source, d.handle, d.key)
 }
 
@@ -578,17 +478,17 @@ func claimKey(d delivery) string {
 // what a delivery row is. Publishing is also what puts the delivery on EVERY
 // node's live projection rather than only on the one that took it, which a
 // direct ingest into this node's stream could not.
-func (r *Receiver) record(ctx context.Context, v verified, d delivery) {
+func (r *Receiver) record(ctx context.Context, d filed) {
 	// WithoutCancel: the wake is already queued, so the record is owed
 	// whatever the client does next. A caller that hangs up the instant it
 	// is answered would otherwise cancel the publish and leave the delivery
 	// invisible in the feed — work happening with no record of why.
 	ctx = context.WithoutCancel(ctx)
-	ev := events.New(deliveryRecord(v.source, d), tracing.TraceOf(ctx))
+	ev := events.New(deliveryRecord(d), tracing.TraceOf(ctx))
 	ev.Source = d.source
 	if err := r.publisher.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "webhook_delivery_unrecorded", "source", d.source,
-			"route", v.source, "event", d.label, "error", err,
+			"event", d.label(), "error", err,
 			"detail", "the delivery was queued and will wake its seat; only its "+
 				"row on the integrations screen and in the event log is missing")
 	}
@@ -601,25 +501,22 @@ func (r *Receiver) record(ctx context.Context, v verified, d delivery) {
 // id and indexes as a PARTY, so `events?agent=<handle>` returns what reached
 // that seat from outside. The HANDLE travels; the store maps it to the id.
 //
-// THE ROUTE is the one that AUTHENTICATED, which the source is not on the
-// Forge relay: a relayed Jira event belongs to `jira` and arrived at `forge`.
-//
 // THE BODY is the provider's exact bytes; the parsed body re-encoded is the
 // fallback only for bytes that are not JSON, which no route admits today.
-func deliveryRecord(route string, d delivery) types.InboundDelivery {
+func deliveryRecord(d filed) types.InboundDelivery {
 	body := json.RawMessage(d.raw)
 	if !json.Valid(body) {
 		body, _ = json.Marshal(d.body)
 	}
 	return types.InboundDelivery{
-		Label: d.label, Route: route, Text: d.summary,
+		Label: d.label(), Text: d.summary,
 		Recipient: d.handle,
 		// The PROVIDER'S own delivery id, which is what an operator has
 		// in front of them in the provider's console when they come here
 		// asking what this engine did with it. Empty for the providers
 		// that send none — a body hash is this edge's dedupe key, not
 		// the provider's identity for anything.
-		DeliveryKey: providerKey(d),
+		DeliveryKey: providerKey(d.delivery),
 		Body:        body,
 	}
 }
@@ -629,12 +526,10 @@ const bodyKeyPrefix = "body:"
 
 // providerKey is the provider's own id for a delivery, or "" when it sent none.
 //
-// NOT the dedupe key whenever that is a hash of the body ([bodyKey]): the
-// Forge relay and an Atlassian build without the identifier header
-// send no id, and this edge claims a hash of the bytes instead. Tagged as the
-// provider's id, that hash drew under "Provider id" on the deliveries panel as
-// though the provider had minted it, beside a dash that exists precisely to
-// say "this provider sent no delivery id".
+// NOT the dedupe key whenever that is a hash of the body ([bodyKey]), which this
+// edge claims for a provider that sends no id: tagged as the provider's own, it
+// would draw under "Provider id" on the deliveries panel, beside a dash that
+// exists precisely to say "this provider sent no delivery id".
 func providerKey(d delivery) string {
 	if strings.HasPrefix(d.key, bodyKeyPrefix) {
 		return ""
@@ -705,17 +600,6 @@ func (r *Receiver) body(w http.ResponseWriter, req *http.Request) ([]byte, bool)
 	return nil, false
 }
 
-// parseBody parses the body, answering 400 when it is not a JSON object.
-func parseBody(w http.ResponseWriter, raw []byte) (map[string]any, bool) {
-	body, ok := parseObject(raw)
-	if !ok {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
-			map[string]string{"detail": "a delivery's body is one JSON object"})
-		return nil, false
-	}
-	return body, true
-}
-
 // accepted answers 200 with body: a delivery taken, deduplicated or knowingly
 // ignored, or a module's handshake answered. It is the only answer this package
 // writes by hand, and it takes no status because a refusal is never written
@@ -726,20 +610,9 @@ func accepted(w http.ResponseWriter, body any) {
 	httpjson.Write(w, http.StatusOK, body)
 }
 
-// weakSecret refuses a route whose shared token cannot be the authentication.
-func weakSecret(w http.ResponseWriter, source string, why error) {
-	log.Error("webhook_secret_too_weak", "source", source, "error", why,
-		"detail", "this route's provider signs nothing, so the shared token is the "+
-			"whole check and this one is not strong enough to be it; answering 503 "+
-			"so the sender retries rather than discards. Set a stronger token, or "+
-			"press Generate in the setup form")
-	unusableSecret(w)
-}
-
 // unusableSecret answers a route whose configured secret cannot do the check
 // it is for — a shared token too weak to be the authentication, a signing key
-// in a form the provider never signs with. The caller has already logged
-// which, because only it knows.
+// in a form the provider never signs with. The caller has already logged which.
 //
 // ITS OWN CODE, not the absent-secret one. The status is the same because the
 // truth is the same — this route cannot check a delivery — but the two are
@@ -763,10 +636,8 @@ func noSecret(w http.ResponseWriter, source string) {
 
 // bodyKey is the delivery identity of a third-party app that sends none.
 //
-// All three Atlassian routes reach here: Forge-relayed Cloud events carry no
-// per-delivery header, Data Center only from versions sending
-// X-Atlassian-Webhook-Identifier. Payloads are byte-identical across retries
-// and differ for distinct events, so byte identity IS delivery identity.
+// Payloads are byte-identical across retries and differ for distinct events, so
+// byte identity IS delivery identity.
 //
 // A hash of the WHOLE body, not derived coordinates: every field left out of a
 // coordinate set lets two DIFFERENT events collapse into one, a message nobody

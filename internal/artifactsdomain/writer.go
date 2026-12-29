@@ -50,6 +50,11 @@ type Call struct {
 
 	// TurnID is the agent turn the write came from. Provenance only.
 	TurnID string
+
+	// FromOutside says an agent writes this at work that came with an
+	// outsider's words ([types.WorkingFor.OutsidersWords]), which a title it
+	// sets keeps ([Head.TitleFromOutside]).
+	FromOutside bool `json:",omitempty"`
 }
 
 // CreateInput is a new artifact and its first version.

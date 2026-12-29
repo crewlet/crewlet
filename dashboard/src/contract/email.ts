@@ -270,6 +270,10 @@ export interface EmailMessageAnswer {
   email: EmailRow;
   /** Plain text, and empty of one whose words were not kept. */
   text: string;
+  /** How many signs that nobody sees were taken out of an email that goes out. */
+  unseen: number;
+  /** What those say where they are letters. */
+  unseen_text?: string;
   /** Who asked for an email that goes out, and for what. */
   order?: string;
   /** The turn of its agent in which an email that goes out was written, by the turn's id. */

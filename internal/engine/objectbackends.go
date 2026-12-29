@@ -39,6 +39,23 @@ func storeObjectsOf(b coord.ObjectBackend) (config.StoreObjects, error) {
 	return o, nil
 }
 
+// objectStoreNamed is which object store b is, whatever it says of how that is reached ([config.StoreObjects.Identity]).
+func objectStoreNamed(b coord.ObjectBackend) (string, error) {
+	o, err := storeObjectsOf(b)
+	return o.Identity(), err
+}
+
+// objectsOnBroker is what the broker's own bucket is called where the company's files are in it.
+var objectsOnBroker = config.StoreObjects{}.Identity()
+
+// objectsIn is which object store the company's new files go into, as this node last heard, "" on one that has none.
+func (b *Backends) objectsIn() string {
+	if b == nil || b.Objects == nil {
+		return ""
+	}
+	return b.Objects.Kept().In.Name
+}
+
 // agreeObjects has the fleet's record say that the company's files are where o says, unless it says already where they
 // are, and answers what it says.
 func agreeObjects(ctx context.Context, fleet coord.ObjectStores, o config.StoreObjects) (coord.ObjectBackends, error) {

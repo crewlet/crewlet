@@ -194,8 +194,11 @@ func (l *emailListener) isLeaving() bool {
 func (e *Engine) talkOfEmail(ctx context.Context, l *emailListener, conn *net.TCPConn) {
 	defer func() { _ = conn.Close() }()
 	_ = e.emailStep(ctx, "door", func(ctx context.Context) error {
+		ctx, hangUp := context.WithCancel(ctx)
+		defer hangUp()
 		talk := l.door.Talk()
 		defer talk.End()
+		talk.HangUp = hangUp // and Serve says goodbye
 		client, stays := e.clientOfEmail(ctx, l, conn, talk)
 		if !stays {
 			return nil
@@ -205,6 +208,18 @@ func (e *Engine) talkOfEmail(ctx context.Context, l *emailListener, conn *net.TC
 		_ = e.emailProcesses().Serve(ctx, conn, client, talk)
 		return nil
 	})
+}
+
+// emailFull is since when strangers have found no room at this server, nil while they find some or the
+// port is shut.
+func (e *Engine) emailFull() *door.Full {
+	p := &e.email.entrance
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.at == nil {
+		return nil
+	}
+	return p.at.door.Full()
 }
 
 // leaveEmailPort takes no more email: whoever is in hears goodbye, and no check goes on.

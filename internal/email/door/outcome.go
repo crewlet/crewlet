@@ -16,7 +16,8 @@ type Outcome string
 // What becomes of a connection. All but the first two end it.
 const (
 	// Open is one that began to bring a message, and Silent one that left without: a load balancer
-	// that looks whether the server is well, or somebody who looks who is there.
+	// that looks whether the server is well, somebody who looks who is there, or one who said nothing
+	// while others found no room ([Talk.HangUp]).
 	Open   Outcome = "open"
 	Silent Outcome = "silent"
 	// Closed is that no email may come at this moment, or not any more ([Company.Now]).
@@ -28,7 +29,8 @@ const (
 	// UnlistedProxy is one that says it, and that nobody has listed, so that it isn't believed.
 	NoProxyLine   Outcome = "no_proxy_line"
 	UnlistedProxy Outcome = "unlisted_proxy"
-	// Busy is one too many for all, and NetworkBusy one too many from its network.
+	// Busy is one that finds no room beside those of others, and NetworkBusy one too many from its
+	// network.
 	Busy        Outcome = "busy"
 	NetworkBusy Outcome = "network_busy"
 )
@@ -58,19 +60,20 @@ const (
 	// by itself.
 	Alone Outcome = "alone"
 	// LaterDirectory, LaterChecks, LaterBook and LaterServer are that [Company], [Checks],
-	// [Book] or [Mail] could not answer.
+	// [Book] or [Mail] could not answer. The book can't yet for a notice whose email is leaving.
 	LaterDirectory Outcome = "later_directory"
 	LaterChecks    Outcome = "later_checks"
 	LaterBook      Outcome = "later_book"
 	LaterServer    Outcome = "later_server"
-	// LaterPlace is that no place at the check is free, LaterRoom that a limit is used up
-	// that opens again within a day, and LaterDNS that a DNS server was silent.
+	// LaterPlace is that no place at the check is free that it could have, LaterRoom that a limit is
+	// used up that opens again within a day, and LaterDNS that a DNS server was silent.
 	LaterPlace Outcome = "later_place"
 	LaterRoom  Outcome = "later_room"
 	LaterDNS   Outcome = "later_dns"
 	// LaterClosed is [Closed] for an email that was to begin, or to be taken.
 	LaterClosed Outcome = "later_closed"
-	// LaterWord is that the check gave no word, or none in time.
+	// LaterWord is that the check gave no word, none in time, or one that is about too little by now
+	// ([email.Joined]).
 	LaterWord Outcome = "later_word"
 	// LaterFault is a fault in this program, which ended the talk it happened in.
 	LaterFault Outcome = "later_fault"

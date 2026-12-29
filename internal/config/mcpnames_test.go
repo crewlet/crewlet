@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -65,40 +64,15 @@ func TestAServerNameIsOneEveryClientCanSpell(t *testing.T) {
 	}
 }
 
-// EVERY NAME THE ENGINE READS A SERVER BY IS ONE THE RULE TAKES: the vendor
-// blocks the engine reads by name whether or not a server has it
-// (org.EngineReadMCPEnv), and the integrations and access lanes a per-seat
-// server is recognised by when it is named after one (SeatServerName), so
-// a server named after its vendor, as the docs name every one, is never
-// refused for its name, and reads back as its integration. The bridge's own
-// name stays reserved.
+// THE BRIDGE'S OWN NAME IS NO SERVER'S: a seat's own tools reach its harness
+// under it.
 //
-// Mutation: bound a name below the longest of them (a MaxMCPServerName of 9
-// refuses confluence), and this is red.
-func TestEveryNameTheEngineReadsAServerByIsOneTheRuleTakes(t *testing.T) {
+// Mutation: drop the reserved case of validateName, and this is red.
+func TestTheBridgesNameIsReserved(t *testing.T) {
 	t.Parallel()
-	names := slices.Clone(org.EngineReadMCPEnv())
-	for _, key := range slices.Concat(SeatCredentialKinds(), SeatAccessLanes()) {
-		server := SeatServerName(key)
-		if got := SeatServerKind(server); got != SeatCredentialKind(key) {
-			t.Errorf("a server named %q for %s reads back as %q", server, key, got)
-		}
-		names = append(names, server)
-	}
-	if len(names) < 6 {
-		t.Fatalf("read %d names, so the case asserts nothing", len(names))
-	}
-	for _, name := range names {
-		server := MCPServer{Name: name}
-		var p problems
-		server.validateName(&p, field("name"))
-		if err := p.err(); err != nil {
-			t.Errorf("the engine reads a server by %q, and the name rule refuses it: %v", name, err)
-		}
-	}
-	if !strings.Contains(fmt.Sprint(rejects(t, namedDoc("  - name: crewlet\n    command: server\n", ""),
-		"mcp_servers[0].name")), "reserved") {
-		t.Error("crewlet is not refused as reserved")
+	err := rejects(t, namedDoc("  - name: "+ToolServerName+"\n    command: server\n", ""), "mcp_servers[0].name")
+	if !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("%s is refused as %v, want it said to be reserved", ToolServerName, err)
 	}
 }
 
@@ -141,11 +115,10 @@ func TestAToolPrefixLeavesRoomForAName(t *testing.T) {
 // A VALUE'S KEY IS WHAT ITS SERVER IS STARTED WITH IT AS: an http server's a
 // request header (RFC 9110's token), a stdio server's an environment
 // variable. Held wherever a key for the server is written: its own env or
-// headers, its seat_credentials, and every seat's and unit's mcp_env block for
-// it.
+// headers, and every seat's and unit's mcp_env block for it.
 //
-// Mutation: hold an http server's keys to the variable grammar, skip the
-// seats' blocks or the units', or skip seat_credentials, and this is red.
+// Mutation: hold an http server's keys to the variable grammar, or skip the
+// seats' blocks or the units', and this is red.
 func TestAValuesKeyIsNamedAsItsServerReadsIt(t *testing.T) {
 	t.Parallel()
 	const http = "  - name: docs\n    transport: http\n    shared: false\n    url: https://docs.example.com/mcp\n"
@@ -173,12 +146,6 @@ func TestAValuesKeyIsNamedAsItsServerReadsIt(t *testing.T) {
 			"mcp_servers[0].env.1TOKEN"},
 		{"a seat's header", http, seat("X Seat Token"), "roles[0].mcp_env.docs.X Seat Token"},
 		{"a seat's variable", stdio, seat("SRE-TOKEN"), "roles[0].mcp_env.docs.SRE-TOKEN"},
-		{"a seat credential's header", http +
-			"    seat_credentials:\n      - kind: atlassian\n        key: \"Bearer Token\"\n", "",
-			"mcp_servers[0].seat_credentials[0].key"},
-		{"a seat credential's variable", stdio +
-			"    seat_credentials:\n      - kind: atlassian\n        key: WORK.TOKEN\n", "",
-			"mcp_servers[0].seat_credentials[0].key"},
 	} {
 		err := rejects(t, namedDoc(tc.server, tc.block), tc.path)
 		if !errors.Is(err, ErrUnknownValue) {
@@ -347,7 +314,7 @@ func TestEveryDocumentedServerKeepsTheEntryRules(t *testing.T) {
 			}
 		}
 	}
-	if servers < 20 {
+	if servers < 15 {
 		t.Fatalf("read %d documented servers, so the sweep asserts nothing", servers)
 	}
 }

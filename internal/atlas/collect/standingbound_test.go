@@ -67,7 +67,7 @@ func (f *sizedFleet) missReads() int {
 func widestStanding(text func(n int) string) collect.Status {
 	at := time.Date(2026, 11, 23, 12, 34, 56, 123456789, time.UTC)
 	most := math.MaxInt64
-	st := collect.Status{Kind: integration.KindConfluence, LastAttemptAt: at, LastCompleteAt: at,
+	st := collect.Status{Kind: integration.KindSSH, LastAttemptAt: at, LastCompleteAt: at,
 		Completed: true, Digest: strings.Repeat("f", 64), Entries: most, Calls: most, Withheld: most,
 		Recorded: most, Retired: most, Purged: most, LastError: text(collect.MaxErrorLength),
 		UnreadOverflow: most, Missed: most}
@@ -102,8 +102,8 @@ func TestTheWidestAtlasStandingFitsItsBound(t *testing.T) {
 		t.Fatalf("save the widest standing: %v", err)
 	}
 	// THE FIGURE coord.MaxAtlasSourceStandingBytes STATES.
-	if value := fleet.standing[want.Kind.String()]; len(value) != 53_037 {
-		t.Errorf("the widest plain standing is %d bytes, want the 53,037 its bound states", len(value))
+	if value := fleet.standing[want.Kind.String()]; len(value) != 53_030 {
+		t.Errorf("the widest plain standing is %d bytes, want the 53,030 its bound states", len(value))
 	}
 	got, err := store.Load(t.Context())
 	if err != nil {

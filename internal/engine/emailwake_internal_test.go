@@ -886,6 +886,11 @@ func (s *mailLoop) answersAs(first uuid.UUID, as func(a *email.Arrival)) uuid.UU
 		Refers: m.Answering(), To: []email.Target{{Agent: m.Agent}}, Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 	as(&a)
+	stands, err := s.book.Look(s.Context(), a)
+	if err != nil {
+		s.Fatal(err)
+	}
+	a.Joins = stands.Joins
 	got, err := s.book.Take(s.Context(), a)
 	if want := map[bool]email.State{true: email.StateAccepted, false: email.StateClosed}[a.Kind == email.KindMail]; err != nil || got.State != want {
 		s.Fatalf("their answer is %q, want %q: %v", got.State, want, err)

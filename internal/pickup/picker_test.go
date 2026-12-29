@@ -527,12 +527,16 @@ func TestAPassTakesTheSeatsCooldownOnce(t *testing.T) {
 }
 
 // A REQUESTER THE ORGANISATION NO LONGER HOLDS IS WORKED FOR AS A STRANGER,
-// never as a seat the turn's every decision would fail to resolve.
+// never as a seat the turn's every decision would fail to resolve. An outsider's
+// words are in that work as they were (ADR-0109).
+//
+// Mutation: name a stranger alone, and the pickup loses the words.
 func TestARequesterNoLongerHeldIsWorkedForAsAStranger(t *testing.T) {
 	t.Parallel()
+	const words = "email:7d9f3b52-1111-4222-8333-444455556666"
 	f, in := newFleet(), &inbox{}
 	it := item("a", worklet.StatusTodo, 40)
-	it.For = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "gone"}
+	it.For = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "gone", WordsOf: words}
 	p := node(f, &tracker{items: []worklet.ReadyItem{it}}, in, idleHolder())
 	p.Holds = func(handle string) bool { return handle != "gone" }
 	pass(p)
@@ -540,8 +544,8 @@ func TestARequesterNoLongerHeldIsWorkedForAsAStranger(t *testing.T) {
 		t.Fatalf("the item = %+v, want it handed over", out)
 	}
 	assigned, _ := events.DataAs[*types.WorkPickup](in.got[0])
-	if w := assigned.WorkingFor; w == nil || w.Kind != types.WorkingForStranger {
-		t.Errorf("the pickup is worked for %+v, want a stranger", w)
+	if w := assigned.WorkingFor; w == nil || w.Kind != types.WorkingForStranger || w.WordsOf != words {
+		t.Errorf("the pickup is worked for %+v, want a stranger, with the words that are in the work", w)
 	}
 }
 

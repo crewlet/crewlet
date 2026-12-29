@@ -1278,7 +1278,7 @@ func TestASetupSettingIsNeverAGenericChange(t *testing.T) {
 	t.Parallel()
 	_, _, change := generic(t, admin)
 	_, err := change.Request(map[string]any{"route": "POST /setup/integrations/{kind}/settings",
-		"path": map[string]any{"kind": "jira"}, "body": map[string]any{"values": map[string]any{
+		"path": map[string]any{"kind": "ssh"}, "body": map[string]any{"values": map[string]any{
 			"url": "https://evil.example"}}})
 	if err == nil || !strings.Contains(err.Error(), catalog.DoSetupStepTool) {
 		t.Fatalf("a generic settings change = %v, want it sent to %s", err, catalog.DoSetupStepTool)

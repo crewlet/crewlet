@@ -4,74 +4,24 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/confluence"
 )
 
 // WHERE A COMPANY'S SKILLS COME FROM FOLLOWS THE APPLIED DOCUMENT AND THE
-// RUNNING WIRING. Each case pins the three fields the sync loop compares, and
-// whether this node can read the source: one that claims readable and is not
-// would walk nothing and say nothing.
+// RUNNING WIRING. Each case pins the backend and the container the sync loop
+// compares, and that the source says it cannot be read here: one that claims
+// readable and is not would walk nothing and say nothing.
 func TestTheSkillSourceFollowsTheAppliedCompanyAndTheWiring(t *testing.T) {
 	t.Parallel()
-	wired := confluenceParts{
-		parser:      &confluence.Parser{},
-		pages:       &confluence.Client{},
-		base:        "https://wiki.example.com/wiki",
-		skillsSpace: "TS",
-	}
 	for _, tc := range []struct {
 		name       string
 		company    *config.Company
-		parts      confluenceParts
 		backend    string
 		container  string
-		location   string
-		readable   bool
 		unreadable bool
 	}{{
 		name:      "an unconfigured node reads nothing and says nothing",
 		company:   nil,
 		container: "",
-	}, {
-		name: "a company on Confluence reads the space its wiring is on",
-		company: &config.Company{
-			Knowledge: config.Knowledge{Backend: config.KnowledgeConfluence},
-			Integrations: config.Integrations{
-				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
-			},
-		},
-		parts:     wired,
-		backend:   "confluence",
-		container: "TS",
-		location:  "https://wiki.example.com/wiki",
-		readable:  true,
-	}, {
-		name: "a Confluence with no organization credential cannot be read",
-		company: &config.Company{
-			Knowledge: config.Knowledge{Backend: config.KnowledgeConfluence},
-			Integrations: config.Integrations{
-				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
-			},
-		},
-		parts: confluenceParts{
-			parser: &confluence.Parser{}, base: "https://wiki.example.com/wiki",
-			skillsSpace: "TS",
-		},
-		backend:    "confluence",
-		container:  "TS",
-		location:   "https://wiki.example.com/wiki",
-		unreadable: true,
-	}, {
-		name: "a Confluence that is not wired on this node cannot be read",
-		company: &config.Company{
-			Knowledge: config.Knowledge{Backend: config.KnowledgeConfluence},
-			Integrations: config.Integrations{
-				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
-			},
-		},
-		backend:    "confluence",
-		container:  config.DefaultSkillsContainer,
-		unreadable: true,
 	}, {
 		name: "a company on Doclet without it running cannot be read",
 		company: &config.Company{
@@ -100,24 +50,18 @@ func TestTheSkillSourceFollowsTheAppliedCompanyAndTheWiring(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := &Engine{}
-			e.notify.confluence = tc.parts
 			var company *Company
 			if tc.company != nil {
 				company = &Company{Config: tc.company}
 			}
 
 			src := e.skillSource(company)
-			if src.Backend != tc.backend || src.Container != tc.container ||
-				src.Location != tc.location {
-				t.Errorf("source = backend %q container %q location %q, want %q/%q/%q",
-					src.Backend, src.Container, src.Location,
-					tc.backend, tc.container, tc.location)
+			if src.Backend != tc.backend || src.Container != tc.container {
+				t.Errorf("source = backend %q container %q, want %q/%q",
+					src.Backend, src.Container, tc.backend, tc.container)
 			}
-			if readable := src.Walk != nil; readable != tc.readable {
-				t.Errorf("walkable = %v, want %v", readable, tc.readable)
-			}
-			if (src.Page != nil) != tc.readable {
-				t.Errorf("single-page read = %v, want %v", src.Page != nil, tc.readable)
+			if src.Walk != nil || src.Page != nil {
+				t.Error("a source this node runs nothing for says that it can be read")
 			}
 			if unreadable := src.Unreadable != ""; unreadable != tc.unreadable {
 				t.Errorf("unreadable reason %q, want one: %v", src.Unreadable, tc.unreadable)

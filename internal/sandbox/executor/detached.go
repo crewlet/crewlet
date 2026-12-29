@@ -2836,11 +2836,33 @@ type decodedStream struct {
 // to read and the bound it was past. The line itself is not held: a stand-in
 // reads it again from the same open ([streamLast.resultLine]).
 type streamLast struct {
+	lineAt
+	seed  maphash.Seed
+	bound int
+	// end is the line the run ended on ([streamLast.settle]).
+	end lineAt
+}
+
+// lineAt is where a line stood, with its bytes' hash or the size of one too long to read.
+type lineAt struct {
 	off, n  int64
 	sum     uint64
-	seed    maphash.Seed
 	skipped int64
-	bound   int
+}
+
+// endPasser is a decoder whose stream may go on past the line its run ended on: whether
+// the newest line is such an end, or ends what came after one ([streamLast]). OPTIONAL.
+type endPasser interface{ atEnd() (ended, passed bool) }
+
+// settle keeps the last line as the one the run ended on, or has that one back in place
+// of a last line of what the stream went on to.
+func (l *streamLast) settle(ended, passed bool) {
+	switch {
+	case ended:
+		l.end = l.lineAt
+	case passed:
+		l.lineAt = l.end
+	}
 }
 
 // mark makes line, from off in the stream, the last line.

@@ -107,12 +107,12 @@ func (r SyncResult) bounded() SyncResult {
 	return out
 }
 
-// bounded is w with each level's words and each scope entry's name held to
+// bounded is w with its level's words and each scope entry's name held to
 // [MaxSeatAccessTextBytes].
 func (w *GrantWords) bounded() *GrantWords {
 	out := &GrantWords{}
-	for _, l := range w.Levels {
-		out.Levels = append(out.Levels, Level{ID: l.ID, Name: boundedText(l.Name), Note: boundedText(l.Note)})
+	if l := w.Level; l != nil {
+		out.Level = &Level{ID: l.ID, Name: boundedText(l.Name), Note: boundedText(l.Note)}
 	}
 	if w.ScopeNames != nil {
 		out.ScopeNames = maps.Clone(w.ScopeNames)

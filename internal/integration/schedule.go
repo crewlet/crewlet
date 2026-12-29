@@ -9,7 +9,7 @@ import (
 // Schedule is how long each outcome waits before the next pass.
 //
 // Derived from WHO has to act, never from what failed. That is the whole
-// design: a third-party app applying a grant it already accepted finishes in seconds,
+// design: a third-party app that did not answer is usually back in minutes,
 // a person told to install an app is usually installing it as they read, and
 // a ${VAR} nobody set will still be unset in an hour. Three different waits,
 // and a single retry interval would be wrong for all three at once.
@@ -19,8 +19,8 @@ type Schedule struct {
 	// in the third-party app's own console, so it cannot be forever.
 	Settled time.Duration
 
-	// WaitingBase is the first retry delay for work the engine or the
-	// third-party app is doing, doubled per attempt up to WaitingMax.
+	// WaitingBase is the first retry delay for work the engine is doing,
+	// doubled per attempt up to WaitingMax.
 	WaitingBase time.Duration
 	WaitingMax  time.Duration
 
@@ -52,10 +52,9 @@ var DefaultSchedule = Schedule{
 	// interval, not at one. A rate-limited surface can take its own interval;
 	// none does today.
 	Settled: 10 * time.Minute,
-	// Thirty seconds to five minutes brackets what a grant takes to land
-	// (seconds to low minutes on every third-party app here). Shorter would
-	// poll a propagation delay; a higher cap leaves a company idle after the
-	// third-party app is done.
+	// Thirty seconds to five minutes brackets how long an app that did not
+	// answer is usually away. Shorter would press one that is down; a higher
+	// cap leaves a company idle after it is back.
 	WaitingBase: 30 * time.Second,
 	WaitingMax:  5 * time.Minute,
 	// Fifteen seconds makes "install the app" then installing it look

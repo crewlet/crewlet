@@ -520,6 +520,30 @@ describe("one conversation", () => {
     }
   });
 
+  // WHAT NOBODY WOULD HAVE SEEN IS SAID: it can be all that the check stopped an email for.
+  // Mutation: draw the text alone, or the number without what the signs say.
+  test("an email says what was taken out of it that nobody sees", async () => {
+    const row = sent({ state: "stopped", reason: "check" });
+    for (const [over, want] of [
+      [{ unseen: 1 }, "1 sign that nobody sees was taken out of it."],
+      [
+        { unseen: 4, unseen_text: "Eve" },
+        "4 signs that nobody sees were taken out of it. They say:Eve",
+      ],
+    ] as const) {
+      await opened([row], { over: { email_message: whole(row, over) } });
+      await choose(/Invoice 2231/);
+      const said = await screen.findByText(/nobody sees/);
+      expect(said.parentElement!.textContent).toBe(want);
+      cleanup();
+      location.hash = "#/";
+    }
+    await opened([row]);
+    await choose(/Invoice 2231/);
+    await screen.findByText(/The bank shows both payments/);
+    expect(screen.queryByText(/nobody sees/)).toBeNull();
+  });
+
   // THE ORIGINAL IS A DOWNLOAD, with the sentence that such a file can do harm.
   test("the email as it came is a download, and the warning stands beside it", async () => {
     await opened([email()]);
@@ -580,8 +604,8 @@ describe("one conversation", () => {
     const texts = () => mail.of("email_message").map((a) => a.params.id);
     expect(texts()).toEqual([id(48), id(49), id(50)]);
     fireEvent.click(within(emails()[0]!).getByRole("button", { name: "Show what it says" }));
-    await waitFor(() => expect(texts()).toContain(id(46)));
-    expect(within(emails()[0]!).getByText(/we have paid invoice 2231 twice/)).toBeTruthy();
+    expect(await within(emails()[0]!).findByText(/we have paid invoice 2231 twice/)).toBeTruthy();
+    expect(texts()).toContain(id(46));
   });
 
   test("a long text is cut, and whole at a press", async () => {

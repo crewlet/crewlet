@@ -285,14 +285,18 @@ func TestEachTryIsCountedByWhatCameOfIt(t *testing.T) {
 	})
 }
 
-// threeAtATime is a book that shows three emails at a time. Where it is set, reads says what
-// becomes of reading an email's text.
+// threeAtATime is a book that shows three emails at a time, and counts the lists that hold what
+// other servers took. Where it is set, reads says what becomes of reading an email's text.
 type threeAtATime struct {
 	*sharedBook
-	reads func(text string) (string, error)
+	reads    func(text string) (string, error)
+	upToDate int
 }
 
 func (b *threeAtATime) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+	if f.UpToDate {
+		b.upToDate++
+	}
 	shown, _, err := b.sharedBook.List(ctx, f)
 	return shown[:min(len(shown), 3)], len(shown) > 3, err
 }
@@ -307,15 +311,16 @@ func (b *threeAtATime) Body(ctx context.Context, id uuid.UUID) (email.Body, erro
 	return body, err
 }
 
-// THE CHECK IS TOLD WHAT AN EMAIL ANSWERS: every word that the other side wrote in the thread,
-// the newest first, and none of the agent's own, or a number that the agent made up would be
+// THE CHECK IS TOLD WHAT AN EMAIL ANSWERS: every word that the other side wrote in the thread, however many
+// emails that was, the newest first, and none of the agent's own, or a number that the agent made up would be
 // borne out by its earlier email. The subject of an answer is theirs, and not said to be the
-// agent's. One that somebody erased meanwhile is passed over, and one that can't be read is not,
-// since it could be the source that the check looks for. Of a long thread no more is read than the
+// agent's. None is passed over that can't be read or is gone, since it could be the source that the check looks
+// for, and neither is one that another server took a moment ago. Of a long thread no more is read than the
 // check compares.
 //
-// Mutation: read one page of a long thread, or all of one however long, take our own emails for
-// theirs, hand on the subject of an answer, or pass over what can't be read.
+// Mutation: read one page of a long thread, or fifty emails of it, or all of it however long, take our own
+// emails for theirs, hand on the subject of an answer, pass over what can't be read or is gone, or go by what
+// this server has.
 func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	t.Parallel()
 	b := &threeAtATime{sharedBook: newSharedBook()}
@@ -343,49 +348,57 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	}
 	var ids []string
 	var answer email.Message
-	want := ""
-	for i := range 8 {
+	want, most := "", email.MaxBefore+8 // more than an email that comes in is read with
+	for i := range most {
 		id, text := fmt.Sprintf("%d@client.example", i), fmt.Sprintf("Question %d.", i)
-		got, err := b.Take(t.Context(), email.Arrival{Case: email.Case{Writer: dana, Copy: text},
+		a := email.Arrival{Case: email.Case{Writer: dana, Copy: text},
 			With: "prompt 1", SPF: true, Own: true, Kind: email.KindMail, Subject: "Plan A", MessageID: id, Refers: slices.Clone(ids),
 			To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
-			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
+			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
+		stands, err := b.Look(t.Context(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Joins = stands.Joins
+		got, err := b.Take(t.Context(), a)
 		if err != nil || got.State != email.StateAccepted {
 			t.Fatalf("email %d is %q for %q: %v", i, got.State, got.Reason, err)
 		}
 		in := message(got.ID)
 		ids, want = append(ids, id), text+"\n\n"+want
-		answer = write(email.Draft{Thread: in.Thread, Answers: in.ID, Another: true, Body: finishedEmail(answerNo(i + 1))})
+		if i < most-3 { // a day has no room for so many answers
+			if err = b.Close(t.Context(), in.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		answer = write(email.Draft{Thread: in.Thread, Answers: in.ID, Another: true, Body: finishedEmail(answerNo(i))})
 	}
 	if answer.Subject != "Plan A" {
 		t.Fatalf("premise: the subject of an answer is %q, want the other side's", answer.Subject)
 	}
+	b.upToDate = 0
 	l, err := new(Engine).letterOf(t.Context(), b, answer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Theirs != want || l.Subject != "" || l.Body.Text != answerNo(8) || l.Body.Order != "Answer them." || l.To.Address != from {
+	if l.Theirs != want || l.Subject != "" || l.Body.Text != answerNo(most-1) || l.Body.Order != "Answer them." || l.To.Address != from {
 		t.Errorf("the check of an answer is told of %q, with the subject %q, to %s, and of theirs %q, want %q",
 			l.Body.Text, l.Subject, l.To.Address, l.Theirs, want)
 	}
-	one := "Question 5."
-	b.reads = func(text string) (string, error) {
-		if text == one {
-			return "", email.ErrLost
+	if b.upToDate != 1 {
+		t.Errorf("%d lists of it hold what another server took a moment ago, want the first", b.upToDate)
+	}
+	for _, lost := range []error{email.ErrLost, emaildomain.ErrUnreadable} {
+		b.reads = func(text string) (string, error) {
+			if text == "Question 5." {
+				return "", lost
+			}
+			return text, nil
 		}
-		return text, nil
-	}
-	if l, err = new(Engine).letterOf(t.Context(), b, answer); err != nil || l.Theirs != strings.Replace(want, one+"\n\n", "", 1) {
-		t.Errorf("with one of theirs erased meanwhile the check is told %q: %v", l.Theirs, err)
-	}
-	b.reads = func(text string) (string, error) {
-		if text == one {
-			return "", emaildomain.ErrUnreadable
+		if _, err = new(Engine).letterOf(t.Context(), b, answer); !errors.Is(err, lost) {
+			t.Errorf("without one of theirs the check is told of the others, and not that %v: %v", lost, err)
 		}
-		return text, nil
-	}
-	if _, err = new(Engine).letterOf(t.Context(), b, answer); !errors.Is(err, emaildomain.ErrUnreadable) {
-		t.Errorf("with one of theirs that can't be read: %v", err)
 	}
 	reads := 0
 	b.reads = func(text string) (string, error) {

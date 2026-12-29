@@ -27,31 +27,6 @@ func accessPerson() iam.Principal {
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
-// AN ACCOUNT MANAGED OUTSIDE CREWLET IS NOT REMOVED OR TURNED BACK ON HERE.
-//
-// The engine opens no session on a lane it does not provision, so an ask would
-// change nothing while the card said it had: both are refused, saying where
-// the account is changed, and no sync is asked. Mutation: let either reach the
-// sync, and a case here fails.
-func TestAnAccountManagedOutsideIsNotRemovedOrRestored(t *testing.T) {
-	t.Parallel()
-	s := newAccessSurface(t)
-	s.access.options = []seataccess.Options{{Lane: robots,
-		Managed: seataccess.ManagedExternal}}
-	for _, action := range []string{"remove", "restore"} {
-		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/seats/cto/robots/"+
-			action, "", nil)
-		if res.Code != http.StatusConflict ||
-			decode(t, res)["error"] != string(httpjson.CodeAccessExternal) {
-			t.Errorf("%s on an external lane = %d %s, want 409 access_external", action,
-				res.Code, res.Body)
-		}
-	}
-	if len(s.access.syncs) != 0 {
-		t.Errorf("a refused ask reached the sync: %+v", s.access.syncs)
-	}
-}
-
 // KEEPING THE VENDOR'S SETTING IS A SAVE, AND A RAISE WHERE IT IS ONE (D10).
 //
 // Somebody gave the SRE lead the Admin level at the robots. Keeping that writes an

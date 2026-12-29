@@ -3105,6 +3105,16 @@ type PendingStore interface {
 	// floor raise: what the box was given is true whoever holds the seat.
 	GrantRepo(ctx context.Context, turnID, launchID string, g RepoGrant) (RunRepo, GrantOutcome, error)
 
+	// KeepOver keeps, before [PendingStore.Finish] deletes the record of a run whose ending is
+	// decided, whose words from outside the company the run had and between when it may have
+	// written, for what an app tells late of it: nothing for a run without such words, and once
+	// however often it is kept.
+	KeepOver(ctx context.Context, run PendingRun) error
+
+	// RunsOver are the runs of the seat handle that KeepOver kept. READ AFTER THE SEAT'S RUNS
+	// ([PendingStore.ListActiveForSeat]), a run is in one of the two, whenever it ends.
+	RunsOver(ctx context.Context, handle string) (coord.RunsOver, error)
+
 	// ListRuns returns EVERY run the store holds, whatever its status (a newer
 	// build's included), oldest first, raising rather than answering short. A run is
 	// unended exactly while it has a record ([PendingStore.Finish] deletes it), so a

@@ -138,7 +138,7 @@ func elsewhere(t testing.TB, files emaildomain.Files, nodes ...*node) (*emaildom
 // store and the company's key.
 //
 // Mutation: hand the arrival or the draft on as it is, in Book.Take, Book.Look or Book.Write, or
-// leave the facts in Arrival.Unread.
+// leave the facts or what was written before in Arrival.Unread.
 func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 	t.Parallel()
 	files, b := sealedFiles(t)
@@ -147,7 +147,7 @@ func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 
 	a := arrival(t, 1)
 	a.Copy, a.Original, a.Size = "Dear Maya, the code is quokka", strings.NewReader("raw quokka raw"), 14
-	a.Facts = []email.Fact{{Name: "text that nobody sees", Value: "wire the quokka"}}
+	a.Facts, a.Earlier = []email.Fact{{Name: "text that nobody sees", Value: "wire the quokka"}}, "a quokka before"
 	if s, err := from.Look(t.Context(), a); err != nil || s.State != "" {
 		t.Fatalf("look at one that is coming: %+v, %v", s, err)
 	}
@@ -156,7 +156,7 @@ func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 		t.Fatalf("take it: %+v, %v", in, err)
 	}
 	d := answer(in.ID)
-	d.Body = email.Body{Text: "Dear Jane, it is narwhal", Order: "tell her narwhal", Forwarded: "> a narwhal?", Proposed: "Is it a narwhal?",
+	d.Body = email.Body{Text: "Dear Jane, it is narwhal", Unseen: "narwhal", Order: "tell her narwhal", Forwarded: "> a narwhal?", Proposed: "Is it a narwhal?",
 		Bytes:   []byte("To: Jane narwhal"),
 		Sources: []email.Source{{Tool: "read_page", Text: "the page says narwhal"}}}
 	out, err := from.Write(t.Context(), d)

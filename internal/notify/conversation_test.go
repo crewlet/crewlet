@@ -478,13 +478,11 @@ func TestEveryWhomAnAgentWroteForIsAPartitionOfItsOwn(t *testing.T) {
 // carrier with the one the edit's wake stated, and a turn's carrier does not
 // always come through FirstPartyWriter (a pickup's is read off a history row).
 // So the key holds apps and grants to the order a writer carries them in, drops
-// one this build does not know, keys a seat's pin (ADR-0109) so two writes under
-// two pins wake two turns, and keys nobody, and only nobody, as "". And the
-// partition keys on exactly this key.
-//
-// Mutation: key apps or grants in arrival order, keep one this build does not
-// know, key a seat without its pin or an empty pin as none, key an outsider by the
-// kind alone, or key a carrier of an empty kind as "", and a row goes red.
+// one this build does not know, keys a seat's pin (ADR-0109) and the outsider's
+// words the work came with, and keys nobody, and only nobody, as "". And the
+// partition keys on exactly this key. Mutation: key apps or grants in arrival
+// order, keep one this build does not know, key a seat without its pin or an empty
+// pin as none, an outsider by the kind alone or an empty kind as "", or leave the words out.
 func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 	t.Parallel()
 	seat := func(handle string) *types.WorkingFor {
@@ -515,10 +513,20 @@ func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 		{"two carriers of one kind this build does not know, naming different seats",
 			&types.WorkingFor{Kind: "robot", Seat: "ada"}, &types.WorkingFor{Kind: "robot", Seat: "omar"}},
 	}
+	words := func(w *types.WorkingFor, thread uuid.UUID) *types.WorkingFor {
+		return types.WithWords(w, "maya", types.EmailConversation(thread))
+	}
 	differ := []struct {
 		name string
 		a, b *types.WorkingFor
 	}{
+		{"a seat's work, and the same with an outsider's words", pinned("ada"), words(pinned("ada"), uuid.Max)},
+		{"a seat's work with the words of two outsiders", words(seat("ada"), uuid.New()), words(seat("ada"), uuid.New())},
+		{"a credential's work, and the same with an outsider's words", token(iam.GrantWorklet),
+			words(token(iam.GrantWorklet), uuid.Max)},
+		{"nobody's work, and the same with an outsider's words", nil, words(nil, uuid.Max)},
+		{"a stranger's work, and the same with an outsider's words", &types.WorkingFor{Kind: types.WorkingForStranger},
+			words(&types.WorkingFor{Kind: types.WorkingForStranger}, uuid.Max)},
 		{"nobody, and a carrier of an empty kind", nil, &types.WorkingFor{}},
 		{"nobody, and a stranger", nil, &types.WorkingFor{Kind: types.WorkingForStranger}},
 		{"two seats", seat("ada"), seat("omar")},

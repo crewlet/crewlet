@@ -19,9 +19,9 @@
  *
  * # What this screen is NOT
  *
- * It is not a second tracker. A company running Jira has none of these
+ * It is not a second tracker. A company with another tracker has none of these
  * questions registered, and this screen says so rather than drawing an empty
- * board: an operator who wired Jira and then found a blank Crewlet board would
+ * board: an operator who wired another one and then found a blank Crewlet board would
  * reasonably conclude their integration was broken.
  *
  * # An unhydrated projection is not an empty company
