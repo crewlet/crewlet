@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -21,7 +22,7 @@ import (
 // and its alarms are judged as soon. A log that has a leader is read beside those that have none.
 //
 // Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its
-// gauge or its row in the alarms' report.
+// gauge or its row in the alarms' report; give what a node says of itself its whole budget to read them.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
@@ -63,6 +64,12 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	if looks := looksAt(look, logs, nil); look.Err() != nil || looks[last].err != nil || looks[0].err == nil {
 		t.Errorf("a look says %v of a log that has a leader, beside %d without one, the first of which says %v (%v); want the one with a leader read, within a beat",
 			looks[last].err, last, looks[0].err, look.Err())
+	}
+	budget, cancel := context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
+	defer cancel()
+	if status, unsaid := e.nodeStatus(budget); unsaid != nil || status.AppliersReady == 0 || status.AppliersReady >= status.AppliersTotal {
+		t.Errorf("with %d of %d logs without a leader the node says of itself %+v, %v; want its other logs' state in time",
+			last, len(logs), status, unsaid)
 	}
 	unled(logs[last:])
 	// ONE AT A TIME IS WRITTEN, and the node's own may go first, twice where it is quick to ask again.

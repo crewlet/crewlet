@@ -691,10 +691,11 @@ type ReplicationStatus struct {
 // data node, a company or not; empty on a node without `data` and on an engine
 // with no core runtime.
 //
-// It takes the CALLER's context, the heartbeat's budget: each row costs two
+// It takes the CALLER's context, out of the heartbeat's budget: each row costs two
 // network calls (the broker's bounds, the fleet's floor), and under the node's
 // run context one unreachable broker would hold the heartbeat past its
-// deadline, and the node would silently stop advertising itself.
+// deadline, and the node would silently stop advertising itself. The rows are read
+// at once, so a log that has no leader costs the others nothing.
 func (e *Engine) StateLogStatus(ctx context.Context) []ReplicationStatus {
 	c := e.core.Load()
 	if c == nil {

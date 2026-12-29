@@ -3608,11 +3608,9 @@ func (s *stateLog) Status(ctx context.Context) []ReplicationStatus {
 	}
 	held := s.running()
 	out := make([]ReplicationStatus, 0, len(held))
-	floors := s.readFloors(ctx)
-	for _, running := range held {
-		name := running.domain.Name()
-		row := ReplicationStatus{Name: name}
-		health, err := s.health(ctx, running, floors)
+	for _, read := range s.readHealths(ctx, held) {
+		row := ReplicationStatus{Name: read.running.domain.Name()}
+		health, err := read.health, read.err
 		switch {
 		case err != nil:
 			// Unreadable is not ready: the alternative reads as caught up on
