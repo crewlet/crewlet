@@ -97,10 +97,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       await mount(width, theme);
       expect(drawn().at(-1)).toEqual(["Cloud and Infrastructure", ["SSH"]]);
       const apps = new Set(
-        DIRECTORY.flatMap((g) => g.lines).flatMap((line) => {
-          const app = entryOf(line);
-          return app ? [line.kind === "product" ? line.name : app.name] : [];
-        }),
+        DIRECTORY.flatMap((g) => g.lines).flatMap((line) => entryOf(line)?.name ?? []),
       );
       expect(host!.textContent).toContain("Can’t be read");
       expect(overflowing(host!)).toEqual([]);

@@ -25,7 +25,7 @@ func copilotShut(ctx context.Context, box sandbox.Sandbox, paths Paths) (dir str
 		`hhas() { [ -e "$1" ] || [ -L "$1" ]; }; if hhas "$t`+copilotLock+`"; then printf 'locked '; else printf 'free '; fi; printf '%s\n' "${d:-/}"`,
 		sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
+		err = heldFailure(res)
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("executor: looking whether the directory of %s takes new files: %w", paths.CopilotSettings(), err)

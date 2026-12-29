@@ -25,17 +25,12 @@ var apps = []string{
 	"metaads", "scaleway", "searchconsole", "slack",
 }
 
-// own are the packages of the integrations that are built in still, with all beneath them.
-var own = []string{
-	"atlassian", "atlassianhost", "confluence", "jira",
-}
-
 // elsewhere are the words that hold an app's name and mean something else.
 var elsewhere = regexp.MustCompile(`(?i)\b(?:raw\.githubusercontent|github|gitlab)\.com/[\w.-]+/[\w.-]+` +
 	`|\.github\b|\bGITHUB_ACTIONS\b|\bgithub[ -]copilot\b`)
 
-// NO FILE NAMES AN APP THAT IT DID NOT NAME BEFORE, outside the app's own packages: each
-// file names exactly what named and stays record for it.
+// NO FILE NAMES AN APP THAT IT DID NOT NAME BEFORE: each file names exactly what named and
+// stays record for it.
 //
 // Mutations, each red: a constant of a file without an entry called after an app; an entry
 // with one app more; an entry of a file that is gone; a file of the dashboard that names one.
@@ -66,7 +61,7 @@ func TestNoFileNamesAnAppAnew(t *testing.T) {
 		for _, app := range found[file] {
 			if !slices.Contains(recorded[file], app) {
 				t.Errorf("%s names %s. The engine holds what every integration can use, so what is this app's alone belongs in "+
-					"its module, or in its own package until it has moved. Where the file was split or renamed, move its entry "+
+					"its module. Where the file was split or renamed, move its entry "+
 					"in internal/appgate's inventory", file, app)
 			}
 		}
@@ -76,17 +71,6 @@ func TestNoFileNamesAnAppAnew(t *testing.T) {
 			if !slices.Contains(found[file], app) {
 				t.Errorf("%s no longer names %s: take that out of its entry in internal/appgate's inventory", file, app)
 			}
-		}
-	}
-}
-
-// AN APP'S OWN PACKAGE IS ONE THAT IS THERE: one that left takes its line in own along, or
-// a new package of that name would name what it likes.
-func TestEachOwnPackageIsThere(t *testing.T) {
-	t.Parallel()
-	for _, pkg := range own {
-		if _, err := os.Stat(filepath.Join(sourcetree.Root(t), "internal", pkg)); err != nil {
-			t.Errorf("own has %s, which is no package any more: %v", pkg, err)
 		}
 	}
 }
@@ -175,13 +159,10 @@ func namesIn(root string) (map[string][]string, read, error) {
 	return found, files, err
 }
 
-// skipped is a directory that is not read: an app's own package, one that serves tests,
-// and what no build of the engine reads.
+// skipped is a directory that is not read: one that serves tests, and what no build of the
+// engine reads.
 func skipped(rel string) bool {
 	base := path.Base(rel)
-	if pkg, in := strings.CutPrefix(rel, "internal/"); in && slices.Contains(own, pkg) {
-		return true
-	}
 	return base == "testdata" || base == "test" && strings.HasPrefix(rel, "dashboard/") || rel != "." && strings.HasSuffix(base, "test") && strings.HasPrefix(rel, "internal/")
 }
 

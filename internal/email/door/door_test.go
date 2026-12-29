@@ -543,8 +543,12 @@ func TestNoTextIsTakenWithoutRoomOrACheck(t *testing.T) {
 // says that he was refused.
 func TestRoomCanGoOnTheWay(t *testing.T) {
 	t.Parallel()
-	for may, want := range map[email.May]Outcome{email.MayLater: LaterRoom, email.MayNo: NoRoom} {
-		gone := email.Room{May: may, Limit: book.LimitReceived}
+	for gone, want := range map[email.Room]Outcome{
+		{May: email.MayLater, Limit: book.LimitReceived}: LaterRoom,
+		{May: email.MayNo, Limit: book.LimitReceived}:    NoRoom,
+		{May: email.MayLater, Limit: book.LimitWord}:     LaterWord, // which is no limit, and neither is the next
+		{May: email.MayLater, Limit: book.LimitLeaving}:  LaterBook,
+	} {
 		w := newWorld(t)
 		w.standing(func(s *email.Standing) { s.Room = gone })
 		w.hears(brings(w.door(), letterTo("maya")), want)
@@ -785,8 +789,8 @@ func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
 	}
 }
 
-// TestConnectionsHaveTheirLimits: two hundred in all and ten of one network at once, and
-// thirty new ones of a network in a minute. What a talk held is free again when it is over.
+// TestConnectionsHaveTheirLimits: ten of one network at once, a hundred and eighty of all networks that
+// aren't known, and thirty new ones of a network in a minute. What a talk held is free again when it is over.
 func TestConnectionsHaveTheirLimits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
@@ -804,7 +808,7 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			}
 			return talk
 		}
-		for network := range byte(20) {
+		for network := range byte(18) {
 			for i := range byte(10) {
 				connects(Open, network, i)
 			}
@@ -813,6 +817,9 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			}
 		}
 		connects(Busy, 200, 1)
+		connects(NetworkBusy, 0, 99) // who has ten of his own hears that
+		d.know(ip("94.1.201.1"))
+		connects(Open, 201, 1)
 		talks[0].End()
 		talks[0].End() // which gives nothing back twice
 		connects(Open, 200, 1)
@@ -1296,6 +1303,47 @@ func TestAWordThatIsKeptAsksNobody(t *testing.T) {
 	w.hears(brings(w.door(), letterTo("maya")), Accepted) // the rest is over
 }
 
+// TestWhatComesTogetherIsReadTogether: the check is told where the writer wrote before. A word that it
+// gave while another email of his was let in there is about half of what he says, so the email has to be
+// brought once more, and is read with both.
+//
+// Mutation: hand Standing.Joins on to the check or to the book no more, or leave it out of what tells one
+// check under way from another.
+func TestWhatComesTogetherIsReadTogether(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	first := w.taken()[0]
+	w.message.Header.MessageID, w.message.Header.References = "2@customer.example", []string{first.MessageID}
+	w.in = func(ctx context.Context, _ email.Case) (email.Word, []email.Look, error) {
+		fine := []email.Look{{Entry: "strong", Word: email.WordFine}}
+		if w.times("in") == 2 { // while the second is read for the first time
+			other := first
+			other.Original, other.Size, other.Copy = nil, 0, "Another one."
+			other.MessageID, other.Refers = "3@customer.example", []string{first.MessageID}
+			stands, err := w.book.Look(ctx, other)
+			if err != nil {
+				t.Error(err)
+			}
+			other.Joins = stands.Joins
+			if stands, err = w.book.Take(ctx, other); err != nil || stands.State != email.StateAccepted {
+				t.Errorf("the premise: the third is %q: %v", stands.State, err)
+			}
+		}
+		return email.WordFine, fine, nil
+	}
+	w.hears(brings(d, letterTo("maya")), LaterWord) // no limit is used up
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	if len(w.checked) != 3 {
+		t.Fatalf("the models were asked %d times", len(w.checked))
+	}
+	none, one, both := w.checked[0].Joins, w.checked[1].Joins, w.checked[2].Joins
+	if len(none.Emails) != 0 || len(one.Emails) != 1 || len(both.Emails) != 2 || one.Before == both.Before {
+		t.Errorf("the check was told that the emails join %+v, %+v and %+v", none, one, both)
+	}
+}
+
 // TestANewWriterNeverHasTheLastPlace: it is kept for somebody an agent has answered, and
 // one whose word is there already needs none.
 func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
@@ -1323,43 +1371,55 @@ func TestANewWriterNeverHasTheLastPlace(t *testing.T) {
 	}
 }
 
-// TestANetworkIsKnownByWhoWritesFromIt: that is somebody of the company's own, or whom an agent
-// has answered. A server of theirs has to bring it, under whatever return address: what a signature
-// alone proves can be a copy, and whoever sends it on would have the places that are kept from
-// strangers. So can the email of a colleague's who isn't seen to have sent it.
+// TestANetworkIsKnownByWhoWritesFromIt: that is one of the company's people, or a system or a site that it
+// listed. NOBODY ELSE, HOWEVER OFTEN AN AGENT HAS ANSWERED HIM: anybody can bring that about, and he would
+// have what is kept from strangers. A server of theirs has to bring it, under whatever return address:
+// what a signature alone proves can be a copy that somebody sends on, and so can the email of a colleague's
+// who isn't seen to have sent it. Whoever is known is so at the port and at the check.
 func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 	t.Parallel()
 	const toms, another = "tom@customer.example", "bounces+17@customer.example"
 	for _, c := range []struct {
-		what                     string
-		new, copied, isColleague bool
-		returns                  string
-		word                     email.Word
-		heard                    Outcome
-		knowsNetwork             bool
+		what         string
+		to           string
+		who          email.Who
+		new, copied  bool
+		returns      string
+		word         email.Word
+		heard        Outcome
+		knowsNetwork bool
 	}{
-		{"somebody known", false, false, false, toms, email.WordFine, Accepted, true},
-		{"a help desk that is known", false, false, false, another, email.WordFine, Accepted, true},
-		{"a colleague", false, false, true, toms, email.WordFine, Accepted, true},
-		{"somebody known, whose email is stopped", false, false, false, toms, email.WordSpam, Stopped, false},
-		{"somebody new", true, false, false, toms, email.WordFine, Accepted, false},
-		{"a copy of an email of somebody known", false, true, false, toms, email.WordFine, Accepted, false},
-		{"a copy that a server of a colleague's domain sends on", false, false, true, another, email.WordFine, Accepted, false},
+		{"a colleague", "maya", email.WhoPerson, false, false, toms, email.WordFine, Accepted, true},
+		{"a colleague no agent has answered yet", "maya", email.WhoPerson, true, false, toms, email.WordFine, Accepted, true},
+		{"a system", bills, email.WhoSystem, false, false, another, email.WordFine, Accepted, true},
+		{"a site", signup, email.WhoSite, true, false, another, email.WordFine, Accepted, true},
+		{"an outsider an agent has answered", "maya", email.WhoOutsider, false, false, toms, email.WordFine, Accepted, false},
+		{"an outsider who is new", "maya", email.WhoOutsider, true, false, toms, email.WordFine, Accepted, false},
+		{"a colleague whose email is stopped", "maya", email.WhoPerson, false, false, toms, email.WordAttack, Stopped, false},
+		{"a system whose email is stopped", bills, email.WhoSystem, false, false, another, email.WordAttack, Held, false},
+		{"a copy of a colleague's email", "maya", email.WhoPerson, false, true, toms, email.WordFine, Accepted, false},
+		{"a copy of a system's email", bills, email.WhoSystem, false, true, another, email.WordFine, Accepted, false},
+		{"a copy that a server of a colleague's domain sends on", "maya", email.WhoPerson, false, false, another, email.WordFine, Accepted, false},
 	} {
 		w := newWorld(t)
 		w.word(c.word)
 		w.standing(func(s *email.Standing) { s.New = c.new })
+		switch c.who {
+		case email.WhoPerson:
+			w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
+		case email.WhoSystem, email.WhoSite:
+			w.isFrom(listed)
+		}
 		if c.copied {
 			w.proof.SPF.Aligned = mailproof.No
 		}
-		if c.isColleague {
-			w.person = email.Party{Who: email.WhoPerson, Address: w.proof.Writer, Seat: "tom"}
-		}
-		d, v := w.door(), letterTo("maya")
+		d, v := w.door(), letterTo(c.to)
 		v.from = c.returns
 		w.hears(brings(d, v), c.heard)
-		if known := d.places.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
-			t.Errorf("%s has written, and the network is known: %v", c.what, known)
+		for where, in := range map[string]*crowd{"port": d.connections, "check": d.places} {
+			if known := in.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
+				t.Errorf("%s has written, and the network is known at the %s: %v", c.what, where, known)
+			}
 		}
 	}
 }

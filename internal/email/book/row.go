@@ -103,7 +103,7 @@ type Keys struct {
 	// Agent is the handle, not hashed. It is empty once the agent has gone, although the
 	// row still says who wrote it: whoever has the handle next has nothing to do with it.
 	Agent string
-	// Same is the email whoever it was written to, and Word what the check was asked.
+	// Same is the email whoever it was written to, and Word what the check was asked ([asking]).
 	Same, Word string
 	// Message is the Message-ID that an answer of the other side's may name, and Return the
 	// address that a notice of failure comes back to.

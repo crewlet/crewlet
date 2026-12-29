@@ -91,7 +91,8 @@ func TestAWaitingCaptureWhoseHeadDoesNotReadFailsTheListing(t *testing.T) {
 }
 
 // A CAPTURE'S BODY NEVER CROSSES FOR ITS HEAD: a leaf lists what waits, as a
-// launch does, in a pass of headers. The link's count is the signal.
+// launch does, in a pass of headers. The link's count is the signal: the head crosses
+// twice, in the pass and as the bucket's newest message ([jsapi.Leader.IndexAndNewest]).
 //
 // Mutation: list the captures with their values, and the link carries them.
 func TestWaitingCapturesListAcrossALeafsLinkWithoutTheirBodies(t *testing.T) {
@@ -107,7 +108,7 @@ func TestWaitingCapturesListAcrossALeafsLinkWithoutTheirBodies(t *testing.T) {
 	if err != nil || len(listing.Heads) != 1 || listing.Heads[0].Bytes != len(p.Body) {
 		t.Fatalf("list what waits across the link = (%d heads, %v), want the one filed", len(listing.Heads), err)
 	}
-	if carried >= 2*coord.MaxHarnessPendingHeadBytes {
+	if carried >= 3*coord.MaxHarnessPendingHeadBytes {
 		t.Errorf("listing one head carried %d bytes to the leaf: a body crossed", carried)
 	}
 }

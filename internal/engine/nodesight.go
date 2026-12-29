@@ -410,6 +410,16 @@ func (n *nodeSight) unseenTo(went map[string]bool) (nodes []words.Said) {
 	return nodes
 }
 
+// unseen says that of the nodes of unseenTo, and what somebody has to do, "" where there is none.
+func (n *nodeSight) unseen(went map[string]bool) string {
+	asking := n.unseenTo(went)
+	if len(asking) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Nobody sees to it yet: %s had read more of a log than that holds. Re-anchor what %s about, as `crewlet retention status` "+
+		"there says, and it goes on.", words.And(asking), oneOf(len(asking), "it asks", "one of them asks"))
+}
+
 // dataAlone is that no other node which runs and stays has all of the company's data where this one does, "" where another has, and whether
 // that is known, or only can't be told. WHAT A NODE LACKS OF A LOG that was trimmed it can't read on from there: it has to be given another
 // one's data as a whole, and only a node with all of it can.

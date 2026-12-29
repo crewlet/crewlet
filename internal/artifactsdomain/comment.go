@@ -98,6 +98,9 @@ type CommentAbout struct {
 	Kind  artifacts.Kind `json:"kind,omitempty"`
 	Head  int            `json:"head,omitempty"`
 
+	// TitleFromOutside is [Head.TitleFromOutside] of Title.
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
+
 	// Version is the version the thread was made on, Label where on it as a
 	// person reads it, and Quote the page's text it quotes.
 	Version int    `json:"version,omitempty"`

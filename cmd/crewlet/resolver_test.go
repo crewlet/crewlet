@@ -22,12 +22,11 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// resolveWith is the resolver a `crewlet jira provision` run builds over
+// resolveWith is the resolver a `crewlet llm status` run builds over
 // reads, from the Tier A at bootstrapPath and through apiURL where one is
 // given, saying on notes what it says.
 func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL string,
@@ -36,7 +35,7 @@ func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL stri
 	t.Helper()
 	companySecrets, err := openCompanyStore(environ,
 		storeFlags{bootstrap: &bootstrapPath, api: &apiURL},
-		"crewlet jira provision")
+		"crewlet llm status")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -45,32 +44,28 @@ func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL stri
 	return resolver, companySecrets, err
 }
 
-// A PROVISIONING RUN READS THE SECRET STORE, NOT JUST THE ENVIRONMENT.
-//
-// The chain used to be config.EnvOnly(), so every Tier B ${VAR} an operator
-// had already put in the store resolved to the empty string. For a webhook
-// secret that is not merely a missing value. Empty is the signal to
-// MINT, so the run replaced a working webhook secret at the third-party app
-// with a fresh one and broke every delivery in flight until the config
-// caught up. With the engine stopped the run reaches the fleet's store itself,
+// A RUN READS THE SECRET STORE, NOT JUST THE ENVIRONMENT: read from the
+// environment alone, every Tier B ${VAR} an operator had put in the store would
+// resolve to the empty string, and the command would act on a sign-in the engine
+// does not use. With the engine stopped the run reaches the fleet's store itself,
 // and says so.
-func TestAProvisioningRunResolvesThroughTheSecretStore(t *testing.T) {
+func TestARunResolvesThroughTheSecretStore(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
-	if _, errs, err := secretsCmd(t, cfg, "set", "JIRA_WEBHOOK_SECRET",
-		"-value", "the-stored-webhook-secret"); err != nil {
+	if _, errs, err := secretsCmd(t, cfg, "set", "METERED_KEY",
+		"-value", "the-stored-key"); err != nil {
 		t.Fatalf("seed the store: %v (%s)", err, errs)
 	}
 
 	var notes bytes.Buffer
 	env, _, err := resolveWith(t, noEnviron, cfg, "",
-		[]string{"JIRA_WEBHOOK_SECRET"}, &notes)
+		[]string{"METERED_KEY"}, &notes)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 
-	got := env.Value("${JIRA_WEBHOOK_SECRET}")
-	if got != "the-stored-webhook-secret" {
+	got := env.Value("${METERED_KEY}")
+	if got != "the-stored-key" {
 		t.Fatalf("the stored secret did not reach the run: %q", got)
 	}
 	// AND IT SAYS WHICH CHAIN RAN, as every other chain does: the store,
@@ -91,18 +86,18 @@ func TestAProvisioningRunResolvesThroughTheSecretStore(t *testing.T) {
 // nothing.
 func TestAStoredSecretWinsOverAStaleExport(t *testing.T) {
 	cfg := bootstrapWithKeyring(t, "k1")
-	if _, errs, err := secretsCmd(t, cfg, "set", "CONFLUENCE_TOKEN",
+	if _, errs, err := secretsCmd(t, cfg, "set", "METERED_KEY",
 		"-value", "the-rotated-one"); err != nil {
 		t.Fatalf("seed the store: %v (%s)", err, errs)
 	}
-	t.Setenv("CONFLUENCE_TOKEN", "the-stale-export")
+	t.Setenv("METERED_KEY", "the-stale-export")
 
-	env, _, err := resolveWith(t, noEnviron, cfg, "", []string{"CONFLUENCE_TOKEN"}, &bytes.Buffer{})
+	env, _, err := resolveWith(t, noEnviron, cfg, "", []string{"METERED_KEY"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 
-	if got := env.Lookup("CONFLUENCE_TOKEN"); got != "the-rotated-one" {
+	if got := env.Lookup("METERED_KEY"); got != "the-rotated-one" {
 		t.Fatalf("a stale export shadowed the rotated secret: %q", got)
 	}
 }
@@ -110,9 +105,9 @@ func TestAStoredSecretWinsOverAStaleExport(t *testing.T) {
 // NO STORE IS A SUPPORTED DEPLOYMENT, AND IT SAYS SO.
 //
 // Environment-only resolution is the pre-store shape and must keep working.
-// It must not be SILENT, though: a mistyped -config resolving nothing has
-// exactly the destructive outcome above, and the only way an operator can
-// tell the two apart is the run saying which chain it ran.
+// It must not be SILENT, though: a mistyped -config resolves nothing just as
+// quietly, and the only way an operator can tell the two apart is the run
+// saying which chain it ran.
 func TestWithoutAStoreTheRunSaysWhichChainItUsed(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "not-here.yaml")
 
@@ -242,7 +237,7 @@ func newRevealNode(t *testing.T, held map[string]string) *revealNode {
 				`"reload":{"revision_id":"r-2","epoch":7}}`)
 			return
 		}
-		// THE BATCH WRITE, which a provisioning sink records through.
+		// THE BATCH WRITE.
 		if r.Method == http.MethodPut && r.URL.Path == "/secrets" {
 			var batch struct {
 				Values map[string]string `json:"values"`
@@ -391,7 +386,7 @@ func (n *revealNode) holds(name string) (string, bool) {
 	return value, ok
 }
 
-// storedThroughNode is what a `crewlet jira provision` run, named -api, reads
+// storedThroughNode is what a `crewlet llm status` run, named -api, reads
 // of the node for reads: its stored values, and what it said.
 func storedThroughNode(t *testing.T, node *revealNode, environ config.Source,
 	reads []string) (*storedValues, string, error) {
@@ -401,7 +396,7 @@ func storedThroughNode(t *testing.T, node *revealNode, environ config.Source,
 	missing := filepath.Join(t.TempDir(), "crewlet.yaml")
 	api := node.server.URL
 	companySecrets, err := openCompanyStore(environ, storeFlags{bootstrap: &missing, api: &api},
-		"crewlet jira provision")
+		"crewlet llm status")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,12 +430,9 @@ providers:
 }
 
 // scopeCompanyDoc reads variables at every kind of field a command reads, and
-// beside each one a variable that command must not read: an entry whose key
-// is another's and a dot; a vendor block's field the command never resolves;
-// a unit's credential its direct member inherits, and one that no seat
-// inherits; a key of a seat's vendor block that no reader consults; a tool
-// server whose name starts with the vendor's; and a Confluence-only token in
-// the block Jira shares with it.
+// beside each one a variable that command must not read: an entry whose key is
+// another's and a dot, and the credentials of a tool server and of a box, which
+// no `crewlet llm` command reads.
 const scopeCompanyDoc = `
 name: Acme
 providers:
@@ -461,57 +453,22 @@ providers:
         mode: api-key
         api_key: "${METERED_KEY}"
 mcp_servers:
-  - name: jira.internal
-    command: jira-mcp-server
-integrations:
-  jira:
-    url: https://jira.example.com
-    token: "${JIRA_ORG_TOKEN}"
-    webhook_secret: "${JIRA_WEBHOOK_SECRET}"
-  confluence:
-    url: "${CONFLUENCE_URL}"
-    email: "${CONFLUENCE_EMAIL}"
-    token: "${CONFLUENCE_TOKEN}"
+  - name: tickets
+    command: tickets-mcp-server
+    shared: false
 roles:
   - name: Chief Executive
     handle: ceo
     llm: default
-units:
-  - name: Engineering
-    lead: ceo
     mcp_env:
-      jira:
-        JIRA_API_TOKEN: "${JIRA_TOKEN_ENG}"
-        JIRA_PROJECTS_FILTER: "${JIRA_FILTER}"
-    roles:
-      - name: Architect
-        handle: architect
-        llm: default
-        mcp_env:
-          jira.internal:
-            JIRA_API_TOKEN: "${JIRA_INTERNAL_TOKEN}"
-    children:
-      - name: Platform
-        roles:
-          - name: Engineer
-            handle: swe
-            llm: metered
-            mcp_env:
-              jira:
-                JIRA_API_TOKEN: "${JIRA_TOKEN_SWE}"
-              atlassian:
-                CONFLUENCE_PERSONAL_TOKEN: "${CONFLUENCE_PAT_SWE}"
-  - name: Research
-    lead: ceo
-    mcp_env:
-      jira:
-        JIRA_API_TOKEN: "${JIRA_TOKEN_RESEARCH}"
-    children:
-      - name: Lab
-        roles:
-          - name: Scientist
-            handle: scientist
-            llm: default
+      tickets:
+        TICKETS_TOKEN: "${TICKETS_TOKEN_CEO}"
+    sandbox:
+      env:
+        DEPLOY_KEY: "${DEPLOY_KEY}"
+  - name: Engineer
+    handle: swe
+    llm: metered
 `
 
 // scopeNode is a node holding every value scopeCompanyDoc names, and the ones
@@ -523,42 +480,33 @@ func scopeNode(t *testing.T) *revealNode {
 	for _, name := range []string{
 		"PROXY_URL", "CLAUDE_CODE_OAUTH_TOKEN", "FAST_KEY",
 		"CREWLET_LLM_CLI_DEFAULT_FAST_CREDENTIALS", "METERED_KEY",
-		"CREWLET_LLM_CLI_METERED_CREDENTIALS", "JIRA_ORG_TOKEN", "JIRA_WEBHOOK_SECRET",
-		"JIRA_TOKEN_ENG", "JIRA_FILTER", "JIRA_TOKEN_RESEARCH", "JIRA_INTERNAL_TOKEN",
-		"JIRA_TOKEN_SWE", "CONFLUENCE_PAT_SWE", "CONFLUENCE_URL",
-		"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "READ_BY_NOTHING",
+		"CREWLET_LLM_CLI_METERED_CREDENTIALS", "TICKETS_TOKEN_CEO", "DEPLOY_KEY",
+		"READ_BY_NOTHING",
 	} {
 		held[name] = "v-" + name
 	}
 	return newRevealNode(t, held)
 }
 
-func scopeCompany(t *testing.T) (*config.Company, *org.Organization) {
+func scopeCompany(t *testing.T) *config.Company {
 	t.Helper()
 	company, err := config.ParseCompanyDocument([]byte(scopeCompanyDoc))
 	if err != nil {
 		t.Fatal(err)
 	}
-	organization, err := company.Organization()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return company, organization
+	return company
 }
 
 // THROUGH A RUNNING NODE A COMMAND REVEALS ONLY WHAT IT READS, IN ONE BATCH.
 //
 // Each value comes back through a REVEAL, logged by name against the caller,
 // so a command asks for what it reads and nothing else: one entry's sign-in
-// for `crewlet llm login`, not its dotted neighbour's, nor every vendor's
-// tokens; the seat credentials a reader consults, not the rest of the
-// block they sit in, a unit's credential no seat inherits, or a tool server's
-// that only shares the vendor's name. And it asks for them together, in one
-// POST /secrets/reveal, where it once made one GET per name.
+// for `crewlet llm login`, not its dotted neighbour's, nor a tool server's or a
+// box's credentials. And it asks for them together, in one POST /secrets/reveal,
+// rather than in one GET per name.
 func TestARunningEngineRevealsOnlyWhatTheCommandReads(t *testing.T) {
 	t.Parallel()
-	company, organization := scopeCompany(t)
-	integrations := company.Integrations
+	company := scopeCompany(t)
 	for _, tc := range []struct {
 		command string
 		reads   []string
@@ -578,16 +526,6 @@ func TestARunningEngineRevealsOnlyWhatTheCommandReads(t *testing.T) {
 			"crewlet llm list", llmEntryReads(company, company.Providers.ProviderOrder()),
 			[]string{"CLAUDE_CODE_OAUTH_TOKEN", "CREWLET_LLM_CLI_DEFAULT_FAST_CREDENTIALS",
 				"CREWLET_LLM_CLI_METERED_CREDENTIALS", "FAST_KEY", "METERED_KEY", "PROXY_URL"},
-		},
-		{
-			// The org's, the seat credential the Architect inherits from
-			// Engineering, and the Engineer's own.
-			"crewlet jira provision", jiraProvisionReads(integrations.Jira, organization),
-			[]string{"JIRA_ORG_TOKEN", "JIRA_TOKEN_ENG", "JIRA_TOKEN_SWE", "JIRA_WEBHOOK_SECRET"},
-		},
-		{
-			"crewlet confluence provision", confluenceProvisionReads(integrations.Confluence),
-			[]string{"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "CONFLUENCE_URL"},
 		},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
@@ -665,7 +603,7 @@ func TestOnlyNamesTheNodeListsAreAskedFor(t *testing.T) {
 func TestANodeHoldingNoneOfTheReadsIsAskedNothing(t *testing.T) {
 	t.Parallel()
 	node := newRevealNode(t, map[string]string{"SOMETHING_ELSE": "x"})
-	_, notes, err := storedThroughNode(t, node, tokenEnviron("ops-token"), []string{"CONFLUENCE_URL"})
+	_, notes, err := storedThroughNode(t, node, tokenEnviron("ops-token"), []string{"METERED_KEY"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,38 +618,37 @@ func TestANodeHoldingNoneOfTheReadsIsAskedNothing(t *testing.T) {
 // A READ BEYOND WHAT THE COMMAND REVEALS FIRST IS STILL THE FLEET'S VALUE,
 // revealed as it is made — one name, by the same POST — and said: a command
 // whose list missed a field it reads resolves what the engine would, rather
-// than reading the stored value as unset — which, for a key a provisioner
-// mints when it resolves empty, replaces a working one. And a name the fleet
-// does not hold costs no request.
+// than reading the stored value as unset. And a name the fleet does not hold
+// costs no request.
 func TestAReadBeyondTheScopeIsStillTheFleetsValue(t *testing.T) {
 	t.Parallel()
 	node := scopeNode(t)
-	company, _ := scopeCompany(t)
+	company := scopeCompany(t)
 	values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-		confluenceProvisionReads(company.Integrations.Confluence))
+		llmEntryReads(company, []string{"default.fast"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var notes bytes.Buffer
 	values.notes = &notes
 	resolver := config.WithStore(values)
-	if got := resolver.Value("${JIRA_ORG_TOKEN}"); got != "v-JIRA_ORG_TOKEN" {
+	if got := resolver.Value("${METERED_KEY}"); got != "v-METERED_KEY" {
 		t.Errorf("a read beyond the scope resolved to %q, not the fleet's value", got)
 	}
-	if !strings.Contains(notes.String(), "${JIRA_ORG_TOKEN}") ||
+	if !strings.Contains(notes.String(), "${METERED_KEY}") ||
 		!strings.Contains(notes.String(), "as it was read") {
 		t.Errorf("the reveal beyond the scope was not said: %q", notes.String())
 	}
 	// AS A REVEAL, logged where it was made: the same words the command's
 	// first line used for its way in.
-	if !strings.Contains(notes.String(), "revealed ${JIRA_ORG_TOKEN}") ||
+	if !strings.Contains(notes.String(), "revealed ${METERED_KEY}") ||
 		!strings.Contains(notes.String(), "logged there by name") {
 		t.Errorf("a reveal through the node was said as a direct read: %q", notes.String())
 	}
-	resolver.Value("${JIRA_ORG_TOKEN}")
+	resolver.Value("${METERED_KEY}")
 	resolver.Value("${NOT_HELD_BY_THE_FLEET}")
 	asked, gets := node.batches()
-	want := [][]string{{"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "CONFLUENCE_URL"}, {"JIRA_ORG_TOKEN"}}
+	want := [][]string{{"CREWLET_LLM_CLI_DEFAULT_FAST_CREDENTIALS", "FAST_KEY"}, {"METERED_KEY"}}
 	if len(asked) != len(want) || !slices.Equal(asked[0], want[0]) || !slices.Equal(asked[1], want[1]) {
 		t.Errorf("asked %v, want %v: once each, and nothing the fleet does not hold", asked, want)
 	}
@@ -722,8 +659,8 @@ func TestAReadBeyondTheScopeIsStillTheFleetsValue(t *testing.T) {
 
 // A FAILED READ BEYOND WHAT THE COMMAND REVEALS FIRST STOPS THE RUN, and says
 // what to change. A lookup has no error to return, and the only other answer
-// it has — unset — is the one that mints over a working secret; the command's
-// top answers the stop as the error it is ([runIn]). The token is named only
+// it has — unset — is a value the command would act on; the command's top
+// answers the stop as the error it is ([runIn]). The token is named only
 // where the node refused it: a node failing answers the same for any token,
 // and naming one then sends an operator to change a token that works.
 func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
@@ -738,9 +675,9 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
 			t.Parallel()
 			node := scopeNode(t)
-			company, _ := scopeCompany(t)
+			company := scopeCompany(t)
 			values, _, err := storedThroughNode(t, node, tokenEnviron("ops-token"),
-				confluenceProvisionReads(company.Integrations.Confluence))
+				llmEntryReads(company, []string{"default.fast"}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -755,11 +692,11 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 						stopped = failed
 					}
 				}()
-				got, _ := values.Lookup("JIRA_ORG_TOKEN")
-				t.Fatalf("a failed reveal resolved as %q, which a provisioner reads as unset", got)
+				got, _ := values.Lookup("METERED_KEY")
+				t.Fatalf("a failed reveal resolved as %q", got)
 				return nil
 			}()
-			if stopped == nil || !strings.Contains(stopped.Error(), "${JIRA_ORG_TOKEN}") ||
+			if stopped == nil || !strings.Contains(stopped.Error(), "${METERED_KEY}") ||
 				!strings.Contains(stopped.Error(), strconv.Itoa(tc.status)) {
 				t.Fatalf("the run stopped with %v, want an error naming the variable and "+
 					"the node's answer", stopped)
@@ -772,11 +709,11 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 	}
 }
 
-// A JIRA PROVISION THROUGH A NODE READS THE FIELDS IT DECLARES in one batch
-// and nothing else, none of them as a read beyond its list — whether or not a
-// Tier A is here, and creating no database where one is: -api names the node,
+// A LISTING THROUGH A NAMED NODE READS WHAT ITS ENTRIES READ in one batch and
+// nothing else, none of it as a read beyond its list — whether or not a Tier A
+// is here, and creating no database where one is: -api names the node,
 // possibly from a machine that is not one.
-func TestAJiraProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
+func TestAListThroughANodeRevealsOnlyWhatItsEntriesRead(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
 	for name, config := range map[string]string{
@@ -785,28 +722,24 @@ func TestAJiraProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			node := scopeNode(t)
-			vendor := newJiraStub(t)
-			var out, errs bytes.Buffer
-			err := runJiraProvision(invocation{environ: tokenEnviron("ops-token")},
-				[]string{jiraCompanyFile(t, vendor.URL), "-dry-run",
-					"-config", config, "-api", node.server.URL,
-					"-public-url", "https://crewlet.example.com"}, &out, &errs)
+			node := newRevealNode(t, map[string]string{
+				"CREWLET_LLM_CLI_SUB_CREDENTIALS": aBundle(t), "READ_BY_NOTHING": "x"})
+			company, entry := harnessCompanyFile(t)
+			out, errs, err := cliIn(t, tokenEnviron("ops-token"), "llm", "list", "-company", company,
+				"-config", config, "-api", node.server.URL)
 			if err != nil {
-				t.Fatalf("jira provision -dry-run through a node: %v\n%s", err, errs.String())
+				t.Fatalf("llm list through a node: %v\n%s%s", err, out, errs)
 			}
-			if got := vendor.bearers(); !slices.Equal(got, []string{"v-JIRA_ORG_TOKEN"}) {
-				t.Errorf("Jira was asked with %q, want the node's stored token:\n%s",
-					got, out.String())
+			if has, _ := entry.Workspace().HasLogin(t.Context()); !has {
+				t.Error("the node's stored bundle was not restored into the entry")
 			}
 			asked, gets := node.batches()
-			if want := []string{"JIRA_ORG_TOKEN", "JIRA_WEBHOOK_SECRET"}; len(asked) != 1 ||
+			if want := []string{"CREWLET_LLM_CLI_SUB_CREDENTIALS"}; len(asked) != 1 ||
 				!slices.Equal(asked[0], want) || len(gets) != 0 {
-				t.Errorf("asked %v and %v, want one batch of the two fields the command reads, %v",
-					asked, gets, want)
+				t.Errorf("asked %v and %v, want one batch of %v", asked, gets, want)
 			}
-			if strings.Contains(out.String(), "as it was read") {
-				t.Errorf("the command read beyond the fields it declares:\n%s", out.String())
+			if strings.Contains(errs, "as it was read") {
+				t.Errorf("the command read beyond the fields it declares:\n%s", errs)
 			}
 		})
 	}
@@ -819,22 +752,20 @@ func TestAJiraProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
 }
 
 // A NAMED NODE IS READ WHETHER OR NOT A TIER A IS HERE. A command run against
-// a node from a machine that is not one has no Tier A at its default path,
-// and used to resolve from the environment alone, so a provisioning run
-// from a workstation with -api read the signing key as unset and minted a new
-// one over the hook's.
+// a node from a machine that is not one has no Tier A at its default path, and
+// resolved from the environment alone it would read every stored value as unset.
 func TestANamedNodeIsReadWithNoTierAHere(t *testing.T) {
 	t.Parallel()
 	node := scopeNode(t)
 	missing := filepath.Join(t.TempDir(), "crewlet.yaml")
 	var notes bytes.Buffer
 	env, companySecrets, err := resolveWith(t, tokenEnviron("ops-token"), missing,
-		node.server.URL, []string{"JIRA_WEBHOOK_SECRET"}, &notes)
+		node.server.URL, []string{"METERED_KEY"}, &notes)
 	if err != nil {
 		t.Fatalf("a named node with no Tier A here: %v", err)
 	}
-	if got := env.Lookup("JIRA_WEBHOOK_SECRET"); got != "v-JIRA_WEBHOOK_SECRET" {
-		t.Errorf("the signing key resolved to %q, not the named node's", got)
+	if got := env.Lookup("METERED_KEY"); got != "v-METERED_KEY" {
+		t.Errorf("the key resolved to %q, not the named node's", got)
 	}
 	if companySecrets.boot != nil || strings.Contains(notes.String(), "environment only") {
 		t.Errorf("the run read the environment alone (Tier A %v): %q",
@@ -842,17 +773,12 @@ func TestANamedNodeIsReadWithNoTierAHere(t *testing.T) {
 	}
 }
 
-// A STOPPED NODE READS WHAT THE FLEET HOLDS, resolver and sink alike.
+// A STOPPED NODE READS WHAT THE FLEET HOLDS, rather than the node's own table,
+// which never held what a running node stored. The value is put on the fleet's
+// store as a running node puts it.
 //
-// With the engine stopped, a command used to read the node's own table, which
-// never held what a running node stored, so a provisioning run read a working
-// signing key as unset and MINTED over it, and a -secret-store sink replaced a
-// seat's working token. The value is put on the fleet's store as a running node
-// puts it, and both halves of one run must see it at once: the resolver it plans
-// from and the sink it asks before minting, over the run's one route.
-//
-// Mutation: answer a stopped node from anywhere but the fleet's store, and
-// both resolve unset.
+// Mutation: answer a stopped node from anywhere but the fleet's store, and it
+// resolves unset.
 func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
@@ -860,7 +786,7 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load Tier A: %v", err)
 	}
-	const key = "the-stored-webhook-secret"
+	const key = "the-stored-key"
 	onTheFleet, err := engine.OpenFleetStore(t.Context(), boot)
 	if err != nil {
 		t.Fatalf("open the fleet's store as a node does: %v", err)
@@ -870,39 +796,18 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := fleetsecrets.New(onTheFleet.Fleet, cipher).Set(t.Context(),
-		"JIRA_WEBHOOK_SECRET", key, secrets.Author{Name: "token:ops", Kind: "operator"},
+		"METERED_KEY", key, secrets.Author{Name: "token:ops", Kind: "operator"},
 		secrets.SourceAPI, time.Now()); err != nil {
 		t.Fatalf("store the key on the fleet: %v", err)
 	}
 	onTheFleet.Close()
 
-	flags := flag.NewFlagSet("provision", flag.ContinueOnError)
-	sinks := addSinkFlags(flags)
-	if err := flags.Parse([]string{"-secret-store", "-config", cfg}); err != nil {
-		t.Fatal(err)
-	}
-	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet jira provision")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer companySecrets.Close()
-	env, err := companySecrets.resolver(t.Context(), []string{"JIRA_WEBHOOK_SECRET"},
-		&bytes.Buffer{})
+	env, _, err := resolveWith(t, noEnviron, cfg, "", []string{"METERED_KEY"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("resolve on a stopped node: %v", err)
 	}
-	if got := env.Value("${JIRA_WEBHOOK_SECRET}"); got != key {
-		t.Errorf("the resolver read the fleet's signing key as %q", got)
-	}
-
-	sink, err := sinks.open(t.Context(), companySecrets, io.Discard)
-	if err != nil {
-		t.Fatalf("open the -secret-store sink beside the resolver: %v", err)
-	}
-	held, ok, err := sink.Value(t.Context(), "JIRA_WEBHOOK_SECRET")
-	if err != nil || !ok || held != key {
-		t.Errorf("the sink read the fleet's key as %q (held %v, err %v): a "+
-			"provisioner asking it would mint over a working one", held, ok, err)
+	if got := env.Value("${METERED_KEY}"); got != key {
+		t.Errorf("the resolver read the fleet's key as %q", got)
 	}
 }
 
@@ -1061,8 +966,8 @@ func TestASeatsNodeReadsAndStoresThroughTheDataNodeItNames(t *testing.T) {
 func TestEveryCommandThatReadsTheCompanyTakesAPI(t *testing.T) {
 	t.Parallel()
 	for _, command := range [][]string{
-		{"confluence", "provision"},
-		{"jira", "provision"},
+		{"assistant", "eval"},
+		{"email", "eval"},
 		{"llm", "list"},
 	} {
 		var out, errs bytes.Buffer

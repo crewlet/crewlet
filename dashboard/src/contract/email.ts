@@ -158,6 +158,8 @@ export interface EmailNode {
   since?: string;
   /** Whether it takes email at this moment: an open door alone doesn't say that. */
   takes: boolean;
+  /** Whether it works on the emails that were taken, which a shut door alone doesn't end. */
+  works: boolean;
   /** Whether what agents write leaves from it at this moment, which no test alone says. */
   sends: boolean;
   address?: string;
@@ -276,6 +278,10 @@ export interface EmailMessageAnswer {
   email: EmailRow;
   /** Plain text, and empty of one whose words were not kept. */
   text: string;
+  /** How many signs that nobody sees were taken out of an email that goes out. */
+  unseen: number;
+  /** What those say where they are letters. */
+  unseen_text?: string;
   /** Who asked for an email that goes out, and for what. */
   order?: string;
   /** The turn of its agent in which an email that goes out was written, by the turn's id. */

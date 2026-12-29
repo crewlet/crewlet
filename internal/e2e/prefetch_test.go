@@ -2,18 +2,16 @@ package e2e
 
 import (
 	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -76,63 +74,45 @@ func tail(s string) string {
 
 // ── the recon path, end to end ──
 
-// wikiInstance is a fake Confluence serving the one read a knowledge search
-// makes: the CQL content search.
-type wikiInstance struct {
-	url string
-
-	mu      sync.Mutex
-	queries []string
-}
-
-func fakeWiki(t *testing.T) *wikiInstance {
+// stagingRunbook publishes a page in the company's Doclet that the executor's own
+// query finds, and answers its id once a search on n does.
+func stagingRunbook(t *testing.T, n *node) string {
 	t.Helper()
-	w := &wikiInstance{}
-	server := httptest.NewServer(http.HandlerFunc(
-		func(rw http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, "/content/search") {
-				// THE CQL, not the plain query: what this asserts is
-				// that the executor's query reached the instance, and it
-				// arrives wrapped in the scope clause BuildCQL adds.
-				w.mu.Lock()
-				w.queries = append(w.queries, r.URL.Query().Get("cql"))
-				w.mu.Unlock()
-				fmt.Fprint(rw, `{"results":[{"id":"page-1","title":"Staging runbook",`+
-					`"space":{"key":"ENG"},`+
-					`"body":{"storage":{"value":"how the proxy is wired"}}}]}`)
-				return
-			}
-			fmt.Fprint(rw, `{"results":[]}`)
-		}))
-	t.Cleanup(server.Close)
-	w.url = server.URL
-	return w
-}
-
-func (w *wikiInstance) searched() []string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return append([]string(nil), w.queries...)
-}
-
-// wikiCompany enables Confluence WITH a read credential and a read SCOPE.
-//
-// Both are needed: a seat searching on the shared org credential may not
-// search unscoped, because an unscoped search on a shared credential shows
-// one seat pages its own account could never read. The scope is what makes
-// the search permitted at all.
-func wikiCompany(url string) func(string) string {
-	return func(doc string) string {
-		return strings.Replace(doc, "roles:\n", `integrations:
-  confluence:
-    url: `+url+`
-    token: confluence-org-token
-    webhook_secret: ${CREWLET_TEST_CONFLUENCE_SECRET}
-knowledge:
-  scope: [ENG]
-roles:
-`, 1)
+	waitFor(t, "the native backends to hydrate", hydrated(t, n.engine))
+	written, err := n.engine.PagesStore().Create(t.Context(), pageOperator(), doclet.NewPage{
+		Container: "ENG", Title: "Staging runbook",
+		Body: "The staging login goes through a redirect, which the proxy answers.",
+	})
+	if err != nil {
+		t.Fatalf("publish the runbook: %v", err)
 	}
+	company := n.engine.Company()
+	waitFor(t, "the runbook to be found", func() bool {
+		got := n.engine.Knowledge().Search(t.Context(), knowledge.Query{Text: executorsQuery,
+			Seat: company.Org.Role("ceo"), Org: company.Org})
+		return slices.ContainsFunc(got.Hits, func(h knowledge.Hit) bool { return h.Title == "Staging runbook" })
+	})
+	return written.Page.ID
+}
+
+// executorsQuery is what the scripted executor searches the knowledge base for.
+const executorsQuery = "staging login redirect proxy"
+
+// searchesOf are the queries of every search of the knowledge base n's store holds.
+func searchesOf(t *testing.T, n *node) []string {
+	t.Helper()
+	rows, err := n.engine.Backends().Store.Events().List(t.Context(),
+		store.ListQuery{FloorAt: time.Now(), Type: "knowledge_read", Limit: 50})
+	if err != nil {
+		t.Fatalf("list the knowledge reads: %v", err)
+	}
+	var out []string
+	for _, row := range rows {
+		if read := storedKnowledgeRead(t, n, row.ID); read != nil && read.Via == types.ReadViaSearch {
+			out = append(out, read.Query)
+		}
+	}
+	return out
 }
 
 // wakeWithPointer publishes a trigger that only NAMES what changed, from the
@@ -161,20 +141,19 @@ func wakeWithPointer(t *testing.T, n *node, handle string) {
 // it knows what the task actually needs: the turn start searches nothing, and
 // on a pointer trigger the pointer would be the worst query there is.
 //
-// Not observable without a knowledge backend, which is why this test stands
-// one up: with no searcher the search renders nothing and a broken wire looks
-// exactly like a working one.
+// Not observable without a page to find, which is why this test publishes one:
+// over an empty knowledge base a broken wire looks exactly like a working one.
 func TestTheExecutorSearchesTheKnowledgeBaseItself(t *testing.T) {
 	t.Parallel()
-	wiki := fakeWiki(t)
-	n := startWith(t, wikiCompany(wiki.url))
+	n := start(t)
 	waitForSeat(t, n, "ceo")
+	runbook := stagingRunbook(t, n)
 	// THE POINTER IS THE FOUNDER'S, employed: the search the executor
 	// recovers is Doclet's, which an agent uses only for somebody who uses it
 	// (ADR-0109).
 	employFounder(t, n)
 
-	n.model.searchOnExecute("staging login redirect proxy")
+	n.model.searchOnExecute(executorsQuery)
 	wakeWithPointer(t, n, "ceo")
 	waitForTurn(t, n)
 
@@ -199,22 +178,15 @@ func TestTheExecutorSearchesTheKnowledgeBaseItself(t *testing.T) {
 
 	// And the search really did run on the executor's OWN query rather than
 	// on the pointer: the original task is boilerplate on a thin trigger and
-	// would only dilute the one good query this turn has.
-	searched := wiki.searched()
-	if len(searched) == 0 {
-		t.Fatal("no knowledge search ran at all")
-	}
-	// The executor's own search is recorded as a read, in the phase that
-	// asked, with the query it wrote.
+	// would only dilute the one good query this turn has. It is recorded as a
+	// read, in the phase that asked, with the query it wrote.
 	read := knowledgeReadVia(t, n, types.ReadViaSearch)
-	if read.Phase != types.PhaseExecute || read.Query != "staging login redirect proxy" ||
-		len(read.Pages) != 1 || read.Pages[0].ID != "page-1" {
-		t.Errorf("search read = %+v; want page-1 found by the executor's own query", read)
+	if read.Phase != types.PhaseExecute || read.Query != executorsQuery ||
+		!slices.ContainsFunc(read.Pages, func(p types.KnowledgeReadPage) bool { return p.ID == runbook }) {
+		t.Errorf("search read = %+v; want page %s found by the executor's own query", read, runbook)
 	}
-	for _, query := range searched {
-		if strings.Contains(query, "PR !42") {
-			t.Fatalf("the search ran on the pointer: %q", query)
-		}
+	if got := searchesOf(t, n); !slices.Equal(got, []string{executorsQuery}) {
+		t.Fatalf("the knowledge base was searched for %q, want the executor's own query alone", got)
 	}
 }
 
@@ -223,9 +195,9 @@ func TestTheExecutorSearchesTheKnowledgeBaseItself(t *testing.T) {
 // the trigger's words would put pages in front of it nobody chose.
 func TestATurnStartSearchesNoKnowledge(t *testing.T) {
 	t.Parallel()
-	wiki := fakeWiki(t)
-	n := startWith(t, wikiCompany(wiki.url))
+	n := start(t)
 	waitForSeat(t, n, "ceo")
+	stagingRunbook(t, n)
 
 	n.wake(t, "ceo", "the staging login redirect keeps looping, can you look")
 	waitForTurn(t, n)
@@ -233,7 +205,7 @@ func TestATurnStartSearchesNoKnowledge(t *testing.T) {
 	if system := executorPrompt(t, n); strings.Contains(system, "Staging runbook") {
 		t.Fatalf("the executor was handed a page nobody searched for:\n%s", tail(system))
 	}
-	if got := wiki.searched(); len(got) != 0 {
+	if got := searchesOf(t, n); len(got) != 0 {
 		t.Fatalf("the turn start searched the knowledge base: %q", got)
 	}
 }
@@ -250,15 +222,7 @@ func knowledgeReadVia(t *testing.T, n *node, via types.KnowledgeReadVia) *types.
 			return false
 		}
 		for _, row := range rows {
-			full, err := n.engine.Backends().Store.Events().ByID(t.Context(), row.ID, time.Now())
-			if err != nil {
-				return false
-			}
-			var ev events.Event
-			if err := json.Unmarshal(full.Payload, &ev); err != nil {
-				t.Fatalf("decode stored knowledge_read: %v", err)
-			}
-			if read, ok := events.DataAs[*types.KnowledgeRead](&ev); ok && read.Via == via {
+			if read := storedKnowledgeRead(t, n, row.ID); read != nil && read.Via == via {
 				found = read
 				return true
 			}
@@ -266,4 +230,20 @@ func knowledgeReadVia(t *testing.T, n *node, via types.KnowledgeReadVia) *types.
 		return false
 	})
 	return found
+}
+
+// storedKnowledgeRead decodes one stored knowledge_read, or answers nil where the
+// store does not have it to give.
+func storedKnowledgeRead(t *testing.T, n *node, id string) *types.KnowledgeRead {
+	t.Helper()
+	full, err := n.engine.Backends().Store.Events().ByID(t.Context(), id, time.Now())
+	if err != nil {
+		return nil
+	}
+	var ev events.Event
+	if err := json.Unmarshal(full.Payload, &ev); err != nil {
+		t.Fatalf("decode stored knowledge_read: %v", err)
+	}
+	read, _ := events.DataAs[*types.KnowledgeRead](&ev)
+	return read
 }

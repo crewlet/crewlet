@@ -60,6 +60,9 @@ type Company struct {
 type Wake struct {
 	Handle string
 
+	// Entry is which of the event's entries names it, by its place in the file.
+	Entry int
+
 	// Because is why it reaches this agent, in the definition's words, and
 	// Waits says that somebody waits for its answer.
 	Because string
@@ -120,7 +123,7 @@ func (r Reading) Wakes(c Company) []Wake {
 		}
 		for _, w := range r.named(a, c) {
 			if !slices.ContainsFunc(out, func(had Wake) bool { return had.Handle == w.Handle }) {
-				w.Because = a.Because
+				w.Because, w.Entry = a.Because, i
 				out = append(out, w)
 			}
 		}
@@ -128,6 +131,21 @@ func (r Reading) Wakes(c Company) []Wake {
 	// LAST, or an entry that counts only where nobody was named would count at every
 	// address but that of the one who was.
 	return slices.DeleteFunc(out, func(w Wake) bool { return c.Addressee != "" && w.Handle != c.Addressee })
+}
+
+// Found is what the entry a found in the message where it looks for whom to wake: the
+// accounts, those it leaves out aside, or what it says of a project or a page space. Empty
+// for an entry that looks nowhere, such as one for an agent of the company's settings.
+func (r Reading) Found(a module.Audience, c Company) []string {
+	switch {
+	case !a.Account.IsZero():
+		return r.accountsOf(a, c)
+	case !a.Project.IsZero():
+		return a.Project.All(r.doc)
+	case !a.Space.IsZero():
+		return a.Space.All(r.doc)
+	}
+	return nil
 }
 
 // namesPerson reports whether one of the entries names a person of the company's, who has the
@@ -160,7 +178,7 @@ func (r Reading) accountsOf(a module.Audience, c Company) []string {
 func (r Reading) mentionedBy(a module.Audience, c Company) func(Agent) bool {
 	texts, before := folded(a.Mention.All(r.doc)), folded(a.Except.Values(r.doc))
 	return func(g Agent) bool {
-		ways := mentionsOf(a.As, g, c.Setting)
+		ways := MentionsOf(a.As, g, c.Setting)
 		in := func(text string) bool {
 			return slices.ContainsFunc(ways, func(as string) bool { return mentions(text, as) })
 		}

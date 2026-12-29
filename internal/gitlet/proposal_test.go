@@ -221,9 +221,9 @@ func TestTheCommandsBoundHoldsWhateverAPushsWorkAdds(t *testing.T) {
 }
 
 // A PUSH MEASURED FOR ITS RECORD COUNTS WHOM IT WAS MADE FOR (ADR-0109): with
-// the widest carrier (an iam.MaxLogin seat pinned to every grant, wider than an
-// iam.MaxLogin credential with every app, each within MaxCarrierBytes), the most commands ValidateCommands admits complete to an
-// entry that carries it, fits its measure and passes Validate; measured
+// the widest carrier (an iam.MaxLogin seat pinned to every grant, with an outsider's
+// words, within MaxCarrierBytes), the most commands ValidateCommands admits complete
+// to an entry that carries it, fits its measure and passes Validate; measured
 // without it the push is short. A landing's push rows keep their entries'
 // carriers, read from the entries' rows since the land record carries none: at
 // MaxLandEntries of the widest, costliest-named, they keep at most
@@ -235,10 +235,11 @@ func TestTheCommandsBoundHoldsWhateverAPushsWorkAdds(t *testing.T) {
 func TestAPushMeasuredForItsRecordCountsWhomItWasMadeFor(t *testing.T) {
 	t.Parallel()
 	every := iam.Expand([]iam.Grant{iam.GrantAdmin})
+	words := types.EmailConversation(uuid.Max)
 	widest := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: strings.Repeat("r", iam.MaxLogin),
-		Grants: &every}
+		Grants: &every, WordsOf: words}
 	credential := &types.WorkingFor{Kind: types.WorkingForCredential,
-		Login: "ci:" + strings.Repeat("c", iam.MaxLogin-len("ci:")), Apps: slices.Clone(iam.Apps)}
+		Login: "ci:" + strings.Repeat("c", iam.MaxLogin-len("ci:")), Apps: slices.Clone(iam.Apps), WordsOf: words}
 	encoded, err := json.Marshal(widest)
 	if err != nil {
 		t.Fatal(err)

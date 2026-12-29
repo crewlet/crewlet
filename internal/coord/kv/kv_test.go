@@ -1290,8 +1290,9 @@ func TestACancelledChargeStillClearsTheRefusalItAdmittedPast(t *testing.T) {
 	defer cancel()
 	// The SEAT's write is the last before the clear, so a hang-up there
 	// leaves both counters written and the clear to make.
+	budgets := store.budgets
 	store.budgets = hangUpAfterWriting{
-		KeyValue: store.budgets, key: encodeKey(seat), hangUp: cancel,
+		KeyValue: budgets, key: encodeKey(seat), hangUp: cancel,
 	}
 
 	// The ceilings raised, giving the refusing scopes room again.
@@ -1301,6 +1302,7 @@ func TestACancelledChargeStillClearsTheRefusalItAdmittedPast(t *testing.T) {
 	}); err != nil || !got.OK {
 		t.Fatalf("Charge = (%+v, %v), want it admitted", got, err)
 	}
+	store.budgets = budgets // Whole again, since a listing passes over the bucket itself.
 	rows, err := store.Usage(t.Context(), w)
 	if err != nil {
 		t.Fatalf("Usage: %v", err)

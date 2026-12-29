@@ -11,27 +11,32 @@ import (
 // mayJoinFor reports whether work for wake may join a run that works for run, THE ONE
 // RULE every way for work into a running run asks: a message about its work ([joins]),
 // another run's start it is given ([Engine.takeOverCheck]), new work its seat judges part
-// of it ([Engine.takersOf]) and a colleague's call to a meet ([meetHolder.joined]). Not a
+// of it ([Engine.takersOf]), and both ways round a meet of two runs ([mayMeet]). Not a
 // person's note to the run ([runSteers.File]), whom the chart or the company lets steer the
 // seat: it is about the work the run is on, whosever that is, and no work of theirs.
 //
 // EVERYBODY ELSE'S JOINS EVERYBODY ELSE'S (ADR-3065): a message's header says who wrote
 // it. AN OUTSIDER WHO WROTE AN EMAIL JOINS ONLY A RUN FOR THE SAME OUTSIDER, and nobody
-// else's work joins theirs. A run works for one, to its end: what it does, hands on and
-// records is theirs. So an outsider's words in a colleague's run would be done in the
-// colleague's name, and a colleague's work in an outsider's run in the outsider's.
+// else's work joins theirs: a run works for one, to its end, so their words in a
+// colleague's run would be done in the colleague's name, and a colleague's work in their run in
+// theirs. WORK THAT CAME WITH THEIR WORDS brings them to no run without ([types.WorkingFor.BringsWordsTo]).
 func mayJoinFor(wake, run types.WorkingFor) bool {
 	if wake.Kind != types.WorkingForOutsider && run.Kind != types.WorkingForOutsider {
-		return true
+		return !wake.BringsWordsTo(&run)
 	}
 	// ONE THAT NAMES NO THREAD joins nothing: it is nobody's in particular.
 	return wake.IsOutsiders() && wake.Kind == run.Kind && wake.Login == run.Login
 }
 
+// mayMeet reports whether a run that works for a and one that works for b may talk in a meet: each says
+// what its own work came with, so each has to be let into the other ([mayJoinFor]). Asked one way, a run
+// without an outsider's words would call one that has them and hear them as its own work's.
+func mayMeet(a, b types.WorkingFor) bool { return mayJoinFor(a, b) && mayJoinFor(b, a) }
+
 // apartLine is why one run of a seat may not take what another works on, as the run that
-// asks is told it: true of either of the two, whichever works for the outsider.
-const apartLine = "one of the two works for " + types.OutsiderSaid + ", and such work is shared only with a run " +
-	"for the same person"
+// asks is told it: true of either of the two, whichever works for the outsider or came with their words.
+const apartLine = "one of the two works for " + types.OutsiderSaid + ", or came with their words, and such work is " +
+	"shared only with a run that has the same"
 
 // runsFor is whom run works for, as [mayJoinFor] reads it.
 func runsFor(run sandbox.PendingRun) types.WorkingFor { return whomOf(sandbox.CarrierOf(run)) }
@@ -49,10 +54,19 @@ func whomOf(w *types.WorkingFor) types.WorkingFor {
 // WHAT IS NOBODY'S WORK JOINS WHOEVER'S RUN IT IS ABOUT: the outcome of the seat's own
 // act and the engine's own record, each carrying nobody, and the notice that the run's
 // task is over ([tellsOwnEnd]), which asks for nothing and starts no turn. Kept from an
-// outsider's run, a check that failed on its push would start the seat's own turn on it.
+// outsider's run, a check that failed on its push would start the seat's own turn on it: AT
+// A VENDOR'S TOO, whoever's words the seat's runs have as it fails
+// ([types.ExternalNotification.SentFor]), since no word of theirs is in it. Any other that
+// says whose words it came with is somebody's, and asks as any does.
 func joins(ev *events.Event, o wakeOrigin, run sandbox.PendingRun) bool {
-	return tellsOwnEnd(ev) || (o.self || o.engine) && o.workingFor == nil ||
+	return tellsOwnEnd(ev) || (o.self || o.engine) && (o.workingFor == nil || vendors(ev)) ||
 		mayJoinFor(whomOf(o.workingFor), runsFor(run))
+}
+
+// vendors reports whether ev is a vendor's notice, no writer of the engine's behind it.
+func vendors(ev *events.Event) bool {
+	n, ok := events.DataAs[*types.ExternalNotification](ev)
+	return ok && n != nil && n.Writer == nil
 }
 
 // mayJoin reports whether every one of evs, mail of handle's seat, may join run ([joins]).

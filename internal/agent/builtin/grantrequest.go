@@ -117,10 +117,6 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 	entry, listed := opts.Grantable(permission)
 	asked := seataccess.Grant{Permission: permission, Scope: scope, Target: target}
 	switch {
-	case opts.Managed == seataccess.ManagedExternal:
-		return failed(fmt.Sprintf("%s: your company manages agents' %s access outside Crewlet, so it "+
-			"grants no permission here. Ask an administrator in words with %s.", RequestAccessTool, name,
-			CommentOnWorkTool)), nil
 	case opts.Grants == nil:
 		return failed(fmt.Sprintf("%s: %s's catalogue could not be read just now; try again in a minute.",
 			RequestAccessTool, name)), nil

@@ -435,7 +435,7 @@ func foldRun(last *FeedEntry, entry FeedEntry) bool {
 //
 // ASKED OF EACH HALF ([keptHere]), never read off whether its source is wired:
 // the engine's live sources are wired on every node and answer per request,
-// so a company on Jira or Confluence had the absent half's kinds kept here,
+// so a company on a connection's tracker or wiki had the absent half's kinds kept here,
 // read them, met the half's refusal and refused the whole feed, its schedule
 // runs included. An error is a half this node cannot place yet, answered as
 // such rather than as a feed short of that half.

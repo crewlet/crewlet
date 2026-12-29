@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifacts/commentanchor"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -465,4 +466,55 @@ func TestARetryUnderOneKeyIsOneThread(t *testing.T) {
 	if threads, err := n.reader.Threads(ctx, id); err != nil || len(threads) != 1 {
 		t.Errorf("a retry left %d threads (%v)", len(threads), err)
 	}
+}
+
+// A REMARK'S NOTICE SAYS WHOSE WORDS THE ARTIFACT'S TITLE IS (ADR-0109), whoever makes the remark: an agent's
+// at work that came with an outsider's words, until somebody gives it another. So the agent that hears of the
+// remark takes the title for something it read.
+//
+// Mutations, each red: leave it off the create, off the patch, or out of the notice; or keep it when somebody
+// else gives the artifact its title.
+func TestARemarksNoticeSaysWhoseWordsTheArtifactsTitleIs(t *testing.T) {
+	t.Parallel()
+	n := newHarness(t)
+	jane, theirs := person("jane", artifacts.RoleOwner), agent("dev", artifacts.RoleOwner)
+	theirs.FromOutside = true
+	id := n.commented(theirs, "Drawings for Tom")
+	says := func(what string, want bool) {
+		t.Helper()
+		head := n.head(id)
+		if head.TitleFromOutside != want {
+			t.Errorf("%s: the title %q came with an outsider's words: %v, want %v", what, head.Title, head.TitleFromOutside, want)
+		}
+		rec, _ := commentRecord(t, artifactsdomain.OpCommentReply, artifactsdomain.CommentReplyPayload{Remark: uuid.NewString(),
+			Body: "Say by how much.", MaxRemarks: 1, Notify: &artifactsdomain.CommentNotify{
+				Agents: []artifactsdomain.Recipient{{Seat: "pm", Reason: artifactsdomain.NotifyOwner}},
+				About:  &artifactsdomain.CommentAbout{Title: head.Title, TitleFromOutside: head.TitleFromOutside}}})
+		delivery, _, err := artifactsdomain.NewTranslator().Translate(t.Context(), rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		routed, err := artifactsdomain.NewParser(artifactsdomain.ParserOptions{}).Parse(t.Context(), types.RawWebhook{Body: delivery.Body}, nil)
+		if err != nil || len(routed) != 1 || routed[0].SubjectFromOutside != want {
+			t.Errorf("%s: the remark's notice is %+v (%v), want it to say %v of the title", what, routed, err, want)
+		}
+	}
+	says("a title of such work", true)
+	for _, by := range []struct {
+		what, title string
+		call        artifactsdomain.Call
+		want        bool
+	}{{"jane's title", "Drawings", jane, false}, {"another of such work", "Drawings of the ladder", theirs, true}} {
+		if _, err := n.writer.Patch(t.Context(), by.call, id, artifactsdomain.Patch{Title: &by.title}); err != nil {
+			t.Fatalf("%s: %v", by.what, err)
+		}
+		n.drain()
+		says(by.what, by.want)
+	}
+	icon := "ladder"
+	if _, err := n.writer.Patch(t.Context(), jane, id, artifactsdomain.Patch{Icon: &icon}); err != nil {
+		t.Fatal(err)
+	}
+	n.drain()
+	says("another icon", true)
 }

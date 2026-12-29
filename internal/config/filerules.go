@@ -332,11 +332,6 @@ type MCPServerReference struct {
 	// ["units", 1, "children", 0, "mcp_env", "linear"] or
 	// ["units", 0, "roles", 2, "sandbox", "mcp", "servers", 1].
 	Segments Path
-	// EngineRead is an `mcp_env` block the engine reads by its name whether or
-	// not a server of that name is declared ([org.EngineReadMCPEnv]): an
-	// Atlassian account. Such a block names something with no server at all, so
-	// it is never a server's alone, and removing the server leaves it in place.
-	EngineRead bool
 }
 
 // MCPServerReferences is every field of the document that names the MCP server
@@ -360,46 +355,23 @@ func (c *Company) MCPServerReferences(name string) []MCPServerReference {
 	return out
 }
 
-// MCPServerDependants is every field that names the server called name and
-// nothing else, in document order: its [Company.MCPServerReferences] but a
-// block the engine reads by its name besides ([MCPServerReference.EngineRead]).
-// It is what [Company.RemoveMCPServer] clears with the server.
-//
-// A BLOCK THE ENGINE READS BY ITS NAME IS NOT ONE: a seat's `mcp_env.jira`
-// is its Atlassian account as much as the `jira` server's credentials, and
-// the engine goes on reading it once the server is gone.
-func (c *Company) MCPServerDependants(name string) []MCPServerReference {
-	var out []MCPServerReference
-	for _, ref := range c.MCPServerReferences(name) {
-		if !ref.EngineRead {
-			out = append(out, ref)
-		}
-	}
-	return out
-}
-
 // RemoveMCPServer takes the server called name out of the document with every
-// field that names it alone ([Company.MCPServerDependants]): each seat's and
-// unit's `mcp_env` and `mcp_limits` blocks for it and each
-// `sandbox.mcp.servers` entry listing it. It answers what it cleared, and
-// whether the server was declared; a server that is not leaves the document as
-// it was. A mapping left empty is dropped rather than written as `{}`.
+// field that names it ([Company.MCPServerReferences]): each seat's and unit's
+// `mcp_env` and `mcp_limits` blocks for it and each `sandbox.mcp.servers` entry
+// listing it. It answers what it cleared, and whether the server was declared; a
+// server that is not leaves the document as it was. A mapping left empty is
+// dropped rather than written as `{}`.
 //
-// A LIMIT GOES WITH ITS SERVER whatever its name: unlike an `mcp_env` block
-// the engine reads by name, nothing reads a limit on a server nobody declares,
-// and one left behind would hold back a later server that took the name.
+// NOTHING READS A BLOCK for a server nobody declares, and one left behind would
+// hand its values, or its limits, to a later server that took the name.
 func (c *Company) RemoveMCPServer(name string) (cleared []MCPServerReference, found bool) {
 	i := slices.IndexFunc(c.MCPServers, func(s MCPServer) bool { return s.Name == name })
 	if i < 0 {
 		return nil, false
 	}
-	cleared = c.MCPServerDependants(name)
+	cleared = c.MCPServerReferences(name)
 	c.MCPServers = slices.Delete(c.MCPServers, i, i+1)
-	alone := !engineReadsMCPEnv(name)
 	drop := func(env org.MCPEnv) org.MCPEnv {
-		if !alone {
-			return env
-		}
 		delete(env, name)
 		if len(env) == 0 {
 			return nil
@@ -435,14 +407,6 @@ func (c *Company) RemoveMCPServer(name string) (cleared []MCPServerReference, fo
 	return cleared, true
 }
 
-// engineReadsMCPEnv reports an `mcp_env` block the engine reads by its name
-// whatever servers are declared ([org.EngineReadMCPEnv]). The one decision of
-// it, which [MCPServerReference.EngineRead] and [Company.RemoveMCPServer] both
-// read.
-func engineReadsMCPEnv(server string) bool {
-	return slices.Contains(org.EngineReadMCPEnv(), server)
-}
-
 // mcpServerReferences is every written field that names an MCP server,
 // whichever server it names: [Company.MCPServerReferences] before it is
 // narrowed to one.
@@ -456,8 +420,7 @@ func (c *Company) mcpServerReferences() []MCPServerReference {
 		for _, server := range slices.Sorted(maps.Keys(env)) {
 			out = append(out, MCPServerReference{
 				Server: server, Field: MCPReferenceEnv, Seat: seat, Unit: unit, Name: name,
-				Segments:   entry(at(path, "mcp_env"), server),
-				EngineRead: engineReadsMCPEnv(server),
+				Segments: entry(at(path, "mcp_env"), server),
 			})
 		}
 	}
@@ -498,15 +461,8 @@ func (c *Company) mcpServerReferences() []MCPServerReference {
 // (internal/engine/mcp.go), so a key naming no server is never read and has no
 // run-time symptom: credentials look configured while the tool server starts
 // without them. A box is given declared servers only (internal/engine/sandbox.go).
-// THE VENDOR BLOCKS ARE NAMED EVEN WITH NO SERVER: the engine reads three `mcp_env`
-// blocks directly by name, so an empty `mcp_servers:` is ordinary. The set comes
-// from [org.EngineReadMCPEnv] through [MCPServerReference.EngineRead], never a
-// private copy. [ToolServerName] needs no case: no server may bear it.
+// [ToolServerName] needs no case: no server may bear it.
 func (c *Company) validateMCPServerReferences() error {
-	// KEPT TO THE COMPANY'S OWN SERVERS, which is what the message lists:
-	// telling an operator who misspelled one of their two servers that the
-	// allowed set also holds `jira` and `confluence` describes the engine
-	// rather than their file.
 	declared := make(map[string]struct{}, len(c.MCPServers))
 	signedIn := map[string]bool{}
 	for i := range c.MCPServers {
@@ -532,7 +488,7 @@ func (c *Company) validateMCPServerReferences() error {
 					"tools through the bridge", ref.Server)
 			continue
 		}
-		if _, ok := declared[ref.Server]; ok || ref.EngineRead {
+		if _, ok := declared[ref.Server]; ok {
 			continue
 		}
 		if _, connected := c.Integrations.Connections[ref.Server]; connected && ref.Field == MCPReferenceLimits {
@@ -585,8 +541,8 @@ func listOrNone(names []string, none string) string {
 // THE PARTY REGISTRY INDEXES SEATS BY EMAIL AND THE FIRST ONE WINS
 // (internal/notify/registry.go): a second seat claiming an address is dropped
 // from that index, so mail for one person reaches another and the shadowed one
-// has no symptom. [org.Organization.validateContactIdentities] is the same rule
-// for every EXTERNAL identity. Compared IN THE FORM THE REGISTRY MATCHES ON,
+// has no symptom. [Company.contactFaults] is the same rule for a person's accounts
+// at connected apps. Compared IN THE FORM THE REGISTRY MATCHES ON,
 // [iam.NormalizeEmail] (lower-cased, plus tag dropped), so `Ada@example.com` and
 // `ada+ops@example.com` do not pass a document the registry collapses onto one
 // mailbox; a whole `${VAR}` is compared as written, as validation resolves

@@ -622,8 +622,8 @@ func (c WriteCeiling) invalid(asker Principal) string {
 //     and only a seat's carrier pins its grants, expanded, each once
 //     ([Principal.WriterKind], [types.WrittenFor.For], [types.ErrPinInvalid]);
 //   - a carrier is a seat's handle, a machine login (iam.ValidLoginFor) with its
-//     turn's apps, known and distinct, or an outsider's email thread, so at most
-//     [MaxCarrierBytes];
+//     turn's apps, known and distinct, each with whose words it came with if any
+//     ([types.WorkingFor.SpellsWords]), or an outsider's email thread: at most [MaxCarrierBytes];
 //   - never a stranger's (ADR-0110), nor a credential's naming no app, which
 //     every reader takes for one (internal/agent/builtin's credentialCeiling).
 func writtenForInvalid(asker Principal, f types.WrittenFor) error {
@@ -638,6 +638,9 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 		return fmt.Errorf("written_for: %w", err)
 	case carrier == nil:
 		return nil
+	case !carrier.SpellsWords():
+		return errors.New("written_for.words_of: whose words a write came with is the email thread of an " +
+			"outsider, beside a seat or a credential, and this carrier says something else")
 	}
 	switch carrier.Kind {
 	case types.WorkingForSeat:
@@ -689,16 +692,16 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 
 // writtenForUnder is [writtenForInvalid] of a request a ceiling rides on (a
 // change's lifecycle and conversation, an engine write, a dequeue), its carrier
-// held to c (nil for none). The engine composes both from one bound ceiling
-// (internal/agent/builtin's writeCaller, writtenForTurn); a write whose two
-// disagreed would be decided for one requester and wake another's turns. A
-// colleague seat's carrier pairs with its ceiling, a credential's with nobody's,
-// a person's seat and an outsider with none ([WriteCeiling]); a nil carrier, an
-// older build's ([ChangeProposal.UnmarshalJSONFrom]), is held to none (ADR-0109's
+// held to c (nil for none). The engine composes both from one bound ceiling; a
+// write whose two disagreed would be decided for one requester and wake another's
+// turns. A colleague seat's carrier pairs with its ceiling, a credential's with
+// nobody's, a person's seat, an outsider and the asker's own seat
+// ([types.WithWords]) with none ([WriteCeiling]); a nil carrier, an older
+// build's ([ChangeProposal.UnmarshalJSONFrom]), is held to none (ADR-0109's
 // roll). Only roster, the deciding chart (nil in a Validate), tells a person's
 // seat from a colleague's; a seat it does not place is held as a colleague's,
-// lest its write escape its ceiling, and its refusal says the chart does not
-// place it. The chart's refusals are typed [ChartRefusal] ([invalidLevel]).
+// lest its write escape its ceiling, and its refusal says so. The chart's
+// refusals are typed [ChartRefusal] ([invalidLevel]).
 func writtenForUnder(asker Principal, f types.WrittenFor, c *WriteCeiling, roster Roster) error {
 	if err := writtenForInvalid(asker, f); err != nil {
 		return err
@@ -711,6 +714,13 @@ func writtenForUnder(asker Principal, f types.WrittenFor, c *WriteCeiling, roste
 		if c != nil {
 			return errors.New("written_for: an outsider who wrote an email bounds nothing (ADR-0109), so a write " +
 				"made for one carries no ceiling, and this one carries one")
+		}
+		return nil
+	}
+	if carrier.Kind == types.WorkingForSeat && carrier.Seat == asker.Seat && carrier.WordsOf != "" {
+		if c != nil {
+			return fmt.Errorf("written_for: seat %s's own work that came with an outsider's words is bounded by "+
+				"nobody (ADR-0109), and this one carries a ceiling", asker.Seat)
 		}
 		return nil
 	}

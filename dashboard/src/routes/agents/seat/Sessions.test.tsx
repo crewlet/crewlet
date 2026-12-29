@@ -547,14 +547,14 @@ test("a reply owed on several surfaces names every one", () => {
   const owed = {
     outcome: "completed" as const,
     delivered_to: "chatlet",
-    delivered_also: ["jira", "github"],
+    delivered_also: ["desk", "github"],
   };
   const { unmount } = render(
     <Router>
       <SessionAccount row={session({ ending: { ...owed, delivered: true } })} />
     </Router>,
   );
-  expect(screen.getByText("Its reply was delivered on chatlet, jira and github.")).toBeTruthy();
+  expect(screen.getByText("Its reply was delivered on chatlet, desk and github.")).toBeTruthy();
   unmount();
 
   render(
@@ -563,7 +563,7 @@ test("a reply owed on several surfaces names every one", () => {
     </Router>,
   );
   expect(
-    screen.getByText("Its reply did not reach each party waiting on chatlet, jira and github."),
+    screen.getByText("Its reply did not reach each party waiting on chatlet, desk and github."),
   ).toBeTruthy();
 });
 

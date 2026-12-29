@@ -342,6 +342,7 @@ func constituents(ordered []constituent) []types.CoalescedMessage {
 			Metadata:        c.event.Metadata,
 			Addressed:       c.event.Addressed,
 			Writer:          c.event.Writer,
+			SentFor:         c.event.SentFor,
 			Origin:          c.event.Origin,
 		})
 	}

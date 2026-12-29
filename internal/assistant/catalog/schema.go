@@ -36,8 +36,6 @@ type schema struct {
 	kind        string // string, integer, number, boolean, array, object
 	description string
 	enum        []string
-	// known are some of the values a string takes, where it takes others too.
-	known []string
 	// maxLen bounds a string in bytes, or in characters where chars is set,
 	// maxItems an array; min and max an integer. Zero is unbounded except
 	// where hasMin is set.
@@ -76,9 +74,6 @@ func (s *schema) JSON() map[string]any {
 	}
 	if len(s.enum) > 0 {
 		out["enum"] = slices.Clone(s.enum)
-	}
-	if len(s.known) > 0 {
-		out["examples"] = slices.Clone(s.known)
 	}
 	if s.maxLen > 0 {
 		out["maxLength"] = s.maxLen
@@ -256,11 +251,6 @@ func chars(description string, max int) *schema {
 
 func oneOf(description string, values ...string) *schema {
 	return &schema{kind: "string", description: description, enum: values}
-}
-
-// knownOf is a name of at most nameBytes bytes, some of them values.
-func knownOf(description string, values ...string) *schema {
-	return &schema{kind: "string", description: description, known: values, maxLen: nameBytes}
 }
 
 // positive is a whole number from 1 to hi. NEVER BELOW ONE: every number a

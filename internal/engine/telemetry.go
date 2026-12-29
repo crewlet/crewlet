@@ -302,7 +302,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	t.requester = requesterIdentity(company, requesterOf(req.Events, t.interactions, req.Handle))
 	t.requesterLogin, t.requesterApps = credentialRequesterOf(req.Events, req.Ask(),
 		t.interactions, req.Handle)
-	t.workingFor = workingForIn(req.Events)
+	t.workingFor = workingForIn(req.Events, req.Handle)
 	// The turn's own span, not the trigger's: the dispatcher restored the
 	// trigger's trace onto ctx before runTurn opened the turn span, so the trace
 	// id is the trigger's and the span id this turn's, parented on the trigger.
@@ -1126,8 +1126,10 @@ func writersIn(evs []*events.Event) []*types.NotificationWriter {
 // whom the turn that scheduled it worked for; an agent's write on Worklet,
 // Doclet, Chatlet or Gitlet, or the engine's Gitlet record about an agent's
 // earlier enqueue, whom that was made for ([writtenForIn]). Nil for any other
-// wake, and for one that carried nobody.
-func workingForIn(evs []*events.Event) *types.WorkingFor {
+// wake, and for one that carried nobody. A follow-up's own work that came with an
+// outsider's words is seat's by name ([types.WithWords]), and so is a request put to
+// it that a run with such words made.
+func workingForIn(evs []*events.Event, seat string) *types.WorkingFor {
 	for _, ev := range evs {
 		if ev == nil {
 			continue
@@ -1145,10 +1147,14 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		if pickup, ok := events.DataAs[*types.WorkPickup](ev); ok && pickup != nil {
 			return pickup.WorkingFor
 		}
+		// WHAT A DELEGATE DECIDES IS ITS OWN WORK, with the words that the run asking has.
+		if review, ok := events.DataAs[*types.DelegatedReviewRead](ev); ok && review != nil && review.Request != nil {
+			return types.WithWords(nil, seat, review.Request.WordsOf)
+		}
 		// A FOLLOW-UP IS WORKED FOR WHOM ITS SCHEDULING TURN WORKED FOR
 		// (ADR-0212), off the engine's carrier alone, never its task's words.
 		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
-			return followUpCarrier(fire.FollowUp.WorkingFor)
+			return followUpCarrier(fire.FollowUp.WorkingFor, seat)
 		}
 		// A WRITE IS WORKED FOR WHOM IT WAS WRITTEN FOR (ADR-0109).
 		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
@@ -1163,13 +1169,16 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 // for the nobody kind, honoured here and on no other carrier; a seat
 // requester within the grants its scheduling turn held, pinned on every
 // follow-up; whom else it names. A follow-up always names whom it works for
-// and pins a seat's grants, so a fire that does neither is a stranger's.
-func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
+// and pins a seat's grants, so a fire that does neither is a stranger's. The
+// words its scheduling turn's work came with are in it, whomever it is for.
+func followUpCarrier(w *types.WorkingFor, seat string) *types.WorkingFor {
 	switch {
-	case w == nil, w.Kind == types.WorkingForSeat && w.Grants == nil:
+	case w == nil:
 		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	case w.Kind == types.WorkingForSeat && w.Grants == nil:
+		return &types.WorkingFor{Kind: types.WorkingForStranger, WordsOf: w.WordsOf}
 	case w.Kind == types.WorkingForNobody:
-		return nil
+		return types.WithWords(nil, seat, w.WordsOf)
 	}
 	return w
 }
@@ -1178,19 +1187,23 @@ func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
 // for ([types.NotificationWriter.WorkingFor]): its FIRST constituent's, since
 // the partition splits on it (notify.KeyOf), or the notification's own where
 // nothing was coalesced. The engine's writer counts too, carrying whom what it
-// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). Nil for a
-// vendor's notification and for a person's or credential's writer, who write
-// for nobody but themselves.
+// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). A VENDOR'S
+// notification carries its delivery's answer ([types.ExternalNotification.SentFor]),
+// nil but where an agent of ours wrote it at work with an outsider's words. Nil for
+// a person's or credential's writer, who write for nobody but themselves.
 //
 // THE ONE READING for the turn it wakes, a parked run's reply
 // ([replyWorkingFor]) and a chat edit's worked-through key, so none drifts
 // from the partition that grouped the delivery.
 func writtenForIn(n *types.ExternalNotification) *types.WorkingFor {
-	w := n.Writer
+	w, sent := n.Writer, n.SentFor
 	if len(n.Messages) > 0 {
-		w = n.Messages[0].Writer
+		w, sent = n.Messages[0].Writer, n.Messages[0].SentFor
 	}
-	if w == nil || (w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem) {
+	switch {
+	case w == nil:
+		return sent.Clone()
+	case w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem:
 		return nil
 	}
 	return w.WorkingFor.Clone()

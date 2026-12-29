@@ -114,13 +114,16 @@ func (d *Door) enter(ctx context.Context, a email.Arrival, most time.Duration) (
 // arriving is a text on its way in. It keeps how that ended, and when.
 type arriving struct {
 	io.Reader
+	talk *Talk  // which waits for its client at each piece, as between two commands
 	over func() // called when it has ended
 	end  error  // [io.EOF] where nothing is missing
 	at   time.Time
 }
 
 func (a *arriving) Read(into []byte) (int, error) {
+	a.talk.place.waits(a.talk.HangUp)
 	count, err := a.Reader.Read(into)
+	a.talk.place.speaks()
 	if err != nil && a.end == nil {
 		a.end, a.at = err, time.Now()
 		a.over()
@@ -136,7 +139,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	const asking = clockTime - saveTime
 	keeping, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	coming := &arriving{Reader: text, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
+	coming := &arriving{Reader: text, talk: t, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
 	file, err := d.asks.Mail.Keep(keeping, t.client, coming)
 	if err == nil {
 		defer func() { _ = file.Close() }()
@@ -288,6 +291,9 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	ofItsDay(&a)
+	if !place.turn(ctx, topicOf(a)) {
+		return tooLate(ctx)
+	}
 
 	// What does the book say of it?
 	if a.With, err = d.asks.Checks.Ready(ctx); err != nil {
@@ -311,7 +317,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 
 	// What do the models say?
-	a.New, a.Word = standing.New, standing.Word
+	a.New, a.Joins, a.Word = standing.New, standing.Joins, standing.Word
 	if a.Word == "" {
 		if standing.Rest.After(time.Now()) {
 			return verdict{Outcome: LaterWord}
@@ -324,8 +330,10 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	v := d.take(ctx, a, Accepted)
-	if v.Outcome == Accepted && !a.New && fromOwn { // or a stranger sends on what somebody known wrote
-		d.places.know(t.network)
+	// NOT WHOMEVER AN AGENT HAS ANSWERED, since anybody can bring that about, from as many networks as he
+	// has. And only where the writer's own server came: anybody can send on what one of these wrote.
+	if v.Outcome == Accepted && a.Writer.Who != email.WhoOutsider && fromOwn {
+		d.know(t.network)
 	}
 	return v
 }
@@ -347,6 +355,10 @@ func roomFor(s email.Standing, isProgram bool) verdict {
 		return verdict{}
 	case s.Room.May == email.MayNo && !isProgram:
 		return verdict{Outcome: NoRoom, until: s.Room.Until}
+	case s.Room.Limit == book.LimitWord:
+		return verdict{Outcome: LaterWord}
+	case s.Room.Limit == book.LimitLeaving:
+		return verdict{Outcome: LaterBook}
 	}
 	return verdict{Outcome: LaterRoom}
 }

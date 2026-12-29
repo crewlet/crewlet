@@ -13,10 +13,10 @@ import (
 // ALL OF IT OR NONE: a relay is used only behind a certificate for its own name and a login, so one
 // without a login is refused here, and there is no setting that sends without either.
 type EmailRelay struct {
-	Host     string `yaml:"host" json:"host" js:"required;maxlen=253" desc:"The relay's name, such as smtp.example.net, which its certificate has to be for. A server on your own network may be one."`
-	Port     int    `yaml:"port,omitempty" json:"port,omitempty" js:"min=0;max=65535" desc:"The port where the relay takes email from its customers. Absent or 0 is 587. At 465 the connection is encrypted from its first byte, and at every other port once the relay has said hello (STARTTLS)."`
-	Username string `yaml:"username" json:"username" js:"required" desc:"The user name of your account at the relay; ${VAR} supported."`
-	Password string `secret:"true" yaml:"password" json:"password" js:"required" desc:"The password of that account; ${VAR} supported. Some relays call it an SMTP password, an app password or an API key. The engine logs in with it, and none of the processes that open emails ever has it."`
+	Host     DomainName `yaml:"host" json:"host" js:"required;maxlen=253" desc:"The relay's name, such as smtp.example.net, which its certificate has to be for. A server on your own network may be one."`
+	Port     int        `yaml:"port,omitempty" json:"port,omitempty" js:"min=0;max=65535" desc:"The port where the relay takes email from its customers. Absent or 0 is 587. At 465 the connection is encrypted from its first byte, and at every other port once the relay has said hello (STARTTLS)."`
+	Username string     `yaml:"username" json:"username" js:"required" desc:"The user name of your account at the relay; ${VAR} supported."`
+	Password string     `secret:"true" yaml:"password" json:"password" js:"required" desc:"The password of that account; ${VAR} supported. Some relays call it an SMTP password, an app password or an API key. The engine logs in with it, and none of the processes that open emails ever has it."`
 }
 
 // defaultRelayPort is where a mail server takes email from those who have an account (RFC 6409).
@@ -40,7 +40,7 @@ func (e Email) validateRelay(path Path) error {
 		return nil
 	}
 	var p problems
-	host, err := mailtext.ParseDomain(r.Host)
+	host, err := mailtext.ParseDomain(string(r.Host))
 	switch {
 	case r.Host == "":
 		p.add(at(path, "host"), ErrMissing, "a relay needs its name, such as smtp.example.net")

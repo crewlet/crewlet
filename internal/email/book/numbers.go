@@ -323,7 +323,7 @@ func (l Limits) fits(limit string, t coord.Tally, held int, caps coord.Caps) ema
 		return email.Room{May: email.MayNo, Limit: limit, Until: shut.End}
 	}
 	if len(t.Refusing(held+1, caps)) > 0 {
-		// Each of those answers goes or is given up within a day, and nobody knows when.
+		// Each of those answers goes or is given up, and nobody knows when.
 		return later(limit, time.Time{})
 	}
 	return roomy

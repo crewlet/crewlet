@@ -886,6 +886,11 @@ func (s *mailLoop) answersAs(first uuid.UUID, as func(a *email.Arrival)) uuid.UU
 		Refers: m.Answering(), To: []email.Target{{Agent: m.Agent}}, Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 	as(&a)
+	stands, err := s.book.Look(s.Context(), a)
+	if err != nil {
+		s.Fatal(err)
+	}
+	a.Joins = stands.Joins
 	got, err := s.book.Take(s.Context(), a)
 	if want := map[bool]email.State{true: email.StateAccepted, false: email.StateClosed}[a.Kind == email.KindMail]; err != nil || got.State != want {
 		s.Fatalf("their answer is %q, want %q: %v", got.State, want, err)
@@ -1282,29 +1287,58 @@ func TestAnEmailThatComesDuringALookIsSeenAtOnce(t *testing.T) {
 	})
 }
 
-// A NODE'S OWN WORKERS HAND AN EMAIL OVER, as they stand in its list: no test of the loop
-// alone says that a node runs it. They do so only where the node's door is open, since a
-// server that is not to take email has not shown that it can do the rest either (ADR-0012).
-// The email then waits for one whose door is.
+// A NODE'S OWN WORKERS HAND AN EMAIL OVER, as they stand in its list: no test of the loop alone
+// says that a node runs it. They do so once the work on emails is safe there (ADR-0012), though a
+// model that can't be asked keeps the door shut. Until then the email waits, and an operator hears
+// after half an hour that it does, with what the test says that keeps the loop from running. From then
+// on the loop says itself what waits, and nothing else does.
 //
-// Mutation: leave the loop out of the list of workers, or have it need email alone.
-func TestANodesOwnWorkersHandAnEmailOverOnceItsDoorIsOpen(t *testing.T) {
+// Mutation: leave the loop, or what speaks while there is none, out of the list of workers, have
+// the loop need an open door, or email alone, name the test that keeps the door shut, or have what
+// speaks while there is no loop go by the door.
+func TestANodesOwnWorkersHandAnEmailOverOnceThatIsSafe(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		door := &scriptedTest{answer: coord.MailNo}
-		s := serverOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", door, (*Engine).emailWorkers)
+		lock := &scriptedTest{answer: coord.MailNo}
+		s := serverOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", lock, func(e *Engine) []emailWorker {
+			e.email.tests = append([]emailTest{{name: emailModelTest, always: true, run: func(context.Context) coord.MailTest {
+				return coord.MailTest{Answer: coord.MailNo, Said: "Nothing signs it in."}
+			}}}, e.email.tests...)
+			return e.emailWorkers()
+		})
 		if err := s.e.emailOn(); err != nil {
 			t.Fatalf("premise: the company has no email: %v", err)
 		}
 		id := s.takes(email.WhoPerson, "maya")
-		time.Sleep(3 * emailEvery)
-		if woken, _ := s.since(); len(woken) > 0 {
-			t.Errorf("a server whose door is shut handed over %d wakes", len(woken))
+		time.Sleep(29 * time.Minute)
+		if _, detail := s.reads(); detail != "" {
+			t.Errorf("after less than half an hour: %s", detail)
 		}
-		door.says(coord.MailYes)
+		time.Sleep(3 * time.Minute)
+		if woken, _ := s.since(); len(woken) > 0 {
+			t.Errorf("a server on which that isn't safe handed over %d wakes", len(woken))
+		}
+		if _, detail := s.reads(); detail != "1 email(s) of the company wait to be handed to their agents, the first of them for 31m. as told" {
+			t.Errorf("after half an hour an operator hears %q", detail)
+		}
+		lock.says(coord.MailYes)
 		time.Sleep(emailEvery)
-		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != id {
-			t.Errorf("once its door was open %d wakes left, want the one that waited", len(woken))
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != id || s.e.emailDoorOpen() {
+			t.Errorf("once it was safe %d wakes left, want the one that waited, behind a shut door", len(woken))
+		}
+		time.Sleep(emailEvery)
+		if _, detail := s.reads(); detail != "" {
+			t.Errorf("a minute later an operator hears %q", detail)
+		}
+
+		s.handed.refuse(true)
+		s.takes(email.WhoPerson, "ben")
+		time.Sleep(32 * time.Minute)
+		if err := s.e.emailIdleWorker(s.e.emailLanes).run(t.Context(), t.Context()); err != nil {
+			t.Error(err)
+		}
+		if _, detail := s.reads(); !strings.Contains(detail, "the broker is away") {
+			t.Errorf("behind the shut door the loop fails, and an operator hears %q", detail)
 		}
 	})
 }

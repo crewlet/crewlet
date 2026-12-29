@@ -178,7 +178,8 @@ func standingOf(h nats.Header) *coord.RunStanding {
 
 // SandboxRunStandings returns every record's standing as its last write stated
 // it, by turn id: a certified pass of the records' headers alone
-// ([listHeadersUnder]), a record the pass missed read whole from the leader.
+// ([listHeadersUnder]). A record is read whole only by its key: one the pass missed,
+// or each where no pass came to its end ([answerUnder]).
 func (f *FleetStore) SandboxRunStandings(ctx context.Context) ([]coord.StoodRun, error) {
 	var out []coord.StoodRun
 	err := listHeadersUnder(ctx, f.js, f.runs, runRecordKeys, "the sandbox runs' standing",
@@ -357,22 +358,19 @@ func (f *FleetStore) WatchSandboxRunPart(ctx context.Context, turnID string, par
 // [FleetStore.WatchSandboxRun] describes. what names the key in an error.
 func (f *FleetStore) watchRunKey(ctx context.Context, turnID, key, what string,
 ) (<-chan coord.SandboxRunUpdate, error) {
-	current, w, err := watchUnder(ctx, f.js, f.runs, key, what)
+	on, err := watchUnder(ctx, f.js, f.runs, key, what)
 	if err != nil {
 		return nil, err
 	}
-	// held is the revision last delivered, a marker's included.
-	var held uint64
 	first := coord.SandboxRunUpdate{}
-	if kve, ok := current[key]; ok {
-		held = kve.Revision()
+	if kve, ok := on.latest[key]; ok {
 		first = sandboxRunState(turnID, kve)
 	}
 
 	out := make(chan coord.SandboxRunUpdate)
 	go func() {
 		defer close(out)
-		defer func() { _ = w.Stop() }()
+		defer func() { _ = on.w.Stop() }()
 		send := func(u coord.SandboxRunUpdate) bool {
 			select {
 			case out <- u:
@@ -388,20 +386,13 @@ func (f *FleetStore) watchRunKey(ctx context.Context, turnID, key, what string,
 			select {
 			case <-ctx.Done():
 				return
-			case kve, ok := <-w.Updates():
+			case kve, ok := <-on.w.Updates():
 				if !ok {
 					// Closing means "stopped hearing": the consumer watches
 					// again, never reading it as a delete.
 					return
 				}
-				if kve == nil || kve.Key() != key || kve.Revision() <= held {
-					// The client's end of initial values (the certified
-					// answer already ended them), or NOT A CHANGE: a
-					// revision already delivered or older.
-					continue
-				}
-				held = kve.Revision()
-				if !send(sandboxRunState(turnID, kve)) {
+				if on.news(kve) && !send(sandboxRunState(turnID, kve)) {
 					return
 				}
 			}

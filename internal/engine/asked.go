@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -10,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -31,6 +33,10 @@ func (e *Engine) askedOf(req Request, turn *turnctx.Turn, heard prefetch.Heard) 
 //
 // A TITLE IS THE COMPANY'S ON A SURFACE OF THE ENGINE'S ALONE. A vendor's app doesn't say who wrote one, and a
 // stranger's ticket is handed on with it. Where evs say nothing the turn has its feed line, the engine's.
+//
+// WHAT AN AGENT WROTE AT WORK THAT CAME WITH AN OUTSIDER'S WORDS IS NO ORDER (ADR-0109), whoever's change woke
+// the turn: its message, the title it gave, the reason of the wait it set. A colleague who assigns such an
+// item orders what they wrote themselves.
 func wokeBy(evs []*events.Event, prompts notify.Prompts, parties notify.Parties, turn *turnctx.Turn) builtin.Woke {
 	var ours, others []string
 	for _, ev := range evs {
@@ -40,25 +46,27 @@ func wokeBy(evs []*events.Event, prompts notify.Prompts, parties notify.Parties,
 		n, ok := events.DataAs[*types.ExternalNotification](ev)
 		if !ok || n == nil {
 			if part, says := eventAsk(prompts, parties, turn.Handle(), ev); says {
-				ours = append(ours, prefetch.Ask{part}.Text())
+				lead, words := apartFromOutside(ev, part, turn.Handle())
+				ours, others = append(ours, lead...), append(others, words...)
 			}
 			continue
 		}
 		if title := strings.TrimSpace(n.Subject); title != "" && !n.SubjectIsLabel {
-			if n.Writer != nil {
+			if n.Writer != nil && !n.SubjectFromOutside {
 				ours = append(ours, title)
 			} else {
 				others = append(others, title)
 			}
 		}
+		_, came := writtenForIn(n).OutsidersWords()
 		for _, m := range notify.SalientMessages(prompts, *n, parties, turn.Handle()) {
 			switch by := m.Label.Authors; {
 			case m.Label.Trust == provenance.TrustExternal, m.Label.Trust == provenance.TrustPage:
 				others = append(others, m.Text)
-			case len(by) == 1 && by[0].Seat != "" && by[0].Seat != turn.Requester:
-				ours = append(ours, by[0].Seat+": "+m.Text)
+			case came && !peopleWrote(by):
+				others = append(others, seatLead(by, "")+m.Text)
 			default:
-				ours = append(ours, m.Text)
+				ours = append(ours, seatLead(by, turn.Requester)+m.Text)
 			}
 		}
 	}
@@ -66,6 +74,34 @@ func wokeBy(evs []*events.Event, prompts notify.Prompts, parties notify.Parties,
 		return builtin.Woke{Ours: turn.Title}
 	}
 	return builtin.Woke{Ours: strings.Join(ours, "\n\n"), Others: strings.Join(others, "\n\n")}
+}
+
+// apartFromOutside is part, what ev asks of handle's seat, as the engine's words and what is no order: the
+// reason of a wait that was set at work with an outsider's words, and in a meet at such work what anybody says
+// but one of the company's people.
+func apartFromOutside(ev *events.Event, part prefetch.AskPart, handle string) (ours, others []string) {
+	if pickup, ok := events.DataAs[*types.WorkPickup](ev); ok && pickup != nil {
+		if pickup.WaitFromOutside {
+			return []string{pickup.Lead()}, []string{part.Text}
+		}
+	} else if _, came := workingForIn([]*events.Event{ev}, handle).OutsidersWords(); came &&
+		(part.Label == nil || !peopleWrote(part.Label.Authors)) {
+		return []string{part.Lead}, []string{part.Text}
+	}
+	return []string{prefetch.Ask{part}.Text()}, nil
+}
+
+// peopleWrote reports whether the company's people wrote it, and nobody else: not where nothing says who did.
+func peopleWrote(by []provenance.Author) bool {
+	return len(by) > 0 && !slices.ContainsFunc(by, func(a provenance.Author) bool { return a.Kind != iam.ActorHuman })
+}
+
+// seatLead is the one seat that wrote it, before its words: nothing for the seat known, and where it is not one's.
+func seatLead(by []provenance.Author, known string) string {
+	if len(by) != 1 || by[0].Seat == "" || by[0].Seat == known {
+		return ""
+	}
+	return by[0].Seat + ": "
 }
 
 // said is what was written to turnID's run since that began ([builtin.SaidSince]), read off its record

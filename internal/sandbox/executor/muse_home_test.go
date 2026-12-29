@@ -22,7 +22,8 @@ import (
 // as 1.4.25's does (measured, row swprobe).
 const museLoadsStandIn = `#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/muse-calls"
-case "$1 $2" in "plugins remove") [ ! -f "$HOME/.config/muse/settings.json" ] || sed -i 's/"plugin:crewlet-notes:/"dropped:/g' "$HOME/.config/muse/settings.json";; esac
+c=${XDG_CONFIG_HOME:-$HOME/.config}/muse/settings.json
+case "$1 $2" in "plugins remove") [ ! -f "$c" ] || sed -i 's/"plugin:crewlet-notes:/"dropped:/g' "$c";; esac
 case "$1" in --version) echo 'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac
 printf '%s\n' "$@" > "$HOME/observed.argv"
 (cd "$HOME" && find . -type f) > "$HOME/observed.files"
@@ -79,15 +80,35 @@ func museLoads(t *testing.T) {
 	if !slices.Contains(files, "./.agents/skills/crewlet:earlier/SKILL.md") {
 		t.Error("crewlet:earlier, a skill this box never wrote, was gone")
 	}
+	wired, err := filepath.Rel(box.Home(), p.MuseWired())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(files, func(f string) bool { return strings.HasPrefix(f, "./"+wired) }) {
+		t.Errorf("as muse exec started, the copy of the settings Muse was given to change still stood at %s", wired)
+	}
 	var got, want map[string]any
 	if err := json.Unmarshal([]byte(boxFile(t, box, box.Home()+"/observed.settings")), &got); err != nil {
 		t.Fatalf("the home's settings as muse exec started: %v", err)
 	}
 	_ = json.Unmarshal([]byte(settings), &want)
-	if run, _ := got["run"].(map[string]any); run == nil || !strings.HasPrefix(fmt.Sprint(run["system_prompt_append"]), "SEAT") {
+	if run, _ := got["run"].(map[string]any); run == nil || !strings.HasPrefix(fmt.Sprint(run["system_prompt_append"]), "<crewlet-seat-instructions>\nSEAT") {
 		t.Errorf("the home's settings held %v as muse exec started, want the run's standing instructions", got)
 	}
-	delete(got, "run")
+	// BESIDE THE HOME'S OWN stand the run's server and its plugin's approval, as Muse saves it.
+	servers, _ := got["mcpServers"].(map[string]any)
+	approved, _ := got["runtime_capabilities"].(map[string]any)
+	for name := range servers {
+		if strings.HasPrefix(name, "crewlet-") {
+			delete(servers, name)
+		}
+	}
+	if len(approved) != 1 || fmt.Sprint(approved["plugin:crewlet-notes:hook:one"]) != "map[enabled:true]" {
+		t.Errorf("as muse exec started the settings approve %v, want the run's plugin alone", approved)
+	}
+	for _, runs := range []string{"run", "runtime_capabilities", "legacy_hook_trust_amnesty_applied"} {
+		delete(got, runs)
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the home's settings were %v as muse exec started, want the home's own %v kept", got, want)
 	}
@@ -155,7 +176,7 @@ func TestAMuseRunKeepsTheHomesOwnStandingInstructions(t *testing.T) {
 	if err := json.Unmarshal([]byte(boxFile(t, box, box.Home()+"/observed.settings")), &got); err != nil {
 		t.Fatalf("the home's settings as muse exec started: %v", err)
 	}
-	if !strings.HasPrefix(got.Run.Append, "HOME\n\nSEAT\n") {
+	if !strings.HasPrefix(got.Run.Append, "HOME\n\n<crewlet-seat-instructions>\nSEAT\n") {
 		t.Errorf("muse exec started with run.system_prompt_append %q, want the home's own and the run's after it",
 			got.Run.Append)
 	}

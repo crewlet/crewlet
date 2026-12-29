@@ -293,8 +293,11 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 			if n.noLimits.Load() {
 				return book.Limits{}, errNoLimits
 			}
-			return limits(), nil
+			l := limits()
+			l.Space = 0 // which Room says
+			return l, nil
 		},
+		Room: func(context.Context) (int64, error) { return limits().Space, nil },
 	})
 	must("NewLog", err)
 	n.Book, err = emaildomain.NewBook(n.rows, files, moves)

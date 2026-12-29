@@ -49,8 +49,8 @@ const (
 	// usually still at it. Nobody has measured it.
 	rewriteWait = 15 * time.Minute
 	// placesWait is when an email is looked at again that only answers still to come leave
-	// no room for. One of them may go at any moment, and each look is a record. Nobody has
-	// measured it.
+	// no room for, and one whose day is over and whose answer can't leave yet. That may change
+	// at any moment, and each look is a record. Nobody has measured it.
 	placesWait = time.Hour
 )
 

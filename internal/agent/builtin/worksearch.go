@@ -19,12 +19,12 @@ import (
 // Not folded into `list_work_items`: a board narrows a list in its own order,
 // while this ranks and its answer IS the order, so `sort` would mean two things
 // and a keyset cursor cannot page a ranking. Not `search_knowledge` either:
-// that seam has Confluence behind it, which has no work items
+// that seam has a connected app's wiki behind it, which has no work items
 // (worklet/search.go).
 
 // WorkSearcher ranks work items by text, declared by the consumer.
 //
-// Nil with no index (a company on Jira, or an index not wired), and the tool is
+// Nil with no index (another tracker, or an index not wired), and the tool is
 // then omitted rather than refusing, on [Register]'s rule.
 type WorkSearcher interface {
 	Search(ctx context.Context, q worklet.SearchQuery) (worklet.SearchAnswer, error)

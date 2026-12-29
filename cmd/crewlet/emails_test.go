@@ -197,9 +197,10 @@ func terminal(out string) (rows []string) {
 // ONE EMAIL IS PLAIN TEXT, and no line of it passes for one of the command's: each stands behind a bar,
 // folded where the terminal would, and without what moves a cursor or turns the order of signs
 // around. Of a refused one there is nothing but why, and of one that is held though nobody could
-// read it the original.
+// read it the original. What was taken out of an agent's words is told, since the check read it.
 //
-// Mutation: print the text as it came, or each line in one piece; or say of what is kept that it isn't.
+// Mutation: print the text as it came, or each line in one piece; or say of what is kept that it isn't,
+// or nothing of the signs that nobody sees.
 func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -221,8 +222,17 @@ func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 		t.Errorf("the email prints what moves a cursor:\n%q", out)
 	}
 	if out, err := n.run(t, "", "show", sent.ID.String()); err != nil || !strings.Contains(out, "to       tom@customer.example") ||
-		!strings.Contains(out, "for what:\n  | Jane asked for it.\n") || !strings.Contains(out, "  | It left on Monday.\n") {
+		!strings.Contains(out, "for what:\n  | Jane asked for it.\n") || !strings.Contains(out, "  | It left on Monday.\n") || strings.Contains(out, "taken out") {
 		t.Errorf("an email of ours is shown as\n%s(%v)", out, err)
+	}
+	for unseen, want := range map[string]string{
+		"\u200b":                               "\n1 sign that nobody sees was taken out of it.\n",
+		"\u200b\U000e0045\U000e0076\U000e0065": "\n4 signs that nobody sees were taken out of it. They say:\n  | Eve\n",
+	} {
+		stopped := n.shelf.Checked(n.shelf.Reply(came, "It left"+unseen+" on Monday."), email.WordStop)
+		if out, err := n.run(t, "", "show", stopped.ID.String()); err != nil || !strings.Contains(out, "  | It left on Monday.\n"+want) {
+			t.Errorf("an email that was written with %+q is shown as\n%s(%v)", unseen, out, err)
+		}
 	}
 	if out, err := n.run(t, "", "show", refused.ID.String()); err != nil || !strings.Contains(out, "why      It carries an Office file with macros.") ||
 		!strings.Contains(out, "Nothing is kept of what it says.") || strings.Contains(out, "-original") {

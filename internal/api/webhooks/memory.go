@@ -21,14 +21,14 @@ type DeliveryMemory interface {
 const addressNoteEvery = 10 * time.Minute
 
 // remembers reports a delivery the memory holds.
-func (r *Receiver) remembers(d delivery) bool {
+func (r *Receiver) remembers(d filed) bool {
 	return r.memory != nil && d.remember && d.key != ""
 }
 
 // remembered reports a delivery the fleet already took, and restarts its
 // record's age, since a resend opens a fresh window at the vendor. FAILS
 // OPEN like the claim: an unreadable memory reads as not taken.
-func (r *Receiver) remembered(ctx context.Context, d delivery) bool {
+func (r *Receiver) remembered(ctx context.Context, d filed) bool {
 	if !r.remembers(d) {
 		return false
 	}
@@ -46,7 +46,7 @@ func (r *Receiver) remembered(ctx context.Context, d delivery) bool {
 }
 
 // remember records a delivery the edge just took.
-func (r *Receiver) remember(ctx context.Context, d delivery) {
+func (r *Receiver) remember(ctx context.Context, d filed) {
 	if r.remembers(d) {
 		r.write(ctx, d, claimKey(d))
 	}
@@ -56,7 +56,7 @@ func (r *Receiver) remember(ctx context.Context, d delivery) {
 // and never which, at most every [addressNoteEvery] per process, on this process's clock,
 // which nothing but its own throttle reads: what tells an app that sends events from one
 // gone quiet.
-func (r *Receiver) noteAddress(ctx context.Context, d delivery) {
+func (r *Receiver) noteAddress(ctx context.Context, d filed) {
 	if r.memory == nil || !d.givesUp {
 		return
 	}
@@ -81,7 +81,7 @@ func (r *Receiver) noteAddress(ctx context.Context, d delivery) {
 }
 
 // write is one memory write, owed whatever the client does next.
-func (r *Receiver) write(ctx context.Context, d delivery, key string) {
+func (r *Receiver) write(ctx context.Context, d filed, key string) {
 	if err := r.memory.RememberDelivery(context.WithoutCancel(ctx), key); err != nil {
 		log.WarnContext(ctx, "webhook_delivery_unremembered", "source", d.source, "key", d.key,
 			"error", err, "detail", "a redelivery of it would be taken as new")

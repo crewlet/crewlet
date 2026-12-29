@@ -108,7 +108,7 @@ func theirs(original string) emaildomain.File {
 }
 
 func ours() emaildomain.File {
-	return emaildomain.File{Body: email.Body{Text: "Dear Jane, \x00\"no\" \xff", Order: "Answer Jane Doe", Forwarded: "> Is it\nblue?",
+	return emaildomain.File{Body: email.Body{Text: "Dear Jane, \x00\"no\" \xff", Unseen: "\u200b\U000e0068", Order: "Answer Jane Doe", Forwarded: "> Is it\nblue?",
 		Proposed: "Shall I say no?", Bytes: []byte("To: <jane.doe@customer.example>\r\n"), Turn: "turn-7",
 		Sources: []email.Source{{Tool: "read_page", Text: "Our prices: 12 €", Seen: true}, {Tool: "empty"}, {Tool: "agent", Text: "I read it"}}}}
 }

@@ -32,6 +32,7 @@ import {
 const ASIDE = server("node-b", {
   state: "shut",
   takes: false,
+  works: false,
   sends: false,
   tests: [test("address", { answer: "no", said: "It points to node-a." }), test("boxes_25")],
 });
@@ -192,11 +193,17 @@ describe("what it waits for", () => {
 });
 
 describe("a mail server's line", () => {
-  const shut = { state: "shut", takes: false, sends: false } as const;
+  const shut = { state: "shut", takes: false, works: false, sends: false } as const;
   it.each([
     ["takes and sends", {}, "Door open", "It takes email, and sends it."],
     ["only takes", { sends: false }, "Door open", "It takes email, and sends none now."],
     ["only sends", { takes: false }, "Door open", "It takes no email now, and sends it."],
+    [
+      "goes on behind a shut door",
+      { ...shut, works: true, sends: true },
+      "Door shut",
+      "It takes no email now, and sends it.",
+    ],
     ["does neither", shut, "Door shut", "It takes no email now, and sends none."],
     [
       "is in a state of a later Crewlet",
@@ -216,10 +223,13 @@ describe("a mail server's line", () => {
       door: { label: "Door shut", tone: "neutral" },
       does: "It stands aside: the mail server’s name leads to node-a and node-c.",
     });
-    // ONE THAT STILL TAKES EMAIL, as while the name moves, stands aside for nobody.
+    // ONE THAT STILL WORKS, as while the name moves, stands aside for nobody.
     const old = server("node-b", { sends: false, tests: ASIDE.tests });
     expect(serverLines([server("node-a"), old])[1]!.does).toBe(
       "It takes email, and sends none now.",
+    );
+    expect(serverLines([server("node-a"), { ...old, takes: false }])[1]!.does).toBe(
+      "It takes no email now, and sends none.",
     );
   });
 });

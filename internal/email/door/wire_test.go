@@ -276,10 +276,14 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 // TestAnotherReturnAddressMakesNoCopy: a listed system or a help desk has each email go back to
 // an address of its own if it can't be delivered, as one does that somebody sends on, and signs few
 // lines. A server that its domain lists brought it all the same. So two notices with the same words
-// on one day are two, the check hears of nothing odd, and their network is known from the first on.
+// on one day are two, the check hears of nothing odd, and the network of the listed one is known from
+// the first on.
 func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ at, to string }{{listed, bills}, {"customer.example", "maya"}} {
+	for _, c := range []struct {
+		at, to string
+		known  bool
+	}{{listed, bills, true}, {"customer.example", "maya", false}} {
 		w := realWorld(t)
 		w.txt[listed+"."] = "v=spf1 ip4:" + tom.String() + " -all"
 		w.standing(func(s *email.Standing) { s.New = false }) // an agent has answered the help desk
@@ -293,8 +297,8 @@ func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
 					"MIME-Version: 1.0", "Content-Type: text/plain", "", "The backup failed.", ""}, "\r\n"))),
 			})
 			w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
-			if !d.places.known[email.NetworkOf(tom).Near] {
-				t.Errorf("%s has written, and its network isn't known", c.at)
+			if known := d.places.known[email.NetworkOf(tom).Near]; known != c.known {
+				t.Errorf("%s has written, and its network is known: %v", c.at, known)
 			}
 		}
 		if n := len(w.has()); n != 2 {

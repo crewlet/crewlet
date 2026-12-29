@@ -107,7 +107,8 @@ func (r ArtifactCommentRouter) Route(ctx context.Context, w CommentWrite) (
 // aboutComment is what w's wake says of where it was made: the thread's
 // version, label and quote, the open's own where it opens one.
 func aboutComment(w CommentWrite) *artifactsdomain.CommentAbout {
-	about := &artifactsdomain.CommentAbout{Title: w.Head.Title, Kind: w.Head.Kind, Head: w.Head.HeadNumber}
+	about := &artifactsdomain.CommentAbout{Title: w.Head.Title, Kind: w.Head.Kind, Head: w.Head.HeadNumber,
+		TitleFromOutside: w.Head.TitleFromOutside}
 	anchor, version, quote := w.Anchor, w.Version, w.Quote
 	if w.Thread != nil {
 		anchor, version, quote = w.Thread.Anchor, w.Thread.Version, w.Thread.Quote

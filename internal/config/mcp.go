@@ -98,10 +98,8 @@ type MCPServer struct {
 
 	// Access is which agent seats the server reaches ([MCPAccess]). Absent,
 	// every agent seat; written, exactly the seats it names. A pointer,
-	// because the two differ: `access: {}` names nobody. Refused on a server
-	// bound to a vendor's per-seat credential, which the integration's lane
-	// grants instead. See [MCPServer.Reach].
-	Access *MCPAccess `yaml:"access,omitempty" json:"access,omitempty" desc:"Which agent seats get this server: units (every agent seat beneath each), seats, and except. Absent = every agent seat. Not for a server bound to a vendor's per-seat credential, which the integration grants."`
+	// because the two differ: `access: {}` names nobody. See [MCPServer.Reach].
+	Access *MCPAccess `yaml:"access,omitempty" json:"access,omitempty" desc:"Which agent seats get this server: units (every agent seat beneath each), seats, and except. Absent = every agent seat."`
 
 	// The stdio fields.
 	Command string            `yaml:"command,omitempty" json:"command,omitempty" desc:"Executable to launch (stdio)."`
@@ -128,13 +126,6 @@ type MCPServer struct {
 	// with the company's own client's credentials ([MCPOAuth]); absent for a
 	// server that takes its credentials in headers, or none.
 	OAuth *MCPOAuth `yaml:"oauth,omitempty" json:"oauth,omitempty" desc:"Sign the company in to this remote server with OAuth (http, shared): the grant (a person's sign-in, or a service identity's client credentials), how the engine registers, and the scopes it asks for."`
-
-	// SeatCredentials declares which integration's per-seat credential a
-	// per-seat server reads, and under which key, so the engine binds each
-	// seat's own sealed credential to it (D15). Absent, a server this build
-	// recognises by its command or address reads what the MCP catalogue's
-	// recognition says ([catalogue.SeatKeysFor]); see toolbinding.go.
-	SeatCredentials []SeatCredential `yaml:"seat_credentials,omitempty" json:"seat_credentials,omitempty" desc:"Per-seat credentials this server reads: integration, field, and the variable or header it reads each under. Absent for a server the engine recognises."`
 
 	// OptionalKeys names the keys (of this server's env or headers, or a seat's
 	// or unit's mcp_env for it) whose value may resolve to nothing.
@@ -324,7 +315,6 @@ func (m *MCPServer) validate(path Path) error {
 		}
 	}
 
-	m.validateSeatCredentials(&p, at(path, "seat_credentials"))
 	m.Tools.validate(&p, at(path, "tools"))
 	m.validateOAuth(&p, path)
 

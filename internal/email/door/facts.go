@@ -130,7 +130,7 @@ func resembles(domain string, own []string) bool {
 	suffix, _ := publicsuffix.PublicSuffix(domain)
 	labels := strings.Split(plain(strings.TrimSuffix(domain, "."+suffix)), ".")
 	for _, o := range own {
-		name, _, _ := strings.Cut(mailtext.Registered(strings.ToLower(o)), ".")
+		name, _, _ := strings.Cut(mailtext.Registered(o), ".")
 		name = plain(name)
 		whole := strings.ReplaceAll(name, "-", "")
 		for _, label := range labels {

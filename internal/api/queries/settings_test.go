@@ -275,9 +275,9 @@ func TestEverySettingRowNamesAKnownGroupAndKind(t *testing.T) {
 }
 
 // A TRACKER IS CHOSEN AMONG THOSE THE COMPANY HAS: Worklet, each connection to an app that
-// keeps work by the name a person knows it by, Jira once it is connected, and none.
+// keeps work by the name a person knows it by, and none.
 //
-// Mutation: offer every connection, or Jira to a company that is not connected to it.
+// Mutation: offer every connection.
 func TestTheTrackersToChooseFromAreTheCompanysOwn(t *testing.T) {
 	t.Parallel()
 	worklet, none := queries.ChoiceOption{Value: "worklet", Title: "Worklet"}, queries.ChoiceOption{Value: "none", Title: "None"}
@@ -289,8 +289,6 @@ func TestTheTrackersToChooseFromAreTheCompanysOwn(t *testing.T) {
 		"two that keep work": {moduletest.Backlog(), "integrations: {desk: {}, desk_eu: {module: desk}}\n", []queries.ChoiceOption{worklet,
 			{Value: "desk", Title: "Acme Desk"}, {Value: "desk_eu", Title: "Acme Desk (desk_eu)"}, none}},
 		"one that does not": {moduletest.Desk, "integrations: {desk: {}}\n", []queries.ChoiceOption{worklet, none}},
-		"Jira": {moduletest.Desk, "integrations: {jira: {url: \"https://jira.example.com\", token: \"${T}\", webhook_secret: \"${S}\"}}\n",
-			[]queries.ChoiceOption{worklet, {Value: "jira", Title: "Jira"}, none}},
 	} {
 		got, err := askSettings(t, moduleCompany(t, tc.file, tc.rest), iam.GrantAdmin)
 		if err != nil {

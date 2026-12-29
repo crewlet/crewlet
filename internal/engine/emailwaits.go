@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -30,7 +31,8 @@ import (
 // read once a minute, and past so many the number tells nobody more.
 const emailCounted = 1000
 
-// emailBacklog is what the lanes of this node's loop said last. Empty while it has none at work.
+// emailBacklog is what waits as it was measured last, by the lanes of this node's loop or for want
+// of any. Empty where neither is this node's to say.
 type emailBacklog struct {
 	mu    sync.Mutex
 	lanes []emailWaits
@@ -147,9 +149,69 @@ func (e *Engine) noteEmailWaits(lanes []emailWaits) {
 	}
 }
 
-// emailReading fills an alarm reading with what keeps this mail server's emails.
+// emailIdleWorker is the worker that says which emails wait WHILE NO SERVER'S LOOP RUNS, by the lanes that
+// would take them, and what keeps the loop from running. Nobody would hear of it otherwise: a door that is
+// shut is about new emails, and these came before. It begins no step.
+func (e *Engine) emailIdleWorker(lanes func(book allEmails) []emailLane) emailWorker {
+	w := &emailIdle{engine: e, lanes: lanes}
+	return emailWorker{name: "idle", need: emailNeedsOn, run: w.run, stop: func(context.Context) { w.hush() }}
+}
+
+// emailIdle is what waits for a loop that doesn't run. Its lanes stand for as long as that is this
+// server's to say, since each keeps since when an email waits.
+type emailIdle struct {
+	engine *Engine
+	lanes  func(book allEmails) []emailLane
+	idle   []*emailLaneAtWork
+}
+
+// run measures what waits, unless that is said by a loop, this server's or another's, or not for this node
+// to say.
+func (w *emailIdle) run(ctx, _ context.Context) error {
+	e := w.engine
+	if !e.mailServer() || e.emailWorks() {
+		return nil
+	}
+	own := e.mailStatus()
+	others, err := e.mailPeers(ctx)
+	switch {
+	case err != nil: // Nothing is known that wasn't, so what was said stands.
+		return fmt.Errorf("whether another server works on the company's emails can't be read: %w", err)
+	case others.work, others.sayFor(own):
+		w.hush()
+		return nil
+	}
+	if w.idle == nil {
+		book, err := e.allEmails()
+		if err != nil {
+			return err
+		}
+		for _, lane := range w.lanes(book) {
+			w.idle = append(w.idle, &emailLaneAtWork{emailLane: lane, engine: e, book: book})
+		}
+	}
+	why := emailShutWhy(e.emailIdledBy(own))
+	waits := make([]emailWaits, 0, len(w.idle))
+	for _, l := range w.idle {
+		is, _ := l.measure(ctx) // No step runs here, so none has failed.
+		is.why = why
+		waits = append(waits, is)
+	}
+	e.noteEmailWaits(waits)
+	return nil
+}
+
+// hush takes back what this server said.
+func (w *emailIdle) hush() {
+	if w.idle != nil {
+		w.idle = nil
+		w.engine.noteEmailWaits(nil)
+	}
+}
+
+// emailReading fills an alarm reading with what keeps the emails that this mail server is to work on.
 func (e *Engine) emailReading(out *statelog.Reading) {
-	if e.emailDoorOpen() {
+	if e.emailWorks() {
 		// ONLY A NO IS TOLD AT ONCE. A test that can't tell yet is how each start begins, and
 		// where it lasts the emails that wait for it say so.
 		if held := e.emailSendingHeld(); held != nil && held.Answer == coord.MailNo {

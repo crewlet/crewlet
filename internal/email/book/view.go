@@ -2,10 +2,12 @@ package book
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // View is the book as it stands, which every decision reads and none changes. All its
@@ -43,6 +45,7 @@ type Pick struct {
 	Key    string
 	// Since leaves out what came or was written before.
 	Since  time.Time
+	Kinds  []email.Kind
 	States []email.State
 	Whos   []email.Who
 	// Most is how many at most, the newest.
@@ -59,14 +62,16 @@ type Span struct {
 }
 
 // Limits is what one decision is held to. It is made anew for each, so a changed setting
-// counts at once.
+// counts at once. An [End] says what has happened, whatever the settings are by then: it needs
+// Now alone, and for the fixed sentence Windows and Domain too.
 type Limits struct {
 	// Now is the log's clock, and Windows the company's day, week and month.
 	Now     time.Time
 	Windows coord.Windows
-	// Domain is what stands behind the @ of the company's addresses. A company that has taken
-	// email out of its settings has none. Then no email of ours is written, tried or answered,
-	// and everything else goes on.
+	// Domain is what stands behind the @ of the company's addresses, as [mailtext.ParseDomain] writes
+	// it, since it is compared with an address's letter for letter. A company that has taken email out of
+	// its settings has none. Then no email of ours is written, tried or answered, and everything else goes
+	// on, the end of a try too.
 	Domain string
 	// Received and Sent are the ceilings of the whole company, nil where there is none.
 	Received, Sent coord.Caps
@@ -78,16 +83,18 @@ type Limits struct {
 	Space int64
 }
 
-// Validate says what is missing of l. Every decision that is held to a limit asks it first,
-// since one that was not given must not read as none.
+// Validate says what is missing of l for any decision but an [End]. Each asks it first, since a limit
+// that was not given must not read as none. What only some of them need, the domain and the space,
+// each of those asks for itself.
 func (l Limits) Validate() error {
 	switch {
 	case l.Now.IsZero():
 		return errors.New("book: Limits.Now is not set: a decision needs the clock of the log")
 	case l.Agent == nil || l.Agents == nil:
 		return errors.New("book: Limits.Agent or Limits.Agents is not set: every agent has ceilings of its own")
-	case l.Space <= 0:
-		return errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
+	}
+	if err := l.hasDomain(); l.Domain != "" && err != nil {
+		return err
 	}
 	if err := l.Windows.Validate(); err != nil {
 		return err
@@ -96,4 +103,16 @@ func (l Limits) Validate() error {
 		return err
 	}
 	return l.Sent.Validate()
+}
+
+// hasDomain says what keeps Domain from standing in an address.
+func (l Limits) hasDomain() error {
+	switch domain, err := mailtext.ParseDomain(l.Domain); {
+	case l.Domain == "":
+		return errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
+	case err != nil || domain != l.Domain:
+		return fmt.Errorf("book: Limits.Domain is %q, which is not what mailtext.ParseDomain gives back for it: "+
+			"small letters, and no dot at the end", l.Domain)
+	}
+	return nil
 }

@@ -236,8 +236,8 @@ func (o Options) Grantable(permission string) (GrantEntry, bool) {
 // GrantReaches reports a scope entry a grant may name: one of
 // [Options.GrantScope], compared as the lane's vendor matches it.
 func (o Options) GrantReaches(entry string) bool {
-	key := ScopeKey(o.Lane, entry)
-	return key != "" && slices.ContainsFunc(o.GrantScope, func(s string) bool { return ScopeKey(o.Lane, s) == key })
+	key := ScopeKey(entry)
+	return key != "" && slices.ContainsFunc(o.GrantScope, func(s string) bool { return ScopeKey(s) == key })
 }
 
 // CheckGrant is why one grant cannot be saved on lane as the catalogue offers

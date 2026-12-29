@@ -203,7 +203,7 @@ func emailStatements(t *testing.T) []planStatement {
 		// One id has one row, so an order of them costs nothing.
 		sorted := c == book.ColumnID
 		out = append(out,
-			planStatement{name: "rows by " + string(c), sql: selectRows + at(c) + pickedRows, args: make([]any, 7), index: index,
+			planStatement{name: "rows by " + string(c), sql: selectRows + at(c) + pickedRows, args: make([]any, 9), index: index,
 				seeks: true, sorts: sorted},
 			planStatement{name: "a list by " + string(c), sql: selectRows + at(c) + restOfFilter + newestFirst,
 				args: append(rest, nil), index: index, seeks: true, sorts: sorted},

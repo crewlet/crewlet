@@ -90,9 +90,9 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 		{
 			name: "a contact identity embedding a reference",
 			doc: "name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-				"    contact: {atlassian_account_id: \"acc-${SUFFIX}\"}\n",
+				"    contact: {accounts: {desk: \"acc-${SUFFIX}\"}}\n",
 			messageHas: "embeds a ${VAR}",
-			want:       []located{{"roles[0].contact.atlassian_account_id", "unknown_value", "sarah", ""}},
+			want:       []located{{"roles[0].contact.accounts.desk", "unknown_value", "sarah", ""}},
 		},
 		{
 			// ONE LINE, ONE PROBLEM PER SEAT, each at the name that seat
@@ -141,9 +141,9 @@ func TestAnOrgRuleIsLocatedWhereItWasWritten(t *testing.T) {
 			// its path sits in.
 			name: "a config rule inside a nested seat",
 			doc: "name: Acme\nunits:\n  - name: Eng\n    roles:\n      - name: Dev\n" +
-				"        integrations:\n          confluence: {enabled: true, operations: [read]}\n",
-			messageHas: "is not a Confluence space permission",
-			want:       []located{{"units[0].roles[0].integrations.confluence.operations[0]", "unknown_value", "dev", ""}},
+				"        integrations:\n          ssh: {enabled: false, level: root}\n",
+			messageHas: "is not an SSH level",
+			want:       []located{{"units[0].roles[0].integrations.ssh.level", "unknown_value", "dev", ""}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -215,13 +215,11 @@ var humanSeatKeys = []humanSeatKey{
 	{"placement", "{node: n1}", agentOnlyOnHuman},
 	{"project", "ENG", agentOnlyOnHuman},
 	{"space", "DOCS", agentOnlyOnHuman},
-	{"mcp_env", "{atlassian: {JIRA_USERNAME: sarah}}", agentOnlyOnHuman},
-	{"mcp_limits", "{atlassian: {enabled: false}}", agentOnlyOnHuman},
+	{"mcp_env", "{tracker: {TRACKER_USER: sarah}}", agentOnlyOnHuman},
+	{"mcp_limits", "{tracker: {enabled: false}}", agentOnlyOnHuman},
 	{"behavioral_guidelines", "[Reply fast]", agentOnlyOnHuman},
 	{"code", "{access: review}", codeAccessOnHuman},
 	{"health_tools", "true", healthOnHuman},
-	{"integrations.jira", "{enabled: false}", seatAccessOnHumanSeat},
-	{"integrations.confluence", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations.ssh", "{enabled: false}", seatAccessOnHumanSeat},
 	{"integrations." + anyModule, "{enabled: false}", seatAccessOnHumanSeat},
 	{"avatar", "{character: hexlet, color: cyan}", avatarOnHuman},
@@ -231,7 +229,7 @@ var humanSeatKeys = []humanSeatKey{
 // humanSeatWith is a company whose first seat is a human one carrying keys,
 // beside a unit and an agent seat for its references to name.
 func humanSeatWith(keys ...humanSeatKey) string {
-	return seatWith("    kind: human\n    contact: {atlassian_account_id: acc-sarah}\n", keys...)
+	return seatWith("    kind: human\n    contact: {accounts: {desk: acc-sarah}}\n", keys...)
 }
 
 // seatWith is a company whose first seat, Sarah, is written with head and then
@@ -260,11 +258,9 @@ func seatWith(head string, keys ...humanSeatKey) string {
 // as the operator wrote it, and EVERY KEY A SEAT IS AUTHORED WITH IS ACCOUNTED
 // FOR. The org model labels each field it refuses and this layer extends the
 // seat's path with the label, so a label that is not the authored key pins the
-// refusal to a line the document does not have — `integrations.jira` for a
-// seat's top-level `project`, which also reads as the company's Jira block. And
-// a seat key nobody classified is how an agent-only one went unrefused:
-// `placement` validated on a human seat, a constraint on a claim that never
-// happens.
+// refusal to a line the document does not have. And a seat key nobody classified
+// is how an agent-only one went unrefused: `placement` validated on a human seat,
+// a constraint on a claim that never happens.
 func TestEveryAgentOnlyKeyIsRefusedOnAHumanSeatWhereItWasWritten(t *testing.T) {
 	t.Parallel()
 
@@ -455,7 +451,7 @@ func TestEveryProblemHasAKind(t *testing.T) {
 // sentinel, and the kind of the problem that rule produced.
 func TestEveryOrgRuleHasTheKindTheContractNames(t *testing.T) {
 	t.Parallel()
-	human := "kind: human\n    contact: {atlassian_account_id: acc-sarah}\n"
+	human := "kind: human\n    contact: {accounts: {desk: acc-sarah}}\n"
 	for _, tc := range []struct {
 		rule, doc, kind string
 	}{
@@ -463,18 +459,10 @@ func TestEveryOrgRuleHasTheKindTheContractNames(t *testing.T) {
 		{"unknown seat kind", "name: Acme\nroles:\n  - name: Dev\n    kind: robot\n", "unknown_value"},
 		{"handle must match", "name: Acme\nroles:\n  - name: Dev\n    handle: Dev!\n", "unknown_value"},
 		{"value embeds a ${VAR} reference",
-			"name: Acme\nroles:\n  - name: Sarah\n    kind: human\n    contact: {atlassian_account_id: \"acc-${S}\"}\n",
+			"name: Acme\nroles:\n  - name: Sarah\n    kind: human\n    contact: {accounts: {desk: \"acc-${S}\"}}\n",
 			"unknown_value"},
 		{"duplicate handle",
 			"name: Acme\nroles:\n  - name: Dev\n  - name: Developer\n    handle: dev\n", "conflict"},
-		// Two seats on one account carries ErrDuplicateIdentity ALONE — no
-		// handle collided — so a missing table entry reports it as
-		// `invalid`.
-		{"duplicate contact identity",
-			"name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-				"    contact: {atlassian_account_id: acc-f}\n  - name: Ada\n    kind: human\n" +
-				"    contact: {atlassian_account_id: acc-f}\n",
-			"conflict"},
 		// The id minted from `Platform` and the one `Product` wrote are
 		// one key.
 		{"duplicate unit key", "name: Acme\nunits:\n  - name: Platform\n  - name: Product\n    id: platform\n",
@@ -663,13 +651,12 @@ func TestAnAdmittedCompanyHasNoAdmissionWarnings(t *testing.T) {
 	// in a reference is refused by its own admission rule, so a fixture
 	// written that way would break this one's premise rather than test it.
 	//
-	// AND A REACHABLE PERSON'S SEAT, so the one warning counted is the
+	// AND A PERSON'S SEAT, so the one warning counted is the
 	// reference: a company with no human seat is advised that nobody can
 	// join it. The agent holds health_tools for the same reason: a company
 	// whose agents hear no alarm is advised so.
 	cfg := parsed(t, "name: Acme\nroles:\n  - name: CEO\n    manages: [ghost]\n    health_tools: true\n"+
-		"  - name: Founder\n    kind: human\n"+
-		"    contact:\n      atlassian_account_id: acc-founder\n")
+		"  - name: Founder\n    kind: human\n")
 	if err := cfg.ValidateAdmission(); err != nil {
 		t.Fatalf("the fixture breaks an admission rule: %v", err)
 	}

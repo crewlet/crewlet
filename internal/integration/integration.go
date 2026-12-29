@@ -22,7 +22,7 @@
 //
 //   - The VOCABULARY a pass reports in: [Phase], [Actor], [Finding] and the
 //     [Report] they fold into. One vocabulary for every surface, because a
-//     founder asking "is my chat working" and "is my Jira working" is
+//     founder asking "is my chat working" and "is my tracker working" is
 //     asking one question, and answering it in two third-party apps' words makes them
 //     compare two things that were never the same shape.
 //   - The CADENCE the next pass runs on ([Schedule]), which is derived from
@@ -65,7 +65,7 @@
 //
 // It cannot. The control plane this was ported from has a tenant who
 // disconnects an integration, and a loop that then removes the identities it
-// provisioned. An engine has no tenant: an operator who deletes the `atlassian:`
+// provisioned. An engine has no tenant: an operator who deletes a connection's
 // block from the company document has said what the engine should stop
 // talking to, NOT that fifteen service accounts and everything attributable
 // to them should be destroyed. So a removed block still makes this package
@@ -84,57 +84,17 @@ import "slices"
 // keys its rows on (internal/api/queries/company.go), because the two answer
 // halves of one question and a reader joining them by hand is how a row ends
 // up carrying another third-party app's status.
-//
-// There is deliberately no kind for the Forge relay. It is a delivery path
-// for Jira and Confluence Cloud rather than a surface of its own: nothing is
-// provisioned into it, so a reconcile would have nothing to converge.
 type Kind string
 
-// The surfaces this build reconciles. These values are STORED, in the
-// fleet's coordination store and on the wire, so a rename is a migration
-// rather than an edit.
-const (
-	KindJira       Kind = "jira"
-	KindConfluence Kind = "confluence"
+// KindSSH signs short-lived certificates for agents to reach the company's
+// servers with and ingests nothing. The value is STORED, in the fleet's
+// coordination store and on the wire, so a rename is a migration rather than an
+// edit.
+const KindSSH Kind = "ssh"
 
-	// KindSSH signs short-lived certificates for agents to reach the
-	// company's servers with and ingests nothing.
-	KindSSH Kind = "ssh"
-
-	// KindAtlassian is the ORGANIZATION, not a third product. Jira and
-	// Confluence are sites this engine reads and writes as an account; this
-	// is where the account itself is created, which no site API can do. It
-	// reconciles identities and never ingests anything, so it has no
-	// inbound route of its own.
-	KindAtlassian Kind = "atlassian"
-)
-
-// Kinds is every surface this package knows, in the order an operator reads
-// them: the tracker and its wiki first, then observability, the edge, app
-// delivery, the cloud and servers. A stable order so a status listing does not
-// reshuffle between two reads of the same fleet.
-var Kinds = []Kind{
-	KindJira, KindConfluence,
-	KindSSH, KindAtlassian,
-}
-
-// ConvergeOrder is the order the reconcile loop VISITS surfaces in, which is
-// not the order an operator reads them.
-//
-// ONE REAL DEPENDENCY: Atlassian is where an agent's service account is
-// CREATED, and Jira and Confluence check for that account with the credential
-// it minted. In reading order both products run before the pass that creates
-// what they look for, and over a reconnect report `401 Action required` at
-// the third-party app until Atlassian's own pass has run.
-//
-// A separate value rather than a reordering of [Kinds], because the orders
-// answer different questions and would drift. A test pins them to the same
-// SET, so a surface added to one and forgotten in the other is caught.
-var ConvergeOrder = []Kind{
-	// THE ACCOUNTS FIRST, then the products that authenticate as them.
-	KindAtlassian, KindJira, KindConfluence,
-	KindSSH,
-}
+// Kinds is every surface this package knows of itself. A company's connections to installed modules are
+// surfaces beside these ([Options.Connections]).
+var Kinds = []Kind{KindSSH}
 
 // Valid reports whether k is a surface this build knows.
 //
@@ -164,7 +124,7 @@ type Ingress string
 
 const (
 	// IngressNone is a surface with no inbound address at all: it ingests
-	// nothing.
+	// nothing, as every surface of this build's own does.
 	// A base URL change cannot break it, so a moved address is not a
 	// finding and no address is recorded.
 	IngressNone Ingress = "none"
@@ -181,30 +141,3 @@ const (
 	// away from it only the operator can put it right.
 	IngressOperator Ingress = "operator"
 )
-
-// Ingress reports who maintains this surface's inbound address.
-//
-// Jira and Confluence expose an API for registering their delivery address, which
-// each pass uses. Atlassian, SSH and the other identity-only surfaces ingest
-// nothing, so none has an inbound address to go stale.
-func (k Kind) Ingress() Ingress {
-	switch k {
-	case KindJira, KindConfluence:
-		return IngressEngine
-	default:
-		return IngressNone
-	}
-}
-
-// Ingests reports whether anything ever arrives FROM this surface.
-//
-// NOT THE SAME QUESTION AS [Kind.Ingress]: that one says who keeps an inbound
-// address current, this one whether anything a surface sends is routed to a
-// seat, which is what "no parser turns deliveries into work" is judged on.
-// Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); SSH is likewise: credentials there are issued, and nothing it
-// sends is routed to a seat.
-func (k Kind) Ingests() bool {
-	return k != KindAtlassian &&
-		k != KindSSH
-}

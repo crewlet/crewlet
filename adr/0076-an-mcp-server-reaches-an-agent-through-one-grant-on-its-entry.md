@@ -6,7 +6,6 @@
   - `internal/config.TestASeatHoldsAServerOnlyThroughItsGrant`
   - `internal/config.TestAnMCPEnvBlockForAServerThatDoesNotReachItsSeatIsRefused`
   - `internal/config.TestAGrantNamesOnlyWhatTheChartHolds`
-  - `internal/config.TestAServerBoundToAVendorCredentialTakesNoAccess`
   - `internal/engine.TestASharedServersToolsReachOnlyTheSeatsItIsGrantedTo`
   - `internal/engine.TestAPerAgentServerStartsForTheSeatsItsGrantReaches`
   - `internal/engine.TestABoxIsGivenOnlyAServerItsSeatIsGranted`
@@ -31,18 +30,11 @@ is granted to and for no other. An executor box is given a server listed in
 `sandbox.mcp.servers` only where the seat is granted it. `Grants` is `Reach`
 on a server that is on: a server turned off keeps its grant and grants nobody.
 
-**A server reading each agent's own vendor credential is granted by the
-integration's lane** (`roles[].integrations.<lane>.enabled`) and takes no
-`access`. The lane is where the engine provisions, seals and binds each
-agent's credential for that vendor, so it is already the one switch for who
-acts there; a second one on the entry would let the two disagree.
-
 **`mcp_env` holds values and grants nothing.** A seat's block for a server
 that does not reach it, a unit's block for a server that reaches none of its
 own agents, and a box listing for a server the seat is not granted are refused
 by admission, so changing a grant fails the write that changes it rather than
-leaving a block that reads like a grant. The blocks the engine reads by their
-own name are the engine's as well as a server's and are not held to it.
+leaving a block that reads like a grant.
 
 **A grant names only what the chart holds**, matched exactly as `lead:` and
 `manages:` are: a unit's key, or an agent seat's handle. Removing a seat or a

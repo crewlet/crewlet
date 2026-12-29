@@ -5,8 +5,8 @@ default) or a **human teammate**. Human seats take part in the full hierarchy
 (manage agents, lead units, appear in rosters, be escalation targets) but are
 never run: no seat lease, no mailbox, no LLM.
 
-Agents already collaborate through human-native surfaces (a chat, Jira,
-Confluence, GitHub), so a human only needs to **exist in the model**: agents
+Agents already collaborate through human-native surfaces (a chat, a tracker,
+a wiki, GitHub), so a human only needs to **exist in the model**: agents
 know who they are, how to reach them and what to expect. Agents reach humans as
 they reach each other: their own colleague-surface tools, with an @-mention.
 **On those surfaces the engine never sends as itself**: there is no system bot.
@@ -33,7 +33,6 @@ units:
         responsibilities:
           - "Approvals and vendor decisions"
         contact:                  # how agents mention & reach her — optional
-          atlassian_account_id: 5b10ac8d-...   # one ID covers Jira + Confluence
           accounts:
             github: sarahchen   # by the connection's name
             slack: U0123456789
@@ -47,7 +46,6 @@ units:
 | Field | Required | Description |
 |-------|----------|-------------|
 | `kind: human` | yes | Marks the seat as human |
-| `contact.atlassian_account_id` | no | Atlassian Cloud account ID. One ID covers Jira assignments, Confluence `<ri:user>` mentions and webhook sender attribution on both |
 | `contact.accounts.<connection>` | no | The person's account at a connected [installed module](../getting-started/configuration.md#connecting-an-installed-module) that asks people for one, by the connection's name: sender attribution, and mentions where the module says how to write one. An account at a module is also the person's at each of its products that asks for none. Lowercased where the module says case makes no difference |
 | `email` | no | Indexed so a notification addressed to it resolves to the seat. **Not** a delivery channel: no agent has an email tool by default |
 | `availability` | no | Free text rendered into a lead's roster (timezone, hours, response expectations) |
@@ -56,11 +54,11 @@ units:
 
 **Every `contact` identity is optional** (they are how agents mention a person and how webhooks attribute activity). A person working only through the dashboard acts as their seat through the [identity directory](#acting-as-your-seat-on-the-dashboard-and-the-api); a seat with no `contact` block is legitimate. On the engine's [own chat](chatlet.md) a room addresses a person by seat handle, so a lead's roster gives each human report as `@handle` to mention or DM, unless the holder is [withheld](#a-suspended-holder-is-withdrawn-with-no-configuration-change). On a vendor's surface no agent can @-mention them: the roster tells agents to assign work in the tracker, and on a company that talks on a connected chat app whose module says how to mention people, the configuration names the seat in a **warning** at its `contact` (printed by `crewlet validate`, carried on every `/config` write's answer), which clears when a contact identity for a surface the company runs is added.
 
-**No two seats may claim one identity.** A duplicate fails silently (inbound routing registers it for *neither* seat, every org-chart walk answers the *first*), so validation rejects it. Validation compares values as written, a `${VAR}` reference as its own text; two *different* references resolving to one value pass it and are caught at contact registration, which registers the identity for neither seat and logs `human_contact_id_shared` naming both. Surrounding whitespace is never part of an identity, so the comparison ignores it on every field. Case is ignored where the app ignores it: such an account is lowercased before anything compares or routes on it. An Atlassian account ID is opaque and compared exactly: `Acc-1` and `acc-1` are two values.
+**No two seats may claim one identity.** A duplicate fails silently (inbound routing registers it for *neither* seat, every org-chart walk answers the *first*), so validation rejects it. Validation compares values as written, a `${VAR}` reference as its own text; two *different* references resolving to one value pass it and are caught at contact registration, which registers the identity for neither seat and logs `human_contact_id_shared` naming both. Surrounding whitespace is never part of an identity, so the comparison ignores it on every field. Case is ignored where the app ignores it: such an account is lowercased before anything compares or routes on it. Any other account is compared exactly: `Acc-1` and `acc-1` are two values.
 
 **An account at a connected app is judged by the change that writes it**: refused where two seats name it, where it doesn't look as the module says, and where nothing connected under that name asks people for an account. One that already stands is never refused for what became of its app, so a module can be updated, and a connection removed, whatever the seats keep. A document with no revision before it (a first import) is warned of each instead.
 
-Every `contact` field accepts a literal ID or exactly one whole-value `${VAR}` reference, such as `atlassian_account_id: "${ATLASSIAN_FOUNDER_ACCOUNT_ID}"`. Values are whitespace-stripped on normalization. A literal account of an app that ignores case is lowercased there; a reference is stored verbatim and its *resolved* value is lowercased. A reference with an unset variable still counts as declared (no unreachable-seat warning) but is omitted wherever consumed until it resolves, so raw `${VAR}` text is never emitted; the unresolved count is logged on every published company (`parties_indexed`, field `unresolved`). A value that *embeds* a `${VAR}` (`"acme-${SUFFIX}"`) is rejected at validation, since it would register an identity matching nobody. References resolve like every `${VAR}`: the [secret store](secret-store.md) first, then the node's environment, identically for sender attribution, the roster, `lookup_colleague` and the dashboard's colleague search.
+Every `contact` account accepts a literal ID or exactly one whole-value `${VAR}` reference, such as `slack: "${SLACK_FOUNDER_USER_ID}"`. Values are whitespace-stripped on normalization. A literal account of an app that ignores case is lowercased there; a reference is stored verbatim and its *resolved* value is lowercased. A reference with an unset variable still counts as declared (no unreachable-seat warning) but is omitted wherever consumed until it resolves, so raw `${VAR}` text is never emitted; the unresolved count is logged on every published company (`parties_indexed`, field `unresolved`). A value that *embeds* a `${VAR}` (`"acme-${SUFFIX}"`) is rejected at validation, since it would register an identity matching nobody. References resolve like every `${VAR}`: the [secret store](secret-store.md) first, then the node's environment, identically for sender attribution, the roster, `lookup_colleague` and the dashboard's colleague search.
 
 Human seats keep the descriptive fields (`title`, `goal`, `backstory`, `responsibilities`), rendered into an agent lead's roster as **routing context**, and the hierarchy fields (`manages`, unit `lead`). Every runtime-only field is **rejected at validation**, each named at its own key: `llm` and every per-phase `llm_*` chain, `sandbox`, `token_budget`, `workers`, `schedules`, `placement`, `integrations` (what an agent is on at), `project` and `space` (a tracker project and knowledge container a seat owns, written at the top of the seat, not under `integrations:`), `mcp_env` and `behavioral_guidelines`. A person acts on a code host as their own identity (their own token on Gitlet, their own account elsewhere), so a human seat also refuses a code access tier (`code`). That is an [admission rule](configuration.md#what-a-stored-revision-is-held-to): nothing running reads it off a human seat, so a revision being applied that carries one still runs, and the next write that keeps it is refused. `avatar` is refused too: a person is drawn as their initials. So is `email_budget`: only an agent has an [address](email.md#an-address) of its own. Conversely, `contact` or `availability` on an agent seat is refused with a hint to set `kind: human`.
 
@@ -164,7 +162,7 @@ Read and snooze marks are the `mark_inbox` tool (dashboard buttons through `/ope
 - **`## Human colleagues` contract block**: in the executor prompt *only when the org contains human seats*, the one place the prompt says how a person is worked with: seats marked (human) or **human teammate** are reached with a mention on the team's chat or a comment where the work lives, never by calling a [meet](meets.md), and handed work by assignment in the PM tool; they reply asynchronously, so leave full context and end the turn; their reply re-triggers you.
 - **`lookup_colleague`**: resolves agents *and* humans, by handle, name, title or a human's contact ID. A match renders name, handle, title, `kind` and resolved contact IDs, with how to mention a person at each connected app that says so; a human match adds that a person is reached with a mention, answers asynchronously, and that `call_meet` will not reach them. Ambiguous rows carry each candidate's kind. It renders no goal, background, responsibilities or availability, so a report learns what its **human lead** owns from the lead's messages (the roster renders only downward).
 - **A browser seat's instructions**: the handles of the people who lead the seat, whatever agents stand between. It asks them before it buys, signs up or posts anything on a page, and to act in its browser ([What the agent is told](code-sandbox.md#what-the-agent-is-told)).
-- **Sender attribution**: an inbound notification names its actor through the party registry, so a Jira comment from Sarah renders as `Sarah Chen (sarah-chen, human colleague)`, not an opaque account ID.
+- **Sender attribution**: an inbound notification names its actor through the party registry, so a comment from Sarah renders as `Sarah Chen (sarah-chen, human colleague)`, not an opaque account ID.
 
 ### A capped roster still names the people on it
 
@@ -186,7 +184,7 @@ Agent to human and back needs **no new machinery**: it is the existing inbound n
 
 ```mermaid
 flowchart TD
-    A["The agent mentions Sarah on Jira or writes to her in the chat<br/>(its own tools)"]
+    A["The agent mentions Sarah on an issue or writes to her in the chat<br/>(its own tools)"]
     B["Sarah reads it natively there<br/>(the engine forwards nothing)"]
     C["Sarah replies"]
     D["Webhook or chat event<br/>crewlet.notifications.inbound"]
@@ -199,7 +197,7 @@ flowchart TD
 
 Two consequences:
 
-1. **The engine never wakes a human seat.** A mailbox wakes an *agent* into a turn; a human has none. An inbound notification whose recipient resolves to a human seat is skipped at info level (`notification_skipped`, reason `human seat`), not warned about: the person is already notified natively where the work lives (a Jira assignment emails the assignee; a mention in a vendor's chat pings them). A schedule never fires into a human seat either. What the engine does tell a person about is its OWN tracker, Worklet: see [How a person learns they have work](#how-a-person-learns-they-have-work).
+1. **The engine never wakes a human seat.** A mailbox wakes an *agent* into a turn; a human has none. An inbound notification whose recipient resolves to a human seat is skipped at info level (`notification_skipped`, reason `human seat`), not warned about: the person is already notified natively where the work lives (a tracker emails the assignee; a mention in a vendor's chat pings them). A schedule never fires into a human seat either. What the engine does tell a person about is its OWN tracker, Worklet: see [How a person learns they have work](#how-a-person-learns-they-have-work).
 2. **Agents must never wait.** The turn model is asynchronous: prompts and tool errors steer the LLM to leave state on the surface and end the turn.
 
 **On Chatlet the first consequence holds but its reason does not.** Delivery is unchanged, but with `chat.backend: chatlet` there is no vendor to notify the person: the engine is where the conversation lives. A person mentioned in Chatlet is told [on a laptop or a phone](#on-a-laptop-or-a-phone) they turned notifications on in, and otherwise learns of it when they next open the dashboard, where they get an unread count and a mention feed.
@@ -209,7 +207,7 @@ Two consequences:
 
 A person hears about work from four places:
 
-- **The vendor where the work lives.** A Jira assignment emails the assignee, a mention in a vendor's chat pings them, a review request at a code host lands in their inbox there. The engine forwards none of it.
+- **The vendor where the work lives.** A connected tracker emails the assignee, a mention in a vendor's chat pings them, a review request at a code host lands in their inbox there. The engine forwards none of it.
 - **The engine's own inbox.** Every change to the [Worklet](task-engine.md) writes a notice to each person it concerns, under the one reason that routed it (`assignee`, `mention`, `blocking`, …); so does every record about a change on [Gitlet](gitlet.md) (`mention`, `review_requested`, `changes_requested`, …). The two are **one inbox**: the `inbox` question (`GET /inbox`) and the dashboard's Inbox interleave every native domain's notices by time. It opens to **every signed-in person**, with no app; whose inbox it is is the composed question's rule: your own or a report's you lead. Each domain's notices are then read under its own permission:
   - Worklet's with the `worklet` app (the `work_inbox` question, which stays Worklet's own).
   - Gitlet's with the `gitlet` app, held to your grant on each change's repository (holding the app means holding it on every repository). Somebody without Gitlet is listed, counted and pushed no code notice, and marks none; the notices are still written and appear once an administrator gives them Gitlet ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)).
@@ -297,7 +295,7 @@ A human seat is the natural **terminus** of an escalation chain, and an agent re
 
 - **A vendor's chat**: the agent writes to the human's account there with its own chat tool. The engine never names the tool; prompts describe the *capability* and the LLM picks the match from its catalogue (see [Tool Capabilities](tool-capabilities.md)). The reply lands on the agent's own account and re-enters through the normal inbound pipeline, so it goes back to the asking agent.
 - **The engine's own chat**: the agent opens a direct conversation with `send_dm`, or names the person by handle in a room with `post_message`. The reply is a record on the chat log, and the wake it derives goes back to the agent it answers.
-- **Jira / Confluence / GitHub**: the agent comments / requests review with its own tools and the mention markup; the target is the artifact (issue / page / PR), the human is mentioned in the body.
+- **A tracker, a wiki or a code host**: the agent comments / requests review with its own tools and the mention markup; the target is the artifact (issue / page / PR), the human is mentioned in the body.
 - **A person is never called into a meet.** `call_meet` refuses a human seat: a person is asked on the work, as above ([Meets](meets.md#calling-a-meet)). One who reads a meet may [speak in it](meets.md#steering-a-meet), and nobody waits for them there.
 
 When a turn only discovers it needs a human at review, the reviewer returns `self_iterate` with a note, and the executor's next round makes the mention. Once it has gone out the reviewer ends the turn `done`: the human's reply re-triggers the agent. If the agent **can't reach the human** (no chat tool, or the human has no contact ID on the vendor surface it would mention them on; the engine's own chat needs none), that is a gap to close: give the agent the tool, or route the work through a colleague who has it. A human with no contact ID at all is legitimate: a person who works only through the dashboard. On a company that talks on a vendor's chat the configuration warns at the seat's `contact`, and about a seat whose only ids are for other surfaces (an account at a code host reaches nobody in a chat room): the roster tells a lead to hand them work by assigning it in the tracker, and an account there is what to add the day they join it. On the engine's own chat nothing warns, since the person reads the rooms on the dashboard as their seat. The engine never manufactures a sender: there is no "Crewlet" DM and no engine-side fallback.
@@ -317,17 +315,15 @@ roles:
     manages: [ceo]            # handles: top agents only — lead inheritance
                               # does the rest
     contact:
-      accounts:
-        slack: U0FOUNDER       # by the connection's name
-      atlassian_account_id: 5b10ac8d-...
-      accounts:
-        github: janedoe     # a connected module that asks for one
+      accounts:             # at each connected module that asks for one,
+        slack: U0FOUNDER    #   by the connection's name
+        github: janedoe
 ```
 
 With no further config:
 
-- Top agents' prompts read `Reports to: Jane Founder (human)`, so manager handoffs from them end at a person instead of `None (top-level)`. A stuck CEO writes to you in the chat or mentions you on Jira with its own tools, and your reply re-triggers it.
-- Your activity in the chat, on Jira and at a connected app is attributed by name, so agents know when the founder is speaking.
+- Top agents' prompts read `Reports to: Jane Founder (human)`, so manager handoffs from them end at a person instead of `None (top-level)`. A stuck CEO writes to you in the chat or mentions you on an issue with its own tools, and your reply re-triggers it.
+- Your activity in the chat and at a connected app is attributed by name, so agents know when the founder is speaking.
 - DACI: the Approver is "the driver's manager", so you are the approver of last resort for top-level decisions.
 
 Three things to keep in mind:
@@ -398,4 +394,4 @@ A seat with two holders (a duplicate only a restore can produce) is withheld if 
 
 **What agents are shown follows the same reading.** Every turn pins the registry's reading beside its org, so a lead's roster renders a withheld seat, one with no `contact` block included, with no identity (only that the person cannot be reached on any chat or code-host account right now, and that work for the seat goes in the tracker), and `lookup_colleague` neither prints their accounts nor resolves an id copied from one. Neither says *why*: a person's standing is not an agent's business. The seat stays a colleague: a mention, a hand-off and an assigned work item all still name it.
 
-External-ID resolution is plain index lookups, since it runs on every inbound notification for sender attribution. On each surface it consults two namespaces, the surface's own (a human's account ID under `jira`) and the companion bot namespace (an agent's account under `jira__bot`). Both hold the ID an event names its sender by, and nothing else: a lookup is never handed a username. A connected module's surface is its connection's name. An account the engine signs in as for an agent there is that agent's, whatever a person's seat says (`human_contact_id_conflict`).
+External-ID resolution is plain index lookups, since it runs on every inbound notification for sender attribution. On each surface it consults two namespaces, the surface's own (a human's account ID under `github`) and the companion bot namespace (an agent's account under `github__bot`). Both hold the ID an event names its sender by, and nothing else: a lookup is never handed a username. A connected module's surface is its connection's name. An account the engine signs in as for an agent there is that agent's, whatever a person's seat says (`human_contact_id_conflict`).

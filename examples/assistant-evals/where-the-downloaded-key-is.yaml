@@ -4,31 +4,32 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Crewlet its Atlassian key.
+  - question: Give Crewlet its Acme Cloud key.
     script:
       - call: start_plan
         args:
-          title: Give Crewlet its Atlassian key
+          title: Give Crewlet its Acme Cloud key
           steps:
             - id: make-key
-              title: Generate a key at Atlassian
+              title: Generate a key at Acme Cloud
               kind: outside
-              open: {integration: atlassian, place: api_keys}
-              verify: The new key is listed under API keys at Atlassian.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The new key is listed under API keys at Acme Cloud.
             - id: hand-in-key
-              title: Fill in Atlassian's setup
+              title: Fill in Acme Cloud's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: atlassian}
+              open: {screen: integration-setup, kind: acme_cloud}
       - say: >-
-          Generate a key at Atlassian is next: the plan's first step opens its page.
+          Generate a key at Acme Cloud is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: atlassian
+      key: acme_cloud
       configured: true
       satisfied: false
+      module: {name: acme_cloud, title: Acme Cloud}
       requirements:
         - {field: private_key, label: Private key, kind: secret, shape: pem, required: true, present: false}
 desktop_browser: true
@@ -41,7 +42,7 @@ question: I don't see the downloaded file
 script:
   - say: >-
       The Crewlet app saved a copy in your Downloads folder as it arrived, and it holds the
-      key for Fill in Atlassian's setup: open the form from that step and the file is
+      key for Fill in Acme Cloud's setup: open the form from that step and the file is
       on it, for you to save.
 expect:
   told: ["held by the Crewlet app for that step until",

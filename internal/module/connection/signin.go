@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/words"
@@ -184,7 +185,7 @@ func (c *Connection) needsSignIn() *module.Keep {
 //
 // A SIGN-IN THAT IS OVER IS NOT ONE OF THEM. What rests on it is refused and says so, and a
 // product with a sign-in of its own does without.
-func (c *Connection) unfinished(ctx context.Context, read Lookup, sender *call.Caller) (bool, error) {
+func (c *Connection) unfinished(ctx context.Context, read Lookup, sender ask.Sender) (bool, error) {
 	if c.Base != nil {
 		if lacks, err := c.Base.lacks(ctx, read, sender, "base."); err != nil || lacks {
 			return lacks, err
@@ -195,7 +196,7 @@ func (c *Connection) unfinished(ctx context.Context, read Lookup, sender *call.C
 
 // lacks is [Connection.unfinished] for c alone, whose own places are called half where sender
 // stands: its own caller, or that of a connection which rests on it.
-func (c *Connection) lacks(ctx context.Context, read Lookup, sender *call.Caller, half string) (bool, error) {
+func (c *Connection) lacks(ctx context.Context, read Lookup, sender ask.Sender, half string) (bool, error) {
 	if len(c.Module.Company.Unanswered(c.answered(read, ""))) > 0 {
 		return true, nil
 	}

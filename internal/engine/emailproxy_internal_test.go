@@ -244,7 +244,7 @@ func TestAHealthCheckCountsForNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 		e.email.server.state = coord.MailOpen
-		e.email.entrance.at = &emailListener{} // open, so that its test tries no port
+		e.email.entrance.at = &emailListener{door: door.New(e.emailDoorOptions(newSharedBook()))} // open, so that its test tries no port
 		var err error
 		if e.metrics, err = metrics.New(); err != nil {
 			t.Fatal(err)

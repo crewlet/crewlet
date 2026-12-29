@@ -325,8 +325,8 @@ const WriterSeparator = " by "
 // first-party notice's writer by the kind its record names (a seat by its
 // handle, a credential acting as no seat by its login, the engine as itself;
 // an agent's or the engine's writer also names whom it wrote for), and anything
-// else by the actor every parser stamps ([ActorField]), else its sender. Empty
-// for an event that is no external notification.
+// else by the id of whoever caused it ([CausedBy]). Empty for an event that is no
+// external notification.
 //
 // THE SAME IDENTITY THE TURN IS THEN WORKED FOR: the requester a turn's reads
 // are decided for is composed from these fields (the engine's turnRequesters,
@@ -351,11 +351,10 @@ func writerOf(ev *events.Event) string {
 			return "system" + forOf(w)
 		}
 	}
-	if actor := strings.TrimSpace(n.Metadata[ActorField]); actor != "" {
-		return "actor:" + url.PathEscape(actor)
-	}
-	if sender := strings.TrimSpace(n.Sender); sender != "" {
-		return "sender:" + url.PathEscape(sender)
+	// A VENDOR'S NOTICE BY WHOSE WORDS ITS WRITER WORKED WITH TOO ([types.ExternalNotification.SentFor]):
+	// a turn has the words of every message in it, or of none.
+	if sender := CausedBy(n.Sender, n.Metadata); sender != "" {
+		return "sender:" + url.PathEscape(sender) + WorkingForKey(n.SentFor)
 	}
 	return ""
 }
@@ -383,8 +382,8 @@ func forOf(w *types.NotificationWriter) string {
 
 // WorkingForKey is whom a write was made for as the partition keys it: empty
 // for nobody, else [ForSeparator] and the WHOLE carrier: its kind, the seat or
-// login, a credential's apps, and a seat's pin (ADR-0109) after a colon, so two
-// writes for one seat under two pins, or for two outsiders, wake two turns.
+// login, a credential's apps, a seat's pin (ADR-0109) after a colon, and whose
+// words it came with after a semicolon: each parts two turns.
 //
 // THE ONE SPELLING: readers that compare carriers (an edit's worked-through
 // mark, the drop of an edit's wake) must agree with the partition, so apps and
@@ -397,16 +396,20 @@ func WorkingForKey(c *types.WorkingFor) string {
 	if c == nil {
 		return ""
 	}
+	words := ""
+	if c.WordsOf != "" {
+		words = ";words:" + url.PathEscape(c.WordsOf)
+	}
 	switch c.Kind {
 	case types.WorkingForSeat:
-		return ForSeparator + "seat:" + url.PathEscape(strings.TrimSpace(c.Seat)) + types.PinKey(c.Grants)
+		return ForSeparator + "seat:" + url.PathEscape(strings.TrimSpace(c.Seat)) + types.PinKey(c.Grants) + words
 	case types.WorkingForCredential:
 		return ForSeparator + "login:" + url.PathEscape(strings.TrimSpace(c.Login)) + ":" +
-			types.SpellGrants(knownApps(c.Apps))
+			types.SpellGrants(knownApps(c.Apps)) + words
 	case types.WorkingForOutsider:
 		return ForSeparator + "outsider:" + url.PathEscape(strings.TrimSpace(c.Login))
 	}
-	return ForSeparator + url.PathEscape(string(c.Kind))
+	return ForSeparator + url.PathEscape(string(c.Kind)) + words
 }
 
 // KeyOfAll is the partition key for a whole partition: the key its events

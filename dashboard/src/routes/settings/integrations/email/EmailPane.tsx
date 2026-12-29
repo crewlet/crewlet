@@ -561,7 +561,7 @@ function waitingWords(status: EmailStatusAnswer, standing: Standing): string[] {
     return ["Each mail server tests itself now, which takes a minute or two."];
   if (!opened)
     return [
-      "No server takes email now, and what your agents write waits. " +
+      `No server takes email now, and what your agents write ${sends ? "leaves all the same" : "waits"}. ` +
         "Each opens its door by itself when its tests say yes.",
       DOOR_OPENS,
     ];

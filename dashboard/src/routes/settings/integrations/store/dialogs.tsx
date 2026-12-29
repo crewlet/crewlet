@@ -94,7 +94,7 @@ export function InstallDialog({
               : "It takes the place of the one added as a file."}
           </p>
         )}
-        {!same && !nothingNew && <Asks asks={offer.new} also={was !== null} />}
+        {!same && !nothingNew && <Asks asks={offer.new} title={m.title} also={was !== null} />}
         {!same && was !== null && !nothingNew && (
           <p className="t-caption">The rest stays as you agreed to it.</p>
         )}

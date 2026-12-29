@@ -771,7 +771,7 @@ describe("a message's links", () => {
 
   // A CODE HOST WHOSE ROW NAMES NO OWNERS VOUCHES FOR NONE, so an address under
   // the company's own organization opens nothing there either, while one on
-  // the company's Jira opens as rebuilt.
+  // the company's tracker opens as rebuilt.
   //
   // Mutation: have `ownsPath` answer true, and the pull request is a
   // control.
@@ -779,7 +779,17 @@ describe("a message's links", () => {
     const pull = "https://github.com/acme/backend/pull/14";
     saying([pull, "https://acme.atlassian.net/browse/GP-1?focus=1"]);
     mountLinked({
-      hosts: [githubHost(), { kind: "jira", url: "https://acme.atlassian.net" }],
+      hosts: [
+        githubHost(),
+        {
+          url: "https://acme.atlassian.net",
+          app: {
+            title: "Acme Tracker",
+            logo: "<svg/>",
+            forms: [{ address: "https://acme.atlassian.net/browse/{key}", shown: "{key}" }],
+          },
+        },
+      ],
     });
     expect(await linked()).toEqual(["https://acme.atlassian.net/browse/GP-1"]);
     const found = await row();

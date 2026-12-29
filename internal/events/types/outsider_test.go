@@ -3,6 +3,7 @@ package types_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -117,6 +118,146 @@ func TestWorkAnEmailStartedAsksNobody(t *testing.T) {
 	} {
 		if got := types.AsksNobody(tc.conversation, tc.w); got != tc.want {
 			t.Errorf("%s asks nobody: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// WHOSE WORDS WORK CAME WITH IS ONE QUESTION WITH ONE ANSWER, for work that is an outsider's own and
+// for work of somebody else's that came with theirs: the thread they wrote in. What a build can't read
+// there, and an outsider of no thread, are words too, and work that names none has none.
+//
+// Mutation: read the field alone, and an outsider's own work has nobody's words; or take only a
+// thread for words, and a carrier that can't tell has none.
+func TestWhoseWordsWorkCameWithHasOneAnswer(t *testing.T) {
+	t.Parallel()
+	thread := uuid.New()
+	words := types.EmailConversation(thread)
+	for name, tc := range map[string]struct {
+		w    *types.WorkingFor
+		of   string
+		came bool
+	}{
+		"nobody's":                       {nil, "", false},
+		"a colleague's":                  {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}, "", false},
+		"a stranger's":                   {&types.WorkingFor{Kind: types.WorkingForStranger}, "", false},
+		"an outsider's":                  {types.OutsiderOf(thread), words, true},
+		"an outsider's of no thread":     {&types.WorkingFor{Kind: types.WorkingForOutsider}, types.WordsUntold, true},
+		"a colleague's with their words": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", WordsOf: words}, words, true},
+		"one that can't be told": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", WordsOf: types.WordsUntold},
+			types.WordsUntold, true},
+		"one this build can't read": {&types.WorkingFor{Kind: types.WorkingForStranger, WordsOf: "guest:7"}, "guest:7", true},
+	} {
+		if of, came := tc.w.OutsidersWords(); of != tc.of || came != tc.came {
+			t.Errorf("work that is %s came with the words of %q (%v), want %q (%v)", name, of, came, tc.of, tc.came)
+		}
+	}
+}
+
+// THE WORDS STAND BESIDE WHOM THE WORK IS FOR AND TAKE NOTHING FROM IT: her seat, her bound and her
+// pin stay, a seat's own work names that seat, an outsider's names them once, and whoever a faulty pin
+// leaves a stranger has the words still. Taken off again, whom the work is for is what it was.
+//
+// Mutation: make the whole work the outsider's, and the colleague can't be asked in it any more; drop
+// the words with a faulty pin, and a node that writes one rids a carrier of them.
+func TestWordsStandBesideWhomTheWorkIsFor(t *testing.T) {
+	t.Parallel()
+	thread := uuid.New()
+	words := types.EmailConversation(thread)
+	held := []iam.Grant{iam.GrantWorklet}
+	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
+	with := types.WithWords(ada, "maya", words)
+	if with.Seat != "ada" || !types.SamePin(with.Pin(), ada.Pin()) || with.WordsOf != words || ada.WordsOf != "" {
+		t.Errorf("ada's work with an outsider's words is %+v, and hers was changed to %+v", with, ada)
+	}
+	if as := types.ActingAs("maya", "", "", nil, with); as.Kind != types.ActsAsSeat || as.Seat != "ada" {
+		t.Errorf("ada's work with an outsider's words acts as %+v, want for ada", as)
+	}
+	if got := with.WithoutWords(); got.WordsOf != "" || got.Seat != "ada" || with.WordsOf != words {
+		t.Errorf("without the words the work is %+v, and it was changed to %+v", got, with)
+	}
+	own := types.WithWords(nil, "maya", words)
+	if as := types.ActingAs("maya", "", "", nil, own); own.Kind != types.WorkingForSeat || as.Kind != types.ActsAsNobody {
+		t.Errorf("maya's own work with an outsider's words is %+v and acts as %+v, want her own", own, as)
+	}
+	if got := types.WithWords(nil, "maya", ""); got != nil {
+		t.Errorf("maya's own work with nobody's words is carried as %+v", got)
+	}
+	theirs := types.OutsiderOf(thread)
+	if got := types.WithWords(theirs, "maya", types.WordsUntold); !reflect.DeepEqual(got, types.OutsiderOf(thread)) {
+		t.Errorf("an outsider's own work is %+v, want them named once", got)
+	}
+	faulty := with.Clone()
+	faulty.Grants = &[]iam.Grant{iam.GrantAdmin}
+	if got := faulty.Kept(); got.Kind != types.WorkingForStranger || got.WordsOf != words {
+		t.Errorf("a faulty pin leaves %+v, want a stranger with the words", got)
+	}
+	encoded, err := json.Marshal(own)
+	if want := `{"kind":"seat","seat":"maya","words_of":"` + words + `"}`; err != nil || string(encoded) != want {
+		t.Errorf("the carrier is %s (%v), want %s", encoded, err, want)
+	}
+	// SHE CAN BE ASKED IN IT, which an outsider's work may not.
+	if types.AsksNobody("worklet:t-1", with) || !types.AsksNobody("worklet:t-1", theirs) {
+		t.Error("work for ada that came with an outsider's words asks nobody, or the outsider's own asks")
+	}
+}
+
+// WORK THAT AN OUTSIDER'S WORDS CAME WITH IS TOLD APART FROM A RUN WITHOUT THEM: in that run they
+// would stand beside what one of the company's people ordered. The outsider's own work is as much
+// that as work that came with their words, one outsider's are not another's, and work with nobody's
+// brings none to any run.
+//
+// Mutations, each red: let words into a run that has none; take any words for the run's own.
+func TestAnOutsidersWordsAreBroughtOnlyWhereTheyAre(t *testing.T) {
+	t.Parallel()
+	one, two := uuid.New(), uuid.New()
+	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	with := func(of string) *types.WorkingFor { return types.WithWords(ada, "maya", of) }
+	ones, untold := types.EmailConversation(one), types.WordsUntold
+	for name, tc := range map[string]struct {
+		wake, run *types.WorkingFor
+		brings    bool
+	}{
+		"nobody's to nobody's":              {nil, nil, false},
+		"ada's to ada's":                    {ada, ada, false},
+		"ada's to one with words":           {ada, with(ones), false},
+		"words to ada's":                    {with(ones), ada, true},
+		"words to nobody's":                 {with(ones), nil, true},
+		"words to their own":                {with(ones), with(ones), false},
+		"words to the outsider's own":       {with(ones), types.OutsiderOf(one), false},
+		"another's words":                   {with(types.EmailConversation(two)), with(ones), true},
+		"an outsider's work to ada's":       {types.OutsiderOf(one), ada, true},
+		"what can't be told to ada's":       {with(untold), ada, true},
+		"what can't be told to a known one": {with(untold), with(ones), true},
+		"what can't be told to the same":    {with(untold), with(untold), false},
+	} {
+		if got := tc.wake.BringsWordsTo(tc.run); got != tc.brings {
+			t.Errorf("%s: brings words %v, want %v", name, got, tc.brings)
+		}
+	}
+}
+
+// A CARRIER SAYS WHOSE WORDS IN ONE SPELLING: an email thread's, or that it can't be told, beside
+// whom the work is for and never beside an outsider. A surface that bounds what a carrier takes
+// asks this, so nobody writes a sentence into it.
+//
+// Mutation: admit any text, and the address passes.
+func TestACarrierSaysWhoseWordsInOneSpelling(t *testing.T) {
+	t.Parallel()
+	thread := uuid.New()
+	for name, tc := range map[string]struct {
+		w    types.WorkingFor
+		fine bool
+	}{
+		"nobody's":              {types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}, true},
+		"a thread's":            {types.WorkingFor{Kind: types.WorkingForSeat, WordsOf: types.EmailConversation(thread)}, true},
+		"untold":                {types.WorkingFor{Kind: types.WorkingForCredential, WordsOf: types.WordsUntold}, true},
+		"an address":            {types.WorkingFor{Kind: types.WorkingForSeat, WordsOf: "email:bob@example.com"}, false},
+		"an outsider's":         {*types.OutsiderOf(thread), true},
+		"an outsider's, twice":  {types.WorkingFor{Kind: types.WorkingForOutsider, WordsOf: types.EmailConversation(thread)}, false},
+		"an outsider's, untold": {types.WorkingFor{Kind: types.WorkingForOutsider, WordsOf: types.WordsUntold}, false},
+	} {
+		if got := tc.w.SpellsWords(); got != tc.fine {
+			t.Errorf("a carrier with %s words is spelled right %v, want %v", name, got, tc.fine)
 		}
 	}
 }

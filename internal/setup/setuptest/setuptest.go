@@ -36,7 +36,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -54,9 +53,8 @@ type Vendor struct {
 	// App is the vendor's name as a person reads it.
 	App string
 
-	// Requirements is every requirement the vendor's forms offer: both
-	// Atlassian deployments where they differ, and a seat's list where the
-	// credential lives on a seat.
+	// Requirements is every requirement the vendor's forms offer, and a seat's
+	// list where the credential lives on a seat.
 	Requirements []setup.Requirement
 
 	// Probe builds the vendor's probe reaching srv.
@@ -66,9 +64,6 @@ type Vendor struct {
 	// instance address, a region, a companion key. The suite answers the
 	// credential under check itself.
 	Values func(srv *httptest.Server) map[string]string
-
-	// Declared is the Atlassian deployment a check is made under.
-	Declared atlassianhost.Deployment
 
 	// Accept, Refuse and Outage answer every request a check makes: the
 	// vendor accepting the credential, refusing it the way this vendor
@@ -148,7 +143,6 @@ func check(t TB, v Vendor, field string, h http.HandlerFunc, gone bool) (setup.V
 			}
 			return values[name]
 		},
-		Declared: v.Declared,
 	})
 	if err == nil {
 		sentence(t, v.App, field, verdict)

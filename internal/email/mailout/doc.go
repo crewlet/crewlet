@@ -35,16 +35,17 @@
 //
 // NOTHING IS QUOTED OF THE EMAIL THAT IT ANSWERS. The check reads all that the agent wrote, and
 // is not shown that email, so whoever wrote it does not talk to the check through this package.
-// Only their subject goes back to them, and the check is not shown that either.
+// Only an answer has their subject, and the check is not shown that either.
 //
 // # Bytes
 //
 // THE SAME EMAIL IS THE SAME BYTES each time it is composed: its date is the email's own
-// and not the clock's, and its Message-ID is made of the email's id. So the check has read
-// what leaves, and a second copy is known for one by its Message-ID.
+// and not the clock's, and its Message-ID is made of the email's id. So a second copy is known for
+// one by its Message-ID.
 //
-// The words arrive as they were written, but for control characters and the signs that nobody
-// sees and no alphabet or emoji needs, which could carry something past everybody's eyes.
+// The words arrive as they were given. They have the one form of an agent's words by then
+// ([mailtext.PlainText]), and [Compose] refuses any other: the rules, the check and the book have
+// read them before it, and what it would change they had read as something else.
 //
 // It is plain text, UTF-8 in quoted-printable, so what goes over the wire is ASCII in short
 // lines that no server on the way has a reason to change. A changed byte breaks the
@@ -61,7 +62,10 @@
 // There is one receiver.
 //
 // The engine's own fixed sentence is an automatic reply and says so (RFC 3834), and has no
-// return address, so two machines that answer each other stop at the first answer.
+// return address, so two machines that answer each other stop at the first answer. NO CHECK READS IT, SO
+// IT HAS NO WORD THAT SOMEBODY OUTSIDE WROTE. That is why its subject is the engine's own, where section
+// 3.1.5 there has an automatic reply repeat the one that it answers. The ids of the messages before it
+// keep it in its thread.
 //
 // # The signature
 //

@@ -85,7 +85,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -253,17 +252,6 @@ type Requirement struct {
 	// integration and still be what you are asked for when you press Connect.
 	Connect bool `json:"connect,omitempty"`
 
-	// Shared marks a value that is ONE value across every surface of its
-	// tool, so the form asks for it once and writes it to all of them.
-	//
-	// Atlassian is why: Jira and Confluence are two config blocks but one
-	// account and site (email, API token, cloud id, link address), and asking
-	// twice invites two answers to one question.
-	//
-	// NOT "has the same field name": Jira's and Confluence's `url` are
-	// different addresses, which is why this is declared, not inferred.
-	Shared bool `json:"shared,omitempty"`
-
 	// Hidden marks a value the form writes without asking for it.
 	//
 	// The `enabled` toggle on every inbound app is the case: connecting an
@@ -393,8 +381,8 @@ type Requirement struct {
 	// company-wide one.
 	//
 	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide path is
-	// absolute (`integrations.jira.token`); a per-seat one is RELATIVE TO THE
-	// SEAT (`mcp_env.atlassian.JIRA_API_TOKEN`), because a seat is addressed by
+	// absolute (`integrations.desk.token`); a per-seat one is RELATIVE TO THE
+	// SEAT (`integrations.desk.token`), because a seat is addressed by
 	// its handle rather than by its position, and a merge patch cannot reach a
 	// list element without replacing the whole list. So a per-seat write goes
 	// through the entity route instead, where the handle IS the address.
@@ -417,9 +405,8 @@ type Requirement struct {
 	// is NOT a credential.
 	//
 	// A REFERENCE IS NOT AN ADDRESS, and a form builds links from these
-	// values: the per-organization Atlassian API keys link, built from the
-	// literal "${ATLASSIAN_ORG_ID}", opened a page for an organization of that
-	// name.
+	// values: a link to an organization's own page, built from the literal
+	// "${DESK_ORG}", opens one for an organization of that name.
 	//
 	// NEVER SET FOR A CREDENTIAL. [FillEffective] is the only writer: a
 	// secret's resolved value has no path onto this wire.
@@ -482,7 +469,7 @@ func FillEffective(reqs []Requirement, resolve func(string) (string, bool)) {
 // for plain settings, already readable through GET /config.
 //
 // A CREDENTIAL'S REFERENCE IS NOT THE CREDENTIAL, and is the one thing a
-// secret field may carry back: `${JIRA_TOKEN}` is a NAME, already visible
+// secret field may carry back: `${DESK_TOKEN}` is a NAME, already visible
 // there. A LITERAL in the same position never leaves. A METHOD ON THE TYPE, so
 // no caller can serialise a Requirement any other way.
 func (r Requirement) MarshalJSON() ([]byte, error) {
@@ -705,7 +692,7 @@ func PointerFor(kind integration.Kind, r Requirement, current string) (name stri
 		}
 		return derived, true, nil
 	}
-	if existing, ok := provision.SoleVar(current); ok {
+	if existing, ok := envref.Whole(current); ok {
 		return existing, false, nil
 	}
 	return "", false, &ErrLiteralInConfig{Path: r.ConfigPath}
@@ -793,10 +780,8 @@ func (k Kind) Tight() bool {
 // the store, anything else as written.
 //
 // For the DERIVATIONS a form makes from a value rather than for the value
-// itself. Jira's and Confluence's forms decide which deployment they are
-// looking at from the site address, and a reference is not an address: read
-// literally, `${JIRA_URL}` has no `.atlassian.net` in it, so a Cloud site
-// configured through the store was offered a Data Center's fields.
+// itself: a reference is not an address, so nothing can be read off
+// `${DESK_URL}` as it is written.
 func Deref(value string, resolve func(string) (string, bool)) string {
 	value = strings.TrimSpace(value)
 	name, isRef := envref.Whole(value)

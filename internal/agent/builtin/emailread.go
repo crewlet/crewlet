@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -273,7 +274,7 @@ func asRead(m email.Message) emailRead {
 	case email.StateUndelivered:
 		e.Stands = "it did not arrive"
 	case email.StateUnsure:
-		e.Stands = "it may have arrived, and nobody can tell"
+		e.Stands = "it may have arrived, and nobody can tell: " + emailwake.Taken(email.Standing{Reason: m.Reason})
 	case email.StateAccepted, email.StateHanded:
 		if e.Stands = "it needs no answer"; m.Party.Who.Program() {
 			break

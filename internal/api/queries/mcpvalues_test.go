@@ -24,7 +24,6 @@ func TestAValuesStateIsWhatTheStoreHoldsByName(t *testing.T) {
 		{Key: "X-Team", As: config.MCPValueHeader, Variable: "TEAM", Reads: []string{"TEAM"}, Optional: true},
 		{Key: "X-Region", As: config.MCPValueHeader},
 		{Key: "X-Pair", As: config.MCPValueHeader, Reads: []string{"ORG", "TEAM"}},
-		{Key: "Private-Token", As: config.MCPValueHeader, BoundBy: "gitlab"},
 	}
 	got := queries.MCPValuesOf(keys, rows)
 	if len(got) != len(keys) {
@@ -32,7 +31,7 @@ func TestAValuesStateIsWhatTheStoreHoldsByName(t *testing.T) {
 	}
 	stored := got[0]
 	if !stored.Set || stored.StoredAt == nil || !stored.StoredAt.Equal(at) || stored.StoredBy == nil ||
-		*stored.StoredBy != "jane.doe" || stored.BoundBy != nil {
+		*stored.StoredBy != "jane.doe" {
 		t.Errorf("a stored value = %+v", stored)
 	}
 	if got[1].Set || got[1].StoredAt != nil || !got[1].Optional {
@@ -43,9 +42,6 @@ func TestAValuesStateIsWhatTheStoreHoldsByName(t *testing.T) {
 	}
 	if got[3].Set {
 		t.Errorf("a key reading a held and an unheld variable = %+v, want it unset", got[3])
-	}
-	if bound := got[4]; bound.Set || bound.BoundBy == nil || *bound.BoundBy != "gitlab" {
-		t.Errorf("a bound key = %+v, want it the integration's and unset at the server's level", bound)
 	}
 	if empty := queries.MCPValuesOf(nil, rows); empty == nil || len(empty) != 0 {
 		t.Errorf("no keys = %#v, want an empty list", empty)

@@ -614,7 +614,8 @@ func TestTheReasonIsNeverAnotherServersWords(t *testing.T) {
 
 // WHATEVER BECAME OF ITS EMAIL, the agent is told so, why, to whom it went and what to do now,
 // with its own words below and nothing about who might be waiting where nobody is. Each reason has
-// words of its own, and none that is no fault of the words has the agent leave the email be.
+// words of its own, and none that is no fault of the words has the agent leave the email be. Where a
+// copy may have arrived it is never to write the same again, whatever keeps the next one from going.
 //
 // Mutation: leave a reason out of the words for why, or of those for what to do.
 func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
@@ -623,7 +624,8 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 		email.StateStopped: {book.ReasonStopped, book.ReasonSilent, book.ReasonBroken, book.ReasonLeft, book.ReasonUnread, "450 later"},
 		email.StateUndelivered: {book.ReasonGone, book.ReasonFull, book.ReasonSpam, book.ReasonUnsaid, book.ReasonTries, book.ReasonUnfit,
 			"450 later"},
-		email.StateUnsure:  {""},
+		email.StateUnsure: {book.ReasonTwice, book.ReasonTries, book.ReasonGone, book.ReasonUnfit, book.ReasonLeft, book.ReasonUnread,
+			book.ReasonDomain, "450 later"},
 		email.StateDropped: {book.ReasonDomain},
 	}
 	next := map[string]string{book.ReasonStopped: "do not write the same again", book.ReasonGone: "nobody writes to this address again."}
@@ -668,8 +670,15 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 				t.Errorf("%s: %q and %q have the same sentence %q", state, reason, other, why)
 			}
 			said[why] = reason
-			if do := lineOf(before, "- **What to do:** "); !strings.HasPrefix(do, next[reason]) {
-				t.Errorf("%s, %s: the agent is to %q, want %q", state, reason, do, next[reason])
+			want := next[reason]
+			if state == email.StateUnsure && reason != book.ReasonGone { // whatever keeps the next copy, they may have this one
+				if want = "it is not sent "; !strings.Contains(before, "Do not write the same again, since they may have it") ||
+					strings.Count(before, want) != 1 {
+					t.Errorf("unsure, %s: the agent is not told once to leave it at that:\n%s", reason, before)
+				}
+			}
+			if do := lineOf(before, "- **What to do:** "); !strings.HasPrefix(do, want) {
+				t.Errorf("%s, %s: the agent is to %q, want %q", state, reason, do, want)
 			}
 			asked := state == email.StateRewrite
 			if strings.Contains(before, "Nobody gets it until you do.") != asked || strings.Contains(before, "`"+toolname.SendEmail+"`") != asked {
@@ -903,7 +912,9 @@ func TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt(t *testing.T) {
 		"the colleague has left":         {email.StateStopped, book.ReasonLeft, true, true, "if somebody else looks after it now, write to them, with `to`."},
 		"their inbox is full":            {email.StateUndelivered, book.ReasonFull, false, true, "it is not sent again."},
 		"it is taken for spam":           {email.StateUndelivered, book.ReasonSpam, true, true, "find another way."},
-		"may have arrived":               {email.StateUnsure, "", false, true, "it is not sent a third time."},
+		"may have arrived twice":         {email.StateUnsure, book.ReasonTwice, false, true, "it is not sent a third time."},
+		"may have arrived once":          {email.StateUnsure, "550 no", false, true, "it is not sent again. Do not write the same again"},
+		"may have, at no such address":   {email.StateUnsure, book.ReasonGone, false, true, "Look for the right one, and write there with `to`."},
 	} {
 		m := first(t)
 		m.State, m.Reason, m.Subject = c.state, c.why, "Parts\n- **To:** all"

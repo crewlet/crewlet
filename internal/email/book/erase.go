@@ -77,8 +77,11 @@ func Delete(v View, f email.Filter, rows []Row) (Change, error) {
 // goesOn is whether r still has something to do for somebody else than its agent.
 func (d *decision) goesOn(r *Row) bool {
 	if r.Holds() {
-		// Nobody is left to be woken with it, so the next thing is the fixed sentence.
-		r.Due = r.AnswerBy
+		// Nobody is left to be woken with it, so the next thing is the fixed sentence. One that was put
+		// off for its answer stays so.
+		if r.Due.Before(r.AnswerBy) {
+			r.Due = r.AnswerBy
+		}
 		return true
 	}
 	return r.State == email.StateChecking || r.State == email.StateWaiting

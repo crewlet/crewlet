@@ -528,7 +528,7 @@ func TestASeatThatCameThisMomentIsThere(t *testing.T) {
 // registered a domain, or count somebody who was suspended.
 func TestAMailServiceIsNeverYourOwnDomain(t *testing.T) {
 	t.Parallel()
-	if own := ownDomains([]string{"agents.acme.co.uk", "Gmail.com", "acme.co.uk", "mail.acme.onmicrosoft.com"}); !slices.Equal(own,
+	if own := ownDomains([]string{"agents.acme.co.uk", "gmail.com", "acme.co.uk", "mail.acme.onmicrosoft.com"}); !slices.Equal(own,
 		[]string{"acme.co.uk", "acme.onmicrosoft.com"}) {
 		t.Errorf("the company's own domains are %v, want the one its people registered and its name at the service", own)
 	}

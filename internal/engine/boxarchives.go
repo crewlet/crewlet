@@ -61,7 +61,7 @@ func (a boxArchives) Sealing(ctx context.Context) (budget int64, off string, err
 	switch {
 	case e.Objects() == nil:
 		return 0, "this node has no object store to seal a box in", nil
-	case e.ObjectsStream() != "":
+	case e.backends.objectsIn() == objectsOnBroker:
 		return 0, "the company's objects live on the broker (store.objects.backend nats): a box is sealed to " +
 			"move only on s3", nil
 	case e.router == nil:

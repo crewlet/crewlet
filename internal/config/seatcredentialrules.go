@@ -1,7 +1,6 @@
 package config
 
 import (
-	"maps"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/envref"
@@ -10,41 +9,15 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// WHERE A SEAT'S CREDENTIAL MAY BE WRITTEN, AND WHO ELSE MAY READ IT.
+// WHO MAY READ A SEAT'S CREDENTIAL.
 //
-// Two readers of one variable is why per-seat access is a stored setting: each
-// variable holding a seat's credential has one reader; who writes it is per
-// integration ([Company.SeatCredentialMode], D4b).
-//   - ENGINE MODE: the engine seals it under the seat's own name
-//     ([envref.SealedName]); the document names none.
-//   - EXTERNAL MODE: the seat names its variable in `mcp_env.<kind>` (D4a);
-//     exclusive to the seat.
-// In both, another seat's sealed name or a company `integrations` variable is
-// refused (a seat's own stays readable in its entry), as is, in the box, a name
-// its executor signs in by ([Company.validateSeatSignIns]). Admission rules; internal/seataccess holds it at the vendor.
-
-// SeatFields is each integration's per-seat values, the credential first, as the
-// vendors' catalogs name them: THE ONE RESTATEMENT of them in config, which
-// every per-kind list here derives from. Each is one the seat's tool server may
-// read. Config is the leaf every vendor package depends on, so it restates
-// rather than imports, and internal/seataccess holds every registered vendor's
-// catalog to this list.
-func SeatFields(kind string) []string {
-	switch kind {
-	case "atlassian":
-		return []string{"TOKEN", "EMAIL"}
-	default:
-		return nil
-	}
-}
-
-// credentialKindOf is the integration whose seat credential an `mcp_env`
-// block named server carries, by the server's conventional name (Jira's and
-// Confluence's are Atlassian's), and whether it carries one.
-func credentialKindOf(server string) (string, bool) {
-	kind := SeatServerKind(server)
-	return kind, slices.Contains(SeatCredentialKinds(), kind)
-}
+// Two readers of one variable is why per-seat access is a stored setting: the
+// engine keeps each seat's credentials at the connected modules under the seat's
+// own names ([Company.agentReads]), and each has one reader. So another seat's
+// sealed name and a company `integrations` variable are refused in a seat, a
+// variable two seats' tools name is refused in both, and in its box so is a name
+// its executor signs in by ([Company.validateSeatSignIns]). Admission rules;
+// internal/seataccess holds the vendor to them.
 
 // sealedOwners is every agent seat's sealed name, mapped to the seat it
 // belongs to.
@@ -54,11 +27,6 @@ func (c *Company) sealedOwners() map[string]string {
 		handle := role.IdentityKey()
 		if role.Kind == org.KindHuman || handle == "" {
 			continue
-		}
-		for _, kind := range SeatCredentialKinds() {
-			for _, field := range SeatFields(kind) {
-				out[envref.SealedName(kind, field, handle)] = handle
-			}
 		}
 		for name := range c.agentReads(handle) {
 			out[name] = handle
@@ -87,24 +55,6 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 		own := role.IdentityKey()
 		if role.Kind == org.KindHuman || own == "" {
 			continue
-		}
-
-		// ENGINE MODE: the document names no credential for the kind.
-		for _, server := range sortedKeys(role.MCPEnv) {
-			kind, isManaged := credentialKindOf(server)
-			if !isManaged || c.SeatCredentialMode(kind) != SeatCredentialEngine {
-				continue
-			}
-			block := role.MCPEnv[server]
-			for _, key := range sortedKeys(block) {
-				if names := envref.Names(block[key]); len(names) > 0 && !allOwn(names, own, owners) {
-					p.add(at(at(at(path, "mcp_env"), server), key), ErrConflict,
-						"the engine provisions %s for this company, so it seals this agent's "+
-							"credential itself and binds it to the agent's tool: remove this "+
-							"key (a setting every agent shares goes in the mcp_servers entry)",
-						kind)
-				}
-			}
 		}
 
 		// EXCLUSIVE: no other seat's credential positions name this seat's.
@@ -154,39 +104,12 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 			}
 		}
 	}
-
-	// A UNIT'S BLOCK IS EVERY MEMBER'S, so in engine mode it names nothing.
-	for unit, path := range c.EachUnit() {
-		for _, server := range sortedKeys(unit.MCPEnv) {
-			kind, isManaged := credentialKindOf(server)
-			if !isManaged || c.SeatCredentialMode(kind) != SeatCredentialEngine {
-				continue
-			}
-			block := unit.MCPEnv[server]
-			for _, key := range sortedKeys(block) {
-				if envref.Has(block[key]) {
-					p.add(at(at(at(path, "mcp_env"), server), key), ErrConflict,
-						"the engine provisions %s for this company and binds each agent's own "+
-							"credential to its tool, so a unit names none: remove this key",
-						kind)
-				}
-			}
-		}
-	}
 	return p.err()
 }
 
-// allOwn reports whether every name is one of handle's own sealed names.
-func allOwn(names []string, handle string, owners map[string]string) bool {
-	return !slices.ContainsFunc(names, func(n string) bool { return owners[n] != handle })
-}
-
-// SeatCredentialVariables is every variable the agent seat with handle keeps
-// one of its own vendor credentials in, mapped to the integration it is a
-// credential at, by the rules above: its sealed names, which the engine writes
-// in engine mode, and every variable its `mcp_env` block for an integration
-// names, where somebody outside Crewlet holds the account. Empty for a human seat and a
-// handle no seat holds.
+// SeatCredentialVariables is every variable the agent seat with handle has one of
+// its own credentials in, mapped to the connection it is a credential at
+// ([Company.agentReads]). Empty for a human seat and a handle no seat holds.
 //
 // A value of the seat's box that references one is the seat's credential for a
 // tool, which never signs its executor's harness in: config refuses it under a
@@ -195,50 +118,10 @@ func allOwn(names []string, handle string, owners map[string]string) bool {
 func (c *Company) SeatCredentialVariables(handle string) map[string]string {
 	for role := range c.EachRole() {
 		if role.Kind != org.KindHuman && handle != "" && role.IdentityKey() == handle {
-			return role.credentialVariables(c.agentReads(handle))
+			return c.agentReads(handle)
 		}
 	}
 	return map[string]string{}
-}
-
-// credentialVariables is [Company.SeatCredentialVariables] for the agent seat
-// r, whose values at the connected modules are atModules
-// ([Company.agentReads]).
-func (r *Role) credentialVariables(atModules map[string]string) map[string]string {
-	handle := r.IdentityKey()
-	out := map[string]string{}
-	maps.Copy(out, atModules)
-	for _, kind := range SeatCredentialKinds() {
-		for _, field := range SeatFields(kind) {
-			out[envref.SealedName(kind, field, handle)] = kind
-		}
-	}
-	for server, block := range r.MCPEnv {
-		kind, managed := credentialKindOf(server)
-		if !managed {
-			continue
-		}
-		for _, value := range block {
-			for _, name := range envref.Names(value) {
-				out[name] = kind
-			}
-		}
-	}
-	return out
-}
-
-// seatServerWords names what reads a seat's credential at kind for the seat, as
-// a refusal offers it in place of a box line: Atlassian's are the jira and
-// confluence MCP servers, a connected module's are its tools, and every other
-// kind's is the MCP server named for it.
-func seatServerWords(kind string) string {
-	switch {
-	case kind == "atlassian":
-		return "jira or confluence MCP server"
-	case !slices.Contains(SeatCredentialKinds(), kind):
-		return kind + " tools"
-	}
-	return kind + " MCP server"
 }
 
 // ExecutorSignIns is every name a member of the executor chain of the agent
@@ -290,7 +173,7 @@ func (c *Company) validateSeatSignIns() error {
 			continue
 		}
 		signs := c.signIns(seat)
-		mine := seat.role.credentialVariables(c.agentReads(seat.role.IdentityKey()))
+		mine := c.agentReads(seat.role.IdentityKey())
 		check := func(here Path, name, value string) {
 			key, signsIn := signs[name]
 			if !signsIn {
@@ -306,10 +189,10 @@ func (c *Company) validateSeatSignIns() error {
 			p.add(here, ErrConflict,
 				"%s is also how providers.llm.%s, the %s harness that runs this agent's executor, signs in "+
 					"to its model, so this line would sign the agent's model calls in with its own %s "+
-					"credential ${%s}. Give this agent the %s instead and remove the line, or run its "+
+					"credential ${%s}. Give this agent the %s tools instead and remove the line, or run its "+
 					"executor on an entry that does not sign in by %s (another harness, or another model "+
 					"provider)",
-				name, key, provider.HarnessName(), kind, refs[i], seatServerWords(kind), name)
+				name, key, provider.HarnessName(), kind, refs[i], kind, name)
 		}
 		for _, name := range sortedKeys(box.Env) {
 			check(entry(at(seat.path, "sandbox.env"), name), name, box.Env[name])

@@ -240,8 +240,8 @@ func (r engineRuntime) ModuleLinks(ctx context.Context) []queries.LinkHost {
 		for _, f := range l.Forms {
 			forms = append(forms, queries.LinkForm(f))
 		}
-		out = append(out, queries.LinkHost{Kind: queries.LinkHostModule, URL: l.Base, Owners: l.Owners,
-			App: &queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
+		out = append(out, queries.LinkHost{URL: l.Base, Owners: l.Owners,
+			App: queries.LinkApp{Title: l.Title, Logo: l.Logo, Forms: forms}})
 	}
 	return out
 }
@@ -554,7 +554,6 @@ func (r engineRuntime) Snapshot(ctx context.Context) RuntimeState {
 		// a list of what the document names would claim more than this
 		// process can do.
 		VerifiableSources: r.engine.VerifiableSources(),
-		IngressHolds:      r.engine.IngressHolds(),
 		// The watchdog's own reading, so a node degrading towards its
 		// self-terminate threshold is visible before it hits it.
 		StallLag: r.engine.StallLag(),

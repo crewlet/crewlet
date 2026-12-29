@@ -111,6 +111,10 @@ type Answer struct {
 	// Name is what the integration is called ([KindNameIn]).
 	Name string `json:"name"`
 
+	// Unconnected is an integration that the company has no use of
+	// ([Unconnected]): an agent that is on waits for it.
+	Unconnected bool `json:"unconnected"`
+
 	// Syncing is a sync in flight for this kind, started at StartedAt.
 	Syncing   bool      `json:"syncing"`
 	StartedAt time.Time `json:"started_at,omitzero"`
@@ -254,8 +258,6 @@ type OfferRefusal struct {
 	Field  RefusalField `json:"field"`
 	Detail string       `json:"detail"`
 
-	// Offered is what the vendor offers instead, where a list says it;
-	// Required is the level a set must hold ([Options.RequiredLevel]).
-	Offered  []string `json:"offered,omitempty"`
-	Required string   `json:"required,omitempty"`
+	// Offered is what the vendor offers instead, where a list says it.
+	Offered []string `json:"offered,omitempty"`
 }
