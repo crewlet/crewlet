@@ -106,19 +106,22 @@
   white-space: normal;
   text-align: start;
 }
+/* A choice that is led to comes into view with its agent's row over it, whose
+   it is, and not alone at the top edge. */
+.agent-access-choice :is(button, a) {
+  scroll-margin-block-start: 7rem;
+}
 /* THE BAR DOCKS OVER THE FOOT OF A PHONE'S SCREEN: what is led to stops clear of
-   it, and the last row can be scrolled clear of it. The count and the sentence
+   it, and the page's end can be scrolled clear of it. The count and the sentence
    have a line each, over the two buttons, where beside them the sentence was a
    column of five lines. */
 @media (width < 640px) {
-  .agent-access {
-    --agent-access-foot: 8rem;
+  :is(.int-tab, .agent-access-page):has(.agent-access-bar) {
+    padding-block-end: 8rem;
   }
-  .agent-access:has(> .agent-access-bar) {
-    padding-block-end: var(--agent-access-foot);
-  }
+  /* A row is as high as its columns are many here, one under the other. */
   .agent-access-choice :is(button, a) {
-    scroll-margin-block-end: var(--agent-access-foot);
+    scroll-margin-block: 18rem 8rem;
   }
   /* Over the kit's own rule for the bar, which keeps it to one line. */
   .agent-access > .crewlet-toolbar.agent-access-bar {
