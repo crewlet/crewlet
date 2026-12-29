@@ -76,7 +76,7 @@ func museEndedReport() string {
 // its chunk `background_running` with no `terminal_status` of that exec
 // after. recorded_at reads as awk's double, whole to 2^53 microseconds.
 const museHeldJudge = `function at(l) { if (match(l, /"recorded_at":[0-9]+/)) return substr(l, RSTART + 14, RLENGTH - 14) + 0; return 0 }
-function exec(l) { if (match(l, /chunk_id\\": \\"exec-[0-9]+-/)) return substr(l, RSTART, RLENGTH); return "" }
+function exec(l) { if (l ~ /"kind":"output"/ && match(l, /chunk_id` + museSays + `exec-[0-9]+-/)) return substr(l, RSTART, RLENGTH); return "" }
 BEGIN {
 	while ((getline l < lines) > 0) {
 		c = l; sub(/^ */, "", c); f = c; sub(/ .*/, "", c); sub(/^[0-9]+ /, "", f)
@@ -103,7 +103,7 @@ BEGIN {
 		if (l ~ /"payload_type":"runtime.session"/ && l ~ /"kind":"terminal"/) ended = at(l)
 		else if (l ~ /"kind":"model_input_trace_recorded"/) asked = at(l)
 		e = exec(l)
-		if (e != "" && l ~ /execution_state\\": \\"background_running/) shell[e] = 1
+		if (e != "" && l ~ /execution_state` + museSays + `background_running/) shell[e] = 1
 		else if (e != "" && l ~ /terminal_status\\"/) delete shell[e]
 	}
 	if (ended == 0 || asked > ended || latest >= asked) exit 1

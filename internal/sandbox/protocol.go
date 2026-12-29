@@ -459,6 +459,10 @@ type RunHandle struct {
 	// requests its stream shows to ([Result.TurnCapExceeded]).
 	TurnCap int
 
+	// Straggling is how far past TurnCap the job's requests may go, its own agent
+	// asking nothing more ([RunHold.Straggling]). Zero on a handle a runner's Start answers.
+	Straggling int
+
 	// BridgeUnconnected says the job's record holds no word that its harness
 	// connected its bridge ([LaunchRecord.BridgeConnected]), as [PendingRun.Handle]
 	// reads it for a collection: a run its harness ended without it is no

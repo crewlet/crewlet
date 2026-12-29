@@ -171,12 +171,22 @@ func answerCodexStandIn(ws *websocket.Conn, record string) {
 				ThreadID string `json:"threadId"`
 			}
 			_ = json.Unmarshal(call.Params, &p)
-			status := "idle"
+			held, ok := standInThreads(record)[p.ThreadID]
+			if !ok {
+				refusal = map[string]any{"code": -32600, "message": "thread not loaded: " + p.ThreadID}
+				break
+			}
+			status, preview, source := "idle", "task of "+p.ThreadID, any("vscode")
 			if _, err := os.Stat(filepath.Join(record, "active-"+p.ThreadID)); err == nil {
 				status = "active"
 			}
-			result = map[string]any{"thread": map[string]any{"id": p.ThreadID, "preview": "task of " + p.ThreadID,
-				"parentThreadId": standInThreads(record)[p.ThreadID], "status": map[string]string{"type": status}}}
+			if held.agent != "" {
+				preview, source = "", map[string]any{"subAgent": map[string]any{"thread_spawn": map[string]any{
+					"parent_thread_id": held.parent, "depth": 1, "agent_path": held.agent, "agent_role": nil}}}
+			}
+			files, _ := filepath.Glob(filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "*", "*", "*", "rollout-*-"+p.ThreadID+".jsonl"))
+			result = map[string]any{"thread": map[string]any{"id": p.ThreadID, "preview": preview, "source": source,
+				"parentThreadId": held.parent, "path": strings.Join(files, ""), "status": map[string]string{"type": status}}}
 		case "thread/backgroundTerminals/list":
 			if _, err := os.Stat(filepath.Join(record, "server-dies")); err == nil {
 				os.Exit(1)
@@ -270,15 +280,21 @@ func standInSignIn(record string, params json.RawMessage) (any, map[string]any) 
 	return map[string]string{"type": "apiKey"}, nil
 }
 
-// standInThreads is the threads the stand-in app-server holds, by id, each
-// with its parent ("" for none): record/threads' `<id> <parent>` lines. A
-// thread is active while record/active-<id> exists, else idle.
-func standInThreads(record string) map[string]string {
+// standInThread is a thread the stand-in app-server holds: its parent, and the path a
+// v2 sub-agent goes by among the run's agents; "" for none.
+type standInThread struct{ parent, agent string }
+
+// standInThreads is the threads the stand-in app-server holds, by id: record/threads'
+// `<id> <parent> <path>` lines. A thread is active while record/active-<id> exists,
+// else idle.
+func standInThreads(record string) map[string]standInThread {
 	raw, _ := os.ReadFile(filepath.Join(record, "threads")) //nolint:gosec // the case's own file
-	threads := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if id, parent, _ := strings.Cut(line, " "); id != "" {
-			threads[id] = parent
+	threads := map[string]standInThread{}
+	for line := range strings.Lines(string(raw)) {
+		id, of, _ := strings.Cut(strings.TrimSpace(line), " ")
+		parent, agent, _ := strings.Cut(of, " ")
+		if id != "" {
+			threads[id] = standInThread{parent: parent, agent: agent}
 		}
 	}
 	return threads
@@ -399,8 +415,8 @@ exec)
     [ ! -e "$rec/await-beat" ] || await beaten
     if [ -e "$rec/note-server-dies" ]; then dies; printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     if [ -e "$rec/note-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
-    f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1); [ ! -e "$rec/note-notifies" ] || cat "$rec/note-notifies" >> "$f"
-    printf '%%s\n' '{"timestamp":"2026-11-22T09:00:06.000Z","ordinal":96,"type":"token_usage_record","payload":{"turn_id":"tn","response_id":"resp_n","usage":{"input_tokens":1,"output_tokens":1}}}' >> "$f"
+    f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1)
+    [ -z "$f" ] || printf '%%s\n' '{"timestamp":"2026-11-22T09:00:06.000Z","ordinal":96,"type":"token_usage_record","payload":{"turn_id":"tn","response_id":"resp_n","usage":{"input_tokens":1,"output_tokens":1}}}' >> "$f"
     printf '%%s\n' '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"after-note"}}' '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}'; exit 0; fi
   if grep -q '^Your sub-agents have finished' "$rec/stdin.in"; then mv "$rec/stdin.in" "$rec/stdin-follow"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
     if [ -e "$rec/follow-server-dies" ]; then dies; printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
@@ -428,6 +444,7 @@ exec)
 EOF
   } | { if [ -e "$rec/turn-lines" ]; then cat "$rec/turn-lines"; elif [ -e "$rec/no-usage" ]; then grep -v token_usage_record; else cat; fi; } >> "$f"
   [ ! -e "$rec/notify-after" ] || cat "$rec/notify-after" >> "$f"
+  [ ! -e "$rec/unfound" ] || rm "$f"
   [ ! -e "$rec/spawn" ] || mkdir -p "$CODEX_HOME/sessions/2026/11/22"
   # EACH OPENED WITH WHOSE IT IS, as Codex opens every rollout: its lines' session, the run's where none names one.
   [ ! -e "$rec/spawn" ] || sed "s/SESSION/$tid/" "$rec/spawn" | while IFS='|' read -r name body; do

@@ -5,19 +5,25 @@ If a skill seems relevant to your current task, you MUST read its `SKILL.md` ins
 When viewing these skill files, always use the exact path provided in the "Available skills" list below.
 
 Available skills:
-- deploy-steps (/tmp/p6/h1/.gemini/config/skills/deploy-steps/SKILL.md): SKILLDESC-DEPLOY how this seat deploys
+- agy-customizations (/box/.gemini/antigravity-cli/builtin/skills/agy-customizations/SKILL.md): Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers.
+- antigravity-guide (/box/.gemini/antigravity-cli/builtin/skills/antigravity_guide/SKILL.md): Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0.
+- conversations (/box/.gemini/antigravity-cli/builtin/skills/conversations/SKILL.md): Manage local Antigravity conversations programmatically over HTTP+JSON: create a new conversation (with an optional initial prompt), list conversations, read conversation metadata and run state, rename, archive, pin, star, tag, or group conversations, and delete conversations. Use when the user asks to list, rename, pin, star, archive, delete, or start conversations, including the current one, or when a script, plugin, or automation needs to manage conversations outside of subagent tool calls.
+- deploy-steps (/box/.gemini/config/skills/deploy-steps/SKILL.md): SKILLDESC-DEPLOY how this seat deploys
+- run-workflow (/box/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md): How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows).
+- swarm_monitor (/box/.gemini/antigravity-cli/builtin/skills/swarm_monitor/SKILL.md): ONLY for the native-swarm worker whose brief says it is the monitor. On a timer, it checks whether the whole swarm has stalled and calls on the one member who can unstick it. Coordinators and other workers: do not load this.
+- swarm_pane (/box/.gemini/antigravity-cli/builtin/skills/swarm_pane/SKILL.md): ONLY for the coordinator of an active /swarm session. What the coordinator writes so the Swarm UI's Overview can show the swarm's goal, its groups of work and a screenshot timeline; load it before you brief and add the first workers. Outside /swarm, do not load this.
 
 
 </skills>
 <user_rules>
 The following are user-defined rules that you MUST ALWAYS FOLLOW WITHOUT ANY EXCEPTION. These rules take precedence over any other instructions.
 Review them carefully and always take them into account when you generate responses and code:
-<RULE[/tmp/p6/run/crewlet-agy-run/AGENTS.md]>
-STANDMARK
+<RULE[/box/.tmp/crewlet-agy-run/AGENTS.md]>
+RUNRULES: you are the seat's agent.
 
-</RULE[/tmp/p6/run/crewlet-agy-run/AGENTS.md]>
-<RULE[/tmp/p6/h1/.gemini/config/rules/build.md]>
+</RULE[/box/.tmp/crewlet-agy-run/AGENTS.md]>
+<RULE[/box/.gemini/config/rules/build.md]>
 RULEBODY-ALWAYS the build uses make
 
-</RULE[/tmp/p6/h1/.gemini/config/rules/build.md]>
+</RULE[/box/.gemini/config/rules/build.md]>
 </user_rules>

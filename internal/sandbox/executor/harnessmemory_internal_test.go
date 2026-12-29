@@ -878,7 +878,7 @@ func TestAVendorRowNamesItsMemoryToolsAndEachIsMeasuredOrRead(t *testing.T) {
 // Mutation, red: put back "Where GitHub Copilot CLI offers you store_memory".
 func TestTheSeatsMemorySectionNamesNoToolALaunchDecides(t *testing.T) {
 	t.Parallel()
-	declared := slices.Concat(toolnametest.Names(t), agyBoxTools, agyDenied, claudeAskingTools,
+	declared := slices.Concat(toolnametest.Names(t), agyBuiltins, agyRefused(true), claudeAskingTools,
 		claudeWorkflowTools, copilotWorkflowTools, grokDenied, kimiAskingTools, kimiGoalTools, kimiWebTools,
 		kimiWorkflowTools, qwenDenied)
 	for _, row := range harnessMemory {

@@ -114,7 +114,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     hold,
     jobs,
     stepsLeft: () => (capped ? Math.max(0, cap - turns) : undefined),
-    note: () => waiting.length > 0,
+    note: () => answerable(),
     warn: (line) => process.stderr.write("crewlet: " + line + "\n"),
   }) : null
   let called = false // whether the request under way called a tool
@@ -177,9 +177,10 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     return true
   }
 
-  // spent is whether the run has made every model request its cap allows: a
-  // note handed over then would need one more, which the cap refuses.
-  const spent = () => capped && turns >= cap
+  // answerable is whether a person's note waits that the run can still answer: once it
+  // has made every model request its cap allows, a note handed over would need one more,
+  // which the cap refuses. It waits for the run's review.
+  const answerable = () => waiting.length > 0 && !(capped && turns >= cap)
 
   // handOver is every admitted note as the entries a boundary appends.
   const handOver = () =>
@@ -308,7 +309,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
       entries.push({ type: "custom", customType: contextType,
         data: { tokens: Number.isFinite(usage.tokens) ? usage.tokens : null, contextWindow: usage.contextWindow } })
     }
-    if (event.outcome !== "completed" || stopped || spent() || waiting.length === 0) return { entries }
+    if (event.outcome !== "completed" || stopped || !answerable()) return { entries }
     // AT THE END OF A REQUEST THAT CALLED NOTHING the agent rests, and the note opens
     // a turn. After a call it goes on with the turn it has, the note in it.
     if (!called) held?.noted()
@@ -326,14 +327,15 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
 
   pi.on("agent_before_settle", async (event) => {
     settling = true
-    if (stopped || spent()) return
+    if (stopped) return
     // A PERSON'S NOTE GOES FIRST, and alone: the agent may well end, or choose,
     // what it would have been asked about.
     const on = (entries) => ({ entries: [...event.entries, ...entries], continue: true })
-    if (waiting.length > 0) {
+    if (answerable()) {
       held?.noted()
       return on(handOver())
     }
+    // AT A SPENT CAP TOO: a command the agent chose to wait for takes no request.
     const word = (await held?.rest()) ?? null
     if (word === null) return
     if (word === "person") return on(handOver())
