@@ -32,7 +32,7 @@
 //
 // A data node has Worklet, Doclet and Chatlet, whatever its company uses
 // (ADR-4278). Not Gitlet: its git holds a share of the node's memory, divided
-// once a process. So it starts and stops with the node.
+// once a process. It starts and stops with the node.
 //
 // # Maintenance mode
 //

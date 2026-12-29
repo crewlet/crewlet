@@ -15,8 +15,8 @@ import (
 //
 // A node with no company answers every question and tool over the company's
 // own halves `no_active_revision` with ONE sentence
-// ([httpjson.NativeHalvesNotUp]), each half reaching it through `nativeAbsent(
-// engine, started, half)` in native.go. So the sentence must name every half
+// ([httpjson.NativeHalvesNotUp]), each half reaching it through
+// `nativeAbsent(started, half)` in native.go. So the sentence must name every half
 // that arm is called with: one it omits is told about the others (a Chatlet
 // verb was told the tracker and knowledge base were not running). Read from the
 // source, so a fourth half is held the day its first call lands. And IN A
@@ -32,16 +32,16 @@ func TestTheNoCompanySentenceNamesEveryHalfItAnswersFor(t *testing.T) {
 	halves := map[string]bool{}
 	ast.Inspect(file, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) != 3 {
+		if !ok || len(call.Args) != 2 {
 			return true
 		}
 		if fn, ok := call.Fun.(*ast.Ident); !ok || fn.Name != "nativeAbsent" {
 			return true
 		}
-		lit, ok := call.Args[2].(*ast.BasicLit)
+		lit, ok := call.Args[1].(*ast.BasicLit)
 		if !ok || lit.Kind != token.STRING {
 			t.Errorf("nativeAbsent is called naming its half %T, not as a word this "+
-				"gate can hold against the sentence", call.Args[2])
+				"gate can hold against the sentence", call.Args[1])
 			return true
 		}
 		half, err := strconv.Unquote(lit.Value)
