@@ -128,12 +128,13 @@ func TestOnlyTheServerThatTheNameLeadsToIsAsked(t *testing.T) {
 type mailWorld struct {
 	mu sync.Mutex
 	// has is what the DNS has, by type and name, and answers how long it takes to say so. silent
-	// is that no DNS server answers, and drops the type of a question that it says nothing to
-	// until nobody waits any more.
-	has     map[string][]string
-	answers time.Duration
-	silent  bool
-	drops   string
+	// is that no DNS server answers, cut that one does and has its cache alone, as where the line
+	// behind it is down, and drops the type of a question that it says nothing to until nobody
+	// waits any more.
+	has         map[string][]string
+	answers     time.Duration
+	silent, cut bool
+	drops       string
 	// cards is what the machine's network cards have, and from the address that others see.
 	cards []netip.Addr
 	from  netip.Addr
@@ -270,7 +271,7 @@ func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch found := o.has[kind+" "+strings.ToLower(strings.TrimSuffix(name, "."))]; {
-	case o.silent || ctx.Err() != nil:
+	case o.silent || o.cut && len(found) == 0 || ctx.Err() != nil:
 		return nil, errSilentDNS
 	case len(found) == 0:
 		return nil, &net.DNSError{Err: "there is none", IsNotFound: true}

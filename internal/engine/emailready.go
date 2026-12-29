@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"maps"
@@ -335,21 +336,19 @@ func emailAnswer(answers []coord.MailTest, name string) coord.MailTest {
 	return coord.MailTest{Name: name, Answer: coord.MailCantTell}
 }
 
-// testEmailNames is the test `dns_answers`: whether a DNS server of this machine says anything, asked as the
-// door and a delivery ask it ([mailserver.Names]). ANY ANSWER IS ONE, also that there is no such record: what
-// is entered is asked by the tests behind this one. It asks for the company's own domain and, where nobody
-// says anything of that, for those of the witnesses, which are surely there: a domain whose own DNS servers
-// are away says nothing of this machine's.
+// testEmailNames is the test `dns_answers`: whether a DNS server of this machine can find a name, asked as the door
+// and a delivery ask it ([mailserver.Names]). ANY ANSWER IS ONE, also that there is no such name.
+//
+// A NEW NAME EACH TIME, below the domain of one of the witnesses and then of the other. What a DNS server has in its
+// cache, or is itself in charge of, it goes on saying while the line behind it is down and it finds nobody who
+// writes: the company's own domain first of all, so that is not asked for.
 func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
-	settings, names, asked := e.emailSettings(), e.emailOutside().names, time.Now()
-	domains := []string{string(settings.Domain)}
-	for _, w := range emailWitnesses {
-		domains = append(domains, w.domain)
-	}
-	answered := slices.ContainsFunc(domains, func(domain string) bool {
+	names, asked := e.emailOutside().names, time.Now()
+	answered := slices.ContainsFunc(emailWitnesses[:], func(w emailProvider) bool {
 		asking, done := context.WithTimeout(ctx, emailNameTime)
 		defer done()
-		_, err := names.LookupMX(asking, domain+".")
+		// What it begins with tells whoever reads a DNS server's log which test asks.
+		_, err := names.LookupMX(asking, "dns-answers-"+strings.ToLower(rand.Text())+"."+w.domain+".")
 		none, is := errors.AsType[*net.DNSError](err)
 		return err == nil || is && none.IsNotFound
 	})
@@ -361,13 +360,14 @@ func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
 		return coord.MailTest{Answer: coord.MailYes, Said: "This machine's DNS servers answer."}
 	}
 	leaves := ", and nothing that your agents write leaves"
-	if settings.Relay.On() {
+	if e.emailSettings().Relay.On() {
 		leaves = ""
 	}
-	said := "No DNS server has answered this server since " + since.UTC().Format("15:04 on 2 January") + " UTC. Without one it can't " +
-		"tell whom an email is from, so it takes none for now" + leaves + ". See whether the DNS servers in /etc/resolv.conf find " +
-		"names when this machine asks them at port 53, or those in /run/systemd/resolve/resolv.conf where that names " +
-		"systemd-resolved alone. Crewlet asks them itself, so other programs here may find names all the same."
+	said := "No DNS server has answered this server since " + since.UTC().Format("15:04 on 2 January") + " UTC: each is silent, refuses " +
+		"or fails. Without one it can't tell whom an email is from, so it takes none for now" + leaves + ". See whether those in " +
+		"/etc/resolv.conf, or in /run/systemd/resolve/resolv.conf where that names systemd-resolved alone, answer this machine at " +
+		"port 53 when it asks for a new name, such as try-1.gmail.com. That there is none is an answer. Other programs here may ask " +
+		"elsewhere, or for names that a DNS server has in its cache."
 	// LESS HALF A MINUTE, since it is asked once a minute but never exactly.
 	if asked.Sub(since) < emailSilentCounts-emailEvery/2 {
 		return coord.MailTest{Answer: coord.MailCantTell, Said: said}
