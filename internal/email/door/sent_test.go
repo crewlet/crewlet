@@ -78,6 +78,69 @@ func TestOnlyWhatIsSentHereNowIsSentHereNow(t *testing.T) {
 	}
 }
 
+// TestAStrayIsWhatNothingShowsWasSentHere: two things show that Tom sent an email to the company, his own
+// way out under his own address, and a line of his that names an address of the company's. A signature
+// and a server of his domain are none of them, however well they prove who wrote it.
+//
+// Mutations, each red: leave out any part of the rule.
+func TestAStrayIsWhatNothingShowsWasSentHere(t *testing.T) {
+	t.Parallel()
+	const tom, help, eve = "tom@customer.example", "help@example.com", "eve@evil.example"
+	const inTo, inCc = mailproof.LineTo, mailproof.LineCc
+	open := func(lines ...mailproof.Line) []mailproof.Line { return lines }
+	to := func(list ...string) (line []mailread.Recipient) {
+		for _, a := range list {
+			line = append(line, mailread.Recipient{Address: address(a)})
+		}
+		return line
+	}
+	his := holds("customer.example")
+	unlisted := mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.Yes}
+	silent := mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictTempError, Aligned: mailproof.Yes}
+	for _, c := range []struct {
+		what     string
+		spf      mailproof.Proof
+		returns  string
+		to, cc   []mailread.Recipient
+		more     bool // there are others on those lines
+		unproven []mailproof.Line
+		want     bool
+	}{
+		{"his own server brings it for him", his, tom, to(help), nil, false, nil, false},
+		{"and he has the agent on Bcc", his, tom, to(eve), nil, false, nil, false},
+		{"and he names nobody", his, "prvs=0123abcdef=Tom@customer.example", nil, nil, false, nil, false},
+		{"a server of his domain sends it on for somebody else", his, "eve@customer.example", to(eve), nil, false, nil, true},
+		{"or without a return address", his, "", to(eve), nil, false, nil, true},
+		{"a server that his domain doesn't list says it is his", unlisted, tom, to(eve), nil, false, nil, true},
+		{"nobody can tell whether his domain lists it", silent, tom, to(eve), nil, false, nil, true},
+
+		{"to the company's own domain, which sends it on", unlisted, eve, to(help), nil, false, nil, false},
+		{"to an agent", unlisted, eve, to("Maya@Agents.Example.Com"), nil, false, nil, false},
+		{"with the company on Cc", unlisted, eve, to(eve), to(help), false, nil, false},
+		{"to the company among others", unlisted, eve, to(eve, help), nil, false, nil, false},
+		{"to nobody at the company", unlisted, eve, to(eve), to("ann@customer.example"), false, nil, true},
+		{"to nobody", unlisted, eve, nil, nil, false, nil, true},
+		{"to a domain that ends as the company's does", unlisted, eve, to("help@notexample.com"), nil, false, nil, true},
+		{"to more than can be read", unlisted, eve, to(eve), nil, true, nil, false},
+
+		// By a service that signs neither line, as Microsoft 365, and one that signs To alone, as iCloud.
+		{"on To, where neither is signed", unlisted, eve, to(help), nil, false, open(inTo, inCc), false},
+		{"on Cc, where neither is signed", unlisted, eve, to(eve), to(help), false, open(inTo, inCc), false},
+		{"among more than can be read, where neither is signed", unlisted, eve, to(eve), nil, true, open(inTo, inCc), false},
+		{"on a To line that isn't signed, without a Cc line", unlisted, eve, to(help), nil, false, open(inTo), false},
+		{"on a To line that is signed, beside a Cc line that isn't", unlisted, eve, to(help), to(eve), false, open(inCc), false},
+		{"on a Cc line put on top of what he wrote to Eve", unlisted, eve, to(eve), to(help), false, open(inCc), true},
+		{"on one too long to be read", unlisted, eve, to(eve), to(eve), true, open(inCc), true},
+		{"on another To line, beside a Cc line that is signed", unlisted, eve, to(help), to(eve), false, open(inTo), true},
+		{"on one too long to be read, beside that", unlisted, eve, to(eve), to(eve), true, open(inTo), true},
+	} {
+		proof := mailproof.Result{Writer: address(tom), SPF: c.spf, Unproven: c.unproven}
+		if got := isStray(proof, address(c.returns), []string{"example.com"}, mailread.Header{To: c.to, Cc: c.cc, More: c.more}); got != c.want {
+			t.Errorf("%s: that nothing shows it was sent here is %v, want %v", c.what, got, c.want)
+		}
+	}
+}
+
 // TestTheirOwnServerBringsItForThem: a server that the writer's domain lists, whatever the return
 // address is, since many an honest one is made for that email alone. Only what is a colleague's can
 // be sent on under another one, which is the doubt then.

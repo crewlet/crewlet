@@ -104,6 +104,13 @@
 // return address and sends on, within the week, what they wrote to that agent, or to anybody where
 // no signature is over the lines that say to whom.
 //
+// Of an outsider's email the door asks less: whether anything shows that he sent it to the company at all.
+// Two things do. A server that his domain lists brought it under his own return address, which holds for
+// a blind copy too. Or To or Cc, where it can be his, names an address at one of the company's domains.
+// SPF alone doesn't, since a mail service sends the email of one customer on for another. An email with
+// neither is a STRAY ([email.Arrival.Stray]), a copy that somebody else may have sent on. Its writer is
+// not to hear of it, so the book promises him nothing, and its agent is told.
+//
 // Of an email that isn't seen to be sent here by its writer the book is told so, and counts it apart
 // from those that are. The check is told why a colleague counts as an outsider, and what speaks for a
 // copy (facts.go). And where a signature proves the writer and his own server didn't bring the email
@@ -121,7 +128,9 @@
 // A notice to any other address is an email like others.
 //
 // What comes to postmaster or abuse is not turned away by a check, nor because its writer is
-// shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
+// shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1). A stray is
+// turned away there like anywhere else, which tells the server that brought it. Whoever writes there
+// himself names the address, so his is none.
 //
 // A PRIVATE ADDRESS IS ONE WRITER'S ALONE, a system or a site that the company listed. Nobody
 // reads a refusal there, and some mailing services never write again after one. So the door says

@@ -80,10 +80,7 @@ func facts(p mailproof.Result, fromOwn bool, helo string, m mailread.Message, ow
 	}
 	copied := !fromOwn && p.Signed() == mailproof.Yes // or it may be
 	open := func(line mailproof.Line) bool { return copied && slices.Contains(p.Unproven, line) }
-	us := func(list []mailread.Recipient) bool {
-		return slices.ContainsFunc(list, func(r mailread.Recipient) bool { return within(r.Address.Domain(), own) })
-	}
-	switch to, cc := us(m.Header.To), us(m.Header.Cc); {
+	switch to, cc := isNamed(m.Header.To, at(own)), isNamed(m.Header.Cc, at(own)); {
 	case to && !open(mailproof.LineTo) || cc && !open(mailproof.LineCc):
 	case to || cc:
 		say(openTo, "")

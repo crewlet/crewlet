@@ -248,6 +248,8 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if to.Private() && !isProgram {
 		return verdict{Outcome: Dropped}
 	}
+	// One of the company's people was seen to send theirs here, and nobody answers a program.
+	a.Stray = a.Writer.Who == email.WhoOutsider && isStray(proof, t.from, own, m.Header)
 	// Before the rules are asked, since the book keeps what they stop of a program too.
 	if a.Original, a.Size, err = whole(file); err != nil {
 		return d.failed(ctx, LaterServer, err)

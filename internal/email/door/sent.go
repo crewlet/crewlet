@@ -28,7 +28,8 @@ const (
 // NO LINE BUT THE DATE HAS TO BE SIGNED. Microsoft 365 signs neither To nor Cc, and Proton no
 // Content-Type, so whoever asked for those would take all their users for strangers.
 func doubt(p mailproof.Result, from, to mailtext.Address, h mailread.Header) email.Doubt {
-	named := isNamed(h.To, to) || isNamed(h.Cc, to)
+	isAgent := func(a mailtext.Address) bool { return a.Key() == to.Key() }
+	named, his := isNamed(h.To, isAgent) || isNamed(h.Cc, isAgent), linesOf(p, h)
 	switch age := time.Since(h.Date); {
 	case !isHis(from, p.Writer):
 		return email.DoubtReturn
@@ -36,7 +37,7 @@ func doubt(p mailproof.Result, from, to mailtext.Address, h mailread.Header) ema
 		return email.DoubtUnread
 	case !named:
 		return email.DoubtReceiver
-	case !isNamedByHim(p, to, h):
+	case !isNamed(his.names, isAgent):
 		return email.DoubtUnsigned
 	case h.Date.IsZero() || age > lately || age < -ahead || slices.Contains(p.Unproven, mailproof.LineDate):
 		return email.DoubtDate
@@ -44,18 +45,40 @@ func doubt(p mailproof.Result, from, to mailtext.Address, h mailread.Header) ema
 	return ""
 }
 
-// isNamedByHim is whether To or Cc names somebody on a line that can be taken for the writer's own.
-// WHERE A SIGNATURE IS OVER ONE OF THE TWO THE OTHER ONE COUNTS FOR NOTHING: whoever has an email to
-// somebody else can put it on top. That costs whoever writes from iCloud, which signs To and not
-// Cc, and names the agent on Cc alone. Where it is over neither, as at Microsoft 365, both count. Of
-// a To line that isn't there nobody can tell, so an open Cc line counts only beside an open To line.
-func isNamedByHim(p mailproof.Result, to mailtext.Address, h mailread.Header) bool {
-	openTo := slices.Contains(p.Unproven, mailproof.LineTo)
-	signedCc := len(h.Cc) > 0 && !slices.Contains(p.Unproven, mailproof.LineCc)
-	if isNamed(h.To, to) && (!openTo || !signedCc) {
-		return true
+// isStray is whether nothing shows that its writer sent an email to the company, whose domains own are.
+// Two things do: a server that his domain lists brought it under his own return address, as it does
+// for whoever is on Bcc, or a line of his names an address of the company's. NEITHER A SIGNATURE NOR
+// SUCH A SERVER IS ENOUGH BY ITSELF. The first holds on every copy, and a mail service sends one
+// customer's email on for another.
+//
+// Where more receivers stand on his lines than can be read, the company may be among them.
+func isStray(p mailproof.Result, from mailtext.Address, own []string, h mailread.Header) bool {
+	his := linesOf(p, h)
+	return !(p.SPF.Proves() == mailproof.Yes && isHis(from, p.Writer)) && !his.more && !isNamed(his.names, at(own))
+}
+
+// lines are whom To and Cc name as far as those can be taken for the writer's own, and whether more
+// stand there than were read.
+type lines struct {
+	names []mailread.Recipient
+	more  bool
+}
+
+// linesOf are the lines of a writer whom p proves. WHERE A SIGNATURE IS OVER ONE OF THE TWO THE OTHER
+// ONE COUNTS FOR NOTHING: whoever has an email to somebody else can put it on top. That costs whoever
+// writes from iCloud, which signs To and not Cc, and names the company on Cc alone. Where it is over
+// neither, as at Microsoft 365, both count. Of a To line that isn't there nobody can tell, so an open Cc
+// line counts only beside an open To line. Which of the two holds more than was read nobody can tell
+// either, so that counts only where both do.
+func linesOf(p mailproof.Result, h mailread.Header) lines {
+	openTo, openCc := slices.Contains(p.Unproven, mailproof.LineTo), slices.Contains(p.Unproven, mailproof.LineCc)
+	switch {
+	case openCc && !openTo:
+		return lines{names: h.To}
+	case openTo && !openCc && len(h.Cc) > 0:
+		return lines{names: h.Cc}
 	}
-	return isNamed(h.Cc, to) && (openTo || signedCc)
+	return lines{names: slices.Concat(h.To, h.Cc), more: h.More}
 }
 
 // isFromOwn is whether the writer's own server brought the email for him, as far as anybody can
@@ -76,7 +99,12 @@ func isHis(from, writer mailtext.Address) bool {
 	return name+"@"+from.Domain() == writer.Key()
 }
 
-// isNamed is whether a line names an address.
-func isNamed(line []mailread.Recipient, a mailtext.Address) bool {
-	return slices.ContainsFunc(line, func(r mailread.Recipient) bool { return r.Address.Key() == a.Key() })
+// isNamed is whether a line names an address that is one of those.
+func isNamed(line []mailread.Recipient, is func(mailtext.Address) bool) bool {
+	return slices.ContainsFunc(line, func(r mailread.Recipient) bool { return is(r.Address) })
+}
+
+// at is whether an address is at one of some domains, or below one.
+func at(domains []string) func(mailtext.Address) bool {
+	return func(a mailtext.Address) bool { return within(a.Domain(), domains) }
 }
