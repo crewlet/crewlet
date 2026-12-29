@@ -19,17 +19,17 @@ const JOBS = {
   tracker: {
     key: "tracker.backend",
     label: "Work tracker",
-    hint: "Tasks already filed stay where they are. A move to an app counts at once. Worklet starts once each node restarts, so keep the app connected until then.",
+    hint: "Tasks already filed stay where they are. The change counts at once.",
   },
   knowledge: {
     key: "knowledge.backend",
     label: "Knowledge base",
-    hint: "Pages already written stay where they are. A move to an app counts at once. Doclet starts once each node restarts, so keep the app connected until then.",
+    hint: "Pages already written stay where they are. The change counts at once.",
   },
   chat: {
     key: "chat.backend",
     label: "Company chat",
-    hint: "Conversations stay where they are. A move to an app counts at once. Chatlet starts once each node restarts, so keep the app connected until then.",
+    hint: "Conversations stay where they are. The change counts at once.",
   },
 } as const;
 
