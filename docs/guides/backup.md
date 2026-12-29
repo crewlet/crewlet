@@ -451,7 +451,9 @@ It restores, a line of progress for each step:
    administrator has [looked at them](#before-email-goes-on) and run `crewlet
    email resume`. `crewlet email status` and the log line `email_stopped` of
    every node say so. This stop takes the place of one that the backup holds,
-   and names whose that was, who has to agree as well.
+   and names whose that was, who has to agree as well. It counts for all that
+   was written since the backup, so a data node that comes back with newer rows
+   stops email no second time.
 
 Then the marker is removed.
 

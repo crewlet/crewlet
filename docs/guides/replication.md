@@ -1219,6 +1219,12 @@ Three are the same restore seen from a node whose rows are the copy's age:
 - `statelog_log_truncated_cleared` (`WARN`): that ending, once the peer has re-anchored, been rebuilt or been evicted.
 - `statelog_truncation_unread` (`WARN`): a beat could not establish it either way and leaves the verdict where it was, as does a `statelog_generations_unread` beat, which does not ask.
 
+Three are about the [agents' email](../concepts/email.md#stopping-it-at-once), where its log lost a record that a node had read:
+
+- `email_log_lost_records` (`ERROR`): the heartbeat found such a record missing. It names the newest (`seq`, `stored_at`), who had read it (`read_by`) and where the log ends (`last_seq`). From then this node writes no email until email is stopped for it (`email_stopped`).
+- `email_log_lost_records_cleared` (`WARN`): the log holds it after all, so email isn't stopped: a member of the broker's cluster had not caught up.
+- `email_log_unjudged` (`WARN`): a beat could not ask the log, or could not stop email in the coordination store for what was lost. This node writes no email until one can. Logged once until then.
+
 ## Three things CI cannot prove
 
 1. **Durability under real power loss.** The fsync counting and the fault-injection suites test the code path; a real machine losing power at a real disk's worst moment is not reproducible in CI.
