@@ -4898,6 +4898,6 @@ func (r PendingRun) Held(c fleettime.Clock) bool {
 // command and session.
 func (r PendingRun) Handle() RunHandle {
 	return RunHandle{CommandID: r.CommandID, SessionID: r.SessionID, TurnCap: r.Launch.TurnCap,
-		BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft,
+		Straggling: r.JobHold().Straggling(), BridgeUnconnected: !r.Launch.BridgeConnected, HomeLeft: r.Launch.HomeLeft,
 		InPasses: r.JobPasses() != nil}
 }

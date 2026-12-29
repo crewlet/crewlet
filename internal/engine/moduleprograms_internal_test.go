@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/config"
@@ -247,6 +248,10 @@ func TestADisconnectTakesAProgramsWebhookAway(t *testing.T) {
 	e.refreshSecrets(t.Context())
 	if now, _ := e.LookupSecret(signer); err == nil || !strings.Contains(err.Error(), "An owner has to let it go") || now != secret {
 		t.Errorf("a webhook that stays leaves the secret %q, and says %v", now, err)
+	}
+	stays, _ := integration.ObserveTeardown(integration.State{}, "desk", err, time.Now())
+	if want := "Acme Desk's webhook is still there: An owner has to let it go. Look at Acme Desk, then disconnect again."; stays.LastProblem != want {
+		t.Errorf("the page says %q, want %q", stays.LastProblem, want)
 	}
 	held, sent = false, nil
 	if _, err = down.Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {

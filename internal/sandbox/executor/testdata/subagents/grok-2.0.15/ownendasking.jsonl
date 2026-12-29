@@ -37,5 +37,5 @@ xai-grok-agent-host usage {"conversationId":"ce3e110c-cf59-4f20-9953-c47fff779bc
 {"assistant":{"content":[{"toolCall":{"toolCallId":"call_8fb3ed5ceed7","toolName":"Task","argsJson":"{\"description\":\"sub 1\",\"prompt\":\"SUBTASKMARK-1 run the steps, then answer\",\"subagent_type\":\"generalPurpose\",\"run_in_background\":true}"}}]}}
 {"assistant":{"content":[{"toolCall":{"toolCallId":"call_13190c4d6664","toolName":"Shell","argsJson":"{\"command\":\"sleep 4\",\"description\":\"run it\",\"block_until_ms\":30000}"}}]}}
 {"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}
-{"user":{"content":[{"text":{"text":"<system_notification>\nThe following task has finished. If you were already aware, ignore this notification and do not restate prior responses.\n\n<task>\nkind: subagent\nstatus: success\ntask_id: 81fbafd6-8774-4be4-93a1-8bc541dd9b2d"}}]}}
+{"user":{"content":[{"text":{"text":"<system_notification>\nThe following task has finished. If you were already aware, ignore this notification and do not restate prior responses.\n\n<task>\nkind: subagent\nstatus: success\ntask_id: 81fbafd6-8774-4be4-93a1-8bc541dd9b2d"}}]},"own":true}
 {"assistant":{"content":[{"text":{"text":"MAIN-DONE"}}]}}

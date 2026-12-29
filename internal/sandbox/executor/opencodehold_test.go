@@ -1,8 +1,10 @@
 package executor_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,15 +37,22 @@ type holdPlay struct {
 	// opened is when the turn of each report's work opened, by the work's id, the
 	// probe's clock starting at 1,000,000.
 	opened []map[string]any
+	// held is whether each request about to be made was kept from the model, and
+	// stream the lines the plugin left for the run's script to put on the stream.
+	held   []bool
+	stream string
+	// left is the steps left the last report said, after each step played.
+	left []any
 }
 
 // playHold plays steps, each a JSON object, with more set over the options a run
-// that asks is given.
+// that asks is given, and over those of the probe itself.
 func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 	t.Helper()
 	dir := t.TempDir()
 	options := map[string]any{"file": filepath.Join(dir, "over"), "hold": "https://engine.example.com/mcp/t/hold",
-		"helper": "/box/notehelper", "tries": filepath.Join(dir, "tries"), "notes": "msg_0123456789abcdef01234567", "unheardMs": 60000}
+		"helper": "/box/notehelper", "tries": filepath.Join(dir, "tries"), "notes": "msg_0123456789abcdef01234567", "unheardMs": 60000,
+		"count": filepath.Join(dir, "count.json")}
 	for k, v := range more {
 		options[k] = v
 	}
@@ -64,12 +73,14 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 			}
 			Helper int
 			Word   *string
+			Held   *bool
 		}
 	}
 	if err = json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("the probe's report: %v\n%s", err, out)
 	}
 	var play holdPlay
+	var left any
 	for _, did := range got.Did {
 		switch {
 		case did.Started != nil:
@@ -83,14 +94,22 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 		case did.Line != nil && did.Line.Report != nil:
 			play.opened = append(play.opened, executor.TakeOpenings(*did.Line.Report))
 			play.reported = append(play.reported, *did.Line.Report)
+			left = (*did.Line.Report)["steps_left"]
 		case did.Line != nil:
 			play.reported = append(play.reported, nil)
 		case did.Prompted != nil:
 			play.prompted = append(play.prompted, did.Prompted)
+		case did.Held != nil:
+			play.held = append(play.held, *did.Held)
 		case did.Word != nil:
-			play.word = *did.Word
+			play.word, play.left = *did.Word, append(play.left, left)
 		}
 	}
+	kept, err := os.ReadFile(fmt.Sprint(options["file"], ".shells"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	play.stream = string(kept)
 	return play
 }
 
@@ -166,9 +185,10 @@ func rests(play holdPlay) (out [][]any) {
 // whatever happens after. The route reaches the helper in its environment alone,
 // and the helper's stderr is the run's.
 //
-// Mutations: list a working subagent's shells; leave the word at rest, as a run
-// that asks nothing does; list the shells alone; report what did not change; put
-// the route on the command line; take the word back.
+// Mutations: list a working subagent's shells; say one it left wakes nobody, or the main
+// agent's wakes one; leave the word at rest, as a run that asks nothing does; list the
+// shells alone; report what did not change; put the route on the command line; take the
+// word back.
 func TestAnOpenCodeRunThatAsksEndsOnTheEnginesWordAlone(t *testing.T) {
 	t.Parallel()
 	var h holdEvents
@@ -203,8 +223,9 @@ func TestAnOpenCodeRunThatAsksEndsOnTheEnginesWordAlone(t *testing.T) {
 			"subagent's end's turn and at rest", play.reported, play.prompted)
 	}
 	// A SUBAGENT'S COMMANDS ARE ITS OWN WHILE IT WORKS, each asked about otherwise,
-	// and what it leaves running is listed once it has ended.
+	// and what it leaves running is listed once it has ended, as what wakes it.
 	left := heldWork("sh_s2", "shell", "make all")
+	left["wakes"] = true
 	play = playHold(t, nil,
 		h.emit(h.child("ses_sub"), h.shellOf("sh_s1", "ses_sub"), h.shellOf("sh_1", "ses_main"), h.turn("ses_main", "msg_1")),
 		h.emit(h.event("shell.exited", `"id":"sh_s1"`), h.shellOf("sh_s2", "ses_sub")),
@@ -417,31 +438,298 @@ func TestAnOpenCodeRunCutsAWorksNameAtAWord(t *testing.T) {
 	}
 }
 
-// A CAPPED RUN SAYS WHAT IS LEFT UNDER ITS CAP, off the count its plugin keeps, and
-// none where that cannot be read: a note it could not answer would be a lost one.
+// A CAPPED RUN SAYS WHAT IS LEFT UNDER ITS CAP, off the count its other plugin keeps,
+// and none where nothing counts: a note it could not answer would be a lost one.
 //
-// Mutation: report no cap for a count that cannot be read.
+// Mutation: report no cap where nothing counts.
 func TestACappedOpenCodeRunSaysWhatItsCapLeaves(t *testing.T) {
 	t.Parallel()
-	count := filepath.Join(t.TempDir(), "count.json")
-	if err := os.WriteFile(count, []byte(`{"started":true,"requests":7,"undecided":0}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for file, want := range map[string]float64{count: 5, count + ".none": 0} {
+	for uncounted, want := range map[bool]float64{false: 5, true: 0} {
 		var h holdEvents
-		play := playHold(t, map[string]any{"count": file, "cap": 12}, h.emit(h.shell("sh_1"), h.turn("ses_main", "msg_1")))
-		if len(play.reported) != 1 || play.reported[0]["steps_left"] != want {
-			t.Errorf("it reported %v, want %v left", play.reported, want)
+		more := map[string]any{"cap": 12, "spent": 7}
+		if uncounted {
+			more = map[string]any{"cap": 12, "uncounted": true}
 		}
+		play := playHold(t, more, h.emit(h.shell("sh_1"), h.turn("ses_main", "msg_1")))
+		if len(play.reported) != 1 || play.reported[0]["steps_left"] != want {
+			t.Errorf("nothing counting its requests %v, it reported %v, want %v left", uncounted, play.reported, want)
+		}
+	}
+}
+
+// The messages of a request as OpenCode hands them to a plugin's "context" hook
+// (measured on 2.3.0, 2.3.2 and 2.6.7), the oldest left out: the main agent's answer,
+// its call and the call's result, OpenCode's words on a shell and on a sub-agent that
+// ended, a checkpoint, the reminder of a last step, and what somebody wrote.
+const (
+	ocAnswer   = `{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"Done."}]}`
+	ocCalled   = `{"id":"msg_1","role":"assistant","content":[{"type":"tool-call","id":"c1","name":"shell","input":{}}]}`
+	ocResult   = `{"role":"tool","content":[{"type":"tool-result","id":"c1","name":"shell","result":{"type":"text","value":"ok"}}]}`
+	ocShell    = `{"id":"msg_w1","role":"user","content":[{"type":"text","text":"<shell id=\"sh_1\" state=\"completed\">"}],"metadata":{"source":"shell","shellID":"sh_1","state":"completed"}}`
+	ocSub      = `{"id":"msg_w2","role":"user","content":[{"type":"text","text":"<subagent sessionID=\"ses_sub\">"}],"metadata":{"source":"subagent","childID":"ses_sub","state":"completed"}}`
+	ocFolded   = `{"id":"msg_c","role":"user","content":[{"type":"text","text":"<conversation-checkpoint>"}],"metadata":{"keepID":"msg_w1","recent":"[Assistant]: Done."}}`
+	ocLastStep = `{"role":"assistant","content":[{"type":"text","text":"This is your last step: tools won't run."}]}`
+	ocWritten  = `{"id":"msg_n1","role":"user","content":[{"type":"text","text":"One more thing."}]}`
+	// ocPlugin is one a plugin wrote, whose metadata is its own to choose (2.6.7, 2.7.0).
+	ocPlugin = `{"id":"msg_n1","role":"user","content":[{"type":"text","text":"Lint it."}],"metadata":{"source":"lint"}}`
+)
+
+// A REQUEST COUNTS UNDER THE CAP AS IT IS MADE, a sub-agent's told at once: OpenCode counts
+// it at its step's end, past the tools it called, heard past the hook of its session's next.
+// THE LAST ALLOWED LEAVES ONE UNTIL IT IS ANSWERED, since the engine waits for no sub-agent
+// with none, but where another is made past it. One that came to nothing is taken back, and
+// one made anew on the same transcript is the same. Before the last two it is no news, nor
+// is anything uncapped.
+//
+// Mutations, each red: count it at its step's end alone, or twice; leave none as the last is
+// made, one with only its tools at work, or one past the cap; count one made anew, as one
+// more; take back none that was retried, failed, too long or interrupted, or one whose usage
+// is known; tell of none, or of each.
+func TestAnOpenCodeRequestCountsAsItIsMade(t *testing.T) {
+	t.Parallel()
+	const read = `{"id":"msg_s1","role":"assistant","content":[{"type":"text","text":"Reading."}]}`
+	var h holdEvents
+	child := func(id, parent string) string {
+		return h.event("session.created", `"sessionID":"`+id+`","parentID":"`+parent+`","title":"survey"`) + "," +
+			h.of("session.execution.started", id)
+	}
+	of := func(kinds ...string) string {
+		var events []string
+		for _, kind := range kinds {
+			events = append(events, h.of("session."+kind, "ses_a"))
+		}
+		return h.emit(events...)
+	}
+	failed := func(more string) string {
+		return h.emit(h.event("session.step.failed", `"sessionID":"ses_a","error":{"type":"unknown","message":"no"}`+more))
+	}
+	stopped := func(kind string) string {
+		return h.emit(h.event("session.execution."+kind, `"sessionID":"ses_c","reason":"user"`), h.of("session.step.started", "ses_b"))
+	}
+	asks, again := ocRequest("ses_a"), ocRequest("ses_a", read)
+	streamed, counted := of("step.started", "step.streamed"), of("step.ended", "usage.updated")
+	next := of("step.started", "step.streamed")
+	begun := h.emit(child("ses_a", "ses_main"), child("ses_b", "ses_main"), child("ses_c", "ses_b"),
+		h.answers("stop"), h.of("session.execution.succeeded", "ses_main"))
+	for name, c := range map[string]struct {
+		made  int // under a cap of six, none where -1
+		steps []string
+		want  []any // the steps last told as left, at rest and after each step
+	}{
+		"each to the cap":           {4, []string{asks, streamed, counted, again, next}, []any{2., 1., 1., 1., 1., 0.}},
+		"its end past the next":     {4, []string{asks, again, streamed, counted, next}, []any{2., 1., 1., 1., 1., 0.}},
+		"past it, more left":        {3, []string{asks, again, streamed, counted, next}, []any{3., 3., 1., 1., 1., 1.}},
+		"made anew":                 {4, []string{asks, asks, again}, []any{2., 1., 1., 1.}},
+		"retried":                   {4, []string{asks, of("step.started", "retry.scheduled"), asks}, []any{2., 1., 2., 1.}},
+		"failed unanswered":         {4, []string{asks, failed("")}, []any{2., 1., 2.}},
+		"failed in its answer":      {4, []string{asks, streamed, failed("")}, []any{2., 1., 1., 2.}},
+		"failed, its usage known":   {4, []string{asks, streamed, failed(`,"cost":0,"tokens":{}`), counted}, []any{2., 1., 1., 1., 1.}},
+		"too long for its model":    {4, []string{asks, of("compaction.started"), of("usage.updated", "compaction.ended"), asks}, []any{2., 1., 2., 2., 1.}},
+		"interrupted":               {4, []string{ocRequest("ses_c"), stopped("interrupted")}, []any{2., 1., 2.}},
+		"cut as its session failed": {4, []string{ocRequest("ses_c"), stopped("failed")}, []any{2., 1., 2.}},
+		"one past the cap":          {4, []string{asks, ocRequest("ses_b"), ocRequest("ses_c")}, []any{2., 1., 1., 0.}},
+		"more than two left":        {2, []string{asks, streamed, counted}, []any{4., 4., 4., 4.}},
+		"uncapped":                  {-1, []string{asks, streamed, counted}, []any{nil, nil, nil, nil}},
+	} {
+		more := map[string]any{"spent": c.made, "cap": 6}
+		if c.made < 0 {
+			more = nil
+		}
+		play := playHold(t, more, append([]string{begun}, c.steps...)...)
+		if !slices.Equal(play.left, c.want) {
+			t.Errorf("%s: it told of %v left, want %v", name, play.left, c.want)
+		}
+		news := 1
+		for i := range c.want[1:] {
+			if c.want[i] != c.want[i+1] {
+				news++
+			}
+		}
+		if len(play.reported) != news && !strings.HasPrefix(name, "interrupted") && !strings.HasPrefix(name, "cut") {
+			t.Errorf("%s: it reported %d times, want %d, at rest and at each change alone", name, len(play.reported), news)
+		}
+	}
+}
+
+// ocRequest is a request of session's about to be made with messages.
+func ocRequest(session string, messages ...string) string {
+	return `{"request":{"sessionID":"` + session + `","messages":[` + strings.Join(messages, ",") + `]}}`
+}
+
+// answers is a turn of the main session's that ends in its answer msg_1, or, going
+// on, in a step that called a tool.
+func (h *holdEvents) answers(finish string) string {
+	return h.of("session.execution.started", "ses_main") + "," + h.of("session.step.started", "ses_main") + "," +
+		h.event("session.step.ended", `"sessionID":"ses_main","assistantMessageID":"msg_1","finish":"`+finish+`"`)
+}
+
+// AN OPENCODE RUN THAT ANSWERED KEEPS ITS ANSWER WHERE ITS CAP LEAVES NO TURN TO READ
+// WHAT ENDED: with fewer than two requests left, its answer's own counted as it was made,
+// or once the engine has ended it, the request OpenCode makes only to tell its agent of
+// ended work never goes out, and the run is over with nothing asked, as nothing runs. Any
+// other request goes out: with two left, in a turn at work, a sub-agent's, or one that
+// brings what somebody wrote, found in the messages or folded into a checkpoint since the
+// answer. A run that asks nothing is held to the same.
+//
+// Mutations, each red: hold with two left, or only with none; count a request once its step
+// ended; read the reminder of a last step as the answer; read no checkpoint, or each as an
+// answer's; hold a request that carries a note, or what a plugin wrote, or a sub-agent's;
+// leave no word, or one that waits for a shell.
+func TestAnOpenCodeRunShortOfRequestsIsNotWokenByWorkThatEnded(t *testing.T) {
+	t.Parallel()
+	const over = "msg_1 ended\n"
+	written := `"sessionID":"ses_main","inboxID":"msg_n1","item":{"type":"user","delivery":"steer"}`
+	for name, c := range map[string]struct {
+		cap       int    // the run's turn cap, two requests of it made
+		uncounted bool   // the second, its answer's, is not counted yet
+		finish    string // how its last step ended, "stop" where unsaid
+		note      bool   // something somebody wrote was delivered since
+		end       bool   // the engine ended the run
+		messages  []string
+		session   string // the request's, the main one where unsaid
+		held      bool
+	}{
+		"a shell's end, one request left":     {cap: 3, messages: []string{ocAnswer, ocShell}, held: true},
+		"a shell's end, none left":            {cap: 2, messages: []string{ocAnswer, ocShell}, held: true},
+		"a shell's end, two left":             {cap: 4, messages: []string{ocAnswer, ocShell}},
+		"a shell's end, no cap":               {messages: []string{ocAnswer, ocShell}},
+		"a shell's end beside its answer":     {cap: 3, uncounted: true, messages: []string{ocAnswer, ocShell}, held: true},
+		"one beside its answer, two left":     {cap: 4, uncounted: true, messages: []string{ocAnswer, ocShell}},
+		"a shell's end, the run ended":        {end: true, messages: []string{ocAnswer, ocShell}, held: true},
+		"a shell's end and a sub-agent's":     {cap: 3, messages: []string{ocAnswer, ocShell, ocSub}, held: true},
+		"a last step's reminder after it":     {cap: 3, messages: []string{ocAnswer, ocShell, ocLastStep}, held: true},
+		"a note beside it":                    {cap: 3, messages: []string{ocAnswer, ocShell, ocWritten}},
+		"a plugin's own beside it":            {cap: 3, note: true, messages: []string{ocAnswer, ocShell, ocPlugin}},
+		"a turn at work":                      {cap: 3, finish: "tool-calls", messages: []string{ocCalled, ocResult, ocShell}},
+		"a turn at work, its call not read":   {cap: 3, finish: "tool-calls", messages: []string{ocCalled, ocShell}},
+		"a sub-agent's request":               {cap: 3, messages: []string{ocAnswer, ocShell}, session: "ses_sub"},
+		"folded in a checkpoint":              {cap: 3, messages: []string{ocFolded}, held: true},
+		"a checkpoint of a turn at work":      {cap: 3, finish: "tool-calls", messages: []string{ocFolded}},
+		"a checkpoint a note was folded into": {cap: 3, note: true, messages: []string{ocFolded}},
+	} {
+		for _, hold := range []string{"https://engine.example.com/mcp/t/hold", ""} {
+			if c.end && hold == "" {
+				continue // Nobody ends a run that asks nothing.
+			}
+			var h holdEvents
+			finish := "stop"
+			if c.finish != "" {
+				finish = c.finish
+			}
+			steps := []string{h.emit(h.shell("sh_1"), h.answers(finish), h.of("session.execution.succeeded", "ses_main"))}
+			made, held := 2, []bool{c.held}
+			if c.uncounted {
+				made, held, steps = 1, []bool{false, c.held}, append([]string{ocRequest("ses_main", ocWritten)}, steps...)
+			}
+			if c.end {
+				steps = append(steps, endWord)
+			}
+			steps = append(steps, h.emit(h.event("shell.exited", `"id":"sh_1"`)))
+			if c.note {
+				steps = append(steps, h.emit(h.event("session.inbox.enqueued", written), h.event("session.inbox.delivered", written)))
+			}
+			// THE REQUEST COMES BEFORE THE EVENTS OF ITS TURN, as at a wake (measured).
+			steps = append(steps, ocRequest(cmp.Or(c.session, "ses_main"), c.messages...),
+				h.emit(h.of("session.execution.started", "ses_main")))
+			play := playHold(t, map[string]any{"hold": hold, "spent": made, "cap": c.cap}, steps...)
+			if !slices.Equal(play.held, held) {
+				t.Errorf("%s, asking at %q: its requests were held: %v, want %v", name, hold, play.held, held)
+			}
+			if ended := play.word == over; ended != c.held {
+				t.Errorf("%s, asking at %q: its word is %q, want its end said: %v", name, hold, play.word, c.held)
+			}
+		}
+	}
+}
+
+// A HELD TURN IS REST: beside work still running, an OpenCode run short of requests
+// goes on asking the engine what becomes of that work, and ends as it does; one that
+// asks nothing waits for its sub-agents and for no shell. Each sub-agent that ended
+// with nobody to tell it to is named for the stream, once, the one that ends later
+// among them, and a run with one alone left never waits on a turn that will not come.
+//
+// Mutations, each red: count the held turn as work; wait for the turn that would
+// tell of a sub-agent; end the run with a sub-agent at work; name none, one the
+// agent heard, or each only as its turn is held.
+func TestAHeldOpenCodeTurnLeavesTheRunToItsOtherWork(t *testing.T) {
+	t.Parallel()
+	var h holdEvents
+	child := func(id string) string {
+		return h.event("session.created", `"sessionID":"`+id+`","parentID":"ses_main","title":"`+id+`"`) + "," +
+			h.of("session.execution.started", id)
+	}
+	ends := func(id string) string { return h.of("session.execution.succeeded", id) }
+	unheard := func(ids ...string) (lines string) {
+		for _, id := range ids {
+			lines += `{"type":"crewlet.unheard","session":"` + id + `"}` + "\n"
+		}
+		return lines
+	}
+	begun := h.emit(child("ses_a"), child("ses_b"), h.shell("sh_1"), h.answers("stop"), ends("ses_main"))
+	woken := []string{h.emit(ends("ses_a")), ocRequest("ses_main", ocAnswer, ocSub), h.emit(h.of("session.execution.started", "ses_main"))}
+	more := func(hold string, made int) map[string]any {
+		return map[string]any{"hold": hold, "spent": made, "cap": 6}
+	}
+	const route = "https://engine.example.com/mcp/t/hold"
+
+	play := playHold(t, more(route, 5), append([]string{begun}, woken...)...)
+	b, shell := heldWork("ses_b", "subagent", "ses_b"), heldWork("sh_1", "shell", "make watch")
+	if want := [][]any{{heldWork("ses_a", "subagent", "ses_a"), b, shell}, {b, shell}}; !reflect.DeepEqual(rests(play), want) {
+		t.Errorf("beside what still runs it reported %v, want %v", rests(play), want)
+	}
+	if play.word != "" || play.stream != unheard("ses_a") {
+		t.Errorf("with a sub-agent at work its word is %q and it names %q", play.word, play.stream)
+	}
+	rest := append(append([]string{begun}, woken...), h.emit(ends("ses_b")), h.emit(h.event("shell.exited", `"id":"sh_1","exit":0,"status":"exited"`)))
+	play = playHold(t, more(route, 5), rest...)
+	if want := unheard("ses_a", "ses_b"); play.word != "msg_1 ended\n" || !strings.HasPrefix(play.stream, want) || strings.Count(play.stream, "unheard") != 2 {
+		t.Errorf("with all of it over its word is %q and it names %q, want %q", play.word, play.stream, want)
+	}
+	play = playHold(t, more("", 5), append([]string{begun}, woken...)...)
+	if play.word != "" {
+		t.Errorf("a run that asks nothing left %q with a sub-agent at work", play.word)
+	}
+	play = playHold(t, more("", 5), append(append([]string{begun}, woken...), h.emit(ends("ses_b")))...)
+	if want := unheard("ses_a", "ses_b"); play.word != "msg_1 ended\n" || play.stream != want {
+		t.Errorf("a run that asks nothing, its sub-agents over, left %q and names %q, want %q", play.word, play.stream, want)
+	}
+	// ONE THE AGENT HEARD, ITS TURN GOING OUT, IS NAMED NOWHERE, a later one unheard or not.
+	play = playHold(t, more(route, 2), append(append([]string{begun}, woken...), h.emit(h.answers("stop"), ends("ses_main")), `{"spent":5}`,
+		h.emit(ends("ses_b")), ocRequest("ses_main", ocAnswer, ocSub), h.emit(h.of("session.execution.started", "ses_main")))...)
+	if !slices.Equal(play.held, []bool{false, true}) || play.stream != unheard("ses_b") {
+		t.Errorf("told of the first, and short of requests at the second's end, it held %v and names %q", play.held, play.stream)
+	}
+}
+
+// THE ENGINE'S NOTE IS NOT SAID WITH TOO FEW REQUESTS LEFT TO ANSWER IT, spent since
+// the engine asked by a sub-agent at work: refused, it is reported on at once. Nor is
+// one given kept waiting behind a turn that is held: the run is at rest without it.
+//
+// Mutations, each red: say it all the same; go on waiting for the note given.
+func TestAnOpenCodeRunGivesUpTheEnginesNoteOnceItsRequestsAreSpent(t *testing.T) {
+	t.Parallel()
+	var h holdEvents
+	begun := h.emit(h.shell("sh_1"), h.shell("sh_2"), h.answers("stop"), h.of("session.execution.succeeded", "ses_main"))
+	play := playHold(t, map[string]any{"spent": 5, "cap": 6}, begun, sayWord)
+	if len(play.prompted) != 0 || !slices.Equal(play.given, []bool{false}) {
+		t.Errorf("with one request left it said %v and told the helper given %v", play.prompted, play.given)
+	}
+	play = playHold(t, map[string]any{"spent": 2, "cap": 6}, begun, sayWord, `{"spent":5}`,
+		h.emit(h.event("shell.exited", `"id":"sh_1"`)), ocRequest("ses_main", ocAnswer, ocShell), h.emit(h.of("session.execution.started", "ses_main")))
+	last := play.reported[len(play.reported)-1]
+	if !slices.Equal(play.given, []bool{true}) || !slices.Equal(play.held, []bool{true}) || last["working"] == true || last["steps_left"] != 1.0 {
+		t.Errorf("a note given, its helper told %v, then a turn held, %v: it reported last %v, want at rest with one left", play.given, play.held, last)
 	}
 }
 
 // A RUN HANDED A HOLD ROUTE ASKS AT IT through the note helper in its box, the
 // route in a file of the box's and never in the configuration, which names it;
-// one handed none is told of none, and ends by the runner's own rule.
+// one handed none is told of none, and ends by the runner's own rule. Each is told
+// its cap and where its requests are counted.
 //
 // Mutations: put the route in the configuration; name no helper, or one the box
-// does not hold; tell two jobs' notes by the same ids.
+// does not hold; tell two jobs' notes by the same ids; tell the cap only where it
+// asks.
 func TestAnOpenCodeRunIsToldWhereToAskOnlyWhereItHasARoute(t *testing.T) {
 	t.Parallel()
 	const route = "https://engine.example.com/mcp/the-token/hold"
@@ -482,8 +770,11 @@ func TestAnOpenCodeRunIsToldWhereToAskOnlyWhereItHasARoute(t *testing.T) {
 		if strings.Contains(raw, "the-token") {
 			t.Errorf("the configuration holds the run's token:\n%s", raw)
 		}
+		if over.Options["count"] != p.OpenCodeCount() || over.Options["cap"] != 9.0 {
+			t.Errorf("a run asking at %q is told of its cap %v", hold, over.Options)
+		}
 		if hold == "" {
-			if len(over.Options) != 1 {
+			if len(over.Options) != 3 {
 				t.Errorf("a run with no route is told %v", over.Options)
 			}
 			continue
@@ -493,8 +784,7 @@ func TestAnOpenCodeRunIsToldWhereToAskOnlyWhereItHasARoute(t *testing.T) {
 		if got, err := b.ReadFile(t.Context(), at); err != nil || string(got) != route {
 			t.Errorf("its plugin asks at %q, which holds %q (%v), want the route", named, got, err)
 		}
-		if over.Options["tries"] != p.HoldTries() || over.Options["count"] != p.OpenCodeCount() || over.Options["cap"] != 9.0 ||
-			over.Options["unheardMs"] != 60000.0 {
+		if over.Options["tries"] != p.HoldTries() || over.Options["unheardMs"] != 60000.0 {
 			t.Errorf("its plugin is told %v", over.Options)
 		}
 		ids[over.Options["notes"]] = true

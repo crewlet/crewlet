@@ -17,8 +17,8 @@ import (
 // runs the note helper's claude-hook at each Stop, whose words say what is this
 // harness's alone (internal/notehelper's claudehook.go). It reads the run's
 // stream, where `--include-hook-events` has Claude Code write what each hook
-// answered. The run's script ends the harness where the engine ended the run with
-// a sub-agent still at work ([claudeEnds]).
+// answered. Once the engine ends the run, the script ends the harness inside that
+// hook ([claudeEnds]).
 
 // claudeHoldPluginName is that plugin's name, one of the run's own
 // ([sandbox.SkillNamespace]).
@@ -164,13 +164,14 @@ const claudeHeldLooks = 30
 // claudeEnds is [overWatch]'s condition and stop, and what the script reads of
 // them after, for a run that asks (hold) and one that does not.
 //
-// ASKED, TWO ENDS: the engine's, marked by the hook where a sub-agent still runs
-// ([Paths.HoldEnded]), is a SIGTERM inside that hook, on which Claude Code
-// prints the result and leaves with 143 (2.1.310 and 2.1.358; after the hook, or
-// on SIGINT, 2.1.310 may print none); and today's, its shells alone, which waits
-// while the hook asks or its agent has a turn ([claudeHeldLooks]). ONLY THE FIRST
-// WITH ITS RESULT IS A RUN THAT ENDED WELL: a 143 with no mark is somebody
-// else's signal, and one with no result after the last request lost its answer.
+// ASKED, TWO ENDS: the engine's, marked by the hook ([Paths.HoldEnded]), is a
+// SIGTERM inside that hook, on which Claude Code stops what still runs, prints the
+// result and leaves with 143 (2.1.310 and 2.1.358; after the hook, or on SIGINT,
+// 2.1.310 may print none); and that of a run whose hook asked nothing, its shells
+// alone, which waits while the hook asks or its agent has a turn
+// ([claudeHeldLooks]). ONLY THE FIRST WITH ITS RESULT IS A RUN THAT ENDED WELL: a
+// 143 with no mark is somebody else's signal, and one with no result after the last
+// request lost its answer.
 func claudeEnds(paths Paths, hold bool) (watch, after string) {
 	over := claudeOver(paths)
 	if !hold {
