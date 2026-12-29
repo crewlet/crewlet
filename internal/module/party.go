@@ -480,6 +480,18 @@ func (a at) setting(name string, half half) Setting {
 	return s
 }
 
+// Answers are all that a choice or a switch can be answered with, and nil for any other kind.
+func (s Setting) Answers() []string {
+	if s.Kind == SettingToggle {
+		return []string{"true", "false"}
+	}
+	var out []string
+	for _, o := range s.Options {
+		out = append(out, o.Value)
+	}
+	return out
+}
+
 // has reports whether value is one of the options.
 func (s Setting) has(value string) bool {
 	return slices.ContainsFunc(s.Options, func(o Option) bool { return o.Value == value })

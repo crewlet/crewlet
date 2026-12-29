@@ -120,15 +120,14 @@ test("a disconnect stuck at the app offers the way out immediately", async () =>
     <DisconnectDialog
       name="Acme CRM"
       kinds={["acme_crm"]}
-      stuck="acme_crm: GET /rest/webhooks/1.0/webhook: 401: Client must be authenticated"
+      stuck="Acme CRM’s webhook is still there: Acme CRM refused the key. Enter a new one, then disconnect again."
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
 
-  // The app's own words, and the sentence that says what happened.
-  expect(screen.getByText(/401: Client must be authenticated/)).toBeTruthy();
-  expect(screen.getByText("Acme CRM hasn’t let the disconnect finish")).toBeTruthy();
+  expect(screen.getByText(/Acme CRM refused the key\. Enter a new one/)).toBeTruthy();
+  expect(screen.getByText("Disconnecting Acme CRM hasn’t finished yet")).toBeTruthy();
   expect(
     screen.getByText(/Disconnecting anyway leaves anything still there for you to remove\.$/),
   ).toBeTruthy();
@@ -142,9 +141,8 @@ test("a disconnect stuck at the app offers the way out immediately", async () =>
 // A DISCONNECT THE COMPANY'S SETTINGS HOLD IS NOT THE VENDOR'S. The loop says
 // which (`teardown_held_by: settings`), and the dialog names the setting, says
 // where it is changed and offers no force: forcing writes the same revision,
-// and the settings refuse it again. It used to read "Acme CRM hasn't let the
-// disconnect finish" over a list of setting paths. Mutation: ignore stuckOn
-// and the vendor sentence and its force come back.
+// and the settings refuse it again. Mutation: ignore stuckOn
+// and the vendor's title and its force come back.
 test("a disconnect the settings hold names the setting and offers no force", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
@@ -163,7 +161,7 @@ test("a disconnect the settings hold names the setting and offers no force", asy
   expect(screen.getByRole("link", { name: "Open Configuration" }).getAttribute("href")).toBe(
     "#/settings/config",
   );
-  expect(screen.queryByText(/hasn’t let the disconnect finish/)).toBeNull();
+  expect(screen.queryByText(/hasn’t finished yet/)).toBeNull();
   expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
   // DISCONNECT AGAIN is the ordinary ask, never a force.
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));

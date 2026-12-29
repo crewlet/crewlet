@@ -39,7 +39,7 @@ export function Changes({
   const { socket } = useClient();
   const asked = useMemo(() => (id ? { id } : {}), [id]);
   const first = useQuery("atlas_log", asked, { pollMs: ATLAS_POLL_MS });
-  const namer = useSourceNamer(first.data?.source_titles);
+  const namer = useSourceNamer(first.data);
   const paged = usePaged(
     first,
     asked,

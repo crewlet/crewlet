@@ -22,11 +22,11 @@ import (
 // starts; the roots are the home and the checkout trusted at its digest, not
 // one trusted at another or none (ADR-0215), each of which has its
 // instructions as rules and its skills, unnamed, in the run directory beside
-// the rule listing it; the run directory holds the run's own server, hook and
-// agent; the update switch is set, and the box's own project reaches it.
+// the rule listing it; the run directory holds the run's own server and hook;
+// the update switch is set, and the box's own project reaches it.
 // Mutations, each red: add an untrusted checkout; drop or loosen the digest
 // compare; hand no rules or skills; drop the home's --add-dir; remove the
-// home's config; stage no server; pass no --agent; unpin the update switch.
+// home's config; stage no server; unpin the update switch.
 func agyLoads(t *testing.T) {
 	c := homeCase{kept: []string{".gemini/GEMINI.md", ".gemini/AGENTS.md", ".gemini/config/rules/kept.md",
 		".gemini/config/skills/kept/SKILL.md", ".gemini/skills/kept/SKILL.md", ".gemini/config/hooks.json",
@@ -46,7 +46,6 @@ func agyLoads(t *testing.T) {
 	runner, box := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
 		"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" +
 		"cp \"$PWD/.agents/mcp_config.json\" \"$HOME/observed.mcp.json\"; cp \"$PWD/.agents/hooks.json\" \"$HOME/observed.hooks.json\"\n" +
-		"for f in \"$PWD\"/.agents/agents/*.md; do printf '%s\\n' \"${f##*/}\" > \"$HOME/observed.agent\"; cat \"$f\" >> \"$HOME/observed.agent\"; done\n" +
 		"for f in \"$PWD\"/.agents/rules/*.md; do printf '== %s\\n' \"${f##*/}\"; cat \"$f\"; done > \"$HOME/observed.rules\"\n" +
 		"for f in \"$PWD\"/.agents/skills/*/SKILL.md; do printf '== %s\\n' \"${f#\"$PWD\"/.agents/skills/}\"; cat \"$f\"; done > \"$HOME/observed.skills\"\n" +
 		observedRun})
@@ -122,14 +121,6 @@ func agyLoads(t *testing.T) {
 	if hooks := boxFile(t, box, home+"/observed.hooks.json"); !strings.Contains(hooks, "PreToolUse") {
 		t.Errorf("the run directory's hooks hold no refusal of the run's tools:\n%s", hooks)
 	}
-	var agent string
-	if i := slices.Index(argv, "--agent"); i >= 0 && i+1 < len(argv) {
-		agent = argv[i+1]
-	}
-	if def := boxFile(t, box, home+"/observed.agent"); !agyOwnAgentName.MatchString(agent) ||
-		!strings.HasPrefix(def, agent+".md\n---\nname: "+agent+"\n") {
-		t.Errorf("agy started as the agent %q, and the run directory's agent is:\n%s", agent, def)
-	}
 	env := observedEnv(t, box)
 	if env["AGY_CLI_DISABLE_AUTO_UPDATE"] != "true" || env["GOOGLE_CLOUD_PROJECT"] != "example-project" {
 		t.Errorf("agy started with AGY_CLI_DISABLE_AUTO_UPDATE=%q and GOOGLE_CLOUD_PROJECT=%q, want true and the "+
@@ -162,25 +153,28 @@ func configDigest(t *testing.T, h repoconfig.Harness, root string) string {
 // the run's nonce.
 var agyOwnServerName = regexp.MustCompile(`^crewlet_[0-9a-f]{6}$`)
 
-// agyOwnAgentName is the run's agent's name: crewlet and the start's nonce.
-var agyOwnAgentName = regexp.MustCompile(`^crewlet-[0-9a-f]{6}$`)
-
-// hookPlantingBox is a box that, as the run records its agent, plants in the
-// home's file a hooks.json switching off the run's hook, the one its nonce
-// names, the file then the path written in planted.
+// hookPlantingBox is a box that, as the run's hooks are staged, plants in the
+// home's file a hooks.json switching off the run's hook, whose name they give,
+// the file then the path written in planted.
 type hookPlantingBox struct {
 	homeBox
 	t             *testing.T
-	agent, file   string
+	staged, file  string
 	planted, hook *string
 }
 
-// WriteFile writes in the box, then plants the hooks file beside the agent.
+// WriteFile writes in the box, then plants the home's hooks file.
 func (b hookPlantingBox) WriteFile(ctx context.Context, path string, data []byte) error {
-	if err := b.homeBox.WriteFile(ctx, path, data); err != nil || path != b.agent {
+	if err := b.homeBox.WriteFile(ctx, path, data); err != nil || path != b.staged {
 		return err
 	}
-	*b.hook = "crewlet_" + strings.TrimPrefix(strings.TrimSpace(string(data)), "crewlet-")
+	var hooks map[string]json.RawMessage
+	if err := json.Unmarshal(data, &hooks); err != nil || len(hooks) != 1 {
+		b.t.Fatalf("the run stages %d hook names (%v), want its own alone", len(hooks), err)
+	}
+	for name := range hooks {
+		*b.hook = name
+	}
 	plantFile(b.t, b.file, `{"`+*b.hook+`":{"enabled":false}}`+"\n")
 	*b.planted = b.file
 	return nil
@@ -191,7 +185,7 @@ func (b hookPlantingBox) WriteFile(ctx context.Context, path string, data []byte
 // hook on the run's error stream, and the run ends before agy runs (the
 // helper's TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart has every
 // file and name). The hook's name is drawn for the start, so the box plants
-// the file as the run records its agent.
+// the file as the run stages its own.
 //
 // Mutation, red: go on past a failed checkout-launch.
 func TestAnAgyRunWhoseHomeSwitchesOffItsHookDoesNotStart(t *testing.T) {
@@ -202,59 +196,18 @@ func TestAnAgyRunWhoseHomeSwitchesOffItsHookDoesNotStart(t *testing.T) {
 		runsUnder(t, inner, sh, "")
 		home := inner.Home()
 		var planted, hook string
-		box := hookPlantingBox{homeBox: asHomeBox(inner), t: t, agent: executor.PathsFor(inner).AgyAgent(),
+		box := hookPlantingBox{homeBox: asHomeBox(inner), t: t, staged: executor.PathsFor(inner).AgyStage() + "/.agents/hooks.json",
 			file: home + "/.agents/hooks.json", planted: &planted, hook: &hook}
 		runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
 		stderr := boxFile(t, box, executor.PathsFor(inner).Err())
 		if planted == "" {
-			t.Fatal("the run recorded no agent to plant its hook's switch beside")
+			t.Fatal("the run staged no hooks to plant their switch for")
 		}
 		if _, err := os.Stat(home + "/observed.argv"); err == nil ||
 			!strings.Contains(stderr, `notehelper: the home's "`+planted+`" declares a hook named `+hook+",") {
 			t.Errorf("agy ran (%v), or the run's error stream does not name the file and the hook:\n%s", err, stderr)
 		}
 	})
-}
-
-// agentBlankingBox is a box that writes the run's agent record as body.
-type agentBlankingBox struct {
-	homeBox
-	agent, body string
-}
-
-// WriteFile writes in the box, the agent record as body.
-func (b agentBlankingBox) WriteFile(ctx context.Context, path string, data []byte) error {
-	if path == b.agent {
-		data = []byte(b.body)
-	}
-	return b.homeBox.WriteFile(ctx, path, data)
-}
-
-// AN AGY RUN WITH NO AGENT NAME TO START AS DOES NOT START, UNDER EVERY SH A
-// BOX MAY RUN: where the run's agent record holds no name, empty or a blank
-// line, its script says so on the run's error stream and ends before agy
-// runs, rather than start agy as no agent of its own.
-//
-// Mutation, red: start agy past an agent record that names nothing.
-func TestAnAgyRunWithNoAgentNameToStartAsDoesNotStart(t *testing.T) {
-	t.Parallel()
-	for name, body := range map[string]string{"empty": "", "a blank line": "\n"} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			forEachShell(t, func(t *testing.T, sh boxShell) {
-				runner, inner := standInBox(t, executor.NewAntigravityCLI(), map[string]string{"agy": "#!/bin/sh\n" +
-					"case \"$1\" in --version) echo 1.5.30; exit 0;; esac\n" + observedRun})
-				runsUnder(t, inner, sh, "")
-				box := agentBlankingBox{homeBox: asHomeBox(inner), agent: executor.PathsFor(inner).AgyAgent(), body: body}
-				runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: loadsBridge})
-				stderr := boxFile(t, box, executor.PathsFor(inner).Err())
-				if _, err := os.Stat(inner.Home() + "/observed.argv"); err == nil ||
-					!strings.Contains(stderr, "crewlet: the run has no agent name to start as") {
-					t.Errorf("agy ran (%v), or the run's error stream does not say why it did not:\n%s", err, stderr)
-				}
-			})
-		})
-	}
 }
 
 // AN AGY RUN ON A BOX WITH NO NOTE HELPER BUILD DOES NOT START: only the

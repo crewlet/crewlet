@@ -208,6 +208,10 @@ var trustDoors = map[string]trustDoor{
 	"internal/notehelper/checkoutrepoconfig.go:list": {vendor, []string{
 		"internal/notehelper.TestTheListFencesTheRepositoriesWords",
 	}},
+	// What a Codex run's sub-agent answered, as the turn that hears of it is told.
+	"internal/notehelper/codexhanded.go:words": {vendor, []string{
+		"internal/notehelper.TestAMessageHandsOverWhatEachSubAgentAnswered",
+	}},
 	"internal/gitlet/query/page.go:init": {vendor, []string{
 		"internal/agent/builtin.TestAGitAnswerFitsOneToolAnswer",
 		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",

@@ -361,9 +361,10 @@ type SkippedRecords struct {
 	AtLeast bool
 
 	// Evicted is how many evicted nodes wrote there, and NewestEvicted the newest. Each eviction gave them
-	// up already, so nobody is asked: the answer names them.
-	Evicted       int
-	NewestEvicted *TailRecord
+	// up already, those from before it too, so nobody is asked: the answer names them, and EvictedWriters, sorted.
+	Evicted        int
+	NewestEvicted  *TailRecord
+	EvictedWriters []string
 
 	// Through is where the count began, the newest record it looked at.
 	Through uint64
@@ -399,10 +400,34 @@ func (s SkippedRecords) count() string {
 func (s SkippedRecords) with(other SkippedRecords) SkippedRecords {
 	s.Newest, s.NewestEvicted = newerOf(s.Newest, other.Newest), newerOf(s.NewestEvicted, other.NewestEvicted)
 	s.Records, s.Evicted = s.Records+other.Records, s.Evicted+other.Evicted
-	s.Writers = slices.Compact(slices.Sorted(slices.Values(slices.Concat(s.Writers, other.Writers))))
+	s.Writers = eachOnce(s.Writers, other.Writers)
+	s.EvictedWriters = eachOnce(s.EvictedWriters, other.EvictedWriters)
 	s.AtLeast, s.Through = s.AtLeast || other.AtLeast, max(s.Through, other.Through)
 	s.OpenerGone, s.Unstood = max(s.OpenerGone, other.OpenerGone), max(s.Unstood, other.Unstood)
 	return s
+}
+
+// eachOnce is the names of both, sorted.
+func eachOnce(a, b []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(a, b))))
+}
+
+// adds counts rec, which lies below every one that s has, but for one past [skippedCounted].
+func (s *SkippedRecords) adds(rec *TailRecord) {
+	if s.enough(rec.Seq) {
+		return
+	}
+	if s.Newest == nil {
+		s.Newest = rec
+	}
+	s.Records++
+	s.Writers = eachOnce(s.Writers, []string{rec.Writer})
+}
+
+// enough is whether a count that has come down to seq is past [skippedCounted], and says then that it is no more than a least.
+func (s *SkippedRecords) enough(seq uint64) bool {
+	s.AtLeast = s.AtLeast || s.Newest != nil && s.Newest.Seq-seq > skippedCounted
+	return s.AtLeast
 }
 
 // skippedCounted is how many records past the newest one lost a refusal counts: that something is
@@ -542,6 +567,9 @@ func countSkipped(ctx context.Context, log VerifiedReader, last, after uint64,
 			if out.Evicted++; out.NewestEvicted == nil {
 				out.NewestEvicted = rec
 			}
+			if !slices.Contains(out.EvictedWriters, rec.Writer) {
+				out.EvictedWriters = append(out.EvictedWriters, rec.Writer)
+			}
 			return false, nil
 		case out.Newest == nil:
 			out.Newest = rec
@@ -553,6 +581,7 @@ func countSkipped(ctx context.Context, log VerifiedReader, last, after uint64,
 		return false, nil
 	})
 	slices.Sort(out.Writers)
+	slices.Sort(out.EvictedWriters)
 	out.AtLeast = out.AtLeast || err != nil
 	return out, err
 }
