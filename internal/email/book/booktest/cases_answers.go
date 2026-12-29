@@ -102,10 +102,16 @@ func (w *world) daysEnd(hours int) {
 	w.Helper()
 	for range hours {
 		w.pass(time.Hour)
-		for _, m := range w.due(email.Ripe{States: []email.State{email.StateHanded}}) {
-			if m.Late {
-				w.end(m.ID, "", email.Outcome{State: email.StateClosed})
-			}
+		w.dayEnds()
+	}
+}
+
+// dayEnds does it once, now.
+func (w *world) dayEnds() {
+	w.Helper()
+	for _, m := range w.due(email.Ripe{States: []email.State{email.StateHanded}}) {
+		if m.Late && !w.message(m.ID).AnswerBy.IsZero() { // or it ended with the one before
+			w.end(m.ID, "", email.Outcome{State: email.StateClosed})
 		}
 	}
 }
@@ -164,10 +170,12 @@ func anAnswerThatMayLeaveOutlastsTheDay(w *world) {
 }
 
 // Somebody writes twice, and the one answer is for both emails. They stay open together while it
-// can't leave, and end together: with that answer, or with one sentence for both where the check
-// says no to it once its word has grown old.
+// can't leave, and while its word, which grew old meanwhile, is asked for once more. They end together
+// too: with that answer, or with one sentence for both where the check says no to it, or wants other
+// words that its agent doesn't write.
 func whatTwoWaitFor(w *world) {
-	for word, state := range map[email.Word]email.State{email.WordSend: email.StateAnswered, email.WordStop: email.StateClosed} {
+	for word, state := range map[email.Word]email.State{email.WordSend: email.StateAnswered, email.WordStop: email.StateClosed,
+		email.WordRewriteSecret: email.StateClosed} {
 		from := outsider(string(word) + "@twice.example")
 		first := w.taken(from, "maya")
 		w.hand(first.ID)
@@ -176,24 +184,34 @@ func whatTwoWaitFor(w *world) {
 		w.hand(second.ID)
 		both := w.written(w.draft(second))
 		w.check(both, email.WordSend)
-		w.daysEnd(30)
-		for _, in := range []email.Message{first, second} {
-			if m := w.message(in.ID); m.State != email.StateHanded || m.AnswerBy.IsZero() {
-				w.Errorf("while the answer for it can't leave an email is %q for %q", m.State, m.Reason)
+		areOpen := func(while string) {
+			w.Helper()
+			for _, in := range []email.Message{first, second} {
+				if m := w.message(in.ID); m.State != email.StateHanded || m.AnswerBy.IsZero() {
+					w.Errorf("while the answer for it %s an email is %q for %q", while, m.State, m.Reason)
+				}
 			}
 		}
-		w.goes(both, word)
+		w.daysEnd(30)
+		areOpen("can't leave")
+		w.lost(errOf(w.book.Claim(w.Context(), w.message(both), "late")), "the first try with a word of yesterday")
+		w.daysEnd(5)
+		w.is(both, email.StateChecking)
+		areOpen("is checked once more")
+		w.check(both, word)
+		sentences := 1
+		if word == email.WordSend {
+			w.deliver(both)
+			sentences = 0
+		}
+		w.daysEnd(8) // with which its twelve hours are over
 		for _, in := range []email.Message{first, second} {
 			if m := w.message(in.ID); m.State != state || !m.AnswerBy.IsZero() || !m.Due.IsZero() {
 				w.Errorf("after %q one of two emails is %q for %q, want %q", word, m.State, m.Reason, state)
 			}
 		}
-		want := 0
-		if word == email.WordStop {
-			want = 1
-		}
-		if n := len(w.sentences(first.ID)) + len(w.sentences(second.ID)); n != want {
-			w.Errorf("after %q whoever wrote twice hears %d sentences, want %d", word, n, want)
+		if n := len(w.sentences(first.ID)) + len(w.sentences(second.ID)); n != sentences {
+			w.Errorf("after %q whoever wrote twice hears %d sentences, want %d", word, n, sentences)
 		}
 	}
 }
@@ -469,6 +487,23 @@ func whatOneAnswerIsForHearsOneWord(w *world) {
 	w.check(own, email.WordStop)
 	w.check(both, email.WordStop)
 	hear("both answers were stopped", first, second, 1, email.StateClosed)
+	// Both answers may leave, and can't until their words are old. These are asked for once more a
+	// moment apart, and in vain. The time for that ends for both emails at once.
+	first, second = twice()
+	own = w.written(w.draft(first))
+	both = w.written(w.draft(second))
+	w.check(own, email.WordSend)
+	w.check(both, email.WordSend)
+	w.daysEnd(30)
+	for _, id := range []uuid.UUID{both, own} {
+		w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "late")), "the first try with a word of yesterday")
+		w.pass(5 * time.Second)
+	}
+	w.pass(12*time.Hour - 10*time.Second)
+	w.dayEnds()
+	w.pass(5 * time.Second)
+	w.dayEnds()
+	hear("both answers were checked once more in vain", first, second, 1, email.StateClosed)
 	// One whose agent has still to write other words is no answer yet. What it writes after the
 	// sentence is for the second email alone.
 	first, second = twice()

@@ -312,13 +312,17 @@ func (d *decision) claimTry(r *Row, by string) error {
 // THAT MIGHT HAVE LEFT IS NOT GIVEN UP FOR THE MINUTES THAT TAKES. So whoever waits for it is looked
 // at again only after as long as his email ever waits for its next step ([longest]): twelve hours, by
 // when a model whose limit was used up can mostly be asked again. THE TIME IS NOTED ON HIS EMAIL and
-// not on r, so it ends also where nobody can ask a model for days.
+// not on r, so it ends also where nobody can ask a model for days. His emails that were put off before
+// for other answers have it too: it is over for all of them at once, and he hears one word.
 func (d *decision) checkAgain(r *Row) error {
-	promises, err := d.promises(*r)
+	waiting, err := d.waiting(r.Thread)
 	if err != nil {
 		return err
 	}
-	for _, in := range promises {
+	for _, in := range waiting {
+		if !isFor(*r, in) && !d.l.putOff(in) {
+			continue
+		}
 		in.Due = d.l.Now.Add(longest(in.State))
 		if err := d.step(&in, in.State); err != nil {
 			return err
@@ -513,17 +517,18 @@ func (d *decision) dayOver(in Row) error {
 	}
 	promises := []Row{in}
 	for i := 0; i < len(promises); i++ {
-		drafts, err := d.drafts(promises[i])
+		answers, err := d.answers(promises[i])
 		if err != nil {
 			return err
 		}
-		for _, r := range drafts {
+		for _, r := range answers {
 			its, err := d.promises(r)
 			if err != nil {
 				return err
 			}
 			for _, o := range its {
-				if isAmong(promises, o) {
+				// An answer to a later email whose agent is to write other words goes on while that one's day does.
+				if isAmong(promises, o) || isRewriteOfLater(r, promises[i]) && !d.l.late(o) {
 					continue
 				}
 				if ready, err := d.ready(o); err != nil {
@@ -585,18 +590,22 @@ func (d *decision) saySentence(promises []Row) error {
 // it may be on its way.
 var unsent = []email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}
 
-// drafts are the answers for an email that nobody has sent and that may still go: those that
-// were written to it, and those under way to a later one of its thread that are for it too.
-// One to a later email whose agent is to write other words is for whatever those are for.
-func (d *decision) drafts(in Row) ([]Row, error) {
+// answers are the answers for in that nobody has sent and that may still go.
+func (d *decision) answers(in Row) ([]Row, error) {
 	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread), States: unsent})
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(rows, func(r Row) bool {
-		return !r.Sent.IsZero() || !isFor(r, in) || r.State == email.StateRewrite && r.Answers != in.ID
-	}), nil
+	return slices.DeleteFunc(rows, func(r Row) bool { return !r.Sent.IsZero() || !isFor(r, in) }), err
 }
+
+// drafts are those of them that end with the promise to answer in. One to a later email whose agent is
+// to write other words does not: it is for whatever those are for.
+func (d *decision) drafts(in Row) ([]Row, error) {
+	rows, err := d.answers(in)
+	return slices.DeleteFunc(rows, func(r Row) bool { return isRewriteOfLater(r, in) }), err
+}
+
+// isRewriteOfLater is whether r, an answer for in, is one to a later email whose agent is to write other
+// words.
+func isRewriteOfLater(r, in Row) bool { return r.State == email.StateRewrite && r.Answers != in.ID }
 
 // underWay is whether another answer for an email than the one with the id but may still go,
 // without its agent having to write anything.
