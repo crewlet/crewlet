@@ -123,6 +123,9 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		{"to Eve, who wrote Maya over it", signed, []mailproof.Line{mailproof.LineTo}, to(maya), nil, now, []string{openTo}},
 		{"to Eve, who put Maya on a Cc line of her own", signed, []mailproof.Line{mailproof.LineCc}, to("eve@evil.example"), to(maya), now, []string{openTo}},
 		{"to a hundred, behind whom an agent may stand", signed, nil, hundred, nil, now, nil},
+		{"to Eve, who wrote a hundred over it", signed, []mailproof.Line{mailproof.LineTo}, hundred, nil, now, []string{openTo}},
+		{"to Eve, who put a hundred on a Cc line of her own", signed, []mailproof.Line{mailproof.LineCc}, to("eve@evil.example"), hundred, now, []string{openTo}},
+		{"his own server brings a hundred that his signature leaves open", brought, mailproof.Lines, hundred, nil, now, nil},
 		{"old", signed, nil, to(maya), nil, now.Add(-lately - time.Hour), []string{oldDate}},
 		{"with a new date that Eve wrote", signed, []mailproof.Line{mailproof.LineDate}, to(maya), nil, now, []string{openDate}},
 		{"without a date", signed, nil, to(maya), nil, time.Time{}, []string{openDate}},
@@ -130,7 +133,7 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		{"decoded by Eve", signed, []mailproof.Line{mailproof.LineContentTransferEncoding}, to(maya), nil, now, []string{openText}},
 	} {
 		c.proof.Unproven = c.unproven
-		m := mailread.Message{Header: mailread.Header{To: c.to, Cc: c.cc, More: len(c.to) == mailread.MaxRecipients, Date: c.date}}
+		m := mailread.Message{Header: mailread.Header{To: c.to, Cc: c.cc, More: len(c.to)+len(c.cc) >= mailread.MaxRecipients, Date: c.date}}
 		var got []string
 		for _, f := range facts(c.proof, isFromOwn(c.proof, email.Party{}), "mail.customer.example", m, []string{"example.com"}, false) {
 			if got = append(got, f.Name); f.Value != "" {

@@ -82,7 +82,8 @@ func facts(p mailproof.Result, fromOwn bool, helo string, m mailread.Message, ow
 	open := func(line mailproof.Line) bool { return copied && slices.Contains(p.Unproven, line) }
 	switch to, cc := isNamed(m.Header.To, at(own)), isNamed(m.Header.Cc, at(own)); {
 	case to && !open(mailproof.LineTo) || cc && !open(mailproof.LineCc):
-	case to || cc:
+	// Or the company may be among more names than are read, on a line that can be somebody else's.
+	case to || cc, m.Header.More && (open(mailproof.LineTo) || open(mailproof.LineCc)):
 		say(openTo, "")
 	case !m.Header.More: // or one of the others may be
 		say(notToUs, "")
