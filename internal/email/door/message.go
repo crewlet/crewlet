@@ -114,13 +114,16 @@ func (d *Door) enter(ctx context.Context, a email.Arrival, most time.Duration) (
 // arriving is a text on its way in. It keeps how that ended, and when.
 type arriving struct {
 	io.Reader
+	talk *Talk  // which waits for its client at each piece, as between two commands
 	over func() // called when it has ended
 	end  error  // [io.EOF] where nothing is missing
 	at   time.Time
 }
 
 func (a *arriving) Read(into []byte) (int, error) {
+	a.talk.place.waits(a.talk.HangUp)
 	count, err := a.Reader.Read(into)
+	a.talk.place.speaks()
 	if err != nil && a.end == nil {
 		a.end, a.at = err, time.Now()
 		a.over()
@@ -136,7 +139,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	const asking = clockTime - saveTime
 	keeping, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	coming := &arriving{Reader: text, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
+	coming := &arriving{Reader: text, talk: t, over: func() { time.AfterFunc(asking, func() { stop(errClock) }) }}
 	file, err := d.asks.Mail.Keep(keeping, t.client, coming)
 	if err == nil {
 		defer func() { _ = file.Close() }()

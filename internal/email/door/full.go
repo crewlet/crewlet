@@ -10,13 +10,13 @@ import (
 // itself it ends the cheapest way to fill it, which is to connect and wait.
 
 const (
-	// quietTime is how long a stranger may ask the door nothing while others find no room. NOOP is
-	// nothing either, or it would be the way around this. Between the greeting and an email an honest
-	// server makes six round trips, EHLO and STARTTLS among them, which are two seconds around the
-	// world: Postfix adds less than a millisecond of its own, measured. Ten are what it gives a client
-	// for each command once it has no process left (smtpd_timeout), by which "no mail should be lost"
-	// (STRESS_README), and five times as long as it keeps a connection open that it has no use for
-	// (smtp_connection_cache_time_limit).
+	// quietTime is how long a stranger may ask the door nothing, or send nothing of a text, while others
+	// find no room. NOOP is nothing either, or it would be the way around this. Between the greeting and
+	// an email an honest server makes six round trips, EHLO and STARTTLS among them, which are two seconds
+	// around the world: Postfix adds less than a millisecond of its own, measured. Ten are what it gives a
+	// client for each word once it has no process left (smtpd_timeout). By that some email comes later, and
+	// none is lost AS LONG AS IT IS FOR A TIME ONLY (STRESS_README), as it is here: while there is no room,
+	// of which an operator is told after five minutes.
 	quietTime = 10 * time.Second
 	// makesUp is how much room makes up for any time without. Whoever fills a server opens a
 	// connection that he has lost again within seconds.
@@ -105,19 +105,24 @@ func (c *crowd) giveWay() {
 }
 
 // waits says that p's client has the word from now on. goodbye ends his talk and waits for nobody. It
-// is nil where nobody can end it, and then he is never hurried.
+// is nil where nobody can end it, and then he is never hurried, nor is anybody without a place.
 func (p *place) waits(goodbye func()) {
-	if goodbye == nil {
+	if p == nil || goodbye == nil {
 		return
 	}
 	p.crowd.mu.Lock()
 	defer p.crowd.mu.Unlock()
 	p.quiet, p.goodbye = time.Now(), goodbye
-	p.crowd.giveWay()
+	if p.crowd.hurry == nil { // which looks after whoever has been silent for longer, and then after him
+		p.crowd.giveWay()
+	}
 }
 
 // speaks says that he has said something, and waits for this server.
 func (p *place) speaks() {
+	if p == nil {
+		return
+	}
 	p.crowd.mu.Lock()
 	defer p.crowd.mu.Unlock()
 	p.quiet = time.Time{}

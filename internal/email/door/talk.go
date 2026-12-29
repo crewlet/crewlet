@@ -78,16 +78,6 @@ func (d *Door) reportPanic(p *panics.Panic) {
 	log.Error("email_door_panicked", "kind", string(p.Kind), "function", p.Function(), "stack", p.Stack)
 }
 
-// asked says that the client waits for this server, and what it gives back that he has his answer.
-func (t *Talk) asked() (answered func()) {
-	p := t.place
-	if p == nil {
-		return func() {}
-	}
-	p.speaks()
-	return func() { p.waits(t.HangUp) }
-}
-
 // say counts what the door came to, and is what the client hears of it.
 func (t *Talk) say(v verdict) smtptalk.Answer {
 	t.door.asks.Count(v.Outcome)
@@ -177,7 +167,8 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 // so only here is somebody turned away whose address nobody can tell, and it is known that one was.
 func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtptalk.Answer) {
 	defer t.contain(&said)
-	defer t.asked()()
+	t.place.speaks()
+	defer t.place.waits(t.HangUp)
 	ctx, stop := soon(ctx)
 	defer stop()
 	t.begin()
@@ -199,7 +190,8 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 // Rcpt is asked at each RCPT TO, and is the last question before the text.
 func (t *Talk) Rcpt(ctx context.Context, to mailtext.Address) (said smtptalk.Answer) {
 	defer t.contain(&said)
-	defer t.asked()()
+	t.place.speaks()
+	defer t.place.waits(t.HangUp)
 	ctx, stop := soon(ctx)
 	defer stop()
 	target, v := t.recipient(ctx, to)
@@ -286,7 +278,8 @@ func (t *Talk) isNotice() bool { return len(t.to) > 0 && t.to[0].target.Returned
 // Message is handed the text.
 func (t *Talk) Message(ctx context.Context, _ smtptalk.Envelope, message io.Reader) (said smtptalk.Answer) {
 	defer t.contain(&said)
-	defer t.asked()()
+	t.place.speaks()
+	defer t.place.waits(t.HangUp)
 	return t.say(t.message(ctx, message))
 }
 

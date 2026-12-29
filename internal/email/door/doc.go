@@ -146,16 +146,17 @@
 //
 // UNTIL AN EMAIL IS PROVEN ITS NETWORK STANDS FOR WHOEVER WROTE IT. So a part of both is kept for the
 // networks from which one of the company's people, or a system or a site that it listed, has written
-// since the door was opened. NOT FOR THOSE OF AN OUTSIDER, also where an agent has answered him: whoever
-// wants to fill a server can have that first, from each network that he has. And a network pays for
-// the time in which its emails held a place and no model was asked: a stranger chooses the DNS
-// servers that a proof waits for, and none of those emails counts in the book.
+// since the door was opened. AN OUTSIDER'S NETWORK IS NOT KEPT ROOM FOR, even where an agent has answered
+// him: somebody who means to fill a server could get an answer to each of his networks first. And a
+// network pays for the time in which its emails held a place and no model was asked: a stranger chooses
+// the DNS servers that a proof waits for, and none of those emails counts in the book.
 //
-// What is left to strangers somebody can still fill who has networks enough, and nobody but the operator
-// can shut him out. So the door knows since when strangers have found no room, and from how many networks
-// those came who had it ([Door.Full]). By itself it ends the cheapest way to fill it, which is to
-// connect and wait: while strangers find no room, one who for ten seconds has neither begun an email nor
-// gone on with one hears goodbye. His server comes again, and no email is lost, since it was not taken
-// yet. It is no way to have others thrown out either: one network has ten connections, so it fills
-// nothing alone, and nobody goes who speaks when it is his turn.
+// Somebody with enough networks can still fill the strangers' part, and only the operator can shut him
+// out. So the door knows since when strangers have found no room, and from how many networks those came
+// who had it ([Door.Full]). By itself it ends the cheapest way to fill it, which is to connect and wait:
+// while strangers find no room, one hears goodbye who for ten seconds has neither begun an email nor sent
+// more of one. His server comes again, and no email is lost, since it was not taken yet. It is no way
+// to have others thrown out either: one network has ten connections, so it fills nothing alone, and
+// nobody goes who begins an email within ten seconds of the greeting, and goes on within ten of each
+// answer and of each piece of his text.
 package door

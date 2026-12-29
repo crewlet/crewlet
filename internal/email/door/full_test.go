@@ -1,9 +1,12 @@
 package door
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -88,17 +91,15 @@ func waiting(t *testing.T, d *Door, from string) (*Talk, *atomic.Int32) {
 	return talk, told
 }
 
-// fillUp has strangers of so many networks connect whom nobody can end, ten of each.
-func fillUp(t *testing.T, d *Door, networks int) (talks []*Talk) {
+// fillUp has so many strangers connect whom nobody can end, ten of each network.
+func fillUp(t *testing.T, d *Door, many int) (talks []*Talk) {
 	t.Helper()
-	for n := range networks {
-		for i := range maxOfNetwork {
-			talk := d.Talk()
-			if said := talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 2, byte(n), byte(i)})); said.Code != yes {
-				t.Fatalf("number %d of network %d hears %d %s", i, n, said.Code, said.Text)
-			}
-			talks = append(talks, talk)
+	for i := range many {
+		talk := d.Talk()
+		if said := talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 2, byte(i / maxOfNetwork), byte(i % maxOfNetwork)})); said.Code != yes {
+			t.Fatalf("number %d hears %d %s", i, said.Code, said.Text)
 		}
+		talks = append(talks, talk)
 	}
 	return talks
 }
@@ -123,7 +124,7 @@ func TestWhoSaysNothingGivesWay(t *testing.T) {
 		}
 
 		late, lateTold := waiting(t, d, "94.3.3.1")
-		others := fillUp(t, d, 17)
+		others := fillUp(t, d, 170)
 		time.Sleep(quietTime - time.Second)
 		active, activeTold := waiting(t, d, "94.3.4.1")
 		if silentTold.Load()+halfwayTold.Load() != 0 {
@@ -170,6 +171,73 @@ func TestWhoSaysNothingGivesWay(t *testing.T) {
 	})
 }
 
+// TestWhoGoesOnWithAnEmailStays while others find no room, for as long as he likes: he has to name somebody
+// or send a piece of its text within each ten seconds, and what he waits for may take longer. Wherever
+// he falls silent he is told goodbye ten seconds later: behind the answer to his email, behind a
+// recipient and in the middle of a text.
+func TestWhoGoesOnWithAnEmailStays(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		d := w.door()
+		w.takes(12*time.Second, email.WordFine)
+		fillUp(t, d, 179)
+		begins := func() (*Talk, *atomic.Int32) {
+			talk, told := waiting(t, d, "94.3.1.1")
+			talk.Mail(t.Context(), smtptalk.Envelope{Helo: "mail.customer.example", From: address("tom@customer.example")})
+			return talk, told
+		}
+		names := func(talk *Talk, name string) {
+			if said := talk.Rcpt(t.Context(), address(name+"@"+domain)); said.Code != yes {
+				t.Fatalf("whoever names %s hears %d %s", name, said.Code, said.Text)
+			}
+		}
+		pause := func() { time.Sleep(quietTime - time.Second) }
+		fallsSilent := func(where string, talk *Talk, told *atomic.Int32) {
+			t.Helper()
+			before := told.Load()
+			time.Sleep(quietTime)
+			if synctest.Wait(); before != 0 || told.Load() != 1 {
+				t.Errorf("%s one was told goodbye %d times before he fell silent, and %d ten seconds later", where, before, told.Load())
+			}
+			talk.End()
+		}
+
+		talk, told := begins()
+		for _, name := range []string{"maya", "ben", "kim"} {
+			pause()
+			names(talk, name)
+		}
+		left := 3
+		w.hears(talk.Message(t.Context(), smtptalk.Envelope{}, readerFunc(func(into []byte) (int, error) {
+			if pause(); left == 0 {
+				return 0, io.EOF
+			}
+			left--
+			return copy(into, question), nil
+		})), Accepted)
+		fallsSilent("behind an answer", talk, told)
+
+		talk, told = begins()
+		names(talk, "maya")
+		fallsSilent("behind a recipient", talk, told)
+
+		talk, _ = begins()
+		names(talk, "maya")
+		began := time.Now()
+		ctx, hangUp := context.WithTimeout(t.Context(), time.Hour)
+		defer hangUp()
+		talk.HangUp = hangUp
+		w.hears(talk.Message(ctx, smtptalk.Envelope{}, io.MultiReader(strings.NewReader(question), readerFunc(func([]byte) (int, error) {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		}))), Unfinished)
+		if took := time.Since(began); took != quietTime {
+			t.Errorf("a text of which nothing more comes is over after %v", took)
+		}
+	})
+}
+
 // TestTheDoorSaysWhoHasItsRoom: since when strangers have found none, at the port before the check, how much
 // of it they had when there was none last, and from how many networks they came, of which a customer's with
 // a /48 is one. One that is known is not among them. A stranger who begins to bring an email changes nothing.
@@ -196,7 +264,7 @@ func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 
 		d.know(ip("93.184.216.14"))
 		waiting(t, d, "93.184.216.14")
-		talks := fillUp(t, d, 18)
+		talks := fillUp(t, d, 180)
 		port := time.Now()
 		time.Sleep(time.Minute)
 		w.hears(talks[0].Mail(t.Context(), smtptalk.Envelope{}), Open)
