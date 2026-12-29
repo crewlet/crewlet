@@ -65,7 +65,6 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 		Bootstrap: &b,
 		Runtime:   rt,
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{Jira: "jira-secret"} },
 			Publisher: memory.New(),
 			Modules: webhooks.Modules{
 				Definition: func(connection string) (*module.Definition, bool) { return desk, connection == "desk" },

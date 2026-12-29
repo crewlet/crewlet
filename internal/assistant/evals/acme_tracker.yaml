@@ -1,0 +1,18 @@
+# The other app every case's company has connected: a made-up tracker, for a question that
+# takes a page at each of two vendors. Nothing calls it.
+format: 1
+name: acme_tracker
+version: 1.0.0
+title: Acme Tracker
+summary: A tracker nobody runs.
+category: work
+hosts: [api.tracker.example]
+company:
+  settings:
+    key: {kind: secret, label: API key}
+  check:
+    get: https://api.tracker.example/me
+auth:
+  company: {headers: {Authorization: "Bearer {company.key}"}}
+pages:
+  settings: {label: Settings, url: "https://tracker.example/settings", paths: true}

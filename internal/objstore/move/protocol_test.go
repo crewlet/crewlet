@@ -479,18 +479,12 @@ func (w *world) begins(name string) {
 	w.mu.Unlock()
 	changed := make(chan struct{}, 1)
 	cfg := whereabouts.Config{Records: n.way, Name: nameOf,
-		Open: func(ctx context.Context, b coord.ObjectBackend) (objstore.Backend, error) {
+		Open: func(ctx context.Context, b coord.ObjectBackend) (whereabouts.Opened, error) {
 			of, err := nameOf(b)
 			if err == nil {
 				err = w.turn(ctx, "opens %s", of)
 			}
-			return bucket{w.stores[of], w, of, 30}, err
-		},
-		Changed: func() {
-			select {
-			case changed <- struct{}{}:
-			default:
-			}
+			return whereabouts.Opened{Backend: bucket{w.stores[of], w, of, 30}}, err
 		}}
 	w.doing.Go(func() {
 		defer stop()
@@ -516,7 +510,14 @@ func (w *world) begins(name string) {
 		w.mu.Lock()
 		n.at, n.store = at, store
 		w.mu.Unlock()
-		w.doing.Go(func() { at.Run(ctx) })
+		w.doing.Go(func() {
+			at.Run(ctx, func() {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			})
+		})
 		for ctx.Err() == nil {
 			is := at.State() // As it was before anybody hears of it.
 			if n.way.turn(ctx, "says how far it is") == nil {

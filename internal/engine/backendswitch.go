@@ -9,18 +9,18 @@ import (
 
 // A native backend changes at a restart, and the node says so.
 //
-// The native runtime (Worklet, Doclet, Chatlet, Gitlet, the index, the feeds)
-// is built ONCE per process ([Engine.startNative], [Engine.startRemote]) and
-// follows the core's logs, run from boot whatever the company says (core.go):
-// rebuilding it at an apply would rebuild the index and feeds and re-run every
-// boot reconcile on a config edit. So a revision turning a native half on or
-// off activates `ok`, changes nothing until a restart, and is warned about by
-// [Engine.reconcileNative] at each activation asking for it (a re-activation
-// is somebody asking again). A restart's reapply agrees with the runtime it
-// built, since `crewlet run` boots on the store's revision; a node that missed
-// the revision boots on its old company and says it once more at first apply.
+// The native runtime (Worklet, Doclet, Chatlet, Gitlet, the index, the feeds) is
+// built ONCE per process ([Engine.startNative], [Engine.startRemote]) and follows
+// the core's logs, run from boot whatever the company says (core.go). Every data
+// node builds the first three, and serves people the ones that the company used at
+// the start. So a revision turning a native half on or off activates `ok`, changes
+// only what agents work in ([Engine.agentHalves]) and what the engine does there by
+// itself ([Engine.usedTracker]) until a restart, and [Engine.reconcileNative] warns
+// of it at each. A restart's reapply agrees with the runtime it built, since
+// `crewlet run` boots on the store's revision; a node that missed the revision boots
+// on its old company and says it once more at first apply.
 
-// builtWith is the native-backend choices a runtime was built with: the
+// builtWith is the native-backend choices a runtime was built with, those of the
 // company that started it, never a later revision, since a runtime is built
 // once per process; [backendSwitches] tells an activation that differs. It
 // holds the backend values, not their native-ness, so the line can name what
@@ -33,8 +33,8 @@ type builtWith struct {
 }
 
 // builtFrom is what a runtime started for c is built with — the one reading
-// both kinds of runtime take, so the halves a runtime holds and the choices it
-// reports cannot disagree.
+// both kinds of runtime take, so what a node serves and the choices it reports
+// cannot disagree.
 func builtFrom(c *config.Company) builtWith {
 	return builtWith{
 		tracker: c.TrackerBackendFor(), knowledge: c.KnowledgeBackendFor(),
@@ -42,8 +42,8 @@ func builtFrom(c *config.Company) builtWith {
 	}
 }
 
-// runsTracker, runsWiki, runsChat and runsCode are the halves a runtime built
-// this way holds: Worklet, Doclet, Chatlet and Gitlet.
+// runsTracker, runsWiki, runsChat and runsCode are whether these choices use
+// Worklet, Doclet, Chatlet and Gitlet.
 func (b builtWith) runsTracker() bool { return b.tracker == config.TrackerWorklet }
 func (b builtWith) runsWiki() bool    { return b.knowledge == config.KnowledgeDoclet }
 func (b builtWith) runsChat() bool    { return b.chat == config.ChatChatlet }
@@ -62,14 +62,14 @@ type backendSwitch struct {
 	Running string
 	// Activated is the value the revision says.
 	Activated string
-	// Holds is whether the runtime holds the engine's own half: true for a
+	// Holds is whether the runtime serves the engine's own half: true for a
 	// half the revision turned off, which the node keeps serving; false for
-	// one it turned on, which the node has nothing to serve with.
+	// one it turned on, which the node serves only once restarted.
 	Holds bool
 }
 
 // detail is the sentence an operator reads, which differs by direction: a
-// half the runtime holds goes on being served, and one it does not cannot be.
+// half the runtime serves goes on being served, and one it does not waits.
 func (s backendSwitch) detail() string {
 	meanwhile := "with " + s.Half + " (" + s.Field + ": " + s.Running +
 		") and keeps serving it"
@@ -84,8 +84,8 @@ func (s backendSwitch) detail() string {
 
 // backendSwitches is every choice c makes that a runtime built with b does not
 // serve: a change of WHETHER a half is native, the one thing the runtime was
-// built around. Moving between two vendors (jira to none) is not one, since a
-// vendor's parser is rebuilt live by its reconciler. In a fixed order:
+// built around. Moving between two that are not (a connection to none) is not
+// one, since a connection's parser is rebuilt live ([Engine.reconcileModules]). In a fixed order:
 // tracker, knowledge, chat, then Gitlet, whose axis names no vendor, so any
 // change of it is one. PURE, so the rule is tested without an engine;
 // [Engine.sayBackendSwitches] says each.

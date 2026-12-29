@@ -663,7 +663,7 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 		return fmt.Errorf("engine: check store.objects against the fleet's object store: %w", err)
 	}
 	out.Objects, err = objwhereabouts.Open(ctx, objwhereabouts.Config{Records: out.Fleet, Name: objectStoreNamed,
-		Open: func(ctx context.Context, store coord.ObjectBackend) (objstore.Backend, error) {
+		Open: func(ctx context.Context, store coord.ObjectBackend) (objwhereabouts.Opened, error) {
 			return openObjectStore(ctx, b, store, out, js, rec)
 		}}, held)
 	if err != nil {
@@ -672,43 +672,82 @@ func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js nat
 	return nil
 }
 
-// openObjectStore opens store, which this node's own `store.objects` has to name too: that holds what the record leaves out, as the
-// credentials are.
+// openObjectStore opens store as this node reaches it ([reachedBy]).
 func openObjectStore(ctx context.Context, b *config.Bootstrap, store coord.ObjectBackend, out *Backends, js natsjs.JetStream,
-	rec *metrics.Recorder) (objstore.Backend, error) {
+	rec *metrics.Recorder) (objwhereabouts.Opened, error) {
 
-	is, err := storeObjectsOf(store)
+	is, err := reachedBy(store, b.Store.Objects)
+	switch {
+	case err != nil:
+		return objwhereabouts.Opened{}, err
+	case is.BackendOrDefault() != config.ObjectBackendS3:
+		return openBrokerBucket(ctx, b, out, js)
+	case store.Told:
+		return openToldBucket(ctx, b, is, out.Fleet, rec)
+	}
+	bucket := bucketConfig(is.S3)
+	bucket.Metrics = rec
+	client, err := openBucket(ctx, bucket, "this node's")
+	return objwhereabouts.Opened{Backend: client}, err
+}
+
+// openBucket opens the bucket that whose store.objects.s3 gives. A FAILURE NAMES THE SETTINGS: a node's own and the whole fleet's are
+// changed in different places, and the bucket's address doesn't say which of them it is from.
+func openBucket(ctx context.Context, bucket s3obj.Config, whose string) (*s3obj.Backend, error) {
+	client, err := s3obj.Open(ctx, bucket)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s store.objects.s3: %w", whose, err)
 	}
-	objects := b.Store.Objects
-	if configured, fleet := objects.Identity(), is.Identity(); configured != fleet {
-		return nil, &ObjectStoreMismatchError{Configured: configured, Fleet: fleet}
+	return client, nil
+}
+
+// openToldBucket opens the S3 store that every node is told is, with what is kept under the names that this gives its credentials.
+func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets,
+	rec *metrics.Recorder) (objwhereabouts.Opened, error) {
+
+	keys, err := bucketKeysOf(b, is, rows)
+	if err != nil {
+		return objwhereabouts.Opened{}, err
 	}
-	if objects.BackendOrDefault() == config.ObjectBackendS3 {
-		bucket := bucketConfig(objects.S3)
-		bucket.Metrics = rec
-		return s3obj.Open(ctx, bucket)
+	bucket := bucketConfig(is.S3)
+	bucket.Metrics = rec
+	if bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx); err != nil {
+		return objwhereabouts.Opened{}, err
 	}
+	client, err := openBucket(ctx, bucket, "the fleet's")
+	if err != nil {
+		return objwhereabouts.Opened{}, err
+	}
+	return objwhereabouts.Opened{Backend: client, Renewed: func(ctx context.Context) (bool, error) {
+		id, secret, err := keys.read(ctx)
+		return err == nil && (id != bucket.AccessKeyID || secret != bucket.SecretAccessKey), err
+	}}, nil
+}
+
+// openBrokerBucket opens the bucket on the fleet's own broker.
+func openBrokerBucket(ctx context.Context, b *config.Bootstrap, out *Backends, js natsjs.JetStream) (objwhereabouts.Opened, error) {
 	ctx, cancel := context.WithTimeout(ctx, jsprovision.Clustered(clusteredStream(b)).SequenceBudget())
 	defer cancel()
+	reservation, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
+		return freeBesideBackups(ctx, b, dir)
+	})
+	bucket, err := openBucketOn(ctx, b, js, reservation, explicit, out.window, out.link)
+	return objwhereabouts.Opened{Backend: bucket}, err
+}
+
+// openBucketOn opens the bucket on the broker that js reaches, within ctx. One that it makes
+// holds at most ceiling, which explicit says an operator wrote. window and link are of the
+// link to the broker, and unread where this node is a member of it.
+func openBucketOn(ctx context.Context, b *config.Bootstrap, js natsjs.JetStream, ceiling int64, explicit bool,
+	window *jsapi.Window, link natsobj.Link) (*natsobj.Backend, error) {
+	cfg := natsobj.Config{Replicas: b.Stream.Replicas, Clustered: clusteredStream(b), MaxBytes: ceiling, Explicit: explicit}
 	// ACROSS A LINK on every node whose connection is not to its own
 	// member — a leaf's, an external cluster's client — where every
 	// request sent behind the node's transfers waits for them, so they
 	// take the link's ONE window, the queue's, and are judged by the
 	// link's meter.
-	reservation, explicit := objectsReservation(ctx, b, out.Queue, func(dir string) (int64, error) {
-		return freeBesideBackups(ctx, b, dir)
-	})
-	cfg := natsobj.Config{
-		Replicas: b.Stream.Replicas, Clustered: clusteredStream(b),
-		MaxBytes: reservation, Explicit: explicit,
-	}
 	if acrossLink(b) {
-		cfg.AcrossLink, cfg.Window = true, out.window
-		if out.link != nil {
-			cfg.Link = out.link
-		}
+		cfg.AcrossLink, cfg.Window, cfg.Link = true, window, link
 	}
 	return natsobj.Open(ctx, js, cfg)
 }

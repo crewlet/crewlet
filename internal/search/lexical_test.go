@@ -1119,6 +1119,59 @@ func TestTheReadinessGateCountsEveryCorpus(t *testing.T) {
 	}
 }
 
+// AN INDEX READS NOTHING OF A SERVICE THE COMPANY DOES NOT USE, and once it uses it
+// again the index is building until a lap is through: nothing walked it meanwhile, so
+// an empty answer would be a claim nobody established.
+//
+// Mutation: have a pass walk every source, or keep a source built that nobody walks.
+func TestAnIndexFollowsOnlyWhatTheCompanyUses(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	pages := &countingSource{LexicalSource: search.PageSource{}}
+	tasks := &countingSource{LexicalSource: search.TaskSource{}}
+	var uses []string
+	x := search.NewIndexerOver(db, db.Replicated().Reader(), []search.LexicalSource{tasks, pages}).
+		WithUse(func(source string) bool { return slices.Contains(uses, source) })
+	page(t, db, "p.1", "ENG", "Runbook", "marmalade on the pager", 1)
+	item(t, db, "i.1", "ENG", "Flaky checkout", "marmalade in the gateway", 1)
+	finds := func() []string { return titles(find(t, x, search.LexicalQuery{Text: "marmalade"})) }
+
+	indexAll(t, x)
+	if pages.scans+pages.fetches+tasks.scans+tasks.fetches != 0 || len(finds()) != 0 {
+		t.Fatalf("for a company that uses neither, the pages were scanned %d times and the tasks %d, and a "+
+			"search finds %v", pages.scans, tasks.scans, finds())
+	}
+
+	uses = []string{string(search.SourcePage)}
+	if x.Ready() {
+		t.Error("the index says that it covers the pages before it has read one")
+	}
+	indexAll(t, x)
+	if got := finds(); !slices.Equal(got, []string{"Runbook"}) || tasks.scans != 0 || !x.Ready() {
+		t.Fatalf("with the pages in use a search finds %v (ready: %v), and the tasks were scanned %d times",
+			got, x.Ready(), tasks.scans)
+	}
+	if n, err := x.Pending(t.Context()); err != nil || n != 0 {
+		t.Errorf("%d documents wait for the index (%v), want none: nobody uses the tasks", n, err)
+	}
+
+	uses, pages.scans, pages.fetches = nil, 0, 0
+	page(t, db, "p.2", "ENG", "Postmortem", "marmalade once more", 1)
+	indexAll(t, x)
+	if pages.scans+pages.fetches != 0 {
+		t.Errorf("after the company left, its pages were scanned %d times and read %d", pages.scans, pages.fetches)
+	}
+
+	uses = []string{string(search.SourcePage)}
+	if x.Ready() {
+		t.Error("back again, the index says that it covers pages that were written while it stood still")
+	}
+	indexAll(t, x)
+	if got := finds(); len(got) != 2 || !x.Ready() {
+		t.Errorf("back again, a search finds %v (ready: %v), want both pages", got, x.Ready())
+	}
+}
+
 // unreachableSource is a corpus this node cannot read — the estate is not
 // open, the table is not there yet — so its walk never laps.
 type unreachableSource struct{}

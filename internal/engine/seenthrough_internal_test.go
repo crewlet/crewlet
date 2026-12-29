@@ -95,7 +95,7 @@ func personMention(item, id string) *worklet.Notify {
 // reason alone, and the comment on a status change goes unread.
 func TestAStateNoticeATurnOnItsItemReadPastStartsNoTurn(t *testing.T) {
 	t.Parallel()
-	reg := notify.NewRegistry(audienceChart(t), nil)
+	reg := notify.NewRegistry(audienceChart(t))
 	seat := newMarkedSeat()
 
 	if got := seat.drain(t, trackerNotice(t, reg, "op-ask", "t-1", "ada", worklet.AuthorHuman,
@@ -164,7 +164,7 @@ func TestAStateNoticeATurnOnItsItemReadPastStartsNoTurn(t *testing.T) {
 // pickup `task:<id>`, or drop its position, and the queued notices each run.
 func TestAPickupMovesItsItemsSeenThroughMark(t *testing.T) {
 	t.Parallel()
-	reg := notify.NewRegistry(audienceChart(t), nil)
+	reg := notify.NewRegistry(audienceChart(t))
 	seat := newMarkedSeat()
 	now := time.Unix(1_700_000_600, 0).UTC()
 	handed := func(id string, moved uint64) *events.Event {
@@ -219,7 +219,7 @@ func TestAPickupMovesItsItemsSeenThroughMark(t *testing.T) {
 // Mutation: absorb whatever asks the seat for nothing, and the comment is lost.
 func TestACommentRunsThoughALaterMessageWentFirst(t *testing.T) {
 	t.Parallel()
-	reg := notify.NewRegistry(audienceChart(t), nil)
+	reg := notify.NewRegistry(audienceChart(t))
 	seat := newMarkedSeat()
 	beside := itemTask("t-1", worklet.StatusInProgress)
 	beside.Assignee, beside.Collaborators = "qa", []string{"swe"}

@@ -37,7 +37,7 @@ func (r *routerRig) atForge(t *testing.T) func(body string) {
 	chart.Normalize()
 	company.Org = &chart
 	r.e.epoch.current.Store(&company)
-	registry := notify.NewRegistry(&chart, nil)
+	registry := notify.NewRegistry(&chart)
 	registry.ReconcileHumanContacts(&chart, func(string) (string, bool) { return "", false }, notify.Standing{})
 	registry.SetAccounts(notify.Accounts{"forge": {"swe": {IDs: []string{"u-swe"}, Name: "swe"}}})
 	r.e.notify.registry = registry

@@ -18,7 +18,7 @@ function Probe({ out }: { out: { ask?: ServicesRun; run?: ServicesRun } }) {
   return null;
 }
 
-// A COLD LOAD ON A COMPANY RUNNING JIRA asked the tracker for its inbox, its
+// A COLD LOAD ON A COMPANY ON A TRACKER OF ITS OWN asked the tracker for its inbox, its
 // queue and its projects before it knew. Mutation: answer asking as drawing
 // and the first expectation holds every service asked.
 test("nothing is asked until the projection arrives, and then only what the company runs", () => {
@@ -36,7 +36,7 @@ test("nothing is asked until the projection arrives, and then only what the comp
       withDerived({
         name: "Acme",
         roles: [],
-        services: { tracker: "jira", knowledge: "doclet", chat: "chatlet", code: "gitlet" },
+        services: { tracker: "vendor", knowledge: "doclet", chat: "chatlet", code: "gitlet" },
       }),
     ),
   );

@@ -11,41 +11,40 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
-// siteSetup is a setup at Jira, made up to hold one of each kind of step:
+// siteSetup is a setup at a made-up desk that holds one of each kind of step:
 // the connection it rests on, a switch, a sign-in the engine could not read, the
 // agents, a step at the vendor and a second sign-in it works without.
 func siteSetup(on bool) plan.Input {
 	connected := true
-	return plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Values: outside.Values{"site": {"acme.atlassian.net"}},
-		Setup: plan.Setup{Kind: "jira", Requirements: []setup.Requirement{
-			{Field: "enabled", Label: "Let agents reach Jira", Kind: setup.KindToggle, Required: true,
+	return plan.Input{Vendors: vendors(), ID: uuid.New(), Values: outside.Values{"org": {"acme"}},
+		Setup: plan.Setup{Kind: "desk", Requirements: []setup.Requirement{
+			{Field: "enabled", Label: "Let agents reach the desk", Kind: setup.KindToggle, Required: true,
 				Connect: true, Present: on},
 			{Field: "sign_in", Label: "Sign in for the company", Kind: setup.KindConsent, Required: true},
 			{Field: "admin_sign_in", Label: "An admin's sign-in", Kind: setup.KindConsent},
 		}, Prepare: []setup.Step{
 			{ID: "connect-acme-cloud-first", Title: "Connect Acme Cloud first", Where: setup.Here,
 				Needs: "acme_cloud", Connected: &connected, Text: vendortext.Plain("Connect Acme Cloud first.")},
-			{ID: "turn-it-on", Title: "Turn Jira on", Where: setup.Here, Asks: []string{"enabled"}},
+			{ID: "turn-it-on", Title: "Turn the desk on", Where: setup.Here, Asks: []string{"enabled"}},
 			{ID: "sign-in", Asks: []string{"sign_in"}},
 			{ID: plan.AgentsOnStep, Title: "Turn agents on", Where: setup.Here,
 				Text: vendortext.Plain("On the Agents tab, turn on each agent.")},
-			{ID: "invite-each-agents-account", Title: "Invite each agent's account", Where: "Jira", Optional: true,
+			{ID: "invite-each-agents-account", Title: "Invite each agent's account", Where: "Acme Desk", Optional: true,
 				Text: vendortext.Of(vendortext.W("Invite it on "), vendortext.UI("Users").At(usersURL))},
 		}},
-		Open: wire.Link{Label: "Jira setup", Screen: "integration-setup",
-			Href: "#/company/integrations/jira?edit=settings"},
+		Open: wire.Link{Label: "Acme Desk setup", Screen: "integration-setup",
+			Href: "#/company/integrations/desk?edit=settings"},
 	}
 }
 
-// usersURL is Jira's page of who is on the company's site.
-const usersURL = "https://acme.atlassian.net/people"
+// usersURL is the desk's page of who is in the company's organization.
+const usersURL = "https://desk.example.com/o/acme/people"
 
 // states is each step's id and state.
 func states(card wire.PlanCard) string {
@@ -83,7 +82,7 @@ func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 	on, _ := plan.Step(card, "enabled")
-	if on.Kind != wire.PlanChangeStep || on.Value != "true" || on.ValueSaid != "On" || on.Title != "Turn Jira on" {
+	if on.Kind != wire.PlanChangeStep || on.Value != "true" || on.ValueSaid != "On" || on.Title != "Turn the desk on" {
 		t.Errorf("the switch step = %+v, want a form step proposing On", on)
 	}
 	if in, _ := plan.Step(card, "sign_in"); in.Kind != wire.PlanCrewlet || in.Outside != nil {
@@ -121,6 +120,21 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	}
 }
 
+// apiKey is a form that asks for one key, which holds stored.
+func apiKey(stored string) []setup.Requirement {
+	return []setup.Requirement{{Field: "api_key", Label: "API key", Kind: setup.KindSecret, Required: true, Connect: true,
+		Present: stored != "", Stored: stored}}
+}
+
+// keyGuide is where that key is made and where it goes.
+func keyGuide() []setup.Step {
+	return []setup.Step{
+		{ID: "create-an-api-key", Title: "Create an API key", Where: "Acme Desk", Yields: "api_key",
+			Text: vendortext.Of(vendortext.W("Create one on "), vendortext.UI("API keys").At("https://desk.example.com/o/{org}/api-keys"))},
+		{ID: "paste-the-key", Title: "Paste the key", Where: setup.Here, Asks: []string{"api_key"}, Text: vendortext.Plain("Paste it below.")},
+	}
+}
+
 // A CREDENTIAL IS A HAND-OFF AND NEVER CARRIES A VALUE, even one the company
 // already holds; a setting the engine knows the value of is proposed.
 // Mutation: make a secret a form step, or copy a stored value onto a step, and
@@ -128,19 +142,13 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	t.Parallel()
 	const secret = "api-key-not-real"
-	reqs := atlassian.Requirements(nil, nil)
-	for i := range reqs {
-		if reqs[i].Field == "api_key" {
-			reqs[i].Present, reqs[i].Stored = true, secret
-		}
-	}
-	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "atlassian", Requirements: reqs,
-		Prepare: atlassian.Guide(nil).Prepare}})
+	card := plan.Build(plan.Input{Vendors: vendors(), Setup: plan.Setup{Kind: "desk", Requirements: apiKey(secret),
+		Prepare: keyGuide()}})
 	s, ok := plan.Step(card, "api_key")
 	if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 || s.State != wire.PlanDone {
 		t.Errorf("a saved key = %+v, want a hand-off that is done, with no value", s)
 	}
-	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "shop",
+	missing := plan.Build(plan.Input{Vendors: vendors(), Setup: plan.Setup{Kind: "shop",
 		Requirements: []setup.Requirement{{Field: "url", Label: "Address", Kind: setup.KindURL, Required: true,
 			Connect: true, Default: "https://shop.example.com"}}}})
 	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://shop.example.com" {
@@ -170,8 +178,8 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 
-	removed := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "atlassian", Requirements: atlassian.Requirements(nil, nil),
-		Prepare: atlassian.Guide(nil).Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+	removed := plan.Build(plan.Input{Vendors: vendors(), Setup: plan.Setup{Kind: "desk", Requirements: apiKey(""),
+		Prepare: keyGuide()}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"api_key": {Outcome: wire.PlanCheckDone}}}})
 	if s, _ := plan.Step(removed, "api_key"); s.State == wire.PlanDone {
 		t.Error("a key checked done and since removed reads done")
@@ -261,7 +269,7 @@ func agentsPlan(t *testing.T, org string, seats []plan.Seat, waiting ...string) 
 // agentsPlanOf is the shop's plan for a company that answered its form as reqs hold.
 func agentsPlanOf(t *testing.T, reqs []setup.Requirement, seats []plan.Seat, waiting ...string) wire.PlanCard {
 	t.Helper()
-	return plan.Build(plan.Input{Vendors: outside.BuiltIn(),
+	return plan.Build(plan.Input{Vendors: vendors(),
 		ID: uuid.New(),
 		Setup: answered(t, plan.Setup{Kind: "shop", Configured: true, Requirements: reqs,
 			Prepare: shopGuide(), Satisfied: len(setup.Outstanding(reqs)) == 0,
@@ -315,7 +323,7 @@ func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 	}
 
 	gated := func(site string) string {
-		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "shop", Requirements: []setup.Requirement{
+		return states(plan.Build(plan.Input{Vendors: vendors(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "shop", Requirements: []setup.Requirement{
 			{Field: "site", Label: "Site", Kind: setup.KindChoice, Required: true, Present: true, Stored: site},
 			{Field: "address", Label: "Address", Kind: setup.KindURL, Required: true, Connect: true,
 				AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
@@ -360,36 +368,25 @@ func TestAConnectedPlanWithNoAgentWaitingReadsTheAgents(t *testing.T) {
 // the places answer, or match a step's link by exact string, and this fails.
 func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		kind   string
-		guide  []setup.Step
-		values outside.Values
-		want   string
-	}{
-		{"atlassian", atlassian.Guide(nil).Prepare, outside.Values{"org_id": {"abc-123"}},
-			"https://admin.atlassian.com/o/abc-123/api-keys"},
+	in := plan.Input{Vendors: vendors(), Setup: plan.Setup{Kind: "desk", Prepare: keyGuide()},
+		Values: outside.Values{"org": {"acme-42"}}}
+	const want = "https://desk.example.com/o/acme-42/api-keys"
+	at := 0
+	for _, s := range plan.Build(in).Steps {
+		if s.Kind != wire.PlanOutside {
+			continue
+		}
+		if at++; s.Outside == nil || s.Outside.URL != want {
+			t.Errorf("step %s opens %+v, want %s", s.ID, s.Outside, want)
+		}
 	}
-	for _, c := range cases {
-		in := plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: c.kind, Prepare: c.guide}, Values: c.values}
-		var pages []string
-		for _, s := range plan.Build(in).Steps {
-			if s.Kind != wire.PlanOutside {
-				continue
-			}
-			if s.Outside == nil {
-				t.Errorf("%s step %s opens no page", c.kind, s.ID)
-				continue
-			}
-			pages = append(pages, s.Outside.URL)
-		}
-		if !slices.Contains(pages, c.want) {
-			t.Errorf("%s's vendor steps open %v, want %s among them", c.kind, pages, c.want)
-		}
-		in.Values = nil
-		for _, s := range plan.Build(in).Steps {
-			if s.Outside != nil {
-				t.Errorf("%s step %s opens %s with no values read", c.kind, s.ID, s.Outside.URL)
-			}
+	if at == 0 {
+		t.Error("the guide has no step at the vendor, so the case asserts nothing")
+	}
+	in.Values = nil
+	for _, s := range plan.Build(in).Steps {
+		if s.Outside != nil {
+			t.Errorf("step %s opens %s with no values read", s.ID, s.Outside.URL)
 		}
 	}
 }

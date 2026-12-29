@@ -236,44 +236,10 @@ func (t Toggle) MarshalJSON() ([]byte, error) {
 // then by variable: environment variables for a stdio server, HTTP headers
 // for an http one.
 //
-// This is how each seat authenticates as a distinct identity — its own Jira
-// token, its own bot token in chat, its own tracker authorization header —
-// which is the whole reason a `shared: false` server is launched once per
-// seat rather than once per company.
+// This is how each seat authenticates as a distinct identity — its own token,
+// its own authorization header — which is the whole reason a `shared: false`
+// server is launched once per seat rather than once per company.
 type MCPEnv map[string]map[string]string
-
-// THE BLOCKS THE ENGINE READS BY NAME, the exception to this map being keyed
-// on `mcp_servers`: the MCP layer looks credentials up per declared server
-// (internal/engine/mcp.go), so a key naming no server is inert. These three
-// VENDOR blocks (the Atlassian shared block and each product's own) are read by the engine itself whether or not a tool
-// server of that name exists.
-//
-// ONE TABLE, and each vendor's `SeatEnv` is defined from it, not beside it:
-// private lists drifted, so a seat holding `mcp_env.atlassian.JIRA_API_TOKEN`
-// read as configured under Jira and credential-less under Confluence. A
-// validator with its own copy would refuse a document the engine runs.
-const (
-	// MCPEnvAtlassian is the SHARED Atlassian block: one account, two
-	// products, and where a provisioned seat's credential lands.
-	MCPEnvAtlassian = "atlassian"
-
-	// MCPEnvJira and MCPEnvConfluence are the product-specific blocks,
-	// which exist only where somebody deliberately made one.
-	MCPEnvJira       = "jira"
-	MCPEnvConfluence = "confluence"
-)
-
-// EngineReadMCPEnv is every block above, sorted, for a caller that has to
-// decide whether a key names anything at all.
-//
-// SORTED AND COPIED ON EVERY CALL rather than exported as a variable: a
-// package-level slice is writable by every importer, and the one caller that
-// appended to it in place would corrupt the table for the whole process.
-func EngineReadMCPEnv() []string {
-	return []string{
-		MCPEnvAtlassian, MCPEnvConfluence, MCPEnvJira,
-	}
-}
 
 // Clone returns a deep copy. The org model is mutated during normalisation
 // and read concurrently afterwards, so inheritance never aliases a map two

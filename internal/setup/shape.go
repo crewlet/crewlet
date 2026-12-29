@@ -12,15 +12,14 @@ import (
 
 // Shape is what a value has to look like, minted or pasted.
 //
-// A FIELD THE APP TAKES IN EXACTLY ONE FORM NEEDS ONE, and that is why this
-// exists rather than every mint being the same random token. Most mintable
-// fields are a shared token that the third-party app compares verbatim, and
+// A FIELD THAT IS TAKEN IN EXACTLY ONE FORM NEEDS ONE, as every field the engine
+// makes does ([Shape.Mint]). Most pasted ones are a token compared verbatim, and
 // take any string.
 type Shape string
 
 const (
-	// ShapeToken is a shared secret compared verbatim, which is the
-	// default.
+	// ShapeToken is a secret compared verbatim, which is the default. Only ever
+	// pasted, never minted.
 	ShapeToken Shape = ""
 
 	// ShapeES256Key is an ECDSA P-256 private key the engine signs ES256
@@ -139,12 +138,8 @@ func (s Shape) Problem(noun, value string) string {
 	}
 }
 
-// Mint produces a value of this shape.
-//
-// `token` is crypto/rand's own text encoding: 26 base32 characters over 128
-// bits of entropy, URL-safe and safe to paste into a third-party app's header
-// field, which is where a shared token ends up.
-func (s Shape) Mint(token func() string) (string, error) {
+// Mint makes a value of this shape, or refuses one that only a person has.
+func (s Shape) Mint() (string, error) {
 	switch s {
 	case ShapeCertificateAuthority:
 		return clientca.New(time.Now())
@@ -153,6 +148,6 @@ func (s Shape) Mint(token func() string) (string, error) {
 	case ShapeES256Key:
 		return es256.NewKey()
 	default:
-		return token(), nil
+		return "", fmt.Errorf("the engine makes no value of the shape %q", s)
 	}
 }

@@ -20,8 +20,8 @@
 //     rather than answered, since the surface answers those itself from
 //     [setup.Requirement.CheckNote];
 //   - a field's [setup.Requirement.CheckWith] names other fields of its own
-//     list, only on a checkable field, and a credential it names is not
-//     checkable on its own, so a form draws one Test control per group;
+//     list, only on a checkable field, and one it names is not checkable
+//     while that field is, so a form draws one Test control per group;
 //   - no verdict repeats the credential, and every one is a short answer, a
 //     list of facts and warnings that each carry their action ([VerdictProblem]).
 //
@@ -30,13 +30,14 @@
 package setuptest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/atlassianhost"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -54,9 +55,8 @@ type Vendor struct {
 	// App is the vendor's name as a person reads it.
 	App string
 
-	// Requirements is every requirement the vendor's forms offer: both
-	// Atlassian deployments where they differ, and a seat's list where the
-	// credential lives on a seat.
+	// Requirements is every requirement the vendor's forms offer, and a seat's
+	// list where the credential lives on a seat.
 	Requirements []setup.Requirement
 
 	// Probe builds the vendor's probe reaching srv.
@@ -66,9 +66,6 @@ type Vendor struct {
 	// instance address, a region, a companion key. The suite answers the
 	// credential under check itself.
 	Values func(srv *httptest.Server) map[string]string
-
-	// Declared is the Atlassian deployment a check is made under.
-	Declared atlassianhost.Deployment
 
 	// Accept, Refuse and Outage answer every request a check makes: the
 	// vendor accepting the credential, refusing it the way this vendor
@@ -148,7 +145,6 @@ func check(t TB, v Vendor, field string, h http.HandlerFunc, gone bool) (setup.V
 			}
 			return values[name]
 		},
-		Declared: v.Declared,
 	})
 	if err == nil {
 		sentence(t, v.App, field, verdict)
@@ -207,8 +203,8 @@ func uncheckableFieldsAreRefused(t TB, v Vendor) {
 
 // checkWithHolds holds every [setup.Requirement.CheckWith] to the shape a
 // form draws one Test control from: set on a checkable field only, naming
-// other fields of the same list once each, and never a credential that has
-// a Test control of its own, which would be two controls testing one thing.
+// other fields of the same list once each, and never one that has a Test
+// control of its own beside it, which would be two controls testing one thing.
 func checkWithHolds(t TB, v Vendor) {
 	byField := map[string]setup.Requirement{}
 	for _, r := range v.Requirements {
@@ -231,11 +227,18 @@ func checkWithHolds(t TB, v Vendor) {
 			case !ok:
 				t.Errorf("%s.%s is checked with %q, which is not a field of its list",
 					v.App, r.Field, field)
-			case other.Checkable:
+			case other.Checkable && !apart(r, other):
 				t.Errorf("%s.%s is checked with %s.%s, which has a Test control of "+
 					"its own", v.App, r.Field, v.App, field)
 			}
 			named[field] = true
 		}
 	}
+}
+
+// apart reports that no answer to one field has the Tests of both on a form.
+func apart(a, b setup.Requirement) bool {
+	one, other := cmp.Or(a.CheckWhen, a.AskedWhen), cmp.Or(b.CheckWhen, b.AskedWhen)
+	return one != nil && other != nil && one.Field == other.Field &&
+		!slices.ContainsFunc(one.In, func(answer string) bool { return slices.Contains(other.In, answer) })
 }

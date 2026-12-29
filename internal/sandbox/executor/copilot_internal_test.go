@@ -351,6 +351,59 @@ func TestACopilotRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 	}
 }
 
+// A CAPPED RUN ITS SCRIPT HAD TO END IS CAPPED ALL THE SAME: a Copilot that stays after the
+// extension's abort prints no exit. Never one whose latest turn ended by itself, though
+// the interrupt it was ended with aborts it once more.
+//
+// Mutations, each red: read a cap off Copilot's own exit alone; read one off any abort.
+func TestACappedCopilotRunItsScriptEndedIsCapped(t *testing.T) {
+	stream := string(copilotFixture(t, "capped.result.jsonl"))
+	exit := regexp.MustCompile(`(?m)^\{"type":"result".*$`).FindString(stream)
+	const idle = `"type":"assistant.idle","data":{"aborted":true}`
+	if exit == "" || strings.Count(stream, idle) != 1 {
+		t.Fatal("the capped run's result holds no exit after one aborted idle")
+	}
+	over := `{"type":"` + copilotOverEvent + `"}`
+	stayed := strings.Replace(stream, exit, over, 1)
+	if res := (Copilot{}).Parse([]byte(stayed)); res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap of 3") {
+		t.Errorf("a capped run its script ended: result = %+v, want a run capped at 3", res)
+	}
+	rested := strings.Replace(stayed, idle, `"type":"assistant.idle","data":{}}`+"\n{"+idle, 1)
+	if res := (Copilot{}).Parse([]byte(rested)); res.StoppedAtCap {
+		t.Errorf("a run whose latest turn ended by itself: result = %+v, want no cap", res)
+	}
+}
+
+// THE SHELLS A COPILOT RUN'S END STOPPED ARE THOSE ITS EXTENSION SAYS RAN: the stream does
+// not say that one ended whose prompt was refused, so it alone would name it as stopped,
+// a command that had finished. Recorded: two ended so at a spent cap, and Copilot stayed.
+//
+// Mutations, each red: take the extension's word for a part; pass it over.
+func TestACopilotRunNamesOnlyTheShellsItsExtensionSaysRan(t *testing.T) {
+	lines := subagentLines(t, Copilot{}, "1.0.129", "unheardboth")
+	said := func(shells string) string { return `{"type":"` + copilotShellsEvent + `","shells":[` + shells + `]}` }
+	for name, c := range map[string]struct {
+		said []string
+		want int // the shells named, the last alone where it is one
+	}{
+		"both had ended": {[]string{said("")}, 0},
+		"one ran on":     {[]string{said(`{"id":"1","command":"named as listed"}`)}, 1},
+		"nobody says":    {nil, 2},
+	} {
+		dec := Copilot{}.Events()
+		for _, line := range slices.Concat(lines, c.said, []string{`{"type":"` + copilotOverEvent + `"}`}) {
+			dec.Line([]byte(line))
+		}
+		stopped := dec.(shellsStopper).shellsStopped()
+		if len(stopped) != c.want || c.want == 1 && !strings.Contains(stopped[0], "/box/sub/gate") {
+			t.Errorf("%s: the run says its end stopped %q, want %d", name, stopped, c.want)
+		}
+		if res := dec.Result(); !res.Success || res.Text != "check-answer-leave" {
+			t.Errorf("%s: success %v (%s), answer %q; want the answer it gave", name, res.Success, res.Error, res.Text)
+		}
+	}
+}
+
 // A run the extension stopped because it could not keep its count fails
 // saying so: its line, the abort, the aborted idle and exit 1 give that line's
 // words, never a cap and never a bare abort.
@@ -2126,6 +2179,70 @@ func TestACopilotRunIsNotFailedByItsSubAgentsError(t *testing.T) {
 		res := (Copilot{}).Parse([]byte(tc.run))
 		if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) || res.Text != "MAIN-DONE" {
 			t.Errorf("%s: success %v, error %q, text %q; want the error %q", name, res.Success, res.Error, res.Text, tc.want)
+		}
+	}
+}
+
+// A COPILOT RUN IS NOT ABORTED WITH A SUB-AGENT ITS END CANCELS: told to end once its
+// main agent has answered, its extension cancels each sub-agent at work, whose `abort`
+// names it, and the run is a success with that answer. The main agent's own fails it, a
+// sub-agent's after it or not.
+//
+// Mutations, each red: take any agent's abort for the run's, or a sub-agent's for the
+// undoing of the run's own.
+func TestACopilotRunIsNotAbortedWithASubAgentItsEndCancels(t *testing.T) {
+	t.Parallel()
+	run := strings.Join(subagentLines(t, Copilot{}, "1.0.129", "ended"), "\n") + "\n"
+	const theirs = `{"type":"abort","data":{"reason":"remote_command"},"agentId":"4527b17c-4a95-44b1-894c-c3cd7c9e3a57"}`
+	const own, aborted = `{"type":"abort","data":{"reason":"user_initiated"}}`, "the run was aborted before it finished"
+	if strings.Count(run, `"type":"abort"`) != 1 || !strings.Contains(run, theirs) {
+		t.Fatal("the record holds no abort of its sub-agent's alone")
+	}
+	for name, tc := range map[string]struct{ abort, want string }{
+		"a sub-agent's":                {theirs, ""},
+		"its own":                      {own, aborted},
+		"its own before a sub-agent's": {own + "\n" + theirs, aborted},
+	} {
+		res := (Copilot{}).Parse([]byte(strings.Replace(run, theirs, tc.abort, 1)))
+		if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) || res.Text != "check-answer-leave" {
+			t.Errorf("%s: success %v, error %q, text %q; want the error %q", name, res.Success, res.Error, res.Text, tc.want)
+		}
+	}
+}
+
+// A COPILOT RUN THAT TURNED A PROMPT AWAY KEEPS ITS ANSWER. Copilot exits 1 for any
+// prompt a hook refused, whatever its agent answered before; the run's own extension
+// refuses one only where the cap leaves no turn for it or the engine ended the run.
+// Another hook's refusal is the run's failure, as another status is, and as one turned
+// away is before Copilot was started over. Recorded runs.
+//
+// Mutations, each red: know none of the three reasons, or two of them alone; take any
+// hook's for the run's; pass over any status for one; or keep it over a new launch.
+func TestACopilotRunThatTurnedAPromptAwayKeepsItsAnswer(t *testing.T) {
+	t.Parallel()
+	for name, reason := range map[string]string{"unheard": copilotShortMessage, "unheardspent": copilotSpentMessage} {
+		run := strings.Join(subagentLines(t, Copilot{}, "1.0.129", name), "\n") + "\n"
+		refusal := `"warningType":"policy_blocked","message":"` + reason + `"`
+		const exited = `{"type":"result","exitCode":1}`
+		if !strings.Contains(run, refusal) || !strings.Contains(run, exited) {
+			t.Fatalf("%s: the record holds no refusal in the extension's words and the status after it", name)
+		}
+		for what, tc := range map[string]struct{ from, to, want string }{
+			"as recorded":             {},
+			"the engine ended it":     {reason, copilotEndingMessage, ""},
+			"another hook refused it": {reason, "no prompts after hours", "exited with status 1"},
+			"another status":          {exited, `{"type":"result","exitCode":2}`, "exited with status 2"},
+			"no answer before it":     {"MAIN-DONE", "", "no answer"},
+			"one before it started over": {run, run + `{"type":"` + copilotRelaunchMark + `"}` + "\n" +
+				strings.ReplaceAll(run, reason, "no prompts after hours"), "exited with status 1"},
+		} {
+			res := (Copilot{}).Parse([]byte(strings.ReplaceAll(run, tc.from, tc.to)))
+			if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) {
+				t.Errorf("%s, %s: success %v, error %q; want the error %q", name, what, res.Success, res.Error, tc.want)
+			}
+			if tc.from != "MAIN-DONE" && res.Text != "MAIN-DONE" {
+				t.Errorf("%s, %s: answered %q, want MAIN-DONE", name, what, res.Text)
+			}
 		}
 	}
 }

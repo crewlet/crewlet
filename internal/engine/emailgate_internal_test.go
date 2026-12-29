@@ -64,7 +64,7 @@ func (s *mailLoop) wakeOf(id uuid.UUID) *events.Event {
 	ev := events.New(w, events.NewTrace())
 	ev.Source = emailwake.Source
 	chart := s.e.Company().Org
-	return deliveredWith(s.T, chart, partyRegistry(chart, nil), found[0].Agent, emailwake.Parser{}, emailwake.Prompt{}, ev)
+	return deliveredWith(s.T, chart, partyRegistry(chart), found[0].Agent, emailwake.Parser{}, emailwake.Prompt{}, ev)
 }
 
 // takesAll is the wake of each of n emails that a colleague wrote to agent.

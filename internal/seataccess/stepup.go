@@ -3,10 +3,10 @@ package seataccess
 import "slices"
 
 // NeedsStepUp reports whether moving one seat's lane from before to after is a
-// raise to an administration grant (Jira Administrators, Confluence Admin, writing a
-// permission that administers), which needs a fresh step-up (D10). DERIVED FROM THE VENDOR'S
-// OWN FACTS, never stored: opts marks each level
-// ([Level.Administers]) and each permission ([PermissionSpec.AdministersOnWrite]).
+// raise to an administration grant (a level that administers, or writing a
+// permission that does), which needs a fresh step-up (D10). DERIVED FROM THE
+// VENDOR'S OWN FACTS, never stored: opts marks each level ([Level.Administers])
+// and each permission ([PermissionSpec.AdministersOnWrite]).
 // Keeping a held grant and lowering never need one; an extra write permission
 // is a raise ([RaisesGrant]).
 //
@@ -21,18 +21,8 @@ func NeedsStepUp(opts Options, before, after Desired) bool {
 		return true // whoever it works as next may reach more there
 	}
 	if after.Level != "" && (!before.Enabled || before.Level != after.Level) {
-		levels, known := opts.LevelsOf(after.Level)
-		if !known {
+		if level, _, known := opts.Level(after.Level); !known || level.Administers {
 			return true
-		}
-		held, _ := opts.LevelsOf(before.Level)
-		for _, level := range levels {
-			// A SET RAISES where it adds an administering level the seat did
-			// not hold; a single level where it is one.
-			if level.Administers && (!before.Enabled || !slices.ContainsFunc(held,
-				func(h Level) bool { return h.ID == level.ID })) {
-				return true
-			}
 		}
 	}
 	for _, perm := range opts.Permissions {
@@ -63,8 +53,7 @@ func Administers(opts Options, d Desired) bool {
 	if !d.Enabled {
 		return false
 	}
-	levels, _ := opts.LevelsOf(d.Level)
-	if slices.ContainsFunc(levels, func(l Level) bool { return l.Administers }) {
+	if level, _, _ := opts.Level(d.Level); level.Administers {
 		return true
 	}
 	// A WRITE GRANT IS MARKED as the level it is a raise like; one the

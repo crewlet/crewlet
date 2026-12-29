@@ -39,16 +39,19 @@ var copilotServersScript []byte
 
 const copilotServersFile = "copilot_servers.mjs"
 
-// copilotShellsEvent is the type of the line a held run's script adds to its
-// stream for the shells that ended with it ([Paths.CopilotStopped]).
+// copilotShellsEvent is the type of the line a run's script adds to its stream for the
+// shells that ended with it ([Paths.CopilotStopped]), every one: another it left had
+// ended by then, whoever was told.
 const copilotShellsEvent = "crewlet.copilot_shells"
 
 // copilotHold is a run's [holdSettings] with what holding a Copilot run needs
-// besides: the file naming the process that holds it ([Paths.CopilotAsking]), and
-// that of the shells that ended with it, with its line's type.
+// besides: the file naming the process that holds it ([Paths.CopilotAsking]), the
+// mark of its end ([Paths.HoldEnded]), and the file of the shells that ended with it,
+// with its line's type.
 type copilotHold struct {
 	holdSettings
 	Asking      string `json:"asking"`
+	Ended       string `json:"ended"`
 	Stopped     string `json:"stopped"`
 	StoppedType string `json:"stoppedType"`
 }
@@ -59,8 +62,8 @@ func copilotHoldOf(route string, paths Paths) *copilotHold {
 	if settings == nil {
 		return nil
 	}
-	return &copilotHold{holdSettings: *settings, Asking: paths.CopilotAsking(), Stopped: paths.CopilotStopped(),
-		StoppedType: copilotShellsEvent}
+	return &copilotHold{holdSettings: *settings, Asking: paths.CopilotAsking(), Ended: paths.HoldEnded(),
+		Stopped: paths.CopilotStopped(), StoppedType: copilotShellsEvent}
 }
 
 // asksHold implements [holdAsker]: the extension asks, where the run has a hold
@@ -97,6 +100,14 @@ const copilotCapMessage = "crewlet: this run reached its turn cap of "
 // refused in a run that reads as capped is the cap's doing, never a hook's
 // ([copilotEvents]).
 const copilotSpentMessage = "crewlet: this run has made every model request its turn cap allows"
+
+// copilotShortMessage and copilotEndingMessage are the other reasons it refuses the
+// main agent a prompt with (its shortMessage and endingMessage): too few turns are
+// left to tell it of work that ended, or the engine ended the run.
+const (
+	copilotShortMessage  = "crewlet: this run's turn cap leaves no turn to tell its agent of work that ended"
+	copilotEndingMessage = "crewlet: this run was ended"
+)
 
 // copilotUnkeptMessage is the line copilot_steer.js logs as it stops a capped
 // run whose turn count it cannot keep or read back, which the run's failure

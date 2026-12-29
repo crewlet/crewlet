@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/skills"
@@ -73,8 +74,9 @@ func (e *Engine) observeWritten(ctx context.Context, source string, w types.RawW
 }
 
 // wikiSkillSource is the half of [Engine.skillSource] for a knowledge base that a module
-// connects.
-func (e *Engine) wikiSkillSource(src skillsync.Source) skillsync.Source {
+// connects. named says that the company named the space of the skills itself: one that is
+// not there is then a finding of the connection's ([namedSpaces]), and a failure here.
+func (e *Engine) wikiSkillSource(src skillsync.Source, named bool) skillsync.Source {
 	wiki := e.moduleWiki()
 	if wiki == nil || wiki.Backend() != src.Backend {
 		src.Unreadable = "the connection " + src.Backend + " is not wired on this node (see module_wiki_unwired in the log, " +
@@ -85,6 +87,13 @@ func (e *Engine) wikiSkillSource(src skillsync.Source) skillsync.Source {
 	src.Walk = func(ctx context.Context, space string) ([]skills.Page, error) {
 		pages, err := wiki.SkillPages(ctx, space)
 		if err != nil {
+			if !named {
+				// ASKED ONCE THE WALK FAILED, since most vendors say of a space that is
+				// not there what they say of an address nobody serves.
+				if lacks, no := wiki.Lacking(ctx, []string{space}); no == nil && len(lacks) > 0 {
+					return nil, fmt.Errorf("%w: %w", skillsync.ErrNoContainer, err)
+				}
+			}
 			return nil, err
 		}
 		out := make([]skills.Page, len(pages))

@@ -122,9 +122,10 @@ type sender struct {
 	keep Keep
 	c    *Copier
 
-	// where is the bucket's name, and closed why it cannot be opened.
-	where  string
-	closed error
+	// where is the bucket's name, closed why it cannot be opened, and shared why the
+	// company's own files could be among the copies.
+	where          string
+	closed, shared error
 }
 
 func newSender(t *testing.T) *sender {
@@ -142,6 +143,7 @@ func (o *sender) restart() {
 	o.t.Helper()
 	o.start()
 	c, err := NewCopier(CopierOptions{Schedule: o.s, Where: o.where, Keep: o.keep, Now: o.now, Log: o.opts.Log,
+		Apart: func() error { return o.shared },
 		Open: func(context.Context) (Offsite, error) {
 			if o.closed != nil {
 				return nil, o.closed
@@ -636,18 +638,51 @@ func TestACopyWhoseAnswerWasLostIsNotMadeAgain(t *testing.T) {
 	}
 }
 
+// NOTHING IS COPIED OR REMOVED WHERE THE COMPANY'S OWN FILES COULD BE: a bucket that was the node's alone as it was
+// opened may not be by its next backup, or by the end of a copy. The node says why, and goes on once it is its own again.
+//
+// Mutations: ask once, as the bucket is opened; let the older ones go without asking again.
+func TestNothingIsCopiedOrRemovedAmongTheCompanysFiles(t *testing.T) {
+	t.Parallel()
+	o := newSender(t)
+	o.keep = Keep{Last: 1}
+	o.restart()
+	o.lives(FirstAfter + Spread + Every)
+	const why = "the company's files are to go there"
+	o.shared = errors.New(why)
+	asked := o.link.asked
+	o.next()
+	if got, _ := o.there(); !slices.Equal(got, []string{o.name(0)}) || o.link.asked != asked || o.c.Status().Failure != why {
+		t.Errorf("with the company's files there the bucket holds %q, was asked %d times more, and the copier says %+v", got,
+			o.link.asked-asked, o.c.Status())
+	}
+	o.shared = nil
+	o.link.during = func(string) { o.shared = errors.New(why) }
+	o.lives(time.Hour)
+	if got, _ := o.there(); !slices.Equal(got, []string{o.name(0), o.name(1)}) || o.c.Status().Failure != why {
+		t.Errorf("with them there by the end of a copy the bucket holds %q, and the copier says %+v", got, o.c.Status())
+	}
+	o.shared, o.link.during = nil, nil
+	o.lives(3 * time.Hour)
+	if got, _ := o.there(); !slices.Equal(got, []string{o.name(1)}) || o.c.Status().Failure != "" {
+		t.Errorf("with the bucket its own again it holds %q, and the copier says %+v", got, o.c.Status())
+	}
+}
+
 // A COPIER WITH A PIECE MISSING IS REFUSED, rather than one that never copies.
 func TestACopierNeedsEveryOption(t *testing.T) {
 	t.Parallel()
 	whole := CopierOptions{Schedule: newNode(t).s, Where: "s3://acme-backups/node-0", Keep: Keep{Last: 1},
-		Open: func(context.Context) (Offsite, error) { return nil, nil }, Now: time.Now, Log: slog.Default()}
+		Open:  func(context.Context) (Offsite, error) { return nil, nil },
+		Apart: func() error { return nil }, Now: time.Now, Log: slog.Default()}
 	if _, err := NewCopier(whole); err != nil {
 		t.Fatalf("a whole one: %v", err)
 	}
 	for name, spoil := range map[string]func(*CopierOptions){
 		"no schedule": func(o *CopierOptions) { o.Schedule = nil }, "no bucket": func(o *CopierOptions) { o.Open = nil },
 		"no name": func(o *CopierOptions) { o.Where = "" }, "keeping none": func(o *CopierOptions) { o.Keep = Keep{} },
-		"no clock": func(o *CopierOptions) { o.Now = nil }, "no log": func(o *CopierOptions) { o.Log = nil },
+		"no company": func(o *CopierOptions) { o.Apart = nil },
+		"no clock":   func(o *CopierOptions) { o.Now = nil }, "no log": func(o *CopierOptions) { o.Log = nil },
 	} {
 		o := whole
 		spoil(&o)

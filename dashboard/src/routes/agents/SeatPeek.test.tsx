@@ -374,7 +374,7 @@ test("the state card names the turn on the task and the round", async () => {
 // number the turn on a task of its own. Mutation: ask by the key, and this fails.
 test("the state card counts no turns on another tracker's item", async () => {
   const swe = structuredClone(SWE);
-  const ref = { backend: "jira", id: "10042", key: "ENG-412", project: "ENG" };
+  const ref = { backend: "desk", id: "10042", key: "ENG-412", project: "ENG" };
   swe.turns![0]!.work_item = ref;
   swe.live_calls![0]!.work_item = ref;
   const { params } = await mount(OPERATOR, { agents: [swe] });

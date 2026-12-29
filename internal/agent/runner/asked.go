@@ -42,8 +42,8 @@ type Asked struct {
 	BoxKept bool
 
 	// Label is who wrote Answer, as the fence around a chat reply's message
-	// labelled it for this seat; nil for an answer by turn. See
-	// [Asked.answered].
+	// labelled it for this seat, or the delegates who denied a held call; nil
+	// for a person's answer by turn. See [Asked.answered] and [saidWith].
 	Label *provenance.Label
 
 	// Held is the call to a tool at Needs approval the question was about,

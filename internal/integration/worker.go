@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
-	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -32,9 +31,9 @@ const Interval = 15 * time.Second
 // WakeSettle is how long a config apply waits before the tick it brings
 // forward runs.
 //
-// A COALESCING WINDOW. One action is routinely several applies (saving
-// Atlassian writes three blocks), each marking the loop stale; ticking per
-// apply would query the third-party apps three times for one Save.
+// A COALESCING WINDOW. One action is routinely several applies, each marking the
+// loop stale; ticking per apply would query the third-party apps once for each
+// within one Save.
 //
 // It is also the floor under a pass that writes the document on every run:
 // that marks the loop stale from inside its own tick, so with no window the
@@ -115,18 +114,6 @@ func nextAttempt(r Reconciler, now time.Time, wait time.Duration) time.Time {
 // its status.
 var ErrNotConfigured = errors.New("integration: this surface is not configured")
 
-// ErrCredentialRejected reports a pass that failed because the third-party app
-// REFUSED the credential, rather than because it could not be reached.
-//
-// A third-party app wraps this around its own error when it can tell the
-// difference (an auth probe that came back 401 or 403), and [Observe] then
-// reports the surface as the operator's to fix instead of folding it in with
-// the transport faults that clear on their own. Without it every refusal read
-// as "the engine is working on it", which is the one thing that is certainly
-// not happening: the credential will be refused identically on every pass
-// until a person changes it.
-var ErrCredentialRejected = errors.New("integration: the third-party app refused this credential")
-
 // ErrDisconnectUnavailable reports a node that cannot complete a disconnect
 // RIGHT NOW, as distinct from one that failed to.
 //
@@ -175,41 +162,6 @@ type Guard func(ctx context.Context, kind Kind) (
 // apply would run NO singleton with /ready green. Gated here, a shedding node
 // declines this one duty and a peer takes it. Nil admits.
 type AdmitsFunc func() bool
-
-// Reject marks err as a credential refusal when the third-party app answered with an
-// authentication or authorization status, and returns it untouched otherwise.
-//
-// The POLICY lives here and the extraction stays with each third-party app:
-// which statuses mean "your credential is no good" is one rule, while digging
-// the number out of a refusal depends on that app's error type. Written per
-// integration the rule drifts (401 alone vs 401-or-403), and a surface that
-// forgot 403 sits in "the engine is working on it" forever.
-//
-// 401 and 403 only. A 429 clears, a 404 is usually the wrong host or project
-// rather than the wrong key, and a 5xx is the app's own problem: genuine waits.
-func Reject(err error, status int) error {
-	if err == nil || (status != http.StatusUnauthorized && status != http.StatusForbidden) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", ErrCredentialRejected, err)
-}
-
-// Refusal says how to describe a failed credential check.
-//
-// A REFUSAL IS A CLAIM, and it is only true when the third-party app actually
-// made it. Three reconcilers had "was refused" written into the sentence, so
-// every other way a check can fail — a 404 from a path this build got wrong, a
-// 500, a timeout, a name that does not resolve — reported a working credential
-// as rejected and sent an operator to rotate a key that was fine.
-//
-// Pass the error AFTER [Reject] has classified it; the wording follows the
-// classification rather than guessing at it a second time.
-func Refusal(err error) string {
-	if errors.Is(err, ErrCredentialRejected) {
-		return "was refused"
-	}
-	return "could not be verified"
-}
 
 // kind is the surface a registration is for, in its reconciler's own answer: one
 // that disagreed with a kind written beside it would converge one surface under
@@ -262,26 +214,25 @@ type Registration struct {
 	// known for a connection's once the connection is gone ([State.Module]).
 	Module string
 
-	// Ingress says who keeps that connection's address current, as [Kind.Ingress]
-	// does for a surface this build has itself. Empty is a module that can't be read
-	// now, and its row keeps the address it has.
+	// Ingress says who keeps that connection's address current. Empty is a module
+	// that can't be read now, and its row keeps the address it has.
 	Ingress Ingress
 
 	// RestsOn is the surface this one comes after and is never visited beside, "" for
-	// none: what a module's product rests on, whose guard its visit takes too, and
-	// Atlassian for Jira and Confluence, which sign in as the accounts it makes.
+	// none: what a module's product rests on, whose guard its visit takes too.
 	RestsOn Kind
 }
 
 // row is the surface whose row r is visited in ([Worker.sweep]).
 func (r Registration) row() Kind { return cmp.Or(r.RestsOn, r.kind()) }
 
-// ingress is who keeps the address of kind, the surface r is for.
-func (r Registration) ingress(kind Kind) Ingress {
+// ingress is who keeps the address of the surface r is for: nobody where the
+// surface is this build's own, since none of those has one.
+func (r Registration) ingress() Ingress {
 	if r.Module != "" {
 		return r.Ingress
 	}
-	return kind.Ingress()
+	return IngressNone
 }
 
 // DutyFunc claims the single-owner reconcile duty for one tick.
@@ -507,19 +458,6 @@ func New(opts Options) (*Worker, error) {
 			"integration: reconcilers are registered but there is nowhere to " +
 				"record what they find; give Options.Store a coordination store")
 	}
-	// The registration order is the caller's, and the caller's is the
-	// config's. Sorted into the canonical order instead, so two nodes with
-	// the same company converge their surfaces in the same sequence and a
-	// status listing does not reshuffle when the duty moves.
-	//
-	// [ConvergeOrder], NOT [Kinds]: the second is the order an operator
-	// READS them and the first is the order they depend on each other in.
-	// Atlassian creates the account Jira and Confluence authenticate as, so
-	// visiting the products first asks about an account one pass away from
-	// existing — which the card drew as a 401 an operator had to act on.
-	slices.SortFunc(surfaces, func(a, b Registration) int {
-		return slices.Index(ConvergeOrder, a.kind()) - slices.Index(ConvergeOrder, b.kind())
-	})
 
 	interval := opts.Interval
 	if interval <= 0 {
@@ -1100,7 +1038,7 @@ func (w *Worker) reconcile(
 	// against the base it was given. Which surfaces that applies to is
 	// [StampEndpoint]'s to decide, because the dashboard's pass writes these
 	// same rows and the two must not disagree.
-	StampEndpoint(&state, reg.ingress(kind), w.currentEndpoint())
+	StampEndpoint(&state, reg.ingress(), w.currentEndpoint())
 	switch {
 	case forget:
 		// AND IT IS NOT ASKED AGAIN until the company document moves.

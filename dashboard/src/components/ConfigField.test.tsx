@@ -18,13 +18,13 @@ import { ConfigField, HelperOnFocus } from "./ConfigField.tsx";
 afterEach(cleanup);
 
 // A REFERENCE IS NOT A CREDENTIAL, so masking it defeats the point of showing
-// it. The field held `${JIRA_TOKEN}` and rendered sixteen dots, which is the
+// it. The field held `${CRM_TOKEN}` and rendered sixteen dots, which is the
 // same thing an operator saw before the engine sent the reference at all.
 test("a secret holding a reference is readable", () => {
-  render(<ConfigField label="API token" kind="secret" value="${JIRA_TOKEN}" onChange={() => {}} />);
+  render(<ConfigField label="API token" kind="secret" value="${CRM_TOKEN}" onChange={() => {}} />);
   const input = screen.getByLabelText("API token") as HTMLInputElement;
   expect(input.type).toBe("text");
-  expect(input.value).toBe("${JIRA_TOKEN}");
+  expect(input.value).toBe("${CRM_TOKEN}");
 });
 
 // AND EVERYTHING ELSE IN THAT FIELD IS STILL A CREDENTIAL. The type is what
@@ -133,8 +133,8 @@ test("a refusal is drawn as its problems, each path picked out", () => {
       value=""
       onChange={() => {}}
       error={
-        "integrations.confluence: required value missing: give url or cloud_id\n" +
-        "integrations.confluence.webhook_secret: required value missing"
+        "integrations.acme_wiki: required value missing: give url or cloud_id\n" +
+        "integrations.acme_wiki.webhook_secret: required value missing"
       }
     />,
   );
@@ -146,8 +146,8 @@ test("a refusal is drawn as its problems, each path picked out", () => {
   expect(line!.querySelectorAll("li")).toHaveLength(2);
   // AND EACH PATH WEARS THE FACE A CONFIG PATH WEARS, rather than reading as
   // the prose around it.
-  expect(screen.getByText("integrations.confluence").tagName).toBe("CODE");
-  expect(screen.getByText("integrations.confluence.webhook_secret").tagName).toBe("CODE");
+  expect(screen.getByText("integrations.acme_wiki").tagName).toBe("CODE");
+  expect(screen.getByText("integrations.acme_wiki.webhook_secret").tagName).toBe("CODE");
 });
 
 // A DENSE FORM DRAWS ITS HELP ONLY UNDER THE FIELD THE READER IS IN, and says

@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -23,6 +25,7 @@ import (
 // WHAT THE ROW ONCE SAID ISN'T TAKEN BACK BY ITS BECOMING UNREADABLE: a log refused over it stays so until it says otherwise, or
 // its node is evicted. The node's own database keeps the row as it goes bad ([statelog.PeerShown]), so a start goes by what the
 // process before it went by, and before that what a refusal rests on, for a row that goes bad while this node is down.
+// A READMISSION OUTDATES WHAT THE ROW SAID BEFORE IT ([stateLog.goByReadmissions]): the node under that id may be another machine by then.
 // WHAT IS KEPT REFUSES NOTHING BY ITSELF: it stands in for a row that is there and can't be read, never for any other.
 
 // registerRows is the positions register as one start or one beat read it.
@@ -158,6 +161,147 @@ func (s *stateLog) lastSaid(unread []string) (out []coord.NodePositions) {
 	return out
 }
 
+// readmissionWait is how long the logs have, all together, to say whether a node was readmitted. HALF A HEARTBEAT: one that answers
+// nothing holds up what this node says of every other log, and a broker that is well answers within a second.
+const readmissionWait = statelog.PositionHeartbeat / 2
+
+// readmissionAsk is [stateLog.readmittedTo].
+type readmissionAsk func(ctx context.Context, domain statelog.Domain, from *jetstream.DomainLog, node string,
+	at coord.DomainPosition) (coord.DomainPosition, *statelog.Readmission, error)
+
+// goByReadmissions is register with each row that can't be read standing where a readmission had its node, on each of logs where what
+// this node knows of that row is from before the readmission ([statelog.Readmission.Outdates]), and has this node go by that from then on.
+// The gate read the row a moment before it wrote the record, so this is what the row said then, of whichever machine has the id
+// now. ALSO OF A ROW THAT THIS NODE KNOWS NOTHING OF: it never read that one, or forgot it over a restart, as one that refused
+// nothing while its node was evicted. A log that doesn't answer changes nothing until it does, and keeps no other waiting: all
+// are asked at once.
+//
+// ONLY BESIDE A ROW THAT CAN'T BE READ: two requests for each log that keeps evictions and each such node.
+func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstream.DomainLog, register registerRows,
+	ask readmissionAsk) registerRows {
+
+	type answer struct {
+		at   coord.DomainPosition
+		back *statelog.Readmission
+		err  error
+	}
+	domains, last := registeredDomains(), slices.Clone(register.last)
+	for _, node := range register.unread {
+		if !slices.ContainsFunc(last, func(row coord.NodePositions) bool { return row.NodeID == node }) {
+			last = append(last, coord.NodePositions{NodeID: node}) // it says nothing, unless a log does
+		}
+	}
+	answers := make([][]answer, len(domains))
+	asking, cancel := context.WithTimeout(ctx, readmissionWait)
+	defer cancel()
+	var asked sync.WaitGroup
+	for d, domain := range domains {
+		from, held := logs[domain.Name()]
+		answers[d] = make([]answer, len(last))
+		if !held {
+			continue
+		}
+		asked.Go(func() {
+			for i, row := range last {
+				if row.NodeID != s.nodeID {
+					a := &answers[d][i]
+					a.at, a.back, a.err = ask(asking, domain, from, row.NodeID, row.Domains[domain.Name()])
+				}
+			}
+		})
+	}
+	asked.Wait()
+	silent, why := map[string][]string{}, error(nil)
+	for i, row := range last {
+		moved := row
+		if moved.Domains = maps.Clone(row.Domains); moved.Domains == nil {
+			moved.Domains = map[string]coord.DomainPosition{}
+		}
+		var on []string
+		for d, domain := range domains {
+			name, a := domain.Name(), answers[d][i]
+			if a.err != nil {
+				silent[name], why = append(silent[name], row.NodeID), cmp.Or(why, a.err)
+			} else if a.back != nil {
+				s.against.Forget(domain.Stream().Name, row.NodeID)
+				moved.Domains[name], moved.At, on = a.at, a.back.When, append(on, name)
+			}
+		}
+		if len(on) == 0 {
+			continue
+		}
+		last[i] = moved
+		s.rowsRead.Lock()
+		if s.lastRows[row.NodeID].At.Equal(row.At) { // or it was read anew while the logs were asked
+			s.lastRows[row.NodeID] = moved
+		}
+		s.rowsRead.Unlock()
+		log.InfoContext(ctx, "statelog_peer_row_outdated", "node", s.nodeID, "peer", row.NodeID, "domains", on,
+			"detail", fmt.Sprintf("%s's row can't be read, and %[1]s was readmitted since this node last read it, if it ever did. This "+
+				"node goes by where the readmission found %[1]s", row.NodeID))
+	}
+	asks := func(row coord.NodePositions) bool { return row.NodeID != s.nodeID }
+	s.saysSilent(ctx, slices.ContainsFunc(last, asks), silent, why)
+	register.last = slices.DeleteFunc(last, func(row coord.NodePositions) bool { return row.Domains == nil })
+	return register
+}
+
+// saysSilent says which logs didn't answer who was readmitted, by whose row it was asked for, as that changes and not with every
+// beat; and that all answer again, where there is still a row to ask them about.
+func (s *stateLog) saysSilent(ctx context.Context, asked bool, silent map[string][]string, why error) {
+	if ctx.Err() != nil {
+		return // the asking was cut off, which says nothing of a log
+	}
+	for _, nodes := range silent {
+		slices.Sort(nodes)
+	}
+	s.rowsRead.Lock()
+	was := s.silentOn
+	s.silentOn = silent
+	s.rowsRead.Unlock()
+	switch {
+	case maps.EqualFunc(was, silent, slices.Equal):
+	case len(silent) > 0:
+		peers := map[string]bool{}
+		for _, nodes := range silent {
+			for _, node := range nodes {
+				peers[node] = true
+			}
+		}
+		log.WarnContext(ctx, "statelog_readmission_unread", "node", s.nodeID, "domains", slices.Sorted(maps.Keys(silent)),
+			"peers", slices.Sorted(maps.Keys(peers)), "error", why.Error(),
+			"detail", "these peers' rows can't be read, and whether they were readmitted since they last said something couldn't be "+
+				"read off these logs. This node goes by what it knew of the rows before, and asks again with every heartbeat")
+	case asked:
+		log.InfoContext(ctx, "statelog_readmission_readable", "node", s.nodeID, "domains", slices.Sorted(maps.Keys(was)),
+			"detail", "these logs answer again who was readmitted")
+	}
+}
+
+// readmittedTo is where node stands on domain's log by a readmission that outdates at, and that readmission, nil where none does.
+func (s *stateLog) readmittedTo(ctx context.Context, domain statelog.Domain, from *jetstream.DomainLog, node string,
+	at coord.DomainPosition) (coord.DomainPosition, *statelog.Readmission, error) {
+
+	verifier, err := s.verifierFor(domain)
+	if err != nil {
+		return at, nil, err
+	}
+	on := statelog.StandingOf(from, verifier)
+	back, err := statelog.ReadmittedOn(ctx, domain, domain.Stream(), on, node)
+	if err != nil || back == nil {
+		return at, nil, err
+	}
+	now, outdated := back.Outdates(at)
+	if !outdated {
+		return at, nil, nil
+	}
+	out, err := s.evictedOn(ctx, domain, domain.Stream(), on, []string{node})
+	if err != nil || out[node] {
+		return at, nil, err // One that applies nowhere brought nobody back.
+	}
+	return now, back, nil
+}
+
 // said is who of the rows that can't be read said where it stands, and when.
 func (r registerRows) said(node string) statelog.PeerSaid {
 	if i := slices.IndexFunc(r.last, func(row coord.NodePositions) bool { return row.NodeID == node }); i >= 0 {
@@ -169,7 +313,7 @@ func (r registerRows) said(node string) statelog.PeerSaid {
 // peerOnLog is a peer on a log, by its stream.
 type peerOnLog struct{ stream, peer string }
 
-// readShown takes over what this node's own database keeps of its peers' rows, once, as it starts.
+// readShown takes over what this node's own database keeps of its peers' rows, once, as it starts. The boot fails without it.
 func (s *stateLog) readShown(ctx context.Context) error {
 	kept, err := statelog.PeersShown(ctx, s.db)
 	if err != nil {

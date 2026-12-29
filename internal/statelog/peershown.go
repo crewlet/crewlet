@@ -44,6 +44,63 @@ func (p PeerShown) Same(other PeerShown) bool {
 		(p.Evicted.IsZero() && other.Evicted.IsZero() || sameEviction(p.Evicted, other.Evicted))
 }
 
+// Readmission is the last word of a log on a node, where that readmits it.
+type Readmission struct {
+	// Seq and When name the record, by the broker's instant. At is where the node's row had it as the record was written, nil
+	// where that row couldn't be read then, whatever it had last said, and zero where the register held none.
+	Seq  uint64
+	When time.Time
+	At   *coord.DomainPosition
+}
+
+// ReadmittedOn is node's readmission on domain d's log, nil where the log's last word on it is another, or the log holds none.
+// By the log's order alone: whether that readmission is in force is [Standings.Evicted]'s to say.
+func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLog, node string) (*Readmission, error) {
+	gates, gated := gateReaderOf(d, spec, log)
+	if !gated {
+		return nil, nil
+	}
+	last, held, err := gates.last(ctx, node)
+	if err != nil || !held || last.evicts {
+		return nil, err
+	}
+	out := &Readmission{Seq: last.seq, When: last.at.UTC()}
+	if p := last.names; p != nil && p.SaidAt.IsZero() {
+		out.At = &coord.DomainPosition{StreamCreatedAt: p.StreamCreatedAt, Generation: p.Generation, Seq: p.Seq,
+			CheckpointStoredAt: p.StoredAt, OpenerSeq: p.OpenerSeq, OpenerStoredAt: p.OpenerStoredAt}
+	}
+	return out, nil
+}
+
+// Outdates is where the node stands for whoever last read its row at at: where the readmission had it, once every record that
+// row names was written before the readmission, and at itself otherwise. NEVER BY WHEN THE ROW WAS SAID, which is that node's
+// clock. A readmission that doesn't say where the node stood outdates nothing.
+//
+// That a row said the log diverged stays with the place at which it did. And the furthest that the node ever read stays as the
+// row said it: a readmission doesn't say it, and what was read stays read, also once the log lost it ([coord.StoodIn]).
+func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bool) {
+	if r.At == nil || r.At.StreamCreatedAt.IsZero() || !r.follows(at.StreamCreatedAt, at.Seq, at.CheckpointStoredAt) ||
+		!r.follows(at.StreamCreatedAt, at.OpenerSeq, at.OpenerStoredAt) ||
+		!r.follows(at.Stood.StreamCreatedAt, at.Stood.Seq, at.Stood.StoredAt) {
+		return at, false
+	}
+	now, was, is := *r.At, at.Judged(), r.At.Judged()
+	now.Stood = at.Stood
+	now.LogDiverged = at.LogDiverged && was.Generation == is.Generation && was.Seq == is.Seq &&
+		SameRecord(was.StreamCreatedAt, is.StreamCreatedAt) && SameRecord(was.CheckpointStoredAt, is.CheckpointStoredAt)
+	return now, !ShownBy("", "", now, time.Time{}).Same(ShownBy("", "", at, time.Time{}))
+}
+
+// follows is whether the readmission was written after the record at seq of the log created at created, 0 for none. BY THE LOG'S
+// ORDER where that settles it. A higher sequence is either news or a record the log lost before, and the broker's instants
+// tell them apart: by more than its clock may go back ([EvictionRoom]). A DOUBT IS NEWS, so that the row's own word stays.
+func (r Readmission) follows(created time.Time, seq uint64, stored time.Time) bool {
+	if seq == 0 || seq < r.Seq && SameRecord(created, r.At.StreamCreatedAt) {
+		return true
+	}
+	return !stored.IsZero() && r.When.After(stored.Add(EvictionRoom))
+}
+
 // PeersShown is everything this node's own database keeps of its peers' rows.
 func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 	var out []PeerShown

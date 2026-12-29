@@ -77,8 +77,9 @@ import (
 // `data` runs [remoteNative] instead.
 type native struct {
 	// built is the native-backend choices of the company that started this
-	// runtime, which it serves until restart; an activation that says otherwise
-	// is told so ([Engine.sayBackendSwitches]).
+	// runtime, which people, seat admission and the skills are served by until
+	// restart ([Engine.halvesAtStart]); an activation that says otherwise is told
+	// so ([Engine.sayBackendSwitches]). Gitlet's parts alone are built by them.
 	built builtWith
 
 	// indexer keeps the lexical search index behind this node's applied pages
@@ -95,19 +96,14 @@ type native struct {
 	// one-sided repair ages an edge's broker instant on (ADR-0210).
 	trackerLog worklet.LogClock
 
-	// trackerReader, pageReader and chatReader are the tool surfaces' read
-	// paths, each nil where the company keeps that half elsewhere, which every
-	// question about the TOOLS reads ([Engine.nativeHalves]).
+	// trackerReader, pageReader and chatReader are Worklet's, Doclet's and
+	// Chatlet's read paths. They and the writers above are there on every data
+	// node, WHATEVER THE COMPANY USES, so none says that it uses the service: ask
+	// [Engine.usedHalves]. A company that moved off Worklet still holds file rows
+	// that the object store's passes read ([native.objectEstates]).
 	trackerReader *worklet.Reader
 	pageReader    *doclet.Reader
 	chatReader    *chatlet.Reader
-
-	// trackerFiles reads the tracker's rows that name objects on every company,
-	// whatever `tracker.backend` says: a company that moved off Worklet still
-	// holds file rows the object store's passes must read
-	// ([native.objectEstates]). It is trackerReader where the company runs
-	// Worklet, never a second reader. Nil only on a zero runtime.
-	trackerFiles *worklet.Reader
 
 	// codeReader is the code log's rows as every reader reads them, set on every
 	// published runtime: its pack rows are the object store's to keep from the
@@ -267,11 +263,10 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	if core == nil || core.log == nil {
 		return errNoCore
 	}
-	// WHICH HALVES THIS COMPANY RUNS, as ONE READING kept on the runtime: the
-	// halves below derive from it, and every later activation is compared against
+	// WHAT THIS COMPANY USES, as ONE READING kept on the runtime: whether Gitlet is
+	// built below derives from it, and every later activation is compared against
 	// it ([Engine.sayBackendSwitches]).
 	built := builtFrom(c.Config)
-	runTracker, wiki, rooms := built.runsTracker(), built.runsWiki(), built.runsChat()
 	nodeID, sl := core.nodeID, core.log
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -289,51 +284,11 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 
 	var err error
 	var git *gitletMemory // what git holds outside the process, where it serves Gitlet
-	// THE TRACKER'S FILE ROWS ARE READ ON EVERY COMPANY: the collector, its audit
-	// and `crewlet objects migrate` must read them. A node whose tracker log did
-	// not come up is refused, or every object they name would read as nobody's.
-	running := sl.Domain(worklet.Domain{}.Name())
-	if running == nil {
-		return fmt.Errorf("engine: this node runs no tracker domain, so " +
-			"neither Worklet nor the object store's passes have its rows to " +
-			"read; the domain is in the register and its stream failed to come up")
-	}
-	// THE SEATS' LIVE FACTS, read per call through the seam the API installs
-	// ([Engine.UsePostures]).
-	if n.trackerFiles, err = worklet.NewReader(
-		sl.estate().Reader(), running.reader, livePostures{engine: e}); err != nil {
-		return fmt.Errorf("engine: the tracker's file rows: %w", err)
-	}
-	if runTracker {
-		n.writer, err = worklet.NewWriter(worklet.WriterDeps{
-			Publisher: running.publisher,
-			DB:        sl.estate().Reader(),
-			Claims:    e.backends.Coord,
-			NodeID:    nodeID,
-			// THE CHART, read PER CALL: a wake's fallback recipient is the project's
-			// lead, which no row carries (the applier may not read an org).
-			Leads: liveLeads{engine: e},
-			// THE CHART AGAIN, for a people custom field: resolved against the
-			// EPOCH's roster at write, so no applier reads an org.
-			World: liveSeats{engine: e},
-			// THE COMPANY'S CLOCK, read per call: a date's instant is stored as its
-			// day on this clock (ADR-0018).
-			Zone: e.Zone,
-			// THE FLEET'S TIME a departed seat's open work is judged on.
-			Fleet: e.FleetTime(),
-			// THE NODE'S OWN WRITER ACTS AS THE SYSTEM; every surface derives its
-			// own with Writer.As. Only housekeeping acts as the system, so it is
-			// never mistaken for somebody's decision.
-			Actor:     nodeID,
-			ActorKind: worklet.AuthorSystem,
-		})
-		if err != nil {
-			return fmt.Errorf("engine: Worklet writer: %w", err)
-		}
-		n.trackerLog = running.log
-		// THROUGH THE DOMAIN'S OWN READ AUTHORITY, so a level asked for is a
-		// level served; the same reader the file rows use.
-		n.trackerReader = n.trackerFiles
+	// WORKLET, DOCLET AND CHATLET ON EVERY COMPANY, whatever its settings say: each
+	// is a reader and a writer over a log that this node runs anyway, and an apply
+	// that turns one on finds it there.
+	if err = n.openWorklet(e, core); err != nil {
+		return err
 	}
 	// THE CODE LOG'S ROWS, UNCONDITIONALLY: every data node runs the code log,
 	// and its pack bundles are kept, audited and backed up from here.
@@ -440,38 +395,31 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	if err = e.limitMemory(boot, git); err != nil {
 		return err
 	}
-	// THE LEXICAL INDEX COVERS BOTH CORPORA, so it is built under EITHER backend,
-	// BEFORE the wiki block whose searcher takes it: gated on the wiki, a
-	// Worklet-and-Confluence company would index none of its work items. It
-	// derives backlinks from the same bodies ([search.Backlinks]).
-	n.indexer = search.NewIndexerOver(e.backends.Store, e.domainEstate(),
-		lexicalSources(runTracker, wiki)).WithLinks(doclet.Links)
+	// THE LEXICAL INDEX COVERS BOTH CORPORA, and of the two only what the company
+	// uses ([Engine.indexed]). It derives backlinks from the same bodies
+	// ([search.Backlinks]).
+	n.indexer = search.NewIndexer(e.backends.Store, e.domainEstate()).
+		WithUse(e.indexed).WithLinks(doclet.Links)
 	// EVERY SCAN ASKS ITS COPIES' VERDICT FIRST, this node's range and every
 	// peer's slice alike (ADR-0079): a copy out of service is counted missing,
 	// never answered from.
 	copies := e.copies()
 	// THE TRACKER'S OWN SEARCH, with its own fan-out: neither verb's corpus
-	// filter can widen into the other's.
-	//
-	// ONLY WHERE THE COMPANY KEEPS ITS TRACKER HERE: on a vendor tracker the
-	// corpus is empty by construction, and a searcher would read "there is no
-	// tracker here" as "nothing matching", the confusion [Engine.WorkSearch]'s
-	// untyped nil prevents. The buckets are divided among the data nodes
+	// filter can widen into the other's. It is handed out only where the company
+	// uses Worklet ([WorkSearcher]). The buckets are divided among the data nodes
 	// ([Engine.dataRoster]): only a node holding the estate holds an index.
-	if runTracker {
-		n.itemSearch = worklet.NewSearcher(e.domainEstate(), itemRanker{
-			index: n.indexer,
-			fan: &search.FanOut{
-				Self:   nodeID,
-				Local:  search.NodeScanner{Index: n.indexer, Copies: copies},
-				Peers:  e.searchPeers(),
-				Roster: e.dataRoster,
-				Corpus: n.indexer.Corpus,
-				Report: e.reportSearch,
-				Enter:  e.enterSearch,
-			},
-		})
-	}
+	n.itemSearch = worklet.NewSearcher(e.domainEstate(), itemRanker{
+		index: n.indexer,
+		fan: &search.FanOut{
+			Self:   nodeID,
+			Local:  search.NodeScanner{Index: n.indexer, Copies: copies},
+			Peers:  e.searchPeers(),
+			Roster: e.dataRoster,
+			Corpus: n.indexer.Corpus,
+			Report: e.reportSearch,
+			Enter:  e.enterSearch,
+		},
+	})
 	// THIS NODE ANSWERS FOR ITS PEERS: every node with an index answers, whether
 	// or not anybody on it searches.
 	if e.backends.Queue != nil {
@@ -482,92 +430,11 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 		}
 	}
 
-	if wiki {
-		running := sl.Domain(doclet.Domain{}.Name())
-		if running == nil {
-			return fmt.Errorf("engine: this node runs no pages domain, so " +
-				"Doclet has nowhere to write; the domain is in the register and " +
-				"its stream failed to come up")
-		}
-		if n.pages, err = doclet.NewStore(doclet.Options{
-			Publisher: running.publisher, DB: sl.estate().Reader(),
-			// LIVE off the epoch: `knowledge.skills_container`, `root_space` and
-			// every `space:` are Tier B, and this store is built once per node.
-			Reserved: func() doclet.Reserved {
-				return reservedContainers(e.Company())
-			},
-		}); err != nil {
-			return fmt.Errorf("engine: pages store: %w", err)
-		}
-		if n.pageReader, err = doclet.NewReader(doclet.ReaderOptions{
-			Log: running.reader,
-		}); err != nil {
-			return fmt.Errorf("engine: pages reader: %w", err)
-		}
-		// LIVE off the epoch, as the store's Reserved above.
-		n.searcher = doclet.NewSearcher(doclet.SearcherOptions{
-			Index: n.indexer, SkillsContainer: e.skillsContainer,
-			Node:   nodeID,
-			Peers:  e.searchPeers(),
-			Roster: e.dataRoster,
-			Report: e.reportSearch,
-			Enter:  e.enterSearch,
-			Copies: copies,
-		})
+	if err = n.openDoclet(e, core, copies); err != nil {
+		return err
 	}
-
-	if rooms {
-		running := sl.Domain(chatlet.Domain{}.Name())
-		if running == nil {
-			return fmt.Errorf("engine: this node runs no chat domain, so the " +
-				"company's own rooms have nowhere to write — the domain is in " +
-				"the register and its stream failed to come up")
-		}
-		if n.chat, err = chatlet.NewStore(chatlet.Options{
-			Publisher: running.publisher, DB: sl.estate().Reader(),
-			// THE CHART, READ PER CALL: who a message wakes is resolved at WRITE
-			// time, and a captured chart would go on waking a seat that left.
-			Roster: liveRoster{engine: e},
-			// THE VISIBILITY A CREATE NAMING NONE GETS: founder policy, converted
-			// here so the domain needs no config dependency. A nil block answers
-			// false (public).
-			DefaultPrivate: c.Config.Chat.Chatlet.DefaultPrivate(),
-		}); err != nil {
-			return fmt.Errorf("engine: chat store: %w", err)
-		}
-		if n.chatReader, err = chatlet.NewReader(chatlet.ReaderOptions{
-			Log: running.reader, Committed: running.runner.Committed,
-		}); err != nil {
-			return fmt.Errorf("engine: chat reader: %w", err)
-		}
-		// THE KEYWORD INDEX OVER THE ROOMS: `search_messages` is registered only
-		// on a non-nil searcher. Built with the rooms, not beside the knowledge
-		// indexer: a vendor-chat company has no `chat_messages`, and an indexer
-		// over nothing would wake every two seconds for the life of the process.
-		n.chatIndex = search.NewChatIndexer(e.backends.Store, e.domainEstate())
-	}
-
-	// No projector loop: every native backend is a state-log domain applied by
-	// the core's own apply loop.
-	n.done.Add(1)
-	go func() {
-		defer n.done.Done()
-		n.indexer.Run(runCtx)
-	}()
-	// THE CHAT INDEX'S OWN LOOP: the two walks differ ([search.ChatIndexer.Run]).
-	if n.chatIndex != nil {
-		n.done.Add(1)
-		go func() {
-			defer n.done.Done()
-			n.chatIndex.Run(runCtx)
-		}()
-	}
-	if n.changeIndex != nil {
-		n.done.Add(1)
-		go func() {
-			defer n.done.Done()
-			n.changeIndex.Run(runCtx)
-		}()
+	if err = n.openChatlet(e, core); err != nil {
+		return err
 	}
 
 	// PUBLISHED, whole: every field is written before the store, so readers load
@@ -577,9 +444,146 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	// collector is NOT started here: it appends, which maintenance mode forbids
 	// ([Engine.startNativeCollector]).
 	started = true
+	// THE INDEXES' LOOPS, once the runtime is PUBLISHED: their first pass asks which
+	// services it serves ([Engine.indexed]). No projector loop: every native backend
+	// is a state-log domain applied by the core's own apply loop.
+	n.done.Add(1)
+	go func() {
+		defer n.done.Done()
+		n.indexer.Run(runCtx)
+	}()
+	// THE CHAT INDEX'S OWN LOOP: the two walks differ ([search.ChatIndexer.Run]).
+	n.done.Add(1)
+	go func() {
+		defer n.done.Done()
+		n.chatIndex.Run(runCtx)
+	}()
+	if n.changeIndex != nil {
+		n.done.Add(1)
+		go func() {
+			defer n.done.Done()
+			n.changeIndex.Run(runCtx)
+		}()
+	}
 	log.InfoContext(ctx, "native_backends_started",
-		"tracker", runTracker, "knowledge", wiki, "chat", rooms, "code", built.runsCode(),
-		"git", n.gitletHost != nil)
+		"tracker", built.runsTracker(), "knowledge", built.runsWiki(), "chat", built.runsChat(),
+		"code", built.runsCode(), "git", n.gitletHost != nil)
+	return nil
+}
+
+// openWorklet, openDoclet and openChatlet give the runtime a service's reader and
+// writer over its log, whether the company uses the service or not. Worklet's file
+// rows are read whatever it uses: by the collector, its audit and `crewlet objects
+// migrate`.
+func (n *native) openWorklet(e *Engine, core *core) (err error) {
+	running := core.log.Domain(worklet.Domain{}.Name())
+	if running == nil {
+		return fmt.Errorf("engine: this node runs no tracker domain, so " +
+			"neither Worklet nor the object store's passes have its rows to " +
+			"read; the domain is in the register and its stream failed to come up")
+	}
+	// THROUGH THE DOMAIN'S OWN READ AUTHORITY, so a level asked for is a level
+	// served; THE SEATS' LIVE FACTS, read per call through the seam the API
+	// installs ([Engine.UsePostures]).
+	if n.trackerReader, err = worklet.NewReader(
+		core.log.estate().Reader(), running.reader, livePostures{engine: e}); err != nil {
+		return fmt.Errorf("engine: Worklet reader: %w", err)
+	}
+	n.writer, err = worklet.NewWriter(worklet.WriterDeps{
+		Publisher: running.publisher,
+		DB:        core.log.estate().Reader(),
+		Claims:    e.backends.Coord,
+		NodeID:    core.nodeID,
+		// THE CHART, read PER CALL: a wake's fallback recipient is the project's
+		// lead, which no row carries (the applier may not read an org).
+		Leads: liveLeads{engine: e},
+		// THE CHART AGAIN, for a people custom field: resolved against the
+		// EPOCH's roster at write, so no applier reads an org.
+		World: liveSeats{engine: e},
+		// THE COMPANY'S CLOCK, read per call: a date's instant is stored as its
+		// day on this clock (ADR-0018).
+		Zone: e.Zone,
+		// THE FLEET'S TIME a departed seat's open work is judged on.
+		Fleet: e.FleetTime(),
+		// THE NODE'S OWN WRITER ACTS AS THE SYSTEM; every surface derives its
+		// own with Writer.As. Only housekeeping acts as the system, so it is
+		// never mistaken for somebody's decision.
+		Actor:     core.nodeID,
+		ActorKind: worklet.AuthorSystem,
+	})
+	if err != nil {
+		return fmt.Errorf("engine: Worklet writer: %w", err)
+	}
+	n.trackerLog = running.log
+	return nil
+}
+
+func (n *native) openDoclet(e *Engine, core *core, copies search.Copies) (err error) {
+	running := core.log.Domain(doclet.Domain{}.Name())
+	if running == nil {
+		return fmt.Errorf("engine: this node runs no pages domain, so " +
+			"Doclet has nowhere to write; the domain is in the register and " +
+			"its stream failed to come up")
+	}
+	if n.pages, err = doclet.NewStore(doclet.Options{
+		Publisher: running.publisher, DB: core.log.estate().Reader(),
+		// LIVE off the epoch: `knowledge.skills_container`, `root_space` and
+		// every `space:` are Tier B, and this store is built once per node.
+		Reserved: func() doclet.Reserved {
+			return reservedContainers(e.Company())
+		},
+	}); err != nil {
+		return fmt.Errorf("engine: pages store: %w", err)
+	}
+	if n.pageReader, err = doclet.NewReader(doclet.ReaderOptions{
+		Log: running.reader,
+	}); err != nil {
+		return fmt.Errorf("engine: pages reader: %w", err)
+	}
+	// LIVE off the epoch, as the store's Reserved above.
+	n.searcher = doclet.NewSearcher(doclet.SearcherOptions{
+		Index: n.indexer, SkillsContainer: e.skillsContainer,
+		Node:   core.nodeID,
+		Peers:  e.searchPeers(),
+		Roster: e.dataRoster,
+		Report: e.reportSearch,
+		Enter:  e.enterSearch,
+		Copies: copies,
+	})
+	return nil
+}
+
+func (n *native) openChatlet(e *Engine, core *core) (err error) {
+	running := core.log.Domain(chatlet.Domain{}.Name())
+	if running == nil {
+		return fmt.Errorf("engine: this node runs no chat domain, so the " +
+			"company's own rooms have nowhere to write — the domain is in " +
+			"the register and its stream failed to come up")
+	}
+	if n.chat, err = chatlet.NewStore(chatlet.Options{
+		Publisher: running.publisher, DB: core.log.estate().Reader(),
+		// THE CHART, READ PER CALL: who a message wakes is resolved at WRITE
+		// time, and a captured chart would go on waking a seat that left.
+		Roster: liveRoster{engine: e},
+		// THE VISIBILITY A CREATE NAMING NONE GETS: founder policy, LIVE off the
+		// epoch, as Doclet's Reserved: captured, a company that made its rooms
+		// private would go on getting public ones until a restart.
+		DefaultPrivate: func() bool {
+			current := e.Company()
+			return current != nil && current.Config != nil && current.Config.Chat.Chatlet.DefaultPrivate()
+		},
+	}); err != nil {
+		return fmt.Errorf("engine: chat store: %w", err)
+	}
+	if n.chatReader, err = chatlet.NewReader(chatlet.ReaderOptions{
+		Log: running.reader, Committed: running.runner.Committed,
+	}); err != nil {
+		return fmt.Errorf("engine: chat reader: %w", err)
+	}
+	// THE KEYWORD INDEX OVER THE ROOMS, which reads nothing while the company
+	// does not use Chatlet ([Engine.indexed]).
+	n.chatIndex = search.NewChatIndexer(e.backends.Store, e.domainEstate()).
+		WithUse(func() bool { return e.indexed(chatlet.Source) })
 	return nil
 }
 
@@ -589,18 +593,18 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 // artifacts log. Chat's rows only LINK a file and pages carry their bodies
 // whole. Empty only on a zero runtime.
 //
-// WHATEVER BACKENDS THE COMPANY CHOSE ([native.trackerFiles]): the collector
+// WHATEVER BACKENDS THE COMPANY CHOSE ([native.trackerReader]): the collector
 // starts only with every declared table's estate. The engine's tests build the
 // sources from this list against internal/objstore/references, so a table
 // declared in a new domain fails the build rather than leaving the passes
 // unstarted in production.
 func (n *native) objectEstates() []collect.Estate {
-	if n.trackerFiles == nil {
+	if n.trackerReader == nil {
 		// A ZERO RUNTIME holds no domain's rows; a collector over one is refused
 		// by name ([Engine.startCollectorOver]).
 		return nil
 	}
-	estates := []collect.Estate{worklet.ObjectEstate{Reader: n.trackerFiles}}
+	estates := []collect.Estate{worklet.ObjectEstate{Reader: n.trackerReader}}
 	if n.codeReader != nil {
 		estates = append(estates, gitlet.ObjectEstate{Reader: n.codeReader})
 	}
@@ -760,12 +764,12 @@ func (e *Engine) NativeStarted() bool {
 	return e.native.Load() != nil || e.remote.Load() != nil
 }
 
-// halves is which halves this company runs natively here, as one reading of
-// this node's runtime ([Engine.nativeHalves]).
+// halves is which of the engine's own services this node serves the company with, as
+// one reading of its runtime ([Engine.halvesAtStart], [Engine.usedHalves]).
 type halves struct {
-	// tracker, wiki and chat say which halves the company runs natively,
-	// however this node reaches them. All false with no native runtime yet, and
-	// where the company runs every half on a vendor.
+	// tracker, wiki and chat are Worklet, Doclet and Chatlet, however this node
+	// reaches them. All false with no native runtime yet, and where the company
+	// uses none.
 	tracker, wiki, chat bool
 	// code says the company hosts its repositories in the engine and this
 	// runtime was built to serve them. Counted by the built choice, not a
@@ -783,29 +787,84 @@ type halves struct {
 // the three halves' copies.
 func (h halves) any() bool { return h.tracker || h.wiki || h.chat }
 
-// nativeHalves is [halves] for e at this instant: THE ONE DERIVATION of which
-// halves a node runs, read by seat admission ([Engine.StateLogHydrated]),
-// [Engine.serviceable], the operator's and seats' read seams, the inbound
-// parsers ([Engine.nativeParsers]), [Engine.Knowledge] and
-// [Engine.skillSource]. A change to what counts as running a half is made here
-// once; each counts a data node's halves by its READERS, never its writers.
+// usedHalves is which services this node serves c with: those c's settings use, and until the
+// restart only those it was started with ([Engine.halvesAtStart]). THE ANSWER TO "DOES THE
+// COMPANY USE IT", for an agent's tools and for all that the engine does in a service by
+// itself: every node holds every service, so holding one says nothing.
+func (e *Engine) usedHalves(c *Company) halves {
+	if c == nil || c.Config == nil {
+		return halves{}
+	}
+	run, uses := e.halvesAtStart(), builtFrom(c.Config)
+	run.tracker = run.tracker && uses.runsTracker()
+	run.wiki = run.wiki && uses.runsWiki()
+	run.chat = run.chat && uses.runsChat()
+	run.code = run.code && uses.runsCode()
+	return run
+}
+
+// halvesAtStart is which services the company used WHEN THIS NODE'S RUNTIME STARTED, whatever
+// it uses now: what people read and write through the operator's seams, seat admission
+// ([Engine.StateLogHydrated], [Engine.serviceable]) and the skills ([Engine.skillSource]) go
+// by it until the restart (backendswitch.go). Anything else asks [Engine.usedHalves].
 //
 // The two pointers are never both set: a node builds one runtime or the other
 // once per process.
-func (e *Engine) nativeHalves() halves {
-	if r := e.remote.Load(); r != nil {
-		return halves{tracker: r.tracker, wiki: r.wiki, chat: r.chat, code: r.built.runsCode()}
+func (e *Engine) halvesAtStart() halves {
+	built, runs := e.runtimeBuilt()
+	if !runs {
+		return halves{}
 	}
-	if n := e.native.Load(); n != nil {
-		return halves{tracker: n.trackerReader != nil, wiki: n.pageReader != nil,
-			chat: n.chatReader != nil, code: n.built.runsCode(), own: n}
-	}
-	return halves{}
+	return halves{tracker: built.runsTracker(), wiki: built.runsWiki(), chat: built.runsChat(),
+		code: built.runsCode(), own: e.native.Load()}
 }
 
-// Tracker is this node's OWN copy's tracker read side, or nil: what its router
-// answers from while the copy serves. A surface reads through [OperatorWork],
-// which falls back to a peer's copy.
+// agentHalves is which of Worklet, Doclet and Chatlet an agent of c works in on this node:
+// what c uses, on a node that writes. THE ONE DERIVATION of its tools ([Engine.workDeps],
+// [Engine.pageDeps], [Engine.chatDeps]), of what its prompt says of the chat
+// ([Company.RunnerFor]) and of the post a decision of its may promise
+// ([liveChannels.ChatOf]).
+//
+// NOT [Engine.halvesAtStart], which people read by until the restart: an agent of a company
+// that left Chatlet would go on writing where nobody looks.
+func (e *Engine) agentHalves(c *Company) (tracker, wiki, chat bool) {
+	return e.writers(e.usedHalves(c))
+}
+
+// indexed reports whether this node's indexes follow the service that source's documents are
+// of ([search.SourceTask], [search.SourcePage] or [chatlet.Source]): one the company uses,
+// and until the restart one that people still search ([Engine.halvesAtStart]).
+func (e *Engine) indexed(source string) bool {
+	served, uses := e.halvesAtStart(), builtWith{}
+	if c := e.Company(); c != nil && c.Config != nil {
+		uses = builtFrom(c.Config)
+	}
+	switch source {
+	case string(search.SourceTask):
+		return served.tracker || uses.runsTracker()
+	case string(search.SourcePage):
+		return served.wiki || uses.runsWiki()
+	case chatlet.Source:
+		return served.chat || uses.runsChat()
+	}
+	return false
+}
+
+// usedTracker is this data node's own copy of Worklet, for what the engine does there by
+// itself: nil where the company does not use it, and w nil also in a mode that publishes
+// nothing. EVERY DUTY ASKS AT EVERY PASS: one that asked only whether the node holds Worklet
+// would go on telling agents of tasks that they can't open.
+func (e *Engine) usedTracker() (r *worklet.Reader, w *worklet.Writer) {
+	if !e.usedHalves(e.Company()).tracker {
+		return nil, nil
+	}
+	return e.Tracker(), e.TrackerWriter()
+}
+
+// Tracker is this node's OWN copy's tracker read side, or nil on a node without
+// one: what its router answers from while the copy serves. A surface reads through
+// [OperatorWork], which falls back to a peer's copy. IT SAYS NOTHING OF WHAT THE
+// COMPANY USES, as none of the accessors below does: see [Engine.usedTracker].
 func (e *Engine) Tracker() *worklet.Reader {
 	n := e.native.Load()
 	if n == nil {
@@ -972,9 +1031,8 @@ func (n *native) feedsReading(now time.Time, out *statelog.Reading) {
 // declaredInboundSources is every source this BUILD's producers write an
 // inbound delivery under, marked first-party (types.RawWebhook.FirstParty),
 // whether or not the company uses it. [Engine.nativeParsers] routes exactly
-// these where their half runs; the notification service defers a first-party
-// delivery from any OTHER source to a newer peer (notify.DeferNewerSource) and
-// acknowledges a declared one this company does not run.
+// these on every node; the notification service defers a first-party delivery
+// from any OTHER source to a newer peer (notify.DeferNewerSource).
 func declaredInboundSources() []string {
 	return []string{alarmwake.Source, accessreview.Source, atlaswake.Source, worklet.Source,
 		doclet.Source, chatlet.Source, gitlet.Source, artifactsdomain.Source, emailwake.Source}
@@ -983,6 +1041,12 @@ func declaredInboundSources() []string {
 // nativeParsers is what the engine's own sources contribute to the inbound
 // edge: the native backends' parsers, the alarms', the access reviews', the
 // atlas's drift wakes' and the emails'.
+//
+// EVERY ONE ON EVERY NODE, whatever its runtime was built with: one group takes the
+// fleet's deliveries, so what a peer's Chatlet says comes to a node that was built
+// without it, which would acknowledge it unparsed and wake nobody. A parser reads the
+// record's routing snapshot and the chart, never a row. A service that the company left
+// still says what people write there until the nodes restart, and that wakes whom it names.
 //
 // PER EPOCH, unlike the rest of this file: a parser's one company-derived input
 // is the org chart, which an apply changes ([Engine.reconcileNative]).
@@ -1011,38 +1075,30 @@ func (e *Engine) nativeParsers(c *Company) ([]notify.Parser, []notify.Prompt) {
 	// handed over right before a stop is still read.
 	parsers = append(parsers, emailwake.Parser{})
 	prompts = append(prompts, emailwake.Prompt{})
-	// THE HALVES THIS COMPANY RUNS NATIVELY, wherever held: a parser reads a
-	// record's routing snapshot and the chart, never a row.
-	run := e.nativeHalves()
-	if run.tracker {
-		// NO LEAD MAP AND NO BASE URL: the WRITER resolved the routing at commit;
-		// resolving at read time would name whoever holds the role later.
-		parsers = append(parsers, worklet.NewParser(worklet.ParserOptions{}))
-		prompts = append(prompts, worklet.Prompt{})
+	// WORKLET'S: no lead map and no base URL. The WRITER resolved the routing at
+	// commit; resolving at read time would name whoever holds the role later.
+	parsers = append(parsers, worklet.NewParser(worklet.ParserOptions{}))
+	prompts = append(prompts, worklet.Prompt{})
+	// DOCLET'S: the base its links use, `api.external_url` ([Engine.publicBase]), and
+	// the lead map where the company's spaces are Doclet's: elsewhere they are an
+	// app's, whose own parser warns of one without a lead.
+	pages := doclet.ParserOptions{BaseURL: e.publicBase(c)}
+	if c.Config == nil || builtFrom(c.Config).runsWiki() {
+		pages.Leads = containerLeads(c.Org)
 	}
-	if run.wiki {
-		// THE LEAD MAP, and the base its links use: `api.external_url`
-		// ([Engine.publicBase]).
-		parsers = append(parsers, doclet.NewParser(doclet.ParserOptions{
-			Leads: containerLeads(c.Org), BaseURL: e.publicBase(c),
-		}))
-		prompts = append(prompts, doclet.Prompt{})
-	}
-	if run.chat {
-		// NOTHING TO CONFIGURE, as the tracker arm: the `answerer` seat is
-		// resolved at WRITE time and rides the record.
-		parsers = append(parsers, chatlet.NewParser())
-		// A CONSTRUCTOR, not `chatlet.Prompt{}`: this [notify.ChatPrompt] has
-		// fields, and a zero value reads a DM as an ordinary room, landing a
-		// person's consecutive messages in as many turns, silently.
-		prompts = append(prompts, chatlet.NewPrompt())
-	}
-	if run.code {
-		// NO LEAD MAP AND NO BASE URL, as the tracker's: the woken seat reads the
-		// change with its code tools rather than a link.
-		parsers = append(parsers, gitlet.NewParser(gitlet.ParserOptions{}))
-		prompts = append(prompts, gitlet.Prompt{})
-	}
+	parsers = append(parsers, doclet.NewParser(pages))
+	prompts = append(prompts, doclet.Prompt{})
+	// CHATLET'S: nothing to configure, as Worklet's: the `answerer` seat is resolved
+	// at WRITE time and rides the record.
+	parsers = append(parsers, chatlet.NewParser())
+	// A CONSTRUCTOR, not `chatlet.Prompt{}`: this [notify.ChatPrompt] has
+	// fields, and a zero value reads a DM as an ordinary room, landing a
+	// person's consecutive messages in as many turns, silently.
+	prompts = append(prompts, chatlet.NewPrompt())
+	// GITLET'S: no lead map and no base URL, as Worklet's: the woken seat reads the
+	// change with its code tools rather than a link.
+	parsers = append(parsers, gitlet.NewParser(gitlet.ParserOptions{}))
+	prompts = append(prompts, gitlet.Prompt{})
 	return parsers, prompts
 }
 
@@ -1050,9 +1106,8 @@ func (e *Engine) nativeParsers(c *Company) ([]notify.Parser, []notify.Prompt) {
 // which of the epoch's choices wait for a restart, and swaps the native
 // parsers. NOT the appliers, index, stores or feeds: they follow a LOG.
 //
-// No retirement branch: the runtime is built once per process, so switching
-// `tracker.backend` away from native takes effect on restart, and the parser
-// staying registered until then is honest ([Engine.sayBackendSwitches]).
+// No retirement branch: a native parser is registered whatever the company uses
+// ([Engine.nativeParsers]).
 //
 // The chart's projects, knowledge containers and code.repos run in
 // [Engine.followCompany] after the publish; running them here too would write
@@ -1100,10 +1155,11 @@ func (e *Engine) swapNativeParsers(ctx context.Context, c *Company) {
 //
 // Stamped with the ACTIVATION and best effort, as [Engine.applyChart]; the
 // store refuses a zero ([doclet.ErrNoActivation]) and writes nothing when the
-// row already matches ([doclet.Store.EnsureContainer]).
+// row already matches ([doclet.Store.EnsureContainer]). None for a company that
+// keeps its pages elsewhere.
 func (e *Engine) applyContainers(ctx context.Context, c *Company, run *followRun) {
 	store := e.PagesStore()
-	if store == nil || c == nil || c.ActivatedAt.IsZero() {
+	if store == nil || c == nil || c.Config == nil || !builtFrom(c.Config).runsWiki() || c.ActivatedAt.IsZero() {
 		return
 	}
 	applyCompanyContainers(ctx, store, run, c)
@@ -1223,10 +1279,11 @@ func chartContainers(c *Company) []chartContainer {
 // this node's clock, so a node applying an older revision late cannot walk
 // newer names back. A refusal for now keeps the step pending ([pendingStep]);
 // any other failure is LOGGED, not raised: the rest of the apply stands, and
-// the next apply or boot retries.
+// the next apply or boot retries. None for a company on another tracker.
 func (e *Engine) applyChart(ctx context.Context, c *Company, run *followRun) {
 	writer := e.TrackerWriter()
-	if writer == nil || c == nil || c.Org == nil || c.ActivatedAt.IsZero() {
+	if writer == nil || c == nil || c.Org == nil || c.Config == nil || !builtFrom(c.Config).runsTracker() ||
+		c.ActivatedAt.IsZero() {
 		return
 	}
 	applyCompanyChart(ctx, writer, run, c)
@@ -1494,10 +1551,10 @@ func (skillDetector) IsSkill(body string) bool { return skills.IsSkill(body) }
 
 // workDeps is the tracker half of a seat's builtin surface, per epoch.
 //
-// Both halves nil omits every tracker tool, as on a company on Jira: a tool
+// Both halves nil omits every tracker tool, as on a company with a connected tracker: a tool
 // against a tracker the company does not run would fail at the call.
 func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
-	halves, ok := e.trackerHalves()
+	halves, ok := e.agentTracker(c)
 	if !ok {
 		return builtin.WorkDeps{}
 	}
@@ -1544,9 +1601,9 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		// index, and the tool is then not advertised.
 		Search:   WorkSearcher(e),
 		Mentions: seatMentions{org: c.Org},
-		// THE ROSTER and the chart seams below are read PER CALL: a seat's tools
-		// are cloned into its lease and an apply does not rebuild the clone, so a
-		// captured chart would refuse a colleague who joined and admit one who left.
+		// THE ROSTER and the chart seams below are read PER CALL: a turn keeps the
+		// tools it began with over an apply, so a captured chart would refuse a
+		// colleague who joined and admit one who left.
 		Grants:    e.GrantDesk(),
 		ChangeRef: e.codeHosts.ChangeRef,
 		Seats:     e.seatCorpus,
@@ -1593,18 +1650,18 @@ type trackerSeams struct {
 	await  func(ctx context.Context, at statelog.Position) error
 }
 
-// trackerHalves is this node's tracker seams, or false where it runs no
-// Worklet.
+// trackerUsedOrNot is this node's seams to Worklet, WHETHER THE COMPANY USES IT OR
+// NOT: for a record that names a task of Worklet's by its id (a run's work item, a
+// close that the merge queue owes), which is that task wherever the company works
+// now. Whoever asks for an agent or a person asks [Engine.agentTracker] or
+// [OperatorWork]. False before the runtime is up, and on a node that writes nothing.
 //
 // THE ROUTER'S, ON EVERY NODE, so a tool's reader and writer are the same kind
 // of half: a read after a write waits on the node's floors ([estate.Session])
 // whichever holder answers. A local reader beside a remote writer would read a
 // copy that had not seen its own write.
-//
-// A node with no tracker writer ([Engine.writers]) hands out no tracker tools,
-// rather than tools whose every write is refused.
-func (e *Engine) trackerHalves() (trackerSeams, bool) {
-	if writes, _, _ := e.writers(e.nativeHalves()); !writes {
+func (e *Engine) trackerUsedOrNot() (trackerSeams, bool) {
+	if !e.NativeStarted() || !e.mode.Publishes() {
 		return trackerSeams{}, false
 	}
 	r := e.router
@@ -1618,6 +1675,15 @@ func (e *Engine) trackerHalves() (trackerSeams, bool) {
 		// applied this far.
 		await: r.Await,
 	}, true
+}
+
+// agentTracker is [Engine.trackerUsedOrNot] where an agent of c works in Worklet
+// ([Engine.agentHalves]), else false.
+func (e *Engine) agentTracker(c *Company) (trackerSeams, bool) {
+	if tracker, _, _ := e.agentHalves(c); !tracker {
+		return trackerSeams{}, false
+	}
+	return e.trackerUsedOrNot()
 }
 
 // ChartUnits is an org chart as the tracker's unit seam.
@@ -1702,7 +1768,8 @@ var _ builtin.ChannelDirectory = liveChannels{}
 // was found to have there.
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
-// as itself, under Chatlet's feed source, into a public unit room.
+// as itself, under Chatlet's feed source, into a public unit room, on a node that
+// writes there ([Engine.agentHalves]).
 func (c liveChannels) ChatOf(handle string) string {
 	company := c.engine.Company()
 	if company == nil || company.Org == nil || company.Config == nil {
@@ -1713,6 +1780,9 @@ func (c liveChannels) ChatOf(handle string) string {
 		return ""
 	}
 	if company.Config.ChatBackendFor() == config.ChatChatlet {
+		if _, _, chat := c.engine.agentHalves(company); !chat {
+			return ""
+		}
 		return chatlet.Source
 	}
 	on, _ := company.Config.VendorChat()
@@ -1916,13 +1986,12 @@ func (e *Engine) seatCorpus() []colleague.Seat {
 
 // pageDeps is the knowledge half, on the same terms.
 func (e *Engine) pageDeps(c *Company) builtin.PageDeps {
-	reader, writer, await, ok := e.pageHalves()
-	if !ok {
+	if _, wiki, _ := e.agentHalves(c); !wiki {
 		return builtin.PageDeps{}
 	}
 	return builtin.PageDeps{
-		Reader:           reader,
-		Writer:           writer,
+		Reader:           e.router.Pages(),
+		Writer:           e.router.Pages(),
 		Mentions:         seatMentions{org: c.Org},
 		Seats:            e.seatCorpus,
 		DefaultContainer: LiveSeatSpace(e),
@@ -1930,7 +1999,7 @@ func (e *Engine) pageDeps(c *Company) builtin.PageDeps {
 		// the admin a tool skill takes, and the store refuses a seat every write
 		// there ([doclet.Reserved]).
 		SkillsContainer: e.skillsContainer,
-		Await:           await,
+		Await:           e.router.Await,
 	}
 }
 
@@ -1944,36 +2013,19 @@ func LiveSkillsContainer(e *Engine) func() string { return e.skillsContainer }
 // tools a surface outside this package builds ([builtin.PageDeps.Seats]).
 func LiveSeatCorpus(e *Engine) func() []colleague.Seat { return e.seatCorpus }
 
-// pageHalves is this node's knowledge-base seams, on the terms
-// [Engine.trackerHalves] gives: the router's on every node.
-func (e *Engine) pageHalves() (builtin.PageReader, builtin.PageWriter,
-	func(context.Context, statelog.Position) error, bool) {
-	if _, writes, _ := e.writers(e.nativeHalves()); !writes {
-		return nil, nil, nil, false
-	}
-	return e.router.Pages(), e.router.Pages(), e.router.Await, true
-}
-
-// writers is which of the halves one reading of this node's runtime found
-// (run) it hands a WRITER for. THE ONE GATE for every surface writing the
-// company's records through this node's router: a seat's tools and a turn's
-// spend ([Engine.trackerHalves], [Engine.pageHalves], [Engine.chatHalves]), the
-// operator's MCP and act transport, the purge, project files, and chat's erase,
-// prune and retention ([OperatorWorkWriter], [OperatorPageWriter],
-// [OperatorChatWriter]).
+// writers is which of the halves in run this node hands a WRITER for. THE ONE
+// GATE for every surface writing the company's records through this node's
+// router: a seat's tools ([Engine.agentHalves]), the operator's MCP and act
+// transport, the purge, project files, and chat's erase, prune and retention
+// ([OperatorWorkWriter], [OperatorPageWriter], [OperatorChatWriter]).
 //
 // NONE IN A MODE THAT PUBLISHES NOTHING, even without `data`: a routed write is
-// one it starts (package doc, "Maintenance mode"). On a data node, only the
-// halves its own write side holds ([Engine.writeSide]), apart from its readers.
+// one it starts (package doc, "Maintenance mode").
 func (e *Engine) writers(run halves) (tracker, wiki, chat bool) {
 	if !e.mode.Publishes() {
 		return false, false, false
 	}
-	if run.own == nil {
-		return run.tracker, run.wiki, run.chat
-	}
-	w := e.writeSide()
-	return run.tracker && w.tracker != nil, run.wiki && w.pages != nil, run.chat && w.chat != nil
+	return run.tracker, run.wiki, run.chat
 }
 
 // chatDeps is the rooms half, on the same terms as the two above.
@@ -1983,10 +2035,10 @@ func (e *Engine) writers(run halves) (tracker, wiki, chat bool) {
 // that could name its author could speak as anybody); no read state, because a
 // cursor is a PERSON's attention ([builtin.ChatDeps.ReadState]).
 func (e *Engine) chatDeps(c *Company) builtin.ChatDeps {
-	rooms, ok := e.chatHalves()
-	if !ok {
+	if _, _, chat := e.agentHalves(c); !chat {
 		return builtin.ChatDeps{}
 	}
+	rooms := e.router.Chat()
 	return builtin.ChatDeps{
 		Reader: rooms,
 		Writer: rooms,
@@ -2001,12 +2053,11 @@ func (e *Engine) chatDeps(c *Company) builtin.ChatDeps {
 	}
 }
 
-// chatHalves is this node's chat seams, on [Engine.trackerHalves]' terms. False
-// where the company's chat is not Chatlet, and where this node hands out no
-// chat writer ([Engine.writers]), so no chat tools rather than tools whose
-// every write is refused.
-func (e *Engine) chatHalves() (estate.Chat, bool) {
-	if _, _, writes := e.writers(e.nativeHalves()); !writes {
+// chatUsedOrNot is this node's chat seams on [Engine.trackerUsedOrNot]'s terms: for
+// the engine's own line in a conversation of Chatlet's and its mark on a message
+// there, each named by the room it is in.
+func (e *Engine) chatUsedOrNot() (estate.Chat, bool) {
+	if !e.NativeStarted() || !e.mode.Publishes() {
 		return estate.Chat{}, false
 	}
 	return e.router.Chat(), true
@@ -2019,7 +2070,7 @@ func (e *Engine) chatHalves() (estate.Chat, bool) {
 // company runs no Worklet here.
 //
 // THE ROUTER'S, ON EVERY NODE, as a seat's tools get it
-// ([Engine.trackerHalves]), never this node's own copy read directly: a data
+// ([Engine.trackerUsedOrNot]), never this node's own copy read directly: a data
 // node whose copy is out of service must answer its operator from a peer's
 // copy, not from rows it would not vouch for.
 func OperatorWork(e *Engine) (estate.Work, bool) {
@@ -2040,27 +2091,26 @@ type OperatorReads struct {
 	Pages estate.Pages
 	// Tracker and Wiki say which halves this company runs natively here.
 	Tracker, Wiki bool
-	// Search says the ranked item search is served, through Work. It needs the
-	// tracker AND this node's index, which is built under either backend, so on
-	// a vendor-tracker company it holds pages and no task ([WorkSearcher]).
+	// Search says the ranked item search is served, through Work: only where the
+	// company uses Worklet, though every data node's index can rank tasks
+	// ([WorkSearcher]).
 	Search bool
 }
 
 // OperatorNative is [OperatorReads] for e at this instant, the one reading
 // [OperatorWork], [OperatorPages] and [WorkSearcher] each view. Which halves
-// run is [Engine.nativeHalves]' answer, so the operator is handed a half
+// run is [Engine.halvesAtStart]'s answer, so the operator is handed a half
 // exactly where seat admission waits on it.
 func OperatorNative(e *Engine) OperatorReads {
 	if e.router == nil {
 		return OperatorReads{}
 	}
-	run := e.nativeHalves()
+	run := e.halvesAtStart()
 	out := OperatorReads{
 		Tracker: run.tracker,
 		Wiki:    run.wiki,
-		// A NODE WITHOUT `data` (`own` nil) asks a data node for the ranked
-		// search, so it serves one wherever it serves the board.
-		Search: run.tracker && (run.own == nil || run.own.itemSearch != nil),
+		// Every data node ranks the items, and any other node asks one.
+		Search: run.tracker,
 	}
 	if out.Tracker {
 		out.Work = e.router.Work()
@@ -2075,16 +2125,21 @@ func OperatorNative(e *Engine) OperatorReads {
 // the party each call names, or false where this node hands out none
 // ([Engine.writers]).
 func OperatorWorkWriter(e *Engine) (func(estate.Actor) estate.WorkWriter, bool) {
-	if _, ok := e.trackerHalves(); !ok {
+	if tracker, _, _ := e.writers(e.halvesAtStart()); !tracker {
 		return nil, false
 	}
 	return e.router.WriterAs, true
 }
 
-// OperatorWatches is the watch side for those surfaces, nil where this node
-// holds no tracker of its own: watches are read and written on the node's own
-// copy, which the estate router does not route.
-func OperatorWatches(e *Engine) func(builtin.Actor) builtin.WorkWatcher { return e.workWatches() }
+// OperatorWatches is the watch side for those surfaces, nil where they are handed no
+// Worklet and where this node holds no copy of its own: watches are read and written
+// on it, which the estate router does not route.
+func OperatorWatches(e *Engine) func(builtin.Actor) builtin.WorkWatcher {
+	if tracker, _, _ := e.writers(e.halvesAtStart()); !tracker {
+		return nil
+	}
+	return e.workWatches()
+}
 
 // OperatorPages is the knowledge base's read side as the operator's surfaces
 // reach it, through the router ([OperatorWork]'s reason), or false where this
@@ -2098,7 +2153,7 @@ func OperatorPages(e *Engine) (estate.Pages, bool) {
 // OperatorPageWriter is the knowledge base's write side for those surfaces, or
 // false where this node hands out none ([Engine.writers]).
 func OperatorPageWriter(e *Engine) (estate.Pages, bool) {
-	if _, _, _, ok := e.pageHalves(); !ok {
+	if _, wiki, _ := e.writers(e.halvesAtStart()); !wiki {
 		return estate.Pages{}, false
 	}
 	return e.router.Pages(), true
@@ -2107,7 +2162,7 @@ func OperatorPageWriter(e *Engine) (estate.Pages, bool) {
 // OperatorChat is chat's read side as the operator's surfaces reach it, through
 // the router ([OperatorWork]'s reason), or false where the chat is not Chatlet.
 func OperatorChat(e *Engine) (estate.Chat, bool) {
-	if run := e.nativeHalves(); !run.chat || e.router == nil {
+	if run := e.halvesAtStart(); !run.chat || e.router == nil {
 		return estate.Chat{}, false
 	}
 	return e.router.Chat(), true
@@ -2117,7 +2172,7 @@ func OperatorChat(e *Engine) (estate.Chat, bool) {
 // transport's chat tools, erase, prune and a room's retention), or false where
 // this node hands out none ([Engine.writers]).
 func OperatorChatWriter(e *Engine) (estate.Chat, bool) {
-	if _, ok := e.chatHalves(); !ok {
+	if _, _, chat := e.writers(e.halvesAtStart()); !chat {
 		return estate.Chat{}, false
 	}
 	return e.router.Chat(), true
@@ -2127,7 +2182,7 @@ func OperatorChatWriter(e *Engine) (estate.Chat, bool) {
 // router (the viewer's rooms resolved on the data node reading its index), or
 // false where the chat is not Chatlet.
 func OperatorChatSearch(e *Engine) (estate.ChatSearch, bool) {
-	if run := e.nativeHalves(); !run.chat || e.router == nil {
+	if run := e.halvesAtStart(); !run.chat || e.router == nil {
 		return estate.ChatSearch{}, false
 	}
 	return e.router.ChatSearch(), true
@@ -2278,7 +2333,7 @@ func (m seatMentions) Mentions(text string) []string {
 // page walk; the node's one sync loop coalesces nudges.
 //
 // NAMED AS DOCLET'S, because the pages applier outlives an apply that moves the
-// skills to Confluence, and the loop ignores a refresh from a backend its
+// skills to a connected wiki, and the loop ignores a refresh from a backend its
 // source is not on.
 func (e *Engine) nudgeSkills() { e.skillSync.Announce(skillBackend(config.KnowledgeDoclet)) }
 

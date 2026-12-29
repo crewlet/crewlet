@@ -1,7 +1,6 @@
 /**
  * The company's connections to installed modules, and the account each person has
- * at one: what the screens list beside the accounts the engine has fields of its
- * own for, in the words of the app that asks for it.
+ * at one, in the words of the app that asks for it.
  *
  * WHAT IS STORED IS ALWAYS LISTED. An account at a connection that was removed, or
  * whose module this reader was not told about, goes by the connection's name: left

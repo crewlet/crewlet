@@ -84,7 +84,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 	repos, checks := acmeGitlet()
 	claims, gitlet := s.Claims(now), s.Gitlet(repos, checks, now)
 	all := append(slices.Clone(claims.Claims), gitlet.Claims...)
-	if len(claims.Claims) < 60 {
+	if len(claims.Claims) < 40 {
 		t.Fatalf("the planted settings made %d claims: the test reads too little to prove anything", len(claims.Claims))
 	}
 	for name, v := range map[string]any{"settings": claims, "gitlet": gitlet, "view": atlas.Fold(all, coord.LogAt(now))} {
@@ -98,10 +98,10 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 	}
 }
 
-// THE SETTINGS DECLARE WHAT THE COMPANY RUNS ON: the account of every
-// integration, the host name the deployment answers on, the servers, the tool
-// servers and the models, each confirmed by the settings. The sandbox it
-// declares is no account: its boxes run on the engine's own nodes.
+// THE SETTINGS DECLARE WHAT THE COMPANY RUNS ON: the host name the deployment
+// answers on, the servers, the tool servers and the models, each confirmed by the
+// settings. The sandbox it declares is no account: its boxes run on the engine's
+// own nodes.
 func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 	t.Parallel()
 	v := read(derive.AcmeCompany())
@@ -114,17 +114,12 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 3 {
-		t.Errorf("%d accounts, want one for each of the 2 integrations that name one (Jira and Confluence "+
-			"share a site) and Gitlet's, and none for the sandbox", accounts)
+	if accounts != 1 {
+		t.Errorf("%d accounts, want Gitlet's and none for the sandbox", accounts)
 	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")
 	if got := factOf(host, atlas.FactURL); len(got) != 1 {
 		t.Errorf("the deployment's address: %v", got)
-	}
-	site := find(t, v, atlas.KindAccount, "atlassian/acme.atlassian.net")
-	if got := factOf(site, atlas.FactCapability); !slices.Equal(got, []string{"knowledge", "tracker"}) {
-		t.Errorf("Jira and Confluence on one site: %v, members %v", got, site.Members)
 	}
 	db := find(t, v, atlas.KindHost, "ssh/db-1")
 	if got := db.Facts; len(factOf(db, atlas.FactAddress)) != 1 || !got[slices.IndexFunc(got, func(f atlas.FactView) bool {
@@ -186,14 +181,14 @@ func TestAValueShapedLikeACredentialIsWithheld(t *testing.T) {
 func TestAReferenceIsNeverResolved(t *testing.T) {
 	t.Parallel()
 	c := derive.AcmeCompany()
-	c.Integrations.Jira.SiteURL = "${JIRA_SITE}"
+	c.Integrations.SSH.Hosts[1].Address = "${DB_ADDRESS}"
 	d := derive.FromSettings(c, "r1", derive.AcmeDeployment).Claims(now)
 	if !slices.ContainsFunc(d.Withheld, func(w derive.Withheld) bool {
-		return w.Where == "integrations.jira" && strings.Contains(w.Reason, "reference")
+		return w.Where == "integrations.ssh.hosts[1].address" && strings.Contains(w.Reason, "reference")
 	}) {
 		t.Errorf("a reference was not named as one: %+v", d.Withheld)
 	}
-	if out, _ := json.Marshal(d.Claims); strings.Contains(string(out), "JIRA_SITE") {
+	if out, _ := json.Marshal(d.Claims); strings.Contains(string(out), "DB_ADDRESS") {
 		t.Error("a reference reached a claim")
 	}
 }
