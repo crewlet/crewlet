@@ -2205,6 +2205,11 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// recreation half only: a checkpoint past the end is decided above from
 	// this health's own end, or a broker back from an older copy would be
 	// named a rebuild.
+	//
+	// THE MARK BEFORE THE QUESTION. A beat opens the question of what this node had read, and takes the mark back
+	// after that ([stateLog.judgesReadAgain]). Read the other way round, both can look settled in between, and a
+	// snapshot of the new rows would replace the one copy of what the question is about.
+	health.Unjudged = running.unjudged.Load()
 	identity := running.runner.Identity()
 	health.Identity = identity.Err
 	health.StreamRecreated = errors.Is(identity.Err, statelog.ErrStreamRecreated)
@@ -2217,7 +2222,6 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// past reports both. Read with it: a reanchor clears both at once.
 	health.LogDiverged, health.OpenerLost = identity.Diverged, identity.OpenerLost
 	health.ReadBefore = errors.Is(identity.Err, statelog.ErrReadBefore)
-	health.Unjudged = running.unjudged.Load()
 	lag := uint64(0)
 	if end > at.Seq {
 		lag = end - at.Seq
@@ -3654,8 +3658,10 @@ func (s *stateLog) registered() map[string]statelog.Registered {
 				// An unreadable health is not a healthy one: the zero value
 				// (Drained false, unread floor, no first sequence) reads at
 				// every gate as "cannot vouch for this". What this process
-				// knows by itself stays, for a take's second look.
-				return statelog.Health{ReadBefore: running.runner.LostRead() != nil, Unjudged: running.unjudged.Load()}
+				// knows by itself stays, for a take's second look: the mark
+				// first, for [stateLog.observeWith]'s reason.
+				unjudged := running.unjudged.Load()
+				return statelog.Health{Unjudged: unjudged, ReadBefore: running.runner.LostRead() != nil}
 			}
 			return health
 		}
