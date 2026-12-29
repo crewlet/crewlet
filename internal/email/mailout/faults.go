@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -245,7 +246,7 @@ func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || u
 // it or without; and the end of a sentence without a blank behind it, as "here.It". A file has
 // two labels: whoever has the site of a longer name reads what stands before them.
 func opensNothing(as string) bool {
-	if numbers.MatchString(as) {
+	if numbers().MatchString(as) {
 		return true
 	}
 	name, _, isLine := strings.Cut(as, ":")
@@ -263,7 +264,9 @@ func opensNothing(as string) bool {
 
 // numbers is an IP address with a port or without, the name of a network, and a port alone, as in
 // "http:80".
-var numbers = regexp.MustCompile(`^([0-9]+(\.[0-9]+){3}(:[0-9]+|/[0-9]{1,2})?|(?i:https?|ftp):[0-9]{1,5})$`)
+var numbers = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^([0-9]+(\.[0-9]+){3}(:[0-9]+|/[0-9]{1,2})?|(?i:https?|ftp):[0-9]{1,5})$`)
+})
 
 // alsoFiles are the endings that a host's name and a file's share.
 var alsoFiles = []string{"cc", "md", "mov", "pl", "ps", "pub", "py", "rs", "sh", "tf", "zip"}
