@@ -567,13 +567,17 @@ var pageIDNamespace = uuid.MustParse("b4c1e7a2-5f39-5d08-8e6b-1a2f9c3d7e45")
 // answer is the page as this node holds it now. When the rows cannot say (the
 // earlier copy unapplied here, so `pending`, or the page since purged) the
 // write still landed: the answer carries the identity and nothing a row must
-// vouch for.
+// vouch for. A page that a pending write changes HAS a row, which holds what
+// stood before it, and would pass for what the write left.
 func (s *Store) landed(ctx context.Context, identity Page, opID string,
 	result statelog.Result) (Written, error) {
 
 	out := Written{
 		Page: identity, Revision: writtenRevision(result, 0), ChangeID: opID,
 		Outcome: result,
+	}
+	if result.Outcome != statelog.OutcomeApplied {
+		return out, nil
 	}
 	page, _, err := s.headAt(ctx, identity.ID)
 	switch {
@@ -588,10 +592,14 @@ func (s *Store) landed(ctx context.Context, identity Page, opID string,
 }
 
 // landedComment is [Store.landed] for a remark: the comment as this node's
-// rows hold it, or the identity the operation pins where they hold none.
-func (s *Store) landedComment(ctx context.Context, identity Comment,
-	opID string) (Comment, error) {
+// rows hold it, or the identity the operation pins where they hold none or
+// have not applied it yet.
+func (s *Store) landedComment(ctx context.Context, identity Comment, opID string,
+	result statelog.Result) (Comment, error) {
 
+	if result.Outcome != statelog.OutcomeApplied {
+		return identity, nil
+	}
 	var held Comment
 	err := s.db.Read(ctx, func(tx *sql.Tx) error {
 		var err error
