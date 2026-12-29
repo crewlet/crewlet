@@ -48,8 +48,9 @@
 //     or DKIM proves, and both for a domain of the company's? At a private address this is
 //     the company's answer to the next question.
 //  14. person: who is that to the company? One of its people only where nothing speaks against
-//     it that they sent it here now (see below). Whoever is not the one that a private address
-//     was given hears yes there, and the email is dropped.
+//     it that they sent it here now, and an outsider's email is a stray where nothing shows that
+//     he sent it here at all (see below). Whoever is not the one that a private address was given
+//     hears yes there, and the email is dropped.
 //  15. form: could the message be read, and in one way?
 //  16. files: does it carry one that nobody should open?
 //  17. reply: did a program write it, for somebody who is away? It is taken then, and no

@@ -249,7 +249,15 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return verdict{Outcome: Dropped}
 	}
 	// One of the company's people was seen to send theirs here, and nobody answers a program.
-	a.Stray = a.Writer.Who == email.WhoOutsider && isStray(proof, t.from, own, m.Header)
+	if a.Writer.Who == email.WhoOutsider {
+		switch sentHere(proof, t.from, own, m.Header) {
+		case mailproof.Yes:
+		case mailproof.No:
+			a.Stray = true
+		default:
+			return verdict{Outcome: LaterDNS}
+		}
+	}
 	// Before the rules are asked, since the book keeps what they stop of a program too.
 	if a.Original, a.Size, err = whole(file); err != nil {
 		return d.failed(ctx, LaterServer, err)

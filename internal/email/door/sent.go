@@ -45,16 +45,21 @@ func doubt(p mailproof.Result, from, to mailtext.Address, h mailread.Header) ema
 	return ""
 }
 
-// isStray is whether nothing shows that its writer sent an email to the company, whose domains own are.
-// Two things do: a server that his domain lists brought it under his own return address, as it does
-// for whoever is on Bcc, or a line of his names an address of the company's. NEITHER A SIGNATURE NOR
-// SUCH A SERVER IS ENOUGH BY ITSELF. The first holds on every copy, and a mail service sends one
-// customer's email on for another.
+// sentHere is whether anything shows that its writer sent an email to the company, whose domains own are.
+// One of which nothing does is a stray. Two things do: a line of his names an address of the company's, or
+// a server that his domain lists brought it under his own return address, as it does for whoever is on
+// Bcc. NEITHER A SIGNATURE NOR SUCH A SERVER IS ENOUGH BY ITSELF. The first holds on every copy, and a mail
+// service sends one customer's email on for another.
 //
-// Where more receivers stand on his lines than can be read, the company may be among them.
-func isStray(p mailproof.Result, from mailtext.Address, own []string, h mailread.Header) bool {
-	his := linesOf(p, h)
-	return !(p.SPF.Proves() == mailproof.Yes && isHis(from, p.Writer)) && !his.more && !isNamed(his.names, at(own))
+// Where more receivers stand on his lines than are read, the company may be among them.
+func sentHere(p mailproof.Result, from mailtext.Address, own []string, h mailread.Header) mailproof.Answer {
+	switch his := linesOf(p, h); {
+	case his.more, isNamed(his.names, at(own)):
+		return mailproof.Yes
+	case !isHis(from, p.Writer):
+		return mailproof.No
+	}
+	return p.SPF.Proves()
 }
 
 // lines are whom To and Cc name as far as those can be taken for the writer's own, and whether more

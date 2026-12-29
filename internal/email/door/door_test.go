@@ -473,6 +473,9 @@ func TestCantTellIsLater(t *testing.T) {
 		{"a second proof that nobody can tell", func(w *world) {
 			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
 		}, LaterDNS},
+		{"whether his own server brings a blind copy", func(w *world) {
+			w.message.Header.To, w.proof.SPF.Verdict = nil, mailproof.VerdictTempError
+		}, LaterDNS},
 		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, LaterClosed},
 		{"a word that goes out", func(w *world) { w.word(email.WordSend) }, LaterWord},
 		{"a word that nobody knows", func(w *world) { w.word("ok") }, LaterWord},
