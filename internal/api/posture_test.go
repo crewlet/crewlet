@@ -294,6 +294,11 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
 		{"re-anchoring a log", "POST", "/worklet/retention/reanchor", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"the snapshot a node would go back to", "GET",
+			"/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
+		{"going back to a node's own snapshot", "POST", "/worklet/retention/adopt-snapshot", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		// THE RECORDS NO NODE COULD READ are the deployment's to read,
 		// whatever app a caller holds: a read, so a stale proof is served.
 		{"the wake feeds' dead letters", "GET", "/feeds/dead-letters", "",

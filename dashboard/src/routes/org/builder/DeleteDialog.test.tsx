@@ -282,16 +282,10 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
     };
     doc.units![0]!.roles![1] = {
       name: "Dev",
       integrations: {
-        google_cloud: { enabled: true, level: "operator" },
         jira: { enabled: true },
       },
       mcp_env: {
@@ -301,8 +295,7 @@ describe("outside the chart", () => {
     };
     const view = open(keyedState(doc), "seat:dev");
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
-    const entry = screen.getByText(/its Google Cloud service account/);
-    expect(entry.textContent).toContain("its Atlassian account");
+    const entry = screen.getByText(/its Atlassian account/);
     expect(entry.textContent).toContain("DEV_WIKI_KEY");
     expect(entry.textContent).toContain("DEV_WIKI_TOKEN");
     // Named as the kit's code chips, which cut with the whole name on hover.
@@ -325,37 +318,23 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
     };
-    // Dev holds only the unit's tracker credential; Google Cloud and Atlassian are
-    // connected in this company all the same.
+    // Dev holds only the unit's tracker credential; Atlassian is connected in this
+    // company all the same.
     open(keyedState(doc), "seat:dev");
-    expect(screen.queryByText(/service account|Atlassian account/)).toBeNull();
+    expect(screen.queryByText(/Atlassian account/)).toBeNull();
     cleanup();
 
     const unitDoc = fixtureCompany();
-    unitDoc.integrations = {
-      ...unitDoc.integrations,
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
-    };
-    unitDoc.units![1]!.mcp_env = { google_cloud: { CLOUDSDK_CORE_PROJECT: "${SALES_PROJECT}" } };
+    unitDoc.integrations = { ...unitDoc.integrations, atlassian: { org_id: "acme" } };
+    unitDoc.units![1]!.mcp_env = { jira: { JIRA_PROJECTS: "${SALES_PROJECT}" } };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.queryByText(/its Google Cloud service account/)).toBeNull();
+    expect(screen.queryByText(/its Atlassian account/)).toBeNull();
     cleanup();
 
-    unitDoc.units![1]!.roles![0]!.integrations = {
-      google_cloud: { enabled: true, level: "operator" },
-    };
+    unitDoc.units![1]!.roles![0]!.integrations = { jira: { enabled: true } };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.getByText(/its Google Cloud service account/)).toBeDefined();
+    expect(screen.getByText(/its Atlassian account/)).toBeDefined();
     cleanup();
 
     const added = builderReducer(keyedState(unitDoc), {
@@ -367,7 +346,7 @@ describe("outside the chart", () => {
         data: {
           name: "Closer",
           handle: "closer",
-          integrations: { google_cloud: { enabled: true, level: "operator" } },
+          integrations: { jira: { enabled: true } },
         },
       },
     });

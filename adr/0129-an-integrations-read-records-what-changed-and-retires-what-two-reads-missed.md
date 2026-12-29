@@ -15,8 +15,6 @@
   - `internal/atlasdomain.TestOnlyTheEngineRecordsAnIntegrationsRead`
   - `internal/atlasdomain.TestAReadsRetirementIsTheEntrysDenialAndALaterReadRestoresIt`
   - `internal/atlas.TestAnIntegrationDeniesOnlyTheEntryItself`
-  - `internal/googlecloud.TestTheAtlasReadsProjectsAndWhatTheirServicesSay`
-  - `internal/googlecloud.TestNoCredentialShapeReachesTheAtlasFromGoogleCloud`
   - `internal/module/atlasread.TestAProgramsEntriesAreTheConnectionsClaims`
   - `internal/redact/redacttest.TestEveryShapeIsAKnownCredential`
   - `internal/atlas/collect.TestAnAskIsHonouredOnlyOnceTheFloorHasPassed`
@@ -27,7 +25,7 @@
 
 ## The decision
 
-**An integration's read of the atlas is its own fleet duty**, `atlas-collect`, claimed per tick like the reconcile loop and re-claimed before every source, on the company's `atlas.refresh_interval_seconds` (an hour by default, never under five minutes). It reads each connected integration's vendor whole, under the access the company's own credential already holds, and is never told what changed. The reconcile loop's cadence is tuned to catching access somebody revoked, its failures are findings about seats, and its contract forbids a write on a converged pass; an inventory read has a different cost, a different failure meaning and a different cadence, so it runs apart, and where the two read one listing (Google Cloud's projects) the duty repeats one cheap call an hour.
+**An integration's read of the atlas is its own fleet duty**, `atlas-collect`, claimed per tick like the reconcile loop and re-claimed before every source, on the company's `atlas.refresh_interval_seconds` (an hour by default, never under five minutes). It reads each connected integration's vendor whole, under the access the company's own credential already holds, and is never told what changed. The reconcile loop's cadence is tuned to catching access somebody revoked, its failures are findings about seats, and its contract forbids a write on a converged pass; an inventory read has a different cost, a different failure meaning and a different cadence, so it runs apart, and where the two read one listing (an organization's sites) the duty repeats one cheap call an hour.
 
 **A read records only what changed.** The duty reads every live claim the atlas log holds in the integration's voice, diffs the read against it, and publishes one `read` record per entry whose claims moved: the claims on it that are new or changed, and the slots of the voice's earlier claims the read no longer holds, which the log withdraws into the entry's history. An unchanged read writes nothing, so an hourly read of thousands of names costs the log nothing an hour. An entry the read lists is recorded whole and at once: a slot the read no longer holds on it is a change the vendor reported, never a skipped row.
 

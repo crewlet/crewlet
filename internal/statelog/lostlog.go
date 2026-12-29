@@ -41,6 +41,10 @@ type RowsReach struct {
 	Seq      uint64       `json:"seq"`
 	Rows     RowsStanding `json:"rows"`
 	Furthest bool         `json:"furthest"`
+
+	// Read is how far the node had read where its rows end below that now, as after its database was replaced. A
+	// SNAPSHOT OF ITS OWN MAY HOLD THAT, so nobody is Furthest who reaches less.
+	Read uint64 `json:"read,omitempty"` //wiregate:absent-is-zero a node whose rows hold all it had read
 }
 
 // reach is one node's checkpoint, as whose rows reach furthest is decided.
@@ -81,7 +85,7 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 		}
 	}
 	var out []RowsReach
-	first := -1
+	first, read := -1, uint64(0)
 	for _, row := range in.Register {
 		at, runs := row.Domains[d.Domain]
 		at = at.Judged()
@@ -101,6 +105,11 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 		case found || pastEnd(at.Seq, d.LastSeq):
 			node.Rows = RowsPastEnd
 		}
+		if s := at.Stood; s.Generation == at.Generation && s.Seq > at.Seq &&
+			(at.Seq == 0 || SameRecord(s.StreamCreatedAt, at.StreamCreatedAt)) {
+			node.Read = at.Stood.Seq
+			read = max(read, node.Read)
+		}
 		out = append(out, node)
 		if node.Rows != RowsWithin && (first < 0 ||
 			reach{node.NodeID, node.Seq}.further(reach{out[first].NodeID, out[first].Seq})) {
@@ -110,7 +119,7 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 	if first < 0 {
 		return nil
 	}
-	out[first].Furthest = true
+	out[first].Furthest = out[first].Seq >= read
 	slices.SortFunc(out, func(a, b RowsReach) int { return cmp.Compare(a.NodeID, b.NodeID) })
 	return out
 }

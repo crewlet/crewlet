@@ -58,41 +58,6 @@ func (e *Engine) seatAccessReads() (*seataccess.CoordLedger, error) {
 	return seataccess.NewCoordLedger(e.backends.Fleet)
 }
 
-// seatAccessAccounts is each seat's account the ledger records as held for
-// kind, by the seat's handle: the agents' accounts the access sync manages,
-// which a company-level pass leaves to it or touches only as its own.
-func (e *Engine) seatAccessAccounts(ctx context.Context, kind integration.Kind) (map[string]string, error) {
-	records, err := e.seatAccessHeld(ctx, kind)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(records))
-	for handle, rec := range records {
-		out[handle] = rec.Account.ID
-	}
-	return out, nil
-}
-
-// seatAccessHeld is every ledger record of kind that holds an account, by
-// seat handle.
-func (e *Engine) seatAccessHeld(ctx context.Context, kind integration.Kind) (map[string]seataccess.Record, error) {
-	ledger, err := e.SeatAccessLedger()
-	if err != nil {
-		return nil, err
-	}
-	records, err := ledger.Records(ctx, kind)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]seataccess.Record, len(records))
-	for handle, rec := range records {
-		if rec.Held() {
-			out[handle] = rec
-		}
-	}
-	return out, nil
-}
-
 // SyncSeatAccess runs one integration's seat access sync for a person's
 // action on the access routes (save, rotate, remove, restore, retry, done),
 // under the integration's provisioning lease, sealing as by. A lease already
@@ -222,7 +187,7 @@ func (e *Engine) withSeatAccess(
 
 // withSeatAccessReads is [Engine.withSeatAccess] for a company half that
 // hands its session what it already read at the vendor, so a pass reads a
-// listing once (Google Cloud's projects and roles).
+// listing once.
 func (e *Engine) withSeatAccessReads(
 	ctx context.Context, kind integration.Kind, in setup.PassInput,
 	company func(context.Context, setup.PassInput) ([]integration.Finding, seataccess.PassReads, error),
@@ -511,7 +476,7 @@ func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.P
 		s := provision.Seat{Handle: seat.Handle, Role: seat.Name, TokenVar: sinks[cat.Credentials[0]]}
 		// EVERY OTHER VALUE THE SEAT'S TOOL READS that this sync seals beside
 		// the credential ([provision.Seat.AlsoVars]), such as Atlassian's
-		// address; one issued at use (a Google access token) is sealed
+		// address; one issued at use (a module's access token) is sealed
 		// by nobody.
 		for _, field := range config.SeatFields(string(kind)) {
 			if name := sinks[field]; name != "" && field != cat.Credentials[0] {

@@ -85,24 +85,24 @@
     "href": "#/inbox"
   },
   {
-    "label": "Google Cloud",
+    "label": "SSH",
     "screen": "integration",
-    "href": "#/company/integrations/google_cloud"
+    "href": "#/company/integrations/ssh"
   },
   {
-    "label": "Google Cloud's activity",
+    "label": "SSH's activity",
     "screen": "integration-activity",
-    "href": "#/company/integrations/google_cloud?tab=activity"
+    "href": "#/company/integrations/ssh?tab=activity"
   },
   {
-    "label": "the agent on Google Cloud",
+    "label": "the agent on SSH",
     "screen": "integration-agent",
-    "href": "#/company/integrations/google_cloud?seat=pm\u0026tab=agents"
+    "href": "#/company/integrations/ssh?seat=pm\u0026tab=agents"
   },
   {
-    "label": "the agent's Google Cloud scope",
+    "label": "the agent's SSH scope",
     "screen": "integration-agent-action",
-    "href": "#/company/integrations/google_cloud?do=scope\u0026seat=pm\u0026tab=agents"
+    "href": "#/company/integrations/ssh?do=scope\u0026seat=pm\u0026tab=agents"
   },
   {
     "label": "the agent's stripe setup",
@@ -110,19 +110,19 @@
     "href": "#/company/integrations/stripe?edit=agent\u0026seat=pm\u0026tab=agents"
   },
   {
-    "label": "Google Cloud's agents",
+    "label": "SSH's agents",
     "screen": "integration-agents",
-    "href": "#/company/integrations/google_cloud?tab=agents"
+    "href": "#/company/integrations/ssh?tab=agents"
   },
   {
-    "label": "Google Cloud's settings",
+    "label": "SSH's settings",
     "screen": "integration-settings",
-    "href": "#/company/integrations/google_cloud?tab=settings"
+    "href": "#/company/integrations/ssh?tab=settings"
   },
   {
-    "label": "Google Cloud setup",
+    "label": "SSH setup",
     "screen": "integration-setup",
-    "href": "#/company/integrations/google_cloud?edit=settings"
+    "href": "#/company/integrations/ssh?edit=settings"
   },
   {
     "label": "Integrations",

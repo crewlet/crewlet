@@ -74,10 +74,11 @@ type ModuleAsking = "" | "some" | "each";
  * the atlas; `tracker` is where the company keeps its work, for one that chooses it, and
  * `knowledge` its pages.
  */
-type ModuleJob = "chat" | "chat_thread" | "code_host" | "code_files" | "tracker" | "knowledge";
+export type ModuleJob =
+  "chat" | "chat_thread" | "code_host" | "code_files" | "tracker" | "knowledge";
 
 /** One tool an agent gets. */
-interface ModuleTool {
+export interface ModuleTool {
   name: string;
   about: string;
   writes: boolean;
@@ -214,6 +215,8 @@ export interface ModuleRewording {
 /** A module that was looked up or handed over, and what installing it would ask for. */
 export interface ModuleOffer {
   module: ModuleRow;
+  /** Who the store's list says made it: empty where it isn't listed, null where the node has no list. */
+  publisher: string | null;
   /** The version installed under the same name. */
   installed: ModuleRow | null;
   /** What it asks for that `installed` does not; everything where none is. */

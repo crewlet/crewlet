@@ -3,6 +3,7 @@
  * says for itself whether it has it.
  */
 
+import { useEffect } from "react";
 import { Section, StatusDot } from "@crewlethq/ui";
 import { useQuery } from "~/lib/useQuery.ts";
 import { plural } from "~/lib/format.ts";
@@ -20,11 +21,20 @@ const WORDS: Record<Standing["kind"], { tone: "success" | "info" | "danger"; lab
   refused: { tone: "danger", label: "Couldn't get it" },
 };
 
-export function Nodes({ write }: { write: ActivatedRevision }) {
+export function Nodes({ write, onReady }: { write: ActivatedRevision; onReady: () => void }) {
   const { data } = useQuery("fleet", undefined, { pollMs: GETTING_POLL_MS });
-  if (!data || data.nodes.length === 0) return null;
-  const nodes = data.nodes.map((node) => ({ node, standing: fleetNodeStanding(node, write).kind }));
-  const ready = nodes.every((n) => WORDS[n.standing].tone === "success");
+  const nodes = (data?.nodes ?? []).map((node) => ({
+    node,
+    standing: fleetNodeStanding(node, write).kind,
+  }));
+  const have = nodes.filter((n) => WORDS[n.standing].tone === "success").length;
+  // THE PAGE READS WHAT IS INSTALLED AGAIN once one more has it, so it offers to set the
+  // module up when these lines say that it is there.
+  useEffect(() => {
+    if (have > 0) onReady();
+  }, [have, onReady]);
+  if (nodes.length === 0) return null;
+  const ready = have === nodes.length;
   return (
     <Section
       spacing="tight"

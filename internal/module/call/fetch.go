@@ -79,9 +79,8 @@ type fetch struct {
 
 // fetches are the credentials this caller holds, in memory alone.
 //
-// Not [issued.Cache], which drops whatever it holds on a no and fails a fetch
-// that is under way: here a no names the credential it was for, so a late one
-// for the last credential leaves the next alone.
+// A NO NAMES THE CREDENTIAL IT WAS FOR, so a late one for the last credential leaves
+// the next alone, and fails no fetch that is under way.
 type fetches struct {
 	mu    sync.Mutex
 	held  map[fetchKey]holding

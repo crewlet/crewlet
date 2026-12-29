@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -94,7 +95,9 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Discarding string                `json:"discarding"`
 		Splitting  string                `json:"splitting"`
 		Lacking    string                `json:"lacking"`
+		Elsewhere  string                `json:"read_elsewhere"`
 		OwnCopy    bool                  `json:"own_copy"`
+		Snapshot   *engine.OwnSnapshot   `json:"own_snapshot"`
 	}
 	// WHOLE, AND AS PATIENTLY AS THE TRANSITION: it counts every record the reanchor would lose, and
 	// a peer that is gone can have left more of them than ten seconds read.
@@ -125,6 +128,16 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "%s\n", status.Splitting)
 			return errors.New("another node's rows come first")
 		}
+		if own := status.Snapshot; own != nil {
+			// BEFORE THE REANCHOR, which gives the numbers of what that snapshot holds out again.
+			way := "Put it back first, which gives nothing up, and run this again:\n  crewlet retention " +
+				"adopt-snapshot -stream " + status.Stream
+			if own.Refused != "" {
+				way = "It can't be put back: " + own.Refused + "."
+			}
+			fmt.Fprintf(stdout, "This node's own snapshot of %s reads it up to %s, which neither its rows nor the log "+
+				"hold now. %s\n\nWithout it:\n\n", own.TakenAt.UTC().Format(time.RFC3339), own.Read, way)
+		}
 		reanchorStandings(ctx, client, stdout)
 		flags := ""
 		if status.Discarding != "" {
@@ -139,8 +152,17 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			fmt.Fprintf(stdout, "%s\n\n", status.Lacking)
 			flags += " -force"
 		}
-		fmt.Fprintf(stdout, "%s\n\nRe-run with:\n  crewlet retention reanchor "+
-			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy),
+		run := "Re-run with"
+		if status.Elsewhere != "" {
+			// THE OTHER NODE COMES FIRST, so the command that goes past it is not what to do next.
+			fmt.Fprintf(stdout, "%s\n\n", status.Elsewhere)
+			run = "Only to give that up, re-run with"
+			if status.Lacking == "" {
+				flags += " -force"
+			}
+		}
+		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+
+			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy), run,
 			status.Stream, instant, flags)
 		return errors.New("confirm the stream's own created_at")
 	}
@@ -165,6 +187,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Evicted    int                   `json:"void_of_evicted"`
 		NewestVoid *statelog.TailRecord  `json:"newest_void"`
 		ReadBefore *statelog.HeldRecord  `json:"read_before"`
+		ServedBy   []string              `json:"served_by"`
+		WaitOn     []string              `json:"writes_wait_on"`
 
 		Refused *statelog.RefusedWrites `json:"refused_behind"`
 
@@ -183,6 +207,18 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		path, &answer); err != nil {
 		return err
 	}
+	if answer.Case == statelog.ReanchorServed {
+		gone := "What it may have read beyond that, which nobody could say, is given up, as you accepted."
+		if answer.ReadBefore != nil {
+			gone = fmt.Sprintf("It had read up to %s. What neither its rows nor the log hold of that is given up, as you "+
+				"accepted.", *answer.ReadBefore)
+		}
+		fmt.Fprintf(stdout, "This node goes on with %s as %s it now, in generation %d. No generation was opened, and no other "+
+			"node has to take a snapshot. %s\n", answer.Stream, servesLog(answer.ServedBy), answer.Generation, gone)
+		sayWritesWait(stdout, answer.Stream, answer.ServedBy, answer.WaitOn)
+		sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
+		return nil
+	}
 	from := fmt.Sprintf("from its first surviving record, after sequence %d",
 		answer.Cursor)
 	switch {
@@ -199,6 +235,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	case answer.Case == statelog.ReanchorPassed:
 		from = fmt.Sprintf("from its first surviving record, after sequence %d, over the rows this node has",
 			answer.Cursor)
+	case answer.Case == statelog.ReanchorLost:
+		from = fmt.Sprintf("from this node's own checkpoint, after sequence %d, with every record it holds", answer.Cursor)
 	case answer.Case == statelog.ReanchorRepeated:
 		from = fmt.Sprintf("from this node's own checkpoint again, after sequence %d",
 			answer.Cursor)
@@ -225,7 +263,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "The records it leaves out are applied on no node, as you accepted; the newest was %s.\n",
 			*answer.Discarded)
 	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned,
-		answer.Case == statelog.ReanchorReplaced:
+		answer.Case == statelog.ReanchorLost, answer.Case == statelog.ReanchorReplaced:
 		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
 			"accepted; the newest was %s.\n", *answer.Discarded)
 	default:
@@ -303,15 +341,20 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "It went past %s, with the force flag: what only their rows hold is given up.\n",
 			words.And(past))
 	}
+	sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
+	return nil
+}
+
+// sayEmailStopped says that a reanchor stopped the agents' email, or gave up more beside a stop that stood already.
+func sayEmailStopped(stdout io.Writer, stopped, already bool) {
 	switch {
-	case answer.EmailStoppedAlready:
+	case already:
 		fmt.Fprintln(stdout, "The agents' email was stopped already, and this gave up more. Whoever has looked for that stop "+
 			"has to look anew before it is lifted: `crewlet email status` says why, and what to look at first.")
-	case answer.EmailStopped:
+	case stopped:
 		fmt.Fprintln(stdout, "The agents take and send no email until an administrator lifts the stop: "+
 			"`crewlet email status` says why, and what to look at first.")
 	}
-	return nil
 }
 
 // reanchorStandings prints, before the first reanchor, every log that lost records
@@ -330,6 +373,30 @@ func reanchorStandings(ctx context.Context, client *nodeClient, stdout io.Writer
 	retentionLostTails(w, report, "")
 	_ = w.Flush()
 	fmt.Fprintln(stdout)
+}
+
+// servesLog is who serves a log, with the verb.
+func servesLog(nodes []string) string {
+	if len(nodes) == 1 {
+		return nodes[0] + " serves"
+	}
+	said := make([]words.Said, len(nodes))
+	for i, node := range nodes {
+		said[i] = words.Said(node)
+	}
+	return words.And(said) + " serve"
+}
+
+// sayWritesWait says whose rows still keep every node from writing to stream, and how each is given up on one of serves.
+func sayWritesWait(w io.Writer, stream string, serves, nodes []string) {
+	if len(nodes) == 0 || len(serves) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "NO NODE CAN WRITE TO %s YET (`log_truncated`): it lost records that the rows of these nodes hold. Evict each "+
+		"on %s, or stop it, "+statelog.MoveAside+" and start it again. Either gives up what only its rows hold:\n", stream, serves[0])
+	for _, node := range nodes {
+		fmt.Fprintf(w, "  crewlet retention evict %s -confirm %s\n", node, node)
+	}
 }
 
 // reanchorCaseText is what a reanchor of this case would do, in the words an
@@ -364,6 +431,18 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"%d, over the rows this node has, and what lay between is gone for good. %s Every other node adopts a snapshot "+
 			"from this one.", cursor, common)
 	}
+	if c == statelog.ReanchorLost {
+		return fmt.Sprintf("THIS LOG ENDS BEFORE WHAT THIS NODE HAD READ: it came back from an older copy, and the database "+
+			"that held the rest was replaced. It is followed from THIS NODE'S CHECKPOINT, after sequence %d, and every record "+
+			"it holds is kept. What this node had read past its end is gone for good. %s Every other node adopts a snapshot "+
+			"from this one.", cursor, common)
+	}
+	if c == statelog.ReanchorServed {
+		return fmt.Sprintf("THIS LOG ENDS BEFORE WHAT THIS NODE HAD READ, AND ANOTHER NODE SERVES IT AS IT IS. This node goes "+
+			"on from ITS OWN CHECKPOINT, after sequence %d, beside the others and in the same generation. What this node had "+
+			"read past the log's end is gone for good. Nothing on the log changes, and no other node has to take a snapshot.",
+			cursor)
+	}
 	if c == statelog.ReanchorRepeated {
 		return fmt.Sprintf("This log was RESTORED TO BEFORE THIS NODE'S LAST REANCHOR OF IT, "+
 			"and this node's rows had not read the record of that one yet, so it is done AGAIN: "+
@@ -378,7 +457,8 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"rows as these. The record that opened it says which rows those were, so "+
 			"the log is read AGAIN from where it and the rows this node has now agree, after sequence %d, and "+
 			"what every other node dropped is dropped here too. It opens no new generation and appends nothing, "+
-			"unless these rows end up other than the ones that generation was opened over: then it opens the next one, "+
+			"unless these rows end up other than the ones that generation was opened over, or short of what this node had "+
+			"read there: then it opens the next one, "+
 			"and asks for the force flag first where something is lost for good. The log's applier resumes on this node with no restart, and no other log moves.", cursor)
 	}
 	if c == statelog.ReanchorRestored && ownCopy {

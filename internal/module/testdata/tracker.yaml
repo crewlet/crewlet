@@ -154,7 +154,7 @@ webhook:
         - {account: "issue.assignees[].id", except: "was.assignees[].id", because: You were assigned, waits: true}
         - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
         - {project: project.key, because: It is in your unit's project, otherwise: true}
-      by: actor.id
+      by: {account: actor.id, name: actor.name}
       about: "{project.key}#{issue.number}"
       title: issue.title
       text: issue.body

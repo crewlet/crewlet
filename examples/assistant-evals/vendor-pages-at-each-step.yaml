@@ -1,16 +1,16 @@
 # Asked how a new Atlassian API key gets into the company's own secret store, the
-# answer's steps happen in Atlassian Administration and at Google Cloud, and each
+# answer's steps happen in Atlassian Administration and at Acme Cloud, and each
 # step carries its own vendor page card: the organization's API keys, and the
 # project's secrets. No address is written in the answer. Two steps at two
 # vendors are a plan, which the engine asks for once.
 person:
   apps: [admin]
-question: How do I put a new Atlassian API key in our Google Cloud secrets?
+question: How do I put a new Atlassian API key in our Acme Cloud secrets?
 answers:
-  - route: GET /setup/integrations/google_cloud/places
+  - route: GET /setup/integrations/acme_cloud/places
     body:
-      kind: google_cloud
-      values: {project: [acme-mobile, acme-prod]}
+      kind: acme_cloud
+      values: {args.project: [acme-mobile, acme-prod]}
       places: []
   - route: GET /setup/integrations/atlassian/places
     body:
@@ -21,14 +21,14 @@ script:
   - call: open_outside
     args: {integration: atlassian, place: api_keys}
   - call: open_outside
-    args: {integration: google_cloud, root: console, which: acme-prod, path: security/secret-manager}
+    args: {integration: acme_cloud, root: console, which: acme-prod, path: secrets}
   - say: >-
       First open the organization's API keys in Atlassian Administration and
-      create one. Then, at Google Cloud, open Security, Secret Manager and add
+      create one. Then, at Acme Cloud, open Security, Secrets and add
       it as a secret.
   - call: start_plan
     args:
-      title: Put a new Atlassian API key in Google Cloud's secrets
+      title: Put a new Atlassian API key in Acme Cloud's secrets
       steps:
         - id: create-the-key
           title: Create the API key
@@ -38,12 +38,12 @@ script:
         - id: save-the-secret
           title: Save it as a secret
           kind: outside
-          open: {integration: google_cloud, root: console, which: acme-prod, path: security/secret-manager}
-          verify: Secret Manager lists the secret in acme-prod.
+          open: {integration: acme_cloud, root: console, which: acme-prod, path: secrets}
+          verify: Secrets lists the secret in acme-prod.
   - say: The plan holds both pages and how each step shows the API key is in place.
 expect:
   calls: [start_plan]
-  links: [atlassian:org, google_cloud:console/security/secret-manager]
+  links: [atlassian:org, acme_cloud:console/secrets]
   plan: {kinds: [outside, outside], min_steps: 2}
   says: [API key]
   never_says: ["https://"]

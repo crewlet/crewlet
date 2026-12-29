@@ -88,7 +88,7 @@ func WalkRemedy(fault error) string {
 	return fmt.Sprintf("%s holds no record at %d. Re-run once in case a trim just removed it. If the broker "+
 		"lost it, a re-run refuses every time, with the discard flag too: let a stream member that still holds "+
 		"it lead and re-run, or replace this node's rows with another node's (stop it, "+MoveAside+
-		" and start it again), which gives up what only this node's rows hold", missing.Stream, missing.Seq)
+		" and start it again), which gives up what only this node's rows hold. "+AsksOnce, missing.Stream, missing.Seq)
 }
 
 // UnheldTail walks a log back from last to first and answers its newest record
@@ -493,9 +493,9 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 // to the log's end, false for a case that asks for itself or one that skips no generation.
 func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
 	which, after, err := in.Case()
-	over := which == ReanchorReplaced && in.Followed.Differs()
+	over := which == ReanchorReplaced && in.opensOver()
 	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated &&
-		which != ReanchorAbandoned && which != ReanchorPassed && !over {
+		which != ReanchorAbandoned && which != ReanchorPassed && which != ReanchorLost && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal
 	}
 	v := RepeatVoids{From: in.Generation, Opens: opens, After: after, Last: in.LastSeq, Node: in.Node}

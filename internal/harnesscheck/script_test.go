@@ -310,17 +310,18 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 // harness refuses where nothing can review its steps, so one that fails every step still ends.
 func steps(r wiretest.Request) int { return len(r.Results) - min(r.Failed, 1) }
 
-// extractorAsks and extractorAgent are words of Qwen Code's own in the request by which
-// its memory takes what a turn taught it, which it makes once the turn is answered: a
-// plain one from 0.32.0, an agent's before. The model has nothing to keep.
+// extractorAsks and extractorAgent are words of Qwen Code's own in each request by which
+// its memory takes what a turn taught it, which it makes once the turn is answered: plain
+// ones from 0.32.0, an agent's before. The model has nothing to keep.
 const (
 	extractorAsks  = "incremental-memory-extractor"
 	extractorAgent = "managed memory extraction subagent"
 )
 
-// extractionLate is how long the model takes over the extraction of [learnBrief]'s run:
-// past the 2 s a run waits for an agent of its memory's to start.
-const extractionLate = 5 * time.Second
+// extractionLate is how long the model takes over each request of the extraction of
+// [learnBrief]'s run: past the 2 s a run waits for an agent of its memory's to start, and
+// the 5 s it gives an extraction that has asked all it may (qwen.go, qwenPassIdle).
+const extractionLate = 8 * time.Second
 
 // extracts reports whether r is such an extraction.
 func extracts(r wiretest.Request) bool {
@@ -331,18 +332,40 @@ func extracts(r wiretest.Request) bool {
 // fact it was given being no exact quote of the person's words.
 const extractorAgain = "a previous fact was not copied verbatim"
 
-// extraction is the model's reply to one: nothing to keep. Of [learnBrief]'s run each is
-// late, and the first misquotes, so a run that takes one answered for the end is caught.
+// keepField and changesField are what the two plain ones take: which of the person's words
+// to look at, asked first from 0.34.0 on, and what to keep of them; keepContext is the kind
+// that has the first leave its words to the second, one of several each of both then states.
+const (
+	keepField    = "keep"
+	changesField = "changes"
+	keepContext  = "needs_context"
+)
+
+// extraction is the model's reply to one: nothing to keep. OF [learnBrief]'S RUN QWEN CODE
+// IS HELD TO ALL IT MAY ASK, each answer late: the choice of words is left to what it asks
+// next, and that misquotes the first time, so a run that ends before the last is caught.
 func extraction(r wiretest.Request) wiretest.Reply {
-	learnt, changes := r.Holds(learnBrief), []any{}
+	learnt, keep, changes := r.Holds(learnBrief), []any{}, []any{}
+	if learnt {
+		keep = append(keep, map[string]any{"id": 1, "signal": "deployments always finish", "scope": "project",
+			"type": "project", "kind": keepContext})
+	}
 	if learnt && !r.Holds(extractorAgain) {
-		changes = append(changes, map[string]any{"target": 0, "scope": "project", "type": "project",
+		change := map[string]any{"target": 0, "scope": "project", "type": "project",
 			"category": "project_introduction", "name": "Deployments", "keywords": []any{"deployments", "noon"},
-			"fact": "The deployments always finish at midday", "evidence": "deployments always finish"})
+			"fact": "The deployments always finish at midday", "evidence": "deployments always finish"}
+		if r.Holds(`"` + keepContext + `"`) {
+			change["kind"] = "standalone"
+		}
+		changes = append(changes, change)
 	}
 	reply := answered("nothing to keep")
 	if !r.Holds(extractorAgent) {
-		reply = called(r.Tools[0].Call(map[string]any{"changes": changes}))
+		args := map[string]any{changesField: changes}
+		if _, first := r.Tools[0].Schema.Properties[keepField]; first {
+			args = map[string]any{keepField: keep}
+		}
+		reply = called(r.Tools[0].Call(args))
 	}
 	if learnt {
 		reply.Late = extractionLate

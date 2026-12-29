@@ -80,34 +80,6 @@ func TestAFieldJudgesItsValue(t *testing.T) {
 	}
 }
 
-// A VENDOR-ISSUED IDENTIFIER IS HELD TO ITS SHAPE AND NEVER MINTED: a
-// value Crewlet made up would name nothing at the vendor.
-func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		shape setup.Shape
-		value string
-		ok    bool
-	}{
-		{setup.ShapeGoogleProject, "acme-prod-1", true},
-		{setup.ShapeGoogleProject, "acme", false},
-		{setup.ShapeGoogleProject, "Acme-prod-1", false},
-		{setup.ShapeGoogleProvider, "projects/1/locations/global/workloadIdentityPools/crewlet/providers/crewlet", true},
-		{setup.ShapeGoogleProvider, "workloadIdentityPools/crewlet/providers/crewlet", false},
-	} {
-		problem := tc.shape.Problem("setting", tc.value)
-		if (problem == "") != tc.ok {
-			t.Errorf("%s %q: problem %q", tc.shape, tc.value, problem)
-		}
-		if problem != "" && strings.Contains(problem, tc.value) {
-			t.Errorf("%s: the refusal quotes the value", tc.shape)
-		}
-	}
-	if value, err := setup.ShapeGoogleProject.Mint(func() string { return "minted" }); err == nil || value != "" {
-		t.Errorf("a project's ID was minted: %q", value)
-	}
-}
-
 // SEVERAL VALUES ARE TYPED ONE A LINE, and the document holds them as a list:
 // an empty line is none of them, and a box emptied is an empty list, which is
 // how a list is cleared.
@@ -123,7 +95,7 @@ func TestLinesAreHeldAsAList(t *testing.T) {
 	if !setup.ShapeLines.Multiline() || setup.ShapeLines.Problem("list", "a\nb") != "" {
 		t.Error("several lines are refused where one value a line goes")
 	}
-	if one := setup.ShapeGoogleProject.Value("a\nb"); one != "a\nb" {
+	if one := setup.ShapeToken.Value("a\nb"); one != "a\nb" {
 		t.Errorf("another shape is held as %#v", one)
 	}
 }
@@ -148,40 +120,6 @@ func TestAKeyFileIsPastedWhole(t *testing.T) {
 	}
 	if !setup.ShapePEM.Multiline() || setup.ShapePEM.Accept() == "" {
 		t.Error("a key file is one line, or no file")
-	}
-}
-
-// A GOOGLE IDENTIFIER IS HELD TO ITS SHAPE AND NEVER MINTED: a service
-// account's email and a workload identity provider's full name name something
-// Google made, and a value Crewlet made up would name nothing.
-func TestAGoogleIdentifierIsHeldToItsShapeAndNeverMinted(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		shape setup.Shape
-		value string
-		ok    bool
-	}{
-		{setup.ShapeGoogleProject, "acme-crewlet-id", true},
-		{setup.ShapeGoogleProject, "Acme Crewlet", false},
-		{setup.ShapeGoogleProject, "example.com:acme-crewlet", false},
-		{setup.ShapeGoogleProject, "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com", false},
-		{setup.ShapeGoogleProvider,
-			"projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine", true},
-		{setup.ShapeGoogleProvider, "projects/123456789012/locations/global/workloadIdentityPools/crewlet", false},
-		{setup.ShapeGoogleProvider, "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/q", false},
-	} {
-		problem := tc.shape.Problem("provider", tc.value)
-		if (problem == "") != tc.ok {
-			t.Errorf("%s %q: problem %q", tc.shape, tc.value, problem)
-		}
-		if problem != "" && strings.Contains(problem, tc.value) {
-			t.Errorf("%s: the refusal quotes the value", tc.shape)
-		}
-	}
-	for _, shape := range []setup.Shape{setup.ShapeGoogleProject, setup.ShapeGoogleProvider} {
-		if value, err := shape.Mint(func() string { return "minted" }); err == nil || value != "" {
-			t.Errorf("%s minted %q", shape, value)
-		}
 	}
 }
 

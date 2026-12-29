@@ -253,7 +253,7 @@ func unread(named func(map[string]string, Called) string) func(map[string]string
 }
 
 // ofIntegration names an integration's link by its name and what of it the link
-// opens ("Google Cloud setup").
+// opens ("SSH setup").
 func ofIntegration(what string) func(map[string]string, Called) string {
 	return func(p map[string]string, c Called) string { return c.integration(p) + what }
 }

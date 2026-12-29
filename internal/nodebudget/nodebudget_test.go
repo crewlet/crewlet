@@ -177,7 +177,7 @@ func TestANodeCountsTheProcessItsEngineRunsBelow(t *testing.T) {
 // it out of Outside, or of Kept.
 func TestANodeCountsItsModulesPrograms(t *testing.T) {
 	t.Parallel()
-	const memory = int64(8) << 30
+	const memory = int64(16) << 30 // at half of it the boxes would be at their floor beside them
 	n := seatsNode(4, "claude-code")
 	without := n.Of(memory, 0)
 	n.Programs = true
@@ -557,8 +557,10 @@ func TestANodeKeepsTheReadingsFloorBesideItsFirstSet(t *testing.T) {
 				}
 				bare := at
 				bare.ReadingBudget = 0
-				if grew := l.Runtime - bare.MemoryPools(memory)*10/9; grew < nodebudget.ReadingsFloorLine()-1 ||
-					grew > nodebudget.ReadingsFloorLine()+1 {
+				// The half of the pools and the ninths of the line are rounded down over the whole
+				// sum, so the floor can take two bytes more in it than on its own.
+				if grew := l.Runtime - bare.MemoryPools(memory)*10/9; grew < nodebudget.ReadingsFloorLine() ||
+					grew > nodebudget.ReadingsFloorLine()+2 {
 					t.Errorf("%d GiB: the readings' floor takes %d of the runtime's line, want "+
 						"ReadingsFloorLine %d", memory/gib, grew, nodebudget.ReadingsFloorLine())
 				}

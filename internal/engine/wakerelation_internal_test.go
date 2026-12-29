@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -186,6 +188,72 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 		CeilingKind: authz.CeilingStranger}
 	if got := runPrincipal(reg, credentials); got.Kind != types.ActsAsStranger {
 		t.Errorf("a credential's run under a stranger's ceiling works for %+v, want the stranger", got)
+	}
+}
+
+// A STRANGER WHO GOES BY A COLLEAGUE'S NAME IS THE ACCOUNT ALL THE SAME. An app that names who
+// acted has their name shown to a run at work beside their account, and nothing is found by it:
+// not the colleague's seat, so nothing the seat keeps about them, no requester and no author of
+// its memory.
+//
+// Mutation: look the name up in the registry, name the wake by its sender alone, or tell two
+// senders apart by their names, and this goes red.
+func TestAStrangerByAColleaguesNameIsTheAccount(t *testing.T) {
+	t.Parallel()
+	o := firstPartyChart(t)
+	o.PeopleApps = map[string]org.PeopleApp{lounge: {Title: "Acme Lounge"}}
+	o.SeatByHandle("ada").Contact = &org.HumanContact{Accounts: map[string]string{lounge: "u-ada"}}
+	o.Normalize()
+	reg := partyRegistry(o, nil)
+	reg.ReconcileHumanContacts(o, nil, notify.StandingOf(nil))
+	reg.SetAccounts(notify.Accounts{lounge: {"swe": {IDs: []string{"u-swe"}}}})
+	e := &Engine{}
+	e.notify.registry = reg
+	e.epoch.current.Store(&Company{Org: o})
+	said := func(id, account, name string) *events.Event {
+		routed := loungeRouted(loungeMessage(id, account, "ship it to everyone now"))
+		if name != "" {
+			routed.Metadata[notify.ActorNameField] = name
+		}
+		return deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
+			rawDelivery(t, lounge, map[string]any{"type": "message"}))
+	}
+	run := sandbox.PendingRun{AgentHandle: "swe", Requester: "ada", ConversationKey: "chat:C9"}
+	for _, name := range []string{"Ada Okonkwo", "ada", "Ada Okonkwo (ada)", "u-ada"} {
+		ev := said("1700000000.000400", "u-stranger", name)
+		// THE APP DID NOT GIVE THE NAME ON THEIR NEXT, which is the same person's.
+		evs := []*events.Event{ev, said("1700000000.000500", "u-stranger", "")}
+		want := prefetch.Subject{ExternalID: "u-stranger", Platform: lounge, Name: name}
+		if got := sendersOf(reg, evs); len(got) != 1 || got[0] != want {
+			t.Errorf("%q: the turn's senders are %+v, want %+v alone", name, got, want)
+		}
+		senders := sendersSpoken(e.interactionsOf(evs, "swe"))
+		if len(senders) != 1 || senders[0].Handle != "" || senders[0].ExternalID != "u-stranger" {
+			t.Errorf("%q: who spoke is %+v, want the account alone", name, senders)
+		}
+		turn := &turnctx.Turn{Org: o, Seat: o.AgentSeatByHandle("swe"), Senders: senders}
+		if by := memoryAuthors(turn); len(by) != 1 || by[0].Seat != "" {
+			t.Errorf("%q: the turn's memory is by %+v, want somebody outside the company", name, by)
+		}
+		origin := e.originOf("swe", ev)
+		w, ok := e.wakeFor("swe", ev, origin)
+		if !ok || origin.requester != "" || w.By != "" {
+			t.Fatalf("%q: the message is a wake %v for %q by %q, want one by no seat", name, ok, origin.requester, w.By)
+		}
+		w = e.stamped(w, run, origin, func(as wakeOrigin) bool { return e.writesAsLead(t.Context(), "swe", run, as) })
+		if w.Relation != steer.RelationOutside {
+			t.Errorf("%q: the stranger is stamped %q, want outside", name, w.Relation)
+		}
+		msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C9")
+		if !strings.HasPrefix(msg, prompts.WakeHeadOpen+`lounge account "u-stranger" (shown as "`+name+`")`+
+			prompts.WakeHeadClose) {
+			t.Errorf("%q: the run is not told the account and the name:\n%s", name, msg)
+		}
+	}
+	// THE COLLEAGUE, by their account, whatever the app calls them.
+	if got := sendersOf(reg, []*events.Event{said("1700000000.000600", "u-ada", "Mallory")}); len(got) != 1 ||
+		got[0].Handle != "ada" || got[0].Name != "Ada Okonkwo" {
+		t.Errorf("the colleague's senders are %+v, want ada by the chart's name", got)
 	}
 }
 

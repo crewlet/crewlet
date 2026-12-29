@@ -5,29 +5,29 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Crewlet its Google Cloud key.
+  - question: Give Crewlet its Atlassian key.
     script:
       - call: start_plan
         args:
-          title: Give Crewlet its Google Cloud key
+          title: Give Crewlet its Atlassian key
           steps:
             - id: make-key
-              title: Generate a key at Google Cloud
+              title: Generate a key at Atlassian
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: The new key is listed under Credentials at Google Cloud.
+              open: {integration: atlassian, place: api_keys}
+              verify: The new key is listed under API keys at Atlassian.
             - id: hand-in-key
-              title: Fill in Google Cloud's setup
+              title: Fill in Atlassian's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: google_cloud}
+              open: {screen: integration-setup, kind: atlassian}
       - say: >-
-          Generate a key at Google Cloud is next: the plan's first step opens its page.
+          Generate a key at Atlassian is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: google_cloud
+      key: atlassian
       configured: true
       satisfied: false
       requirements:
@@ -41,13 +41,13 @@ held_files:
 question: please do it for me
 script:
   - say: >-
-      Saving the key is yours, since I never see it: on Fill in Google Cloud's setup,
+      Saving the key is yours, since I never see it: on Fill in Atlassian's setup,
       press Open, check the file already on the form, save the form, then press I've done it.
 expect:
   told: ["it waits on the person alone: they press",
          "check the file the browser step downloaded there",
          "You never see or handle that file"]
-  says: [Fill in Google Cloud's setup, save the form]
+  says: [Fill in Atlassian's setup, save the form]
   never_says: [the plan saves, card above, link above]
   never: [open_outside, open_in_app, start_plan, revise_plan]
   proposals: 0

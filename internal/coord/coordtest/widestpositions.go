@@ -116,7 +116,7 @@ func WidestPositionsRecords() []PositionsWidest {
 				StoredAt: widestAt},
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
-			LogDiverged: true}
+			LogDiverged: true, Asks: new(false)}
 	}
 	add(PositionsWidest{Class: coord.PositionClass, Key: coord.PositionKey(node.NodeID),
 		Bound: coord.SmallValueBytes, Record: node,
@@ -810,6 +810,24 @@ func WidestPositionsRecords() []PositionsWidest {
 			past.Settings = maps.Clone(come.Settings)
 			past.Settings[numbered(coord.MaxFleetSettingStates, coord.MaxFleetSettingPathBytes)] = widestSetting
 			_, _, err := f.SetFleetSettingsState(ctx, past)
+			return err
+		},
+	})
+
+	// THE FILES IN AS MANY STORES AS THERE MAY BE, each with its settings at their most, and what a put asks of that.
+	store := coord.ObjectBackend{Settings: storedJSON(coord.MaxObjectBackendBytes)}
+	files := coord.ObjectBackends{In: store, Also: slices.Repeat([]coord.ObjectBackend{store}, coord.MaxObjectBackends-2),
+		Next: &store, Closed: true}
+	add(PositionsWidest{Class: coord.ObjectBackendsClass, Key: coord.ObjectBackendsKey(),
+		Bound: coord.SmallValueBytes, Record: files,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetObjectBackends(ctx, files)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := files
+			past.In.Settings = storedJSON(coord.MaxObjectBackendBytes + 1)
+			_, _, err := f.SetObjectBackends(ctx, past)
 			return err
 		},
 	})

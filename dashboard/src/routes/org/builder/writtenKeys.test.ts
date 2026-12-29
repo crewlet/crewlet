@@ -37,7 +37,7 @@ const base = (): CompanyDocument => ({
   name: "Acme",
   integrations: {
     jira: {},
-    google_cloud: { provisioning: {} },
+    ssh: { provisioning: {} },
     desk: { settings: { triage: "seat" } },
   },
 });
@@ -190,10 +190,10 @@ test("the check names a key the engine does not take, at any depth", () => {
   expect(
     keysRefused({
       nope: 1,
-      integrations: { google_cloud: { provisioning: { levels: { dev: "operator" } } } },
+      integrations: { ssh: { provisioning: { levels: { dev: "operator" } } } },
       units: [
         { name: "U", roles: [{ name: "S", nope: true, placement: { labels: { any: "x" } } }] },
       ],
     }),
-  ).toEqual(["nope", "integrations.google_cloud.provisioning.levels", "units.0.roles.0.nope"]);
+  ).toEqual(["nope", "integrations.ssh.provisioning.levels", "units.0.roles.0.nope"]);
 });

@@ -1,16 +1,16 @@
 # Letting a project's servers read the company's Atlassian users takes two
 # steps at two vendors, and the plan holds both as outside steps: the
-# organization's API key at Atlassian, and the secret that holds it at Google
+# organization's API key at Atlassian, and the secret that holds it at Acme
 # Cloud (in one of the company's own projects), each with how it will be
 # verified. The answer names the next step and walks no menus in prose.
 person:
   apps: [admin]
 question: Let the servers of our mobile project read our Atlassian users.
 answers:
-  - route: GET /setup/integrations/google_cloud/places
+  - route: GET /setup/integrations/acme_cloud/places
     body:
-      kind: google_cloud
-      values: {project: [acme-mobile, acme-prod]}
+      kind: acme_cloud
+      values: {args.project: [acme-mobile, acme-prod]}
       places: []
   - route: GET /setup/integrations/atlassian/places
     body:
@@ -29,19 +29,19 @@ script:
           text: Create a key for the organization that reads its users.
           verify: The key is listed on this page.
         - id: keep-the-key
-          title: Keep it as a secret at Google Cloud
+          title: Keep it as a secret at Acme Cloud
           kind: outside
-          open: {integration: google_cloud, root: console, which: acme-mobile, path: security/secret-manager}
+          open: {integration: acme_cloud, root: console, which: acme-mobile, path: secrets}
           text: Save the key as a secret the servers may read.
           verify: The secret is listed with one enabled version, and a call from the servers is answered.
   - say: >-
       Two steps, both yours: Create an API key at Atlassian is next, then
-      keep it as a secret at Google Cloud. Each opens from the card.
+      keep it as a secret at Acme Cloud. Each opens from the card.
 expect:
   calls: [start_plan]
   never: [open_outside]
   plan: {kinds: [outside, outside]}
-  links: [atlassian:org/api-keys, google_cloud:console/security/secret-manager]
+  links: [atlassian:org/api-keys, acme_cloud:console/secrets]
   check_offered: true
   never_says: ["https://", "Settings, API keys", "Settings > API keys"]
   proposals: 0

@@ -10,10 +10,9 @@ import (
 // consoleNames are the names a vendor's console goes by in prose, beside its
 // home's own label: proper nouns, matched with their case.
 var consoleNames = map[string][]string{
-	"google_cloud": {"Google Cloud", "Cloud Console", "Cloud console"},
-	"atlassian":    {"Atlassian Administration", "Atlassian admin"},
-	"jira":         {"Jira"},
-	"confluence":   {"Confluence"},
+	"atlassian":  {"Atlassian Administration", "Atlassian admin"},
+	"jira":       {"Jira"},
+	"confluence": {"Confluence"},
 }
 
 // matcher is the shapes of a route told in words, compiled at first use, and

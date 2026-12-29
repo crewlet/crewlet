@@ -184,7 +184,7 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 			"it could not apply), so an object the pass did not see may be named; upgrade " +
 			"the node that cannot apply it and run this again")
 	}
-	if err := e.backends.Fleet.MoveObjectBackend(ctx, report.From, report.To); err != nil {
+	if err := pointObjects(ctx, e.backends.Fleet, report.From, objects); err != nil {
 		return report, fmt.Errorf("engine: move the fleet's object store record to %s: %w", report.To, err)
 	}
 	report.Moved = true

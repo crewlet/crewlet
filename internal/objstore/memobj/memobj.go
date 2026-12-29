@@ -11,6 +11,7 @@ package memobj
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -167,7 +168,10 @@ func (b *Backend) ListRange(ctx context.Context, after, through string, visit fu
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := visit(info); err != nil {
+		switch err := visit(info); {
+		case errors.Is(err, objstore.ErrEnough):
+			return nil
+		case err != nil:
 			return err
 		}
 	}
