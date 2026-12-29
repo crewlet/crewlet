@@ -13,11 +13,12 @@ import (
 
 // human returns a minimal valid human seat, with mutators applied.
 func human(mutate ...func(*Role)) *Role {
+	contact := atHub("acc-human", "")
 	r := &Role{
 		Name:    "Sarah Chen",
 		Kind:    KindHuman,
 		Email:   "sarah@example.com",
-		Contact: &HumanContact{Accounts: map[string]string{"hub": "acc-human"}},
+		Contact: &contact,
 	}
 	for _, m := range mutate {
 		m(r)
@@ -341,7 +342,7 @@ func TestNamelessSeatIsRejected(t *testing.T) {
 }
 
 // atHub is a contact with an account at a connected app whose module says that a
-// login has no case, beside one at an app that issues opaque ids.
+// login has no case, beside one at an app that knows people by an id.
 func atHub(id, login string) HumanContact {
 	return HumanContact{Accounts: map[string]string{"desk": id, "hub": login},
 		apps: map[string]PeopleApp{"desk": {Title: "Desk"}, "hub": {Title: "Hub", IgnoreCase: true}}}
@@ -488,7 +489,7 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 			t.Parallel()
 			got := reached(c.ResolvedIdentities(tc.env))
 			if !slices.Equal(got, []string{"desk U1"}) {
-				t.Errorf("ResolvedIdentities() = %v, want only the desk's", got)
+				t.Errorf("ResolvedIdentities() = %v, want only the account whose id is written", got)
 			}
 		})
 	}

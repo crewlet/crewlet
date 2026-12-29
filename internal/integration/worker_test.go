@@ -289,7 +289,7 @@ func TestUnreadableStoreReconcilesNothing(t *testing.T) {
 // current one.
 func TestAFaultIsAWaitAndDropsStaleFindings(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	r := &fakeReconciler{kind: KindSSH, err: errors.New("ssh: no answer from the host")}
+	r := &fakeReconciler{kind: KindSSH, err: errors.New("the app answered 502")}
 	store := newStore(State{
 		Kind:      KindSSH,
 		Findings:  []Finding{{Kind: FindingGrantShort, Subject: "ceo"}},
@@ -325,7 +325,7 @@ func TestSettlingResetsAttemptsAndClearsTheFault(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	r := &fakeReconciler{kind: KindSSH}
 	store := newStore(State{
-		Kind: KindSSH, Attempts: 7, LastError: "ssh: no answer from the host",
+		Kind: KindSSH, Attempts: 7, LastError: "the app answered 502",
 	})
 
 	at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
@@ -613,7 +613,7 @@ func TestATearingDownSurfaceIsTornDownRatherThanReconciled(t *testing.T) {
 func TestAFailedTeardownKeepsTheRowAndRetries(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	r := &fakeReconciler{kind: KindSSH}
-	d := &fakeDisconnector{err: errors.New("ssh: the host refused")}
+	d := &fakeDisconnector{err: errors.New("403 removing the webhook")}
 	store := newStore(State{Kind: KindSSH, Disconnecting: true})
 
 	w := at(t, now, store, nil, Registration{Reconciler: r, Disconnector: d})
@@ -729,7 +729,7 @@ func TestAnAppliedRevisionBringsTheTickForward(t *testing.T) {
 	waitForPasses(t, r, 2)
 
 	// AND ONE OPERATOR ACTION IS ONE PASS. The setup dialog writes one
-	// request per surface, so saving one integration can apply three revisions in a
+	// request per surface, so a save of three applies three revisions in a
 	// row; a tick each would ask three third-party apps three times for one
 	// press of Save.
 	before := r.count()
@@ -996,17 +996,8 @@ func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 	first := &fakeReconciler{kind: KindSSH}
 	second := &fakeReconciler{kind: "desk"}
 
-	w, err := New(Options{
-		Registrations: []Registration{{Reconciler: first}},
-		Connections: func([]State) []Registration {
-			return []Registration{{Reconciler: second, Module: "desk"}}
-		},
-		Store: newStore(), ClaimDuty: claim,
-		Now: func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	w := at(t, now, newStore(), claim, Registration{Reconciler: first})
+	w.connections = func([]State) []Registration { return []Registration{{Reconciler: second, Module: "desk"}} }
 	w.Tick(context.Background())
 
 	if first.count() != 1 {

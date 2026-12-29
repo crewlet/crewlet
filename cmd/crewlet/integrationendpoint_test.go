@@ -26,7 +26,7 @@ import (
 // own cases; only the wiring can hand it the wrong address. Both directions.
 func TestARegistrationIsJudgedAgainstTheVendorsAddress(t *testing.T) {
 	t.Parallel()
-	// A SURFACE TO HAVE A ROW. The engine is not started, so no pass points
+	// A CONNECTION TO HAVE A ROW. The engine is not started, so no pass points
 	// it back.
 	e := testEngineWith(t, engine.Options{Company: moduletest.CompanyAtDesk(t, companyYAML)})
 

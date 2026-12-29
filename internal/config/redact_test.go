@@ -41,8 +41,7 @@ providers:
         env: {REGISTRY_TOKEN: setup-env-literal}
 integrations:
   ssh:
-    provisioning:
-      certificate_authority: "${SSH_AUTHORITY}"
+    provisioning: {certificate_authority: "${SSH_CA}"}
 mcp_servers:
   - name: notion
     command: notion-mcp
@@ -68,6 +67,13 @@ func credentialCompany(t *testing.T) *Company {
 		t.Fatalf("parse: %v", err)
 	}
 	return cfg
+}
+
+// setAPIKey writes the key of [credentialDoc]'s one model.
+func setAPIKey(c *Company, key string) {
+	entry := c.Providers.LLM["zulu"]
+	entry.Auth.APIKey = key
+	c.Providers.LLM["zulu"] = entry
 }
 
 func TestNoLiteralCredentialSurvivesRedaction(t *testing.T) {
@@ -100,7 +106,7 @@ func TestAReferenceIsNotACredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reference := range []string{"${ROTATED_KEY}", "${SSH_AUTHORITY}"} {
+	for _, reference := range []string{"${ROTATED_KEY}", "${SSH_CA}"} {
 		if !strings.Contains(string(blob), reference) {
 			t.Errorf("the redacted config lost the reference %q", reference)
 		}
@@ -239,8 +245,8 @@ func TestAnEmptyCredentialStaysEmpty(t *testing.T) {
 	// facts. Masking an empty one would let a round trip turn the first
 	// into the second.
 	cfg := credentialCompany(t)
-	cfg.Integrations.SSH.Provisioning.CertificateAuthority = ""
-	if got := cfg.Redact().Integrations.SSH.Provisioning.CertificateAuthority; got != "" {
+	setAPIKey(cfg, "")
+	if got := cfg.Redact().Providers.LLM["zulu"].Auth.APIKey; got != "" {
 		t.Errorf("an empty credential redacted to %q", got)
 	}
 }
@@ -346,25 +352,21 @@ func TestARealChangeToACredentialIsKept(t *testing.T) {
 	// old one — which would make rotation through this surface impossible.
 	original := credentialCompany(t)
 	edited := original.Redact()
-	zulu := edited.Providers.LLM["zulu"]
-	zulu.Auth.APIKey = "a-new-key"
-	edited.Providers.LLM["zulu"] = zulu
+	setAPIKey(edited, "sk-a-new-key")
 	edited.RestoreRedacted(original)
-	if got := edited.Providers.LLM["zulu"].Auth.APIKey; got != "a-new-key" {
+	if got := edited.Providers.LLM["zulu"].Auth.APIKey; got != "sk-a-new-key" {
 		t.Errorf("api key = %q, want the caller's new value", got)
 	}
 }
 
 func TestAClearedCredentialStaysCleared(t *testing.T) {
 	t.Parallel()
-	// Removing a credential is a real operation — disabling an
-	// integration's write access without deleting the block. Restoring it
-	// would make that impossible and look like the API ignored the edit.
+	// Removing a credential is a real operation: an entry left to sign in
+	// from its harness's own variable. Restoring it would make that
+	// impossible and look like the API ignored the edit.
 	original := credentialCompany(t)
 	edited := original.Redact()
-	zulu := edited.Providers.LLM["zulu"]
-	zulu.Auth.APIKey = ""
-	edited.Providers.LLM["zulu"] = zulu
+	setAPIKey(edited, "")
 	edited.RestoreRedacted(original)
 	if got := edited.Providers.LLM["zulu"].Auth.APIKey; got != "" {
 		t.Errorf("api key = %q, want the clearing honoured", got)

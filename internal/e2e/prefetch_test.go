@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -113,16 +114,20 @@ func searchesOf(t *testing.T, n *node) []string {
 }
 
 // wakeWithPointer publishes a trigger that only NAMES what changed, from the
-// founder by her seat, so the turn is worked for somebody the company knows (a
-// sender it cannot place is a stranger, for whom an agent uses no app: ADR-0109).
+// founder, as the company's own chat names her, so the turn is worked for
+// somebody the company knows (a vendor's sender it cannot place is a stranger,
+// for whom an agent uses no app: ADR-0109).
 func wakeWithPointer(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "PR !42 got a comment"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "memo", SourceEventType: "message",
-		Writer: notify.FirstPartyWriter(iam.ActorHuman, janeSeat, nil, nil), Sender: "Jane Doe", Subject: "Add the rate limiter",
+		NotificationSource: chatlet.Source, SourceEventType: "message",
+		Sender: "Jane Doe", Writer: byFounder(), Subject: "Add the rate limiter",
 		Body: body, SalientBody: &body,
-		Metadata: map[string]string{notify.ChannelKindField: string(types.ChannelDM)},
+		Metadata: map[string]string{
+			notify.ActorField:       janeSeat,
+			notify.ChannelKindField: string(types.ChannelDM),
+		},
 	}, events.TraceContext{})
 	if err := n.engine.Backends().Queue.Publish(t.Context(),
 		seatInbox(t, n, handle), ev); err != nil {

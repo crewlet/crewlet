@@ -40,8 +40,6 @@ chat:
 roles:
   - name: Founder
     kind: human
-    contact:
-      accounts: {desk: acc-founder}
   - name: CEO
     handle: ceo
     llm: fast
@@ -59,7 +57,7 @@ mcp_servers:
     shared: false
     command: glab
     args: [mcp, serve]
-    env: {GITLAB_HOST: "${GITLAB_HOST}"}
+    env: {GITLAB_HOST: "${GITLAB_HOST}", GITLAB_TOKEN: "${GITLAB_TOKEN}"}
 `
 
 func TestCompanyRoundTripsThroughYAML(t *testing.T) {
@@ -74,7 +72,7 @@ func TestCompanyRoundTripsThroughYAML(t *testing.T) {
 	// A resolved secret in an export is the leak that keeping references
 	// verbatim exists to prevent.
 	for _, ref := range []string{
-		"${ANTHROPIC_API_KEY}", "${OPENAI_API_KEY}", "${GITLAB_HOST}",
+		"${ANTHROPIC_API_KEY}", "${OPENAI_API_KEY}", "${GITLAB_HOST}", "${GITLAB_TOKEN}",
 	} {
 		if !strings.Contains(string(encoded), ref) {
 			t.Fatalf("the export lost %s:\n%s", ref, encoded)

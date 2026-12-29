@@ -960,15 +960,18 @@ func probeAt(t *testing.T, srv *httptest.Server, method, path string) (int, map[
 	return res.StatusCode, body
 }
 
-// wakeWithMessage publishes a substantive trigger the founder wrote.
+// wakeWithMessage publishes a substantive trigger that the founder wrote.
 func wakeWithMessage(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "can you send the weekly numbers, plainly, no preamble"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "memo", SourceEventType: "message",
-		Writer: notify.FirstPartyWriter(iam.ActorHuman, janeSeat, nil, nil), Sender: "Jane Doe", Subject: "weekly numbers",
+		NotificationSource: chatlet.Source, SourceEventType: "message",
+		Sender: "Jane Doe", Writer: byFounder(), Subject: "weekly numbers",
 		Body: body, SalientBody: &body,
-		Metadata: map[string]string{notify.ChannelKindField: string(types.ChannelDM)},
+		Metadata: map[string]string{
+			notify.ActorField:       janeSeat,
+			notify.ChannelKindField: string(types.ChannelDM),
+		},
 	}, events.TraceContext{})
 	if err := n.engine.Backends().Queue.Publish(t.Context(),
 		seatInbox(t, n, handle), ev); err != nil {

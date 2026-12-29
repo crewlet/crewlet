@@ -186,7 +186,7 @@ var categories = map[string]placement{
 	"code_repair_requested": {"lifecycle", RateAuthenticated},
 	// A node a person told to restart, to drain or to start.
 	"node_ordered": {"lifecycle", RateAuthenticated},
-	// What the whole fleet has one value of, changed by a person. NOT FED: see [unfed].
+	// What the whole fleet has one value of, changed by a person, or by the engine once a server is gone. NOT FED: see [unfed].
 	"fleet_settings_changed": {"lifecycle", RateAuthenticated},
 	// A backup a node took by itself, or failed to, and its test restore of one:
 	// the ENGINE's, on its own schedule, and NOT FED: see [unfed].

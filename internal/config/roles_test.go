@@ -147,9 +147,8 @@ roles:
 	if seat.Project != "ENGP" {
 		t.Fatalf("project = %q", seat.Project)
 	}
-	// The identity this seat did NOT author must stay empty: the two are
-	// read from separate blocks, and a seat that names one must not come
-	// out carrying the other from somewhere else.
+	// The identity this seat did NOT author must stay empty: a seat that
+	// names a project must not come out carrying a space from somewhere else.
 	if seat.Space != "" {
 		t.Fatalf("a seat that named no space got %q", seat.Space)
 	}
@@ -568,11 +567,12 @@ func TestPlacementAndTheNodeBlockAgreeOnEveryShape(t *testing.T) {
 //
 // Organization builds a seat from the authored role and normalises it in
 // place. The contact rode along as the SAME pointer, so every read rewrote the
-// document's contact — padded ids trimmed under the reader — and two reads at once raced on it.
+// document's contact — padded ids trimmed under the reader — and two reads at
+// once raced on it.
 func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	t.Parallel()
-	c, err := ParseCompany([]byte("name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-		"    contact: {accounts: {desk: \" acc-sarah \"}}\n"))
+	c, err := parsed(t, "name: Acme\n"+onVendorChat+"roles:\n  - name: Sarah\n    kind: human\n"+
+		"    contact: {accounts: {lounge: \" acc-sarah \"}}\n")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -582,12 +582,12 @@ func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	}
 	var got string
 	for role := range o.AllRoles() {
-		got = role.Contact.Accounts["desk"]
+		got = role.Contact.Accounts["lounge"]
 	}
 	if got != "acc-sarah" {
 		t.Errorf("the seat's account = %q, want it normalised", got)
 	}
-	if authored := c.Roles[0].Contact.Accounts["desk"]; authored != " acc-sarah " {
+	if authored := c.Roles[0].Contact.Accounts["lounge"]; authored != " acc-sarah " {
 		t.Errorf("the authored account = %q: reading the org rewrote the document", authored)
 	}
 }

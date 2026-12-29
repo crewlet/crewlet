@@ -159,7 +159,7 @@ func acmeLog(t *testing.T) *atlasLog {
 		}
 		return c
 	}
-	ada, cf := atlas.PersonSource("ada"), atlas.IntegrationSource("desk")
+	ada, desk := atlas.PersonSource("ada"), atlas.IntegrationSource("desk")
 	agent := atlas.AgentSource("sre", "turn-1", atlas.EvidenceNone)
 	hours := func(n int) time.Time { return atlasNow.Add(-time.Duration(n) * time.Hour) }
 	log := &atlasLog{}
@@ -175,8 +175,8 @@ func acmeLog(t *testing.T) *atlasLog {
 	add("l3", hours(3), false, ok(atlas.Says(atlasRepo, atlas.FactPurpose, "The API's code", ada, hours(3))))
 	add("l4", hours(50), false, ok(atlas.Exists(atlasCheckout, ada, hours(50))))
 	add("l5", hours(49), false, ok(atlas.Relates(atlasCheckout, atlas.RelationBuiltFrom, atlasRepo, ada, hours(49))))
-	add("l6", hours(20*24), false, ok(atlas.Exists(atlasWWW, cf, hours(20*24))))
-	add("l7", hours(5), true, ok(atlas.Relates(atlasWWW, atlas.RelationFrontedBy, atlasAccount, cf, hours(20*24))))
+	add("l6", hours(20*24), false, ok(atlas.Exists(atlasWWW, desk, hours(20*24))))
+	add("l7", hours(5), true, ok(atlas.Relates(atlasWWW, atlas.RelationFrontedBy, atlasAccount, desk, hours(20*24))))
 	add("l8", hours(1), false, ok(atlas.Exists(atlasGuess, agent, hours(1))))
 	return log
 }
@@ -189,12 +189,13 @@ func atlasSources(code queries.CodeSource) queries.Sources { return atlasSources
 // atlasSourcesWith is acme's atlas with log as its own log, nil for a node
 // that reaches none.
 func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
+	company := atlasCompany()
 	return queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Now:  func() time.Time { return atlasNow },
 		Code: code,
 		Atlas: &builtin.AtlasDeps{
 			Settings: func(context.Context) (builtin.AtlasSettings, bool) {
-				return builtin.AtlasSettings{Company: atlasCompany(), Revision: "r9",
+				return builtin.AtlasSettings{Company: company, Revision: "r9",
 					Deployment: derive.Deployment{APIAddress: "https://crewlet.acme.example"}}, true
 			},
 			Log:     func(context.Context) (builtin.AtlasLogReads, bool) { return log, log != nil },
@@ -218,7 +219,7 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 
 // atlasDesk is acme's sources as the coordination store holds them: its
 // servers read with one part refused, the desk read whole and asked for
-// again, the cloud's last read failed, and two other connections never read.
+// again, the cloud's last read failed, and the shelf and a second meter never read.
 type atlasDesk struct{}
 
 func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
@@ -235,8 +236,8 @@ func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 			Scopes:         []collect.Scope{{ID: "web-1", LastReadAt: read}, {ID: "web-2", Unread: 1}}},
 	}
 	asked := map[integration.Kind]collect.Request{"desk": {RequestedAt: now.Add(-time.Minute), By: "ada"}}
-	return titled(collect.Describe([]integration.Kind{"desk", "cloud",
-		"desk_eu", integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
+	return titled(collect.Describe([]integration.Kind{"desk", "cloud", "shelf",
+		integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
 }
 
 // titled names the module's connection among r's sources, as the engine does.
@@ -348,7 +349,7 @@ func entryID(k atlas.Kind, key string) string { return atlas.MustRef(k, key).ID(
 // is every holder's, as the Models screen is.
 func TestTheAtlasIsNeverAWayRoundAnotherPermission(t *testing.T) {
 	t.Parallel()
-	cf := entryID(atlas.KindAccount, "desk")
+	desk := entryID(atlas.KindAccount, "desk")
 	model := entryID(atlas.KindModel, "llm/main")
 	member := atlasCode()
 	s := atlasSources(member)
@@ -357,7 +358,7 @@ func TestTheAtlasIsNeverAWayRoundAnotherPermission(t *testing.T) {
 		entry, _ := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": id})["entry"].(map[string]any)
 		return listOf(t, entry["signals"])
 	}
-	if got := signals(ctx, s, cf); len(got) != 0 {
+	if got := signals(ctx, s, desk); len(got) != 0 {
 		t.Errorf("a member read an integration's standing: %v", got)
 	}
 	if got := signals(ctx, s, model); len(got) != 1 || got[0]["alarm"] != string(statelog.KindLLMSignInRefused) {
@@ -377,7 +378,7 @@ func TestTheAtlasIsNeverAWayRoundAnotherPermission(t *testing.T) {
 	admin := atlasCode()
 	s = atlasSources(admin)
 	ctx = asAtlasReader(t, iam.GrantAdmin, iam.GrantGitlet)
-	if got := signals(ctx, s, cf); len(got) != 1 || got[0]["kind"] != string(atlas.SignalIntegrationBlocked) {
+	if got := signals(ctx, s, desk); len(got) != 1 || got[0]["kind"] != string(atlas.SignalIntegrationBlocked) {
 		t.Errorf("an administrator reads the desk's standing as %v", got)
 	}
 	answer = askAtlas(ctx, t, s, "atlas_entries", map[string]any{"kind": "repository"})
@@ -439,7 +440,7 @@ func rich(t *testing.T) atlas.View {
 		return c
 	}
 	ada, sre := atlas.PersonSource("ada"), atlas.AgentSource("sre", "turn-1", atlas.EvidenceCall)
-	cf, settings := atlas.IntegrationSource("desk"), atlas.SettingsSource("r9")
+	desk, settings := atlas.IntegrationSource("desk"), atlas.SettingsSource("r9")
 	db := atlas.MustRef(atlas.KindHost, "ssh/db-1")
 	svc := atlas.MustRef(atlas.KindService, "checkout-api")
 	tool := atlas.MustRef(atlas.KindToolServer, "mcp/tickets")
@@ -449,11 +450,11 @@ func rich(t *testing.T) atlas.View {
 		ok(atlas.Exists(db, settings, atlasNow)), address, ok(atlas.Denial(address, ada, atlasNow.Add(-time.Hour))),
 		depends, ok(atlas.Denial(depends, ada, atlasNow.Add(-time.Hour))),
 		ok(atlas.Exists(tool, settings, atlasNow)),
-		ok(atlas.Names(svc, atlas.RelationOwnedBy, atlas.ExternalSeat, "sre", cf, atlasNow)),
+		ok(atlas.Names(svc, atlas.RelationOwnedBy, atlas.ExternalSeat, "sre", desk, atlasNow)),
 		ok(atlas.Exists(svc, ada, atlasNow.Add(-2*time.Hour))),
 		ok(atlas.Says(svc, atlas.FactName, "Checkout", ada, atlasNow.Add(-2*time.Hour))),
-		ok(atlas.Says(svc, atlas.FactName, "Checkout API", cf, atlasNow.Add(-time.Hour))),
-		ok(atlas.Says(svc, atlas.FactEnvironment, "production", cf, atlasNow)),
+		ok(atlas.Says(svc, atlas.FactName, "Checkout API", desk, atlasNow.Add(-time.Hour))),
+		ok(atlas.Says(svc, atlas.FactEnvironment, "production", desk, atlasNow)),
 		ok(atlas.Says(db, atlas.FactPort, "5432", sre, atlasNow)),
 		ok(atlas.Names(svc, atlas.RelationOwnedBy, atlas.ExternalUnit, "payments", ada, atlasNow)),
 	}
@@ -484,8 +485,7 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	cutLog := acmeLog(t)
 	cutLog.cut = true
 	cutActivity := askAtlas(ctx, t, atlasSourcesWith(atlasCode(), cutLog), "atlas_activity", nil)
-	cf := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindAccount,
-		"desk")})
+	desk := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindAccount, "desk")})
 	model := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindModel, "llm/main")})
 	host := askAtlas(ctx, t, s, "atlas_entry", map[string]any{"id": entryID(atlas.KindHostname, "crewlet.acme.example")})
 	// A repository, whose visibility is a fact of its host and says which.
@@ -496,11 +496,11 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	review := askAtlas(ctx, t, s, "atlas_review", nil)
 	sources := askAtlas(ctx, t, s, "atlas_sources", nil)
 	standings := listOf(t, sources["sources"])
-	answers := []map[string]any{entries, mp, cf, trace, facets, log, activity, review}
+	answers := []map[string]any{entries, mp, desk, trace, facets, log, activity, review}
 	lines := append(listOf(t, log["lines"]), pluck2(t, listOf(t, activity["entries"]), "last")...)
 
 	richEntries := listOf(t, asMap(t, rich(t))["entries"])
-	full := append([]map[string]any{cf["entry"].(map[string]any), model["entry"].(map[string]any),
+	full := append([]map[string]any{desk["entry"].(map[string]any), model["entry"].(map[string]any),
 		host["entry"].(map[string]any), repo["entry"].(map[string]any)}, richEntries...)
 	pluck := func(rows []map[string]any, member string) []map[string]any {
 		var out []map[string]any
@@ -550,7 +550,7 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 		"AtlasHolder":         pluck(full, "holders"),
 		"AtlasSignal":         pluck(full, "signals"),
 		"AtlasLink":           listOf(t, repo["used_by"]),
-		"AtlasEntryAnswer":    {cf, model, repo},
+		"AtlasEntryAnswer":    {desk, model, repo},
 		"AtlasTraceHop":       listOf(t, trace["hops"]),
 		"AtlasTraceAnswer":    {trace},
 		"AtlasFacetsAnswer":   {facets},
@@ -1067,8 +1067,8 @@ func (staleDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 		integration.KindSSH: {LastAttemptAt: recent, LastCompleteAt: old, LastError: "ssh: 503 from the vendor"},
 		"meter_eu":          {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
 	}
-	return titled(collect.Describe([]integration.Kind{"desk", integration.KindSSH,
-		"desk_eu", "meter_eu"}, standings, nil, time.Hour, now)), true, nil
+	return titled(collect.Describe([]integration.Kind{"desk", integration.KindSSH, "shelf",
+		"meter_eu"}, standings, nil, time.Hour, now)), true, nil
 }
 
 // A SOURCE THAT STOPPED READING IS THE ADVISOR'S ONCE THREE READS HAVE PASSED,

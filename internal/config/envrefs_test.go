@@ -29,8 +29,8 @@ providers:
 integrations:
   ssh:
     provisioning:
-      certificate_authority: "${SSH_AUTHORITY}"
-      next_certificate_authority: "${SSH_AUTHORITY_NEXT}"
+      certificate_authority: "${SSH_CA}"
+      next_certificate_authority: "${SSH_CA_NEXT}"
 mcp_servers:
   - name: notion
     command: notion-mcp
@@ -63,8 +63,8 @@ func TestEveryReferenceIsReportedAtItsOwnPath(t *testing.T) {
 	t.Parallel()
 	got := References(referenceCompany(t))
 	want := []Reference{
-		{Path: "integrations.ssh.provisioning.certificate_authority", Name: "SSH_AUTHORITY"},
-		{Path: "integrations.ssh.provisioning.next_certificate_authority", Name: "SSH_AUTHORITY_NEXT"},
+		{Path: "integrations.ssh.provisioning.certificate_authority", Name: "SSH_CA"},
+		{Path: "integrations.ssh.provisioning.next_certificate_authority", Name: "SSH_CA_NEXT"},
 		{Path: "mcp_servers[0].env.NOTION_TOKEN", Name: "NOTION_TOKEN"},
 		{Path: "providers.llm.zulu.env.ROTATED_KEY", Name: "ROTATED_KEY"},
 		{Path: "roles[0].mcp_env.notion.NOTION_TOKEN", Name: "NOTION_TOKEN"},

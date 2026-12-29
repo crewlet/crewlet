@@ -541,12 +541,12 @@ func (n *node) publishWakeKeyed(t *testing.T, handle, text, partition, conversat
 	t.Helper()
 	body := text
 	ev := events.New(types.ExternalNotification{
-		// THE FOUNDER'S, by the seat its writer names: a question a run asks
-		// takes its answer from her alone.
-		NotificationSource: "memo",
+		// THE FOUNDER'S, as the company's own chat names her: a question a
+		// run asks takes its answer from her alone.
+		NotificationSource: chatlet.Source,
 		SourceEventType:    "message",
-		Sender:             "Jane Doe",
-		Writer:             notify.FirstPartyWriter(iam.ActorHuman, janeSeat, nil, nil),
+		Sender:             janeSeat,
+		Writer:             byFounder(),
 		// NEVER the message text. The subject was hardcoded to the string
 		// most callers also pass as the body, so subject and body were
 		// indistinguishable downstream — and every assertion that a turn

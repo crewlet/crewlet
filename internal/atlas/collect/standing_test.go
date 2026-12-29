@@ -21,14 +21,14 @@ func TestAnAskIsHonouredOnlyOnceTheFloorHasPassed(t *testing.T) {
 	h.source.set(world(t, t0, originA), nil)
 	h.tick(0)
 	ask := collect.Request{RequestedAt: t0.Add(30 * time.Second), By: "ada"}
-	if err := h.store.Ask(t.Context(), "desk", ask); err != nil {
+	if err := h.store.Ask(t.Context(), "tickets", ask); err != nil {
 		t.Fatal(err)
 	}
 	h.tick(time.Minute)
 	if h.source.reads != 1 {
 		t.Fatalf("an ask a minute after a read was honoured inside the floor: %d reads", h.source.reads)
 	}
-	if asked := h.asks(); !asked["desk"].RequestedAt.Equal(ask.RequestedAt) {
+	if asked := h.asks(); !asked["tickets"].RequestedAt.Equal(ask.RequestedAt) {
 		t.Fatalf("the ask did not wait for the floor: %+v", asked)
 	}
 	h.tick(collect.RefreshFloor - time.Minute)
@@ -50,7 +50,7 @@ func TestAnAskNothingWaitsOnIsDropped(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.source.set(world(t, t0, originA), nil)
-	for _, kind := range []integration.Kind{"desk", "cloud"} {
+	for _, kind := range []integration.Kind{"tickets", "cloud"} {
 		if err := h.store.Ask(t.Context(), kind, collect.Request{RequestedAt: t0.Add(-time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
@@ -116,18 +116,17 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 	t.Parallel()
 	now := t0.Add(2 * time.Minute)
 	standings := map[integration.Kind]collect.Status{
-		"desk": {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0, Entries: 7, Calls: 4,
+		"tickets": {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0, Entries: 7, Calls: 4,
 			Withheld: 1, Digest: "ab", Missed: 3},
 		"cloud": {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 			Unread: []collect.Finding{{Part: "monitors", Detail: "Grant monitors_read."}}},
 		"wiki": {LastAttemptAt: t0, LastCompleteAt: t0.Add(-time.Hour), LastError: "boom"},
 	}
 	asked := map[integration.Kind]collect.Request{
-		"desk":  {RequestedAt: t0.Add(time.Minute), By: "ada"},
-		"cloud": {RequestedAt: t0.Add(-time.Minute), By: "ada"},
+		"tickets": {RequestedAt: t0.Add(time.Minute), By: "ada"},
+		"cloud":   {RequestedAt: t0.Add(-time.Minute), By: "ada"},
 	}
-	kinds := []integration.Kind{integration.KindSSH, "wiki", "cloud",
-		"desk"}
+	kinds := []integration.Kind{integration.KindSSH, "wiki", "cloud", "tickets"}
 	got := collect.Describe(kinds, standings, asked, time.Hour, now)
 	if got.RefreshIntervalSeconds != 3600 || got.RefreshFloorSeconds != 300 {
 		t.Errorf("cadence = %d and %d, want 3600 and 300", got.RefreshIntervalSeconds, got.RefreshFloorSeconds)
@@ -141,7 +140,7 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 		}
 	}
 	want := map[integration.Kind]collect.State{
-		"desk": collect.StateRead, "cloud": collect.StatePartial,
+		"tickets": collect.StateRead, "cloud": collect.StatePartial,
 		"wiki": collect.StateFailed, integration.KindSSH: collect.StateNever,
 	}
 	for kind, state := range want {
@@ -149,13 +148,13 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 			t.Errorf("%s is %q, want %q", kind, states[kind], state)
 		}
 	}
-	desk := by["desk"]
-	if desk.Missing != 3 || desk.Withheld != 1 || desk.Calls != 4 {
-		t.Errorf("desk = %+v", desk)
+	tickets := by["tickets"]
+	if tickets.Missing != 3 || tickets.Withheld != 1 || tickets.Calls != 4 {
+		t.Errorf("tickets = %+v", tickets)
 	}
-	if !desk.RefreshRequestedAt.Equal(t0.Add(time.Minute)) || desk.RefreshRequestedBy != "ada" ||
-		!desk.RefreshableAt.Equal(t0.Add(collect.RefreshFloor)) || !desk.NextReadAt.Equal(t0.Add(time.Hour)) {
-		t.Errorf("desk's ask and next read = %+v", desk)
+	if !tickets.RefreshRequestedAt.Equal(t0.Add(time.Minute)) || tickets.RefreshRequestedBy != "ada" ||
+		!tickets.RefreshableAt.Equal(t0.Add(collect.RefreshFloor)) || !tickets.NextReadAt.Equal(t0.Add(time.Hour)) {
+		t.Errorf("the tickets' ask and next read = %+v", tickets)
 	}
 	if cloud := by["cloud"]; !cloud.RefreshRequestedAt.IsZero() {
 		t.Errorf("an ask made before the last read still waits: %+v", cloud)

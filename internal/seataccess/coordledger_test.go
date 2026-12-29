@@ -118,7 +118,7 @@ func TestTheWholeLedgerIsReadInOneListing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := integration.Kinds[:4]
+	kinds := []integration.Kind{robotsKind, "desk", "hub", integration.KindSSH}
 	for _, kind := range kinds {
 		value, err := json.Marshal(seataccess.Record{Kind: kind, Handle: "sre"})
 		if err != nil {

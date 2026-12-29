@@ -432,7 +432,6 @@ name: Acme
 roles:
   - name: Founder
     kind: human
-    contact: {accounts: {desk: founder}}
     integrations:
       ssh: {enabled: false}
   - name: Builder
@@ -443,7 +442,6 @@ units:
     roles:
       - name: Lead
         kind: human
-        contact: {accounts: {desk: acc-lead}}
         integrations:
           ssh: {enabled: false}
 `

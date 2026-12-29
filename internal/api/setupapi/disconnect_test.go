@@ -232,8 +232,10 @@ func mustSaveStatus(t *testing.T, status *statusStore, state integration.State) 
 // Something else writing at the surface — a reconcile tick, or an operator's
 // own pass — is the one refusal here that clears on its own, and it answered
 // `internal_error`: a code a caller can only treat as terminal. The dashboard
-// stopped at it with nothing retrying, where the same gesture minutes later
-// would have completed.
+// submits one DELETE per kind in order and stopped at the first refusal, so a
+// collision on the second of an app's three left the tool half
+// disconnected with nothing retrying. Measured on a live disconnect, where
+// the same gesture minutes later completed cleanly.
 func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 	t.Parallel()
 	s := workingAtDesk(t)

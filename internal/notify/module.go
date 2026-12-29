@@ -518,6 +518,7 @@ const (
 	moduleAboutField   = "module_about"
 	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
+	moduleByNameField  = "module_by_name"
 
 	moduleWorkIDField      = "module_work_id"
 	moduleWorkKeyField     = "module_work_key"
@@ -572,6 +573,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleAboutField:   r.About,
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
+		moduleByNameField:  oneLine(r.ByName, maxModuleName),
 		BodyAuthorField:    r.Writer,
 
 		moduleWorkIDField:      item.ID,
@@ -593,18 +595,6 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 			delete(meta, name)
 		}
 	}
-	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
-	// event by what it states alone, and one that says "An issue was closed" and not which
-	// is no use to it.
-	facts := make([]types.NotificationFact, 0, len(r.Facts)+2)
-	for _, f := range []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: oneLine(r.Link, types.MaxFactRunes)}} {
-		if f.Value != "" {
-			facts = append(facts, f)
-		}
-	}
-	for _, f := range r.Facts {
-		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
-	}
 	subject := title
 	if subject == "" {
 		subject = r.Event.Did
@@ -619,15 +609,29 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		Body:      r.Text,
 		Metadata:  meta,
 	}
+	place := ""
 	switch at := r.Comment; {
 	case at != nil:
 		// ITS MIDDLE LEFT OUT where it is long, since a file's line stands at its end.
 		on := provenance.Shortened(strings.Join(strings.Fields(at.Part), " "), provenance.MaxPlaceRunes)
 		if in.Comment = Commented(meta, r.Text, on); in.Comment != nil {
 			in.Comment.Unplaced = at.Unnamed
+		} else {
+			// TOLD AS AN EVENT, by somebody else's hand or with no words of its own, it
+			// has no comment to hold its place.
+			place = placed(on, at.Unnamed)
 		}
 	case r.Chat != nil && !r.Event.Whole:
 		in.Comment = Commented(meta, r.Text, "")
+	}
+	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
+	// event by what it states alone, and one that says "An issue was closed" and not which
+	// is no use to it.
+	facts := []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: oneLine(r.Link, types.MaxFactRunes)},
+		{Label: writtenOnLabel, Value: place}}
+	facts = slices.DeleteFunc(facts, func(f types.NotificationFact) bool { return f.Value == "" })
+	for _, f := range r.Facts {
+		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
 	}
 	if stated := HappeningAt(r.Commit, r.Event.Did, facts...); in.Comment == nil {
 		in.Happened = stated
@@ -656,6 +660,10 @@ func (p *moduleParser) answer(a *deliver.Answer) string {
 // maxModuleTitle keeps a title to a line: past it, it is a text somebody put
 // where a title belongs, and it stands outside every fence.
 const maxModuleTitle = 200
+
+// maxModuleName keeps the name and the account of who acted to a line, as a run at work is
+// shown them (steer.MaxNameRunes).
+const maxModuleName = 128
 
 // oneLine is s as a line of the prompt's own, so that a stranger's title or
 // value can't begin another.
@@ -724,11 +732,7 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	}
 	line("App", p.source)
 	line("Why you", sentence(meta[moduleBecauseField]))
-	if parties != nil {
-		if party, ok := parties.ByExternalID(n.Source, meta[ActorField]); ok {
-			line("By", party.Label())
-		}
-	}
+	line("By", actedBy(n, parties))
 	// What the app's tools name a chat's message by, for one that reacts to it.
 	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
 	stated := n.Happened
@@ -743,7 +747,9 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 			line("Not shown", strconv.Itoa(stated.Left)+" more, too long to state here")
 		}
 	}
-	line("Written on", writtenOn(n))
+	if n.Comment != nil {
+		line(writtenOnLabel, placed(provenance.Place(n.Fence, n.Comment.On), n.Comment.Unplaced))
+	}
 	if strings.TrimSpace(n.Body) != "" {
 		b.WriteString("\n\n" + n.Body)
 	}
@@ -759,15 +765,34 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	return b.String()
 }
 
-// writtenOn is the part of its thing that a comment is on, and what its source leaves
-// unsaid of it. Empty for one on the whole.
-func writtenOn(n Inbound) string {
-	if n.Comment == nil {
+// actedBy is who caused n, as its agent is told: a colleague by the chart's label, and anybody
+// else by what the app calls them. Empty where it names no account.
+//
+// A STRANGER IS TOLD AS ONE, WHATEVER THEY GO BY, since a name is its owner's own choice: it
+// stands in quotes, as their account does, and what the engine says of them beside it.
+func actedBy(n Inbound, parties Parties) string {
+	shown := func(s string) string { return provenance.Quoted(n.Fence, s, maxModuleName) }
+	account, name := shown(n.Metadata[ActorField]), shown(n.Metadata[moduleByNameField])
+	if parties == nil || account == "" {
 		return ""
 	}
-	on := provenance.Place(n.Fence, n.Comment.On)
+	if party, ok := parties.ByExternalID(n.Source, n.Metadata[ActorField]); ok {
+		return party.Label()
+	}
+	if name != "" && name != account {
+		account = name + " (account " + account + ")"
+	}
+	return account + ", somebody the company doesn't know"
+}
+
+// writtenOnLabel is what a comment's place stands under.
+const writtenOnLabel = "Written on"
+
+// placed is on, the part of its thing that a comment is on, with what its source leaves
+// unsaid of it. Empty for one on the whole.
+func placed(on string, unnamed bool) string {
 	switch {
-	case !n.Comment.Unplaced:
+	case !unnamed:
 		return on
 	case on == "":
 		return "one part of it, which the event doesn't name. Its thread shows which"

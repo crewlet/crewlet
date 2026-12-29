@@ -68,7 +68,7 @@ func TestAForgesRepositoriesAreReadAsAVisitOfTheirOwn(t *testing.T) {
 	}
 	company := &config.Company{Name: "acme"}
 	company.Integrations.SSH = &config.SSH{Enabled: true}
-	company.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	company.Integrations.Connections = map[string]config.Connection{"tickets": {}}
 	host, plain, pass := &fakeHost{}, &fakeSource{}, &fakePass{due: true}
 	clock, held, claims := t0, true, 0
 	worker, err := collect.New(collect.Options{

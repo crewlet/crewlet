@@ -698,7 +698,7 @@ chat:
   typing_status: addressed
   status_phrases: {execute: ["is working on it"]}
 integrations:
-  ssh: {provisioning: {certificate_authority: "${SSH_AUTHORITY}"}, commands: {timeout_seconds: 60}}
+  ssh: {provisioning: {certificate_authority: "${SSH_CA}", source_addresses: [203.0.113.7/32]}}
 mcp_servers:
   - name: tracker
     shared: false
@@ -717,7 +717,6 @@ roles:
   - name: Founder
     kind: human
     manages: [ceo]
-    contact: {accounts: {desk: acc-founder}}
   - name: CEO
     handle: ceo
     llm: {default: default, intake: sub}
