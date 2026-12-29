@@ -13,7 +13,7 @@ import (
 // CURRENT epoch, read once a signature. The AUTHOR is the acting seat (a person
 // writes only through a credential bound to their human seat), by its role's
 // name and email AS WRITTEN in the document, else by [authorOf]'s fallback;
-// NEVER org.Role.ResolvedEmail, which reads this node's environment (a retry
+// NEVER a `${VAR}` address resolved, which reads this node's environment (a retry
 // elsewhere would build another commit) and would put a kept-out address in
 // history for good. The COMMITTER is [engineCommitter], a CONVENTION marking
 // host-built commits (Committer holds a box's pack to none the repository

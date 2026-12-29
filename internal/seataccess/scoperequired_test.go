@@ -31,24 +31,21 @@ func TestTheDocumentAndTheVendorsAgreeOnARequiredScope(t *testing.T) {
 	}
 }
 
-// written is a vendor whose reach is the document's: a role's project is an entry, and it
-// is open where no role names one.
+// written is a vendor whose reach is the document's: a role's project is an entry.
 type written struct{ *seataccesstest.Vendor }
 
-func (written) Reach(c *config.Company, _ *org.Organization, _ seataccess.Lane) seataccess.Reach {
-	var out seataccess.Reach
+func (written) Reach(c *config.Company, _ *org.Organization, _ seataccess.Lane) (out []string) {
 	for role := range c.EachRole() {
 		if role.Project != "" {
-			out.Scope = append(out.Scope, role.Project)
+			out = append(out, role.Project)
 		}
 	}
-	out.Open = len(out.Scope) == 0
 	return out
 }
 
 // A REACH THE DOCUMENT WRITES IS KNOWN WHETHER OR NOT ITS VENDOR ANSWERS: an offer nobody
-// could read still carries the list the company wrote, or reads open where it wrote none,
-// and says it was read, so an empty list is never drawn as "could not read".
+// could read still carries the list the company wrote, and says it was read, so an empty
+// list is never drawn as "could not read".
 //
 // Mutation: apply the reach only to an offer that was read, and each reads as unread.
 func TestAReachTheDocumentWritesIsKnownWithoutItsVendor(t *testing.T) {
@@ -60,17 +57,14 @@ func TestAReachTheDocumentWritesIsKnownWithoutItsVendor(t *testing.T) {
 	if got := seataccess.WithReach(unread, v, listed, nil); !got.ScopeLive || got.ScopeOpen || !slices.Equal(got.Scope, []string{"ENG"}) {
 		t.Errorf("with a list: %+v, want its scope, read", got)
 	}
-	if got := seataccess.WithReach(unread, v, empty, nil); !got.ScopeLive || !got.ScopeOpen || len(got.Scope) != 0 {
-		t.Errorf("with none: %+v, want an open reach, read", got)
+	if got := seataccess.WithReach(unread, v, empty, nil); !got.ScopeLive || got.ScopeOpen || len(got.Scope) != 0 {
+		t.Errorf("with none: %+v, want a reach of nothing, read", got)
 	}
 	// WHAT THE VENDOR LISTED STAYS ITS LISTING when the document's list
-	// replaces Scope, and an open reach's Scope is that listing.
+	// replaces Scope.
 	vendorListed := seataccess.Options{Lane: robots, Scoped: true, Scope: []string{"WEB"}}
 	if got := seataccess.WithReach(vendorListed, v, listed, nil); !slices.Equal(got.Listing(), []string{"WEB"}) || !slices.Equal(got.Scope, []string{"ENG"}) {
 		t.Errorf("a document's list over a listing: scope %v listing %v, want ENG over WEB", got.Scope, got.Listing())
-	}
-	if got := seataccess.WithReach(vendorListed, v, empty, nil); !slices.Equal(got.Listing(), []string{"WEB"}) {
-		t.Errorf("an open reach's listing is %v, want what the vendor listed", got.Listing())
 	}
 	// A VENDOR THAT READS ITS REACH FROM ITSELF is left as it answered.
 	if got := seataccess.WithReach(unread, v.Vendor, listed, nil); got.ScopeLive {

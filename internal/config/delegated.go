@@ -76,7 +76,7 @@ type DelegatedRequiredChecks struct {
 
 	Branch string `yaml:"branch" json:"branch" js:"required" desc:"The branch a merge targets, or a deploy's changes merged into, as the code host names it."`
 
-	Checks []string `yaml:"checks" json:"checks" js:"required" desc:"The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes."`
+	Checks []string `yaml:"checks" json:"checks" js:"required" desc:"The checks' names exactly as the code host shows them. At least one, at most 32, each at most 128 bytes."`
 }
 
 // Release is what the rule adds to a merge's or a deploy's conditions.

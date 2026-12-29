@@ -427,7 +427,7 @@ func TestTheParserWakesNoPerson(t *testing.T) {
 		{Name: "Grace Hopper", DeclaredHandle: "grace", Kind: org.KindHuman},
 	}}
 	chart.Normalize()
-	reg := notify.NewRegistry(chart, nil)
+	reg := notify.NewRegistry(chart)
 	if routed, err := (Parser{}).Parse(context.Background(), w, reg); err != nil || len(routed) != 0 {
 		t.Fatalf("a wake naming a person routes to %v (%v), want nobody", routed, err)
 	}

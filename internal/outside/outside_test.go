@@ -18,10 +18,13 @@ var cloud = outside.Vendor{
 		{ID: "home", Label: []string{"Acme Cloud"}, URL: "https://console.cloud.example/"},
 		{ID: "console", Label: []string{"Acme Cloud", "{project}"}, Which: "project", Tail: true,
 			URL: "https://console.cloud.example/?project={project}"},
+		{ID: "quotas", Label: []string{"Acme Cloud", "{project}", "Quotas"}, Which: "project",
+			URL: "https://console.cloud.example/iam/quotas?project={project}"},
+		{ID: "new_project", Label: []string{"Acme Cloud", "New project"}, URL: "https://console.cloud.example/projects/new"},
 	},
 	Places: []outside.Place{
-		{ID: "new_project", Root: "home", Tail: "projects/new", Label: []string{"Acme Cloud", "New project"}},
-		{ID: "quotas", Root: "console", Tail: "iam/quotas", Label: []string{"Acme Cloud", "{project}", "Quotas"}},
+		{ID: "quotas", Root: "quotas", Label: []string{"Acme Cloud", "{project}", "Quotas"}},
+		{ID: "new_project", Root: "new_project", Label: []string{"Acme Cloud", "New project"}},
 	},
 	Deny: []string{"iam/accounts/*/keys"},
 }
@@ -36,8 +39,7 @@ var bureau = outside.Vendor{
 		{ID: "org", Label: []string{"Acme Bureau"}, URL: "https://admin.bureau.example/o/{org_id}", Tail: true},
 		{ID: "account", Label: []string{"Your account"}, URL: "https://id.bureau.example/profile", Tail: true},
 	},
-	Places: []outside.Place{{ID: "api_keys", Root: "org", Tail: "api-keys", Label: []string{"Acme Bureau", "API keys"}}},
-	Deny:   []string{"logout"},
+	Deny: []string{"logout"},
 }
 
 // madeUp are the vendors made up here.
@@ -55,13 +57,10 @@ var hub = outside.Vendor{
 	Roots: []outside.Root{
 		{ID: "home", Label: []string{"Acme Hub"}, URL: "https://{host}"},
 		{ID: "repo", Label: []string{"Acme Hub", "{repo}"}, URL: "https://{host}/{repo}", Which: "repo", Tail: true},
+		{ID: "settings", Label: []string{"Acme Hub", "{repo}"}, URL: "https://{host}/{repo}/settings", Which: "repo", Tail: true},
 	},
-	Places: []outside.Place{
-		{ID: "repo_settings", Root: "repo", Tail: "settings", Label: []string{"Acme Hub", "{repo}", "Settings"}},
-		{ID: "repo_new_variable", Root: "repo", Tail: "settings/variables/actions/new",
-			Label: []string{"Acme Hub", "{repo}", "Settings", "Secrets and variables", "Actions", "New variable"}},
-	},
-	Deny: []string{"login", "releases/download"},
+	Places: []outside.Place{{ID: "repo_settings", Root: "settings", Label: []string{"Acme Hub", "{repo}", "Settings"}}},
+	Deny:   []string{"login", "releases/download"},
 }
 
 // atHub is what the company has at the hub that answers at host.
@@ -100,21 +99,20 @@ func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 	}
 }
 
-// A COMPOSED PAGE IS ITS ROOT'S WORDS AND ITS PATH, and a path equal to a
-// shortcut's tail reads in that shortcut's words. Mutation: label a composed
-// page with words a caller gave, or never match a shortcut.
+// A COMPOSED PAGE IS ITS ROOT'S WORDS AND ITS PATH, and a root named with no
+// path reads in its shortcut's words. Mutation: label a composed page with words
+// a caller gave, match a shortcut whatever the path, or never match one.
 func TestAComposedPageIsLabelledFromItsRootAndPath(t *testing.T) {
 	t.Parallel()
 	values := atHub("hub.example.com")
-	got, err := hub.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: "settings/variables/actions/new"}, values)
-	if err != nil || got.URL != "https://hub.example.com/acme/web/settings/variables/actions/new" || !got.Declared ||
-		got.Place != "repo_new_variable" ||
-		strings.Join(got.Label, " › ") != "Acme Hub › acme/web › Settings › Secrets and variables › Actions › New variable" {
-		t.Fatalf("new variable = %+v, %v; want the shortcut's words", got, err)
+	got, err := hub.Resolve(outside.Target{Root: "settings", Which: "acme/web"}, values)
+	if err != nil || got.URL != "https://hub.example.com/acme/web/settings" || !got.Declared ||
+		got.Place != "repo_settings" || got.Path != "" || strings.Join(got.Label, " › ") != "Acme Hub › acme/web › Settings" {
+		t.Fatalf("settings = %+v, %v; want the shortcut's words", got, err)
 	}
-	got, err = hub.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: "settings/hooks"}, values)
+	got, err = hub.Resolve(outside.Target{Root: "settings", Which: "acme/web", Path: "hooks"}, values)
 	if err != nil || got.URL != "https://hub.example.com/acme/web/settings/hooks" || got.Declared || got.Place != "" ||
-		got.Path != "settings/hooks" || strings.Join(got.Label, " › ") != "Acme Hub › acme/web › settings › hooks" {
+		got.Path != "hooks" || strings.Join(got.Label, " › ") != "Acme Hub › acme/web › hooks" {
 		t.Fatalf("composed = %+v, %v; want the root's words then the path", got, err)
 	}
 	project := outside.Values{"project": {"acme-prod"}}

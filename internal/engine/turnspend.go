@@ -280,7 +280,7 @@ func (e *Engine) endSegment(ctx context.Context, tel turnTelemetry, spend runner
 type cardedCharge struct {
 	segmentCharge
 	// write is the tracker write the charge goes through; nil where there
-	// is nothing to charge: no Worklet item, or no writer on this node.
+	// is nothing to charge: no Worklet item, or a node that writes nothing.
 	write turnRecorder
 }
 
@@ -288,18 +288,17 @@ type cardedCharge struct {
 // to, its card fitted ([withCards]) and the writer it goes through; otherwise
 // nothing to write.
 //
-// The writer is [Engine.trackerHalves]' router, as every tool's write is,
+// The writer is [Engine.trackerUsedOrNot]'s router, as every tool's write is,
 // never a local writer: a node without `data` has none and asks a data node
 // holding the task, or a stateless seat's every charge would be dropped.
 func (e *Engine) cardsFor(charge segmentCharge) cardedCharge {
 	if !charge.onWorklet() {
 		return cardedCharge{segmentCharge: charge}
 	}
-	halves, ok := e.trackerHalves()
+	halves, ok := e.trackerUsedOrNot()
 	if !ok {
-		// NO WORKLET WRITER: the company moved its tracker off the engine
-		// while the turn ran, or the node is in a maintenance mode, which
-		// publishes nothing ([Engine.writers]). Nowhere to charge.
+		// A MAINTENANCE MODE publishes nothing ([Engine.writers]). Nowhere to
+		// charge.
 		return cardedCharge{segmentCharge: charge}
 	}
 	charge = withCards(charge)
