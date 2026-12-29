@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // A STORE ASKS FOR A DECISION AGAIN when something came in between, so the same email has the
@@ -33,6 +35,31 @@ func TestARowGetsItsIdFromItsEmail(t *testing.T) {
 	}
 	if later := arrivalID(now.Add(time.Millisecond), digest("same", "word", ""), "maya"); later.String() <= first.String() {
 		t.Error("an email that came later has an id before this one's")
+	}
+}
+
+// ONE MAILBOX IS ONE WRITER HOWEVER HE SPELLS IT: in capitals, with a tag, and at Gmail with dots
+// anywhere and under either of its two names. Elsewhere a dot can make the address somebody else's.
+//
+// Mutation: drop the dots of every domain, or those of Gmail alone and keep its other name apart.
+func TestOneMailboxHasOneKey(t *testing.T) {
+	t.Parallel()
+	for spelled, want := range map[string]string{
+		"john.smith@gmail.com":             "johnsmith@gmail.com",
+		"J.o.h.n.Smith+a.b@googlemail.com": "johnsmith@gmail.com",
+		"johnsmith@gmail.com":              "johnsmith@gmail.com",
+		"John.Smith+news@example.com":      "john.smith@example.com",
+		"john.smith@mail.gmail.com":        "john.smith@mail.gmail.com",
+		"john.smith@gmail.com.example.com": "john.smith@gmail.com.example.com",
+		"":                                 "",
+	} {
+		var a mailtext.Address
+		if err := a.UnmarshalText([]byte(spelled)); err != nil {
+			t.Fatal(err)
+		}
+		if got := untagged(a); got != want {
+			t.Errorf("the mailbox of %q is %q, want %q", spelled, got, want)
+		}
 	}
 }
 
