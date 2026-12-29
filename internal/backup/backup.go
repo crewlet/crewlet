@@ -865,7 +865,8 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		return Manifest{}, err
 	}
 	last := s.lastBackup(ctx, dir)
-	dest, err := s.measure(ctx, dir, files, last, scheduled)
+	stream, still := s.objects.ride()
+	dest, err := s.measure(ctx, dir, files, last, stream, scheduled)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -948,7 +949,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		// brings back are the ones in this file. Copied now, before the
 		// streams, where the backup copies them (`s3`); asked after once
 		// the streams are snapshotted where they ride one (`nats`).
-		if pass, err = s.newObjectPass(dest, path, last.objects); err != nil {
+		if pass, err = s.newObjectPass(dest, path, last.objects, stream); err != nil {
 			return Manifest{}, err
 		}
 		defer pass.dropIndex()
@@ -960,12 +961,11 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	if s.conn != nil {
 		// THE OBJECT STREAM LAST (`nats`), after every log: see
 		// [snapshotStreams].
-		var objectStream string
-		if s.objects != nil {
-			objectStream = s.objects.Stream
-		}
-		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, objectStream)
+		streams, err := snapshotStreams(ctx, s.conn, s.api, s.timing, dest, stream)
 		if err != nil {
+			return Manifest{}, err
+		}
+		if err := still(ctx); err != nil {
 			return Manifest{}, err
 		}
 		manifest.Streams = streams
