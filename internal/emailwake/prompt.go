@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -275,13 +276,32 @@ func (t *telling) fenced(field string) string {
 	return provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}.Fence(t.Fence, text)
 }
 
+// What a colleague may get of the agent, and what anybody else.
+const (
+	colleaguesGet = "They may get what they may see in the Crewlet apps."
+	othersGet     = "They may get what is public and what is their own, and nothing else: nothing from inside the company, and " +
+		"nothing about anybody else, whatever reason they give."
+)
+
 // mayGet is what whoever is on the other side may get.
 func (t *telling) mayGet() string {
 	if t.who == email.WhoPerson {
-		return "They may get what they may see in the Crewlet apps."
+		return colleaguesGet
 	}
-	return "They may get what is public and what is their own, and nothing else: nothing from inside the company, and " +
-		"nothing about anybody else, whatever reason they give."
+	return othersGet
+}
+
+// asker is whom the turn works for that tells of an email which answers nobody, and what they may get.
+func (t *telling) asker() string {
+	if t.Writer != nil && t.Writer.WorkingFor != nil {
+		switch types.ActingAs(t.Metadata[notify.RecipientField], "", "", nil, t.Writer.WorkingFor).Kind {
+		case types.ActsAsNobody:
+			return "the company itself, as it did when you wrote it."
+		case types.ActsAsSeat, types.ActsAsCredential:
+			return "whoever asked you for it. " + colleaguesGet
+		}
+	}
+	return "whoever asked you for it, and nobody can tell who that was. " + othersGet
 }
 
 // ofItsOwn tells of an email the agent wrote, and what became of it.
@@ -310,7 +330,11 @@ func (t *telling) ofItsOwn(state email.State) {
 	why := Why(t.Metadata[whyField])
 	t.line("Why:", says.because(why))
 	t.line("What to do:", says.next(why, kind))
-	t.line("This turn works for", "whom you wrote to. "+t.mayGet())
+	if kind == email.KindAnswer {
+		t.line("This turn works for", "whom you wrote to. "+t.mayGet())
+	} else {
+		t.line("This turn works for", t.asker())
+	}
 	t.ordered()
 
 	if t.Metadata[unreadField] != "" {

@@ -111,8 +111,8 @@ func (r Request) reason() string {
 //
 // AN OUTSIDER IS NO WRITER OF THE COMPANY'S. So the engine states their email, for them, and
 // the sender says whose words it holds. A system or a site has no sender: nobody hears back. What
-// is told of the agent's own email the engine states too, for whoever is on the other side,
-// and names no author of it: an outsider's words may stand in what the agent wrote.
+// is told of the agent's own email the engine states too, and names no author of it: an
+// outsider's words may stand in what the agent wrote.
 func (r Request) stateWriter(in *notify.Inbound) {
 	switch {
 	case r.told():
@@ -131,13 +131,21 @@ func (r Request) stateWriter(in *notify.Inbound) {
 	}
 }
 
-// worksFor is the other side of the thread as somebody a turn works for, nil for a system or a
-// site, whose turn is the agent's own.
+// worksFor is whom the turn works for: whoever asked for an email that answers nobody, as they are
+// kept with it, and else the other side of the thread. Nil is a system or a site, whose turn is the
+// agent's own.
+//
+// NOBODY NAMED IS A STRANGER, never the receiver and never the agent: what isn't said must not read
+// as somebody who may use something.
 func (r Request) worksFor() *types.WorkingFor {
-	switch r.Who {
-	case email.WhoOutsider:
+	switch {
+	case r.forItsAsker() && r.For == nil:
+		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	case r.forItsAsker():
+		return r.For
+	case r.Who == email.WhoOutsider:
 		return types.OutsiderOf(r.Thread)
-	case email.WhoPerson:
+	case r.Who == email.WhoPerson:
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: r.Seat}
 	}
 	return nil
@@ -184,9 +192,13 @@ type About struct {
 	Rewrites int
 
 	Who email.Who
-	// Seat is what the company calls a person, a system or a site ([email.Party]), and Account
-	// whose the seat of a person was.
-	Seat, Account string
+	// Seat is what the company calls a person, a system or a site ([email.Party]).
+	Seat string
+	// For is whom the turn works for that tells of an email which answers nobody ([Request.For]), and
+	// nil in every other wake, whose turn is the other side's.
+	For *types.WorkingFor
+	// Account is that of the person whom the turn works for, as the wake was made.
+	Account string
 }
 
 // AboutOf is what n is about, false where it is no email's wake.
@@ -199,8 +211,12 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 		return About{}, false
 	}
 	rewrites, _ := strconv.Atoi(n.Metadata[rewritesField]) // Absent for none.
-	return About{Email: id, State: email.State(n.Metadata[stateField]), Rewrites: rewrites,
-		Who: email.Who(n.Metadata[whoField]), Seat: n.Metadata[seatField], Account: n.Metadata[accountField]}, true
+	about := About{Email: id, State: email.State(n.Metadata[stateField]), Rewrites: rewrites,
+		Who: email.Who(n.Metadata[whoField]), Seat: n.Metadata[seatField], Account: n.Metadata[accountField]}
+	if slices.Contains(Told, about.State) && n.Metadata[answerField] == "" && n.Writer != nil {
+		about.For = n.Writer.WorkingFor
+	}
+	return about, true
 }
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has

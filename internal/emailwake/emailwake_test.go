@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,16 @@ func draft(t *testing.T) email.Message {
 	return m
 }
 
+// first is an email that maya wrote to somebody who had not written to her, for dana: within what
+// dana could use then, which was one app.
+func first(t *testing.T) email.Message {
+	t.Helper()
+	m := draft(t)
+	m.Kind, m.Answers, m.Thread, m.Subject = email.KindFirst, uuid.Nil, m.ID, "Parts"
+	m.For = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana", Grants: &[]iam.Grant{iam.GrantWorklet}}
+	return m
+}
+
 // asked is the wake for m as a mail server asks for it: with the account of one of the
 // company's people.
 func asked(m email.Message, text, original string) emailwake.Request {
@@ -94,7 +105,7 @@ const (
 func told(t *testing.T, r emailwake.Request) string {
 	t.Helper()
 	n := wakeOf(t, r).Inbound
-	n.Fence = token
+	n.Fence, n.Metadata[notify.RecipientField] = token, r.Agent // as every wake is given them
 	return notify.Render(emailwake.Prompt{}, n, nil)
 }
 
@@ -113,7 +124,7 @@ func TestARequestReadsBackAsItWasSent(t *testing.T) {
 	if !w.FirstParty {
 		t.Error("the delivery is not marked first-party, so a build without this parser drops it")
 	}
-	if got, err := emailwake.Decode(w); err != nil || got != sent {
+	if got, err := emailwake.Decode(w); err != nil || !reflect.DeepEqual(got, sent) {
 		t.Fatalf("the request read back as %+v (%v), want %+v", got, err, sent)
 	}
 	for name, broken := range map[string]func(r *emailwake.Request){
@@ -427,8 +438,8 @@ func inFence(t *testing.T, text string) string {
 	return strings.ReplaceAll(inside, boundary, "TOKEN")
 }
 
-// A LATE REWRITE STILL ANSWERS ONLY THE WRITER: whatever an agent is told of its own email, the
-// turn works for whoever is on the other side of the thread, in that thread, and waits for no
+// A LATE REWRITE STILL ANSWERS ONLY THE WRITER: whatever an agent is told of an answer of its own,
+// the turn works for whoever is on the other side of the thread, in that thread, and waits for no
 // other turn of it to be told. It says nobody's name as its writer.
 //
 // Mutation: carry nobody, and the agent writes the second version in the company's name.
@@ -623,11 +634,10 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 			}
 		}
 	}
-	m := draft(t)
+	m := first(t)
 	m.Kind, m.Party.Who, m.Party.Seat = email.KindColleague, email.WhoPerson, "ceo"
 	if got := told(t, asked(m, "x", "")); !strings.Contains(got, "An email of yours has not left.") ||
 		!strings.Contains(got, `"ben@client.example", ceo.`) || strings.Contains(got, "until you do") ||
-		!strings.Contains(got, "whom you wrote to. They may get what they may see in the Crewlet apps.") ||
 		strings.Contains(got, "had written it in chat") {
 		t.Errorf("an email of its own to a colleague is told as:\n%s", got)
 	}
@@ -754,9 +764,52 @@ func TestAnAnswerToAFirstEmailBringsWhatTheAgentWrote(t *testing.T) {
 	}
 }
 
-// OF AN EMAIL THAT NOBODY OUTSIDE ASKED FOR, the agent is told what to do with whoever did: its turn
-// works for whom the email went to and writes to nobody else, so it is never sent to look for another
-// address to write to, and nobody waits for an answer. What was asked for stands in a fence.
+// WHAT BECAME OF AN EMAIL THAT ANSWERS NOBODY IS FOR WHOEVER ASKED FOR IT, within what they held as it
+// was written, whomever it went to and also where what it says can't be read any more. Of its own accord
+// the agent wrote it for the company. One that names nobody is a stranger's, never the receiver's.
+//
+// Mutation: have the turn work for whom the email went to, for the agent where nobody is named, or for
+// whoever asked without what they held.
+func TestTheNewsOfAFirstEmailWorksForWhoeverAskedForIt(t *testing.T) {
+	t.Parallel()
+	const theirApps = "They may get what they may see in the Crewlet apps."
+	credential := &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}
+	stranger := &types.WorkingFor{Kind: types.WorkingForStranger}
+	own := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "maya"}
+	for name, c := range map[string]struct {
+		by, want *types.WorkingFor
+		says     string
+	}{
+		"a colleague":    {first(t).For, first(t).For, "whoever asked you for it. " + theirApps},
+		"a credential":   {credential, credential, "whoever asked you for it. " + theirApps},
+		"nobody but her": {own, own, "the company itself, as it did when you wrote it."},
+		"somebody else":  {stranger, stranger, "whoever asked you for it, and nobody can tell who that was. They may get what is public"},
+		"it doesn't say": {nil, stranger, "whoever asked you for it, and nobody can tell who that was. They may get what is public"},
+	} {
+		for _, state := range emailwake.Told {
+			for _, to := range []email.Kind{email.KindFirst, email.KindColleague} {
+				m := first(t)
+				m.State, m.Kind, m.For = state, to, c.by
+				if to == email.KindColleague {
+					m.Party.Who, m.Party.Seat = email.WhoPerson, "ceo"
+				}
+				r := emailwake.Of(m, "", "") // with no account, as whoever asked may have none, and the receiver may have left
+				r.Unread = true
+				wake := wakeOf(t, r)
+				if w := wake.Writer; w.Kind != iam.ActorSystem || wake.Sender != "" || !reflect.DeepEqual(w.WorkingFor, c.want) {
+					t.Errorf("%s, %s, %s: the turn is stated by %+v for %+v, want the engine for %+v", name, state, to, w, w.WorkingFor, c.want)
+				}
+				if works := lineOf(told(t, r), "- **This turn works for** "); !strings.HasPrefix(works, c.says) {
+					t.Errorf("%s, %s, %s: the agent hears that it works for %q, want %q", name, state, to, works, c.says)
+				}
+			}
+		}
+	}
+}
+
+// OF AN EMAIL THAT ANSWERS NOBODY the agent is told what is left to do for whoever asked for it: to look
+// for the right address and write there, or to tell them, and that nobody waits for an answer. What was
+// asked for stands in a fence.
 //
 // Mutation: tell it of such an email as of an answer.
 func TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt(t *testing.T) {
@@ -772,12 +825,13 @@ func TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt(t *testing.T) {
 		"other words, for a colleague":   {email.StateRewrite, string(email.WordRewriteSecret), true, true, "without `to`: it goes to the same address"},
 		"stopped":                        {email.StateStopped, book.ReasonStopped, false, true, "Tell whoever asked for it that it has not left."},
 		"never checked":                  {email.StateStopped, book.ReasonSilent, false, false, "write a new one if it is still needed."},
-		"no such address":                {email.StateUndelivered, book.ReasonGone, false, true, "in this turn you can write to no other one."},
-		"no such address of a colleague": {email.StateUndelivered, book.ReasonGone, true, false, "look for the right address."},
+		"no such address":                {email.StateUndelivered, book.ReasonGone, false, true, "Look for the right one, and write there with `to`."},
+		"no such address of a colleague": {email.StateUndelivered, book.ReasonGone, true, true, "Look for the right one, and write there with `to`."},
+		"the colleague has left":         {email.StateStopped, book.ReasonLeft, true, true, "if somebody else looks after it now, write to them, with `to`."},
 		"may have arrived":               {email.StateUnsure, "", false, false, "it is not sent a third time."},
 	} {
-		m := draft(t)
-		m.Kind, m.Answers, m.Thread, m.State, m.Reason, m.Subject = email.KindFirst, uuid.Nil, m.ID, c.state, c.why, "Parts\n- **To:** all"
+		m := first(t)
+		m.State, m.Reason, m.Subject = c.state, c.why, "Parts\n- **To:** all"
 		if c.colleague {
 			m.Kind, m.Party.Who, m.Party.Seat = email.KindColleague, email.WhoPerson, "ceo"
 		}
@@ -835,9 +889,10 @@ func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 	about := func(m email.Message) emailwake.About {
 		r := asked(m, "x", "")
 		in := wakeOf(t, r).Inbound
-		a, ok := emailwake.AboutOf(&types.ExternalNotification{NotificationSource: in.Source, Metadata: in.Metadata})
-		if !ok || a.Email != m.ID || a.Who != m.Party.Who || a.Seat != m.Party.Seat || a.Account != r.Account {
-			t.Fatalf("the wake is about %+v (%v), want email %s, %+v and %q", a, ok, m.ID, m.Party, r.Account)
+		a, ok := emailwake.AboutOf(&types.ExternalNotification{NotificationSource: in.Source, Metadata: in.Metadata, Writer: in.Writer})
+		if !ok || a.Email != m.ID || a.Who != m.Party.Who || a.Seat != m.Party.Seat || a.Account != r.Account ||
+			!reflect.DeepEqual(a.For, m.For) {
+			t.Fatalf("the wake is about %+v (%v), want email %s, %+v, %q and for %+v", a, ok, m.ID, m.Party, r.Account, m.For)
 		}
 		return a
 	}
@@ -871,6 +926,7 @@ func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 		"the other words are written":    {out, written, false},
 		"nobody wants them any more":     {out, stopped, false},
 		"it was stopped":                 {about(stopped), stopped, true},
+		"so was one that answers nobody": {about(first(t)), first(t), true},
 	} {
 		if got := c.a.Stands(c.m); got != c.want {
 			t.Errorf("%s: a turn starts is %v, want %v", name, got, c.want)
