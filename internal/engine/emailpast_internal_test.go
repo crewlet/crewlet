@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -293,7 +295,11 @@ func (unheld) HoldEmails(context.Context, string, executorkeep.EmailHeld) (execu
 	return executorkeep.EmailNone, sandbox.ErrRunGone
 }
 
-// THE TOOLS SAY WHAT A RUN HOLDS ON ITS ROW, and a node without rows says that it can't.
+// THE TOOLS SAY WHAT A RUN HOLDS ON ITS ROW, and a node without rows says that it can't. THE EVENT OF A TOOL HAS IT
+// OFF THAT ROW, and holds some where the row can't be read: what an agent looked up of an email would be shown to
+// everybody otherwise. A node that keeps no runs has none that read an email, so there its conversation says it all.
+//
+// Mutation: let an unread row hold none, or some where there are no rows.
 func TestWhatAToolHoldsIsOnTheRunsRow(t *testing.T) {
 	t.Parallel()
 	if _, err := (&Engine{}).holdEmails(t.Context(), "own", hersThread); !errors.Is(err, errNoRunRows) {
@@ -316,6 +322,58 @@ func TestWhatAToolHoldsIsOnTheRunsRow(t *testing.T) {
 	}
 }
 
+
+	r.launch(t, "reading", "", "claude-code", "x", "")
+	if _, err := past.Holds(t.Context(), "reading", hersThread); err != nil {
+		t.Fatal(err)
+	}
+	rt, unread := r.e.sandbox.Load(), &Engine{}
+	unread.sandbox.Store(&sandboxRuntime{pending: unheld{rt.pending}, coordinator: rt.coordinator})
+	for name, tc := range map[string]struct {
+		on           *Engine
+		conversation string
+		want         executorkeep.EmailHeld
+	}{
+		"off its row":                          {r.e, "chat:a", hersThread},
+		"off its row, in another conversation": {r.e, hisThread, executorkeep.EmailOfMany},
+		"with a row that can't be read":        {unread, "chat:a", executorkeep.EmailOfMany},
+		"where there are no rows":              {&Engine{}, "chat:a", executorkeep.EmailNone},
+		"where there are none, in an email's":  {&Engine{}, hersThread, hersThread},
+	} {
+		turn := &turnctx.Turn{RunID: "reading", ConversationKey: tc.conversation}
+		if got := (toolEvents{tc.on}).EmailsHeld(t.Context(), turn); got != tc.want {
+			t.Errorf("%s, a tool's event holds %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// A RUN HOLDS WHAT THE SUMMARY OF A LOST SESSION HELD. Where the conversation's newest session was lost, its next
+// run is handed the summary that was kept of it, also where the account of how its turns ended has no room left for
+// that one and says nothing of it.
+//
+// Mutation: go by the turns that were told alone.
+func TestARunHoldsWhatTheSummaryOfALostSessionHeld(t *testing.T) {
+	t.Parallel()
+	k := newConversingLaunch(t, 0, 0)
+	row := k.log.endedTurn("lost", "s-lost", "lost's transcript", 1000)
+	row.Object, row.Emails = objstore.Object{}, hersThread
+	row.Ending.Unkept = &executorkeep.Unkept{Loss: executorkeep.LossTooLarge, LaunchSeq: 1, CaptureSeq: 2,
+		Reason: "the session is past its bound"}
+	k.log.rows["lost"] = row
+	if got := k.read("t2"); got.lost == nil || got.lost.LostTurn != "lost" || got.holds() != hersThread {
+		t.Fatalf("told of the lost turn the next one holds %q (%+v), want that turn's email", got.holds(), got.lost)
+	}
+	account := strings.Repeat("landed a fix. ", 4<<10/14) // about what one account may be, so that eight have no room
+	for i := range 8 {
+		k.log.endingOnly(fmt.Sprintf("later-%d", i), account)
+	}
+	read := k.read("t2")
+	if read.lost == nil || read.lost.LostTurn != "lost" || slices.Contains(read.told, "lost") {
+		t.Fatalf("the premise: the next turn is told of %q and that %+v was lost", read.told, read.lost)
+	}
+	if got := read.holds(); got != hersThread {
+		t.Errorf("handed the summary of a turn that it isn't told of, a run holds %q, want %q", got, hersThread)
+	}
 // EVERY RECORD OF HOW A TURN ENDED SAYS WHAT IT HELD OF EMAILS, the ones that no phase of it publishes too: that a
 // person stopped it, that it panicked, that its wake is given up. Why, in any of them, can say an email's words again.
 // WHAT ITS CONVERSATION BROUGHT IT no wake says, so its frame returns that; a panic leaves the wakes' alone, and a run

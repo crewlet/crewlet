@@ -271,19 +271,22 @@ func (e *Engine) readConversation(ctx context.Context, company *Company, req Req
 			lost: executorkeep.Lost(executorkeep.LossLogRefused, executorkeep.InsteadFresh, why)}
 	}
 	endings, told := conversationEndings(head, req.Handle, notify.Scheduled(req.ConversationKey), boundary)
-	return &conversationRead{endings: endings, told: told, emails: emailsTold(head, told),
-		base: sandbox.NewConversationBase(head.Kept(), told), lost: conversationLoss(head)}
+	lost := conversationLoss(head)
+	return &conversationRead{endings: endings, told: told, emails: emailsTold(head, told, lost),
+		base: sandbox.NewConversationBase(head.Kept(), told), lost: lost}
 }
 
-// emailsTold is what the turns of head that a next turn was told hold of their
-// agent's emails, the head it goes on with among them.
-func emailsTold(head executordomain.Head, told []string) executorkeep.EmailHeld {
+// emailsTold is what the turns of head that a next turn has something of hold of
+// their agent's emails: the head it goes on with, those it was told, and the one
+// that lost names, whose summary its run is handed though it was told nothing of
+// that turn ([handedSummary]).
+func emailsTold(head executordomain.Head, told []string, lost *executorkeep.NotContinued) executorkeep.EmailHeld {
 	var held executorkeep.EmailHeld
 	if head.Session != nil {
 		held = head.Session.Emails
 	}
 	for _, ended := range head.Endings {
-		if slices.Contains(told, ended.Turn) {
+		if slices.Contains(told, ended.Turn) || lost != nil && lost.LostTurn == ended.Turn {
 			held = held.With(ended.Emails)
 		}
 	}
