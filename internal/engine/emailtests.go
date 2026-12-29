@@ -49,6 +49,11 @@ type emailServer struct {
 	// since since when.
 	state coord.MailState
 	since time.Time
+	// safe is whether this server works on the emails that were taken: once each test that says whether
+	// that is safe has said yes under the settings of that moment, until one that shuts says no. THE OTHERS
+	// KEEP NEW EMAIL OUT, as a port that won't open does, and are no reason to let an agent sleep or an
+	// answer lie.
+	safe bool
 	// proven is the way out for which every test that can hold back sending has said yes at one time,
 	// since email went on or the name led here again. The zero one is none.
 	proven emailLeavesBy
@@ -161,17 +166,22 @@ func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest,
 		log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was))
 	}
 	s.found[t.name] = got
-	s.leaveOut(e.emailTests(), e.Company())
-	if s.allYes(e.emailTests(), e.Company(), func(t emailTest) bool { return t.sends }) {
-		s.proven = leavesBy(e.Company())
-	}
-	switch {
-	case !e.mailServer():
-		return coord.MailOff
 	// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
-	case s.allYes(e.emailTests(), e.Company(), func(t emailTest) bool { return !t.out }):
-		return coord.MailOpen
-	case s.state == coord.MailOpen && (!t.shuts || got.Answer != coord.MailNo):
+	tests, c := e.emailTests(), e.Company()
+	s.leaveOut(tests, c)
+	if s.allYes(tests, c, func(t emailTest) bool { return t.sends }) {
+		s.proven = leavesBy(c)
+	}
+	if !e.mailServer() {
+		return coord.MailOff
+	}
+	// goes is what goes on, or begins: with a yes of each test that counts, until one of them that
+	// shuts says no.
+	goes := func(on bool, counts func(emailTest) bool) bool {
+		return s.allYes(tests, c, counts) || on && !(counts(t) && t.shuts && got.Answer == coord.MailNo)
+	}
+	s.safe = goes(s.safe, func(t emailTest) bool { return t.safe })
+	if goes(s.state == coord.MailOpen, func(t emailTest) bool { return !t.out }) {
 		return coord.MailOpen
 	}
 	return coord.MailShut
@@ -188,13 +198,13 @@ func (s *emailServer) chosen(tests []emailTest, c *Company) bool {
 	return asked && address.of == c && address.Answer != coord.MailNo
 }
 
-// leaveOut drops the answers to tests that are asked here no more. Nobody keeps them true, and
-// they would count again once the name leads here.
+// leaveOut drops the answers to tests that are asked here no more, and what went by them. Nobody keeps
+// them true, and they would count again once the name leads here.
 func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
 	if s.found[emailAddressTest].Answer != coord.MailNo || s.chosen(tests, c) {
 		return
 	}
-	s.proven = emailLeavesBy{}
+	s.proven, s.safe = emailLeavesBy{}, false
 	for _, t := range tests {
 		if t.where == emailWhereChosen {
 			delete(s.found, t.name)
@@ -217,34 +227,40 @@ func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTes
 func (e *Engine) forgetEmailTests(ctx context.Context) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
 		clear(s.found)
-		s.proven = emailLeavesBy{}
+		s.proven, s.safe = emailLeavesBy{}, false
 		return coord.MailOff
 	})
 	e.kickEmail() // for a test that was asked already since email is on again
 }
 
 // judgeEmailDoor has judge take note of what was found and say how the door stands. Whoever
-// has to know that it moved is told at once: the log, this node's status record, which
-// whoever stopped email looks at next, and the workers that run only while it is open.
+// has to know that it moved, or that the loop is to begin or end, is told at once: the log, this
+// node's status record, which whoever stopped email looks at next, and the workers that go by it.
 func (e *Engine) judgeEmailDoor(ctx context.Context, judge func(s *emailServer) coord.MailState) {
 	s := &e.email.server
 	s.mu.Lock()
 	if s.found == nil {
 		s.found = map[string]emailFound{}
 	}
-	was, state := s.state, judge(s)
+	was, worked := s.state, s.safe
+	state := judge(s)
+	works := s.safe
 	moved := was != state && (was != "" || state != coord.MailOff)
 	if moved {
 		s.state, s.since = state, e.now().UTC()
 		e.gaugeEmailDoor(state)
 	}
 	s.mu.Unlock()
-	if !moved {
-		return
+	if moved {
+		log.InfoContext(ctx, "email_door_moved", "state", string(state), "was", string(was))
 	}
-	log.InfoContext(ctx, "email_door_moved", "state", string(state), "was", string(was))
-	e.statusRowsMoved()
-	if was == coord.MailOpen || state == coord.MailOpen {
+	if works != worked {
+		log.InfoContext(ctx, "email_work_moved", "works", works)
+	}
+	if moved || works != worked {
+		e.statusRowsMoved()
+	}
+	if works != worked || moved && (was == coord.MailOpen || state == coord.MailOpen) {
 		e.kickEmail()
 	}
 }
@@ -266,6 +282,36 @@ func (e *Engine) emailDoorOpen() bool {
 	e.email.server.mu.Lock()
 	defer e.email.server.mu.Unlock()
 	return e.email.server.state == coord.MailOpen
+}
+
+// emailWorks reports whether this node works on the emails that were taken, behind a shut door too.
+func (e *Engine) emailWorks() bool {
+	e.email.server.mu.Lock()
+	defer e.email.server.mu.Unlock()
+	return e.email.server.safe
+}
+
+// emailModelHeld is the test of the first model as long as it lets no email of ours be checked: while it says
+// no, and until it has answered under the settings of now. Nil while it does neither. AN EMAIL THAT A MODEL
+// WORKS ON AND SAYS NOTHING ABOUT GOES NO FURTHER after three checks, so a model that nobody knows to answer
+// would end every one that waits.
+func (e *Engine) emailModelHeld() *coord.MailTest {
+	s := &e.email.server
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch last, asked := s.found[emailModelTest]; {
+	case !slices.ContainsFunc(e.emailTests(), func(t emailTest) bool { return t.name == emailModelTest }):
+	case !asked || last.of != e.Company():
+		return emailUnanswered(emailModelTest)
+	case last.Answer == coord.MailNo:
+		return &last.MailTest
+	}
+	return nil
+}
+
+// emailUnanswered is what stands for a test that has no answer yet.
+func emailUnanswered(name string) *coord.MailTest {
+	return &coord.MailTest{Name: name, Answer: coord.MailCantTell, Said: "This server's test `" + name + "` hasn't answered yet."}
 }
 
 // emailSendingHeld is the first test that holds back what agents send from this node, nil while none does.
@@ -294,7 +340,7 @@ func (s *emailServer) holding(tests []emailTest, way emailLeavesBy) *coord.MailT
 		case asked:
 			unsaid = &last.MailTest
 		default:
-			unsaid = &coord.MailTest{Name: t.name, Answer: coord.MailCantTell, Said: "This server's test `" + t.name + "` hasn't answered yet."}
+			unsaid = emailUnanswered(t.name)
 		}
 	}
 	return unsaid
@@ -310,8 +356,9 @@ func (e *Engine) mailStatus() *coord.MailStatus {
 	if s.state != "" {
 		out.State, out.Since = s.state, s.since
 	}
-	// AN OPEN DOOR COMES FIRST: only behind one does a step of an email run here ([emailNeedsOpen]).
-	out.Sends = s.state == coord.MailOpen && s.holding(e.emailTests(), leavesBy(e.Company())) == nil
+	// THE LOOP COMES FIRST: only while it runs does a step of an email run here ([emailNeedsSafe]).
+	out.Works = s.safe
+	out.Sends = s.safe && s.holding(e.emailTests(), leavesBy(e.Company())) == nil
 	for _, t := range e.emailTests() {
 		if f, asked := s.found[t.name]; asked {
 			out.Tests = append(out.Tests, f.MailTest)

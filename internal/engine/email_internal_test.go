@@ -739,8 +739,10 @@ type scriptedTest struct {
 	asked  int
 }
 
+// test is it by a name of its own. One that shuts is about whether the work is safe too, as each of a
+// server's is but for its port.
 func (a *scriptedTest) test(name string, always, shuts bool) emailTest {
-	return emailTest{name: name, always: always, shuts: shuts, run: func(context.Context) coord.MailTest {
+	return emailTest{name: name, always: always, shuts: shuts, safe: shuts, run: func(context.Context) coord.MailTest {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.asked++
@@ -874,11 +876,12 @@ func TestADoorOpensOnceEveryTestSaysYesAndShutsAtOneThatShuts(t *testing.T) {
 
 // THE DOOR ASKS EVERY TEST THAT A MAIL SERVER HAS: one that says no, or can't tell, keeps it shut for as
 // long as it does, though each of the others says yes, and with its yes the door opens. One that is about
-// the way out alone holds back what agents send instead, and the door is open meanwhile. A SERVER SAYS THAT
-// IT SENDS only where it does both, since nothing leaves behind a door that is shut.
+// the way out alone holds back what agents send instead, and the door is open meanwhile. WHAT WAS TAKEN
+// GOES ON all the same, unless the test is one of those that say whether that is safe, or the server's
+// name leads elsewhere: then nothing leaves either, and the server says neither of itself.
 //
-// Mutation: open the door without one of them, shut it for one about the way out, send past that one, or
-// say that a server sends for its open door alone, or for its way out alone.
+// Mutation: open the door without one of them, shut it for one about the way out, send past that one, say
+// that a server sends for its way out alone, or have the loop go by another list than this one.
 func TestTheDoorAsksEveryTest(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -905,17 +908,95 @@ func TestTheDoorAsksEveryTest(t *testing.T) {
 				if held := e.emailSendingHeld(); test.out && (held == nil || held.Name != test.name) {
 					t.Errorf("%s says %q, and what holds back sending is %+v", test.name, answer, held)
 				}
-				if e.mailStatus().Sends {
-					t.Errorf("%s says %q, and the server says of itself that it sends", test.name, answer)
+				works := !slices.Contains([]string{"builds", "settings", "boxes_25", "other_boxes_25", "lock", "memory"}, test.name) &&
+					(test.name != emailAddressTest || answer != coord.MailNo)
+				if is := e.mailStatus(); is.Works != works || is.Sends != (works && !test.sends) {
+					t.Errorf("%s says %q, and the server says of itself that it works on emails: %t, and sends any: %t", test.name, answer,
+						is.Works, is.Sends)
 				}
 				told[test.name].says(coord.MailYes)
 				time.Sleep(3 * emailEvery)
-				if synctest.Wait(); !e.emailDoorOpen() || e.emailSendingHeld() != nil || !e.mailStatus().Sends {
+				if synctest.Wait(); !e.emailDoorOpen() || e.emailSendingHeld() != nil || !e.mailStatus().Works || !e.mailStatus().Sends {
 					t.Errorf("%s said %q and says yes now, as the others do: %+v, and %+v holds back sending", test.name, answer,
 						e.mailStatus(), e.emailSendingHeld())
 				}
 			}
 		}
+	})
+}
+
+// WHAT WAS TAKEN GOES ON WHERE THE WORK IS SAFE, whatever the door does. The loop begins once each test
+// that says whether it is has said yes under one company's settings, though another one keeps the door shut
+// from the start. A no that is about taking email ends none of it, and neither do "can't tell" and the no
+// of one that only has to say yes at the beginning. The no of any other ends it at once, and so do email
+// that goes off and, behind a shut door, a name that leads to another server: after either, each is asked
+// first. The node's record says it as soon as it is so.
+//
+// Mutation: begin with the door, end with it, or with any no; go on after a no that shuts, for a name that
+// leads elsewhere, or on the answers from before email was off; or tell the record of the door alone.
+func TestWhatWasTakenGoesOnWhereTheWorkIsSafe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		e := readyEmailNode(t, fleet, "node-a", emailCompany(t, emailDoc))
+		yes := func() *scriptedTest { return &scriptedTest{answer: coord.MailYes} }
+		boxes, memory, model, port, address := yes(), yes(), &scriptedTest{answer: coord.MailNo}, yes(), yes()
+		enough, opens, leads := memory.test("memory", true, false), port.test(emailPortTest, true, true), address.test(emailAddressTest, true, false)
+		enough.safe, opens.safe, leads.where = true, false, emailWhereServer
+		e.email.tests = []emailTest{model.test(emailModelTest, true, false), leads, boxes.test(emailBoxesTest, true, true), opens, enough}
+		lane, w := noted("lane", emailNeedsSafe)
+		e.email.workers = append(e.emailWorkers(), w)
+		e.statusRecords.writer = newStatusRecordWriter(nil, "node-a", nil, nil, time.Minute, nil)
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		stood := false
+		// after lets a minute pass, and holds the server to working on emails or not, to its door, and to how
+		// often what needs that was stopped meanwhile. Where it moved, the record is written anew.
+		after := func(what string, works bool, door coord.MailState, stopped int) {
+			t.Helper()
+			time.Sleep(emailEvery + time.Second)
+			_, stops, runs := lane.since()
+			if is := e.mailStatus(); is.Works != works || runs != works || is.State != door || stops != stopped {
+				t.Errorf("%s: the loop runs: %t, and was stopped %d times; the node says %+v; want %t, %d and its door %s", what, runs, stops, is,
+					works, stopped, door)
+			}
+			woken := false
+			select {
+			case <-e.statusRecords.writer.wake:
+				woken = true
+			default:
+			}
+			if works != stood && !woken {
+				t.Errorf("%s: the node's record isn't written", what)
+			}
+			stood = works
+		}
+		after("at the start, with a model that can't be asked", true, coord.MailShut, 0)
+		model.says(coord.MailYes)
+		after("once the model can be asked", true, coord.MailOpen, 0)
+		port.says(coord.MailNo)
+		after("once the port can't be opened", true, coord.MailShut, 0)
+		boxes.says(coord.MailCantTell)
+		memory.says(coord.MailNo)
+		after("once one of them can't tell, and one that shuts nothing says no", true, coord.MailShut, 0)
+		boxes.says(coord.MailNo)
+		after("once a box can send past the checks", false, coord.MailShut, 1)
+		boxes.says(coord.MailYes)
+		after("with the no of another one left", false, coord.MailShut, 0)
+		memory.says(coord.MailYes)
+		after("with every yes back", true, coord.MailShut, 0)
+		address.says(coord.MailNo)
+		after("once the name leads elsewhere", false, coord.MailShut, 1)
+		address.says(coord.MailYes)
+		after("once it leads here again", true, coord.MailShut, 0)
+
+		stop := stopEmailOf(t, fleet)
+		boxes.says(coord.MailCantTell)
+		after("while email is stopped", false, coord.MailOff, 1)
+		liftEmailStop(t, fleet, stop)
+		after("on again, with one that can't tell", false, coord.MailShut, 0)
+		boxes.says(coord.MailYes)
+		after("once each has said yes again", true, coord.MailShut, 0)
 	})
 }
 

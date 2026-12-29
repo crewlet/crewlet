@@ -23,9 +23,10 @@ import (
 )
 
 // THE LOOP OF A MAIL SERVER takes each email of the company's book one step further: every
-// server whose door is open runs it. internal/email/book says which steps there are, when one
-// is due and who may take it, so several servers walk one book at once, and a server that ends
-// in the middle of a step leaves an email that is due again.
+// server runs it where the work on emails is safe, and behind a shut door too ([emailNeedsSafe]).
+// internal/email/book says which steps there are, when one is due and who may take it, so several
+// servers walk one book at once, and a server that ends in the middle of a step leaves an email
+// that is due again.
 //
 // A LANE FOR EACH KIND OF STEP, so that none waits for another's: an agent is woken while a
 // slow server takes its time over a delivery.
@@ -109,7 +110,12 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 // emailLoopWorker is the worker that walks lanes.
 func (e *Engine) emailLoopWorker(lanes func(book allEmails) []emailLane) emailWorker {
 	w := &emailWalk{engine: e, lanes: lanes}
-	return emailWorker{name: "loop", need: emailNeedsOpen, run: w.run, stop: w.stop}
+	return emailWorker{name: "loop", need: emailNeedsSafe, run: w.run, stop: func(ctx context.Context) {
+		if e.emailWorks() { // so email is off, as in [Engine.emailDoorWorker]
+			e.forgetEmailTests(ctx)
+		}
+		w.stop(ctx)
+	}}
 }
 
 // emailWalk is the loop at work. Its lanes begin with the first run and end with the stop.
@@ -370,8 +376,8 @@ func (u *emailUnread) awaited(id uuid.UUID, now time.Time) bool {
 // dropped where a turn has worked it.
 func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Message) error {
 	if m.Late {
-		// WHOEVER WROTE HAS WAITED A DAY, so nobody is woken any more. They get the fixed
-		// sentence, which the book writes as it closes this one.
+		// WHOEVER WROTE HAS WAITED A DAY, so nobody is woken any more. They get the fixed sentence,
+		// which the book writes as it closes this one, unless an answer only waits to leave.
 		return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed})
 	}
 	told := email.Outcome{State: m.State}

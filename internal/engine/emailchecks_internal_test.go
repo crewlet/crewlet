@@ -1167,7 +1167,7 @@ func (m *moodyModel) Complete(ctx context.Context, req llm.Request) (*llm.Comple
 // the last trial found, so a no that is over would tell an operator that no email comes in while it does.
 // A model that is down is asked again every few minutes there, and not at every test.
 //
-// Mutation: ask again after an hour, as behind a shut door, or each minute.
+// Mutation: ask again after an hour, as a server that works on no emails, or each minute.
 func TestAModelThatIsWellAgainRaisesNoAlarm(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

@@ -298,7 +298,7 @@ The agent seat that owns an [atlas](atlas.md) entry is woken when the entry drif
 
 ### Email wakes
 
-An [email](email.md#an-email-wakes-its-agent) that the checks let in is a row of the company's book of emails, and so is one that an agent wrote. Every mail server whose door is open reads the rows that are due and publishes the wake on `crewlet.notifications.inbound` as a delivery of source `email`, the alarms' route ([ADR-0012](../../adr/0012-a-wake-is-derived-not-published.md)).
+An [email](email.md#an-email-wakes-its-agent) that the checks let in is a row of the company's book of emails, and so is one that an agent wrote. Every mail server on which [that is safe](email.md#a-servers-tests), behind a shut door too, reads the rows that are due and publishes the wake on `crewlet.notifications.inbound` as a delivery of source `email`, the alarms' route ([ADR-0012](../../adr/0012-a-wake-is-derived-not-published.md)).
 
 - **The row is the record, and says when it is due**: at once, and again after 1, 4 and 12 hours for an email that somebody waits for an answer to and no turn has worked. So a publish that the broker refused is made again a minute later, and one that got lost by the hour. An email of a [listed system or site](email.md#systems-and-sign-ups) is handed over once, and so is what became of one of the agent's own.
 - **One wake an email.** Its id is the email's own, so a copy from another server or of a later hour collapses into the wake it already made. What an agent is told of an email of its own has an id made of that email, where it stands and how often other words were asked for, since one email can have several things to tell.

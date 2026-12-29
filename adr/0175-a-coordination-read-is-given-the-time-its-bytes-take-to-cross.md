@@ -474,7 +474,7 @@ is rows now, each a key of its own and each held to
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 697 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 | the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
-| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,077 bytes |
+| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,090 bytes |
 
 The machine's figures are a row of their own, which moves with every reading, every 15 seconds, and so are the errors, which move with every line logged
 at error: the node's own row hardly ever does. The boxes on Kubernetes are a row

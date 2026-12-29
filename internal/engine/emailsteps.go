@@ -209,8 +209,9 @@ func (e *Engine) emailChecksAtOnce() int {
 	return max(slots, 1) // Without a model the lane says so ([Engine.emailChecksShut]).
 }
 
-// emailChecksShut is why the first model can't be asked about an email of ours now, in the
-// words that its test has for it, and nil where it can.
+// emailChecksShut is why no email of ours can be checked now, in the words that the first model's test
+// has for it, and nil where one can. WHAT ITS LAST TRIAL FOUND COUNTS, beside what is known without
+// one: a server works on emails before any model has answered it.
 func (e *Engine) emailChecksShut(ctx context.Context, _ []emailBegun) (email.Ripe, error) {
 	c := emailChecker{e}
 	if err := e.emailOn(); err != nil {
@@ -223,6 +224,9 @@ func (e *Engine) emailChecksShut(ctx context.Context, _ []emailBegun) (email.Rip
 	}
 	if err != nil {
 		return email.Ripe{}, errors.New(m.told(err).Said)
+	}
+	if held := e.emailModelHeld(); held != nil {
+		return email.Ripe{}, errors.New(held.Said)
 	}
 	return email.Ripe{}, nil
 }

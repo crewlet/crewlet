@@ -52,6 +52,9 @@ const (
 	emailNeedsNothing emailNeed = "nothing"
 	// emailNeedsOn: the company has email ([Engine.emailOn]).
 	emailNeedsOn emailNeed = "on"
+	// emailNeedsSafe: the company has email, and it is safe to work on it here, behind a shut door too
+	// ([emailServer.safe]).
+	emailNeedsSafe emailNeed = "safe"
 	// emailNeedsOpen: the company has email, and this node's door is open.
 	emailNeedsOpen emailNeed = "open"
 )
@@ -87,6 +90,10 @@ type emailTest struct {
 	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut, but for
 	// one that is out.
 	shuts bool
+	// safe is one that says whether the work on emails is safe here, whichever way they came: an agent
+	// runs beside others, a process opens or carries one. The loop goes by these alone
+	// ([emailNeedsSafe]), and the others are about taking an email or sending one.
+	safe bool
 	// sends is one whose no holds back sending, also where it shuts nothing
 	// ([Engine.emailSendingHeld]), and out one that is about the way out alone: it keeps no door
 	// shut. A server whose address outwards has changed goes on taking email, and sends again once
@@ -137,8 +144,8 @@ func (e *Engine) emailTests() []emailTest {
 		return e.email.tests
 	}
 	return []emailTest{
-		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
-		{name: "settings", always: true, shuts: true, run: e.testEmailSettings},
+		{name: "builds", always: true, shuts: true, safe: true, run: e.testEmailBuilds},
+		{name: "settings", always: true, shuts: true, safe: true, run: e.testEmailSettings},
 		// EVERY MINUTE, as `room` too, since nobody's email comes in while one of them says no, and an operator
 		// has to hear of it ([TakesEmail]). Hardly any test of a model asks the model itself.
 		{name: emailModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
@@ -149,11 +156,11 @@ func (e *Engine) emailTests() []emailTest {
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
 		// in time, and whoever changes the containers hears of it at once.
 		{name: emailOutTest, always: true, sends: true, out: true, run: e.testEmailOut},
-		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, within: podsTestTime, run: e.testEmailBoxes},
-		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
+		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, safe: true, within: podsTestTime, run: e.testEmailBoxes},
+		{name: emailOthersTest, always: true, shuts: true, safe: true, run: e.testEmailOthers},
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
-		{name: emailLockTest, shuts: true, run: e.testEmailLock},
-		{name: "memory", run: e.testEmailMemory},
+		{name: emailLockTest, shuts: true, safe: true, run: e.testEmailLock},
+		{name: "memory", safe: true, run: e.testEmailMemory},
 		{name: emailRoomTest, always: true, run: e.testEmailRoom},
 	}
 }

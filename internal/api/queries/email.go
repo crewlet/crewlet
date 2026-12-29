@@ -88,7 +88,9 @@ type EmailNode struct {
 	// Takes is whether it takes email at this moment: its door is open, and neither the test of a checking
 	// model nor `room` says no ([engine.TakesEmail]).
 	Takes bool `json:"takes"`
-	// Sends is whether what agents write leaves from it at this moment ([coord.MailStatus.Sends]).
+	// Works is whether it works on the emails that were taken, behind a shut door too, and Sends whether
+	// what agents write leaves from it at this moment ([coord.MailStatus]).
+	Works bool `json:"works"`
 	Sends bool `json:"sends"`
 	// Tests is what each of its tests found. Always a list.
 	Tests []coord.MailTest `json:"tests"`
@@ -148,7 +150,7 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 		node := EmailNode{Node: id, Server: placement.FromMeta(id, lease.Meta).RunsMail(), State: coord.MailOff, Tests: []coord.MailTest{}}
 		if m := records[id].Mail; m != nil {
 			node.Said, node.Carries, node.State, node.Since, node.Address = true, m.Carries, m.State, m.Since, m.Address
-			node.Takes, node.Sends = engine.TakesEmail(m), m.Sends
+			node.Takes, node.Works, node.Sends = engine.TakesEmail(m), m.Works, m.Sends
 			node.Tests = append(node.Tests, m.Tests...)
 			mails = append(mails, m)
 		}

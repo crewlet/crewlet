@@ -220,12 +220,12 @@ func TakesEmail(m *coord.MailStatus) bool {
 }
 
 // EmailLeaves reports whether what agents write leaves at this moment, by how the company's mail servers
-// stand. IT TAKES TWO STEPS, and any server with an open door does either for all of them: the first
-// model reads an email, and then it is sent.
+// stand. IT TAKES TWO STEPS, and any server at work does either for all of them, also behind a shut door:
+// the first model reads an email, and then it is sent.
 func EmailLeaves(servers []*coord.MailStatus) bool {
 	return slices.ContainsFunc(servers, func(m *coord.MailStatus) bool { return m.Sends }) &&
 		slices.ContainsFunc(servers, func(m *coord.MailStatus) bool {
-			return m.State == coord.MailOpen && emailAnswer(m.Tests, emailModelTest).Answer != coord.MailNo
+			return m.Works && emailAnswer(m.Tests, emailModelTest).Answer != coord.MailNo
 		})
 }
 

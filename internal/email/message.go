@@ -454,8 +454,8 @@ type Message struct {
 	// and zero for one that is at rest. AnswerBy is when whoever wrote it has to have
 	// heard something, and zero once nobody waits for that.
 	At, Due, AnswerBy time.Time
-	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
-	// for it is the fixed sentence, and no longer a wake.
+	// Late is one whose AnswerBy has passed, by the clock of the book. No agent is woken with
+	// it any more: whoever wrote it gets an answer that only waits to leave, or the fixed sentence.
 	Late bool
 }
 

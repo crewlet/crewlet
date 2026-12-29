@@ -20,7 +20,7 @@ import (
 // server ([Engine.emailTests]). A model's sign-in and its limits are known without asking it,
 // and don't say that it answers. So each gets ONE REAL QUESTION, about an invented email, after
 // a start and after a change of the model or of what signs it in, and is asked again each hour
-// until it answers one, or every few minutes behind an open door. Any other time a test costs
+// until it answers one, or every few minutes where emails may wait for it. Any other time a test costs
 // nothing, however long the door waits for another one, such as a DNS entry that somebody has yet
 // to write.
 //
@@ -35,15 +35,16 @@ const (
 )
 
 const (
-	// emailTrialEvery is how often a model that gave no answer is asked again while the door is shut. What
-	// keeps it from answering is somebody's to mend, and a mended sign-in or another model is tried at once.
+	// emailTrialEvery is how often a model that gave no answer is asked again while this server does no work
+	// on emails. What keeps it from answering is somebody's to mend, and a mended sign-in or another model is
+	// tried at once.
 	emailTrialEvery = time.Hour
 
-	// emailTrialOpen is the same while the door is open. An email that comes there is checked whatever the
-	// last trial found, so a no that is over would be untrue, and an operator hears of it after five minutes
-	// (the alarm `email_not_taken`): one that is well again within three raises none. A question is some
-	// 3,000 tokens at most, and none for a model that breaks off at once.
-	emailTrialOpen = 3 * time.Minute
+	// emailTrialAtWork is the same while it does ([emailServer.safe]). What agents write waits for the next
+	// trial then ([Engine.emailModelHeld]), an email that comes in is checked whatever the last one found, and
+	// an operator hears of a no after five minutes (the alarm `email_not_taken`): one that is over within
+	// three raises none. A question is some 3,000 tokens at most, and none for a model that breaks off at once.
+	emailTrialAtWork = 3 * time.Minute
 )
 
 // emailChecks is what this node keeps for the checks: who waits for a slot of a model, and
@@ -119,8 +120,8 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 		return m.told(err)
 	}
 	of, now, every := m.identity(), e.now(), emailTrialEvery
-	if e.emailDoorOpen() {
-		every = emailTrialOpen
+	if e.emailWorks() {
+		every = emailTrialAtWork
 	}
 	// WHAT EMAILS HAVE SHOWN of this very model since the last test: an answer is as good as a trial's, and
 	// after a failure the yes of the last trial says nothing more.

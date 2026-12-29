@@ -147,7 +147,8 @@ func (n *emailNode) run(t *testing.T, said string, args ...string) (string, erro
 // tests wait for `address` it says so. What somebody wrote as the reason moves no terminal's cursor.
 //
 // Mutation: print the first reason only, or the reason as it came, or count every open door; say of
-// a node that is no mail server, or of one that is asked everything, that more tests follow.
+// a node that is no mail server, or of one that is asked everything, that more tests follow; leave out
+// that what was taken goes on.
 func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -200,6 +201,12 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		}
 	}
 	n.status.Nodes[0].Takes = false
+	for _, works := range []bool{true, false} {
+		n.status.Nodes[0].Works = works
+		if out, err := n.run(t, "", "status"); err != nil || strings.Contains(out, "The emails that were taken before go on all the same.") != works {
+			t.Errorf("with a server that works on emails %t, and that takes none, the status says %q (%v)", works, out, err)
+		}
+	}
 	n.status.Nodes[0].Server = false
 	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now: no server that runs now has the role `mail`. Start one") {
 		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)

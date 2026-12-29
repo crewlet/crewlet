@@ -158,6 +158,8 @@ export interface EmailNode {
   since?: string;
   /** Whether it takes email at this moment: an open door alone doesn't say that. */
   takes: boolean;
+  /** Whether it works on the emails that were taken, which a shut door alone doesn't end. */
+  works: boolean;
   /** Whether what agents write leaves from it at this moment, which no test alone says. */
   sends: boolean;
   address?: string;

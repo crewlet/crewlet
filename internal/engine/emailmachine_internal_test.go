@@ -205,28 +205,29 @@ func TestAServerWithoutTheMemoryTakesNoEmail(t *testing.T) {
 	}
 }
 
-// WHAT EMAIL MAY TAKE IS NOT FREE FOR AN AGENT'S RUN while the server takes any, whether or not it
-// had email when it started, and what it may take past the line of its start isn't either.
+// WHAT EMAIL MAY TAKE IS NOT FREE FOR AN AGENT'S RUN while the server works on any, behind a shut door too,
+// whether or not it had email when it started, and what it may take past the line of its start isn't either.
 //
-// Mutations, each red: count nothing of it; count it with a shut door, or beside a line that holds it.
+// Mutations, each red: count nothing of it; count it behind an open door alone, or on a server that does no
+// work, or beside a line that holds it.
 func TestWhatEmailMayTakeIsNotFreeForRuns(t *testing.T) {
 	t.Parallel()
 	c := emailCompany(t, emailDoc)
 	line := nodebudget.EmailLine(c.Config)
 	for _, tc := range []struct {
 		name  string
-		state coord.MailState
+		works bool
 		kept  int64
 		want  int64
 	}{
-		{"started without email", coord.MailOpen, 0, line},
-		{"started with fewer checks at once", coord.MailOpen, line - 1<<20, 1 << 20},
-		{"started with more", coord.MailOpen, line + 1<<20, 0},
-		{"started with it", coord.MailOpen, line, 0},
-		{"its door is shut", coord.MailShut, 0, 0},
+		{"started without email", true, 0, line},
+		{"started with fewer checks at once", true, line - 1<<20, 1 << 20},
+		{"started with more", true, line + 1<<20, 0},
+		{"started with it", true, line, 0},
+		{"works on none", false, 0, 0},
 	} {
 		e := sizedNode(16<<10, c)
-		e.email.server.state = tc.state
+		e.email.server.state, e.email.server.safe = coord.MailShut, tc.works
 		if got := e.unreserved(&boxMemory{email: tc.kept, room: sandbox.BoxRoom{Memory: 1}}); got != tc.want {
 			t.Errorf("%s: %d of the node's memory are not free, want %d", tc.name, got, tc.want)
 		}

@@ -212,13 +212,14 @@ describe("while it waits, the top says whether email is taken and whether it lea
     engine(EMAIL_SETTINGS);
   });
   afterEach(() => vi.useRealTimers());
-  const SHUT = { state: "shut", takes: false, sends: false } as const;
+  const SHUT = { state: "shut", takes: false, works: false, sends: false } as const;
   const no = { answer: "no", said: "It isn't so." } as const;
   const NOBODY = "Email is on, and no server takes any yet";
   const ONE = "Email is on, and waits for 1 thing";
   const BY_ITSELF =
     "No server takes email now, and what your agents write waits. " +
     "Each opens its door by itself when its tests say yes.";
+  const GOES_ON = BY_ITSELF.replace("waits", "leaves all the same");
   const NO_SAY =
     "The DNS only has to lead to the server for that. The other entries, the reverse name and the way out keep no door shut, but nothing your agents write leaves without them.";
   const NONE_TAKEN =
@@ -244,6 +245,14 @@ describe("while it waits, the top says whether email is taken and whether it lea
       { leaves: false, nodes: [server("node-a", { ...SHUT, tests: tests({ port: no }) })] },
       ONE,
       [BY_ITSELF, NO_SAY],
+    ],
+    [
+      "a test shuts the door that is about new emails alone",
+      {
+        nodes: [server("node-a", { state: "shut", takes: false, tests: tests({ port: no }) })],
+      },
+      ONE,
+      [GOES_ON, NO_SAY],
     ],
     [
       "the second model is away, which only what comes in needs",
@@ -774,7 +783,7 @@ describe("what is missing", () => {
   });
 
   test("asks nobody for an email from outside before a server's door is open", async () => {
-    const shut = server("node-a", { state: "shut", takes: false, sends: false });
+    const shut = server("node-a", { state: "shut", takes: false, works: false, sends: false });
     await open({ ...WAITING, nodes: [shut] });
     expect(await screen.findByText("Email is on, and no server takes any yet")).toBeTruthy();
     expect(screen.queryByText("An email from outside")).toBeNull();
@@ -784,6 +793,7 @@ describe("what is missing", () => {
     const aside = server("node-b", {
       state: "shut",
       takes: false,
+      works: false,
       sends: false,
       tests: [{ name: "address", answer: "no", said: "It points to node-a." }],
     });
