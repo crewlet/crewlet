@@ -239,15 +239,21 @@ export function NodeSettingsReview({
       busyReason="Waiting for the node to answer."
       onConfirm={confirm}
       onClose={onClose}
+      outcome={
+        why ? (
+          <OrderRefusal refused={why} />
+        ) : (
+          tag !== opened &&
+          !checking && (
+            <Callout variant="info" role="status">
+              <span>The node’s settings changed since you opened this. Look at it again.</span>
+            </Callout>
+          )
+        )
+      }
     >
       {checking && <Skeleton variant="text" rows={3} label="The node is looking at the changes" />}
-      {tag !== opened && !checking && !why && (
-        <Callout variant="info" role="status">
-          <span>The node’s settings changed since you opened this. Look at it again.</span>
-        </Callout>
-      )}
       {warnings.length > 0 && <ConfigWarnings warnings={warnings} title={brings} operator />}
-      {why && <OrderRefusal refused={why} />}
     </ConfirmModal>
   );
 }

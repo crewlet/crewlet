@@ -157,6 +157,7 @@ export function ServiceAccountDialog({
           </>
         )
       }
+      outcome={<IamOutcome answer={write.answer} />}
     >
       {created ? (
         <Text as="p" variant="body">
@@ -223,7 +224,6 @@ export function ServiceAccountDialog({
           <AccessPicker value={grants} onChange={setGrants} held={held} />
         </>
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }
@@ -505,6 +505,7 @@ export function EditPersonDialog({
           </>
         )
       }
+      outcome={<IamOutcome answer={write.answer} />}
     >
       <FormField
         label="Name"
@@ -577,7 +578,6 @@ export function EditPersonDialog({
       {you && removed.includes(ADMIN) && (
         <OnYourself alone={alone} what="You’ll lose admin access when you save." />
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }

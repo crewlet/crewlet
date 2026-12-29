@@ -246,6 +246,7 @@ export function RevertDialog({
           </Button>
         </>
       }
+      outcome={sent.kind === "refused" && <Refused words={sent.words} />}
     >
       <p className="t-body" style={{ margin: 0 }}>
         The company becomes this revision&rsquo;s document again, stored as a new revision that
@@ -296,7 +297,6 @@ export function RevertDialog({
           if (sent.kind === "refused") setSent({ kind: "idle" });
         }}
       />
-      {sent.kind === "refused" && <Refused words={sent.words} />}
     </Modal>
   );
 }
@@ -361,6 +361,7 @@ export function ReloadDialog({
           </Button>
         </>
       }
+      outcome={sent.kind === "refused" && <Refused words={sent.words} />}
     >
       <p className="t-body" style={{ margin: 0 }}>
         The active document is published again, unchanged, as a new revision. Every node applies it
@@ -378,7 +379,6 @@ export function ReloadDialog({
           if (sent.kind === "refused") setSent({ kind: "idle" });
         }}
       />
-      {sent.kind === "refused" && <Refused words={sent.words} />}
     </Modal>
   );
 }

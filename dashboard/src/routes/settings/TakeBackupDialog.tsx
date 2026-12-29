@@ -132,6 +132,20 @@ export function TakeBackupDialog({
           </Button>
         </>
       }
+      outcome={
+        busy ? (
+          <Callout variant="neutral" role="status">
+            Copying. You can close this; the result appears in the history.
+          </Callout>
+        ) : (
+          error &&
+          !error.field && (
+            <Callout variant="danger" role="alert">
+              <span>{error.message}</span>
+            </Callout>
+          )
+        )
+      }
     >
       <p className="t-body secondary" style={{ margin: 0 }}>
         Copies everything <InlineCode>{host}</InlineCode> holds, credentials included, to a
@@ -161,16 +175,6 @@ export function TakeBackupDialog({
             : "Blank, it goes with this node’s scheduled backups and is removed as newer ones come. To keep it, name an absolute, empty path on the engine’s host."
         }
       />
-      {busy && (
-        <Callout variant="neutral" role="status">
-          Copying. You can close this; the result appears in the history.
-        </Callout>
-      )}
-      {error && !error.field && (
-        <Callout variant="danger" role="alert">
-          <span>{error.message}</span>
-        </Callout>
-      )}
     </Modal>
   );
 }

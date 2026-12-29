@@ -130,6 +130,23 @@ export function SecretDialog({
           </>
         )
       }
+      outcome={
+        unapplied ? (
+          <Callout variant="warning" role="alert">
+            <span className="col" style={{ gap: 4 }}>
+              <span>Saved, but the company is still using the old value.</span>
+              <span className="t-caption">{unapplied}</span>
+              <span className="t-caption">It switches at the next configuration change.</span>
+            </span>
+          </Callout>
+        ) : (
+          error && (
+            <Callout variant="danger" role="alert">
+              <span>{error}</span>
+            </Callout>
+          )
+        )
+      }
     >
       {editing ? (
         <p className="t-body secondary" style={{ margin: 0 }}>
@@ -173,22 +190,6 @@ export function SecretDialog({
               re-activation that fails is said below rather than here. */}
           {readers.length === 1 ? "One field uses it." : `${readers.length} fields use it.`} Saving
           switches them to the new value. Runs already going finish on the old one.
-        </Callout>
-      )}
-
-      {unapplied && (
-        <Callout variant="warning" role="alert">
-          <span className="col" style={{ gap: 4 }}>
-            <span>Saved, but the company is still using the old value.</span>
-            <span className="t-caption">{unapplied}</span>
-            <span className="t-caption">It switches at the next configuration change.</span>
-          </span>
-        </Callout>
-      )}
-
-      {error && (
-        <Callout variant="danger" role="alert">
-          <span>{error}</span>
         </Callout>
       )}
     </Modal>

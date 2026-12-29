@@ -180,12 +180,13 @@ export function RemoveSecretDialog({
       confirmDisabledReason={
         referenced ? "Tick Remove it anyway to remove it." : "Tick the box to remove it."
       }
-    >
-      {error && (
-        <Callout variant="danger" role="alert">
-          <span>{error}</span>
-        </Callout>
-      )}
-    </ConfirmModal>
+      outcome={
+        error && (
+          <Callout variant="danger" role="alert">
+            <span>{error}</span>
+          </Callout>
+        )
+      }
+    />
   );
 }

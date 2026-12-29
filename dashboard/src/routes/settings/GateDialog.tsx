@@ -370,6 +370,43 @@ export function GateDialog({
           )}
         </>
       }
+      outcome={
+        <div className="col gap-3">
+          {gesture?.unanswered && (
+            <Callout variant="warning" role="alert">
+              <span className="col" style={{ gap: 6 }}>
+                <span>
+                  <strong>No answer</strong> ({gesture.unanswered}). Finish it with the same
+                  operation id to see the result.
+                </span>
+                <span className="t-caption">
+                  Operation <InlineCode>{gesture.opId}</InlineCode>
+                  {gesture.force && <> · forced</>}
+                </span>
+              </span>
+            </Callout>
+          )}
+          {/* A REFUSAL RENDERS WHEREVER IT ARRIVED — beside the answer a gesture
+              already had when it was a Finish that was refused, since that answer
+              is still true, and with its own remedies either way. */}
+          {refusal && (
+            <Callout variant="danger" role="alert">
+              <span className="col" style={{ gap: 6 }}>
+                {answered && <strong>Finishing it was refused, and wrote nothing.</strong>}
+                <span>{refusal.detail}</span>
+                {refusal.hint && <span className="t-caption">{refusal.hint}</span>}
+                {refusal.actions
+                  .filter((a) => a !== "force")
+                  .map((a) => (
+                    <span key={a} className="t-caption">
+                      {actionWords(a, { evict, stream: "", refused: true, code: refusal.code })}
+                    </span>
+                  ))}
+              </span>
+            </Callout>
+          )}
+        </div>
+      }
     >
       {!answered && (
         <>
@@ -453,21 +490,6 @@ export function GateDialog({
         </>
       )}
 
-      {gesture?.unanswered && (
-        <Callout variant="warning" role="alert">
-          <span className="col" style={{ gap: 6 }}>
-            <span>
-              <strong>No answer</strong> ({gesture.unanswered}). Finish it with the same operation
-              id to see the result.
-            </span>
-            <span className="t-caption">
-              Operation <InlineCode>{gesture.opId}</InlineCode>
-              {gesture.force && <> · forced</>}
-            </span>
-          </span>
-        </Callout>
-      )}
-
       {gesture?.answer && (
         <>
           {gesture.unanswered && (
@@ -479,25 +501,6 @@ export function GateDialog({
         </>
       )}
 
-      {/* A REFUSAL RENDERS WHEREVER IT ARRIVED — beside the answer a gesture
-          already had when it was a Finish that was refused, since that answer
-          is still true, and with its own remedies either way. */}
-      {refusal && (
-        <Callout variant="danger" role="alert">
-          <span className="col" style={{ gap: 6 }}>
-            {answered && <strong>Finishing it was refused, and wrote nothing.</strong>}
-            <span>{refusal.detail}</span>
-            {refusal.hint && <span className="t-caption">{refusal.hint}</span>}
-            {refusal.actions
-              .filter((a) => a !== "force")
-              .map((a) => (
-                <span key={a} className="t-caption">
-                  {actionWords(a, { evict, stream: "", refused: true, code: refusal.code })}
-                </span>
-              ))}
-          </span>
-        </Callout>
-      )}
       {/* FORCE, OFFERED ONLY WHERE THE REFUSAL SAYS IT IS THE WAY PAST IT,
           and behind its own tick and its own typed confirmation: it is the
           one gesture here nobody's evidence cleared. */}

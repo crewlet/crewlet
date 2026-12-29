@@ -110,15 +110,21 @@ export function FleetSettingReview({
       submitting={busy}
       onConfirm={confirm}
       onClose={onClose}
+      outcome={
+        why ? (
+          <OrderRefusal refused={why} />
+        ) : (
+          tag !== opened &&
+          !checking && (
+            <Callout variant="info" role="status">
+              <span>Somebody changed these settings since you opened this. Look at it again.</span>
+            </Callout>
+          )
+        )
+      }
     >
       {checking && <Skeleton variant="text" rows={2} label="The engine is looking at the change" />}
-      {tag !== opened && !checking && !why && (
-        <Callout variant="info" role="status">
-          <span>Somebody changed these settings since you opened this. Look at it again.</span>
-        </Callout>
-      )}
       {warnings.length > 0 && <ConfigWarnings warnings={warnings} title={brings} operator />}
-      {why && <OrderRefusal refused={why} />}
     </ConfirmModal>
   );
 }

@@ -400,75 +400,79 @@ export function DisconnectDialog({
       consequencesHeading="When you disconnect"
       consequences={module ? moduleConsequences : consequences}
       confirmLabel="Disconnect"
-    >
-      {/* NOT AN ERROR, so not the error banner. Something else is writing
-          at this surface — a reconcile tick, or an operator's own pass — or
-          the node met a condition a wait clears, and the disconnect has not
-          failed, it has not started yet. This dialog used to stop dead at
-          that refusal, which on a card covering three surfaces left the
-          tool half disconnected. */}
-      {waitingOn && !error && (
-        // NOT AN ERROR AND NOT A WARNING, so the neutral tone and the clock
-        // rather than either feedback mark: nothing has failed, and the next
-        // attempt is already scheduled.
-        <Callout variant="neutral">
-          <span>{waitWords(name, waitingOn)}</span>
-        </Callout>
-      )}
+      // ONE OF THESE AT A TIME: a press clears what the last one came to.
+      outcome={
+        <>
+          {/* NOT AN ERROR, so not the error banner. Something else is writing
+              at this surface — a reconcile tick, or an operator's own pass — or
+              the node met a condition a wait clears, and the disconnect has not
+              failed, it has not started yet. This dialog used to stop dead at
+              that refusal, which on a card covering three surfaces left the
+              tool half disconnected. */}
+          {waitingOn && !error && (
+            // NOT AN ERROR AND NOT A WARNING, so the neutral tone and the clock
+            // rather than either feedback mark: nothing has failed, and the next
+            // attempt is already scheduled.
+            <Callout variant="neutral">
+              <span>{waitWords(name, waitingOn)}</span>
+            </Callout>
+          )}
 
-      {error && bySettings && (
-        <Callout
-          variant="warning"
-          role="alert"
-          title="The company’s settings refused it"
-          action={
-            <a className="t-link" href={href(["settings", "config"])}>
-              Open Configuration
-            </a>
-          }
-        >
-          {stuck ? `What ${name} held is removed. ` : ""}Removing {name} breaks this rule:{" "}
-          {marked(error)} Change the rule, then disconnect again.
-        </Callout>
-      )}
-
-      {error && !bySettings && (
-        <Callout
-          variant="danger"
-          role="alert"
-          title={stuck ? `${name} hasn’t let the disconnect finish` : undefined}
-          action={
-            // The way out of a teardown that can never succeed, offered only after one failed.
-            <Button
-              size="small"
-              variant="secondary"
-              onClick={() => void submit(true)}
-              disabled={busy}
+          {error && bySettings && (
+            <Callout
+              variant="warning"
+              role="alert"
+              title="The company’s settings refused it"
+              action={
+                <a className="t-link" href={href(["settings", "config"])}>
+                  Open Configuration
+                </a>
+              }
             >
-              Disconnect anyway
-            </Button>
-          }
-        >
-          {error} Disconnecting anyway leaves anything still there for you to remove.
-        </Callout>
-      )}
+              {stuck ? `What ${name} held is removed. ` : ""}Removing {name} breaks this rule:{" "}
+              {marked(error)} Change the rule, then disconnect again.
+            </Callout>
+          )}
 
-      {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
-          Disconnect stays, since it stores none (every step is idempotent). */}
-      {unconfirmed && (
-        <Callout
-          variant="warning"
-          role="alert"
-          title="Couldn’t confirm the disconnect"
-          action={
-            <a className="t-link" href={href(["settings", "config"])}>
-              Open Configuration
-            </a>
-          }
-        >
-          {unconfirmed}
-        </Callout>
-      )}
-    </ConfirmModal>
+          {error && !bySettings && (
+            <Callout
+              variant="danger"
+              role="alert"
+              title={stuck ? `${name} hasn’t let the disconnect finish` : undefined}
+              action={
+                // The way out of a teardown that can never succeed, offered only after one failed.
+                <Button
+                  size="small"
+                  variant="secondary"
+                  onClick={() => void submit(true)}
+                  disabled={busy}
+                >
+                  Disconnect anyway
+                </Button>
+              }
+            >
+              {error} Disconnecting anyway leaves anything still there for you to remove.
+            </Callout>
+          )}
+
+          {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
+              Disconnect stays, since it stores none (every step is idempotent). */}
+          {unconfirmed && (
+            <Callout
+              variant="warning"
+              role="alert"
+              title="Couldn’t confirm the disconnect"
+              action={
+                <a className="t-link" href={href(["settings", "config"])}>
+                  Open Configuration
+                </a>
+              }
+            >
+              {unconfirmed}
+            </Callout>
+          )}
+        </>
+      }
+    />
   );
 }

@@ -902,6 +902,7 @@ export function InviteDialog({
           </>
         )
       }
+      outcome={<IamOutcome answer={write.answer} />}
     >
       {done ? (
         url ? (
@@ -937,7 +938,6 @@ export function InviteDialog({
           <AppReachNote grants={grants} />
         </>
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }
@@ -1033,6 +1033,7 @@ export function CreatePersonDialog({
           </>
         )
       }
+      outcome={<IamOutcome answer={write.answer} />}
     >
       {done ? (
         <>
@@ -1111,7 +1112,6 @@ export function CreatePersonDialog({
           <AppReachNote grants={grants} />
         </>
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }
@@ -1235,6 +1235,7 @@ export function ConfirmDialog({
           </>
         )
       }
+      outcome={<IamOutcome answer={write.answer} />}
     >
       <Text as="div" variant="body">
         {children}
@@ -1245,7 +1246,6 @@ export function ConfirmDialog({
         // capitals, where ROBERT.SMITH kept the button disabled with no word why.
         <ConfirmField phrase={typeToConfirm} value={typed} onValueChange={setTyped} autoFocus />
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }
@@ -1366,6 +1366,7 @@ export function MintTokenDialog({
           </>
         )
       }
+      outcome={<IamOutcome answer={write.answer} />}
     >
       {minted ? (
         <ShownOnce label="Token" value={token}>
@@ -1430,7 +1431,6 @@ export function MintTokenDialog({
           )}
         </>
       )}
-      <IamOutcome answer={write.answer} />
     </Modal>
   );
 }

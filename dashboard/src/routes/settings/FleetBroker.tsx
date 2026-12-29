@@ -478,6 +478,22 @@ export function BrokerRemoveDialog({
           </Button>
         </>
       }
+      outcome={
+        heard?.kind === "refused" ? (
+          <Callout variant="danger" role="alert">
+            <span className="col" style={{ gap: 6 }}>
+              <span>{heard.detail}</span>
+              {heard.hint && <span className="t-caption">{heard.hint}</span>}
+            </span>
+          </Callout>
+        ) : heard?.kind === "unanswered" ? (
+          <Callout variant="warning" role="alert">
+            <span>
+              <strong>No answer</strong> ({heard.why}). Check the panel before sending again.
+            </span>
+          </Callout>
+        ) : null
+      }
     >
       <p className="t-body secondary" style={{ margin: 0 }}>
         <InlineCode>{voterLabel(node, peer)}</InlineCode> stops counting in elections. Use this for
@@ -496,21 +512,6 @@ export function BrokerRemoveDialog({
           aria-label={`Type ${id} to confirm`}
         />
       </label>
-      {heard?.kind === "refused" && (
-        <Callout variant="danger" role="alert">
-          <span className="col" style={{ gap: 6 }}>
-            <span>{heard.detail}</span>
-            {heard.hint && <span className="t-caption">{heard.hint}</span>}
-          </span>
-        </Callout>
-      )}
-      {heard?.kind === "unanswered" && (
-        <Callout variant="warning" role="alert">
-          <span>
-            <strong>No answer</strong> ({heard.why}). Check the panel before sending again.
-          </span>
-        </Callout>
-      )}
     </Modal>
   );
 }

@@ -459,9 +459,8 @@ export function NodeOrderDialog({
       busyReason="Waiting for the node to answer."
       onConfirm={give}
       onClose={onClose}
-    >
-      {refused && <OrderRefusal refused={refused} />}
-    </ConfirmModal>
+      outcome={refused && <OrderRefusal refused={refused} />}
+    />
   );
 }
 
