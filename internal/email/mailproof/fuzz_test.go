@@ -4,10 +4,12 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"mime"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
@@ -97,6 +99,21 @@ func FuzzCheck(f *testing.F) {
 		}
 		if r.Proven == mailproof.Unknown || r.Both == mailproof.Unknown {
 			t.Fatalf("nobody can tell, with a DNS that always answers: %+v", r)
+		}
+	})
+}
+
+// Whatever a stranger calls himself, the result holds ([check]). A name that is another one where it
+// is cleaned again would have the process that read it taken for a liar.
+func FuzzWritersName(f *testing.F) {
+	f.Add("Ada \u27e6Lovelace\u27e7\x00 \u301a\u200d\u301b\u2028")
+	f.Add("\u0639\u0644\u06cc\u200c\u0631\u0636\u0627 \u0600\u0661 \u2764\ufe0f\u200d\U0001f525 1\ufe0f\u20e3")
+	f.Add(strings.Repeat("\u0915\u094d\u200d", 40) + "\u0937")
+	f.Add(strings.Repeat("a", 248) + "\U0001f469\u200d\U0001f467")
+	f.Fuzz(func(t *testing.T, name string) {
+		r := check(t, dns(nil), from(""), "From: "+mime.BEncoding.Encode("utf-8", name)+" <ada@example.com>\r\n\r\n")
+		if mailtext.UnseenIn(r.Name).Needless != "" || strings.ContainsFunc(r.Name, func(c rune) bool { return unicode.IsControl(c) || mailtext.Unmarked(c) != c }) {
+			t.Errorf("%+q is called %+q", name, r.Name)
 		}
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"mime"
 	"slices"
 	"strings"
 	"testing"
@@ -539,6 +540,8 @@ func TestAnAddressThatMayPassForTheWritersIsReported(t *testing.T) {
 		"From: =?utf-8?q?boss=40exam?= =?utf-8?q?ple.org?= <ada@example.com>":       "boss@example.org",
 		"From: \"\uff42oss\uff20example\uff0eorg\" <ada@example.com>":               "boss@example.org", // wide letters
 		"From: \"bo\u200bss@exam\u2060ple.o\u00adrg\" <ada@example.com>":            "boss@example.org", // characters without width
+		"From: \"bo\u200dss@exam\u200cple.o\ufe0frg\" <ada@example.com>":            "boss@example.org", // and those that a name can need
+		"From: \"\u06cc\u200c\u062e bo\u200css@example.org\" <ada@example.com>":     "boss@example.org", // as this one does ahead of it
 		"From: \"mail boss@example.org or eve@example.net now.\" <ada@example.com>": "boss@example.org",
 		"From: \"write to boss@example.org!\" <ada@example.com>":                    "boss@example.org",
 		"From: \"{boss@example.org}\" <ada@example.com>":                            "boss@example.org",
@@ -611,6 +614,7 @@ func TestAWritersNameIsShortAndHidesNothing(t *testing.T) {
 		"=?utf-8?q?Ad=C3=A4?=":                "Ad\u00e4",
 		"\"Ada\u200b\u202e\U000e0041\ufe0f\"": "Ada",           // no width, a turn of direction, a tag letter, a variant
 		"\"Ada\u3164\u115f\u034f\"":           "Ada",           // three more that Unicode has nobody see
+		"\"A\u200dd\u200ca\ufe0f\"":           "Ada",           // three that these letters don't need
 		"\"Ada\u2028Love\u2029lace\"":         "Ada Love lace", // a line's end, and a paragraph's
 		// The signs around what the engine says in a copy of an email, and two that look like them.
 		"\"Ada \u27e6proven\u27e7 \u301atoo\u301b\"": "Ada [proven] [too]",
@@ -620,6 +624,31 @@ func TestAWritersNameIsShortAndHidesNothing(t *testing.T) {
 	} {
 		if r := check(t, dns(nil), from(""), "From: "+name+" <ada@example.com>\r\n\r\n"); r.Name != want {
 			t.Errorf("%q is called %q, want %q", name, r.Name, want)
+		}
+	}
+}
+
+// A NAME KEEPS THE SIGNS IT IS WRITTEN WITH, also those that nobody sees by themselves. Without the
+// joiner a name in Persian or in Hindi is written wrong, and a picture of two people falls apart.
+// Where the name was cut behind one, that has to go, or the result would count for none ([check]).
+//
+// Mutation: take every sign out that nobody sees, or clean no name again behind the cut.
+func TestAWritersNameKeepsTheSignsItIsWrittenWith(t *testing.T) {
+	const persian = "\u0639\u0644\u06cc\u200c\u0631\u0636\u0627" // Alireza
+	for name, want := range map[string]string{
+		persian: persian,
+		"\u0932\u0915\u094d\u0937\u094d\u200d\u092e\u0940": "\u0932\u0915\u094d\u0937\u094d\u200d\u092e\u0940", // Lakshmi, in Hindi
+		"Ada \U0001f469\u200d\U0001f467 \u2764\ufe0f":      "Ada \U0001f469\u200d\U0001f467 \u2764\ufe0f",      // a mother with her daughter, and a red heart
+		"Ada \u0600\u0661\u0662":                           "Ada \u0600\u0661\u0662",                           // the sign around a number in Arabic, which shows
+		persian + "\u200c \u200d(" + persian + "\u200b)":   persian + " (" + persian + ")",                     // but none that joins nothing
+		// Nor one that joined something before the name was cut.
+		strings.Repeat("a", 244) + "\u0644\u06cc\u200c\u0631\u0636\u0627": strings.Repeat("a", 244) + "\u0644\u06cc\u2026",
+		strings.Repeat("a", 244) + "\U0001f469\u200d\U0001f467":           strings.Repeat("a", 244) + "\U0001f469\u2026",
+	} {
+		for _, form := range []string{"\"" + name + "\"", mime.BEncoding.Encode("utf-8", name)} {
+			if r := check(t, dns(nil), from(""), "From: "+form+" <ada@example.com>\r\n\r\n"); r.Name != want {
+				t.Errorf("%+q is called %+q, want %+q", name, r.Name, want)
+			}
 		}
 	}
 }
@@ -825,10 +854,11 @@ func TestAResultThatCheckCannotGiveIsRefused(t *testing.T) {
 		"lines of one that nobody signed": {proven, func(r *mailproof.Result) {
 			r.SPF, r.Signatures, r.Both, r.Unproven = pass, nil, mailproof.No, []mailproof.Line{mailproof.LineTo}
 		}},
-		"lines of an unproven one":   {unproven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo} }},
-		"a name in two lines":        {proven, func(r *mailproof.Result) { r.Name = "Ada\nBob" }},
-		"a name as long as a letter": {proven, func(r *mailproof.Result) { r.Name = strings.Repeat("a", 255) }},
-		"a no that is a yes":         {unproven, signed(pass)},
+		"lines of an unproven one":    {unproven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo} }},
+		"a name in two lines":         {proven, func(r *mailproof.Result) { r.Name = "Ada\nBob" }},
+		"a name with a needless sign": {proven, func(r *mailproof.Result) { r.Name = "Ada\u200d" }},
+		"a name as long as a letter":  {proven, func(r *mailproof.Result) { r.Name = strings.Repeat("a", 255) }},
+		"a no that is a yes":          {unproven, signed(pass)},
 		"the same domain is not": {unproven, func(r *mailproof.Result) {
 			r.SPF = mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictPass, Aligned: mailproof.No}
 			r.Reason = mailproof.ReasonOtherDomain

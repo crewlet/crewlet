@@ -37,7 +37,7 @@ func readWriter(h mailtext.Header) (Result, Reason) {
 	writer := list[0].Address
 	return Result{
 		Writer:  writer,
-		Name:    textcut.Within(visible(list[0].Name), maxName),
+		Name:    visible(textcut.Within(visible(list[0].Name), maxName)), // again, since a joiner at the cut joins nothing
 		Shown:   another(writer, list[0].Name, lines[0]),
 		Sender:  another(writer, addresses(h.All("Sender"))...),
 		ReplyTo: another(writer, addresses(h.All("Reply-To"))...),
@@ -69,10 +69,16 @@ const (
 // another is the first address in texts that is not the writer's, wherever it is written
 // out: in a name, in a comment, before a group, in wide letters or in an encoded word. What
 // stands around it does not matter, since a person reads the one in "boss@example.org's
-// office" too.
+// office" too, and neither does a sign in it that nobody sees.
 func another(writer mailtext.Address, texts ...string) mailtext.Address {
 	for _, text := range texts {
-		for _, word := range written.FindAllString(visible(norm.NFKC.String(mailtext.Words(text))), -1) {
+		text = strings.Map(func(r rune) rune {
+			if mailtext.IsUnseen(r) {
+				return -1
+			}
+			return r
+		}, norm.NFKC.String(mailtext.Words(text)))
+		for _, word := range written.FindAllString(text, -1) {
 			if strings.EqualFold(word, writer.String()) {
 				continue
 			}
@@ -90,19 +96,15 @@ func another(writer mailtext.Address, texts ...string) mailtext.Address {
 	return mailtext.Address{}
 }
 
-// visible is text without the characters that nobody sees, which can hide words from a
-// person and show them to a program: those Unicode calls default ignorable, among them
-// the ones without width, the tag letters and the turns of direction. It is on one line.
-// The signs that stand around the engine's own remarks in a copy of an email, and those that
-// look like them, are square brackets, as they are in such a copy (internal/email/mailread).
+// visible is text as a person sees it, on one line. A sign that nobody sees can hide words from a
+// person and show them to a program, so it stays only where the letters or the pictures beside it are
+// drawn by it, as in many a name ([mailtext.WithoutUnseen]). Nothing in it passes for a remark of the
+// engine's ([mailtext.Unmarked]).
 func visible(text string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		switch {
-		case unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp):
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return ' '
-		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
-			return -1
 		}
 		return mailtext.Unmarked(r)
-	}, text))
+	}, mailtext.WithoutUnseen(text)))
 }
