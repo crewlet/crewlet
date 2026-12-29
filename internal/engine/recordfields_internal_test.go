@@ -216,6 +216,8 @@ var fieldsRead = map[string][]string{
 		"MutationRecord.WorkingFor: working_for",
 		"Notify.Asks: notify.asks",
 		"Notify.Awaiting: notify.awaiting",
+		"Notify.TitleFromOutside: notify.title_from_outside",
+		"Page.TitleFromOutside: mutation.title_from_outside",
 		"WorkingFor.Grants: working_for.grants",
 		"WorkingFor.WordsOf: working_for.words_of",
 	},

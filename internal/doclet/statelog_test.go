@@ -185,6 +185,20 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		asks := false
 		rec.Actor, rec.ActorKind = "ana", doclet.AuthorAgent
 		rec.Notify = &doclet.Notify{Kind: doclet.ChangeComment, PageID: "p-1", Asks: &asks}
+	case "Notify.TitleFromOutside":
+		// A CHANGE OF A PAGE WHOSE TITLE CAME WITH AN OUTSIDER'S WORDS.
+		rec.Notify = &doclet.Notify{Kind: doclet.ChangeSaved, PageID: "p-1", TitleFromOutside: true}
+	case "Page.TitleFromOutside":
+		// A TITLE THAT AN AGENT WRITES AT SUCH WORK, which the page keeps.
+		op, payload, scope := suitePayload(doclet.KindTitle, "carrying")
+		created := payload.(doclet.CreatePayload)
+		created.TitleFromOutside = true
+		body, err := json.Marshal(created)
+		if err != nil {
+			return nil, err
+		}
+		rec.Op, rec.Scope, rec.Mutation = op, scope, body
+		rec.Subject = doclet.TitleSubject(created.Container, created.Title)
 	case "Notify.Awaiting":
 		// A REPLY NAMING THE AGENT THAT ASKED IN ITS THREAD.
 		rec.Notify = &doclet.Notify{Kind: doclet.ChangeComment, PageID: "p-1",

@@ -127,6 +127,7 @@ func (s *Store) Create(ctx context.Context, actor Actor, in NewPage) (Written, e
 		ParentID: strings.TrimSpace(in.ParentID),
 		Title:    title, Body: in.Body, Status: in.Status, Labels: labels,
 		Version: 1, Author: actor.Name(), CreatedAt: at, UpdatedAt: at,
+		TitleFromOutside: actor.withWords(),
 	}
 	page.Watchers = watcherSet(actor.subscriber(), in.Watchers)
 	if len(page.Watchers) > MaxWatchers {
@@ -160,6 +161,7 @@ func (s *Store) Create(ctx context.Context, actor Actor, in NewPage) (Written, e
 				Title: title, ParentID: page.ParentID, Body: page.Body,
 				Status: page.Status, Labels: page.Labels,
 				Watchers: page.Watchers, Author: page.Author,
+				TitleFromOutside: page.TitleFromOutside,
 			}, notify, at)
 		},
 	})
@@ -438,13 +440,14 @@ func (s *Store) Rename(ctx context.Context, actor Actor, pageID string,
 				return statelog.Decision{}, refused
 			}
 			out = current
-			out.Title = title
+			out.Title, out.TitleFromOutside = title, actor.withWords()
 			out.UpdatedAt = at
 			notify := s.notifyOf(quiet, ChangeRenamed, out, "", nil)
 			return s.decide(stamp, actor, subject, OpRename, scope, opID, RenamePayload{
 				V: DocumentVersion, PageID: pageID,
 				Container: current.Container, Title: title,
 				FormerContainer: current.Container, FormerTitle: current.Title,
+				TitleFromOutside: out.TitleFromOutside,
 			}, notify, at)
 		},
 	})
@@ -523,13 +526,14 @@ func (s *Store) retitle(ctx context.Context, actor Actor, pageID, title,
 							"the page again and rename from where it is",
 						ErrStaleVersion, title, current.Title)
 				}
-				out.Title = title
+				out.Title, out.TitleFromOutside = title, actor.withWords()
 				out.UpdatedAt = at
 				scope := ScopeSet{Subject: true, Container: current.Container}
 				notify := s.notifyOf(quiet, ChangeRenamed, out, "", nil)
 				return s.decide(stamp, actor, subject, OpRetitle, scope, opID, RetitlePayload{
 					V: DocumentVersion, PageID: pageID,
 					Title: title, FormerTitle: current.Title,
+					TitleFromOutside: out.TitleFromOutside,
 				}, notify, at)
 			},
 		}
@@ -891,6 +895,8 @@ func (s *Store) notifyOf(quiet bool, kind ChangeKind, page Page, text string,
 		Container:  page.Container,
 		Title:      page.Title,
 		Version:    page.Version,
+
+		TitleFromOutside: page.TitleFromOutside,
 	}
 }
 
