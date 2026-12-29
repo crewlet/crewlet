@@ -726,6 +726,10 @@ type Collector struct {
 	suspectsHeld int
 	rangeChunk   int
 	window       int
+	// found is handed what an audit found something of, one at a time, as it
+	// finds it and once an object, however many rows name it. Nil for nobody
+	// ([References.Lacking]).
+	found func(objstore.Reference)
 	// atProbe, when a test sets it, is called on the goroutine that lets an
 	// audit's walk go to cut its second range ([auditor.probe]), as it lets it
 	// go: the test holds that goroutine there while the walk takes its next
@@ -1307,7 +1311,7 @@ func (c *Collector) audit(ctx context.Context, r *AuditReport) ([]MissingFile, e
 		return nil, err
 	}
 	a := &auditor{store: c.opts.Store, r: r, q: suspects{limit: c.suspectsHeld}, window: c.window,
-		probed: make(chan struct{}), atProbe: c.atProbe}
+		probed: make(chan struct{}), atProbe: c.atProbe, tell: c.found}
 	if !c.opts.Store.Ranged() {
 		a.mode.Store(askListing)
 	}
@@ -1342,6 +1346,8 @@ func (c *Collector) audit(ctx context.Context, r *AuditReport) ([]MissingFile, e
 		// win is the listing's window the walk is in, nil until it
 		// needs one.
 		win *window
+		// prev is the object of the reference that the walk read last.
+		prev objstore.Key
 	)
 	ask := func(ref objstore.Reference) { asks.Go(func() error { return a.first(actx, ref) }) }
 	list := func() {
@@ -1455,6 +1461,10 @@ func (c *Collector) audit(ctx context.Context, r *AuditReport) ([]MissingFile, e
 		if !ok {
 			break
 		}
+		if c.found != nil && r.Referenced > 0 && ref.Object.Key == prev {
+			continue
+		}
+		prev = ref.Object.Key
 		r.Referenced++
 		if err := hand(ref); err != nil {
 			walkErr = err
@@ -1538,6 +1548,8 @@ type auditor struct {
 	probed    chan struct{}
 	probeOnce sync.Once
 	atProbe   func()
+	// tell is [Collector.found].
+	tell func(objstore.Reference)
 
 	// mu guards everything below, written by up to [auditConcurrency]
 	// questions at once.
@@ -2014,6 +2026,9 @@ func (a *auditor) foundLocked(ref objstore.Reference, f Finding) {
 		a.r.Unanswered++
 	}
 	a.shown = showFirst(a.shown, MissingFile{Object: ref.Object.Key, NamedBy: ref.NamedBy, Finding: f})
+	if a.tell != nil {
+		a.tell(ref)
+	}
 }
 
 // eachByName is the first look of each of refs, asked by name one after

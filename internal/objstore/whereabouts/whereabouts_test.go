@@ -929,10 +929,11 @@ func TestAnAddressIntoAStoreThatIsLeftIsTold(t *testing.T) {
 }
 
 // THE STORE THAT THE FILES GO INTO NEXT IS OPENED AHEAD, once, and holds up nothing while it doesn't open: nothing is in it yet, so that what
-// the others don't have is nowhere. The node says that it can't reach it, and which of the record's stores it is.
+// the others don't have is nowhere. The node says that it can't reach it, and which of the record's stores it is. Whoever asks for it by its name
+// has it once it is open.
 //
 // Mutations: leave it for when they go there; look for files in it; open it anew as they go there; say that it is the first, or that there is
-// none.
+// none; give another in its place, or one that isn't open.
 func TestTheNextStoreIsOpenedAhead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -947,14 +948,29 @@ func TestTheNextStoreIsOpenedAhead(t *testing.T) {
 			s.Next == nil || !s.Next.Same(entry("b")) || s.NextAt != 1 {
 			t.Errorf("the node goes by %s and says %+v", goesBy(w), s)
 		}
+		reached := func() (names string) {
+			for _, name := range []string{"a", "b", "c"} {
+				b, is := w.Reached(name)
+				if c, ours := b.(*client); is && (!ours || c.Backend != f.stores[name]) {
+					name = "another for " + name
+				}
+				if is {
+					names += name
+				}
+			}
+			return names
+		}
+		if names := reached(); names != "a" {
+			t.Errorf("the node has %q open", names)
+		}
 		if _, err = store.Stat(t.Context(), store.Mint()); !errors.Is(err, objstore.ErrNotFound) {
 			t.Errorf("what a doesn't have: %v", err)
 		}
 		f.fail("b", nil)
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if s := w.State(); goesBy(w) != "a (1)" || len(s.Unopened) != 0 {
-			t.Errorf("once b opens the node goes by %s and says %+v", goesBy(w), s)
+		if s := w.State(); goesBy(w) != "a (1)" || len(s.Unopened) != 0 || reached() != "ab" {
+			t.Errorf("once b opens the node goes by %s, has %q open and says %+v", goesBy(w), reached(), s)
 		}
 		tried := f.tried()
 		f.says("b", "a")
