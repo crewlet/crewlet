@@ -64,10 +64,11 @@ func engineWithRecords(t *testing.T) (e *Engine, srv *externaltest.Server, again
 	}
 }
 
-// A NODE STARTS WHILE NONE OF ITS LOGS HAS A LEADER, by what a member says of its own copy, and admits seats once they
-// have one.
+// A NODE STARTS WHILE NONE OF ITS LOGS HAS A LEADER, by what a member says of its own copy, waiting out a lookup's half
+// minute at none of them, and admits seats once they have one.
 //
-// Mutation: have a start wait for a leader at any of the reads it makes of a log.
+// Mutations: have a start wait for a leader at any of the reads it makes of a log; verify its rows of each with nobody
+// who leads it.
 func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	e, srv, again := engineWithRecords(t)
@@ -75,7 +76,11 @@ func TestANodeStartsWhileItsLogsHaveNoLeader(t *testing.T) {
 	for _, running := range e.core.Load().log.running() {
 		held = append(held, jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(running.spec.Name), nats.Token(externaltest.Token)))
 	}
+	began := time.Now()
 	next := again()
+	if took := time.Since(began); took > time.Minute { //fixedwait:measure thirteen lookups' half minutes are six and a half, and a start is seconds
+		t.Errorf("a node whose logs have no leader started after %s, want it to wait for none", took)
+	}
 	for _, log := range held {
 		log.Release()
 	}

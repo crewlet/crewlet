@@ -125,13 +125,13 @@ func byAnyone[T any](ctx context.Context, t jsprovision.Timing, l *Leader, waits
 // AnyInfo is [Leader.Info] at t's cadences, or what a member says of its own copy where the stream
 // has no leader, one that led no more as it answered ([led]) among them. FOR A START ALONE, which
 // goes on without one and whose every use of it is put right at the next look: such a copy may
-// lack what was stored last, and hold what was removed since.
-func (l *Leader) AnyInfo(ctx context.Context, t jsprovision.Timing) (*jetstream.StreamInfo, error) {
-	info, err := byAnyone(ctx, t, l, wordFor, asRead[ledInfo](), clientsInfo)
+// lack what was stored last, and hold what was removed since. led is whether a leader said it.
+func (l *Leader) AnyInfo(ctx context.Context, t jsprovision.Timing) (info *jetstream.StreamInfo, led bool, err error) {
+	said, err := byAnyone(ctx, t, l, wordFor, asRead[ledInfo](), clientsInfo)
 	if err != nil {
-		return nil, fmt.Errorf("jsapi: read %s's info: %w", l.stream, err)
+		return nil, false, fmt.Errorf("jsapi: read %s's info: %w", l.stream, err)
 	}
-	return info.StreamInfo, nil
+	return said.StreamInfo, said.led, nil
 }
 
 // ChangeSettings has write change what the stream named name is set to, within t.Budget and asked

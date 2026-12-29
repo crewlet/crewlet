@@ -145,14 +145,14 @@ func TestAnInfoIsTheWordOfALeaderThatHearsAMajority(t *testing.T) {
 				t.Errorf("the info = %+v, %v; want the current leader's, ending at 3", info, err)
 			}
 			p = provenBy(t, false, by, truly, truly)
-			if info, err := p.leader.AnyInfo(t.Context(), jsprovision.Clustered(true).Timing()); err != nil || info.State.LastSeq != 1 {
-				t.Errorf("what a start hears = %+v, %v; want the copy's, ending at 1", info, err)
+			if info, led, err := p.leader.AnyInfo(t.Context(), jsprovision.Clustered(true).Timing()); err != nil || led || info.State.LastSeq != 1 {
+				t.Errorf("what a start hears = %+v, a leader's: %v, %v; want the copy's, ending at 1", info, led, err)
 			}
 		})
 	}
 	p := provenBy(t, false, truly, truly, truly)
-	if info, err := p.leader.AnyInfo(t.Context(), jsprovision.Clustered(true).Timing()); err != nil || info.State.LastSeq != 3 {
-		t.Errorf("what a start hears from a leader = %+v, %v; want its info, ending at 3", info, err)
+	if info, led, err := p.leader.AnyInfo(t.Context(), jsprovision.Clustered(true).Timing()); err != nil || !led || info.State.LastSeq != 3 {
+		t.Errorf("what a start hears from a leader = %+v, a leader's: %v, %v; want its info, ending at 3", info, led, err)
 	}
 }
 

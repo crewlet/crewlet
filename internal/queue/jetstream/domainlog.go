@@ -502,6 +502,10 @@ type LogStats struct {
 	// OldestAge is how old the first record held is by the leader that answered, the
 	// clock that stamped it; zero where the log holds none.
 	OldestAge time.Duration
+
+	// Led is whether the log's leader said all this, and not a member of its own copy
+	// ([DomainLog.AnyStats]).
+	Led bool
 }
 
 // Lost is how many records are gone from between the log's two ends.
@@ -590,22 +594,23 @@ func (l *DomainLog) Clock(ctx context.Context) (time.Time, error) {
 
 // Stats reads the log's ends, its size and its ceiling in one round trip.
 func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
-	return l.statsBy(l.stateInfo(ctx))
+	info, err := l.stateInfo(ctx)
+	return l.statsBy(info, true, err)
 }
 
 // AnyStats is [DomainLog.Stats], or what a member says of its own copy while the log has no leader
 // ([jsapi.Leader.AnyInfo]). FOR A START, which would else end at a log whose leader is long in
 // coming: such a copy's ends may be behind, its creation instant never is.
 func (l *DomainLog) AnyStats(ctx context.Context) (LogStats, error) {
-	info, err := l.leader.AnyInfo(ctx, l.q.provisioning())
+	info, led, err := l.leader.AnyInfo(ctx, l.q.provisioning())
 	if err == nil {
 		l.noteMembers(info.Config)
 	}
-	return l.statsBy(info, err)
+	return l.statsBy(info, led, err)
 }
 
-// statsBy is what info says of the log, where it was read.
-func (l *DomainLog) statsBy(info *jetstream.StreamInfo, err error) (LogStats, error) {
+// statsBy is what info says of the log, where it was read, by its leader's word or not.
+func (l *DomainLog) statsBy(info *jetstream.StreamInfo, led bool, err error) (LogStats, error) {
 	if err != nil {
 		return LogStats{}, fmt.Errorf("jetstream: read %q's state: %w", l.name, err)
 	}
@@ -622,6 +627,7 @@ func (l *DomainLog) statsBy(info *jetstream.StreamInfo, err error) (LogStats, er
 		Messages:  info.State.Msgs,
 		Bytes:     info.State.Bytes,
 		CreatedAt: created,
+		Led:       led,
 	}
 	if info.Config.MaxBytes > 0 {
 		stats.MaxBytes = uint64(info.Config.MaxBytes)

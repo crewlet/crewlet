@@ -512,7 +512,7 @@ func (l *Leader) Info(ctx context.Context) (*jetstream.StreamInfo, error) {
 // heard from every other member ([Index.Settled]).
 type ledInfo struct {
 	*jetstream.StreamInfo
-	settled bool
+	led, settled bool
 }
 
 // clientsInfo reads a reply to a request for the stream's info as [led] does, in the client's
@@ -522,7 +522,7 @@ func clientsInfo(reply *nats.Msg) (ledInfo, error) {
 	if why != nil && !errors.Is(why, ErrLeaderless) {
 		return ledInfo{}, why
 	}
-	info := ledInfo{settled: settled(resp.Cluster)}
+	info := ledInfo{led: why == nil, settled: settled(resp.Cluster)}
 	if err := json.Unmarshal(reply.Data, &info.StreamInfo); err != nil {
 		return ledInfo{}, fmt.Errorf("decode the answer: %w", err)
 	}

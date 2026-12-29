@@ -963,7 +963,7 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 	if err != nil {
 		return 0, fmt.Errorf("read what %s still holds: %w", stream, err)
 	}
-	info, err := leader.AnyInfo(ctx, timing)
+	info, _, err := leader.AnyInfo(ctx, timing)
 	if err != nil {
 		return 0, fmt.Errorf("read what %s still holds: %w", stream, err)
 	}

@@ -1149,14 +1149,21 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// runner's `created` comparison passes. Read end-first, and sound: nothing
 	// writes the checkpoint row between the two reads, and on a healthy log
 	// the end only grows.
-	s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
-	// And whether the log still holds, at that checkpoint, the record the row
-	// names: a restored broker written past this node's rows ends at or past
-	// the checkpoint, so the end reading finds nothing. Through the runner,
-	// which also recalls a divergence recorded before a restart. An unreadable
-	// log or estate is warned of and left to the loop, which will not apply
-	// past the checkpoint before answering it.
-	s.verifyCheckpoint(ctx, domain.Name(), runner)
+	//
+	// BY A LEADER'S WORD ALONE: a member's own copy may end before these rows and
+	// prove nothing by it, and asking on for a leader would hold the start up for a
+	// lookup's time at each log. The loop applies nothing past the checkpoint before
+	// it has asked, and the first heartbeat that hears a leader judges both.
+	if stats.Led {
+		s.observeEnd(ctx, domain.Name(), runner, runner.Stance(), stats.LastSeq)
+		// And whether the log still holds, at that checkpoint, the record the row
+		// names: a restored broker written past this node's rows ends at or past
+		// the checkpoint, so the end reading finds nothing. Through the runner,
+		// which also recalls a divergence recorded before a restart. An unreadable
+		// log or estate is warned of and left to the loop, which will not apply
+		// past the checkpoint before answering it.
+		s.verifyCheckpoint(ctx, domain.Name(), runner)
+	}
 
 	reserve, err := reserveFor(domain, spec, appendTo)
 	if err != nil {
