@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"io"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -82,15 +83,19 @@ func (s *adasServer) Message(_ context.Context, e smtptalk.Envelope, words io.Re
 }
 
 // lenient is a checking model that finds nothing, in the word that each check has for it: of an email that
-// came, and of one with these words of an agent.
-type lenient struct{ ours string }
+// came, and of one with these words of an agent, whose question it hands on.
+type lenient struct {
+	ours  string
+	asked chan string
+}
 
 func (lenient) Model() string { return "lenient" }
 
 func (m lenient) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
 	word := email.WordFine
-	if strings.Contains(req.Messages[1].Content, m.ours) {
+	if question := req.Messages[1].Content; strings.Contains(question, m.ours) {
 		word = email.WordSend
+		m.asked <- question
 	}
 	return (&promptModel{word: string(word)}).Complete(ctx, req)
 }
@@ -101,16 +106,23 @@ func (m lenient) Complete(ctx context.Context, req llm.Request) (*llm.Completion
 // the agent's address, with what proves it at her side. The company sees then that others get in, and what
 // is left of its budgets.
 //
+// WHAT THE CHECK READS IS WHAT ADA GETS, word for word, however the agent wrote it: the blanks that only
+// look like one are ordinary ones in both. Of the two signs that nobody sees, the one that a heart needs
+// reaches her and the other one doesn't, and the check is told of each.
+//
 // Everything of it is real but the models, the DNS, and where the other server stands.
 func TestAStrangersEmailIsAnswered(t *testing.T) {
 	t.Parallel()
-	const answer = "Yes, it is good until the end of January."
+	const (
+		wrote  = "Yes,\u00a0it is good \u200buntil the end of\u2009January. \r\n\u2764\ufe0f\t\n"
+		answer = "Yes, it is good until the end of January.\n\u2764"
+	)
 	ada := aServerOfAdas(t)
 	run := func(offered []string) llmtest.Run {
 		if offers(offered, runner.SubmitReviewTool) {
 			return calling(runner.SubmitReviewTool, map[string]any{"decision": "done"}, llmtest.DefaultUsage)
 		}
-		played := calling(builtin.SendEmailTool, map[string]any{"text": answer}, llmtest.DefaultUsage)
+		played := calling(builtin.SendEmailTool, map[string]any{"text": wrote}, llmtest.DefaultUsage)
 		played.Responses = append(played.Responses, calling(runner.SubmitWorkTool, map[string]any{"outcome": "delivered",
 			"summary": "I answered Ada.", "deliveries": []string{builtin.SendEmailTool}}, llmtest.DefaultUsage).Responses...)
 		return played
@@ -119,11 +131,11 @@ func TestAStrangersEmailIsAnswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	briefs, play := make(chan string, 8), modelPlayer(t, run)
+	briefs, asked, play := make(chan string, 8), make(chan string, 8), modelPlayer(t, run)
 	// The agent's runs start on the second model of its two, since the first is played, which no box can run.
 	doc := strings.NewReplacer("{name: Maya, llm: big}", "{name: Maya, llm: [big, "+runnerKey+"]}",
 		"    big: {model: sonnet}\n", "    big: {model: sonnet}\n    "+runnerKey+": {model: sonnet}\n").Replace(emailDoc)
-	s := aRealMailServerOf(t, doc, lenient{ours: answer}, func(opts *Options) {
+	s := aRealMailServerOf(t, doc, lenient{ours: answer, asked: asked}, func(opts *Options) {
 		opts.Bootstrap.Node.Roles, opts.Bridge = nil, servedBridge(t) // its agents work here as well
 		opts.fakePlay = func(ctx context.Context, req sandbox.RunRequest) sandbox.Result {
 			briefs <- req.Brief
@@ -183,15 +195,28 @@ func TestAStrangersEmailIsAnswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	words, _ := io.ReadAll(letter.Body)
+	read, err := io.ReadAll(quotedprintable.NewReader(letter.Body))
+	if err != nil || letter.Header.Get("Content-Transfer-Encoding") != "quoted-printable" {
+		t.Errorf("the answer is encoded as %q: %v", letter.Header.Get("Content-Transfer-Encoding"), err)
+	}
+	words := strings.ReplaceAll(string(read), "\r\n", "\n")
 	for what, has := range map[string]bool{
 		"from the agent":   strings.Contains(letter.Header.Get("From"), "<maya@agents.example.com>"),
 		"to her letter":    letter.Header.Get("In-Reply-To") == "<1@client.example>" && letter.Header.Get("Subject") == "Re: The offer",
-		"the agent's":      strings.Contains(string(words), answer),
-		"saying who wrote": strings.Contains(string(words), "I am an AI agent of Acme."),
+		"the agent's":      strings.Contains(words, "\n\n"+answer+"\ufe0f\n"),
+		"saying who wrote": strings.Contains(words, "I am an AI agent of Acme."),
 	} {
 		if !has {
-			t.Errorf("the answer is not one %s: %q\n%s", what, letter.Header, words)
+			t.Errorf("the answer is not one %s: %q\n%q", what, letter.Header, words)
+		}
+	}
+	if len(asked) != 1 {
+		t.Fatalf("%d checks read the answer, want one", len(asked))
+	}
+	question := <-asked
+	for _, want := range []string{"signs that nobody sees: 1", "\n\n" + answer + "\n[/untrusted:", "leave with it: 1 in emoji."} {
+		if !strings.Contains(question, want) {
+			t.Errorf("the check was not shown %q:\n%s", want, question)
 		}
 	}
 	proof, err := mailproof.Check(t.Context(), s.world, mailproof.Envelope{Client: mailOne, Helo: got.Helo, From: got.From}, got.words)
