@@ -901,7 +901,8 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		of = &ModuleState{
 			Name: c.Installed, Product: c.Product, Base: c.RestsOn(),
 			Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
-			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,
+			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve),
+			CanBe: company.UsesLeft(string(kind), c.Module), of: c,
 		}
 	}
 	// A handle field is a picker and needs the roster to pick from; without it
@@ -1670,7 +1671,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Nor one that the company named as its tracker, or its knowledge base.
+	// Nor one that the company named as its tracker, its knowledge base or its chat.
 	if uses := company.UsesOf(string(kind)); len(uses) > 0 {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
 			"detail": seataccess.KindNameIn(company, kind) + " is the company's " + uses[0].As + ", so it can't be disconnected",

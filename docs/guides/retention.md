@@ -1114,6 +1114,8 @@ A checkpoint a reanchor placed where the log held no record (below a rebuilt str
 
 The verb below treats it as the *restored* case and follows the log from its end (a node the log has diverged from is treated the same way); every other node then adopts from it on its own: see [a node a peer re-anchored past](#a-node-a-peer-re-anchored-past).
 
+**A loss of the agents' email log stops their email first**, whichever way you go on: a reanchor, the eviction of the node whose rows hold more, or another node's rows in their place. The node that finds the loss logs `email_log_lost_records`. [Stopping it at once](../concepts/email.md#stopping-it-at-once) says what the stop is for, how long emails wait for it and what nobody notices, and [Before email goes on](backup.md#before-email-goes-on) what an administrator looks at before lifting it.
+
 **The usage log is followed from the first record written since the restore**, not from the end: each data node keeps its own rows of it and adds what the others wrote. A snapshot taken before the restore is placed the same way when a node adopts it (`statelog_copy_placed`). The place is found by the broker's own timestamps, so set the broker host's clock right before you start the restored broker: a clock that runs behind the last record these rows applied stamps new records as older ones, and they are skipped until it passes that record's time. A clock that had once run ahead has the same effect for as long as it was ahead. A node still finds the usage days of its own that the log lost, which it does not look for by time.
 
 **Only a data node that had read the records a restore took notices it.** Once the last one is gone, nothing shows that those records existed, unless one of them had re-anchored the log after the restore: its generation record says how far its rows had read.
@@ -1138,7 +1140,7 @@ The walk vouches for a record through the operation ledger, which travels inside
 
 **What the rest of the fleet writes after the reanchor is not applied here.** Other nodes learn of a restored reanchor when their appliers reach its generation record or their heartbeat reads the fleet's new generation, and a copy-age node can write once more in the old generation before either. Wherever the re-anchored checkpoint is followed from (this node and every peer that adopts its snapshot), a record positioned after the reanchor's own record and written in a lower generation is void: consumed, applied on no node, logged `statelog_record_gated` naming `overtaken`. An eviction or a readmission is the exception: no rows decide it, so one written there counts on every node.
 
-**One that gives up records of the agents' email log stops their email first**, until an administrator has [looked](backup.md#before-email-goes-on) and lifted [the stop](../concepts/email.md#stopping-it-at-once): an answer that was sent may stand waiting again. The verb's answer says so.
+**One that gives up records of the agents' email log stops their email first**, as a loss of them does. The verb's answer says so.
 
 **A reanchor that stops part-way is re-run.** Once its generation record is on the log, the verb rebuilds this node's consumer and commits the checkpoint on the node's own time rather than the caller's, and the harness waits up to six minutes for it. If it stops anyway (broker blinked, node restarted), re-run the same command: it finds its own record, follows the log from one below it, and still names every record written after the restore beneath it.
 

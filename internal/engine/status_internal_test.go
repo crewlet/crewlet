@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -166,7 +167,7 @@ func firstOf(shown, want []string) int {
 // log alone could be a post still in flight.
 func (e *Engine) raisedNothing(t *testing.T, ws *workspace) {
 	t.Helper()
-	if live := e.notify.chatStatus.Live(); len(live) != 0 {
+	if live := shownOn(e, lounge).Live(); len(live) != 0 {
 		t.Fatalf("an indicator was raised in %v", live)
 	}
 	if got := ws.shown(); len(got) != 0 {
@@ -264,8 +265,15 @@ func indicatingOn(t *testing.T, mode notify.StatusMode, prov llm.Provider,
 		}},
 	})
 	e.notify.registry = notify.NewRegistry(organization, nil)
-	e.notify.connectedChat, e.notify.chatStatus = chat, status
+	e.notify.chats, e.notify.chatStatuses = []*connection.Chat{chat}, map[string]chatStatus{lounge: {driver: status}}
 	return e, ws
+}
+
+// shownOn is the driver that shows a seat at work on messages from source, nil for none.
+func shownOn(e *Engine, source string) *notify.StatusDriver {
+	e.notify.mu.Lock()
+	defer e.notify.mu.Unlock()
+	return e.notify.chatStatuses[source].driver
 }
 
 // chatTrigger is one direct message to swe on the made-up chat, in channel. The
@@ -320,7 +328,7 @@ func TestAChatTriggeredTurnRaisesTheIndicatorAndClearsIt(t *testing.T) {
 		t.Errorf("the workspace last heard %q, want the clear that takes the "+
 			"indicator down — a turn that ended leaves nobody working", last)
 	}
-	if got := e.notify.chatStatus.Live(); len(got) != 0 {
+	if got := shownOn(e, lounge).Live(); len(got) != 0 {
 		t.Errorf("the finished turn left a live indicator: %v", got)
 	}
 }
@@ -473,7 +481,7 @@ func TestAnIndicatorSurvivesOnlyWhatIsStillWorking(t *testing.T) {
 	if got := ws.shown(); slices.Contains(got, "") {
 		t.Fatalf("a turn whose detached run is still working cleared its indicator: %v", got)
 	}
-	if len(e.notify.chatStatus.Live()) != 1 {
+	if len(shownOn(e, lounge).Live()) != 1 {
 		t.Fatal("the kept-alive indicator is not live")
 	}
 
@@ -486,7 +494,7 @@ func TestAnIndicatorSurvivesOnlyWhatIsStillWorking(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Fatalf("a turn that ended did not clear: %v", shown[before:])
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 1 {
+	if live := shownOn(e, lounge).Live(); len(live) != 1 {
 		t.Errorf("the ending took down %d indicators, want only its own: %v", 2-len(live), live)
 	}
 }
@@ -583,7 +591,7 @@ func TestASuspendedTurnKeepsItsIndicatorOnlyIfItsRunWasRecorded(t *testing.T) {
 			if !res.Suspended {
 				t.Fatalf("the turn did not suspend, so this case asserts nothing: %+v", res)
 			}
-			if live := e.notify.chatStatus.Live(); len(live) != tc.live {
+			if live := shownOn(e, lounge).Live(); len(live) != tc.live {
 				t.Fatalf("%d indicators live, want %d: %v (the workspace heard %v)",
 					len(live), tc.live, live, ws.shown())
 			}
@@ -628,12 +636,12 @@ func TestASuspendedTurnsIndicatorIsHeldUnderItsRun(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runTurn: %v", err)
 			}
-			if !res.Suspended || len(e.notify.chatStatus.Live()) != 1 {
+			if !res.Suspended || len(shownOn(e, lounge).Live()) != 1 {
 				t.Fatalf("the turn suspended %v with %v live, so this case asserts nothing",
-					res.Suspended, e.notify.chatStatus.Live())
+					res.Suspended, shownOn(e, lounge).Live())
 			}
 			settle(t, e)
-			if live := e.notify.chatStatus.Live(); len(live) != 0 {
+			if live := shownOn(e, lounge).Live(); len(live) != 0 {
 				t.Errorf("%v still live (the workspace heard %v), want the suspended "+
 					"turn's hold gone", live, ws.shown())
 			}
@@ -701,7 +709,7 @@ func TestAParkedRunTakesItsIndicatorDown(t *testing.T) {
 	if got := ws.shown(); slices.Contains(got, "") {
 		t.Fatalf("the park cleared an indicator a second turn is still holding: %v", got)
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 1 {
+	if live := shownOn(e, lounge).Live(); len(live) != 1 {
 		t.Fatalf("the second turn's indicator went down with the park: %v", live)
 	}
 
@@ -710,7 +718,7 @@ func TestAParkedRunTakesItsIndicatorDown(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the last hold ended without clearing: %v", shown)
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 0 {
+	if live := shownOn(e, lounge).Live(); len(live) != 0 {
 		t.Errorf("an indicator outlived every turn holding it: %v", live)
 	}
 }
@@ -771,7 +779,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 	if got := ws.shown(); slices.Contains(got, "") {
 		t.Fatalf("the settle cleared an indicator a second turn is still holding: %v", got)
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 1 {
+	if live := shownOn(e, lounge).Live(); len(live) != 1 {
 		t.Fatalf("the second turn's indicator went down with the settle: %v", live)
 	}
 	// The settled turn's hold is gone: still counted, the clear below would
@@ -780,7 +788,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the settled turn's hold outlived the run it was held for: %v", shown)
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 0 {
+	if live := shownOn(e, lounge).Live(); len(live) != 0 {
 		t.Errorf("an indicator outlived every turn holding it: %v", live)
 	}
 }
@@ -884,7 +892,7 @@ func TestAResumedTurnRejoinsTheIndicatorItKeptAlive(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the resumed turn ended without clearing: %v", shown)
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 0 {
+	if live := shownOn(e, lounge).Live(); len(live) != 0 {
 		t.Errorf("the resumed turn left an indicator up: %v", live)
 	}
 }
@@ -928,7 +936,7 @@ func TestAResumeThatCouldNotStartKeepsItsIndicator(t *testing.T) {
 			if got := ws.shown(); slices.Contains(got, "") {
 				t.Errorf("a resume that will be retried cleared its indicator: %v", got)
 			}
-			if live := e.notify.chatStatus.Live(); len(live) != 1 {
+			if live := shownOn(e, lounge).Live(); len(live) != 1 {
 				t.Errorf("live = %v, want the indicator the retry will take back", live)
 			}
 		})
@@ -993,7 +1001,7 @@ func TestAResumeThatHandsWorkBackToAPersonClearsItsIndicator(t *testing.T) {
 				t.Errorf("the workspace last heard %v, want the clear: the run is "+
 					"awaiting the same person again", shown)
 			}
-			if live := e.notify.chatStatus.Live(); len(live) != 0 {
+			if live := shownOn(e, lounge).Live(); len(live) != 0 {
 				t.Errorf("live = %v, want nothing: nothing is working behind an "+
 					"indicator over a question a person has yet to answer", live)
 			}
@@ -1044,7 +1052,7 @@ func TestReleasingASeatTakesItsIndicatorDown(t *testing.T) {
 		[]*events.Event{chatTrigger("D0ANA")})
 	ws.awaitShown(t, 1)
 	endWorkingStatus(t.Context(), s, true)
-	if len(e.notify.chatStatus.Live()) != 1 {
+	if len(shownOn(e, lounge).Live()) != 1 {
 		t.Fatal("the suspended turn's indicator is not live")
 	}
 
@@ -1053,7 +1061,7 @@ func TestReleasingASeatTakesItsIndicatorDown(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the released seat's indicator was not cleared: %v", shown)
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 0 {
+	if live := shownOn(e, lounge).Live(); len(live) != 0 {
 		t.Errorf("a seat this node no longer runs still shows an indicator: %v", live)
 	}
 }
@@ -1074,7 +1082,7 @@ func TestTheClearSurvivesTheCancellationThatEndedTheTurn(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("a turn ended by a cancellation left its indicator up: %v", shown)
 	}
-	if live := e.notify.chatStatus.Live(); len(live) != 0 {
+	if live := shownOn(e, lounge).Live(); len(live) != 0 {
 		t.Errorf("the session survived its own teardown: %v", live)
 	}
 }

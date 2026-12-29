@@ -159,6 +159,8 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 			"detail": err.Error(),
 		})
 		return
+	case refuseUnready(w, err):
+		return
 	case err != nil:
 		log.ErrorContext(r.Context(), "setup_probe_failed",
 			"kind", kind, "field", target.Field, "error", err.Error())

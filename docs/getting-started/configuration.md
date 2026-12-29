@@ -1973,7 +1973,8 @@ What there is to install comes from a signed list, the store, which each node re
 
 What a module's file can't say, a program in its package can do, such as a tool that takes several requests, each resting on the last. Before you install one you are told that it brings a program.
 
-- **It runs on your nodes, shut in.** Each node compiles it once and runs it in a process of its own when there is something to ask it. It has no network, no files and none of your secrets there ([ADR-3795](https://github.com/crewlet/crewlet/blob/main/adr/3795-a-modules-program-runs-in-a-process-of-its-own-over-two-pipes.md)).
+- **It runs on your nodes, shut in.** Each node compiles it once, which takes some seconds, and runs it in a process of its own when there is something to ask it. It has no network, no files and none of your secrets there ([ADR-3795](https://github.com/crewlet/crewlet/blob/main/adr/3795-a-modules-program-runs-in-a-process-of-its-own-over-two-pipes.md)).
+- **A node that starts without what it compiled does that again**, first for whoever waits. Until then a form's **Test** or **Save** says that the integration is still getting ready on this server, and goes on by itself. Keep [the folder it compiles into](../guides/deployment.md#the-store) on a disk that outlives the node's container.
 - **The engine sends its requests**, to the module's hosts alone, and signs them itself. A secret one of them brings back is sealed before the program reads the answer, and no answer shows it a secret of the company or of an agent it is asked about.
 - **It plans a change that an administrator has to allow**, and the engine makes it once they did ([a connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools)).
 - **It can set up the app's webhooks**, the company's and each agent's own, so that nobody pastes an address or a secret there. They are kept in line with your public address. The company's is taken away when you disconnect. So is an agent's, and when the agent is turned off or leaves the company. One that came with an account Crewlet made lasts as long as that account.
@@ -2219,16 +2220,16 @@ Which requests waiting on a person an **agent seat decides in that person's plac
 
 ```yaml
 chat:
-  backend: chatlet                       # chatlet (default) | vendor | none
+  backend: chatlet                       # chatlet (default) | none, or the name of
+                                         #   a connection to an app that people
+                                         #   talk on
   typing_status: always                  # when an agent shows that it is working: always (default) | addressed
   status_phrases:                        # optional: replaces the built-in wording, per phase
     execute: ["is nimbusing...", "is on the case...", "is cracking on..."]
     review:  ["is re-nimbusing...", "is double-checking..."]
 ```
 
-Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means a connection to [a module that is a chat](#a-chat-from-a-module). Naming `chatlet` beside one is refused, and so are two of them (conversations would live in two places). Naming `vendor` with none is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
-
-The value is `vendor` rather than a product name: it names a posture, a vendor's chat, whichever it is.
+Which **chat** this company talks on, the third axis, on the same terms as the two above. Unset is `chatlet`, whatever is connected: an app that people talk on is the company's chat only where it is named ([a chat from a module](#a-chat-from-a-module)). `none` means the company has no chat of its own: seats are woken by the tracker, the code host, schedules and the apps it connected. A name that is no connection, or one to an app that people don't talk on, is refused at `chat.backend`.
 
 The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendor's it is on is told only to a reader holding Chatlet.
 
@@ -2236,7 +2237,7 @@ See [Chatlet](../concepts/chatlet.md) for what Chatlet is, who a message wakes, 
 
 ### The working indicator
 
-While an agent works on a chat message, the conversation shows it ("*Agent SWE is thinking…*"). `chat.typing_status` says when, and `chat.status_phrases` in what words. Both are the company's, on whichever chat it is, and stay when it moves to another. How long the indicator stands is in [The working status](../concepts/turn-engine.md#the-working-status).
+While an agent works on a chat message, the conversation shows it ("*Agent SWE is thinking…*"). `chat.typing_status` says when, and `chat.status_phrases` in what words. Both are the company's, and count on every chat an agent is written to on: Chatlet, and each connected app that can show it. How long the indicator stands is in [The working status](../concepts/turn-engine.md#the-working-status).
 
 | `typing_status` | Shows it when… |
 |---|---|
@@ -2255,13 +2256,19 @@ Both take effect with the revision that changes them, with no restart. The indic
 
 ### A chat from a module
 
-An installed [module](#modules) can be the chat your people and your agents talk on. The question before its install says so, and connecting it puts the company there: `chat.backend` then derives `vendor`. What Crewlet does there, as far as the app has it:
+An installed [module](#modules) can connect an app that people talk on. The question before its install says so. What Crewlet does at each one it is connected to, as far as the app has it, whichever chat is the company's:
 
 - **A message wakes** whom the module's file says, such as the agent it is written to or names, and those in its thread. See [a module's event](../concepts/event-system.md#a-modules-event-wakes-agents).
 - **The working indicator** shows in the conversation, if the app has one. An app that shows it without words leaves `status_phrases` unused.
 - **What was said before in a thread** is put in front of the agent woken in it, if the module's program reads threads ([the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
-- **A unit's `channel`** is one of that app's, and a decision can promise to `inform` it.
 - **People are named there** by the account on their seat, `contact.accounts.<connection>`.
+
+**It becomes the company's chat** when you write the name of the connection (`chat: {backend: slack}`), or choose it under **Company chat** on the app's page in **Company › Integrations**. Then, too:
+
+- A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
+- A person with no account there is told of as somebody that messages don't reach.
+- Chatlet is off, once each node [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
+- The connection can't be disconnected until another chat is chosen.
 
 ### Chatlet's own policy
 

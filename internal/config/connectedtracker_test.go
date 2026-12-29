@@ -55,18 +55,18 @@ func TestAConnectionIsTheTrackerOnlyWhereTheCompanySaysSo(t *testing.T) {
 // Mutations: take any connection; refuse one nobody read; leave Jira beside a tracker.
 func TestATrackerThatKeepsNoWorkIsRefused(t *testing.T) {
 	t.Parallel()
-	const own = `write "worklet", "jira" or "none"`
+	const own = `Write "worklet", "jira" or "none"`
 	for name, c := range map[string]struct {
 		file, rest string
 		want       string
 	}{
 		"a connection that does": {moduletest.Backlog(), "integrations: {lounge: {}}\ntracker: {backend: lounge}\n", ""},
 		"one that does not": {moduletest.Desk, "integrations: {lounge: {}}\ntracker: {backend: lounge}\n",
-			"conflicting settings: lounge is a connection to Acme Desk, which is no app that keeps work; " + own + ", since the company is connected to no app that keeps work"},
+			"conflicting settings: lounge is a connection to Acme Desk, which is no app that keeps work. " + own + ", since the company is connected to no app that keeps work"},
 		"none of that name": {moduletest.Backlog(), "integrations: {lounge: {}}\ntracker: {backend: linear}\n",
-			`value not in the allowed set: "linear" is no connection of the company's; ` + own + `, or name a connection to an app that keeps work: "lounge"`},
+			`value not in the allowed set: "linear" is no connection of the company's. ` + own + `, or name a connection to an app that keeps work: "lounge"`},
 		"installed alone": {moduletest.Backlog(), "tracker: {backend: lounge}\n",
-			`value not in the allowed set: "lounge" is no connection of the company's; ` + own + ", since the company is connected to no app that keeps work"},
+			`value not in the allowed set: "lounge" is no connection of the company's. ` + own + ", since the company is connected to no app that keeps work"},
 		"nobody read it": {"", "integrations: {lounge: {}}\ntracker: {backend: lounge}\n", ""},
 		"beside Jira": {moduletest.Backlog(), "integrations: {lounge: {}, jira: {url: \"https://jira.example.com\", token: \"${T}\", webhook_secret: \"${S}\"}}\n" +
 			"tracker: {backend: lounge}\n", "conflicting settings: Acme Desk and integrations.jira can't both run, because work would be split between them. Remove one"},

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -224,11 +225,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	} else if offer.Installed != nil {
 		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
 	}
-	printAsks(w, now)
-	for _, p := range now.Products {
-		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
-		printAsks(w, p.Asks)
-	}
+	printAllAsks(w, now)
 	var reworded []string
 	for _, r := range offer.Reworded {
 		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
@@ -237,6 +234,15 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	section(w, "It no longer asks for these, whose answers are removed", answers(offer.Stale))
 	section(w, "It doesn't work until somebody fills these in", answers(offer.Needed))
 	fmt.Fprintln(w)
+}
+
+// printAllAsks prints what a module asks for, and then what each of its products does.
+func printAllAsks(w io.Writer, now moduleasks.Asks) {
+	printAsks(w, now)
+	for _, p := range now.Products {
+		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
+		printAsks(w, p.Asks)
+	}
 }
 
 // section prints lines under a title, and nothing where there is none.
@@ -330,8 +336,8 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChat) {
-		section(w, "Becomes the company's chat", []string{"Your people and your agents talk with each other there, in place " +
-			"of Crewlet's own chat, and it can show there that an agent works."})
+		section(w, "Can be the company's chat", []string{"You choose it as the chat with chat.backend, in place of Chatlet. " +
+			"Until you do, an agent named in a message there answers there, and nothing else changes."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChatThread) {
 		section(w, "Reads threads for your agents", []string{"An agent is shown what was said before in a thread it answers in. " +
@@ -370,7 +376,7 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 	section(w, "Adds to the company's atlas", parts)
 	section(w, "Says which of these there are the company's own", now.Owns)
 	for _, e := range now.Events {
-		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
+		events = append(events, sentences(append([]string{e.Did}, e.Told...)))
 	}
 	section(w, "Wakes agents, and tells them", events)
 }
@@ -553,6 +559,34 @@ func packed(from string) ([]byte, *module.Definition, error) {
 	return archive, d, nil
 }
 
+// compiler compiles modules' programs as a node does, in a folder of this run's own that
+// done removes, and never in the one a node on this machine keeps its modules' in.
+func compiler() (programs *modulehost.Host, done func(), err error) {
+	dir, err := os.MkdirTemp("", "crewlet-programs-")
+	if err != nil {
+		return nil, nil, err
+	}
+	programs = modulehost.New(modulehost.Config{Dir: dir})
+	return programs, func() { programs.Close(); _ = os.RemoveAll(dir) }, nil
+}
+
+// runs refuses a package whose program no node would run, as a node would.
+func runs(ctx context.Context, d *module.Definition, archive []byte) error {
+	if d.Program == nil {
+		return nil
+	}
+	programs, done, err := compiler()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return programs.Prepare(ctx, modulehost.Program{Module: d.Name, SHA256: d.Program.SHA256, Protocol: d.Program.Protocol,
+		Open: func(context.Context) (io.ReadCloser, error) {
+			files, err := pack.Read(archive)
+			return io.NopCloser(bytes.NewReader(files.Program)), err
+		}})
+}
+
 func modulePack(args []string, stdout, stderr io.Writer) error {
 	dir, args := splitSubject(args)
 	fs := flag.NewFlagSet("module pack", flag.ContinueOnError)
@@ -566,6 +600,9 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 		return errors.New("name the one folder that holds the module's " + pack.Definition)
 	}
 	archive, d, err := packed(dir)
+	if err == nil {
+		err = runs(context.Background(), d, archive)
+	}
 	if err != nil {
 		return err
 	}
@@ -573,7 +610,9 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 	if err := os.WriteFile(to, archive, 0o644); err != nil { //nolint:gosec // A package is published as it is.
 		return err
 	}
-	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n", to, d.Title, d.Version, (len(archive)+1023)>>10, pack.Digest(archive))
+	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n\nWhat it asks a company for:\n", to, d.Title, d.Version,
+		(len(archive)+1023)>>10, pack.Digest(archive))
+	printAllAsks(stdout, moduleasks.Of(d))
 	return nil
 }
 
@@ -601,6 +640,9 @@ func pushModule(environ config.Source, args []string, stdout, stderr io.Writer, 
 			"such as ghcr.io/acme/crewlet-stripe")
 	}
 	archive, d, err := packed(from)
+	if err == nil {
+		err = runs(context.Background(), d, archive)
+	}
 	if err != nil {
 		return err
 	}
@@ -681,15 +723,11 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	if dir == "" || fs.NArg() > 0 {
 		return errors.New("name the folder with one file for each module, and the address to publish the list at")
 	}
-	// Programs are compiled in a folder of this run's own, never the one a node on
-	// this machine keeps its modules' in.
-	compiled, err := os.MkdirTemp("", "crewlet-store-")
+	programs, done, err := compiler()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(compiled) }()
-	programs := modulehost.New(modulehost.Config{Dir: compiled})
-	defer programs.Close()
+	defer done()
 	client := registry.New()
 	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, programs, time.Now())
 	if unfetched := (*storeindex.Unfetched)(nil); errors.As(err, &unfetched) {
@@ -731,4 +769,19 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
 	return fetchable(context.Background(), client, r)
+}
+
+// sentences are said in one line, each with the full stop that its author may have left out.
+func sentences(said []string) string {
+	var b strings.Builder
+	for _, s := range said {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s)
+		if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "?") && !strings.HasSuffix(s, "!") {
+			b.WriteByte('.')
+		}
+	}
+	return b.String()
 }

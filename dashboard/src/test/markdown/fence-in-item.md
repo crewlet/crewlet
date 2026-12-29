@@ -2,7 +2,7 @@
 
 Copy the pair, then make the edits to the company copy:
 
-1. **The axis.** Set `chat.backend: vendor` and delete the `chat.chatlet`
+1. **The axis.** Set `chat.backend: slack` and delete the `chat.chatlet`
    block.
 2. **The workspace.** Add the block the app's settings page shows, under a
    new `integrations:` key:

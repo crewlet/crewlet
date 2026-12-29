@@ -117,8 +117,8 @@ func (r registerRows) said(node string) statelog.PeerSaid {
 	return statelog.PeerSaid{}
 }
 
-// shownOn is a peer on a log, by its stream.
-type shownOn struct{ stream, peer string }
+// peerOnLog is a peer on a log, by its stream.
+type peerOnLog struct{ stream, peer string }
 
 // readShown takes over what this node's own database keeps of its peers' rows, once, as it starts.
 func (s *stateLog) readShown(ctx context.Context) error {
@@ -128,9 +128,9 @@ func (s *stateLog) readShown(ctx context.Context) error {
 	}
 	s.rowsRead.Lock()
 	defer s.rowsRead.Unlock()
-	s.shown = make(map[shownOn]statelog.PeerShown, len(kept))
+	s.shown = make(map[peerOnLog]statelog.PeerShown, len(kept))
 	for _, p := range kept {
-		s.shown[shownOn{p.Stream, p.Peer}] = p
+		s.shown[peerOnLog{p.Stream, p.Peer}] = p
 		s.against.Remember(p.Stream, p.Peer, p.Evicted)
 	}
 	return nil
@@ -140,7 +140,7 @@ func (s *stateLog) readShown(ctx context.Context) error {
 func (s *stateLog) shownRow(node string) (row coord.NodePositions, kept bool) {
 	row = coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{}}
 	for _, domain := range registeredDomains() {
-		if p, is := s.shown[shownOn{domain.Stream().Name, node}]; is {
+		if p, is := s.shown[peerOnLog{domain.Stream().Name, node}]; is {
 			row.Domains[domain.Name()], kept = p.At, true
 			if p.Said.After(row.At) {
 				row.At = p.Said
@@ -178,7 +178,7 @@ func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register 
 		if slices.Contains(peers, row.NodeID) {
 			p := statelog.ShownBy(stream, row.NodeID, row.Domains[name], row.At)
 			p.Evicted = s.against.Eviction(stream, row.NodeID)
-			if was, kept := s.shown[shownOn{stream, row.NodeID}]; !kept || !was.Same(p) ||
+			if was, kept := s.shown[peerOnLog{stream, row.NodeID}]; !kept || !was.Same(p) ||
 				slices.Contains(register.unread, row.NodeID) && p.Said.After(was.Said) {
 				fresh = append(fresh, p)
 			}
@@ -192,10 +192,10 @@ func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register 
 		return
 	}
 	if s.shown == nil {
-		s.shown = map[shownOn]statelog.PeerShown{}
+		s.shown = map[peerOnLog]statelog.PeerShown{}
 	}
 	for _, p := range fresh {
-		s.shown[shownOn{p.Stream, p.Peer}] = p
+		s.shown[peerOnLog{p.Stream, p.Peer}] = p
 	}
 }
 
@@ -226,7 +226,7 @@ func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register 
 		return
 	}
 	for _, p := range over {
-		delete(s.shown, shownOn{p.Stream, p.Peer})
+		delete(s.shown, peerOnLog{p.Stream, p.Peer})
 		s.against.Forget(p.Stream, p.Peer)
 	}
 }

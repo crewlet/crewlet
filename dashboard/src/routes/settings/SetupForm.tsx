@@ -68,6 +68,7 @@ import {
 } from "@crewlethq/ui";
 import { marked, paths, Problems, withProblems } from "~/ui/Problems.tsx";
 import { VerdictResult } from "./VerdictResult.tsx";
+import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { isWholeReference } from "~/lib/references.ts";
@@ -869,7 +870,23 @@ export function SetupForm({
   };
   const [error, setError] = useState("");
   // WHAT THE APP SAID about the value in each credential box, by value key.
-  const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | "checking">>({});
+  const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | Testing>>({});
+  // THE CHECK EACH ANSWER IS WAITED FOR FROM, by value key: typing over what one was
+  // sent with, or closing the form, lets go of it.
+  const checking = useRef(new Map<string, symbol>());
+  useEffect(() => {
+    const all = checking.current;
+    return () => all.clear();
+  }, []);
+  // Whether a save waits for the module's program, which is getting ready ([untilReady]).
+  const [savesLater, setSavesLater] = useState(false);
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
   // AN ANSWER IS BROUGHT IN VIEW WITH THE BUTTONS under it, which it moves down.
   const [tested, setTested] = useState(0);
   const footRef = useRef<HTMLDivElement>(null);
@@ -1022,6 +1039,7 @@ export function SetupForm({
     // in its section: typing over any of it makes the verdict one about something
     // no longer in the box.
     const stale = (ownBy.get(sectionKey(section)) ?? []).map((o) => valueKey(section, o));
+    for (const k of stale) checking.current.delete(k);
     setVerdicts((was) => {
       if (!stale.some((k) => k in was)) return was;
       const next = { ...was };
@@ -1225,14 +1243,18 @@ export function SetupForm({
       const held: string[] = [];
       const answers: { section: SetupSection; state?: SetupToolState }[] = [];
       for (const { section, body } of work) {
-        const saved = await rest.request(
-          "POST",
-          `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
-          {
-            ...(to ? { query: to } : {}),
-            body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
+        const saved = await untilReady(
+          () =>
+            rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/inputs`, {
+              ...(to ? { query: to } : {}),
+              body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
+            }),
+          () => {
+            setSavesLater(!closed.current);
+            return !closed.current;
           },
         );
+        setSavesLater(false);
         const answer = saved.body as Submitted;
         rotated = rotated || answer.reloaded === true;
         if (answer.forge_held) held.push(answer.forge_held);
@@ -1352,6 +1374,7 @@ export function SetupForm({
         revealNamedBy(placed.rest);
       }
     } finally {
+      setSavesLater(false);
       setBusy(false);
     }
   }
@@ -1525,13 +1548,22 @@ export function SetupForm({
       <div ref={footRef} className="int-setup-foot">
         {checks.map(({ section, key }) => {
           const verdict = verdicts[key];
-          return verdict === undefined || verdict === "checking" ? null : (
+          return verdict === undefined || isTesting(verdict) ? null : (
             <div key={key} className="int-setup-tested">
               {checks.length > 1 && <h4 className="t-label">{section.name}</h4>}
               <VerdictResult verdict={verdict} />
             </div>
           );
         })}
+        {(savesLater || checks.some(({ key }) => verdicts[key] === "getting ready")) && (
+          <Callout
+            variant="neutral"
+            title={`${title} is still getting ready on this server`}
+            live="polite"
+          >
+            {savesLater ? "It is saved" : "The test goes on"} by itself as soon as it is ready.
+          </Callout>
+        )}
         <div className="int-setup-actions">
           {checks.length > 0 && (
             <div className="int-setup-test">
@@ -1541,7 +1573,7 @@ export function SetupForm({
                   blocked: checkBlocked(r, missingFor(section, r)),
                   run: () => void check(section, r),
                 }))}
-                testing={checks.some(({ key }) => verdicts[key] === "checking")}
+                testing={checks.some(({ key }) => isTesting(verdicts[key]))}
               />
             </div>
           )}
@@ -1895,24 +1927,34 @@ export function SetupForm({
       const v = (values[valueKey(section, other)] ?? "").trim();
       if (v !== "") typed[other.field] = v;
     }
+    const mine = Symbol(key);
+    const wanted = () => checking.current.get(key) === mine;
+    checking.current.set(key, mine);
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
-      const checked = await rest.request(
-        "POST",
-        `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
-        {
-          ...(to ? { query: to } : {}),
-          body: {
-            field: r.field,
-            value,
-            ...(section.seat ? { seat: section.seat } : {}),
-            ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
-          },
+      const checked = await untilReady(
+        () =>
+          rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/verify`, {
+            ...(to ? { query: to } : {}),
+            body: {
+              field: r.field,
+              value,
+              ...(section.seat ? { seat: section.seat } : {}),
+              ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
+            },
+          }),
+        () => {
+          if (!wanted()) return false;
+          setVerdicts((was) => ({ ...was, [key]: "getting ready" }));
+          setTested((n) => n + 1);
+          return true;
         },
       );
+      if (!wanted()) return;
       const answer = checked.body as SetupVerdict;
       setVerdicts((was) => ({ ...was, [key]: answer }));
     } catch (err) {
+      if (!wanted()) return;
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a
       // request the engine turned away (a ${NAME} that names no secret, a
       // field the check needs left empty) says why and claims nothing, and
@@ -1940,6 +1982,13 @@ export function SetupForm({
     }
     setTested((n) => n + 1);
   }
+}
+
+/** A check that has no answer yet: it is asked, or waits for the module's program ([untilReady]). */
+type Testing = "checking" | "getting ready";
+
+function isTesting(v: SetupVerdict | Testing | undefined): v is Testing {
+  return typeof v === "string";
 }
 
 /**

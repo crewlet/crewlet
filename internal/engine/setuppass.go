@@ -41,6 +41,25 @@ func (e *Engine) setupPasses() []setup.Pass {
 	}
 }
 
+// ownSurfaces is what the loop looks at of this build's own: each one's pass, paired with
+// the seam that removes the surface.
+func (e *Engine) ownSurfaces() []integration.Registration {
+	drop := e.disconnectors()
+	out := make([]integration.Registration, 0, len(integration.Kinds))
+	for _, pass := range e.setupPasses() {
+		reg := integration.Registration{
+			Reconciler:   &passConverger{pass: pass, engine: e},
+			Disconnector: drop[pass.Kind()],
+		}
+		switch pass.Kind() {
+		case integration.KindJira, integration.KindConfluence:
+			reg.RestsOn = integration.KindAtlassian // its pass makes the accounts they sign in as
+		}
+		out = append(out, reg)
+	}
+	return out
+}
+
 // atlassianPass creates one Atlassian service account per agent. It is its
 // own pass because it authenticates as the ORGANIZATION, the only place an
 // identity can be created, where Jira and Confluence authenticate as an

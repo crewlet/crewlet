@@ -22,6 +22,8 @@ const (
 	SettingKnowledge SettingGroup = "knowledge"
 	// SettingTracker is the tracker's: where the company keeps its work.
 	SettingTracker SettingGroup = "tracker"
+	// SettingChat is the chat's: where the company talks.
+	SettingChat SettingGroup = "chat"
 	// SettingSignIn is the company's sign-in policy, answered on
 	// `sign_in_policy`.
 	SettingSignIn SettingGroup = "sign_in"
@@ -30,7 +32,7 @@ const (
 )
 
 // SettingGroups are every group.
-var SettingGroups = []SettingGroup{SettingCompany, SettingCode, SettingKnowledge, SettingTracker, SettingSignIn, SettingAdvisor}
+var SettingGroups = []SettingGroup{SettingCompany, SettingCode, SettingKnowledge, SettingTracker, SettingChat, SettingSignIn, SettingAdvisor}
 
 // SettingKind is what a setting's value is, and so how a screen types it.
 type SettingKind string
@@ -156,6 +158,12 @@ var settings = []setting{
 		},
 		unset:   func(c *config.Company) { c.Tracker.Backend = "" },
 		choices: func(c *config.Company) []ChoiceOption { return choicesOf(c.TrackerChoices()) }},
+	{key: "chat.backend", group: SettingChat, kind: SettingChoice, applies: always,
+		read: func(c *config.Company) (any, bool) {
+			return string(c.ChatBackendFor()), c.Chat.Backend != ""
+		},
+		unset:   func(c *config.Company) { c.Chat.Backend = "" },
+		choices: func(c *config.Company) []ChoiceOption { return choicesOf(c.ChatChoices()) }},
 	{key: "code.identity_domain", group: SettingCode, kind: SettingText, applies: hostsCode,
 		read: func(c *config.Company) (any, bool) {
 			return c.Code.IdentityDomainResolved(), c.Code.IdentityDomain != ""

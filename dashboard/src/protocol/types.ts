@@ -2840,7 +2840,9 @@ export interface RetentionDomain {
    *  which finding is behind a `wrong_stream`. ABSENT while it serves them. */
   not_ready?: RetentionRefusal;
   /** Why it refuses this domain's WRITES while serving its reads — a peer's
-   *  rows hold records the log lost (`log_truncated`). */
+   *  rows hold records the log lost (`log_truncated`) or, on the log of emails,
+   *  email isn't stopped yet for what it lost, or the node can't tell whether
+   *  it lost any (`floor_unknown`). */
   writes_refused?: RetentionRefusal;
   /** While the answering node finds that the log lost records some node's rows
    *  hold: how far each node's rows reach on it. ABSENT otherwise. */

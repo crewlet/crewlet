@@ -452,7 +452,9 @@ It restores, a line of progress for each step:
    administrator has [looked at them](#before-email-goes-on) and run `crewlet
    email resume`. `crewlet email status` and the log line `email_stopped` of
    every node say so. This stop takes the place of one that the backup holds,
-   and names whose that was, who has to agree as well.
+   and names whose that was, who has to agree as well. It counts for all that
+   was written since the backup, so a data node that comes back with newer rows
+   stops email no second time.
 
 Then the node's own snapshots are removed, since they are of the database that
 was replaced, and then the marker. Without `-force` the refusal says where the
@@ -585,8 +587,9 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
 - **Stop the agents' email** before any node starts, where the company has
-  any and also where whole machines come back from a disk image, for the reason [a restore does](#restoring): what went out since the
-  backup would go out again. It takes the place of a stop that stands, so ask
+  any and also where only the broker, or whole machines, come back from an
+  older copy, for the reason [a restore does](#restoring): what went out since
+  the backup would go out again. It takes the place of a stop that stands, so ask
   whoever set that one too (`nats kv get` on the same key). An administrator
   lifts it with `crewlet email resume`, once somebody has
   [looked](#before-email-goes-on):

@@ -9,7 +9,9 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // reanchorStopsAs is whom a reanchor's stop of email names.
@@ -29,20 +31,47 @@ type Reanchored struct {
 
 // reanchoredEmailReason is why a reanchor at at stops email, and what to do.
 func reanchoredEmailReason(at time.Time, stood coord.EmailStop) string {
-	return "The agents' email log was re-anchored without some of its records on " +
-		at.UTC().Format("2 January 2006, 15:04 UTC") + ". What went out may go out again, and whoever got an answer may hear " +
-		"there is none. An email may be missing, an erased one back. Look with `crewlet email list` first. " + thenResume(stood)
+	return "The agents' email log was re-anchored without some records on " + at.UTC().Format("2 January 2006, 15:04 UTC") +
+		". " + mayGoOutAgain + thenResume(stood)
 }
 
-// reanchoredToo opens what the engine's own standing stop gains by a reanchor. ONE SENTENCE FOR ALL OF THEM, the newest's
-// date in it, since a reason has a bound.
-const reanchoredToo = " A reanchor lost records too, last on "
+// mayGoOutAgain is what follows where the log of emails goes on without records that a node had.
+const mayGoOutAgain = "What went out may go out again, and whoever got an answer may hear there is none. An email may be missing, " +
+	"an erased one back. Look with `crewlet email list` first. "
 
-// gainsReanchor is the engine's own stop that stands, with a reanchor at at beside its own reason and date.
-func gainsReanchor(stood coord.EmailStop, at time.Time) coord.EmailStop {
-	reason, _, _ := strings.Cut(stood.Reason, reanchoredToo)
-	stood.Reason = reason + reanchoredToo + at.UTC().Format("2 January 2006, 15:04 UTC") + ": look anew."
+// lookAnew opens what the engine's own standing stop gains by a later loss of records. ONE SENTENCE FOR ALL OF THEM, with
+// each cause in it and when the newest was noticed, since a reason has a bound: whoever looked before that looks again.
+const lookAnew = " Look anew: "
+
+// What loses records under a stop that stands, as that sentence names it.
+const (
+	byReanchor words.Said = "a reanchor"
+	byBroker   words.Said = "the broker"
+)
+
+// lostAgain is the engine's own stop that stands, with what by lost, noticed at at, beside its own reason and date.
+func lostAgain(stood coord.EmailStop, by words.Said, at time.Time) coord.EmailStop {
+	reason, since, _ := strings.Cut(stood.Reason, lookAnew)
+	var all []words.Said
+	for _, cause := range []words.Said{byReanchor, byBroker} {
+		if cause == by || strings.Contains(since, string(cause)) {
+			all = append(all, cause)
+		}
+	}
+	stood.Reason = reason + lookAnew + words.And(all) + " lost more records by " + at.UTC().Format("2 January 2006, 15:04 UTC") + "."
 	return stood
+}
+
+// emailHeld is whether this node's rows, or a record of log that they may lack, hold anything of the book of emails.
+func (s *stateLog) emailHeld(ctx context.Context, log *jetstream.DomainLog) (held bool, err error) {
+	err = s.estate().Reader().Read(ctx, func(tx *sql.Tx) (err error) {
+		held, err = emaildomain.HeldIn(ctx, tx)
+		return err
+	})
+	if err == nil && !held {
+		_, held, err = log.LastSeq(ctx, emaildomain.BookSubject().Wire())
+	}
+	return held, err
 }
 
 // stopReanchoredEmail stops the company's email before its log goes on without records that it had, where the rows or the
@@ -53,18 +82,11 @@ func gainsReanchor(stood coord.EmailStop, at time.Time) coord.EmailStop {
 // it and is about to lift it is refused, since it isn't the stop they read any more. A person's gives way, or whoever
 // lifts it, once its own reason is gone, would hear nothing of this.
 func (e *Engine) stopReanchoredEmail(ctx context.Context, running *runningLog) (stopped, already bool, err error) {
-	holds := false
-	err = e.core.Load().log.estate().Reader().Read(ctx, func(tx *sql.Tx) (err error) {
-		holds, err = emaildomain.HeldIn(ctx, tx)
-		return err
-	})
-	if err == nil && !holds {
-		_, holds, err = running.log.LastSeq(ctx, emaildomain.BookSubject().Wire())
-	}
+	holds, err := e.core.Load().log.emailHeld(ctx, running.log)
 	if err == nil && holds {
 		already, err = stopEmailAnew(ctx, e.backends.Fleet, func(stood coord.EmailStop) coord.EmailStop {
 			if stood.ByKind == iam.ActorSystem {
-				return gainsReanchor(stood, time.Now())
+				return lostAgain(stood, byReanchor, time.Now())
 			}
 			return coord.EmailStop{By: reanchorStopsAs, ByKind: iam.ActorSystem, Reason: reanchoredEmailReason(time.Now(), stood)}
 		})

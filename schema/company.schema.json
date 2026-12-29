@@ -247,13 +247,12 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty is vendor for a company with a connection to a module that is a chat, and chatlet for every other.",
-          "enum": [
-            "chatlet",
-            "vendor",
-            "none",
-            "",
-            null
+          "description": "Which chat: chatlet, none, or the name of a connection to an app that people talk on. Empty is chatlet.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
           ]
         },
         "chatlet": {
@@ -264,7 +263,7 @@
           "description": "What the working indicator says in each phase, in place of the built-in lines."
         },
         "typing_status": {
-          "description": "When an agent shows that it is working on a message, on whichever chat the company runs (default always).",
+          "description": "When an agent shows that it is working on a message, on every chat it is written to on (default always).",
           "enum": [
             "always",
             "addressed",
