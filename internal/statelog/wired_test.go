@@ -115,6 +115,9 @@ type wiredOptions struct {
 
 	// reader, when set, is what the applier reads the node's consumer through.
 	reader func(statelog.Fetcher) statelog.Fetcher
+
+	// appender, when set, is what the node's publisher writes the log through.
+	appender func(statelog.Appender) statelog.Appender
 }
 
 // newWiredNodeWith is [newWiredNode] with opts.
@@ -186,9 +189,13 @@ func newWiredNodeWith(tb testing.TB, q *js.Queue, nodeID string, opts wiredOptio
 	}
 	reserve := reserveOn(tb, spec, log)
 	gen := func() uint32 { return runner.Committed().Generation }
+	var appender statelog.Appender = log
+	if opts.appender != nil {
+		appender = opts.appender(log)
+	}
 	pub, err := statelog.NewPublisher(statelog.Deps{
 		Domain: probeDomain{}, Spec: spec,
-		Log: log, Signer: signer, Rows: rows, Fence: fence, Gates: &fakeGates{},
+		Log: appender, Signer: signer, Rows: rows, Fence: fence, Gates: &fakeGates{},
 		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Waiter:  runner, Voids: runner, Identity: runner,
 		Admission: reserve, NodeID: nodeID, Generation: gen,

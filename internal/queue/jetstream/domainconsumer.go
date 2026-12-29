@@ -949,14 +949,12 @@ func nextDelivery(through, first uint64) uint64 {
 // firstHeld is the first record the stream holds past `past`, or the place right after `past`
 // where it holds none there.
 //
-// THE LEADER'S INFO ANSWERS IT ([jsapi.Leader.Info]), except between
-// two ends with records gone: a log that keeps one record a subject has such gaps, and any log
-// after a purge by subject. Only there is its leader asked for the record itself, which comes
-// with its payload, or for its headers alone where that reply could not cross a leaf's link
-// ([Queue.leaderCarries]).
+// THE STREAM'S INFO ANSWERS IT, except between two ends with records gone, as a purge by subject
+// leaves them. Only there is its leader asked for the record itself, or for its headers alone where
+// that reply could not cross a leaf's link ([Queue.leaderCarries]). ONE CEILING OVER BOTH, a lookup's.
 //
-// ONE CEILING OVER BOTH, the lookup's: a leader that stops answering between them holds an
-// open no longer than the one read could.
+// ANY MEMBER'S INFO while the stream has no leader ([jsapi.Leader.AnyInfo]): a copy that is behind
+// starts no later than the leader's, so it credits no skip that the leader wouldn't.
 func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint64, error) {
 	timing := q.provisioning()
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
@@ -965,7 +963,7 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 	if err != nil {
 		return 0, fmt.Errorf("read what %s still holds: %w", stream, err)
 	}
-	info, err := leader.Info(ctx)
+	info, err := leader.AnyInfo(ctx, timing)
 	if err != nil {
 		return 0, fmt.Errorf("read what %s still holds: %w", stream, err)
 	}

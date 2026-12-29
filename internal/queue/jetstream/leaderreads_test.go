@@ -699,26 +699,31 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		read     func(context.Context) error
+		silent   bool // whether the stream's info isn't answered either
 		min, max int
 	}{
 		{"a record by its position", func(ctx context.Context) error {
 			_, _, _, _, err := log.At(ctx, 1)
 			return err
-		}, 1, 1},
+		}, true, 1, 1},
 		// AT NONE, TWO AND FOUR SECONDS: the third half a second inside the
 		// wait, which a timer the load delays may miss.
+		// Its leader is asked first whether it leads, and says so.
 		{"a subject's newest record", func(ctx context.Context) error {
 			_, _, err := log.LastSeq(ctx, subject)
 			return err
-		}, 2, 3},
+		}, false, 2, 3},
 	} {
 		held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
-		silent := jsapitest.Hold(t, ns, jsapitest.StreamInfo(spec.Name), nats.Token(leaderReadsToken))
+		release := func() {}
+		if c.silent {
+			release = jsapitest.Hold(t, ns, jsapitest.StreamInfo(spec.Name), nats.Token(leaderReadsToken)).Release
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
 		err := c.read(ctx)
 		cancel()
 		held.Release()
-		silent.Release()
+		release()
 		if !jsprovision.Unanswered(context.Background(), err) {
 			t.Errorf("%s nobody answered ended with %v, not as a read nobody answered", c.name, err)
 		}

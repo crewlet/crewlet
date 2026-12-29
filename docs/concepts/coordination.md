@@ -184,6 +184,12 @@ from whoever answers as the leader while a member is away, and the log says so o
 
 The moment that is left for a listing (above) is left here too.
 
+**The fleet's other streams are read the same way**: the newest record of an object on a state
+log, and the object a file's name holds. A message at a given place is the same on every copy
+that has it, so one that is found needs nobody's word, and only finding none there does: the next
+record of a state log, or a dead letter. What a stream holds and where it ends is the word of a
+leader that heard from a majority within three seconds.
+
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's
 last write and clock — and a member that still believes in a leader its group
