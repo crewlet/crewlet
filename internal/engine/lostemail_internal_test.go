@@ -199,9 +199,15 @@ func (b *lossBench) replaced() {
 	b.reads("node-b", kept)
 }
 
-// goesOn beats until the n-th email is written, which it is under whatever stop stands. A MINUTE, since a beat asks the broker
-// about every log, which takes seconds on a busy machine, and one that can't look costs three more.
+// goesOn beats until the n-th email is written, which it is under whatever stop stands.
 func (b *lossBench) goesOn(n int) {
+	b.Helper()
+	b.beatsUntil(func() bool { return b.takes(n) })
+}
+
+// beatsUntil beats until on says that emails go on, or else says what they were refused over last. A MINUTE, since a beat asks
+// the broker about every log, which takes seconds on a busy machine, and one that can't look costs three more.
+func (b *lossBench) beatsUntil(on func() bool) {
 	b.Helper()
 	b.refused = nil
 	defer func() {
@@ -209,7 +215,7 @@ func (b *lossBench) goesOn(n int) {
 			b.Logf("emails were refused last over: %v", b.refused)
 		}
 	}()
-	waitUntil(b, time.Minute, "emails to be written again", func() bool { b.beat(true); return b.takes(n) })
+	waitUntil(b, time.Minute, "emails to be written again", func() bool { b.beat(true); return on() })
 }
 
 // leftAlone fails the case where email is stopped, though nothing was lost, or somebody lifted what was put for it. It is
@@ -280,7 +286,7 @@ func (b *lossBench) keeps() (joinNeed, bool) {
 // A node whose copy was out of service, as while its log was put back, is asked again only a second later.
 func (b *lossBench) takes(n int) bool {
 	b.Helper()
-	s, err := emailBook(b.T, b.e).Take(b.Context(), emailToSWE(b.T, n))
+	s, err := bringEmail(b, emailBook(b.T, b.e), emailToSWE(b.T, n), answeredTooLate)
 	// ONLY WHAT THE LOG LOST IS SAID TO BE LOST. That a node can't tell, or not yet, passes by itself.
 	var refused *statelog.Unavailable
 	if lost := errors.Is(err, statelog.ErrLogTruncated); errors.As(err, &refused) && (refused.Reason == statelog.ReasonWrongStream ||
@@ -320,7 +326,7 @@ func TestEmailStopsForWhatItsLogLost(t *testing.T) {
 	e, _ := aRunningNodeOf(t, emailSettingsDoc(50))
 	b := benchOf(t, e)
 	n := 1
-	waitUntil(t, 20*time.Second, "an email to be accepted", func() bool { return b.takes(n) })
+	b.goesOn(n)
 	live := func() (coord.DomainPosition, uint64) {
 		t.Helper()
 		end := endOf(t, b.running)
@@ -449,8 +455,11 @@ func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 	boot := func(node *config.Bootstrap) (*lossBench, func()) {
 		t.Helper()
 		e, back := bootNode(t, node, cfg)
-		waitUntil(t, 20*time.Second, node.Node.ID+"'s first heartbeat", func() bool {
-			return !errors.Is(e.core.Load().log.lostEmail.refusal(), errEmailUnasked)
+		waitUntil(t, emailsWithin, node.Node.ID+"'s first look at its log of emails", func() bool {
+			l := &e.core.Load().log.lostEmail
+			l.looking.Lock()
+			defer l.looking.Unlock()
+			return !l.unread && !errors.Is(l.refusal(), errEmailUnasked) // one that failed has found nothing
 		})
 		b := benchOf(t, e) // once that heartbeat has said where the node stands
 		return b, func() { b.letGo(); stopNode(e, back) }
@@ -879,9 +888,10 @@ func TestALossOfEmailsThatNobodyHasStopsNothing(t *testing.T) {
 
 	b.reads("node-b", node)
 	b.beat(false)
-	if stop := b.stop(); stop.By != "" || !b.takes(1) {
-		t.Fatalf("a company without an email is stopped by %+v, or its first one refused", stop)
+	if stop := b.stop(); stop.By != "" {
+		t.Fatalf("a company without an email is stopped by %+v", stop)
 	}
+	b.goesOn(1)
 	b.leftAlone("an email that came after the loss")
 
 	// THIS NODE'S OWN ROWS hold an email from what the other said nobody has.

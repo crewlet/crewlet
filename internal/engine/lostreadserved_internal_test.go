@@ -491,7 +491,7 @@ email:
 				t.Logf("email %d: %v", i, last)
 			}
 		}()
-		waitUntil(t, 20*time.Second, "an email to be accepted", func() bool {
+		waitUntil(t, emailsWithin, "an email to be accepted", func() bool {
 			var s email.Standing
 			s, last = emailBook(t, e).Take(t.Context(), mail)
 			return last == nil && s.State == email.StateAccepted

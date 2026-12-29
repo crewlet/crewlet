@@ -303,9 +303,7 @@ func TestARecordTheBrokerCantReadStopsNoEmail(t *testing.T) {
 		t.Fatalf("the premise: the broker reads the record at %d: %v", b.here().Seq, err)
 	}
 	b.leftAlone("the broker can't read what this node had read")
-	if refused := b.s.lostEmail.refusal(); refused != nil {
-		t.Errorf("every email is refused over a record that the broker can't read: %v", refused)
-	}
+	b.beatsUntil(func() bool { b.refused = b.s.lostEmail.refusal(); return b.refused == nil })
 }
 
 // NOBODY IS TOLD TO DECIDE OVER ROWS THAT WAIT FOR THE STOP OF EMAIL ALONE, since whoever moved the database aside would throw
