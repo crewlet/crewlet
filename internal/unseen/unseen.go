@@ -140,7 +140,8 @@ func IsUsual(beside, c rune) bool {
 	case c >= 0xe0100: // the later ones are for those letters alone
 		return unicode.Is(unicode.Han, beside)
 	}
-	return beside >= 0x1800 || strings.ContainsRune(onKeys+"\u00a9\u00ae", beside)
+	// Below U+1000 Unicode lists other ways to draw a sign for these alone (StandardizedVariants.txt of 17.0).
+	return beside >= 0x1000 || strings.ContainsRune(onKeys+"\u00a9\u00ae", beside)
 }
 
 // isUsual is [IsUsual] between two texts: a joiner may belong to either side, and a variation selector

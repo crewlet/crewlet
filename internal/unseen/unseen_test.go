@@ -155,9 +155,9 @@ func TestASignThatHidesSomethingIsExposed(t *testing.T) {
 		{"ahead of a letter", "۵" + parts + "شنبه PDF" + parts + "ها »" + parts + "ها", "۵شنبه PDFها »ها"},
 		{"two in a row, a letter beside each", "می" + parts + parts + "خ", "میخ"},
 		{"the third of them", "می" + parts + joins + parts + "خ", "می\ufffdخ"},
-		{"other ways to draw a sign", "葛\U000e0100城 ᠠ\u180b ❤\ufe0e 1" + drawn, "葛城 ᠠ ❤ 1"},
+		{"other ways to draw a sign", "葛\U000e0100城 ᠠ\u180b က\ufe00 ❤\ufe0e 1" + drawn, "葛城 ᠠ က ❤ 1"},
 		{"one behind another", "葛\U000e0100\U000e0101 😀\ufe01\ufe02", "葛\ufffd 😀\ufffd"},
-		{"none that has other ways", "a\ufe01 \u00e9\U000e0100 😀\U000e0100 " + drawn, "a\ufffd \u00e9\ufffd 😀\ufffd \ufffd"},
+		{"none that has other ways", "a\ufe01 ཀ\ufe00 \u00e9\U000e0100 😀\U000e0100 " + drawn, "a\ufffd ཀ\ufffd \u00e9\ufffd 😀\ufffd \ufffd"},
 		{"one ahead of the whole text", drawn + "a", "\ufffda"},
 
 		{"a joiner between other letters", "A" + joins + "da 王" + joins + "伟 א" + parts + "ב", "A\ufffdda 王\ufffd伟 א\ufffdב"},
