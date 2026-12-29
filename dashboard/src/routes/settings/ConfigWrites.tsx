@@ -53,7 +53,8 @@ import {
   type SourceMark,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
-import { ConfigRefused, FormRefused, Refused, useMarkedFields } from "~/components/Refused.tsx";
+import { Refused } from "~/components/Refused.tsx";
+import { ConfigRefused, FormRefused, useMarkedFields } from "~/components/SaveRefused.tsx";
 import { RefreshCwGlyph, RotateCcwGlyph, UploadGlyph } from "@crewlethq/icons/glyphs";
 import {
   refuse,

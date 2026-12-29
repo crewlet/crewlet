@@ -93,7 +93,8 @@ import {
   PageNote,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { FormRefused, Refused, useMarkedFields } from "~/components/Refused.tsx";
+import { Refused } from "~/components/Refused.tsx";
+import { FormRefused, useMarkedFields } from "~/components/SaveRefused.tsx";
 import { KeyGlyph, MonitorGlyph, ShieldUserGlyph, UserGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
 import {

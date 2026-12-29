@@ -8,10 +8,8 @@
  * seems to have done nothing, and is made again.
  */
 
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Callout } from "@crewlethq/ui";
-import type { RefusalWords } from "~/lib/configRefusal.ts";
-import { firstInvalid, focusWhenShown } from "~/lib/wizardFocus.ts";
 
 export function Refused({
   variant = "danger",
@@ -33,18 +31,6 @@ export function Refused({
   ) : null;
 }
 
-/** What a save that marked its fields says on the foot: the marks may stand out of sight. */
-export const FIX_MARKED = "Fix the fields marked above.";
-
-/** [Refused] for a press that the form itself stopped, over the fields it marked. */
-export const FormRefused = () => <Refused title="Nothing was saved">{FIX_MARKED}</Refused>;
-
-/** For a dialog whose form marks fields: its `Modal`'s `id`, and the focus sent to the first marked. */
-export function useMarkedFields(): { id: string; goToMarked: () => void } {
-  const id = useId();
-  return { id, goToMarked: () => focusWhenShown(() => firstInvalid(document.getElementById(id))) };
-}
-
 /** [Refused] for a keyed write (`lib/keyedWrite.ts`): nothing while it is out, or once it landed. */
 export function KeyedRefused({
   answer,
@@ -58,16 +44,5 @@ export function KeyedRefused({
     </Refused>
   ) : (
     <Refused>{answer.text}</Refused>
-  );
-}
-
-/** [Refused] for a change to the company document, in the words of `lib/configRefusal.ts`. */
-export function ConfigRefused({ words }: { words: RefusalWords }) {
-  return words.unconfirmed ? (
-    <Refused variant="warning" title="Couldn’t confirm the save">
-      {words.message}
-    </Refused>
-  ) : (
-    <Refused title="Nothing was saved">{words.message}</Refused>
   );
 }

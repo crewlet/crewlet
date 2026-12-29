@@ -20,7 +20,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Callout, Skeleton } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
-import { FIX_MARKED, FormRefused, useMarkedFields } from "~/components/Refused.tsx";
+import { FIX_MARKED, FormRefused, useMarkedFields } from "~/components/SaveRefused.tsx";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import { configRefusalWords } from "~/lib/configRefusal.ts";
 import type { SettingPlan, SettingWrite } from "~/lib/useSettingWrite.ts";

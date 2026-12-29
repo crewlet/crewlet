@@ -33,7 +33,8 @@ import {
   type SelectOption,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
-import { ConfigRefused, FormRefused, Refused, useMarkedFields } from "~/components/Refused.tsx";
+import { Refused } from "~/components/Refused.tsx";
+import { ConfigRefused, FormRefused, useMarkedFields } from "~/components/SaveRefused.tsx";
 import {
   PauseGlyph,
   PencilGlyph,
