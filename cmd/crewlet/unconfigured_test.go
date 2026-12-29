@@ -168,7 +168,8 @@ func (n *unconfiguredNode) put(doc string) int64 {
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusCreated {
-		n.t.Fatalf("PUT /config = %d", res.StatusCode)
+		said, _ := io.ReadAll(res.Body)
+		n.t.Fatalf("PUT /config = %d: %s", res.StatusCode, said)
 	}
 	var applied struct {
 		Epoch int64 `json:"epoch"`

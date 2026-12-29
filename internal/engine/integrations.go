@@ -57,18 +57,8 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		return
 	}
 
-	// Each surface's pass, paired with the seam that removes the surface.
-	drop := e.disconnectors()
-	regs := make([]integration.Registration, 0, len(integration.Kinds))
-	for _, pass := range e.setupPasses() {
-		regs = append(regs, integration.Registration{
-			Reconciler:   &passConverger{pass: pass, engine: e},
-			Disconnector: drop[pass.Kind()],
-		})
-	}
-
 	worker, err := integration.New(integration.Options{
-		Registrations: regs,
+		Registrations: e.ownSurfaces(),
 		Connections:   e.connectionPasses,
 		Store:         store,
 		// Endpoint and SettledInterval read the applied revision per pass,

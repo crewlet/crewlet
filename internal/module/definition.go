@@ -139,7 +139,7 @@ func open(file []byte) (*reader, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, whole("the file is empty")
 		}
-		return nil, whole("is no YAML: %s", strings.TrimPrefix(err.Error(), "yaml: "))
+		return nil, &Invalid{Problems: []Problem{noYAML(file, err)}}
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, whole("holds more than one document")
@@ -212,11 +212,15 @@ func (a at) parts(d *Definition) keys {
 		"summary":  func(v at) { d.Summary = v.phrase(maxSummary) },
 		"category": func(v at) { d.Category = oneOf(v, Categories) },
 		"hosts": func(v at) {
+			v.r.hostsSaid = true
 			v.list(maxHosts, func(v at) {
-				if h := v.hostEntry(); !h.IsZero() {
-					d.Hosts = append(d.Hosts, h)
-					v.r.hosts = append(v.r.hosts, v)
+				h := v.hostEntry()
+				if h.IsZero() {
+					v.r.hostRefused = true
+					return
 				}
+				d.Hosts = append(d.Hosts, h)
+				v.r.hosts = append(v.r.hosts, v)
 			})
 		},
 		"company": func(v at) { v.object(v.partyKeys(&d.Company, companyHalf)) },
@@ -289,10 +293,24 @@ func (a at) host() Template { return a.hostIn(nil) }
 func (a at) hostIn(own []string) Template {
 	h := a.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true, own: own})
 	if !h.IsZero() && !isHost(h) {
-		a.fail("must be a host alone, such as api.example.com, or one url setting")
+		a.fail("must be a host alone, such as api.example.com or \"{company.region}.example.com\", or one url setting%s", moreThanHost(h.String()))
 		return Template{}
 	}
 	return h
+}
+
+// moreThanHost is what to change in an entry that is no host for a reason an author can
+// be told, and empty for any other.
+func moreThanHost(s string) string {
+	switch scheme, rest, address := strings.Cut(s, "://"); {
+	case address && hostIn(rest) == rest:
+		return ": leave out " + scheme + "://"
+	case strings.Contains(s, "*"):
+		return ": there is no wildcard, so list each host"
+	case hostIn(s) != s:
+		return ": leave out all but the name"
+	}
+	return ""
 }
 
 // isHost reports a host as a definition lists one: labels and dots, with a
