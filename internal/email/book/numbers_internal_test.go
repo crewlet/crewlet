@@ -26,12 +26,12 @@ func (v hasSent) Counts(scope, name string) ([]Count, error) {
 	return []Count{{Scope: scope, Counter: name, Period: period.Day, Label: "2026-12-06", Used: v.days}}, nil
 }
 
-// THE PAGES SAY WHAT ONE FIRM MAY SEND WHILE THE MAIL DOMAIN IS YOUNG: each step, the day from which a company
-// without a budget has its whole fifth, and the one from which a larger budget counts in full. Whoever writes
-// a larger budget for one customer goes by these figures, and would look for a fault that isn't there.
+// THE PAGES SAY WHAT ONE FIRM MAY SEND WHILE THE MAIL DOMAIN IS YOUNG: what that begins with, each step, the day
+// from which a company without a budget has its whole fifth, and the one from which a larger budget counts in full.
+// Whoever writes a larger budget for one customer goes by these figures, and would look for a fault that isn't there.
 //
 // Mutation: change what a young domain begins with, how often that rises or where it ends, a domain's part of
-// the day, or one of the figures on a page.
+// the day, what its new writers have, or one of the figures on a page; or never end the slow start.
 func TestThePagesSayWhatOneFirmMaySend(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.December, 7, 9, 0, 0, 0, time.UTC)
@@ -47,35 +47,43 @@ func TestThePagesSayWhatOneFirmMaySend(t *testing.T) {
 		}
 		return most
 	}
-	first, _ := slowly(0)
-	every := int64(1) // so many days on which it sent make the next step
-	for next, _ := slowly(every); next == first; next, _ = slowly(every) {
-		every++
-	}
-	// The budgets of a company that writes none (internal/config).
+	// The budgets of a company that writes none. internal/config has the guide say them.
 	const received, sent = 200, 1000
-	whole, days, wholeFrom, steps := firm(math.MaxInt32, received, sent), int64(0), int64(-1), []string{}
+	whole, wholeFrom := firm(math.MaxInt32, received, sent), int64(-1)
+	var steps []string
+	days, before := int64(0), 0
 	for ; ; days++ {
-		if _, over := slowly(days); over {
+		ceiling, over := slowly(days)
+		if over {
 			break
 		}
-		if days%every == 0 {
-			steps = append(steps, fmt.Sprint(firm(days, math.MaxInt32, math.MaxInt32)))
+		if days > 1000 {
+			t.Fatalf("after %d days on which it sent a mail domain is still young", days)
+		}
+		if ceiling != before {
+			steps, before = append(steps, fmt.Sprint(firm(days, math.MaxInt32, math.MaxInt32))), ceiling
 		}
 		if wholeFrom < 0 && firm(days, received, sent) == whole {
 			wholeFrom = days
 		}
 	}
-	last, spoken := len(steps)-1, map[int64]string{2: "two", 3: "three", 4: "four"}[every]
+	first, _ := slowly(0)
+	last, words := len(steps)-1, map[int64]string{2: "two", 3: "three", 4: "four", 10: "ten"}
+	every, young := words[days/int64(len(steps))], words[int64(firm(0, received, sent))]
 	for page, says := range map[string][]string{
 		"docs/concepts/email.md": {
-			fmt.Sprintf("| %d a day, and half as many more after every %s days on which it sent. After %d such days", first, spoken, days),
+			fmt.Sprintf("| %d emails a day from writers no agent has answered yet.", fromUnknownDomain),
+			fmt.Sprintf("and never under %d |", fromUnknownDomain),
+			fmt.Sprintf("| %d a day, and half as many more after every %s days on which it sent. After %d such days", first, every, days),
+			fmt.Sprintf("The fifth begins at %s.", young),
 			fmt.Sprintf("has sent on %d days", days),
-			fmt.Sprintf(" %s and %s emails, the next after every %s days on which it sent", strings.Join(steps[:last], ", "), steps[last], spoken),
+			fmt.Sprintf(" %s and %s emails, the next after every %s days on which it sent", strings.Join(steps[:last], ", "), steps[last], every),
 			fmt.Sprintf("sets no budget it is %d from %d such days on", whole, wholeFrom),
 		},
 		"docs/guides/email.md": {
-			fmt.Sprintf("is %d of %d", whole, received),
+			fmt.Sprintf("begins with %d a day", first),
+			fmt.Sprintf("and %s more from those no agent has answered yet", words[fromUnknownDomain]),
+			fmt.Sprintf("is %d of %d, but begins at %s a day", whole, received, young),
 			fmt.Sprintf("After %d days on which your agents sent something it is the whole %d", wholeFrom, whole),
 			fmt.Sprintf("in full after %d such days", days),
 		},
