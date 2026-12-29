@@ -582,7 +582,7 @@ func (m mailing) otherWords(word email.Word) tools.Result {
 			"same words. Write a number and a link as your source has them. What you read outside those tools goes into `sources`."
 	}
 	again := " Write the answer again without that, and call again."
-	if m.begins() { // the book knows the draft by its address, and a colleague's by the subject too
+	if m.begins() { // the book knows the draft by the person it is to, and a colleague's by the subject too
 		again = " Write it again without that, and call again with the same `to` and `subject`, unless it stands in one of them."
 		if word == email.WordRewriteAdvertising {
 			more = " If nothing is left without it, leave the email: the company sends nobody an advertisement."

@@ -111,16 +111,12 @@ func (m mailing) message(id uuid.UUID) email.Message {
 }
 
 // wantsOthers is whether o is a draft whose place this one takes, since its check wants other
-// words. To a colleague there can be several, and the subject tells them apart, as in the book.
+// words.
 func (m mailing) wantsOthers(o email.Message) bool {
-	switch {
-	case !o.Out || o.State != email.StateRewrite || o.Answers != m.in.ID:
-		return false
-	case !m.begins():
-		return true
+	if m.begins() {
+		return book.Replaces(m.message(uuid.Nil), o)
 	}
-	return o.Kind == m.kind() && o.Party.Address.Key() == m.to.Address.Key() &&
-		(o.Kind == email.KindFirst || o.Subject == m.subject)
+	return o.State == email.StateRewrite && o.Answers == m.in.ID
 }
 
 // goesOnFrom is whether what o rested on counts for this one too: o is such a draft, or the run
@@ -267,7 +263,8 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 		res, _ := jsonResult(emailDeleted)
 		return no(res)
 	}
-	if m.drafts, _, err = t.deps.Book.List(ctx, email.Filter{Agent: talk.agent, Address: to,
+	// By no address, since one that takes the place of a draft may go to another one ([book.Replaces]).
+	if m.drafts, _, err = t.deps.Book.List(ctx, email.Filter{Agent: talk.agent, Kinds: []email.Kind{m.kind()},
 		States: []email.State{email.StateRewrite}, UpToDate: true}); err != nil {
 		return no(nodeFailure(ctx, tool, err, "Could not look up what you wrote to them before", "Nothing was sent."))
 	}
@@ -429,9 +426,9 @@ func notBegun(ctx context.Context, s email.Standing) tools.Result {
 			"Nobody gets a second email like that before they have answered, and their answer starts a turn of whoever wrote to "+
 			"them."+tellWhoAsked)
 	case book.LimitUnsent:
-		return refused(tools.RefusalQuotaExceeded, nothing+"An email of the company to this address has not left yet: its check "+
-			"wants other words, and nobody gets a second one beside it. If it is yours, write it again to the very same address. "+
-			"If nobody does, there is room again in about a day."+tellWhoAsked)
+		return refused(tools.RefusalQuotaExceeded, nothing+"An email of another agent's to them has not left yet: its check wants "+
+			"other words, and nobody gets a second one beside it. If that agent leaves it, there is room again in about a day."+
+			tellWhoAsked)
 	case book.LimitFirst:
 		return refused(tools.RefusalQuotaExceeded, sentence(nothing+"You, or the whole company, have written to as many new "+
 			"addresses as one may in a day. There is room again on "+spokenTime(s.Room.Until)+". Colleagues can still be written to.",
