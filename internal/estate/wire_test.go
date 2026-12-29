@@ -72,10 +72,6 @@ var carriedByServer = map[string]string{
 
 	"knowledge.Result.Refused": "set only by a module's wiki, whose search runs on the " +
 		"asking node and never answers the estate's knowledge.search",
-	"knowledge.Result.VendorStatus": "set only by the Confluence searcher, which runs on the " +
-		"asking node; knowledge.search answers from Doclet's index, which refuses no credential",
-	"knowledge.Result.VendorSelf": "set only by the Confluence searcher, which runs on the " +
-		"asking node; knowledge.search answers from Doclet's index, which refuses no credential",
 
 	"email.Arrival.Original": "the asking node stores the email itself, sealed, and names the " +
 		"file beside the arrival, in emailTakeArgs",

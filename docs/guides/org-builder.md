@@ -665,7 +665,7 @@ Shown and not changed: each schedule's cron, timezone, runner and task, and the 
 | Handle | The address every lead, `manages` entry and mention names the seat by, and the seat's identity: its mailbox, schedules and its executor sessions are keyed on it. Editable on a seat this draft added; shown and not edited on a saved one, where **Replace this seat…** gives the role another handle (see [Replacing a seat](#replacing-a-seat)). |
 | Kind | Never. A seat keeps the kind it was added with; see [A seat keeps its kind](#a-seat-keeps-its-kind). |
 | Profile icon: character, color | Agent seats. One of the thirty Crewlet characters and one of six colours, written to the seat's `avatar`; it is the seat's badge on every screen and its node on both charts. A seat that never chose is drawn as the look the engine picks from its handle, and changing only one of the two writes only that one. |
-| Email | The address inbound payloads (Jira's, a code host's) identify the seat by, written as typed. |
+| Email | The address inbound payloads (a tracker's, a code host's) identify the seat by, written as typed. |
 | Goal, backstory, responsibilities | |
 | Behavioral guidelines | Agent seats. |
 | Manages | Seats and units. Seats this seat manages automatically as a unit's lead are listed apart, because the engine adds them whatever the list says. |
@@ -701,7 +701,7 @@ An agent seat's **Code** section, first on its **Integrations** tab, holds its c
 
 An agent seat's **Integrations** tab lists the integrations the agent is on at, each by its mark and name, a connection to an installed module by the module's. Which they are is changed on each integration's own page, on its **Agents** tab, which the section links to. No credential is ever shown.
 
-Not in the builder: per-seat allow or block lists for Atlassian (the engine provisions every agent seat), and flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
+Not in the builder: flags granting access to everything (an empty repository list already does). Also no colour made from a name: an agent seat is drawn in the colour its profile icon names, or the one the engine picks from its handle, and a person's seat and a unit in none.
 
 Zoom is the chart's own: zoom in, zoom out and fit are buttons on the chart and keys while it has focus (plus, minus and zero), the percentage between the buttons opens a field to type one into, and Ctrl or Command with the wheel zooms toward the pointer.
 
@@ -748,7 +748,7 @@ Some of what a seat has is not in the chart, and the dialog says so before the s
   - A list that can do without the name loses it with the removal. The dialog names it under **References that are cleared**. A tool server's list left empty stays empty, so the server reaches nobody rather than every agent.
   - Any other, the dialog asks who takes over, and writes the answer with the removal: a setting of one name, the last person an escalation goes to, or a delegate of a rule, since a panel of two decides less strictly as one. Where the setting takes nobody, or others stay in the list, it offers that too.
   - When nobody can take over, the dialog says so and links to where the setting is: add a seat first, or change the setting there.
-- **Vendor identities and sealed credentials.** The Atlassian account the seat is enrolled for (it is on at that integration), an account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
+- **Vendor identities and sealed credentials.** An account you made for it at an [installed module's](../getting-started/configuration.md#modules) app, and the secret store entries its config references, stay until you decommission them. They are listed by name, never value, with links to **Company › Integrations** and **Settings › Secrets**. A seat added in this draft was never saved, so nothing exists for it outside the chart. An account that a module's program made is named apart: the engine turns it off with the seat, and the app's **Agents** tab says what is left there to remove.
 - **The mailbox and executor.** A removed agent seat's mailbox, and the mail still addressed to it, is kept for 24 hours after the engine applies the change and then retired, together with its executor on any turn it still has out. See [Seat Ownership](../concepts/seat-ownership.md#the-removed-seat).
 
 ## A seat keeps its kind

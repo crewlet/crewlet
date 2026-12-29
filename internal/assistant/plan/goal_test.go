@@ -15,22 +15,27 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
-// vendors are this build's, and a made-up cloud's console whose keys no browser of
-// Crewlet's may open.
+// vendors are a made-up desk's, with a page for each organization, and a made-up
+// cloud's console whose keys no browser of Crewlet's may open.
 func vendors() outside.Set {
-	return append(outside.BuiltIn(), outside.Vendor{
-		Kind: "acme_cloud", Hosts: []string{"console.cloud.example"},
+	return outside.Set{{
+		Kind: "desk", Names: []string{"Acme Desk"}, Hosts: []string{"desk.example.com"},
+		Params: map[string]outside.Param{"org": {Pattern: regexp.MustCompile(`^[a-z0-9-]+$`)}},
+		Roots: []outside.Root{
+			{ID: "home", Label: []string{"Acme Desk"}, URL: "https://desk.example.com"},
+			{ID: "org", Label: []string{"Acme Desk", "{org}"}, Tail: true, URL: "https://desk.example.com/o/{org}"},
+		},
+	}, {
+		Kind: "acme_cloud", Names: []string{"Acme Cloud"}, Hosts: []string{"console.cloud.example"},
 		Params: map[string]outside.Param{"project": {Pattern: regexp.MustCompile(`^[a-z-]+$`)}},
 		Roots: []outside.Root{{ID: "console", Label: []string{"Acme Cloud", "{project}"}, Which: "project",
 			Tail: true, URL: "https://console.cloud.example/?project={project}"}},
-		Deny:   []string{"iam/accounts/*/keys"},
-		Values: func(*config.Company, func(string) string) outside.Values { return nil },
-	})
+		Deny: []string{"iam/accounts/*/keys"},
+	}}
 }
 
 // binder binds what a test company holds: one write tool, Acme Cloud's
@@ -164,7 +169,7 @@ func TestAComposedStepIsBoundOrRefused(t *testing.T) {
 			Check: map[string]any{"kind": "vendor_probe", "probe": "workflow_run"}},
 		{ID: "e", Title: "Wait for review", Kind: wire.PlanWait, Wait: "d"},
 		{ID: "f", Title: "Hand the token over", Kind: wire.PlanHandOff},
-		{ID: "Bad ID", Title: "Set up Jira", Kind: wire.PlanSetup, Integration: "jira"},
+		{ID: "Bad ID", Title: "Set up Acme Desk", Kind: wire.PlanSetup, Integration: "desk"},
 		{ID: "a", Title: "Again", Kind: wire.PlanCrewlet, Open: map[string]any{"screen": "budgets"}},
 	}
 	_, err = plan.Compose(t.Context(), goal(bad))

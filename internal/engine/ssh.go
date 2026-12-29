@@ -17,9 +17,6 @@ type sshPass struct{ engine *Engine }
 
 func (*sshPass) Kind() integration.Kind { return integration.KindSSH }
 
-// Needs is nil: the certificate authority is minted, never asked for.
-func (*sshPass) Needs() *setup.Requirement { return nil }
-
 // Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
 func (p *sshPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
 	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)

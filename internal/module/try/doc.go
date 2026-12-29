@@ -16,7 +16,12 @@
 // app's real token, and one that brings a secret holds that: both are named and never
 // printed.
 //
+// A PROGRAM RUNS AS ON A NODE, in the same walls and by the same questions, and what it asks
+// the app a recording answers ([player]). Its requests are judged by the connection's own
+// caller, and none is signed. One without a recorded answer ends the run and is named, so
+// nothing is made up in the app's place. The questions about a call and about an event are
+// here; those about a company's setup are the test kit's ([Kit]).
+//
 // WHAT IT CAN'T KNOW IT SAYS: whether the app takes the request, whether the key has the
-// rights, and whether a signature is the app's. What the module's program answers it
-// doesn't guess at, and names the test kit that runs one ([Kit]).
+// rights, and whether a signature is the app's.
 package try

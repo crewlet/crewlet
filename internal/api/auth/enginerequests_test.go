@@ -123,7 +123,7 @@ func TestTheEnginesOwnRequestsAreBounded(t *testing.T) {
 	own, _ := ownRequests(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		ran = append(ran, r.URL.Path)
 	}))
-	for _, path := range []string{"/auth/login", "/ws/events", "/webhooks/jira", "/operator/mcp",
+	for _, path := range []string{"/auth/login", "/ws/events", "/webhooks/desk", "/operator/mcp",
 		"/assistant/conversations", "/operate/account", "/git/PAY/site.git/info/refs", "/health", "/"} {
 		if _, err := own.Do(t.Context(), exec.Request{Method: http.MethodPost, Path: path}); !errors.Is(err, auth.ErrNoEngineRoute) {
 			t.Errorf("%s answered %v, want it refused as no route of the engine's own", path, err)

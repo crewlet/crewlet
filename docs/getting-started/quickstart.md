@@ -196,9 +196,8 @@ units:
     # A unit's identity on the tracker and the knowledge base. Both default
     # to Worklet and Doclet, so these two keys are all it takes to
     # give the team somewhere to file work and write things down: no site,
-    # no project to create, no per-seat account. They name a Jira project and
-    # a Confluence space just as well if you switch the backend later, which
-    # is why they are not called `jira_project` / `confluence_space`.
+    # no project to create, no per-seat account. They name a project and a
+    # space of another app's just as well if you switch the backend later.
     project: PROD
     space: PROD
     roles:
@@ -673,8 +672,7 @@ through it. See [Running One Agent Somewhere Else](../guides/satellite-nodes.md)
 for what a node without data can and cannot do.
 
 The data node exposes the same REST endpoints, webhook handlers
-(`/webhooks/jira`, `/webhooks/confluence`, `/webhooks/forge`, and an
-installed module's), and the `/config/*` CRUD surface (see
+of the installed modules (`/webhooks/<connection>`), and the `/config/*` CRUD surface (see
 [API Endpoints](../reference/api-endpoints.md)).
 
 ## There is no programmatic setup
@@ -751,9 +749,12 @@ each), then wire them in:
   file again: an import makes the file the **whole** running document, and is
   refused `409 seat_held` where it drops a human seat somebody holds or is
   invited to
-- Connect a work-item tracker: [Jira](../integrations/jira.md), or the issue
-  tracker of the code host you already run
-- Connect a knowledge backend, [Confluence](../integrations/confluence.md),
+- Work in the tracker your people already use: an installed module that is
+  [a tracker](configuration.md#tracker), such as
+  [Atlassian's](https://github.com/crewlet/integrations/tree/main/modules/atlassian) for
+  Jira, or the issues of the code host you already run
+- Search the wiki your people already write in: an installed module that is
+  [a knowledge base](configuration.md#knowledge), Atlassian's for Confluence,
   so seats find shared procedures with `search_knowledge`; publish
   version-controlled docs with `crewlet knowledge import`
 - Connect a code host from the integration store, such as
@@ -776,9 +777,8 @@ each), then wire them in:
   than in place of one. A node hosting it beside its seats needs more memory
   than one running seats alone ([Memory lines](../reference/memory.md#every-line))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
-  you already have at the root: add the `contact` identities for each
-  surface you connect (`atlassian_account_id`, an installed app's under
-  `accounts`) so escalations land in your DMs and agents recognise
+  you already have at the root: add your account at each app you
+  connect, under `contact.accounts`, so escalations land in your DMs and agents recognise
   your activity
 - Your config is already encrypted at rest: the keyring every node holds seals
   the **entire** company document into the DB as one opaque blob on every
@@ -789,9 +789,6 @@ each), then wire them in:
   [secret store](../concepts/secret-store.md), which the engine consults ahead
   of the process environment when resolving the `${...}` references you already
   wrote, and when an `api-key` entry reads its harness's own key variable.
-  Provisioners can write there directly (`crewlet jira provision …
-  -secret-store`), so a minted credential reaches the engine with no file to
-  source and no shell to be in
 - Explore the [Nimbus example](../../examples/), a seven-seat company with
   no outside account: Chatlet, Worklet, Doclet and Gitlet for its chat, work,
   pages and code, running on Claude Code with your Claude plan rather than an

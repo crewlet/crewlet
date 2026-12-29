@@ -62,7 +62,7 @@ func largestSnapshot(scopeTail string) Snapshot {
 	for _, lane := range seataccess.Lanes() {
 		in := Integration{Kind: string(lane.Kind()), Lane: string(lane), On: true,
 			Level: long("level", 300), LevelName: long("name", 300), LevelNote: long("note", 2000),
-			Tool: string(seataccess.ToolLive), ScopeLabels: map[string]string{}}
+			Tool: string(seataccess.ToolBuiltin), ScopeLabels: map[string]string{}}
 		for i := range 1000 {
 			entry := fmt.Sprintf("%s-%04d", long("scope", 200), i)
 			if i == 999 {

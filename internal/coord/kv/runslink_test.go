@@ -42,13 +42,12 @@ func runAtTheBound(t *testing.T) []byte {
 }
 
 // A RUNS LISTING ACROSS A LEAF'S LINK DELIVERS ITS RECORDS IN ITS PASS. Two
-// records at the bound arrive 14.6 s apart, so a pass quiet after passIdle
-// ends between them and hands the rest to its certifying reads; here those go
-// to a reader nobody answers, so only a pass given its records' crossing
-// lists them.
+// records at the bound arrive 14.6 s apart, so a pass given up after passIdle is
+// lost between them, as is every one after it, and leaves the listing to its reads
+// by key; here those go to a reader nobody answers, so only a pass given its
+// records' crossing lists them.
 //
-// Mutation: begin the pass with passIdle, or watch through the client's
-// watcher, and the listing fails on the blind read.
+// Mutation: give the pass passIdle, and the listing fails on the blind read.
 func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 	t.Parallel()
 	pace := time.Second * (1 << 20) / runLinkRate

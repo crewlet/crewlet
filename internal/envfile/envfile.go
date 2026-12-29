@@ -19,18 +19,15 @@
 // # The ENGINE is not one of the readers
 //
 // It reads `${VAR}` from this node's secret store and then from the PROCESS
-// environment, and from nowhere else — so a file written here has to be
-// sourced, or fed to the process some other way, before the engine starts.
-// A dotenv loader in the engine would be a third source of truth for
-// secrets, discovered by filename, able to override the Tier A keyring that
-// opens the store: exactly the inversion the two-tier design refuses. The
-// path that needs no file at all is `-secret-store`.
+// environment, and from nowhere else. A dotenv loader in the engine would be a
+// third source of truth for secrets, discovered by filename, able to override
+// the Tier A keyring that opens the store: exactly the inversion the two-tier
+// design refuses.
 //
-// Every provisioner that mints a credential writes one of these lines. When
-// each built its own, whether a minted token survived depended on which CLI
-// minted it — one reasoned the quoting through and refused what it could not
-// represent, another wrote a bare fmt.Sprintf("%s=%s"). This package is the
-// one answer, and the suite fails the build on a new hand-built assignment.
+// What the engine writes for another reader, a run's own environment and a
+// harness's `.env`, is these lines. A bare fmt.Sprintf("%s=%s") would leave
+// whether a value survives to its characters, so the suite fails the build on a
+// new hand-built assignment.
 //
 // # A whole file, as a dotenv tool reads it
 //
@@ -39,35 +36,21 @@
 // [ReadFile] states that reader's grammar for a whole file, here beside the
 // line's: what Hermes Agent 0.23.3's one tokenizer (agent/secret_scope.py)
 // takes, comments, `export`, quotes and inline comments, and refuses what two
-// readers could take two ways. It reads quoting and comments unlike
-// [ParseAssignment] because its reader differs: ParseAssignment answers to
-// `source` and the engine's loader, ReadFile to a dotenv tokenizer. Writing
-// such a file is [FormatAssignment], which both take.
+// readers could take two ways. Writing such a file is
+// [FormatAssignment].
 //
 // It imports nothing from crewlet, so even the config loader can use it.
 package envfile
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
 
-// AssignmentRE matches one assignment line, with or without `export`.
-//
-// The `export` prefix is accepted because an operator's file usually has it —
-// it is what makes `source .env` put the values into the CHILD processes an
-// operator then starts — and a parser that rejected it would rewrite a file
-// it could not read.
-var AssignmentRE = regexp.MustCompile(
-	`^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$`)
-
 // ErrUnrepresentable reports a value no assignment line can carry safely.
 //
-// Its own error because the caller's answer is specific: a provisioner that
-// minted a token it cannot write must REVOKE it rather than leave it
-// standing, since a credential that exists and is not recorded is one nobody
-// can use and nobody will remember to remove.
+// Its own error because the caller's answer is specific: it refuses the run or
+// the sign-in the value was for, naming the variable.
 var ErrUnrepresentable = fmt.Errorf("envfile: the value cannot be written safely")
 
 // FormatAssignment renders NAME=value so that BOTH readers agree.
@@ -79,8 +62,8 @@ var ErrUnrepresentable = fmt.Errorf("envfile: the value cannot be written safely
 // loader, so a token containing a literal `$` (as base64 and many vendor
 // tokens do) would reach the engine partly replaced. A single-quoted string cannot contain a single quote. The usual '\” splice
 // is handled by `source` but not by several dotenv readers, so such a value is
-// REFUSED: a provisioner can mint a different one, where a value one reader
-// mangles makes a credential differ between the two.
+// REFUSED: a value one reader mangles makes a credential differ between the
+// two.
 func FormatAssignment(name, value string) (string, error) {
 	if !NameOK(name) {
 		return "", fmt.Errorf("envfile: %q is not a variable name", name)
@@ -108,39 +91,6 @@ func NameOK(name string) bool {
 		}
 	}
 	return true
-}
-
-// ParseAssignment reads one line back, reporting whether it was one.
-//
-// It UNDERSTANDS all three quoting forms rather than only the one
-// FormatAssignment writes, because the file it reads was usually written by
-// a person: an operator's hand-written `TOKEN=abc` must be recognised as the
-// same variable, or a rotation appends a second assignment and which one
-// wins depends on the reader.
-func ParseAssignment(line string) (name, value string, ok bool) {
-	m := AssignmentRE.FindStringSubmatch(line)
-	if m == nil {
-		return "", "", false
-	}
-	return m[1], unquote(strings.TrimSpace(m[2])), true
-}
-
-// unquote strips one layer of matching quotes.
-//
-// A BARE value is trimmed of trailing comment-like text only when it is
-// quoted, never when it is not: `TOKEN=abc # note` is a shell assignment of
-// `abc` with a comment, but a dotenv reader disagrees about it — so this
-// takes the whole remainder, which is what the engine's loader does, and
-// leaves the ambiguity visible rather than resolving it two ways.
-func unquote(value string) string {
-	if len(value) < 2 {
-		return value
-	}
-	first, last := value[0], value[len(value)-1]
-	if first == last && (first == '\'' || first == '"') {
-		return value[1 : len(value)-1]
-	}
-	return value
 }
 
 // ReadFile is the variables a whole .env assigns, read as a dotenv tool reads

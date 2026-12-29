@@ -128,8 +128,8 @@ type Sources struct {
 	// (delegatedcode.go); nil serves none of its three questions.
 	DelegatedCode DelegatedCode
 
-	// ModuleLinks are the link hosts that the company's modules bring, each of
-	// kind [LinkHostModule] (linkhosts.go); nil brings none.
+	// ModuleLinks are the link hosts that the company's modules bring
+	// (linkhosts.go); nil brings none.
 	ModuleLinks func(ctx context.Context) []LinkHost
 
 	// Atlas is the atlas's reads on this node (atlas.go); nil serves no
@@ -192,18 +192,16 @@ type Sources struct {
 	// alone, which offers a suspended person as somebody to hand work to.
 	WithheldContacts func() func(handle string) bool
 
-	// Env resolves a `${VAR}` a seat's CONTACT IDS carry — an Atlassian account
-	// id, an account at a connected app — through the serving node's own chain: its secret
-	// store, then the environment it was handed (the engine's
-	// LookupSecret). `colleague` reports those ids, and a seat's own lookup
-	// resolves them through the same chain ([builtin.Corpus]). Nil reads
-	// the process environment.
+	// Env resolves a `${VAR}` a seat's CONTACT IDS carry (an account at a
+	// connected app) through the serving node's own chain: its secret store, then
+	// the environment it was handed (the engine's LookupSecret). `colleague`
+	// reports those ids, and a seat's own lookup resolves them through the same
+	// chain ([builtin.Corpus]). Nil reads the process environment.
 	//
 	// THE NODE'S CHAIN because the routing that mentions a person resolves
 	// the same fields through it: an id sealed in the store, read from the
 	// process environment, showed no id for a person deliveries still
-	// reached. It resolves contact ids and the `link_hosts` addresses, and
-	// nothing else: who a caller IS is the identity directory's answer.
+	// reached. It resolves contact ids and nothing else: who a caller IS is the identity directory's answer.
 	Env org.EnvLookup
 
 	// CompanyWriters is Tier A's `api.auth.company_writers`: the ids of
@@ -484,12 +482,6 @@ type Sources struct {
 	// a silent integration has to know which half broke.
 	Verifiable func(ctx context.Context) []string
 
-	// Held names, by surface, why its route refuses every delivery although
-	// its material resolved (a Forge product with no cloud id), or is nil
-	// when this process cannot say. Read with Verifiable, from the same
-	// runtime: a held surface's secret is usable and its deliveries still fail.
-	Held func(ctx context.Context) map[string]string
-
 	// Reconciles is what the integration reconcile loop last found for
 	// each surface, or nil when this process cannot say.
 	//
@@ -508,16 +500,6 @@ type Sources struct {
 	// status alone, which names its findings by digest, for a reader that
 	// shows none (the Advisor duty's signature). Nil is "cannot say".
 	ReconcileStatuses func(ctx context.Context) []integration.State
-
-	// Converges reports whether a reconcile pass converges a surface in
-	// this build, or is nil when this process cannot say.
-	//
-	// The one fact the tool roll-up needs that no row carries: the Forge relay
-	// has no pass, so it never gets a report, and without this its card would
-	// read "connecting" for as long as it is configured. Nil is "cannot say", and
-	// the roll-up then reads an unreported surface as connecting rather than
-	// guessing either way.
-	Converges func(kind integration.Kind) bool
 
 	// Work and Pages are Worklet and Doclet, read through this node's
 	// estate router: a data node's copy of each state-log domain — this
@@ -904,8 +886,8 @@ func Register(r *Registry, s Sources) {
 		r.Register("turn_outcomes", Everybody(), s.turnOutcomes)
 		// WHO READ A PAGE, from every data node's days — see pagereads.go.
 		// Gated on the USAGE domain rather than on Doclet's pages: a
-		// read is recorded with its backend, so a company on Confluence
-		// has readers too. Doclet's, as the pages are.
+		// read is recorded with its backend, so a company on another
+		// wiki has readers too. Doclet's, as the pages are.
 		r.Register("page_reads", Requires(iam.GrantDoclet), s.pageReads)
 	}
 	if s.Coord != nil {
@@ -1136,8 +1118,8 @@ func Register(r *Registry, s Sources) {
 		r.Register("sign_in_policy", Requires(iam.GrantAdmin), s.signInPolicy)
 	}
 	// The NATIVE backends, each gated on its own reader: a company can run
-	// Worklet on Confluence, or Doclet on
-	// Jira, and registering the pair together would offer one screen a
+	// Worklet beside a connection's wiki, or Doclet beside a connection's
+	// tracker, and registering the pair together would offer one screen a
 	// question its half of the company cannot answer. Each is its app's —
 	// the tracker's questions the tracker's, the pages' the knowledge
 	// base's — with the overview's cross-app answers (`company_feed`,
@@ -1946,7 +1928,7 @@ func workItemParam(p Params) (string, error) {
 	backend, id, ok := strings.Cut(raw, ":")
 	if !ok || backend == "" || id == "" {
 		return "", fmt.Errorf("%w: work_item=%q is not a work item's identity. "+
-			"Send `<backend>:<id>` (for example `native:<task id>` or `jira:<issue id>`), "+
+			"Send `<backend>:<id>` (for example `native:<task id>`, or a connected tracker's name and its item's id), "+
 			"never its key", ErrBadParams, raw)
 	}
 	return raw, nil

@@ -46,7 +46,7 @@ test("a schedule's conversation key prints its parts as they were written", () =
   expect(conversationLabel("schedule/unit/eng/broken%E2%80")).toBe(
     "schedule/unit/eng/broken%E2%80",
   );
-  expect(conversationLabel("jira:ENG-42%20x")).toBe("jira:ENG-42%20x");
+  expect(conversationLabel("acme_crm:ENG-42%20x")).toBe("acme_crm:ENG-42%20x");
 });
 
 // A SCHEDULE'S KEY NAMES THE SCHEDULE A TURN WAS A FIRE OF, known by the
@@ -59,7 +59,7 @@ test("a schedule's conversation key prints its parts as they were written", () =
 test("a schedule's key is said to be the schedule a turn was a fire of", () => {
   expect(isScheduleConversation("schedule/unit/eng/weekly%20report")).toBe(true);
   expect(isScheduleConversation("schedule:ops")).toBe(false);
-  expect(isScheduleConversation("jira:schedule/unit/eng")).toBe(false);
+  expect(isScheduleConversation("acme_crm:schedule/unit/eng")).toBe(false);
   expect(isScheduleConversation("")).toBe(false);
   expect(conversationRole("schedule/role/4d631f6d-5107-46f0-8043-a1f9d7a74abc/check")).toBe(
     "the schedule this turn was a fire of",
@@ -77,7 +77,7 @@ test("a follow-up's own key is said to be the follow-up a turn was a fire of", (
   const key = "followup/agent%20cto/4d631f6d-5107-46f0-8043-a1f9d7a74abc";
   expect(conversationLabel(key)).toBe("followup/agent cto/4d631f6d");
   expect(isFollowUpConversation(key)).toBe(true);
-  expect(isFollowUpConversation("jira:followup/x")).toBe(false);
+  expect(isFollowUpConversation("acme_crm:followup/x")).toBe(false);
   expect(isScheduleConversation(key)).toBe(false);
   expect(conversationRole(key)).toBe("the follow-up this turn was a fire of");
 });

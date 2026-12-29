@@ -597,10 +597,10 @@ func TestWhatANodeKeepsForItsCompanysOwnRefusesNothing(t *testing.T) {
 		t.Errorf("a revision is refused for it: %v", err)
 	}
 	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
-	without := e.migrationBudget(nats)
+	without := e.budgetWith(nats)
 	without.Programs, without.Assistant, without.Email = false, false, 0
 	e.boxMemory.Store(&boxMemory{memory: nodeFloor(t, without), programs: kept.programs, assistant: kept.assistant, email: kept.email})
-	if err := e.objectsFit(nats); err != nil {
+	if err := e.memoryHolds(nats); err != nil {
 		t.Errorf("a move of the files is refused for it: %v", err)
 	}
 }

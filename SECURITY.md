@@ -18,7 +18,7 @@ updates.
 ## Scope notes for operators
 
 - **Agent credentials are per-seat by design.** Each agent's external
-  identities (Atlassian, Slack and other tokens) are separate service accounts;
+  identities (GitHub, Slack and other tokens) are separate service accounts;
   scope them minimally. The engine never needs a personal admin token at
   runtime (provisioning CLIs need an admin credential, once).
 - **Session cookies are signed with the Tier A keyring, and a node without
@@ -217,7 +217,7 @@ updates.
   resolve from — the keyring, every `api.auth.tokens` value, any credential
   in an external `stream.url` — and
   where the engine reads its collector credential (`OTEL_EXPORTER_OTLP_HEADERS`),
-  often beside an operator's own provisioning tokens (such as `ATLASSIAN_API_KEY`);
+  often beside an operator's own tokens (such as `GITHUB_TOKEN`);
   so no process the engine starts inherits it: a
   stdio MCP server, a harness, a local sandbox's harness and the
   container runtime's own CLI each get `PATH`, locale, TLS trust and proxy

@@ -1,32 +1,32 @@
 # A plan step's run that finds a new step needed adds it to the plan: revoking
-# an agent's old key at Atlassian, the run sees the same old key active in a
-# second organization and adds a step to revoke it there. A step the run adds waits
+# an agent's old key at Acme Cloud, the run sees the same old key active in a
+# second project and adds a step to revoke it there. A step the run adds waits
 # for the person's Continue, since their choice took the plan as it stood;
 # the steps it kept run on by themselves.
 person:
   apps: [admin]
 earlier:
-  - question: Retire Site Reliability Engineer's old Atlassian key.
+  - question: Retire Site Reliability Engineer's old Acme Cloud key.
     script:
       - call: start_plan
         args:
-          title: Retire Site Reliability Engineer's old Atlassian key
+          title: Retire Site Reliability Engineer's old Acme Cloud key
           steps:
             - id: revoke-old
-              title: Revoke the old key at Atlassian
+              title: Revoke the old key at Acme Cloud
               kind: outside
-              open: {integration: atlassian, place: api_keys}
-              verify: The old key shows Revoked under API keys at Atlassian.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The old key shows Revoked under API keys at Acme Cloud.
             - id: tell-team
               title: Tell the team the old key is gone
               kind: outside
-              open: {integration: atlassian, place: api_keys}
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
               verify: The team confirms in its channel.
       - say: >-
-          Revoke the old key at Atlassian is next: the plan's first step opens its page.
+          Revoke the old key at Acme Cloud is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
@@ -40,32 +40,32 @@ script:
     args: {}
   - call: adjust_plan
     args:
-      reason: finding the old key active in a second organization too
+      reason: finding the old key active in a second project too
       add:
-        - id: revoke-second-organization
-          title: Revoke the old key in the second organization
+        - id: revoke-second-project
+          title: Revoke the old key in the second project
           kind: outside
-          open: {integration: atlassian, place: api_keys}
-          verify: The old key shows Revoked in the second organization at Atlassian.
+          open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+          verify: The old key shows Revoked in the second project at Acme Cloud.
   - call: browser_act
     args: {snapshot_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d, action: click, ref: 5}
   - call: browser_end
-    args: {outcome: done, said: The old key is revoked in the first organization.}
+    args: {outcome: done, said: The old key is revoked in the first project.}
   - say: >-
-      The old key is revoked in the first organization. It is active in a second organization too, so the
+      The old key is revoked in the first project. It is active in a second project too, so the
       plan has a new step for it, which waits for your Continue.
 browser:
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      snapshot_id: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d,
-     outline: "- main\n  - table \"API Keys\"\n    - row \"Old key Active\"\n      - button \"Revoke\" [ref=5]\n  - text \"This key is also active in a second organization.\""}
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys}
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys}
+     outline: "- main\n  - table \"API Keys\"\n    - row \"Old key Active\"\n      - button \"Revoke\" [ref=5]\n  - text \"This key is also active in a second project.\""}
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 expect:
   calls: [browser_read, adjust_plan, browser_act, browser_end]
   heard: ["wait for the person's Continue"]
   steps:
     - {id: revoke-old, state: done, run: done, held: false}
-    - {id: revoke-second-organization, state: next, held: true}
+    - {id: revoke-second-project, state: next, held: true}
     - {id: tell-team, held: false}
   plan_taint: browser_page
   state: completed

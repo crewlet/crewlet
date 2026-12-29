@@ -149,6 +149,9 @@ test("a raise is checked by the engine, then saved as the document stores it", a
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "Set spending caps" }));
   const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(
+    "Raising a cap asks you to confirm it’s you unless you did recently.",
+  );
   fireEvent.change(within(dialog).getAllByRole("textbox", { name: /Daily/ })[0]!, {
     target: { value: "250" },
   });

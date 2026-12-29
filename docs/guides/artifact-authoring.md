@@ -411,7 +411,7 @@ step, widget and bound; the short version:
   opens the board, under their own rules: `scope: "mine"` is each person's own
   work, and somebody without the tracker sees that the figure is closed to
   them. Publish one board for everybody.
-- **Bring outside data through the store.** An agent reads Jira or a
+- **Bring outside data through the store.** An agent reads a
   connected app with its own tools and writes the rows to a `store` collection; every
   open board redraws as they land.
 - **Publish it** with `crewlet artifacts publish <dir>` (a `dashboard.json`

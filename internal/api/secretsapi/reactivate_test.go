@@ -18,6 +18,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 // company is the config surface a write asks: which paths of the active
@@ -26,6 +27,10 @@ type company struct {
 	mu sync.Mutex
 	// reads is each name the active revision reads, and the paths reading it.
 	reads map[string][]string
+	// setups is each key made for a setup nobody has finished, and unread why
+	// there may be others this node can't tell.
+	setups map[string]connection.Setup
+	unread error
 	// refuse is what every reload answers, nil for a reload that lands.
 	refuse error
 	// reloads are the summaries every reload was asked with, in order.
@@ -42,6 +47,18 @@ func (c *company) Reads(_ context.Context, names []string) (map[string][]string,
 		}
 	}
 	return out, nil
+}
+
+func (c *company) SetupKeys(_ context.Context, names []string) (map[string]connection.Setup, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]connection.Setup{}
+	for _, name := range names {
+		if setup, ok := c.setups[name]; ok {
+			out[name] = setup
+		}
+	}
+	return out, c.unread
 }
 
 func (c *company) Reload(_ context.Context, summary string, _ iam.Actor,
@@ -295,7 +312,7 @@ func TestAReloadFailureStillAnswers200WithTheSealedValue(t *testing.T) {
 }
 
 // A DEFERRED BATCH SEALS AND RE-ACTIVATES NOTHING, so a writer that seals one
-// value at a time and has each durable at once (a provisioning run) moves the
+// value at a time and has each durable at once moves the
 // fleet onto one epoch, with its last write.
 func TestADeferredBatchSealsAndReactivatesNothing(t *testing.T) {
 	t.Parallel()

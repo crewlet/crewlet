@@ -249,7 +249,7 @@ function Curated({
 /** What the address check walks, in the order it says them while it runs. */
 const CHECKS = ["Reach the address", "Discover the server", "Read its sign-in metadata"] as const;
 
-const EXAMPLES = ["mcp.linear.app/mcp", "mcp.stripe.com", "mcp.cloudflare.com/mcp"];
+const EXAMPLES = ["mcp.linear.app/mcp", "mcp.stripe.com", "mcp.notion.com/mcp"];
 
 type Probe =
   | { kind: "idle" }
@@ -291,22 +291,20 @@ function AddressCheck({
             client: found.oauth?.client ?? "",
           }
         : null,
-      ...(entry?.integration
-        ? { signIn: "integration" as const, shared: false }
-        : found.auth === "oauth"
-          ? { signIn: "oauth" as const, oauthClient: found.oauth?.client || "cimd" }
-          : found.auth === "headers"
-            ? {
-                signIn: "headers" as const,
-                ...(draft.headers.length === 0
-                  ? {
-                      headers: entry
-                        ? fromCatalogue(entry, draft).headers
-                        : [newRow("Authorization", { required: true })],
-                    }
-                  : {}),
-              }
-            : { signIn: "none" as const }),
+      ...(found.auth === "oauth"
+        ? { signIn: "oauth" as const, oauthClient: found.oauth?.client || "cimd" }
+        : found.auth === "headers"
+          ? {
+              signIn: "headers" as const,
+              ...(draft.headers.length === 0
+                ? {
+                    headers: entry
+                      ? fromCatalogue(entry, draft).headers
+                      : [newRow("Authorization", { required: true })],
+                  }
+                : {}),
+            }
+          : { signIn: "none" as const }),
       ...(draft.name ? {} : { name: named || nameFromAddress(url) }),
     });
   };

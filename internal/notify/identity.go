@@ -18,7 +18,7 @@ import (
 // consults both. The companion holds what a surface gives an agent as a BOT
 // (a chat bot's user id, an app's bot login); the transport's own
 // namespace holds the rest: people's ids and an agent's account where there
-// is no bot (Jira account id), never an address a message is
+// is no bot, never an address a message is
 // written with. Kept apart because different owners write them on different
 // schedules, each withdrawing only what it wrote. DERIVED, since a per-backend
 // table misses the backend nobody added. TWO UNDERSCORES, as no connection's
@@ -252,52 +252,6 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	return r.ByHandle(handle)
 }
 
-// ExternalID is the id a seat is known by in a namespace: the reverse of
-// [Registry.ByExternalID], which is what a writer reads to withdraw the id it
-// registered for a seat. Empty when the seat has none there. It is the id an
-// event names the sender by, never an address, and no message need spell it
-// out. On a namespace whose ids are seat handles it is the handle, for a seat
-// the registry holds.
-func (r *Registry) ExternalID(namespace, handle string) string {
-	if r.handles[namespace] {
-		if _, ok := r.ByHandle(handle); ok {
-			return handle
-		}
-		return ""
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.reverse[namespace][handle]
-}
-
-// Knows reports whether an external id belongs to any party in this company.
-//
-// The question a mention filter asks. A comment naming five people on a
-// shared tracker must fan out only to the ones who are seats here — without
-// the check, every outsider mentioned anywhere becomes a delivery attempt.
-// Both namespaces, for the same reason [ByExternalID] consults both, and a
-// handle namespace by the handle, as [ByExternalID] answers it.
-func (r *Registry) Knows(namespace, externalID string) bool {
-	if namespace == "" || externalID == "" {
-		return false
-	}
-	if r.handles[namespace] {
-		_, ok := r.ByHandle(externalID)
-		return ok
-	}
-	externalID = r.AccountID(namespace, externalID)
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if _, ok := r.external[namespace][externalID]; ok {
-		return true
-	}
-	if _, ok := r.external[BotNamespace(namespace)][externalID]; ok {
-		return true
-	}
-	_, ok := r.accountIDs[namespace][externalID]
-	return ok
-}
-
 // Namespaces lists the namespaces holding at least one mapping, sorted.
 func (r *Registry) Namespaces() []string {
 	r.mu.RLock()
@@ -310,14 +264,6 @@ func (r *Registry) Namespaces() []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// Identities is every mapping in a namespace, external id to handle. A copy,
-// so a caller iterating it cannot be racing a transport's registration.
-func (r *Registry) Identities(namespace string) map[string]string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return maps.Clone(r.external[namespace])
 }
 
 // Conflict is one identity a reconcile refused to move.

@@ -89,3 +89,58 @@ tools:
 		})
 	}
 }
+
+// A PROGRAM RUNS IN THE HOST A NODE HAS, out of the module's folder. This one ends without a
+// word, which is an author's to mend and nothing that an agent would read.
+func TestAModulesProgramIsRunFromItsFolder(t *testing.T) {
+	t.Parallel()
+	const file = `format: 1
+name: acme_notes
+version: 0.1.0
+title: Acme Notes
+summary: Agents keep notes.
+category: other
+program: {protocol: 1}
+hosts: [api.notes.example.com]
+company:
+  settings:
+    key: {kind: secret, label: Key}
+  steps: [Create a key.]
+  check: {get: https://api.notes.example.com/v1/me}
+auth:
+  company: {headers: {X-Key: "{company.key}"}}
+tools:
+  list:
+    about: List the notes.
+    by: program
+    writes: false
+`
+	folder := func(file string, program string) string {
+		t.Helper()
+		dir := t.TempDir()
+		for name, body := range map[string]string{pack.Definition: file, pack.Program: program} {
+			if body == "" {
+				continue
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	bare := strings.NewReplacer("program: {protocol: 1}\n", "", "    by: program\n    writes: false\n", "    as: company\n    get: https://api.notes.example.com/v1/notes\n").Replace(file)
+	recorded := t.TempDir()
+	for want, args := range map[string][]string{
+		"the program has no answer":    {folder(file, startsAndEnds), "list", "-answers", recorded},
+		"holds no module.wasm":         {folder(file, ""), "list", "-answers", recorded},
+		"brings no program":            {folder(bare, ""), "list", "-answers", recorded},
+		"no such file or directory":    {folder(file, startsAndEnds), "list", "-answers", filepath.Join(recorded, "none")},
+		"with -answers DIR. Or run it": {folder(file, startsAndEnds), "list"},
+	} {
+		var out bytes.Buffer
+		err := runModule(config.MapSource{}, append([]string{"try"}, args...), nil, &out, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), want) || out.Len() > 0 {
+			t.Errorf("want %q, it came to %v and prints %q", want, err, &out)
+		}
+	}
+}

@@ -1,15 +1,12 @@
 package knowledge
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/extension"
 	"gopkg.in/yaml.v3"
 )
 
@@ -42,9 +39,8 @@ type Doc struct {
 	Path string
 	// Title is the page name, and half the idempotency key.
 	Title string
-	// Container is the backend container it belongs in — a Confluence
-	// space key today, named neutrally for the same reason the searcher's
-	// is.
+	// Container is the space it belongs in, named neutrally for the same
+	// reason the searcher's is.
 	Container string
 	// Markdown is the body, with the title heading removed: the backend
 	// renders the title itself, so leaving it would show it twice.
@@ -55,9 +51,8 @@ type Doc struct {
 	// because the parent is very often published by the same run, minutes
 	// before this page exists.
 	Parent string
-	// Labels are the author's own page labels. Confluence has a
-	// first-class field for them; a backend without one must say so rather
-	// than dropping them silently.
+	// Labels are the author's own page labels. A backend without a field for
+	// them must say so rather than drop them silently.
 	Labels []string
 }
 
@@ -156,27 +151,6 @@ func CollectMarkdown(root string) ([]string, error) {
 	return out, nil
 }
 
-// markdown is the renderer, built once.
-//
-// GFM, because that is what the authored files are: the tables, task lists
-// and autolinks in this repo's own knowledge docs render as literal pipes
-// and brackets under plain CommonMark.
-//
-// Raw HTML passes through unescaped, deliberately: the backends sanitize
-// what they accept, and escaping here would publish an author's deliberate
-// `<br>` as visible text while the sanitizer was the thing actually
-// deciding what is allowed.
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
-
-// RenderMarkdown turns authored markdown into the HTML a page carries.
-func RenderMarkdown(source string) (string, error) {
-	var out bytes.Buffer
-	if err := markdown.Convert([]byte(source), &out); err != nil {
-		return "", fmt.Errorf("knowledge: render: %w", err)
-	}
-	return out.String(), nil
-}
-
 func firstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if trimmed := strings.TrimSpace(v); trimmed != "" {
@@ -188,8 +162,8 @@ func firstNonEmpty(values ...string) string {
 
 // cleanLabels normalises an author's label list.
 //
-// LOWER-CASED and de-duplicated, because Confluence stores labels lower-case
-// and answers with what it stored: a file declaring `Runbook` would otherwise
+// LOWER-CASED and de-duplicated, because a wiki may store labels lower-case
+// and answer with what it stored: a file declaring `Runbook` would otherwise
 // look like it had lost its label on every re-read, and a run that then
 // re-added it would write on every import for ever.
 func cleanLabels(in []string) []string {

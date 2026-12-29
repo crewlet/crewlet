@@ -184,6 +184,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		OpenerGone uint32                `json:"opener_gone"`
 		Gone       *statelog.GoneRecords `json:"gone"`
 		GivenUp    []statelog.GivenUp    `json:"given_up"`
+		Unread     []string              `json:"rows_unread"`
 		Evicted    int                   `json:"void_of_evicted"`
 		NewestVoid *statelog.TailRecord  `json:"newest_void"`
 		VoidOf     []string              `json:"void_writers"`
@@ -216,6 +217,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		}
 		fmt.Fprintf(stdout, "This node goes on with %s as %s it now, in generation %d. No generation was opened, and no other "+
 			"node has to take a snapshot. %s\n", answer.Stream, servesLog(answer.ServedBy), answer.Generation, gone)
+		sayUnread(stdout, answer.Unread)
 		sayWritesWait(stdout, answer.Stream, answer.ServedBy, answer.WaitOn)
 		sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
 		return nil
@@ -342,8 +344,17 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "It went past %s, with the force flag: what only their rows hold is given up.\n",
 			words.And(past))
 	}
+	sayUnread(stdout, answer.Unread)
 	sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
 	return nil
+}
+
+// sayUnread says whom a reanchor went past unseen, by a row in the register that can't be read.
+func sayUnread(stdout io.Writer, nodes []string) {
+	for _, node := range nodes {
+		fmt.Fprintf(stdout, "%s's row in the positions register can't be read, so nobody can say how far it had read. What only "+
+			"%[1]s holds is given up, as you accepted.\n", node)
+	}
 }
 
 // sayEmailStopped says that a reanchor stopped the agents' email, or gave up more beside a stop that stood already.
