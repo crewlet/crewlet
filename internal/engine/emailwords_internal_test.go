@@ -395,18 +395,20 @@ func TestAMeetHearsNoWordsThatCameToARunSinceItJoined(t *testing.T) {
 
 // A SEAT WHOSE STARTED TURN FAILED BEFORE IT HAD A RUN LEAVES THE MEET, and never as one whose turn ended: that start is
 // spent, and no run of the turn's has an ending that says it, so the others would wait for it until the meet closes for
-// being idle. Where a person stopped it they hear that.
+// being idle. Where a person paused the seat and stopped the turn they hear what the pause itself tells them, whichever
+// of the two comes first.
 //
 // Mutations, each red: log the failure alone; tell of a turn that ended; or of a stopped one as of any other.
 func TestASeatWhoseStartedTurnFailedLeavesTheMeet(t *testing.T) {
 	t.Parallel()
 	for why, meanwhile := range map[meet.Reason]func(*testing.T, *meetRig, *theirBook){
 		meet.ReasonUnavailable: func(_ *testing.T, _ *meetRig, b *theirBook) { b.away(true) },
-		meet.ReasonStopped: func(t *testing.T, r *meetRig, _ *theirBook) {
+		meet.ReasonPaused: func(t *testing.T, r *meetRig, _ *theirBook) {
 			seat, err := r.e.seatID("swe")
 			if err != nil {
 				t.Error(err)
 			}
+			r.e.stopMeetHolds() // so that the pause's own leave doesn't come first
 			r.e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: seat, Pause: &coord.SeatPause{Seat: seat, By: "jane",
 				ByKind: iam.ActorHuman, StopRunning: true, At: time.Now()}})
 		},
@@ -459,6 +461,7 @@ func TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded(t *testing.T
 		"it had somebody's, and nobody can tell whose": {over: []coord.RunOver{had(types.WordsUntold, time.Minute)}, of: bob.Login},
 		"it had those before bob wrote":                {over: []coord.RunOver{had(types.WordsUntold, -time.Minute)}},
 		"nobody can tell when bob first wrote":         {over: []coord.RunOver{had(types.WordsUntold, -time.Minute)}, more: true, of: bob.Login},
+		"nor had it anybody's then":                    {more: true},
 		"it had so many that not all are known":        {over: crowd(time.Minute), of: bob.Login},
 		"those were over before bob wrote":             {over: crowd(-time.Minute)},
 		"nobody can read what it had":                  {unread: "over"},
@@ -484,7 +487,7 @@ func TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded(t *testing.T
 				"a message in it":   {inConversation(bob.Login, events.New(said, events.TraceContext{})), forSeat("lead")},
 				"its own follow-up": {plannedFor("swe", bob.Login, nobodys()), nil},
 			} {
-				req := Request{Handle: "swe", RunID: "run-1", ConversationKey: bob.Login, Events: []*events.Event{w.ev}}
+				req := Request{Handle: "swe", RunID: "run-1", WorkSince: time.Now().UTC(), ConversationKey: bob.Login, Events: []*events.Event{w.ev}}
 				tel, err := e.describeTurn(t.Context(), &Company{Org: o}, req)
 				if tc.unread != "" {
 					if !nodesFailure(t.Context(), err) {

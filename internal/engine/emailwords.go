@@ -76,7 +76,8 @@ func (e *Engine) hadWords(ctx context.Context, run sandbox.PendingRun, first tim
 	if err != nil {
 		return false, wordsUnread(run, err)
 	}
-	return !over.Dropped.Before(first) || slices.ContainsFunc(over.Runs, func(r coord.RunOver) bool {
+	// One of those there was no room for can have had them too.
+	return !over.Dropped.IsZero() && !over.Dropped.Before(first) || slices.ContainsFunc(over.Runs, func(r coord.RunOver) bool {
 		return r.WordsOf == run.ConversationKey || r.WordsOf == types.WordsUntold && !r.Ended.Before(first)
 	}), nil
 }

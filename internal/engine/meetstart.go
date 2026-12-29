@@ -276,8 +276,8 @@ func (e *Engine) runMeetStart(ctx context.Context, handle string, m meet.Meet, r
 		// ITS START IS SPENT, and a turn that had no run yet has no ending that has the seat leave
 		// ([Engine.leaveRunMeets]): the others would wait for it until the idle close.
 		why := meet.ReasonUnavailable
-		if turn.Stopped(err) {
-			why = meet.ReasonStopped
+		if turn.Stopped(err) { // by a pause, which takes the seat out of its meets too ([Engine.leaveHeldMeets])
+			why = meet.ReasonPaused
 		}
 		e.leaveMeetOf(context.WithoutCancel(ctx), m.ID, handle, runID, why)
 	}
