@@ -742,11 +742,10 @@ func TestTheLoopsPassTakesTheRowOfItsLastOneThatFoundTheSame(t *testing.T) {
 
 	person("save", CauseSave, missing)
 	loop("l1", nil, nil)
-	first := r.Recent("desk")[0]
 	loop("l2", nil, nil)
 	loop("l3", nil, nil)
-	if again := r.Recent("desk")[0]; !again.StartedAt.After(first.StartedAt) || !again.EndedAt.After(*first.EndedAt) {
-		t.Errorf("the row still has the first one's times: %v, then %v", first, again)
+	if again := r.Recent("desk")[0]; !again.EndedAt.Equal(now) || !again.StartedAt.Equal(now.Add(-time.Second)) {
+		t.Errorf("the row reads %v to %v, want the last one's times, up to %v", again.StartedAt, again.EndedAt, now)
 	}
 	person("check", CauseCheck, nil)
 	person("again", CauseCheck, nil)
