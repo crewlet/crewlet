@@ -726,7 +726,7 @@ func TestWhatWasAbandonedIsAskedAboutOnceItIsBack(t *testing.T) {
 	if err == nil {
 		w.fails("by force alone a goes on, want it asked about room-30: it holds %v", a.rooms())
 	}
-	a.says(err.Error(), "discard flag", `1 record by "a" of generations that were given up when generation 3 was opened`, "at sequence 8")
+	a.says(err.Error(), "discard flag", `1 record by "a" given up when generation 3 was opened`, "at sequence 8")
 	plan, err := a.reanchorsAs(true, false, true)
 	if err != nil || plan.Discarded == nil || plan.Discarded.Seq != 8 {
 		w.fails("on every word a goes on with %+v (%v), want record 8 named", plan, err)
@@ -793,7 +793,7 @@ func TestWhatWasAbandonedIsAskedAboutWhereOnlyTheReanchorIsGone(t *testing.T) {
 	if err == nil {
 		w.fails("by force alone c goes on, want it asked about what a wrote in generation 1: it holds %v", c.rooms())
 	}
-	c.says(err.Error(), "discard flag", "of generations that were given up when generation 2 was opened",
+	c.says(err.Error(), "discard flag", "given up when generation 2 was opened",
 		"a restore took that record, or brought these back")
 	c.goesOnAsTold()
 	w.agrees()
