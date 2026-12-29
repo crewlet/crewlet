@@ -376,7 +376,7 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 	section(w, "Adds to the company's atlas", parts)
 	section(w, "Says which of these there are the company's own", now.Owns)
 	for _, e := range now.Events {
-		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
+		events = append(events, sentences(append([]string{e.Did}, e.Told...)))
 	}
 	section(w, "Wakes agents, and tells them", events)
 }
@@ -769,4 +769,19 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	}
 	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
 	return fetchable(context.Background(), client, r)
+}
+
+// sentences are said in one line, each with the full stop that its author may have left out.
+func sentences(said []string) string {
+	var b strings.Builder
+	for _, s := range said {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s)
+		if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "?") && !strings.HasSuffix(s, "!") {
+			b.WriteByte('.')
+		}
+	}
+	return b.String()
 }

@@ -76,7 +76,7 @@ const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 func offeredTracker() modulesapi.Offer {
 	a := moduleasks.Asks{Hosts: []string{"api.example.com", "<Site address>"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
 		SignIn: &moduleasks.SignIn{Label: "Sign in to Acme", Scopes: []string{"issues.read"}},
-		Box:    []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
+		Box:    []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment.", "You were named"}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
 		Program: true, Accounts: true, Ends: true, Spend: &moduleasks.Spend{Label: "Ad account"}, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
 		Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}}, Runs: []moduleasks.Run{{Name: "anchor", Label: "Setup script"}},
 		Permissions: []moduleasks.Permission{{Name: "issues", Label: "Issues"}},
@@ -107,7 +107,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
 			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
-			"the company's own", "domain", "Answer the comment.",
+			"the company's own", "domain", "  Somebody commented. Answer the comment. You were named.\n",
 			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
 			"Sends you there to approve", "Install at Acme", "Gives you something to run there\n  Setup script\n  It runs with your own rights there.", "Answers for the company's code", trackerDigest, "Lets agents ask to spend money\n  An administrator allows each call that does, within the two caps you set",
 			"Becomes the company's chat", "Reads threads for your agents", "Can keep the company's work",
@@ -355,7 +355,7 @@ func TestAPackedFolderIsWhatANodeTakes(t *testing.T) {
 	if err != nil || !strings.Contains(out.String(), pack.Digest(archive)) {
 		t.Fatalf("%v, printed %s", err, out.String())
 	}
-	for _, said := range []string{"What it asks a company for:\n\nSends requests to\n  mcp.tracker.example.com", "Holds these secrets\n  API key, the company's"} {
+	for _, said := range []string{"What it asks a company for:\n\nSends requests to\n", "\n  mcp.tracker.example.com\n", "Holds these secrets\n  API key, the company's"} {
 		if !strings.Contains(out.String(), said) {
 			t.Errorf("its author isn't shown %q:\n%s", said, out.String())
 		}
