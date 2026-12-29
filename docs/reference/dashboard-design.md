@@ -198,6 +198,12 @@ seat that fell over have both stopped, and only one is a failure.
 
 Every dialog that confirms consequences or changes uses the kit's confirmation pattern: a `ConfirmModal` with `consequences` (checkbox choices and muted facts, a named secret or setting as a code chip, danger only where something is destroyed) and `changes` (each seat or record once, its fields as rows, the old value struck and the new one tinted), or `ConsequenceList` and `ChangeGroups` inside a `Modal`; a screen that assigns models, owners or roles row by row is an `AssignmentList`. No dialog hand-builds its checkboxes or before and after sentences (`app/source.test.ts`).
 
+### A dialog says over its foot what its button came to
+
+A dialog's body scrolls, so in an ordinary window what stands at its end is out of sight. What a press came to (a refusal, a warning that asks for a second press, an answer that never came) is therefore `Modal`'s and `ConfirmModal`'s `outcome`: it stands whole over the foot, in view however far the body is scrolled, scrolls by itself past half of the window, and is gone while it has nothing to say. A `WriteButton` on the foot sends its refusal there by itself. The body keeps what answers no press: one field's error, at the field, and why the dialog's content could not be read, where the content would stand. `app/source.test.ts` refuses a refusal, a write's own line and an alert between a dialog's tags.
+
+**A side sheet that changes a setting is a `SettingSheet`** (`routes/settings/SettingSheet.tsx`). It is filled from the company document as it is then, not from what this node applied, which may be older. The engine checks each save: what it refuses stands under the field it names and otherwise over the foot, where a line says that nothing was saved; a warning asks for a second press; somebody else's change of the same setting since is a conflict to reload, never written over. Leaving asks first where something was typed. A form gives its words, its fields, what fills them and what they change.
+
 ### Every diff is tinted
 
 Every diff of lines the dashboard draws is the design system's `DiffView`,
@@ -2431,7 +2437,7 @@ A notice is anything the dashboard says about a state rather than shows as data:
 
 **Advisories rest as one line.** A standing advisory is not an alarm: it is drawn quiet (the tone on the glyph and the edge, no fill) and `collapsible`, closed as "3 configuration warnings · Review", and remembers being opened per surface (`STORAGE_KEYS.warningsOpen`). Opened, a `compact` list gives each kind one line (its title, what it applies to ("9 agents") and its one action); the names and explanation open under one line at a time. The same warnings answering a reader's own change rest open. Refusals and alarms stay loud, tinted and open.
 
-**Placement.** One notice area per page, under the page bar and tabs, danger first. A section's own condition sits in its head; a dialog's above its footer, in view however far its body is scrolled (`Modal`'s `outcome`). Two callouts of one tone from one source are one callout with a list.
+**Placement.** One notice area per page, under the page bar and tabs, danger first. A section's own condition sits in its head; what a dialog's button came to, [over its foot](#a-dialog-says-over-its-foot-what-its-button-came-to). Two callouts of one tone from one source are one callout with a list.
 
 **Words.** What is wrong and its effect, then the fix in one short sentence. No document keys or paths in a company owner's words (the engine's `person`); the operator's sentence stays behind technical details or on the configuration page itself.
 
@@ -4598,8 +4604,8 @@ key within the engine's range, so none can be switched off. The rules card's hea
 holds a switch turning delegation on or off and **Add a rule**; each rule's row
 ends in a pencil and a bin; each is drawn for every reader and disabled with the
 reason for one who cannot write the document. The pencil and Add a rule open a
-side sheet filled from the company document as it is then (not the rules this
-node applied, which may be older), in four groups:
+[setting's side sheet](#a-dialog-says-over-its-foot-what-its-button-came-to) in
+four groups:
 
 - **What it decides**: kinds as checkboxes, each with a one-line meaning; a kind
   another rule decides is held with that rule's number.
@@ -4618,10 +4624,8 @@ node applied, which may be older), in four groups:
 Both seat pickers are the kit's `TagsInput`, each option and chip drawing the
 seat's face, name and handle. A rule missing a kind, an agent or a person is held
 under that field before anything is sent; Save then checks the whole rules list
-against the company, each engine problem shown under the field it names in the
-engine's words for a person (`said`), the callout pointing there; a rule changed
-since the sheet was filled is a conflict to reload, never written over. The bin
-asks first, saying the rules after it move up one. All three are one write of the
+against the company, each problem in the engine's words for a person (`said`).
+The bin asks first, saying the rules after it move up one. All three are one write of the
 card (a change is the whole `rules` list, which a merge patch replaces), and
 the save's toast says it is applying until this node applied it.
 
@@ -4842,7 +4846,7 @@ A form whose credential the engine can check has one **Test key** beside Save, a
 
 - **One sentence and one button lead it**: *Give every agent an email address of its own* (**Set up email**); *Email is set up, and off* (**Turn on email**); *Email is on, and waits for 2 things*, with whether email is taken and leaves meanwhile, or *Email is on* with what came and went today, and with either when the last one from outside came (**Stop email**); *Email is stopped*, by whom, when and why (**Let email go on**). It is one control in every state, so the focus is still on it when a dialog has changed the state.
 - **Then only what is left to do**: each test that says no, then each that can't tell, once for all the servers that agree, and the DNS entries still to make, each name and value copied whole by a press. The tests that say yes and the entries that stand are folded. An answer is a word beside its dot, never the dot alone. Several mail servers have a line each: the door, since when, and what comes in and leaves there.
-- **Then what came and went** against each budget of the company, and an agent's only once it runs short, and the settings, a side sheet for each part. The checks name the command that tries their two models. A refusal stands at its field. One about something set elsewhere links there.
+- **Then what came and went** against each budget of the company, and an agent's only once it runs short, and the settings, a [side sheet](#a-dialog-says-over-its-foot-what-its-button-came-to) for each part. The checks name the command that tries their two models. A refusal about something set elsewhere links there.
 - **Stop email is no setting**, so it is offered to whoever may change the settings on a [managed document](../concepts/configuration.md#managed-configuration) too, and unless something was read that says email is off. It asks once. Turning email on asks nothing, since a server opens its door only once [every test with a say in that](../concepts/email.md#a-servers-tests) says yes.
 - **What can't be read is said**, and an older answer stays under it with its age. Nothing on the home is called good while email can't be read.
 - Until the settings name a domain, all there is of email is a tile in the store, and for an administrator the [Mail tab](#an-agents-mail) of each agent whose emails are still kept. Once they do, it has its line in the list, and only while it is on its card on the home and its row under what needs a look. With email off no model says that a check runs on it, and the budgets don't show what the checks spend.
