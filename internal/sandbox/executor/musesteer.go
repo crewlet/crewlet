@@ -49,6 +49,12 @@ var museNoteHooks = []museHook{
 	{id: "stop", event: "Stop", slot: 4},
 }
 
+// museEndHookID is the id of the plugin's hook before each model request, which refuses
+// one of a run the engine ended, on [overWords] (internal/notehelper's muse-hook). MUSE
+// STARTS A RUN OF ITS OWN ON WORK THAT ENDED, once the Stop hook of its last returned
+// (measured on 1.4.25 and 1.5.5): its request would count toward the turn cap.
+const museEndHookID = "prellmcall"
+
 // museHook is one hook of the plugin.
 type museHook struct {
 	id, event string
@@ -154,7 +160,8 @@ func museJSONString(s string) string {
 // is config: a hook per [museNoteHooks], each the note helper at helper once
 // per firing, where notes says so; the first PostToolUse hook also reports
 // skill loads where skills says so; the Stop hook also asks at the hold route
-// where ask holds its flags, under [hookHoldSeconds] ([hookHoldArgs]); and,
+// where ask holds its flags, under [hookHoldSeconds] ([hookHoldArgs]), and beside
+// it stands the hook its end switches on ([museEndHookID]); and,
 // where nested names a command, the nested hook ([museNestedCommand]): a
 // PostToolUse hook of its own, so its answer has Muse's 16,384-byte ceiling to
 // itself, never the notes' room. Its approval is the definition's hash, which
@@ -182,6 +189,11 @@ func musePluginManifest(id string, through []string, helper, config string, note
 		}
 		hooks = append(hooks, map[string]any{"id": h.id, "event": h.event, "command": slices.Concat(through, command),
 			"timeoutMs": timeout.Milliseconds(), "async": false})
+	}
+	if at := slices.Index(ask, "-ended"); at >= 0 {
+		refuses := append([]string{helper, "-adapter", "muse-hook", "-config", config}, ask[at:at+2]...)
+		hooks = append(hooks, map[string]any{"id": museEndHookID, "event": "PreLLMCall", "command": slices.Concat(through, refuses),
+			"timeoutMs": museHookTimeout.Milliseconds(), "async": false})
 	}
 	if nested != nil {
 		hooks = append(hooks, map[string]any{"id": museNestedHookID, "event": "PostToolUse", "command": slices.Concat(through, nested),

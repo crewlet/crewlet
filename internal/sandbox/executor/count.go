@@ -55,7 +55,7 @@ func (r *Runner) Count(handle sandbox.RunHandle) sandbox.Counter {
 		}
 		return m
 	}
-	if fb, ok := r.harness.(firingsBeside); ok && handle.TurnCap > 0 {
+	if fb, ok := r.harness.(firingsBeside); ok {
 		return &agyFiredCount{harness: fb}
 	}
 	return streamOnly{}

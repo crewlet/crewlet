@@ -1180,7 +1180,10 @@ than at run time. A human seat with **no** contact identity is not among them
 validation admits it, and on a company that talks on a connected
 chat app whose module says how to mention people, prints a warning at its
 `contact` when it names no account there.
-On the engine's own chat, or no chat, there is no such warning. It reads **no
+On the engine's own chat, or no chat, there is no such warning. A company that
+gave its chat, its tasks or its pages to a connected app at which none of its
+agents is on is warned at `chat.backend`, `tracker.backend` or
+`knowledge.backend`, because no agent answers there. It reads **no
 environment**: Tier B keeps `${VAR}` references verbatim, so a config validates
 fully before any secret exists. For the same reason a company with no
 `providers.llm` validates, and its summary reports `0 LLM providers`: every

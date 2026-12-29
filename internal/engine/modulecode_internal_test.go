@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -216,8 +217,43 @@ func TestLinksToAModulesAppAreDrawnAsItSays(t *testing.T) {
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", "<svg/>"), of("acme-labs", "<svg/>")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("links are drawn as\n%+v\nwant\n%+v", got, want)
 	}
+	// THE APP IS THERE ONCE, whichever of its connections has links.
+	if got, want := e.ModuleApps(t.Context()), map[string]ModuleApp{"forge": {Title: "Acme Forge", Logo: "<svg/>"}}; !maps.Equal(got, want) {
+		t.Errorf("the apps are %+v, want %+v", got, want)
+	}
 	e.modules = node()
+	if got, want := e.ModuleApps(t.Context()), map[string]ModuleApp{"forge": {Title: "Acme Forge"}}; !maps.Equal(got, want) {
+		t.Errorf("without the package, the apps are %+v, want %+v", got, want)
+	}
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", ""), of("acme-labs", "")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("without the package, links are drawn as\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// A MODULE'S PRODUCT IS AN APP OF ITS OWN, by its own title and beside the module, and an
+// app needs no links to be known by its own.
+func TestAProductIsAnAppByItsOwnTitle(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_ads: {base: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
+	e := connectedEngine(t, "")
+	e.modules = &modulekeep.Packages{Dir: filepath.Join(t.TempDir(), "modules"), Log: slog.New(slog.DiscardHandler)}
+	company, err := NewCompanyWith(cfg, e.resolver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.epoch.current.Store(company)
+	if links := e.ModuleLinks(t.Context()); len(links) != 0 {
+		t.Fatalf("the suite has the links %+v, and this test is of apps without any", links)
+	}
+	want := map[string]ModuleApp{"suite": {Title: "Acme Suite"}, "suite_ads": {Title: "Acme Ads"}}
+	if got := e.ModuleApps(t.Context()); !maps.Equal(got, want) {
+		t.Errorf("the apps are %+v, want %+v", got, want)
 	}
 }

@@ -43,6 +43,10 @@ func (s *backgroundShells) shellStopped(id, command string) {
 	}
 }
 
+// shellsNamed says every shell that ran until the run's end was named: another ended
+// by itself.
+func (s *backgroundShells) shellsNamed() { s.running = nil }
+
 // shellsLeft says the run ended with every shell that runs.
 func (s *backgroundShells) shellsLeft() {
 	for len(s.running) > 0 {

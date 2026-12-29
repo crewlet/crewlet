@@ -857,3 +857,36 @@ func TestTheLoopsPassRunsWithNoRunner(t *testing.T) {
 		t.Errorf("Converge = %v, %v", found, err)
 	}
 }
+
+// ONE FAULT READS THE SAME in the status and in the record of the pass that met it, with
+// the fault itself beside it; one nobody has words for has none in either.
+// Mutation: fill a run's sentence from the fault's own text, or leave it out.
+func TestARunSaysOfAFaultWhatTheStatusSays(t *testing.T) {
+	t.Parallel()
+	refused := errors.New(`Post "http://127.0.0.1:4100/v1/look": connection refused`)
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"one somebody has words for": {says: "Acme Desk could not be reached.",
+			err: fmt.Errorf("engine: desk: %w", &integration.Plain{Says: "Acme Desk could not be reached.", Err: refused})},
+		"one nobody has words for": {err: refused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pass := &told{kind: "desk", err: tc.err}
+			r := NewRunner([]Pass{pass}, nil, nil)
+			if _, err := r.Converge(t.Context(), pass, PassInput{}, "one"); !errors.Is(err, refused) {
+				t.Fatalf("Converge = %v", err)
+			}
+			state, _ := integration.Observe(integration.State{}, "desk", nil, tc.err, time.Now().UTC())
+			runs := r.Recent("desk")
+			if len(runs) != 1 || runs[0].Problem != tc.says || runs[0].Error != tc.err.Error() {
+				t.Fatalf("the runs are %+v, want one that says %q", runs, tc.says)
+			}
+			if state.LastProblem != runs[0].Problem {
+				t.Errorf("the status says %q, the run %q", state.LastProblem, runs[0].Problem)
+			}
+		})
+	}
+}
