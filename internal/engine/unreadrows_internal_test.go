@@ -430,6 +430,61 @@ func TestALastWordIsNamedWhereItSaysOneAndOutdatesNothing(t *testing.T) {
 	}
 }
 
+// A BACKUP IS HELD TO THE GENERATION THAT AN UNREADABLE ROW LAST SAID, by the trim's tick and by whoever judges a copy: one of an older
+// generation stands for none of the log that the node went on with.
+//
+// Mutations: leave the unread nodes out of the tick's generations; or out of the ones that a copy is judged by.
+func TestABackupIsHeldToTheGenerationThatAnUnreadableRowLastSaid(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	r := quietRetention(t, e)
+	running := s.Domain(worklet.Domain{}.Name())
+	own := running.runner.Committed().Generation
+	holds := func(when string, want uint32) {
+		t.Helper()
+		shared, err := r.read(t.Context())
+		if err != nil {
+			t.Fatalf("%s the tick's inputs can't be read: %v", when, err)
+		}
+		if got := shared.upTo[running.domain.Name()]; got != want {
+			t.Errorf("%s the tick takes a backup up to generation %d, want %d", when, got, want)
+		}
+		if got := e.LogGenerations(t.Context())[running.spec.Name]; got != want {
+			t.Errorf("%s a copy is judged by generation %d, want %d", when, got, want)
+		}
+	}
+	s.publishPositions(t.Context())
+	holds("alone", own)
+	standsX(t, n.back, e.id, true)
+	s.publishPositions(t.Context()) // reads that row
+	holds("beside a node in the next one", own+1)
+	unreadRow(t, n.back, "node-x", false)
+	holds("once its row can't be read", own+1)
+}
+
+// A REGISTER THAT DOESN'T ANSWER SAYS NOTHING OF A ROW, so what that row last said isn't taken for it: neither in what an eviction gives
+// up nor in its record. Whether the row can be read nobody knows then.
+//
+// Mutation: go by the last word whatever the error.
+func TestASilentRegisterIsNoRowThatCantBeRead(t *testing.T) {
+	t.Parallel()
+	silent := &awayRegister{}
+	silent.away.Store(true)
+	domain := worklet.Domain{}
+	s := &stateLog{nodeID: "node-0", fleet: silent, lastRows: map[string]coord.NodePositions{"node-x": {NodeID: "node-x", At: time.Now(),
+		Domains: map[string]coord.DomainPosition{domain.Name(): {Seq: 9}}}}}
+	if past, report, err := s.readPast(t.Context(), "node-x"); err == nil || errors.Is(err, coord.ErrPositionsUnreadable) || past != nil || !report.IsZero() {
+		t.Errorf("an eviction gives up %v by a report of %s (%v), want only that the register doesn't answer", past, report, err)
+	}
+	if at, err := s.lastStandsOn(domain)(t.Context(), "node-x"); err == nil || at != (statelog.PeerStands{}) {
+		t.Errorf("its record has node-x at %+v (%v), want no place", at, err)
+	}
+}
+
 // A LAST WORD PAST THE LOG'S END HOLDS NOTHING BACK: the log came back from an older copy, so the evicted node's row had it at a place that
 // the log doesn't reach. The eviction names that place, says what is given up with it, and ends the trim's wait. It stands while the row
 // can't be read, as the log grows past the place, and once the row reads again and says the same. Where the copy lacks a generation
