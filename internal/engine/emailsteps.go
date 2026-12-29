@@ -167,7 +167,7 @@ func (e *Engine) unreadForGood(ctx context.Context, emails allEmails, since time
 	switch {
 	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
 		return true, nil
-	case m.Kind == email.KindSentence, errors.Is(err, email.ErrLost), e.emailSendingShut() != nil,
+	case m.Kind == email.KindSentence, errors.Is(err, email.ErrLost), !e.emailMayLeave(),
 		e.email.unread.awaited(m.ID, e.now()):
 		return false, nil
 	}
@@ -340,6 +340,9 @@ func (e *Engine) emailSendingShut() error {
 	// BEFORE ITS TEST SAYS SO, which is asked once a minute: the next email would hear the same.
 	return e.emailRelayShut()
 }
+
+// emailMayLeave is whether this server may send an email now ([Engine.emailSendingShut]).
+func (e *Engine) emailMayLeave() bool { return e.emailSendingShut() == nil }
 
 // emailForbidden is why no email may leave this server now, whatever its way out. ONE THAT ANOTHER
 // SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may be
