@@ -34,7 +34,13 @@ import { useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
 import { agentArrivalOf, formOf, isAgentForm, tabOf, type IntegrationForm } from "./address.ts";
 import { WATCH_MS } from "../recheck.ts";
-import { SetupPasses, SurfaceDeliveries, appHeading, integrationFacts } from "./catalogue.tsx";
+import {
+  SetupPasses,
+  SurfaceDeliveries,
+  appHeading,
+  integrationFacts,
+  takesEvents,
+} from "./catalogue.tsx";
 import { AnotherDialog } from "./Another.tsx";
 import { AtTheApp } from "./AtTheApp.tsx";
 import {
@@ -530,9 +536,11 @@ export function AppPane({
               {kinds.length > 0 && (
                 <SetupPasses key={`passes:${tool.entry.key}`} entry={tool.entry} kinds={kinds} />
               )}
-              {tool.entry.surfaces.map((s) => (
-                <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
-              ))}
+              {tool.entry.surfaces
+                .filter((s) => takesEvents(model.rows.get(s.key)))
+                .map((s) => (
+                  <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
+                ))}
             </div>
           )}
           {tab === "settings" && (

@@ -43,7 +43,8 @@ func (f *FleetStore) PlatformMail(ctx context.Context, key string) (coord.Platfo
 }
 
 // CountPlatformMail counts the class's live keys over a certified pass that
-// delivers each key's headers alone, never a sealed body.
+// delivers each key's headers alone. A sealed body is read only of a mail read by its
+// key: one the pass missed, or each where no pass came to its end ([answerUnder]).
 func (f *FleetStore) CountPlatformMail(ctx context.Context) (int, error) {
 	n := 0
 	err := listHeadersUnder(ctx, f.js, f.positions, platformMailClass.filter, platformMailClass.name,

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // A stream's byte ceiling is a RESERVATION; this file reads what the broker
@@ -233,8 +235,39 @@ func (q *Queue) GrowthBudget(ctx context.Context, copies int) (StorageBudget, er
 	return q.budget(ctx, copies, q.embedded.holdsStreams() && !q.embedded.clustered)
 }
 
-// budget is the account's stated limit and, when withServer holds the request
-// to the embedded server's own cap, that cap too, whichever is met first.
+// budget is [storageAsked.budget] of the storage class this queue creates, held to
+// the embedded server's own cap where withServer says so.
+func (q *Queue) budget(ctx context.Context, copies int, withServer bool) (StorageBudget, error) {
+	asked := storageAsked{js: q.js, timing: q.provisioning(), log: q.log,
+		memory: q.storage() == jetstream.MemoryStorage}
+	if withServer {
+		asked.server = q.embedded
+	}
+	return asked.budget(ctx, copies)
+}
+
+// StreamBudget is [Queue.StreamBudget] for a stream of copies: what a restore asks
+// before it brings the broker any.
+func (c *Coordination) StreamBudget(ctx context.Context, copies int) (StorageBudget, error) {
+	asked := storageAsked{js: c.js, timing: c.timing, log: logging.Get("queue.jetstream"), memory: c.memory}
+	if c.owned.holdsStreams() {
+		asked.server = c.owned
+	}
+	return asked.budget(ctx, copies)
+}
+
+// storageAsked is a broker asked for the room it has: of one storage class, and with
+// the server whose own cap counts beside the account's, nil for none.
+type storageAsked struct {
+	js     jetstream.JetStream
+	timing jsprovision.Timing
+	log    *slog.Logger
+	memory bool
+	server *embeddedServer
+}
+
+// budget is the account's stated limit and the server's own cap, whichever is met
+// first.
 //
 // THE SERVER HALF IS READ FIRST AND SURVIVES AN UNANSWERED ACCOUNT READ: it is
 // a struct field in this process, while the account half is a round trip that
@@ -244,12 +277,11 @@ func (q *Queue) GrowthBudget(ctx context.Context, copies int) (StorageBudget, er
 // cap replaces. So the account half degrades to nothing and the SOURCE names
 // the limit bounding the answer. With no server half (an external broker) an
 // account failure is a failure: nothing is left to hold a ceiling to.
-func (q *Queue) budget(ctx context.Context, copies int, withServer bool) (StorageBudget, error) {
-	memory := q.storage() == jetstream.MemoryStorage
+func (s storageAsked) budget(ctx context.Context, copies int) (StorageBudget, error) {
 	var server StorageBudget
-	if withServer {
+	if s.server != nil {
 		var err error
-		if server, err = q.embedded.budget(memory); err != nil {
+		if server, err = s.server.budget(s.memory); err != nil {
 			return StorageBudget{}, err
 		}
 	}
@@ -259,23 +291,23 @@ func (q *Queue) budget(ctx context.Context, copies int, withServer bool) (Storag
 	// deadline keeps the client's five-second default (the bound a data
 	// pod's startup window counts this read at), not [askRead]'s lookup
 	// ceiling.
-	info, err := jsprovision.ReadBoundedWith(ctx, q.provisioning(), q.js.Options().DefaultTimeout,
+	info, err := jsprovision.ReadBoundedWith(ctx, s.timing, s.js.Options().DefaultTimeout,
 		func(ctx context.Context) (*jetstream.AccountInfo, error) {
-			return q.js.AccountInfo(ctx)
+			return s.js.AccountInfo(ctx)
 		}, nil)
 	switch {
-	case err != nil && !withServer:
+	case err != nil && s.server == nil:
 		return StorageBudget{}, fmt.Errorf("jetstream: read the account's storage limits: %w", err)
 	case err != nil:
-		q.log.WarnContext(ctx, "jetstream_account_limits_unread", "error", err.Error(),
+		s.log.WarnContext(ctx, "jetstream_account_limits_unread", "error", err.Error(),
 			"detail", "the embedded server's own cap bounds this node's "+
 				"reservations instead; an account limit set on top of it is "+
 				"not held against them")
 		return server, nil
-	case !withServer:
-		return accountBudget(info, max(copies, 1), memory), nil
+	case s.server == nil:
+		return accountBudget(info, max(copies, 1), s.memory), nil
 	}
-	return tighter(accountBudget(info, max(copies, 1), memory), server), nil
+	return tighter(accountBudget(info, max(copies, 1), s.memory), server), nil
 }
 
 // tighter is whichever of two budgets a reservation meets first: the one with

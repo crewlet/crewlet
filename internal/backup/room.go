@@ -257,7 +257,7 @@ func (s *Service) measure(ctx context.Context, dir string, files held, last last
 	if err != nil {
 		return nil, err
 	}
-	streams, err := s.streamWrites(ctx, last.streams)
+	streams, err := s.streamWrites(ctx, last.streams, s.objects.leftOut(stream))
 	if err != nil {
 		return nil, err
 	}
@@ -326,13 +326,14 @@ func linksInto(last, dir string) (bool, error) {
 }
 
 // streamWrites is what the stream snapshots are expected to take: what each
-// stream stores now, at the rate its snapshot in the last backup shrank by.
+// stream but the one named without stores now, at the rate its snapshot in the
+// last backup shrank by.
 //
 // A STREAM THE LAST BACKUP DOES NOT HOLD IS NOT COUNTED. The broker compresses
 // what it sends, a log of JSON to a fraction and a bucket of pictures not at
 // all, and only a snapshot shows which: counted whole, a first backup that fits
 // several times over is refused.
-func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact) (int64, error) {
+func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact, without string) (int64, error) {
 	if s.conn == nil || len(last) == 0 {
 		return 0, nil
 	}
@@ -345,7 +346,7 @@ func (s *Service) streamWrites(ctx context.Context, last []StreamArtifact) (int6
 		var stored struct {
 			Bytes uint64 `json:"bytes"`
 		}
-		if err := json.Unmarshal(was.State, &stored); err != nil || stored.Bytes == 0 {
+		if err := json.Unmarshal(was.State, &stored); err != nil || stored.Bytes == 0 || was.Name == without {
 			continue
 		}
 		stream, err := jsprovision.ReadWith(ctx, s.timing, func(ctx context.Context) (jetstream.Stream, error) {

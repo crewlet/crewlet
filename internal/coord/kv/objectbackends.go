@@ -46,7 +46,7 @@ func (f *FleetStore) SetObjectBackends(ctx context.Context, b coord.ObjectBacken
 	return objectBackendsClass.update(ctx, f, objectBackendsEntry(), b, b.Version)
 }
 
-// WatchObjectBackends streams where they are, the marker, then every write.
+// WatchObjectBackends streams where they are, the marker, then the writes.
 func (f *FleetStore) WatchObjectBackends(ctx context.Context) (<-chan coord.ObjectBackendsUpdate, error) {
 	return watchEntries(ctx, f, objectBackendsClass,
 		func(v *coord.ObjectBackends, _ string, current bool) coord.ObjectBackendsUpdate {
