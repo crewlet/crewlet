@@ -370,6 +370,9 @@ type stateLog struct {
 	// Buffered by one: a second pending nudge adds nothing.
 	snapshotNudge chan struct{}
 
+	// left is what was last said of each log that left this node's snapshot ([leftLogs]).
+	left leftLogs
+
 	// wants is what the last peer to ask needed of a snapshot that this node's newest
 	// was too old for ([stateLog.snapshotAskedFor]), nil before any.
 	wants atomic.Pointer[snapshotWants]
@@ -2536,7 +2539,7 @@ const (
 	joinDonorUnready joinOutcome = "donor_unready"
 
 	// joinUnfit: this node is behind, and the artefact it was offered did not
-	// survive the transfer or its inspection.
+	// survive the transfer or its inspection, or its donor knows that a log left it.
 	joinUnfit joinOutcome = "unfit"
 
 	// joinUnable: this node is behind and could not adopt, for a fault of
@@ -3845,9 +3848,9 @@ func (s *stateLog) donorDeps(root string, dial statelog.Dialer) statelog.DonorDe
 		NodeID: s.nodeID,
 		Dial:   dial,
 		Newest: func() (statelog.Manifest, bool) { return newestSnapshot(root) },
-		Left: func(ctx context.Context, m statelog.Manifest) bool {
+		Left: func(ctx context.Context, m statelog.Manifest) []string {
 			left := s.leftByItsLog(ctx, m)
-			if left {
+			if len(left) > 0 {
 				s.nudgeSnapshot()
 			}
 			return left

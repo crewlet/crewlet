@@ -223,7 +223,7 @@ func TestASnapshotItsLogLeftIsNotReplacedByAnEmptyNodes(t *testing.T) {
 	e, _, _ := withoutItsRows(t, n, true, false)
 	s := e.core.Load().log
 	before, _ := newestSnapshot(s.snapshotDir)
-	if !s.leftByItsLog(t.Context(), before) {
+	if len(s.leftByItsLog(t.Context(), before)) == 0 {
 		t.Fatal("the premise: a log still goes on from the snapshot")
 	}
 	for _, running := range s.running() {

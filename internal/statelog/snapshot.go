@@ -322,9 +322,9 @@ type SnapshotDeps struct {
 	// ([DonorDeps.Short]), which is then too old whatever its age. Nil is never.
 	Asked func(newest Manifest) bool
 
-	// Left reports that a log no longer goes on from the newest local snapshot, which is then
+	// Left names the logs that no longer go on from the newest local snapshot, which is then
 	// too old whatever its age ([DonorDeps.Left]). Nil is never.
-	Left func(ctx context.Context, newest Manifest) bool
+	Left func(ctx context.Context, newest Manifest) []string
 
 	// Logger is where this writes. Nil is the package's own component
 	// logger, never silence (see loggerOr).
@@ -696,7 +696,7 @@ func (s *Snapshotter) gate(ctx context.Context) (map[string]Health, error) {
 	if found && s.now().Sub(newest.TakenAt) < s.deps.Interval {
 		asked := s.deps.Asked != nil && s.deps.Asked(newest)
 		current := s.current(newest, stood)
-		left := current && !asked && s.deps.Left != nil && s.deps.Left(ctx, newest)
+		left := current && !asked && s.deps.Left != nil && len(s.deps.Left(ctx, newest)) > 0
 		if current && !asked && !left {
 			return nil, &ErrSkipped{Reason: SkipRecent, Detail: fmt.Sprintf(
 				"the newest local snapshot is %s old, inside the %s interval, and "+

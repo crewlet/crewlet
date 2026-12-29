@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,9 +44,10 @@ func TestACopyPastItsLogsEndIsToldApart(t *testing.T) {
 }
 
 // AN ARTEFACT A LOG WENT ON WITHOUT IS DECLINED, like one there isn't: a joiner that waits for
-// this donor stops waiting, and none is told of an ask it is too old for.
+// this donor stops waiting, and none is told of an ask it is too old for. The answer names the
+// logs, or a joiner takes this donor for one that holds nothing.
 //
-// Mutation: offer it all the same.
+// Mutations: offer it all the same; decline without a word.
 func TestADonorDeclinesAnArtefactItsLogWentOnWithout(t *testing.T) {
 	t.Parallel()
 	h := newTransferHarness(t, 1)
@@ -61,8 +63,8 @@ func TestADonorDeclinesAnArtefactItsLogWentOnWithout(t *testing.T) {
 	}
 	var answer statelog.Offer
 	if err = json.Unmarshal(reply.Data, &answer); err != nil || answer.Donor != harnessDonor || answer.Fetch != "" ||
-		len(answer.Manifest.Domains) != 0 {
-		t.Errorf("the donor offers %+v (%v), want nothing", answer, err)
+		len(answer.Manifest.Domains) != 0 || !slices.Equal(answer.Left, []string{"probe"}) {
+		t.Errorf("the donor offers %+v (%v), want nothing, and the log that left it named", answer, err)
 	}
 	if told := h.short.Load(); told != 0 {
 		t.Errorf("the donor was told %d time(s) that it is too old, want none", told)
@@ -172,6 +174,38 @@ func TestAGoodSnapshotIsTakenBesideOnePastTheLog(t *testing.T) {
 			}
 			if !slices.Contains(weighed, at.Seq) {
 				t.Errorf("it weighed %v, so the one past the log never reached it", weighed)
+			}
+		})
+	}
+}
+
+// A DECLINE SAYS WHY: of a donor that holds a snapshot its log went on without, the joiner says so and counts it as one it
+// refused itself, not as a fleet that has none, after which it would give up usage records. One that holds none, or whose
+// build doesn't say, stays what it was.
+//
+// Mutations: say of either that it holds none; count both alike.
+func TestAJoinerTellsADonorWhoseSnapshotItsLogLeftFromOneWithNone(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		withheld, empty bool
+		says            string
+	}{
+		"its log left it":     {withheld: true, says: "donor: it offers no snapshot, since \"probe\" no longer goes on from the one it holds"},
+		"it holds none":       {empty: true, says: "donor: it holds no snapshot"},
+		"none, whatever left": {withheld: true, empty: true, says: "donor: it holds no snapshot"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newJoinHarness(t)
+			h.withheld, h.empty, h.donors = c.withheld, c.empty, []string{"donor"}
+			_, err := h.adopter(t).Join(t.Context())
+			var none *statelog.NoOffer
+			if !errors.As(err, &none) {
+				t.Fatalf("the join ends as %v, want no offer", err)
+			}
+			if left := c.withheld && !c.empty; none.Unfit != left || !slices.Equal(none.Unready, []string{"donor"}) ||
+				!strings.Contains(err.Error(), c.says) {
+				t.Errorf("it says %q, unfit %v, unready %v; want %q, unfit %v and the donor", err, none.Unfit, none.Unready, c.says, left)
 			}
 		})
 	}

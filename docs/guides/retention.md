@@ -660,7 +660,7 @@ A node holding an older artefact it cannot refresh publishes **both**: the posit
 
 **So does a peer it is too old for.** A joiner names the position it needs each log from. A donor whose newest artefact stops short of one, and whose own rows cover them all, takes another at once (`asked_for` on the log line) instead of refusing that peer until the interval is up. The peer adopts it on a later ask.
 
-**And a log restored from before it.** Where a log ends below the newest artefact's place, or holds another record there, no joiner can use that artefact, however young. The donor asks every log at each ask, answers that it holds none (`statelog_snapshot_left_by_its_log`), and takes another as soon as its own rows can be copied. A log that doesn't answer within two seconds counts against nothing: the artefact is offered, and the joiner holds it against the log itself.
+**And a log restored from before it.** Where a log ends below the newest artefact's place, or holds another record there, no joiner can use that artefact, however young. The donor asks every log at each ask, declines with the logs that left it (`statelog_snapshot_left_by_its_log`, said once), and takes another as soon as its own rows can be copied. A log that doesn't answer within two seconds counts against nothing: the artefact is offered, and the joiner holds it against the log itself.
 
 ### Sizing the snapshot volume
 

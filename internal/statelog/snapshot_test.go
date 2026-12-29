@@ -164,8 +164,13 @@ func (h *snapHarness) rebuildWith(interval time.Duration, domains ...statelog.Do
 		Recipients:    func(context.Context) (int, error) { return h.nodes - 1, nil },
 		Interval:      interval,
 		Asked:         func(newest statelog.Manifest) bool { return h.asked != nil && h.asked(newest) },
-		Left:          func(_ context.Context, newest statelog.Manifest) bool { return h.left != nil && h.left(newest) },
-		Now:           func() time.Time { return h.clock },
+		Left: func(_ context.Context, newest statelog.Manifest) []string {
+			if h.left != nil && h.left(newest) {
+				return []string{"probe"}
+			}
+			return nil
+		},
+		Now: func() time.Time { return h.clock },
 	})
 	if err != nil {
 		h.t.Fatalf("NewSnapshotter: %v", err)

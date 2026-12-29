@@ -104,7 +104,12 @@ func newTransferHarnessWith(t *testing.T, bytes, maxTransfers int) *transferHarn
 		MaxTransfers: maxTransfers,
 		Holds:        holdsNothing,
 		Short:        func(statelog.OfferRequest) { h.short.Add(1) },
-		Left:         func(ctx context.Context, _ statelog.Manifest) bool { return h.left != nil && h.left(ctx) },
+		Left: func(ctx context.Context, _ statelog.Manifest) []string {
+			if h.left != nil && h.left(ctx) {
+				return []string{"probe"}
+			}
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewDonor: %v", err)
