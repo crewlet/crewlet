@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -80,6 +81,11 @@ func WalkRemedy(fault error) string {
 	case unopened != nil:
 		return fmt.Sprintf("The record at %d isn't signed by this fleet, so nobody can say what it is, and asking "+
 			"again reads the same. Look at who can write to the broker", unopened.Seq)
+	}
+	var row *coord.UnreadableRow
+	if errors.As(fault, &row) {
+		return fmt.Sprintf("%s's row in the positions register can't be read, and asking again reads the same. %s", row.Node,
+			rowsReadAgain([]string{row.Node}))
 	}
 	var missing *MissingRecord
 	if !errors.As(fault, &missing) {

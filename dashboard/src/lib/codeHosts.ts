@@ -54,7 +54,11 @@ const PUBLIC_GITHUB: CodeHost = {
     ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
     ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
     ["{owner}/{name}", "{repository}"],
-  ].map(([path, shown]) => ({ address: `https://github.com/${path}`, shown: shown! })),
+  ].map(([path, shown]) => ({
+    address: `https://github.com/${path}`,
+    shown: shown!,
+    change: path!.includes("/pull/"),
+  })),
 };
 
 /** The hosts anybody may read, which a company need not have connected. */
@@ -191,6 +195,23 @@ function fit(want: readonly string[], path: readonly string[]): Omit<CodePage, "
       path: got.slice(whole, end).join("/"),
       id: shows < 0 ? null : got[end + shows - whole - 1]!,
     };
+  }
+  return null;
+}
+
+/**
+ * The change to a repository of the company's that `url` is a page of, as one name for all
+ * of its pages, or null for any other address: what a room previews.
+ *
+ * THE ENGINE READS IT AGAIN AND DECIDES (`codehost.Hosts.Change`). This keeps the rest off
+ * a message, which carries few links.
+ */
+export function changeAt(url: URL, hosts: readonly LinkHost[]): string | null {
+  for (const host of codeHosts(hosts)) {
+    if (url.protocol !== addressOf(host.url)?.protocol) continue;
+    const page = pageAt(host, url);
+    const { href } = page?.form.change ? drawnPage(host, page) : { href: null };
+    if (href !== null) return href;
   }
   return null;
 }

@@ -128,7 +128,8 @@ func TestNoFlagTakesANodeThatAsksPastAPeer(t *testing.T) {
 // a record the log holds, stands in these rows' generation and asks nothing itself.
 //
 // Mutations: drop any of those conditions; open one all the same, or while its rows hold nothing yet, or once such a node
-// asks nothing any more; let the discard flag go past a peer that may hold more.
+// asks nothing any more; let the discard flag go past a peer that may hold more; send an evicted node back to an older
+// database without its readmission, whether or not what it had read can be told.
 func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
@@ -187,6 +188,18 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 		}
 		if c.want != ReanchorServed {
 			continue
+		}
+		for _, unread := range []string{"", "no space"} {
+			for _, evicted := range []bool{false, true} {
+				asks := in
+				if asks.AsksEvicted = evicted; unread != "" {
+					asks.ReadBefore, asks.ReadUnread = nil, unread
+				}
+				said, _ := Tell(asks.losing(nil))
+				if strings.Contains(said, "readmit this node first") != evicted || strings.Contains(said, "put it back and re-anchor there") == evicted {
+					t.Errorf("%s, evicted: %v, what it had read unread: %q, it is told %q", name, evicted, unread, said)
+				}
+			}
 		}
 		answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
 		plan, err := in.permit(answered)
