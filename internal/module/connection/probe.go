@@ -37,7 +37,7 @@ type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 // named, stored or not, by making the module's check with it.
 func (c *Connection) Probe(agent string, read Lookup, by Means) setup.Probe {
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
+		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(t trial) bool { return t.on.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
 		return c.try(ctx, agent, check.Value, read, by)

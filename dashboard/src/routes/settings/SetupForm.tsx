@@ -308,6 +308,11 @@ export function gateOpen(r: SetupRequirement, answered: Answered): boolean {
   return !r.asked_when || r.asked_when.in.includes(answered(r.asked_when.field));
 }
 
+/** Whether a form offers a requirement's Test, given what it now holds. */
+export function testOffered(r: SetupRequirement, answered: Answered): boolean {
+  return !!r.checkable && (!r.check_when || r.check_when.in.includes(answered(r.check_when.field)));
+}
+
 /** Whether a kind is a step at the vendor, holding no value (`setup.Kind.AtVendor`). */
 export function atVendor(kind: SetupRequirementKind): boolean {
   return kind === "consent" || kind === "redirect";
@@ -1267,7 +1272,9 @@ export function SetupForm({
   }
 
   const banner = bannerText();
-  const checks = onForm().filter(({ r }) => r.checkable);
+  const checks = onForm().filter(({ section, r }) =>
+    testOffered(r, answeredIn(section, ownBy.get(sectionKey(section)) ?? [])),
+  );
   return (
     // IN PLACE, in the tool's own pane: the directory stays beside it, and the
     // header above it already names the tool, so the form's heading names
@@ -1739,8 +1746,9 @@ export function SetupForm({
   function missingFor(section: SetupSection, r: SetupRequirement): string[] {
     const own = ownBy.get(sectionKey(section)) ?? [];
     const needed = new Set([r.field, ...(r.check_with ?? [])]);
+    const answered = answeredIn(section, own);
     return own
-      .filter((other) => needed.has(other.field))
+      .filter((other) => needed.has(other.field) && gateOpen(other, answered))
       .filter((other) => {
         const typed = (values[valueKey(section, other)] ?? "").trim();
         if (typed !== "") return false;
