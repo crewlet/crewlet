@@ -677,13 +677,17 @@ func (in ReanchorInputs) behindSaid(refusal error) error {
 	}
 	doubt := ""
 	if out := in.saidEvicted(slices.Concat(before.Writers, since.Writers)); len(out) > 0 {
-		doubt = fmt.Sprintf(" This node's rows hold %s evicted, so what that node wrote may have been refused instead.", words.And(out))
+		who := "that node"
+		if len(out) > 1 {
+			who = "those nodes"
+		}
+		doubt = fmt.Sprintf(" This node's rows hold %s evicted, so what %s wrote may have been refused instead.", words.And(out), who)
 	}
 	return joined(refusal, fmt.Sprintf("generation %d of %s was opened %s, and %s. Behind it the log "+
 		"holds records that no node in that generation applies, so this reanchor leaves them out: %s.%s Nothing on the log says "+
 		"that it ever held that record. The newest of them is %s, stored at %s. %s", in.Behind.Opener.Generation, in.Stream,
 		opened, gone, words.And(said), doubt, *newest, newest.StoredAt.UTC().Format(time.RFC3339Nano),
-		orKeep("a backup from before that reanchor")))
+		in.orKeep("a backup from before that reanchor")))
 }
 
 // evictedSaid is refusal, which may be nil, and what the log holds of writers that these rows hold evicted, where nothing on it
@@ -693,12 +697,16 @@ func (in ReanchorInputs) evictedSaid(refusal error) error {
 	if back.Newest == nil {
 		return refusal
 	}
+	writers, they := in.saidEvicted(back.Writers), "the writer was"
+	if len(writers) > 1 {
+		they = "each writer was"
+	}
 	return joined(refusal, fmt.Sprintf("%s holds %s that this node's rows lack, by %s. No node that goes on from these rows "+
-		"applies what a node wrote that they hold evicted, so this reanchor leaves them out. Nothing on the log shows that the "+
-		"writer was evicted when it wrote them, so they may have been accepted: before that eviction, after a readmission that "+
+		"applies what a node wrote that they hold evicted, so this reanchor leaves them out. Nothing on the log proves that %s "+
+		"evicted by then, so they may have been accepted: before that eviction, after a readmission that "+
 		"a trim took, or on a log that never held the eviction. The newest is %s, stored at %s. %s", in.Stream, back.count(),
-		words.And(in.saidEvicted(back.Writers)), *back.Newest, back.Newest.StoredAt.UTC().Format(time.RFC3339Nano),
-		orKeep("a backup")))
+		words.And(writers), they, *back.Newest, back.Newest.StoredAt.UTC().Format(time.RFC3339Nano),
+		in.orKeep("a backup")))
 }
 
 // saidEvicted is those of nodes that these rows hold evicted, each once and with since when.
@@ -726,13 +734,18 @@ func (in ReanchorInputs) givenUpSaid(refusal error) error {
 		"shows no record of %s: a restore took that record, or brought these back. No node that went on over "+
 		"generation %d applies them, so this reanchor leaves them out. The newest is %s, stored at %s. %s", in.Stream,
 		back.count(), words.And(back.Writers), when, no, by, *back.Newest, back.Newest.StoredAt.UTC().Format(time.RFC3339Nano),
-		orKeep(fmt.Sprintf("a backup from before generation %d was opened", in.Behind.GivenUpFrom))))
+		in.orKeep(fmt.Sprintf("a backup from before generation %d was opened", in.Behind.GivenUpFrom))))
 }
 
-// orKeep is how records are kept that a reanchor leaves out, and which flag gives them up. A NODE TAKES NOBODY'S SNAPSHOT OVER
-// ROWS OF A LATER GENERATION, nor one of a node that is evicted.
-func orKeep(backup string) string {
-	return "To keep them, this node needs rows that hold them. If another data node that isn't evicted has them and runs, stop " +
-		"this node, " + MoveAside + " and start it again: it takes that node's snapshot. Or put " + backup + " back that has " +
-		"them. Otherwise re-run with the discard flag, which gives them up for good"
+// orKeep is how records are kept that a reanchor leaves out, and which flag gives them up. THE LOG ITSELF FIRST, while it
+// holds its beginning: a node without rows reads it from there, and needs nobody. Past a trim it takes rows that hold them,
+// NEVER OVER ROWS OF A LATER GENERATION, nor those of a node that is evicted.
+func (in ReanchorInputs) orKeep(backup string) string {
+	const costs = ", which gives up what only this node's rows hold. " + AsksOnce + ". "
+	way := "To keep them, stop this node, " + MoveAside + " and start it again: it reads the log from its beginning" + costs
+	if in.FirstSeq > 1 {
+		way = "To keep them, this node needs rows that hold them. If another data node that isn't evicted has them and runs, " +
+			"stop this node, " + MoveAside + " and start it again: it takes that node's snapshot" + costs
+	}
+	return way + "Or put " + backup + " back that has them. Otherwise re-run with the discard flag, which gives them up for good"
 }

@@ -95,6 +95,35 @@ func TestWhatWasGivenUpIsAskedAboutAgainOnceItIsBack(t *testing.T) {
 	}
 }
 
+// THE QUESTION NAMES THE LOG ITSELF FIRST while that is whole from its beginning: a node alone, its database moved aside, reads
+// all of it there with no flag. Past a trim it names another node.
+//
+// Mutation: name another node alone.
+func TestALogThatIsWholeGivesBackWhatWasGivenUp(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 4 {
+		a.opensRoom(z)
+	}
+	a.sync()
+	whole := w.logCopy()
+	w.trimmedTo(3)
+	a.replaced(nil)
+	a.goesOn(true) // without 1 and 2
+	w.comesBack(whole, 2, 1)
+	a.goesOnAsking("at sequence 2,")
+	w.comesBack(whole, 4, 2)
+	a.staysOutUnasked("given up when generation", "another data node that isn't evicted", "gives up what only this node's rows hold")
+	w.comesBack(whole, 4, 1)
+	a.staysOutUnasked("given up when generation", "reads the log from its beginning", "gives up what only this node's rows hold")
+	a.startsEmpty()
+	if a.sync(); !a.up() {
+		w.fails("a, its database moved aside, doesn't go on by the log")
+	}
+	a.hasRooms("room-0", "room-1", "room-2", "room-3")
+}
+
 // breaksAt is a log whose broker stops answering for the record at seq.
 type breaksAt struct {
 	statelog.StandingLog
