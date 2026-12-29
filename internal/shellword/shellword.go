@@ -9,8 +9,8 @@
 //   - git's: the hook every push's receive-pack runs (internal/gitlet/cache),
 //     and the credential helper `crewlet gitlet` hands a git that talks to a
 //     node (cmd/crewlet);
-//   - a person's: a line crewlet prints to be pasted into a shell, such as
-//     `crewlet iam`'s next-page line;
+//   - a person's: a line crewlet prints to be pasted into a shell ([Word]),
+//     such as `crewlet iam`'s next-page line;
 //   - a harness hook's answer, printed by a command ([PrintJSON]): Antigravity
 //     CLI's refusal, on the engine host (its profile's `deny_reasons`) and in a
 //     box (internal/sandbox/executor).
@@ -44,6 +44,22 @@ import (
 // and a command's text, a C string to every shell, cannot carry one either.
 func Quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// Word is s as one word for a line that a person reads, and pastes into a
+// shell: as it is where a shell reads nothing in it specially, else [Quote]d.
+func Word(s string) string {
+	special := func(r rune) bool {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return false
+		}
+		return !strings.ContainsRune("-_.:@+/=,%", r)
+	}
+	if s != "" && strings.IndexFunc(s, special) < 0 {
+		return s
+	}
+	return Quote(s)
 }
 
 // PrintJSON is a command printing v as JSON: encoded by encoding/json and
