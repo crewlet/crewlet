@@ -87,7 +87,9 @@ The server checks 12 emails at once, two of one network. A writer no agent has a
 
 **Strangers never have all of it.** Until it is proven who wrote, the network stands for the writer. So 20 connections and four places are kept for networks from which one of your people, or a system or a site that you listed, has written since the server opened its door. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
 
-**Whoever has networks enough can still fill the rest.** Every other stranger is told to try again later then, and so is one who is connected and for ten seconds has neither begun an email nor gone on with one: it takes more to fill a server than to connect and wait. After five minutes the alarm [`email_not_taken`](../reference/alarms.md) says since when that is so and how many networks have the room, unless another of your servers takes email. `ss -tn 'sport = :25'` on the server lists their addresses. Shut those networks out in its firewall, or wait until they are gone.
+**Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then. So is one who is connected and for ten seconds has neither begun an email nor sent more of one, since it is to take more than to connect and wait. One who sends slowly keeps his connection, for half an hour at most.
+
+Once there was no room for a minute `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. A place that is free for a moment ends nothing: it takes as long with room as without, or two and a half minutes. Networks that the server knows can fill it too. That is more email than it can take, so give another one the role `mail`.
 
 ## The checks
 
@@ -711,13 +713,13 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | `port` | Crewlet can listen at [port 25](#port-25), or at the one that `mail.port` names | every minute | shuts the door |
 | `lock` | an email of Crewlet's own was taken, proven and read here, in [processes that reach nothing](#what-opens-an-email) | every minute, and every hour once the door is open | shuts the door |
 | `memory` | this server has [the memory](#how-much-memory-it-needs) that email may take, beside all else it does | the same | keeps a door shut that isn't open |
-| `room` | this server's disk has room for an email, [the files of emails](#how-much-room-the-files-have) have some left, and strangers haven't [filled the server](#how-much-at-once) | every minute | has each email that doesn't fit wait |
+| `room` | this server's disk has room for an email, [the files of emails](#how-much-room-the-files-have) have some left, and others haven't [filled the server](#how-much-at-once) | every minute | has each email that doesn't fit wait |
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
 A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in, and within a minute after it broke off, or was too late, as it checked an email. One that gave no answer is asked again every hour, behind an open door every three minutes, or as soon as what kept it from answering is over, and an email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
 
-**While a checking model's test or `room` says no, no email comes in,** though the door is open. `crewlet email status` says so within two minutes, and the alarm [`email_not_taken`](../reference/alarms.md) after five. A server that strangers have filled still takes what comes from [the networks it keeps room for](#how-much-at-once). A model that is well again checks the next email at once, and its test says so a few minutes later at most.
+**While a checking model's test says no, or `room` because the disk or the files are full, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. Where others have filled the server `room` says so [too](#how-much-at-once), though what comes from a network that it knows may still find a place. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
 
 **Two of the tests don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
