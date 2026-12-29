@@ -47,6 +47,12 @@ const (
 	// roster no longer holds their handle. Never stamped by a vendor: an
 	// account somewhere else carries no kind this engine can vouch for.
 	BodyAuthorKindField = "body_author_kind"
+
+	// BodySaidField is "true" where a module's event is a comment or a message that
+	// its actor has just written ([Commented]), which a merge keeps for each of its
+	// messages. ABSENT OF A TEXT THAT MAY BE OLDER, such as a ticket's: whoever wrote
+	// that may have been at other work then.
+	BodySaidField = "body_said"
 )
 
 // Commented is a parser's declaration ([Inbound.Comment]) of an event that is a

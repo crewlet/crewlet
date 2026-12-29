@@ -551,7 +551,10 @@ func TestAnAgentIsToldWhoActed(t *testing.T) {
 // changed it since, the app doesn't say. That holds though a file names the writer on every event. A text that is no
 // whole one keeps its writer, as who wrote it is known.
 //
-// Mutations, each red: name the writer whoever acted; name nobody of a whole text; name nobody of any other.
+// ONLY A COMMENT IS MARKED AS JUST WRITTEN, since a whole text may be from any time before.
+//
+// Mutations, each red: name the writer whoever acted; name nobody of a whole text; name nobody of any other; mark a
+// whole text, or what somebody else than its writer acts on.
 func TestAWholeTextIsItsWritersOnlyWhereTheyActed(t *testing.T) {
 	const everywhere = "      text: issue.body\n      whole: true\n"
 	m := newModuleRig(t, everywhere, "      writer: issue.author.id\n"+everywhere,
@@ -576,6 +579,9 @@ func TestAWholeTextIsItsWritersOnlyWhereTheyActed(t *testing.T) {
 		}
 		if got := n.Metadata[notify.BodyAuthorField]; got != c.author {
 			t.Errorf("%s: the text is said to be by %q, want %q", name, got, c.author)
+		}
+		if just := n.Metadata[notify.BodySaidField] != ""; just != (name == "a comment") {
+			t.Errorf("%s: the text is marked as just written: %t", name, just)
 		}
 		if fences := provenance.Fences(n.Body, provenance.Boundary(n.FenceBoundary)); len(fences) != 1 || !strings.Contains(fences[0], c.fenced) {
 			t.Errorf("%s: the text is fenced as %q, want it %s", name, fences, c.fenced)
@@ -625,6 +631,9 @@ func TestACommentIsItsWritersWordsAndWhatTheyAreOn(t *testing.T) {
 		}
 		if (n.Happened == nil) != (c.want != nil) {
 			t.Errorf("%s: it happened as %+v beside the comment %+v, want one of the two", name, n.Happened, n.Comment)
+		}
+		if just := n.Metadata[notify.BodySaidField] != ""; just != (c.want != nil) {
+			t.Errorf("%s: its words are marked as just written: %t", name, just)
 		}
 		if n.Happened != nil {
 			at := slices.IndexFunc(n.Happened.Facts, func(f types.NotificationFact) bool { return f.Label == "Written on" })
@@ -1064,7 +1073,7 @@ func TestAChatMessageOfAModuleIsOneOfAnyChats(t *testing.T) {
 		for key, want := range map[string]string{
 			notify.ConversationField: "team_talk:" + c.conversation, notify.PartitionField: "team_talk:" + c.batch,
 			notify.MessageIDField: "2.5", notify.ChannelKindField: c.kind, notify.ActorField: "u-x",
-			notify.BodySourceField: string(provenance.SourceChatThread),
+			notify.BodySourceField: string(provenance.SourceChatThread), notify.BodySaidField: "true",
 		} {
 			if got := n.Metadata[key]; got != want {
 				t.Errorf("%s: its %s is %q, want %q", c.name, key, got, want)
@@ -1093,7 +1102,7 @@ func TestAChatMessageOfAModuleIsOneOfAnyChats(t *testing.T) {
 	m = moduleRigOf(t, company(), "team_talk", []byte(edits))
 	woke, _ = m.send(t, said("e-1", `"type":"message","channel":"C-1"`))
 	wantWoken(t, "a message whose whole text came again", woke, "backend-engineer")
-	if n := woke["backend-engineer"]; n.Comment != nil || n.Happened == nil {
-		t.Errorf("an edit is declared %+v, and happened as %+v", n.Comment, n.Happened)
+	if n := woke["backend-engineer"]; n.Comment != nil || n.Happened == nil || n.Metadata[notify.BodySaidField] != "" {
+		t.Errorf("an edit is declared %+v, and happened as %+v, with %v", n.Comment, n.Happened, n.Metadata)
 	}
 }

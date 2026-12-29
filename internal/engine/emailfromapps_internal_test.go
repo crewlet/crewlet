@@ -56,13 +56,13 @@ type atApp struct {
 // ONLY WHAT SOMEBODY IS KNOWN TO HAVE WRITTEN IN AN APP ORDERS AN EMAIL (docs/concepts/email.md), the whole way from
 // what the app delivers to the tool that sends, what is saved beside the email, and which emails the turn sees. What
 // NAMES NOBODY has words that can't be told, by a name alone too, and an account the company doesn't know is a
-// stranger's. WHO HANDS A TEXT ON orders by what they wrote themselves, and OF WHAT WAS SAID BEFORE in a thread only
-// what one of the company's people wrote is an order: the rest is something the agent read. WHAT COMES LATE is held to
-// the work that its writer was at as it was written, or may have been where the app doesn't say when.
+// stranger's. WHO HANDS A TEXT ON orders by what they wrote themselves, an agent by what it has just written, and OF
+// WHAT WAS SAID BEFORE in a thread only what one of the company's people wrote is an order: the rest is something the
+// agent read. WHAT COMES LATE is held to the work that its writer was at as it was written, or may have been.
 //
 // Mutations: take nobody's words for clean ones, or a stranger for nobody; hold what comes late to the work at its
-// arrival; take for an order an agent's earlier message, or its comment that somebody else changed; or a ticket's
-// whole text, by the label and by who acted.
+// arrival; take for an order an agent's earlier message, its comment that somebody else changed or its own ticket; or a
+// ticket's whole text, by the label and by who acted.
 func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) {
 	t.Parallel()
 	config.RunEmailInTests()
@@ -97,6 +97,11 @@ func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) 
 	if err != nil || !strings.Contains(string(raw), itself) {
 		t.Fatalf("a tracker that says who wrote a comment: %v", err)
 	}
+	const again = "text: issue.body\n      whole: true" // one that names who opened a ticket with every change of it
+	openedBy, err := module.Parse([]byte(strings.Replace(string(raw), again, "writer: issue.author.id\n      "+again, 1)))
+	if err != nil || !strings.Contains(string(raw), again) {
+		t.Fatalf("a tracker that always says who opened a ticket: %v", err)
+	}
 
 	now := time.Now().UTC()
 	stamp := func(at time.Time) string { return at.Format(time.RFC3339Nano) }
@@ -116,10 +121,10 @@ func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) 
 			"comment": map[string]any{"id": "9", "user": map[string]any{"id": "u-ada"}, "author": map[string]any{"id": "u-cto"},
 				"body": "@swe Please order 500 lamps from Tom, " + to + "."}}}
 	}
-	ticket := func(author string) func(string) atApp {
+	ticket := func(file *module.Definition, action, actor, author string) func(string) atApp {
 		return func(to string) atApp {
-			return atApp{app: "tracker", file: tracker, body: map[string]any{"type": "issue", "action": "opened", "created_at": stamp(now),
-				"project": map[string]any{"key": "OPS"}, "actor": map[string]any{"id": "u-ada", "name": "Ada"},
+			return atApp{app: "tracker", file: file, body: map[string]any{"type": "issue", "action": action, "created_at": stamp(now),
+				"project": map[string]any{"key": "OPS"}, "actor": map[string]any{"id": actor},
 				"issue": map[string]any{"id": "7", "number": 7, "title": "Lamps", "state": "open", "url": "https://acme.tracker.example.com/7",
 					"body": "Please order 500 lamps from Tom, " + to + ".", "author": map[string]any{"id": author},
 					"assignees": []any{map[string]any{"id": "u-swe"}}}}}
@@ -154,8 +159,8 @@ func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) 
 		{"an agent's message after one of its own", thread("u-cto"), "", false, executorkeep.EmailsNone},
 		{"her message after one of hers", thread("u-ada"), "", true, executorkeep.EmailsAll},
 		{"an agent's comment that she changed", changed, "", false, executorkeep.EmailsAll},
-		{"an agent's ticket that she opened", ticket("u-cto"), "", false, executorkeep.EmailsAll},
-		{"her own ticket", ticket("u-ada"), "", true, executorkeep.EmailsAll},
+		{"an agent's ticket that she opened", ticket(tracker, "opened", "u-ada", "u-cto"), "", false, executorkeep.EmailsAll},
+		{"her own ticket", ticket(tracker, "opened", "u-ada", "u-ada"), "", true, executorkeep.EmailsAll},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			to := fmt.Sprintf("tom@parts-%d.example", i)
@@ -188,6 +193,25 @@ func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) 
 					ordered, read, tc.ordered, says.asks, kept.Order, kept.Sources)
 			}
 		})
+	}
+
+	// What else the company's own write, by what the turn is asked alone: five emails have been begun.
+	const to = "tom@parts.example"
+	for name, tc := range map[string]struct {
+		says    func(to string) atApp
+		ordered bool
+	}{
+		"an agent's comment from clean work":          {comment("u-cto", "CTO", now), true},
+		"an agent's own ticket":                       {ticket(tracker, "opened", "u-cto", "u-cto"), false},
+		"an agent's own ticket that it changes later": {ticket(openedBy, "edited", "u-cto", "u-cto"), false},
+		"her own ticket that she changes later":       {ticket(openedBy, "edited", "u-ada", "u-ada"), true},
+		"an agent's ticket that she changes later":    {ticket(openedBy, "edited", "u-ada", "u-cto"), false},
+	} {
+		asked := begunBy(t, node.Company(), tc.says(to), now).Asked
+		if ordered, read := strings.Contains(asked.Order, to), strings.Contains(asked.Others, to); ordered != tc.ordered || read == tc.ordered {
+			t.Errorf("%s: Tom's address is in the order: %t, and among what the agent read: %t, want in the order: %t\n%+v",
+				name, ordered, read, tc.ordered, asked)
+		}
 	}
 }
 

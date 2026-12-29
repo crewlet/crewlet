@@ -639,6 +639,9 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	case r.Chat != nil && !r.Event.Whole:
 		in.Comment = Commented(meta, r.Text, "")
 	}
+	if in.Comment != nil {
+		meta[BodySaidField] = "true"
+	}
 	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
 	// event by what it states alone, and one that says "An issue was closed" and not which
 	// is no use to it.

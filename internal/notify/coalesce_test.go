@@ -423,32 +423,41 @@ func TestTheMergedSalientTextMatchesWhatTheExecutorSees(t *testing.T) {
 // replaced or repeats is not there.
 //
 // Mutation: give each the label of the whole wake, or take every message along; say of one that its actor wrote it
-// by another's actor, by the sender beside one, or where nobody is named.
+// by another's actor, by the sender beside one, or where nobody is named; or that they have just done so by another's
+// mark, or by who wrote it alone.
 func TestEachMessageOfAWakeKeepsItsWriter(t *testing.T) {
 	people := notify.NewRegistry(&org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}}}, nil)
 	if err := people.Register("tracker", "u-ana", "ana"); err != nil {
 		t.Fatal(err)
 	}
 	by := func(who, body, eventType string) types.ExternalNotification {
-		return note(who, body, eventType, func(n *types.ExternalNotification) { n.Metadata[notify.BodyAuthorField] = who })
+		return note(who, body, eventType, func(n *types.ExternalNotification) {
+			n.Metadata[notify.BodyAuthorField] = who
+			if eventType == "comment" {
+				n.Metadata[notify.BodySaidField] = "true"
+			}
+		})
 	}
 	// handed is ana's text on which somebody else has acted.
 	handed := by("u-ana", "The list is there.", "comment")
 	handed.Metadata = map[string]string{notify.BodyAuthorField: "u-ana", notify.ActorField: "u-bo"}
-	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{by("u-ana", "an old description", "issue_updated"), by("u-ana", "+1", "comment"),
-		by("u-tom", "Send me the list.", "comment"), by("u-ana", " +1 ", "comment"), note("u-ana", "Who wrote this?", "comment"), by("u-ana", "", "comment"), handed}, at(0, 1, 2, 3, 4, 5, 6))
+	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{by("u-ana", "an old description", "issue_updated"), by("u-ana", "an older one", "issue_opened"), by("u-ana", "+1", "comment"),
+		by("u-tom", "Send me the list.", "comment"), by("u-ana", " +1 ", "comment"), note("u-ana", "Who wrote this?", "comment"), by("u-ana", "", "comment"), handed}, at(0, 1, 2, 3, 4, 5, 6, 7))
 	said := func(n types.ExternalNotification) (all []string) {
 		for _, m := range notify.SalientMessages(prompts(), n, people, "swe") {
 			who := "another's"
 			if m.ByActor {
 				who = "its own"
 			}
+			if m.Said {
+				who = "just written"
+			}
 			all = append(all, string(m.Label.Trust)+", "+who+": "+m.Text)
 		}
 		return all
 	}
-	if got, want := said(merged), []string{"external, its own: Send me the list.", "colleague, its own: +1", "external, another's: Who wrote this?",
-		"colleague, another's: The list is there."}; !slices.Equal(got, want) {
+	if got, want := said(merged), []string{"colleague, its own: an older one", "external, just written: Send me the list.", "colleague, just written: +1",
+		"external, another's: Who wrote this?", "colleague, another's: The list is there."}; !slices.Equal(got, want) {
 		t.Errorf("the merged wake says %q, want %q", got, want)
 	}
 	// One that came alone says all it has, a description among it.
