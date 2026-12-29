@@ -46,6 +46,7 @@ func TestAnUnseenSignStaysOnlyWhereItChangesWhatIsShown(t *testing.T) {
 
 		{"one picture of two", "👩" + joins + "👧 👩🏽" + joins + "🚀", "", "emoji emoji"},
 		{"one with a sign that is a letter too", "❤" + drawn + joins + "🔥 👩" + joins + "⚕" + drawn, "", "emoji emoji emoji emoji"},
+		{"one with a picture that Go's Unicode doesn't have yet", "👩" + joins + "\U0001faff", "", "emoji"},
 		{"a picture and no other", "👩" + joins + " 👩" + joins + "a =" + joins + "👩 " + joins + "👩", strings.Repeat(joins, 4), ""},
 		{"two pictures joined twice", "👩" + joins + joins + "👧 👩" + parts + "👧", joins + joins + parts, ""},
 		{"signs of mathematics", "=" + joins + "=" + parts + "=|" + joins + "|$" + parts + "$", joins + parts + joins + parts, ""},
