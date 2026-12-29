@@ -108,7 +108,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
 			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
 			"the company's own", "domain", "  Somebody commented. Answer the comment. You were named.\n",
-			"Runs a program beside Crewlet, which can't read your files or secrets", "Makes an account at Acme Tracker for each agent you turn on", "Cancels an agent's token at Acme Tracker once you turn the agent off or replace it",
+			"Runs a program beside Crewlet, which can't read your files or secrets", "Makes an account at Acme Tracker for each agent you turn on", "Cancels an agent's token at Acme Tracker once you turn the agent off or paste another",
 			"Sends you to Acme Tracker to approve each agent", "Install at Acme", "Writes a script for you to run at Acme Tracker, which sets it up\n  Setup script\n  It runs with your own rights there.", "Can be where your company's code lives", trackerDigest, "Lets agents ask to spend money at Acme Tracker\n  An administrator allows each call that does, within the two caps you set",
 			"Can be your company's chat", "Reads threads for your agents", "Can be where your company's tasks are kept",
 			"\nIf you also connect Acme Forms (tracker_forms)\n\nSends requests to\n  forms.example.com\n\nLets agents read with\n  find: Search the forms.\n",

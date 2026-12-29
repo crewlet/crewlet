@@ -41,7 +41,7 @@ var lines = map[Line]string{
 	LineAccounts:   "Makes an account at {app} for each agent you turn on",
 	LineBox:        "Signs each agent's own commands in to {app}",
 	LineGit:        "Signs each agent's git in to",
-	LineEnds:       "Cancels an agent's {token} at {app} once you turn the agent off or replace it",
+	LineEnds:       "Cancels an agent's {token} at {app} once you turn the agent off or paste another",
 	LineRuns:       "Writes a script for you to run at {app}, which sets it up",
 	LineTrips:      "Sends you to {app} to approve each agent",
 	LineSignIn:     "Asks one person to sign in at {app} for the whole company",

@@ -284,26 +284,26 @@ test("a search reads every word against the titles, the summaries, the maker and
 // which. Mutation: match inside words, or leave out `by`.
 test("a search finds the start of a word, names first, and says which product it found", () => {
   const offers = [
-    { key: "slack", category: "chat", title: "Slack", summary: "Threads and channels" },
+    { key: "lounge", category: "chat", title: "Lounge", summary: "Threads and channels" },
     { key: "crm", category: "work", title: "Desk", summary: "Keeps the ads you ran" },
     {
-      key: "google",
+      key: "acme",
       category: "cloud",
-      title: "Google Cloud",
+      title: "Acme Cloud",
       summary: "Projects",
       products: [
-        { title: "Google Ads", summary: "Campaigns", category: "advertising" },
-        { title: "Google Play", summary: "Releases", category: "mobile" },
+        { title: "Acme Ads", summary: "Campaigns", category: "advertising" },
+        { title: "Acme Play", summary: "Releases", category: "mobile" },
       ],
     },
-    { key: "apple", category: "advertising", title: "Apple Ads", summary: "Campaigns" },
+    { key: "orchard", category: "advertising", title: "Orchard Ads", summary: "Campaigns" },
   ].map((o) => ({ ...o, href: "", mark: null }));
   const said = (words: string) =>
     found(offers, words, "").map((o) => (o.by ? `${o.key}: ${o.by}` : o.key));
-  expect(said("ads")).toEqual(["google: Google Ads", "apple", "crm"]);
-  expect(said("google play")).toEqual(["google: Google Play"]);
-  expect(said("google")).toEqual(["google"]);
-  expect(said("releases")).toEqual(["google: Google Play"]);
+  expect(said("ads")).toEqual(["acme: Acme Ads", "orchard", "crm"]);
+  expect(said("acme play")).toEqual(["acme: Acme Play"]);
+  expect(said("acme")).toEqual(["acme"]);
+  expect(said("releases")).toEqual(["acme: Acme Play"]);
   expect(said("monitoring")).toEqual([]);
 });
 
@@ -387,7 +387,7 @@ test("an install says in a line each what it asks for", async () => {
     "Can be where your company's tasks are kept",
     "Can be where your company's pages are kept",
     "Makes an account at Stripe for each agent you turn on",
-    "Cancels an agent's token at Stripe once you turn the agent off or replace it",
+    "Cancels an agent's token at Stripe once you turn the agent off or paste another",
     "Signs each agent's own commands in to Stripe",
     "Signs each agent's git in to git.stripe.example.com",
     "Adds what you have at Stripe to the Atlas page",

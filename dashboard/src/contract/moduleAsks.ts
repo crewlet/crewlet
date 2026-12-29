@@ -11,7 +11,7 @@ export const ASK_LINES = {
   accounts: "Makes an account at {app} for each agent you turn on",
   box: "Signs each agent's own commands in to {app}",
   git: "Signs each agent's git in to",
-  ends: "Cancels an agent's {token} at {app} once you turn the agent off or replace it",
+  ends: "Cancels an agent's {token} at {app} once you turn the agent off or paste another",
   runs: "Writes a script for you to run at {app}, which sets it up",
   trips: "Sends you to {app} to approve each agent",
   sign_in: "Asks one person to sign in at {app} for the whole company",

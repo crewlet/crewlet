@@ -57,7 +57,7 @@ func TestWhatAnAgentSignsInWithIsCalledByItsLabel(t *testing.T) {
 		{own("API key"), "API key"},
 		{own("Access key", "Secret key"), "token"},
 	} {
-		want := "Cancels an agent's " + c.want + " at Acme once you turn the agent off or replace it"
+		want := "Cancels an agent's " + c.want + " at Acme once you turn the agent off or paste another"
 		if got := c.asks.Says(LineEnds, "Acme"); got != want {
 			t.Errorf("it says %q, want %q", got, want)
 		}
