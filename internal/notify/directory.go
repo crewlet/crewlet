@@ -220,9 +220,6 @@ func ReadStanding(ctx context.Context, dir Directory) (Standing, error) {
 // opposed to the chart-only zero value.
 func (s Standing) Consulted() bool { return s.consulted }
 
-// Unread reports whether this is [Unread]'s fail-closed reading.
-func (s Standing) Unread() bool { return s.unread }
-
 // Withheld is every BINDING that withholds its seat, by the seat identity it
 // names, sorted. [Standing.Seats] is the same reading in terms of an organization's
 // seats.

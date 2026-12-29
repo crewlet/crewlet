@@ -23,9 +23,8 @@
 //
 // # Places are shortcuts
 //
-// A [Place] is a root plus a declared tail, with the page's own words. A
-// path that equals a place's tail is labelled with that place's words, so a
-// declared page and a composed one read apart.
+// A [Place] is a root alone, opened with no path, under the page's own words,
+// so a declared page and a composed one read apart.
 //
 // # The file is the vendor's table
 //
@@ -67,15 +66,12 @@ type Root struct {
 	Deny []string
 }
 
-// Place is a shortcut: a declared tail under a root, with the page's words.
+// Place is a shortcut: a root with no path, under the page's words.
 type Place struct {
 	// ID names the place within its vendor ("users").
 	ID string
-	// Root is the root the place is under.
+	// Root is the root the place opens.
 	Root string
-	// Tail is the path under the root, "" for the root itself. Being
-	// declared, it may carry a fixed query ("?to=/:account/api-tokens").
-	Tail string
 	// Label is the place in the vendor's own words, outermost first; a part
 	// may hold one of its root's parameters.
 	Label []string
@@ -100,7 +96,7 @@ type Vendor struct {
 	Params map[string]Param
 	// Roots are the vendor's roots, its home first.
 	Roots []Root
-	// Places are labelled shortcuts, each a root plus a fixed tail.
+	// Places are labelled shortcuts, each a root alone.
 	Places []Place
 	// Deny are tail prefixes refused: sign-in, consent, install, download and
 	// off-host redirects. A `*` segment matches any one segment.
@@ -266,8 +262,8 @@ func deniedIn(deny, segments []string, from int) bool {
 }
 
 // Resolve is the page t names, built from the company's values: a shortcut,
-// or a root extended by a path held to the tail grammar and v's deny list.
-// A path that equals a shortcut's tail is labelled with that shortcut's words.
+// or a root extended by a path held to the tail grammar and v's deny list. A
+// root named with no path is labelled with its shortcut's words, if it has one.
 func (v Vendor) Resolve(t Target, values Values) (Link, error) {
 	var (
 		place Place
@@ -280,7 +276,7 @@ func (v Vendor) Resolve(t Target, values Values) (Link, error) {
 			return Link{}, fmt.Errorf("%w: %s has no shortcut %q; its shortcuts are %s", ErrUnknown, v.Kind,
 				t.Place, words.Or(v.PlaceIDs()))
 		}
-		place, tail = p, p.Tail
+		place, tail = p, ""
 	default:
 		root, ok := v.Root(t.Root)
 		if !ok {
@@ -295,9 +291,7 @@ func (v Vendor) Resolve(t Target, values Values) (Link, error) {
 		if err := CheckPath(tail); err != nil {
 			return Link{}, err
 		}
-		if i := slices.IndexFunc(v.Places, func(p Place) bool {
-			return p.Root == root.ID && strings.EqualFold(p.Tail, tail)
-		}); i >= 0 {
+		if i := slices.IndexFunc(v.Places, func(p Place) bool { return p.Root == root.ID }); i >= 0 && tail == "" {
 			place = v.Places[i]
 		}
 	}
@@ -325,7 +319,7 @@ func (v Vendor) Resolve(t Target, values Values) (Link, error) {
 	link := Link{Kind: v.Kind, Root: root.ID, Path: tail, URL: address, Which: chosen[root.Which],
 		Host: u.Host}
 	if place.ID != "" {
-		link.Place, link.Declared, link.Path = place.ID, true, place.Tail
+		link.Place, link.Declared = place.ID, true
 		link.Label = fillLabel(place.Label, chosen)
 	} else {
 		link.Label = append(fillLabel(root.Label, chosen), splitPath(tail)...)
@@ -432,8 +426,7 @@ var hostName = sync.OnceValue(func() *regexp.Regexp {
 })
 
 // fill is template extended by tail, each parameter's value escaped for
-// where it stands, held to https and v's hosts. A tail may carry a declared
-// query, which joins the root's.
+// where it stands, held to https and v's hosts.
 func (v Vendor) fill(template, tail string, values map[string]string) (string, error) {
 	scheme, rest, _ := strings.Cut(template, "://")
 	host, after, _ := strings.Cut(rest, "/")
@@ -443,14 +436,13 @@ func (v Vendor) fill(template, tail string, values map[string]string) (string, e
 			return escape(values[m[1:len(m)-1]])
 		})
 	}
-	tailPath, tailQuery, _ := strings.Cut(tail, "?")
 	built := sub(path, escapeSegments)
-	if tailPath != "" {
+	if tail != "" {
 		built = strings.TrimSuffix(built, "/")
 		if built != "" {
 			built += "/"
 		}
-		built += tailPath
+		built += tail
 	}
 	front := sub(host, inHost)
 	// A PART OF DOTS IS A STEP UP THE PATH, to a page nobody declared.
@@ -461,11 +453,7 @@ func (v Vendor) fill(template, tail string, values map[string]string) (string, e
 	if built != "" || strings.HasSuffix(strings.SplitN(rest, "?", 2)[0], "/") {
 		address += "/" + built
 	}
-	q := sub(query, url.QueryEscape)
-	if tailQuery != "" {
-		q = strings.TrimPrefix(q+"&"+tailQuery, "&")
-	}
-	if q != "" {
+	if q := sub(query, url.QueryEscape); q != "" {
 		address += "?" + q
 	}
 	u, err := url.Parse(address)
@@ -555,7 +543,7 @@ func (v Vendor) Built(values Values) []Link {
 	}
 	for _, p := range v.Places {
 		r, _ := v.Root(p.Root)
-		if r.ID == v.Home().ID && p.Tail == "" {
+		if r.ID == v.Home().ID {
 			continue // the home, which is there
 		}
 		if r.Which == "" {

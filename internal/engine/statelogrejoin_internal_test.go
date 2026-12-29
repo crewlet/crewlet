@@ -309,6 +309,13 @@ func (r *refusingPositions) Positions(ctx context.Context) ([]coord.NodePosition
 	return r.fleetRegister.Positions(ctx)
 }
 
+func (r *refusingPositions) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if r.armed.Load() {
+		return nil, nil, errPositionsRefused
+	}
+	return r.fleetRegister.ReadablePositions(ctx)
+}
+
 func (r *refusingPositions) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
 	if r.own.Load() {
 		return coord.NodePositions{}, false, errPositionsRefused

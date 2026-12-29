@@ -27,7 +27,7 @@ var (
 
 	// ErrInvalidHandle reports an explicit handle outside [a-z0-9][a-z0-9-]*.
 	//
-	// Handles flow into inbox topic names, plus-addressed emails and
+	// Handles flow into inbox topic names, a commit's author address and
 	// external-id registration, which rejects a malformed handle at engine
 	// start. Failing at config time with the slugified suggestion beats
 	// failing during boot.

@@ -11,10 +11,10 @@ import (
 // from validateAdmission, and the header sign-in passes.
 func TestARemoteServerIsRefusedWithoutARequiredHeaderNothingSends(t *testing.T) {
 	t.Parallel()
-	rovo := "name: Acme\nmcp_servers:\n  - {name: rovo, transport: http, url: \"https://mcp.atlassian.com/v1/mcp\""
-	mustCompany(t, rovo+", headers: {Authorization: \"Basic ${ROVO}\"}}\n")
-	mustCompany(t, rovo+", oauth: {client: dcr}}\n")
-	err := rejects(t, rovo+", headers: {X-Team: edge}}\n", "mcp_servers[0].headers.Authorization")
+	linear := "name: Acme\nmcp_servers:\n  - {name: linear, transport: http, url: \"https://mcp.linear.app/mcp\""
+	mustCompany(t, linear+", headers: {Authorization: \"Bearer ${LINEAR}\"}}\n")
+	mustCompany(t, linear+", oauth: {client: dcr}}\n")
+	err := rejects(t, linear+", headers: {X-Team: edge}}\n", "mcp_servers[0].headers.Authorization")
 	said := Problems(err)
 	if !errors.Is(err, ErrMissing) || len(said) != 1 || !strings.Contains(said[0].Said, "needs Authorization") {
 		t.Errorf("a header sign-in without the header it needs: %v (the person is told %+v)", err, said)
@@ -33,16 +33,16 @@ roles:
   - name: Ops
     handle: ops
     mcp_env:
-      rovo: {Authorization: "Basic ${OPS_ROVO}"}
+      linear: {Authorization: "Bearer ${OPS_LINEAR}"}
   - name: Dev
     handle: dev
 ` + second + `
 mcp_servers:
-  - {name: rovo, transport: http, url: "https://mcp.atlassian.com/v1/mcp", shared: false, access: {seats: [ops, dev]}}
+  - {name: linear, transport: http, url: "https://mcp.linear.app/mcp", shared: false, access: {seats: [ops, dev]}}
 `
 	}
 	mustCompany(t, doc(""))
-	none := strings.Replace(doc(""), "    mcp_env:\n      rovo: {Authorization: \"Basic ${OPS_ROVO}\"}\n", "", 1)
+	none := strings.Replace(doc(""), "    mcp_env:\n      linear: {Authorization: \"Bearer ${OPS_LINEAR}\"}\n", "", 1)
 	rejects(t, none, "mcp_servers[0].headers.Authorization")
 	mustCompany(t, strings.Replace(none, "access: {seats: [ops, dev]}", "access: {seats: []}", 1))
 }
