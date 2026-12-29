@@ -72,9 +72,9 @@ webhook:
 tools:
   find_ticket:
     about: Find a ticket.
-    args: {words: {about: Words of it}}
+    args: {words: {about: Words of it}, state: {about: Its state, optional: true}}
     get: https://{company.region}.desk.example.com/v1/search
-    query: {q: "{args.words}", team: "{company.team}"}
+    query: {q: "{args.words}", team: "{company.team}", state: "{args.state}"}
     answer: {found: "[].subject"}
   refund:
     about: Refund an order.
@@ -123,6 +123,12 @@ func TestACallIsShownAsItWouldGoOut(t *testing.T) {
 		"Authorization: Bearer {agent.token}", "No answer was given", "whether Acme Desk takes the request")
 	if strings.Contains(shown, "The agent reads") {
 		t.Errorf("without a recorded answer it shows one:\n%s", shown)
+	}
+
+	// An argument of null is one that the agent left out, as on a node.
+	c.Args["state"] = nil
+	if again := called(t, c); again != shown {
+		t.Errorf("with an argument of null it shows\n%s", again)
 	}
 
 	c.Answer = []byte("HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200 \r\ncontent-type: application/json\r\n\r\n" +

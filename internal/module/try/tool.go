@@ -71,6 +71,7 @@ func (c Call) Show(ctx context.Context, w io.Writer, d *module.Definition) error
 	if _, says := args[module.AskReason]; def.Asks != nil && !says {
 		args[module.AskReason] = noReason
 	}
+	args = tools.ArgsOf(a.tool, false, args).Map()
 	if faults := tools.CheckArgs(a.tool.Name(), a.tool.Parameters(), def.Given(args)); len(faults) > 0 {
 		var why []string
 		for _, f := range faults {
@@ -208,7 +209,7 @@ func (a *app) show(ctx context.Context, w io.Writer, args map[string]any) error 
 	if a.def.Asks != nil {
 		ctx = tools.WithApproval(ctx, tools.Approval{By: "administrator", HeldID: "try", Binding: binding})
 	}
-	read, err := a.tool.CallForTurn(ctx, a.turn, args)
+	read, err := a.call(ctx, args)
 	if err != nil {
 		return err
 	}
@@ -218,6 +219,12 @@ func (a *app) show(ctx context.Context, w io.Writer, args map[string]any) error 
 	}
 	fmt.Fprintf(w, "\n%s:\n%s\n\nNot shown: %s\n", how, read.Output, last)
 	return nil
+}
+
+// call makes the call as a run of the agent's does.
+func (a *app) call(ctx context.Context, args map[string]any) (tools.Result, error) {
+	read, _, err := tools.Invoke(ctx, tools.Invocation{Name: a.tool.Name(), Tool: a.tool, Args: tools.ArgsOf(a.tool, false, args), AsSeat: true, Turn: a.turn, Where: "try"})
+	return read, err
 }
 
 func headersOf(h map[string]string) func(func(string) bool) {
