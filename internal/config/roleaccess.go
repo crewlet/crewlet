@@ -31,7 +31,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"jira", "confluence", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return []string{"jira", "confluence", "google_cloud", "ssh"}
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -57,9 +57,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 			return "hosts", in.SSH.Hosts
 		}
 	}
-	if s := r.growthSeatOf(lane); s != nil {
-		return s.seatScopeKey(), s.SeatAccess().Scope
-	}
 	if part, ok := in.Connections[lane]; ok {
 		return "scope", part.Scope
 	}
@@ -71,13 +68,12 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 // vendor declares the same (seataccess.LaneSpec.ScopeRequired), and a test
 // holds the two equal.
 func SeatScopeRequired(lane string) bool {
-	return slices.Contains(scopeRequiredLanes, lane) || isGrowthSeat(lane)
+	return slices.Contains(scopeRequiredLanes, lane)
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
 // Google Cloud's, whose roles are granted per project and so on none without
-// one, and SSH's, whose certificates name one principal per host. Every growth
-// product's is required too: its engine refuses a call outside the seat's scope.
+// one, and SSH's, whose certificates name one principal per host.
 var scopeRequiredLanes = []string{"google_cloud", "ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
@@ -149,9 +145,6 @@ func (r *Role) seatEnabledField(lane string) **bool {
 		if in.SSH != nil {
 			return &in.SSH.Enabled
 		}
-	}
-	if s := r.growthSeatOf(lane); s != nil {
-		return s.seatEnabled()
 	}
 	return nil
 }

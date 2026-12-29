@@ -733,6 +733,7 @@ func fakeGate(wrote *gateWrites, unread error) (*NodeGate, []gateLog) {
 	return &NodeGate{
 		seen:         func(context.Context, string) (statelog.NodeSeen, error) { return statelog.NodeSeen{}, unread },
 		readmissible: func(context.Context, string) error { return nil },
+		staysOut:     func(context.Context, string) error { return nil },
 		publishing:   normalMode.appends,
 		logs:         logs,
 	}, logs
@@ -783,7 +784,7 @@ func recordingGate(t *testing.T, e *Engine, back *Backends) (*NodeGate, []gateLo
 	t.Helper()
 	s := e.core.Load().log
 	g := &NodeGate{seen: e.core.Load().gate.seen, readmissible: e.core.Load().gate.readmissible,
-		publishing: e.core.Load().gate.publishing}
+		staysOut: e.core.Load().gate.staysOut, publishing: e.core.Load().gate.publishing}
 	recs := map[string]*recorder{}
 	var logs []gateLog
 	for _, running := range identityLogs(t, s) {

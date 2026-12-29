@@ -1446,8 +1446,6 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 		"atlassian": "connected",
 		// Configured, a pass converges it, and it has not reported yet.
 		"ssh": "not_connected",
-		// Nothing configured.
-		"google_play": "not_in_use",
 	} {
 		if got := tools[key]["state"]; got != state {
 			t.Errorf("%s rolled up as %v, want %s (%v)", key, got, state, tools[key])
@@ -1455,6 +1453,17 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	if got := tools["google_cloud"]["label"]; got != "Credential expiring" {
 		t.Errorf("google_cloud's label = %v, want the expiry named", got)
+	}
+
+	// NOTHING CONFIGURED is a state of its own, for every tool.
+	bare := company(t)
+	bare.Integrations = config.Integrations{}
+	body = asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, bare)},
+		"integrations", nil))
+	for _, tool := range rowsOf(t, body["tools"]) {
+		if tool["state"] != "not_in_use" {
+			t.Errorf("with nothing configured %v rolled up as %v, want not_in_use", tool["key"], tool["state"])
+		}
 	}
 }
 
@@ -2526,9 +2535,7 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.Confluence = &config.Confluence{}
 	cfg.Integrations.Atlassian = &config.Atlassian{OrgID: "acme"}
 	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
-	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
-	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
@@ -3200,6 +3207,49 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 	}
 
 	if said, err := ask(awayNodes{err: errors.New("the store is down")}); err == nil {
+		t.Errorf("a record nobody could read answered %v", said)
+	}
+}
+
+// removedNodes is every removal of a node, or why nobody can say.
+type removedNodes struct {
+	removals []engine.NodeRemovalView
+	err      error
+}
+
+func (r removedNodes) All(context.Context) ([]engine.NodeRemovalView, error) {
+	return r.removals, r.err
+}
+
+// THE FLEET SAYS WHICH NODES SOMEBODY REMOVED and how far each is, and that nobody did, which is a list with nothing in it. FAILING TO
+// READ THEM FAILS THE ANSWER, or a node that is on its way out reads as one that only stopped.
+//
+// Mutation: drop `removals` where it is empty; answer a record nobody could read as an empty one.
+func TestTheFleetSaysWhichNodesWereRemoved(t *testing.T) {
+	t.Parallel()
+	ask := func(removed removedNodes) (any, error) {
+		r := queries.NewRegistry()
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases(),
+			NodeID: "node-a", Company: companySource(t, company(t)), NodeRemovals: removed})
+		return r.Answer(everyGrant(t), "fleet", nil)
+	}
+	moving := engine.NodeRemovalView{Node: "node-b", Step: coord.RemovalMoves, By: "ada", ByKind: iam.ActorHuman, At: pinned, Copies: 4,
+		Since: pinned, Waits: "node-c has too little room", Unless: coord.LosesRoles}
+	for _, removals := range [][]engine.NodeRemovalView{{}, {moving, {Node: "node-d", Step: coord.RemovalOut, At: pinned, Since: pinned}}} {
+		said, err := ask(removedNodes{removals: removals})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rowsOf(t, asMap(t, said)["removals"])
+		if len(rows) != len(removals) {
+			t.Fatalf("the fleet says %v were removed, want %d nodes", rows, len(removals))
+		}
+		if len(rows) > 0 && (rows[0]["node"] != "node-b" || rows[0]["step"] != "moving" || rows[0]["copies"] != 4.0 ||
+			rows[0]["waits"] != "node-c has too little room" || rows[0]["unless"] != "without_roles" || rows[1]["step"] != "out") {
+			t.Errorf("the fleet says %v were removed, want them as the engine says them, in its order", rows)
+		}
+	}
+	if said, err := ask(removedNodes{err: errors.New("the store is down")}); err == nil {
 		t.Errorf("a record nobody could read answered %v", said)
 	}
 }

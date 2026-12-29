@@ -1168,9 +1168,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return false
 	}
 	in := c.Integrations
-	if slices.Contains(growthBlockKeys(), surface) {
-		return in.growthBlock(surface) != nil
-	}
 	switch surface {
 	case "jira":
 		return in.Jira != nil

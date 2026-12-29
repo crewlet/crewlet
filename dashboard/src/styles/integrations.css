@@ -720,7 +720,7 @@ details > summary.int-summary::-webkit-details-marker {
   border-color: var(--color-text-muted);
 }
 
-/* A connection's products, Google's or a module's: a row each, its control at the row's end. */
+/* An installed app's products: a row each, its control at the row's end. */
 .int-products {
   list-style: none;
   margin: 0;
@@ -738,15 +738,6 @@ details > summary.int-summary::-webkit-details-marker {
 }
 .int-product + .int-product {
   border-top: 1px solid var(--color-edge-hairline);
-}
-.int-product--preview {
-  grid-template-columns: auto minmax(0, 1fr);
-}
-.int-product[data-focused] {
-  background: var(--color-surface-hover);
-}
-.int-product-mark {
-  margin-top: 2px;
 }
 .int-product-main {
   display: flex;
@@ -772,44 +763,6 @@ a.int-product-name:hover {
   align-items: center;
   min-height: 24px;
 }
-/* A product's next step, under its state, on the inset a step is drawn on. */
-.int-google-next {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  margin-top: var(--spacing-2);
-  padding: var(--spacing-3);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-inset);
-}
-.int-google-next > p {
-  margin: 0;
-}
-.int-google-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-3);
-}
-.int-google-lead {
-  margin: 0 0 var(--spacing-3);
-}
-.int-google-reader {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-1);
-}
-.int-google-disconnect {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-3);
-  margin-top: var(--spacing-4);
-}
-.int-google-disconnect > p {
-  margin: 0;
-}
-
 /* On a phone the switch keeps the name's end, and the words take the width under it. */
 @media (width < 640px) {
   .int-product {

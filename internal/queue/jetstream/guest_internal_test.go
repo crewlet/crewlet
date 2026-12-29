@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestAGuestIsNoPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	system, leave, err := JoinToAsk(t.Context(), cfg)
+	system, leave, err := joinToAsk(t.Context(), cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,4 +232,40 @@ type askedOnly struct {
 
 func (a askedOnly) AccountInfo(ctx context.Context) (*jetstream.AccountInfo, error) {
 	return nil, a.ask(ctx)
+}
+
+// NOBODY WAITS FOR A FLEET THAT ISN'T THERE: a member asks whether it may join only where another one listens, and where none does it finds
+// that out at once, whatever its peers are called.
+//
+// Mutations: take one that refuses for one that listens; wait for every peer although one listens.
+func TestAMemberAsksOnlyWhereAnotherListens(t *testing.T) {
+	t.Parallel()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	gone, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	down := "nats://" + gone.Addr().String()
+	if err := gone.Close(); err != nil {
+		t.Fatal(err)
+	}
+	up := "nats://" + listener.Addr().String()
+	for name, tc := range map[string]struct {
+		peers   []string
+		listens bool
+	}{
+		"nobody is named":              {},
+		"one that is down":             {peers: []string{down}},
+		"one that can't be an address": {peers: []string{"nats://[::1"}},
+		"one that is up":               {peers: []string{up}, listens: true},
+		"one of them is up":            {peers: []string{down, " " + up}, listens: true},
+	} {
+		if got := anyListens(t.Context(), tc.peers); got != tc.listens {
+			t.Errorf("%s: somebody listens: %v, want %v", name, got, tc.listens)
+		}
+	}
 }

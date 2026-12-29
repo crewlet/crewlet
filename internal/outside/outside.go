@@ -96,15 +96,12 @@ type Param struct {
 	// company configured (a self-hosted server); it fills an address's host
 	// and joins the vendor's hosts for that company.
 	Host bool
-	// Pair, where set, is the parameter this one's values stand beside,
-	// index for index: the value taken is the one beside Pair's chosen value.
-	Pair string
 }
 
 // Vendor is one integration's roots, shortcuts, the hosts they open, and
 // where its values come from.
 type Vendor struct {
-	// Kind is the integration's kind ("google_play").
+	// Kind is the integration's kind ("google_cloud").
 	Kind string
 	// Names are what the vendor is called in prose, beside its home's label and
 	// [consoleNames].
@@ -373,20 +370,8 @@ func fillLabel(label []string, chosen map[string]string) []string {
 // held to its grammar.
 func (v Vendor) choose(r Root, values Values, which string) (map[string]string, error) {
 	chosen := map[string]string{}
-	params := ParamsOf(r)
-	// A PAIRED VALUE IS TAKEN LAST, beside the value its pair chose.
-	slices.SortStableFunc(params, func(a, b string) int {
-		return cmpBool(v.Params[a].Pair != "", v.Params[b].Pair != "")
-	})
-	for _, param := range params {
+	for _, param := range ParamsOf(r) {
 		have := values[param]
-		if pair := v.Params[param].Pair; pair != "" {
-			i := slices.Index(values[pair], chosen[pair])
-			if i < 0 || i >= len(have) {
-				return nil, fmt.Errorf("%w: %s %s takes %s beside %s", ErrNoValue, v.Kind, r.ID, said(param), said(pair))
-			}
-			have = have[i : i+1]
-		}
 		var value string
 		switch {
 		case param == r.Which && which != "":
@@ -414,16 +399,6 @@ func (v Vendor) choose(r Root, values Values, which string) (map[string]string, 
 // said is a parameter as a reader names it: a module's `company.account` is its
 // account.
 func said(param string) string { return param[strings.LastIndexByte(param, '.')+1:] }
-
-func cmpBool(a, b bool) int {
-	switch {
-	case a == b:
-		return 0
-	case a:
-		return 1
-	}
-	return -1
-}
 
 // check holds value to the parameter's grammar.
 func (g Param) check(value string) error {

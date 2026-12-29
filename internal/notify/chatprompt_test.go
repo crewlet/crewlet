@@ -13,7 +13,7 @@ var chatPrompt = notify.ChatPrompt{
 	Backend: "chat", Label: "Chat",
 	Address: notify.AddressRule{
 		DirectKinds: []string{"D", "G"},
-		Follows:     notify.AddressingFollows(),
+		Follows:     []notify.FollowReason{notify.FollowMention},
 	},
 	Collectives: "`@all` / `@channel` / `@here`",
 	SelfReference: func(m map[string]string) string {
@@ -23,12 +23,6 @@ var chatPrompt = notify.ChatPrompt{
 		return ""
 	},
 	MentionHint: func(map[string]string) string { return "**Mentions:** write `@username`." },
-	IdentityNote: func(m map[string]string) string {
-		if id := m["bot_user_id"]; id != "" {
-			return "Your id is `" + id + "`."
-		}
-		return ""
-	},
 }
 
 // direct builds one message's metadata in a direct conversation, and shared
@@ -57,7 +51,7 @@ func chatNote(mutate func(map[string]string)) notify.Inbound {
 	m := map[string]string{
 		"transport": "chat", "channel": "C1", "ts": "p1",
 		"channel_type": "O", "user": "u-ana",
-		"bot_username": "agent-swe", "bot_user_id": "bot-1",
+		"bot_username":        "agent-swe",
 		notify.RecipientField: "swe",
 	}
 	if mutate != nil {
@@ -75,7 +69,6 @@ func TestTheChatPromptCarriesTheTriageRules(t *testing.T) {
 	for _, want := range []string{
 		"A Chat message was posted by **ana**",
 		"Your handle is `swe`",
-		"Your id is `bot-1`",
 		"## Triage",
 		"`@agent-swe` or `swe`",
 		"`@all` / `@channel` / `@here`",
@@ -216,7 +209,6 @@ func TestAThreadReplyGetsTheThreadBlock(t *testing.T) {
 func TestAnUnresolvedIdentityStillReads(t *testing.T) {
 	bare := chatNote(func(m map[string]string) {
 		delete(m, "bot_username")
-		delete(m, "bot_user_id")
 		m["thread_ts"] = "root-1"
 	})
 
@@ -524,16 +516,10 @@ func TestADirectConversationIsRecognised(t *testing.T) {
 			t.Errorf("%q is read as direct", kind)
 		}
 	}
-	// A backend WITH a meaningful prefix uses it as the fallback.
-	prefixed := chatPrompt
-	prefixed.Address.DMPrefix = "D"
-	if !prefixed.Address.IsDirect(map[string]string{notify.ChannelField: "D0123"}) {
-		t.Fatal("the prefix fallback did not fire")
-	}
-	// And a backend with opaque ids must not: it would mark arbitrary
-	// public channels as direct messages.
+	// An id is opaque: read for its spelling, it would mark arbitrary public
+	// channels as direct messages.
 	if chatPrompt.Address.IsDirect(map[string]string{notify.ChannelField: "D0123"}) {
-		t.Fatal("a prefix-less backend used a prefix anyway")
+		t.Fatal("a channel's id was read for whether it is direct")
 	}
 }
 

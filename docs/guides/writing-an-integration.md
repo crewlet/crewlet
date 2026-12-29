@@ -117,6 +117,7 @@ Say in `agent.leaves` what stays at the app of an agent that is turned off. If a
 - **`id` is the app's own id of the event**, the same in every try and at every address. An id of the delivery makes each try a new event.
 - **`at` is when the event happened**, never when the ticket was opened: an old ticket's new comment is news.
 - **`by` is who acted.** An agent isn't woken by what it did itself. A build that it started and that failed is news to it all the same: `tell_author: true`.
+- **A failed check names its `commit`**, by the whole id. An agent can be at work in several runs, and the one that made the commit is the one to correct it.
 - **`about` is an id that stays**, not a title. Events about one thing are handled together.
 - **An edit wakes only whom it newly names**: `except` takes the path to who was named before, and `when: {changes.body: {present: true}}` leaves out an edit of something else.
 - **A mention is written as the app writes it.** `"@{account}"` holds the account's name, `"<@{id}>"` its id.

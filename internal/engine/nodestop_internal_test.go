@@ -212,8 +212,8 @@ func TestOnlyAStopWaitsForWhatIsInItsBoxes(t *testing.T) {
 	}{
 		"a restart":                    {goes: goesFor{reason: coord.AwayRestart}, jobs: works, beside: true},
 		"a stop":                       {goes: goesFor{reason: coord.AwayStop}, jobs: works, beside: true, holds: "still works"},
-		"a forced stop":                {goes: goesFor{reason: coord.AwayStop, forced: true}, jobs: works, holds: "still works"},
-		"a stop that waits for nobody": {goes: goesFor{reason: coord.AwayStop, hurried: true}, jobs: works},
+		"a forced stop":                {goes: goesFor{reason: coord.AwayStop, unjudged: true}, jobs: works, holds: "still works"},
+		"a stop that waits for nobody": {goes: goesFor{reason: coord.AwayStop, unjudged: true, endsWork: true}, jobs: works},
 		"a stop with nothing in them":  {goes: goesFor{reason: coord.AwayStop}, beside: true},
 		"a stop of the only node":      {goes: goesFor{reason: coord.AwayStop}, holds: "no other node takes work"},
 	} {
@@ -315,7 +315,7 @@ func TestTheCompanyGoesOnWithoutANodeWhereOthersDoItsWork(t *testing.T) {
 			if tc.company != nil {
 				e.epoch.current.Store(tc.company)
 			}
-			err := e.rolesSpare(t.Context())
+			err := e.rolesSpare(t.Context(), false)
 			if tc.needs == nil {
 				if err != nil {
 					t.Errorf("the company can't go on without the node: %v", err)
@@ -329,6 +329,48 @@ func TestTheCompanyGoesOnWithoutANodeWhereOthersDoItsWork(t *testing.T) {
 			slices.Sort(needs.Roles)
 			if !slices.Equal(needs.Roles, tc.needs.Roles) || needs.Why() != tc.why {
 				t.Errorf("it needs %v: %s, want %v: %s", needs.Roles, needs.Why(), tc.needs.Roles, tc.why)
+			}
+		})
+	}
+}
+
+// WHAT A NODE GOES WITHOUT FOR GOOD IS EACH ROLE THAT ITS REMOVAL GIVES UP, and no other that the company needs by the time it goes. No other
+// stop goes without any, and a removal that can't be read may have given up none.
+//
+// Mutations: take one role given up for all of them; go without it for any stop; take a record that can't be read for one that gives up nothing.
+func TestANodeGoesWithoutTheRolesThatItsRemovalGivesUp(t *testing.T) {
+	t.Parallel()
+	const data, seats, workers, gitlet = placement.RoleData, placement.RoleSeats, placement.RoleWorkers, placement.RoleGitlet
+	for name, tc := range map[string]struct {
+		gives  string
+		stops  bool // and may come back
+		unread bool
+		needs  []placement.NodeRole
+	}{
+		"nothing given up":          {needs: []placement.NodeRole{gitlet, seats}},
+		"one of two":                {gives: "gitlet", needs: []placement.NodeRole{seats}},
+		"both":                      {gives: "gitlet,seats"},
+		"both, by any other stop":   {gives: "gitlet,seats", stops: true, needs: []placement.NodeRole{gitlet, seats}},
+		"both, which can't be read": {gives: "gitlet,seats", unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := besideNodeA(t, placement.Roles(data, seats, workers, gitlet), []placement.NodeProfile{{ID: "node-b", Roles: placement.Roles(data, workers)}})
+			e.epoch.current.Store(&Company{Config: &config.Company{Code: config.Code{Backend: config.CodeGitlet}}})
+			asksFor(t, e.backends.Fleet, func(is *coord.NodeRemoval) { is.WithoutRoles = tc.gives }, "node-a")
+			if tc.unread {
+				e.backends.Fleet = &removalStore{fleetStore: e.backends.Fleet.(*fleetStore), unread: errStoreDown}
+			}
+			err := e.rolesSpare(t.Context(), !tc.stops)
+			if tc.unread {
+				if !errors.Is(err, errStoreDown) {
+					t.Errorf("it ends with %v, want what failed", err)
+				}
+				return
+			}
+			needs, is := errors.AsType[*RolesNeedNode](err)
+			if is != (tc.needs != nil) || is && !slices.Equal(needs.Roles, tc.needs) || !is && err != nil {
+				t.Errorf("the company needs it: %v, want for %v", err, tc.needs)
 			}
 		})
 	}
@@ -367,7 +409,7 @@ func TestAFleetThatCannotBeReadSparesNobody(t *testing.T) {
 	t.Parallel()
 	e := besideNodeA(t, nil, nil)
 	e.backends.Coord = unlistedLeases{e.backends.Coord}
-	err := e.rolesSpare(t.Context())
+	err := e.rolesSpare(t.Context(), false)
 	if _, needed := errors.AsType[*RolesNeedNode](err); needed || !errors.Is(err, errStoreDown) {
 		t.Errorf("whether the company needs the node is answered %v, want what failed", err)
 	}

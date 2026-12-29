@@ -15,10 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -179,65 +177,6 @@ func TestWithdrawAskDescribesOnlyWhatItsSeatHas(t *testing.T) {
 		got := callFor(t, tool, turnFor(t, "agent-cto"), map[string]any{"reason": "the work moved on"})
 		if !got.Failed || !strings.Contains(got.Output, c.needs) {
 			t.Errorf("%s: a call naming neither answered %q, want %q", name, got.Output, c.needs)
-		}
-	}
-}
-
-// A GROWTH REFUSAL NAMES A TOOL TO ASK WITH ONLY WHERE THE SEAT IS OFFERED IT:
-// a seat whose level its tool's class is above, and a write that comes to a
-// class above its tool's, are told the way up with the comment tool and
-// request_access only where their call's offer holds them, and the product is
-// handed that offer for its own refusals, on a call made at once, on one held
-// for an administrator, and on one an administrator approved.
-//
-// Mutation: hand the catalog or the product no offer, or a fixed one, and this
-// goes red.
-func TestAGrowthRefusalNamesAToolToAskWithOnlyWhereTheSeatIsOfferedIt(t *testing.T) {
-	t.Parallel()
-	asking := []string{builtin.CommentOnWorkTool, builtin.RequestAccessTool}
-	ads := &fakeAds{levels: map[string]growth.Level{"sre": growth.LevelOperate, "dev": growth.LevelRead},
-		budget: "50"}
-	byName, reg := growthTools(t, ads)
-	hold := builtin.NewCallHold(&askDesk{outcome: sandbox.AskRecorded}, callSeal(t), nil, nil, sandboxtest.Fleet(nil))
-	spend, _ := reg.Lookup(growthSpendTool)
-	for _, offered := range [][]string{asking, nil} {
-		ctx := tools.WithOffered(asSeat("dev"), offered)
-		level, err := byName[growthOperateTool].CallForTurn(ctx, growthTurn(t, "dev"), map[string]any{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx = tools.WithOffered(asSeat("sre"), offered)
-		class, err := byName[growthOperateTool].CallForTurn(ctx, growthTurn(t, "sre"),
-			map[string]any{"owner": "someone"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for what, got := range map[string]tools.Result{"above the seat's level": level, "above the tool's class": class} {
-			if !got.Failed || !strings.Contains(got.Output, ", in words") {
-				t.Fatalf("a call %s answered %q, want the way up", what, got.Output)
-			}
-			for _, tool := range asking {
-				if strings.Contains(got.Output, tool) != slices.Contains(offered, tool) {
-					t.Errorf("a call %s, offered %v, answered %q", what, offered, got.Output)
-				}
-			}
-		}
-		if seen := ads.offeredLast(); !slices.Equal(seen, offered) {
-			t.Errorf("the product was handed the offer %v, want %v", seen, offered)
-		}
-		ctx = tools.WithOffered(turnctx.WithJob(asSeat("sre"), "launch-1"), offered)
-		hold.Hold(ctx, growthTurn(t, "sre"), tools.HeldCall{Name: growthSpendTool, Entry: spend,
-			Args: map[string]any{"daily_budget": "60"}})
-		if seen := ads.offeredLast(); !slices.Equal(seen, offered) {
-			t.Errorf("the product was handed a held call's offer %v, want %v", seen, offered)
-		}
-		ctx = tools.WithOffered(tools.WithApproval(asSeat("sre"), tools.Approval{By: "founder", HeldID: "h1",
-			Binding: ads.binding()}), offered)
-		if got, _ := byName[growthSpendTool].CallForTurn(ctx, growthTurn(t, "sre"), nil); got.Failed {
-			t.Fatalf("an approved call answered %q", got.Output)
-		}
-		if seen := ads.offeredLast(); !slices.Equal(seen, offered) {
-			t.Errorf("the product was handed an approved call's offer %v, want %v", seen, offered)
 		}
 	}
 }

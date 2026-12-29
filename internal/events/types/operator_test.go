@@ -83,6 +83,32 @@ func TestARuntimeAuditRecordIsItsAuthors(t *testing.T) {
 		actor:   "token:ops",
 		summary: "token:ops told node-b to drain: refused (nodes_away)",
 	}, {
+		name: "a node removed for good, its work not waited for",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeRemove, Now: true, Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-b removed from the fleet without waiting for its work",
+	}, {
+		name: "a node removed with what only it had",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeRemove, WithoutCopies: true, Outcome: AuditApplied}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-b removed from the fleet, giving up any data that only it had",
+	}, {
+		name: "a node that was to go with whatever only it had, and didn't",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeRemove, WithoutRoles: true, WithoutCopies: true,
+			Outcome: AuditRefused, Refusal: "node_needed"}),
+		actor: "jane-founder",
+		summary: "jane-founder had node-b removed from the fleet, giving up any role and any data that only it had: " +
+			"refused (node_needed)",
+	}, {
+		name: "a node had back that nobody had removed",
+		payload: NewNodeOrdered(NodeOrdered{ActorName: "jane-founder", ActorKind: "human",
+			OperatorID: "session:0f3c", Ordered: "node-b", Action: NodeReadmit, Outcome: AuditRefused, Refusal: "node_not_removed"}),
+		actor:   "jane-founder",
+		summary: "jane-founder had node-b back in the fleet: refused (node_not_removed)",
+	}, {
 		name: "what the whole fleet has one value of, changed",
 		payload: NewFleetSettingsChanged(FleetSettingsChanged{ActorName: "jane-founder", ActorKind: "human",
 			OperatorID: "session:0f3c", Outcome: AuditApplied, Settings: []FleetSettingMove{

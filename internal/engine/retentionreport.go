@@ -52,6 +52,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	nodes := nodesRead{self: r.nodeID, rows: in.Register, rowsRead: in.RegisterReadable, evicted: logEvictions{},
 		now: fleet, ttl: r.leaseTTL, startWithin: r.cfg.RejoinWindow()}
+	if removals, err := removalsInOrder(ctx, r.fleet); err == nil {
+		nodes.removals, nodes.removalsRead = removals, true
+	}
 	// WHERE EVERY NODE IS, READ ONCE and as an eviction is judged
 	// ([Engine.whereAll]): the live data nodes are both who the node block
 	// marks live and the half of every log's counted set that is not the

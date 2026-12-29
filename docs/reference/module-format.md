@@ -375,7 +375,7 @@ By name, at most 12. Their tools reach an agent as `<connection>_<tool>`.
 
 ## People
 
-Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote.
+Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote. A [product](#products) that leaves `people` out goes by its module's, so a person's one account is for the module and for each such product.
 
 | Key | | What it holds |
 |---|---|---|
@@ -502,6 +502,7 @@ A **handshake** is answered and never read as an event:
 | `text`, `writer` | | *Values*: what somebody wrote, and who |
 | `whole` | | `true` where `text` is all of the thing's text again |
 | `facts` | | Short pairs shown with it, at most 12. Not beside `chat` |
+| `commit` | | A *value*: the whole id of the commit it is about, such as the one that a failed check ran on. Of an agent's runs at work, the one that made that commit is told of the event. It is shown as the fact `Commit`. Only with `for`, and not beside `chat` |
 | `work` | | The item it is about: `id` (*needed*), `key` and `project`, all *values* |
 | `chat` | | Where a message stands in the company's chat: `channel` and `message` (*needed*), `thread`, all *values*, and `direct`, `true` for one only its readers see. Needs the job [`chat`](#jobs) |
 | `answer` | | The module's tool that answers here: `with`, its name (*needed*), and `args`, *values* by name |
@@ -562,6 +563,8 @@ An **argument**:
 | `final` | | `true` where nobody can undo it |
 
 With `by: program` the program says of each call what it does and what would be sent. The engine adds an argument `reason` to a tool that asks.
+
+Once a module has a tool that asks, the credentials of a connection to it stay under `integrations` in the company document: a change that names the variable of one anywhere else is refused ([Connecting an installed module](../getting-started/configuration.md#connecting-an-installed-module)).
 
 ### Spend
 

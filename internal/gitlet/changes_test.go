@@ -511,7 +511,7 @@ func TestEveryLifecycleWriteMovesItsRow(t *testing.T) {
 	opened, err := c.ProposeChange(ctx, p)
 	requireChanged(t, opened, err)
 	id, version := opened.ChangeID, opened.Version
-	item := types.WorkItem{Backend: types.WorkJira, ID: "10042", Key: "ENG-7", Project: "ENG"}
+	item := types.WorkItem{Backend: "desk", ID: "10042", Key: "ENG-7", Project: "ENG"}
 	apps := types.WorkItem{Backend: "desk_eu", ID: "i-7", Key: "HELP-7", Project: "HELP"}
 	empty := ""
 	for _, tc := range []struct {
@@ -622,7 +622,7 @@ func TestAChangesMovesAreItsLifecyclesHistory(t *testing.T) {
 	requireChanged(t, opened, err)
 	id, version := opened.ChangeID, opened.Version
 	title, body := "Retry the upload, twice", "why it retries"
-	item := types.WorkItem{Backend: types.WorkJira, ID: "10042", Key: "ENG-7", Project: "ENG"}
+	item := types.WorkItem{Backend: "desk", ID: "10042", Key: "ENG-7", Project: "ENG"}
 	for _, step := range []struct {
 		who   gitlet.Principal
 		write func(p *gitlet.ChangeProposal)

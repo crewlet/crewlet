@@ -20,7 +20,7 @@ func TestTheModelIsToldWhereAStepsDownloadedFileIs(t *testing.T) {
 	t.Parallel()
 	plan := uuid.New()
 	card := wire.PlanCard{PlanID: plan, Steps: []wire.PlanStep{
-		{ID: "make-key", Title: "Make a new team key at Meta"},
+		{ID: "make-key", Title: "Make a new key at Google Cloud"},
 		{ID: "hand-in", Title: "Hand the key to Crewlet"},
 	}}
 	until := time.Date(2026, 12, 1, 21, 32, 0, 0, time.UTC)

@@ -26,8 +26,7 @@ file can have one, and no module's program sees a code, a refresh token or an ac
 It hears that somebody signed in.
 
 **What was granted is kept, whatever that is.** Some vendors let a person leave something
-out. What is missing is told on the connection's row, and only what needs it fails. The
-engine's own Google products stay with ADR-0178's rule, which knows its one vendor.
+out. What is missing is told on the connection's row, and only what needs it fails.
 
 **A vendor that issues no refresh token has its access token kept, sealed**, until it ends
 or is refused. ADR-0075 refuses such a grant, since a tool server's page has no way to say

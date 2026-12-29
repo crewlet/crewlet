@@ -18,7 +18,7 @@
 // where a request of its was lost, a reply broken off here once, and a sub-agent's too
 // where the harness's stream says nothing of that one ([rig.delegates]), answers in its
 // model's words once where a reply was cut short and asked for again, waits for what its
-// memory asks of a turn once it is answered, and is held to its
+// memory asks of a turn once it is answered and says which model refused it, and is held to its
 // cap; that has every tool its harness offers a person's session but those it is
 // refused by name, where it is refused some so ([rig.refused]);
 // its session, kept with every field its harness wrote and carried into

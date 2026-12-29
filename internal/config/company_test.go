@@ -573,14 +573,14 @@ func TestEntriesOnOneStateDirMayDriveDifferentHarnesses(t *testing.T) {
 
 // A DISABLED BLOCK SKIPS ITS OWN REQUIRED FIELDS.
 //
-// `google_cloud: {enabled: false}` is an operator who turned the integration off
+// `ssh: {enabled: false}` is an operator who turned the integration off
 // and left the block behind — which is how a block gets turned off, since
 // deleting it would lose the settings. Its rule that provisioning is
 // complete is a requirement of RUNNING it, so applying it to a block that is not running
 // would fail a config whose author already agreed with us.
 func TestADisabledIntegrationSkipsItsOwnRules(t *testing.T) {
 	t.Parallel()
-	mustCompany(t, "name: Acme\nintegrations:\n  google_cloud: {enabled: false, provisioning: {}}\n")
+	mustCompany(t, "name: Acme\nintegrations:\n  ssh: {enabled: false, provisioning: {}}\n")
 }
 
 // FORGE IS A JIRA CLOUD CONFIG, NOT A REFUSAL. forge_app_id is the Atlassian

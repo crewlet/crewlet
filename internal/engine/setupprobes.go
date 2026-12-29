@@ -4,10 +4,8 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 )
@@ -24,10 +22,8 @@ import (
 func SetupProbes() map[integration.Kind]setup.Probe {
 	return map[integration.Kind]setup.Probe{
 		integration.KindAtlassian:   atlassian.Probe(atlassian.ClientOptions{}),
-		integration.KindMetaAds:     metaads.Probe(),
 		integration.KindConfluence:  confluence.Probe(nil),
 		integration.KindGoogleCloud: googlecloud.Probe(nil),
-		integration.KindGooglePlay:  googleplay.Probe(nil),
 		integration.KindJira:        jira.Probe(nil),
 		integration.KindSSH:         sshint.Probe(nil),
 	}

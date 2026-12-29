@@ -66,17 +66,7 @@ if ! gcloud iam service-accounts describe "$PROV" --project="$IDENTITY" --format
     --description="Creates and manages the service accounts of Crewlet's agents" --format=none ||
     fail "create the provisioner"
 fi
-# The provisioner may turn on an API in this project and nothing more, so Crewlet turns on
-# each Google product's APIs itself when the product is turned on.
-if gcloud iam roles describe crewletApiEnabler --project="$IDENTITY" >/dev/null 2>&1; then
-  gcloud iam roles update crewletApiEnabler --project="$IDENTITY" --permissions=serviceusage.services.enable --format=none
-else
-  gcloud iam roles create crewletApiEnabler --project="$IDENTITY" --title="Crewlet API enabler" \
-    --description="Turn on the APIs of the Google products Crewlet is given. Do not add permissions." \
-    --stage=GA --permissions=serviceusage.services.enable --format=none
-fi || fail "make the role that lets Crewlet turn on APIs"
-for ROLE in roles/iam.serviceAccountAdmin roles/serviceusage.serviceUsageViewer \
-  "projects/$IDENTITY/roles/crewletApiEnabler"; do
+for ROLE in roles/iam.serviceAccountAdmin roles/serviceusage.serviceUsageViewer; do
   grant gcloud projects add-iam-policy-binding "$IDENTITY" --member="serviceAccount:$PROV" \
     --role="$ROLE" --condition=None --format=none || fail "grant the provisioner $ROLE"
 done

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -460,6 +461,9 @@ type nodeRefusal struct {
 	// Change is a change of a node's settings that only a person can make, for them to make.
 	Change *config.HandChange
 
+	// Unless is what the removal of a node goes past what speaks against it by, where a loss does.
+	Unless coord.RemovalLoss
+
 	// RetryAfter is the node's Retry-After, zero where it sent none: the
 	// node's word that waiting clears this refusal, and for how long — what a
 	// command that retries a refusal (a code verify a busy node refused)
@@ -510,6 +514,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		Reason    string             `json:"reason"`
 		Node      string             `json:"node"`
 		Change    *config.HandChange `json:"change"`
+		Unless    coord.RemovalLoss  `json:"unless"`
 		Actions   []string           `json:"actions"`
 		OpID      string             `json:"op_id"`
 		Outcome   string             `json:"outcome"`
@@ -520,7 +525,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		return errors.New(msg)
 	}
 	refusal := &nodeRefusal{Status: status, Code: payload.Error, Reason: payload.Reason,
-		Node: payload.Node, Change: payload.Change, Actions: payload.Actions, OpID: payload.OpID,
+		Node: payload.Node, Change: payload.Change, Unless: payload.Unless, Actions: payload.Actions, OpID: payload.OpID,
 		Unvouched: payload.Unvouched,
 		Unsettled: payload.Outcome == string(statelog.OutcomeUnknown),
 		words:     payload.refusalWords}

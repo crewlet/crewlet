@@ -154,8 +154,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindConfluence:  confluence,
 	integration.KindGoogleCloud: googleCloud,
 	integration.KindSSH:         sshHosts,
-	integration.KindMetaAds:     metaAds,
-	integration.KindGooglePlay:  googlePlay,
 	integration.KindAtlassian:   atlassian,
 }
 
@@ -259,38 +257,6 @@ func atlassian(b *builder, c *config.Company) {
 	if a := c.Integrations.Atlassian; a != nil {
 		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian", true,
 			atlas.CapabilityIdentity)
-	}
-}
-
-// metaAds records the connected Meta business portfolio, keyed by its ID
-// where the document names it, else by its app's ID; neither is a secret.
-func metaAds(b *builder, c *config.Company) {
-	m := c.Integrations.MetaAds
-	if m == nil {
-		return
-	}
-	where, key := "integrations.meta_ads.business_id", strings.TrimSpace(m.BusinessID)
-	if key == "" {
-		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
-	}
-	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-// googlePlay records each Google Play app the company narrows agents to,
-// keyed by its package name, or the vendor alone where it names none.
-func googlePlay(b *builder, c *config.Company) {
-	g := c.Integrations.GooglePlay
-	if g == nil {
-		return
-	}
-	if len(g.Apps) == 0 {
-		b.account("integrations.google_play", atlas.VendorGoogle, "play", "", "Google Play", g.Enabled,
-			atlas.CapabilityAppDelivery)
-		return
-	}
-	for i, app := range g.Apps {
-		b.account("integrations.google_play.apps["+strconv.Itoa(i)+"]", atlas.VendorGoogle, "play/"+app, app,
-			"Google Play", g.Enabled, atlas.CapabilityAppDelivery)
 	}
 }
 

@@ -175,8 +175,8 @@ test("every card is one engine tool with its surfaces", () => {
 });
 
 // EVERY SURFACE IS NAMED FOR THIS SCREEN. A surface this screen has no word
-// for falls back to its key, so a sentence would read "google_cloud" where
-// it means Google Cloud. Mutation: drop a SURFACE_NAMES entry and its card goes red.
+// for falls back to its key, so a sentence would read "ssh" where it
+// means SSH. Mutation: drop a SURFACE_NAMES entry and its card goes red.
 test("every surface a card is made of has a name of its own", () => {
   for (const entry of CATALOG) {
     for (const surface of entry.surfaces) {
@@ -230,13 +230,13 @@ test("every docs section a lane links to is a heading on that page", () => {
 // the card while its own surface drew amber below it.
 test("a disconnect in progress offers nothing", () => {
   const going = entryState(
-    CATALOG.find((e) => e.key === "google_cloud")!,
+    CATALOG.find((e) => e.key === "ssh")!,
     rowsOf({
-      key: "google_cloud",
+      key: "ssh",
       configured: true,
       reconcile: { phase: "ready", disconnecting: true },
     }),
-    rolled("google_cloud", "not_connected", "Disconnecting"),
+    rolled("ssh", "not_connected", "Disconnecting"),
   );
   expect([going.tag, going.tone, going.busy]).toEqual(["Disconnecting", "warning", true]);
 });
@@ -270,7 +270,7 @@ function toolState(over: Partial<SetupToolState>): SetupToolState {
 const expiring: ReconcileFinding = {
   kind: "credential_expiring",
   subject: "admin_token",
-  detail: "The Google Cloud key expires in 3 days.",
+  detail: "The admin token expires in 3 days.",
   expires_at: "2026-10-02T00:00:00Z",
 };
 
@@ -314,15 +314,15 @@ test("the action follows the state", () => {
 // looks, and a half-connected Atlassian has no date on it.
 test("an expiring or refused credential is rotated", () => {
   const owed = entryState(
-    CATALOG.find((e) => e.key === "google_cloud")!,
+    CATALOG.find((e) => e.key === "ssh")!,
     rowsOf({
-      key: "google_cloud",
+      key: "ssh",
       configured: true,
       reconcile: { phase: "ready", findings: [expiring] },
     }),
-    rolled("google_cloud", "attention", "Credential expiring", expiring.detail),
+    rolled("ssh", "attention", "Credential expiring", expiring.detail),
   );
-  const both = [toolState({ key: "google_cloud", satisfied: false })];
+  const both = [toolState({ key: "ssh", satisfied: false })];
   expect(kindOf(owed, both, true, [expiring], false)).toBe("rotate");
   const refused = { ...expiring, kind: "credential_rejected", expires_at: undefined };
   expect(kindOf(owed, both, true, [refused], false)).toBe("rotate");
@@ -467,17 +467,16 @@ test("a delivery's event drops the engine's filing prefix", () => {
 // is the engine's to seal, so splitting the form by agent gave every one of
 // them a copy of the company's own fields to fill in.
 test("an app with agents on it stays one section", () => {
-  const cloud = CATALOG.find((e) => e.key === "google_cloud")!;
   const tool = toolState({
-    key: "google_cloud",
+    key: "ssh",
     configured: true,
     seats: [
       { handle: "sre-lead", name: "SRE Lead", requirements: [], satisfied: true },
       { handle: "cto", name: "CTO", requirements: [], satisfied: false },
     ],
   });
-  const sections = sectionsFor(cloud, new Map([["google_cloud", tool]]));
-  expect(sections.map((s) => s.name)).toEqual(["Google Cloud"]);
+  const sections = sectionsFor(ssh, new Map([["ssh", tool]]));
+  expect(sections.map((s) => s.name)).toEqual(["SSH"]);
 });
 
 // WHAT AN AGENT WAITS FOR IS ON THE AGENT'S ROW, not on the card: a Continue
@@ -531,7 +530,7 @@ test("a waiting agent leaves the work to its own row", () => {
     state,
     [
       toolState({
-        key: "google_cloud",
+        key: "ssh",
         configured: true,
         satisfied: true,
         seats: [{ handle: "cto", requirements: [], satisfied: false }],

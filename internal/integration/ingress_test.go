@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
@@ -20,8 +21,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		integration.KindAtlassian:   integration.IngressNone,
 		integration.KindGoogleCloud: integration.IngressNone,
 		integration.KindSSH:         integration.IngressNone,
-		integration.KindMetaAds:     integration.IngressNone,
-		integration.KindGooglePlay:  integration.IngressNone,
 	}
 	for _, kind := range integration.Kinds {
 		expect, listed := want[kind]
@@ -37,10 +36,24 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 	}
 }
 
+// ONLY A SURFACE WHOSE DELIVERIES BECOME WORK IS ASKED FOR A PARSER: one that
+// only takes credentials sends nothing, and judged as ingesting it would read
+// as broken for ever on its integration's page.
+//
+// Mutation: take a kind out of Ingests' list, and it is asked for a parser.
+func TestOnlyASurfaceThatSendsWorkIngests(t *testing.T) {
+	sends := []integration.Kind{integration.KindJira, integration.KindConfluence}
+	for _, kind := range integration.Kinds {
+		if got, want := kind.Ingests(), slices.Contains(sends, kind); got != want {
+			t.Errorf("%s: ingests is %v, want %v", kind, got, want)
+		}
+	}
+}
+
 // A ROW WITHOUT A PHASE IS NOT A REPORT.
 //
-// The setup write stamps an address on a surface no pass converges, which
-// leaves a row carrying that one fact. Read as a report it renders an empty
+// The setup write stamps an address that a person pasted before any pass ran,
+// which leaves a row carrying that one fact. Read as a report it renders an empty
 // phase as the integration's status, which is a dashboard card with no state
 // on it at all.
 func TestAnAddressOnlyRowHasNotBeenObserved(t *testing.T) {

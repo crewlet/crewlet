@@ -261,6 +261,11 @@ type qwenEvents struct {
 	// turn telling of a sub-agent that end stopped, and carries nothing on.
 	cut         string
 	engineEnded bool
+	// afterEnd is whether the turn under way is one Qwen Code opened itself once the
+	// engine had ended a run that had answered ([qwenEvents.replyAsked]): the run was
+	// over, so none of the turn's words or calls touches its answer, and the helper
+	// leaves out how it ended (qwen_helper.mjs, afterEnd).
+	afterEnd bool
 
 	// requests is the steps the stream shows, spawned those of them a subagent made.
 	requests, spawned int
@@ -321,6 +326,7 @@ func (d *qwenEvents) Line(line []byte) {
 			d.noted = &qwenNoted{answer: d.answer.String(), dropped: d.dropped}
 		}
 		d.resetAnswer()
+		d.afterEnd = false // a turn a person's note joins answers that
 		d.transcript.handed(looseString(ev.Message))
 	case qwenWindowEvent:
 		if n := looseInt(ev.ContextWindow); n > 0 && (d.window == 0 || n < d.window) {
@@ -435,7 +441,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 				return
 			}
 			d.said.WriteString(chunk)
-			if !d.following {
+			if !d.following && !d.afterEnd {
 				if d.fresh && strings.TrimSpace(chunk) != "" {
 					d.resetAnswer()
 					d.fresh = false
@@ -445,7 +451,9 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 	case "tool_call":
 		d.flushSaid()
-		d.resetAnswer()
+		if !d.afterEnd {
+			d.resetAnswer()
+		}
 		id := looseString(u.ToolCallID)
 		if id == "" {
 			return
@@ -612,6 +620,15 @@ func (d *qwenEvents) noticed(source string, task json.RawMessage) {
 	d.mainAsks()
 }
 
+// qwenAsked reports whether prompt is one the run asked Qwen Code, which numbers them
+// (`<session>########2`); a turn it opens itself, on a task's end or a scheduled fire,
+// has a name there (`…########notification<uuid>`, `…########cron<ms>`, measured on
+// 0.28.4 and 0.33.1).
+func qwenAsked(prompt string) bool {
+	_, number, ok := strings.Cut(prompt, "########")
+	return ok && number != "" && strings.Trim(number, "0123456789") == ""
+}
+
 // commandEnded reads how a command a call left running ended, which two notices
 // say and neither with its code: the first may come BEFORE THE CALL RETURNS, for
 // a command that fails at once, and then the second settles it (measured on
@@ -663,17 +680,21 @@ type qwenNoted struct {
 	dropped int
 }
 
-// replyAsked notes a request of the main agent's for prompt. One that follows
-// words of the same prompt with no call or note between asks again for a reply
+// replyAsked notes a request of the main agent's for prompt, the turn's own. One that
+// follows words of the same prompt with no call or note between asks again for a reply
 // that was cut short, and what it says is a transcript entry of its own.
 func (d *qwenEvents) replyAsked(prompt string) {
 	d.flushSaid()
-	at := d.answer.Len()
-	if prompt != d.prompt {
-		d.prompt, d.replies, d.from = prompt, nil, at
-		return
+	at, opens := d.answer.Len(), prompt != d.prompt
+	if opens {
+		d.prompt = prompt
+		d.afterEnd = d.engineEnded && !qwenAsked(prompt) && strings.TrimSpace(d.answer.String()) != ""
 	}
-	if at > d.from {
+	switch {
+	case d.afterEnd:
+	case opens:
+		d.replies, d.from = nil, at
+	case at > d.from:
 		d.replies = append(d.replies, at)
 	}
 }

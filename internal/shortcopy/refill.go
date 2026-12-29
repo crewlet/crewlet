@@ -677,12 +677,8 @@ func (m *mender) takeAnew(ctx context.Context, s Short, own map[string]streamCop
 	if why != "" {
 		return why
 	}
-	free, err := machine.FreeBytes(m.w.storeDir)
-	if err != nil {
-		return "the volume's free space can't be read: " + err.Error()
-	}
-	if needs := int64(leader.bytes) + roomLeft; free < needs {
-		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
+	if why = m.w.lacksRoom(leader); why != "" {
+		return why
 	}
 	m.w.mu.Lock()
 	k, from := m.w.record.noteOf(s, own), m.w.record.names.of(leader.member)
@@ -750,6 +746,18 @@ func (w *Watch) unwritten() string {
 	return ""
 }
 
+// lacksRoom is why the volume can't take a copy as large as leader's beside the old one.
+func (w *Watch) lacksRoom(leader streamCopy) string {
+	free, err := machine.FreeBytes(w.storeDir)
+	if err != nil {
+		return "the volume's free space can't be read: " + err.Error()
+	}
+	if needs := int64(leader.bytes) + roomLeft; free < needs {
+		return fmt.Sprintf("the volume has %d MiB free, and a second copy beside the old one needs %d", free>>20, needs>>20)
+	}
+	return ""
+}
+
 // spareNow is whether this member can take the stream's copy anew now, for its own broker
 // and the group ([record.spare]). One known to be short from the last run is compared for as
 // long as any other first.
@@ -778,11 +786,12 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 	// Judged by two new looks, since setting many blocks aside can take minutes, and each of
 	// them has every other member's own answer ([record.spare]).
 	var others map[peerID]streamCopy
+	var leader streamCopy
 	for range 2 {
 		others = w.others(ctx, stream)
 		own, unread := w.ownCopies()
 		m.ends.next()
-		_, why = m.spareNow(stream, own, time.Now())
+		leader, why = m.spareNow(stream, own, time.Now())
 		if unread != nil {
 			why = "this node's own copy can't be read"
 		}
@@ -792,6 +801,10 @@ func (m *mender) refill(ctx context.Context, a *aside) (why string, err error) {
 		if why != "" {
 			return why, nil
 		}
+	}
+	// So is the room: other streams went on being written meanwhile.
+	if why = w.lacksRoom(leader); why != "" {
+		return why, nil
 	}
 	if err := w.giveAway(ctx, a); err != nil {
 		return "", err

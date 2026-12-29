@@ -13,15 +13,17 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
-// placesCompany connects Google Play with two developer accounts and
-// an Atlassian organization whose id is named by a reference.
+// placesCompany connects Google Cloud, whose agents work in two projects beside
+// the identity project, and an Atlassian organization whose id is a reference.
 const placesCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}],
+  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
+    "integrations": {"google_cloud": {"enabled": true, "level": "viewer", "projects": ["acme-web", "acme-data"]}}}],
   "integrations": {
-    "google_play": {"developer_accounts": ["5678901234567890123", "1111"], "apps": ["com.example.app"],
-      "console_apps": {"com.example.app": "1111/4975123456789012345"}},
+    "google_cloud": {"enabled": true, "provisioning": {"identity_project": "acme-crewlet-id",
+      "provider": "projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine",
+      "federation_key": "${GOOGLE_CLOUD_FEDERATION_KEY}"}},
     "atlassian": {"org_id": "${ORG_ID}", "api_key": "${ORG_KEY}"}
   }
 }`
@@ -48,25 +50,24 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	s.vault.values = map[string]string{"ORG_ID": "0f3a6c1e-0000-4000-8000-00000000c0de"}
 	s.vault.mu.Unlock()
 
-	code, play := placesOf(t, s, "google_play")
-	if code != http.StatusOK || len(play) == 0 || play[0]["root"] != "home" || play[0]["place"] != nil {
-		t.Fatalf("google_play places = %d %v, want 200 with the home first", code, play)
+	code, cloud := placesOf(t, s, "google_cloud")
+	if code != http.StatusOK || len(cloud) == 0 || cloud[0]["root"] != "home" || cloud[0]["place"] != nil {
+		t.Fatalf("google_cloud places = %d %v, want 200 with the home first", code, cloud)
 	}
-	var lists []string
-	for _, p := range play {
+	var quotas []string
+	for _, p := range cloud {
 		if _, addressed := p["url"]; addressed {
 			t.Errorf("a place answered its address %v; only a card carries one", p)
 		}
-		if p["place"] == "app_list" {
-			lists = append(lists, p["which"].(string))
+		if p["place"] == "quotas" {
+			quotas = append(quotas, p["which"].(string))
+			if p["root"] != "console" {
+				t.Errorf("the quotas shortcut answered %v, want it under its root", p)
+			}
 		}
 	}
-	if want := []string{"5678901234567890123", "1111"}; !slices.Equal(lists, want) {
-		t.Errorf("app lists = %v, want one per developer account %v", lists, want)
-	}
-	i := slices.IndexFunc(play, func(p map[string]any) bool { return p["place"] == "internal_testing" })
-	if i < 0 || play[i]["root"] != "app" || play[i]["which"] != "com.example.app" {
-		t.Errorf("google_play places = %v, want the console app's internal testing by its package", play)
+	if want := []string{"acme-crewlet-id", "acme-web", "acme-data"}; !slices.Equal(quotas, want) {
+		t.Errorf("quotas pages = %v, want one per project %v", quotas, want)
 	}
 
 	code, admin := placesOf(t, s, "atlassian")
@@ -89,7 +90,7 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	narrow := newSurface(t)
 	narrow.seedDocument(t, placesCompany)
 	narrow.grants = slices.Clone(iam.Apps)
-	if code, _ := placesOf(t, narrow, "google_play"); code != http.StatusForbidden {
+	if code, _ := placesOf(t, narrow, "google_cloud"); code != http.StatusForbidden {
 		t.Errorf("a person holding every app and not admin = %d, want 403", code)
 	}
 }

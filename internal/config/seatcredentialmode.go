@@ -26,10 +26,10 @@ const (
 // company (D4b): the engine only where it holds the authority that creates an
 // agent's account there.
 //
-// Engine mode: an enabled `provisioning` block for google_cloud and ssh, an
-// enabled growth block; atlassian's organization block on a Cloud site; and
-// every connected module. Any other kind, an unconnected one, and a block with
-// `enabled: false` is external: the engine has no authority there.
+// Engine mode: an enabled `provisioning` block for google_cloud and ssh;
+// atlassian's organization block on a Cloud site; and every connected module.
+// Any other kind, an unconnected one, and a block with `enabled: false` is
+// external: the engine has no authority there.
 func (c *Company) SeatCredentialMode(kind string) SeatCredentialMode {
 	if c == nil {
 		return SeatCredentialExternal
@@ -44,9 +44,7 @@ func (c *Company) SeatCredentialMode(kind string) SeatCredentialMode {
 	case "ssh":
 		engine = in.SSH != nil && in.SSH.Enabled && in.SSH.Provisioning != nil
 	default:
-		// A GROWTH LANE is SSH's shape: the engine holds the company's
-		// connection and every call, and no seat holds a credential to bind.
-		engine = in.GrowthEnabled(kind) || c.connects(kind)
+		engine = c.connects(kind)
 	}
 	if engine {
 		return SeatCredentialEngine

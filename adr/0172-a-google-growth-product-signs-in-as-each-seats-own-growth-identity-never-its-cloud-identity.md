@@ -5,22 +5,12 @@
 - **Enforced-by:**
   - `internal/googleauth.TestTheExchangeIsCloudPlatformAndOnlyTheImpersonationCarriesProductScopes`
   - `internal/googleauth.TestAnIssuedTokenIsKeyedByItsScopeSet`
-  - `internal/googleauth.TestEveryIdentityIDFitsGooglesRuleAndNeverCollides`
-  - `internal/googlecloud.TestASeatsGrowthIdentityIsItsOwnAccountRecordedByUniqueID`
-  - `internal/googlecloud.TestCrewletTurnsOnAProductsAPIsAndMakesTheReader`
-  - `internal/googlecloud.TestAReaderCrewletDidNotMakeIsNeverAdopted`
-  - `internal/googlecloud.TestAGrowthIdentityFollowsTheOROfTheSeatsLanes`
-  - `internal/googlecloud.TestAGrowthIdentityIsNeverAdoptedNorReenabledUnasked`
-  - `internal/googlecloud.TestARecordedGrowthIdentityIsNotAnOrphan`
-  - `internal/googlecloud.TestAnAccountMadeByAPassCutShortIsRecordedNeverOrphaned`
-  - `internal/googlecloud.TestATurnOffCutShortIsFinishedNotReportedAsAPersons`
-  - `internal/googlecloud.TestTheCloudShellBlockNeverCarriesAGrowthProduct`
-  - `internal/engine.TestAGrowthTokenIsMintedOnlyForAUsableRecordedIdentityWithItsScopes`
-  - `internal/engine.TestGoogleCloudsLaneNeverCountsTowardTheGrowthIdentity`
 - **Cost-when-tried:** not tried. Google's growth products (Analytics, Search Console, Ads, Play) accept a service account added as a user, but the account a seat holds for Google Cloud puts its `cloud-platform` token in the agent's box (ADR-0102).
 - **Tag-status:** unreleased
 
 ## The decision
+
+The growth products are a module's, `google_cloud` in `crewlet/integrations`, which keeps each agent's second account and the company's reader there. Of what follows, the engine holds the first rule, for Google Cloud's own tokens.
 
 **Every Google token comes from one package.** `internal/googleauth` owns the company's Google identity reached by federation, impersonation, the token caches and the one call path to Google. A token is keyed by the account and the sorted scopes it carries; the STS exchange is always `cloud-platform`, and only the impersonation names a product's scopes.
 

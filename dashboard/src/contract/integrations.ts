@@ -240,8 +240,6 @@ export const INTEGRATION_TOOLS = {
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
-  meta_ads: ["meta_ads"],
-  google_play: ["google_play"],
 } as const;
 
 /**
@@ -253,8 +251,6 @@ export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, stri
   atlassian: "Atlassian",
   google_cloud: "Google Cloud",
   ssh: "SSH",
-  meta_ads: "Meta Ads Manager",
-  google_play: "Google Play",
 };
 
 /**

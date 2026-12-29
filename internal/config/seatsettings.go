@@ -72,10 +72,6 @@ func (c *Company) seatSettings() []SeatSetting {
 		out.list(at(entry(field("integrations"), name), "approvers"),
 			title, "Who is asked first", HoldsHuman, 0)
 	}
-	for _, b := range c.Integrations.growthBlocks() {
-		out.list(at(b.path, "approvers"), kindInWords(b.block.GrowthKind()), "Who is asked first",
-			HoldsHuman, 0)
-	}
 	if c.Integrations.SSH != nil {
 		out.list(field("integrations.ssh.approvers"), "SSH", "Who may approve a command", HoldsHuman, 0)
 	}
@@ -172,15 +168,4 @@ func (c *Company) codeSeatSettings(out *seatSettingRows) {
 			out.one(at(path, "mirror_to.as"), subject, "Whose identity its push mirror uses", HoldsSeat, 1)
 		}
 	}
-}
-
-// kindInWords is an integration's kind as a person reads it: `meta_ads` as Meta Ads.
-func kindInWords(kind string) string {
-	parts := strings.Split(kind, "_")
-	for i, p := range parts {
-		if p != "" {
-			parts[i] = strings.ToUpper(p[:1]) + p[1:]
-		}
-	}
-	return strings.Join(parts, " ")
 }

@@ -334,6 +334,52 @@ func TestAReadmissionIsRefusedBelowTheFloor(t *testing.T) {
 	}
 }
 
+// A NODE HAS ALL OF A LOG WHERE IT CAN STILL READ WHAT IT LACKS, which is what the others need of one of them at least: up to
+// the record just before the higher of the published floor and the log's first, on the stream and in the generation
+// that the log is in. One whose row doesn't name the log has it only while the log lost nothing, and one whose rows are another
+// history than the log's never. What this node can't compare is no answer.
+//
+// Mutations: take a log that the row leaves out for one the node has, or for one it lacks whatever the log still holds; read one
+// of the two bounds alone; count rows that went their own way; take what can't be compared for either answer.
+func TestANodeHasAllOfALogThatItCanStillReadOnFrom(t *testing.T) {
+	t.Parallel()
+	made := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	bound := statelog.ReadmissionBound{Domain: "tracker", Generation: 2, Floor: 9_000, First: 8_800, StreamCreatedAt: made}
+	purged := statelog.ReadmissionBound{Domain: "tracker", Generation: 2, First: 500, StreamCreatedAt: made}
+	whole := statelog.ReadmissionBound{Domain: "tracker", Generation: 2, First: 1, StreamCreatedAt: made}
+	for name, tc := range map[string]struct {
+		at      *coord.DomainPosition // nil where its row doesn't name the log
+		bound   statelog.ReadmissionBound
+		has     bool
+		unknown bool
+	}{
+		"it read up to the floor":              {at: &coord.DomainPosition{Generation: 2, Seq: 8_999, StreamCreatedAt: made}, bound: bound, has: true},
+		"one record short of it":               {at: &coord.DomainPosition{Generation: 2, Seq: 8_998, StreamCreatedAt: made}, bound: bound},
+		"it read up to the first there is":     {at: &coord.DomainPosition{Generation: 2, Seq: 499, StreamCreatedAt: made}, bound: purged, has: true},
+		"one record short of that":             {at: &coord.DomainPosition{Generation: 2, Seq: 498, StreamCreatedAt: made}, bound: purged},
+		"it read nothing, and nothing is gone": {at: &coord.DomainPosition{Generation: 2, StreamCreatedAt: made}, bound: whole, has: true},
+		"in an earlier generation":             {at: &coord.DomainPosition{Generation: 1, Seq: 99_999, StreamCreatedAt: made}, bound: bound},
+		"on a stream that is gone":             {at: &coord.DomainPosition{Generation: 2, Seq: 99_999, StreamCreatedAt: made.Add(-time.Hour)}, bound: bound},
+		"with rows that went their own way":    {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: bound},
+		"the same, of a log that lost nothing": {at: &coord.DomainPosition{Generation: 2, Seq: 9_500, StreamCreatedAt: made, LogDiverged: true}, bound: whole},
+		"in a later generation than here":      {at: &coord.DomainPosition{Generation: 3, Seq: 1, StreamCreatedAt: made}, bound: bound, unknown: true},
+		"it doesn't run the log":               {bound: bound},
+		"nor one that has everything still":    {bound: whole, has: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			row := coord.NodePositions{NodeID: "node-4", At: made, Domains: map[string]coord.DomainPosition{"pages": {Generation: 2, Seq: 99_999}}}
+			if tc.at != nil {
+				row.Domains["tracker"] = *tc.at
+			}
+			has, err := statelog.HoldsAll(row, tc.bound)
+			if has != tc.has || tc.unknown != errors.Is(err, statelog.ErrUnavailable) || !tc.unknown && err != nil {
+				t.Errorf("it has all of it: %v (%v), want %v, unknown: %v", has, err, tc.has, tc.unknown)
+			}
+		})
+	}
+}
+
 // WHO READS WHAT IS ASKED OF THE TRIM'S OWN COUNTED SET: a writer about to
 // publish a field an older build cannot apply waits for every node that applies
 // the log. So a counted node with no record of what it reads HAS NOT SAID, which

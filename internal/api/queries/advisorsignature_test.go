@@ -35,10 +35,10 @@ func TestTheAdvisorSignatureMovesWithTheFindingsDigest(t *testing.T) {
 		s := queries.Sources{FleetTime: fleettime.New(nil, nil), Config: surface,
 			Reconciles: func(context.Context) []integration.State {
 				withFindings.Add(1)
-				return []integration.State{{Kind: integration.KindJira}}
+				return []integration.State{{Kind: "desk"}}
 			},
 			ReconcileStatuses: func(context.Context) []integration.State {
-				return []integration.State{{Kind: integration.KindJira,
+				return []integration.State{{Kind: "desk",
 					FindingsRecord: integration.FindingsRecord{Bytes: 40, SHA256: digest, Count: 1}}}
 			}}
 		sig, err := s.AdvisorSignature(t.Context())

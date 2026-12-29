@@ -390,6 +390,50 @@ func TestACheckDecidesItsStep(t *testing.T) {
 	}
 }
 
+// A STEP ITS CHECK DECIDES IS NEVER DONE ON A RUN'S WORD: a browser run that
+// ended done leaves it current, a check after the run that reads it pending or
+// could not be read leaves the run standing, one that still finds it missing
+// fails the step and refutes the run (which alone lets it run again), and only
+// a check that reads it done finishes it. Mutation: let a run's done finish a
+// checked step, or a failed read refute the run, and this fails.
+func TestABrowserRunNeverFinishesAStepItsCheckDecides(t *testing.T) {
+	t.Parallel()
+	card, err := plan.Compose(t.Context(), goal([]plan.GoalStep{
+		{ID: "add-variable", Title: "Add the service variable", Kind: wire.PlanOutside,
+			Open: map[string]any{"integration": "google_cloud"}, Check: map[string]any{"kind": "engine_read",
+				"route": "GET /agents/{id}", "path": map[string]any{"id": "release"}, "field": "/paused",
+				"cond": map[string]any{"op": "equals", "value": "false"}}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before, ran, after = "2026-01-02T10:00:00Z", "2026-01-02T10:05:00Z", "2026-01-02T10:06:00Z"
+	for _, c := range []struct {
+		outcome         wire.PlanCheckOutcome
+		at              string
+		done            bool
+		stands, refuted bool
+	}{
+		{"", "", false, true, false},
+		{wire.PlanCheckMissing, before, false, true, false},
+		{wire.PlanCheckPending, after, false, true, false},
+		{wire.PlanCheckUnread, after, false, true, false},
+		{wire.PlanCheckMissing, after, false, false, true},
+		{wire.PlanCheckDone, after, true, true, false},
+	} {
+		state := assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{},
+			Runs: map[string]wire.PlanRun{"add-variable": {Outcome: wire.PlanRunDone, Said: "Added.", At: ran}}}
+		if c.outcome != "" {
+			state.Checks["add-variable"] = wire.PlanCheck{Outcome: c.outcome, Said: "Read.", At: c.at}
+		}
+		now := evaluated(card, state, plan.Facts{})
+		s, _ := plan.Step(now, "add-variable")
+		if s.Run == nil || (s.State == wire.PlanDone) != c.done || plan.RunStands(s) != c.stands || plan.Refuted(s) != c.refuted {
+			t.Errorf("a done run and a check %q at %s: %s, run %v, stands %v, refuted %v, want done %v stands %v refuted %v",
+				c.outcome, c.at, s.State, s.Run, plan.RunStands(s), plan.Refuted(s), c.done, c.stands, c.refuted)
+		}
+	}
+}
+
 // formBinder is [binder] whose screens include an agent's own form at Google Cloud,
 // which takes the vendor's file.
 type formBinder struct{ binder }
@@ -615,10 +659,10 @@ func TestAReorderThatRepointsAKeyIsAChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b := next.Steps[0].Browser; b == nil || b.Seat != "docs" {
-		t.Fatalf("after the swap the first key goes to %+v, want docs's identity", b)
+		t.Fatalf("after the swap the first key goes to %+v, want docs's form", b)
 	}
 	if got := plan.ChangedSince(first, next); !slices.Equal(got, []string{"make-a", "make-b"}) {
-		t.Errorf("a swap of two identity steps changed %v, want both browser steps", got)
+		t.Errorf("a swap of two hand-in steps changed %v, want both browser steps", got)
 	}
 	if edited := next.Revised.Edited; !slices.Equal(edited, []string{"make-a", "make-b"}) {
 		t.Errorf("the revision marks %v edited, want both browser steps", edited)
@@ -666,7 +710,7 @@ func TestADroppedStepsIDIsNeverNamedAgain(t *testing.T) {
 
 // A STEP IS WATCHED ONLY WHERE THE PLAN CAN SEE IT DONE BY ITSELF: a step
 // with a check is watched by that check, a crewlet step whose outcome is read
-// in place (an agent's identity) by a read, and every other step (a change to
+// in place (an agent's own form at a module) by a read, and every other step (a change to
 // approve, a step only the person's word finishes) is not watched, so a
 // running plan never says done for the person: the check move answers "You
 // said this is done." for a step it has no check for. A setup plan watches a
@@ -681,7 +725,7 @@ func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
 			Open: map[string]any{"integration": "google_cloud"}, Check: read},
 		{ID: "by-hand", Title: "Tell the team", Kind: wire.PlanOutside,
 			Open: map[string]any{"integration": "google_cloud"}, Verify: "The team says so in the channel."},
-		{ID: "identity", Title: "Set up its identity", Kind: wire.PlanCrewlet,
+		{ID: "hand-in", Title: "Hand in its key", Kind: wire.PlanCrewlet,
 			Open: map[string]any{"screen": "budgets"}},
 		{ID: "budgets", Title: "Look at budgets", Kind: wire.PlanCrewlet, Open: map[string]any{"screen": "budgets"}},
 		{ID: "resumed", Title: "The release agent runs", Kind: wire.PlanCheckStep, Check: read},
@@ -692,25 +736,25 @@ func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
 	}
 	got := map[string]wire.PlanWatch{}
 	for _, s := range plan.Evaluate(card, assistantdomain.PlanState{},
-		plan.Facts{Ready: map[string]bool{"identity": false}}).Steps {
+		plan.Facts{Ready: map[string]bool{"hand-in": false}}).Steps {
 		got[s.ID] = s.Watch
 		if s.Watch == wire.PlanWatchCheck && s.CheckSpec == nil && s.Field == "" {
 			t.Errorf("%s is watched by a check it does not have", s.ID)
 		}
 	}
 	want := map[string]wire.PlanWatch{"add-variable": wire.PlanWatchCheck, "by-hand": "",
-		"identity": wire.PlanWatchRead, "budgets": "", "resumed": wire.PlanWatchCheck}
+		"hand-in": wire.PlanWatchRead, "budgets": "", "resumed": wire.PlanWatchCheck}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("watches = %v, want %v", got, want)
 	}
 	setupWatch := map[string]wire.PlanWatch{}
-	for _, s := range plan.Build(play()).Steps {
+	for _, s := range plan.Build(cloudSetup(false)).Steps {
 		setupWatch[s.ID] = s.Watch
 	}
-	if setupWatch["reader"] != wire.PlanWatchCheck || setupWatch["enabled"] != "" ||
-		setupWatch["guide-turn-agents-on"] != "" {
-		t.Errorf("a setup plan's watches = %v, want only the field at the vendor watched by its check",
-			setupWatch)
+	for id, watch := range setupWatch {
+		if watch != "" {
+			t.Errorf("a setup plan watches %s by its %s, want none of its steps watched", id, watch)
+		}
 	}
 }
 

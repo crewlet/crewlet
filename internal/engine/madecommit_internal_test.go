@@ -12,10 +12,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -250,6 +254,57 @@ func TestAFailedCheckReachesTheRunWhoseBoxMadeTheCommit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A MODULE'S FAILED CHECK COMES THE WHOLE WAY, from the delivery that names a commit to the
+// run whose box made it. The seat's other run, which works on something else and is older,
+// hears nothing.
+//
+// Mutation: leave the commit out of what a module's event says, and no box is asked.
+func TestAModulesFailedCheckReachesTheRunThatMadeTheCommit(t *testing.T) {
+	t.Parallel()
+	const commit = "4a6357db00000000000000000000000000000000"
+	ctx := t.Context()
+	r := newChartRig(t)
+	r.startRun(t, "run-2", "chat:C2")
+	r.inBoxes(t, 0, map[string]boxSays{"run-1": saysMade(strings.Repeat("b", 40)), "run-2": saysMade(commit)})
+	forge, err := module.Parse([]byte(moduletest.Forge))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fleet := coordmem.NewFleet()
+	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
+		Connection: "forge", Definition: forge, Follows: fleet, Counter: fleet, Claims: fleet, Org: r.e.Company().Org,
+		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.Registry().SetAccounts(notify.Accounts{"forge": {"swe": {IDs: []string{"u-swe"}, Name: "swe"}}})
+	svc, err := notify.New(notify.Options{Queue: r.q, Registry: r.e.Registry, Parsers: []notify.Parser{parser},
+		Prompts: notify.NewPrompts(prompt)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery := events.New(types.RawWebhook{BodyRaw: []byte(`{"id": "1", "type": "check", "result": "failed", "check": "ci",
+		"pusher": "u-swe", "change": {"id": 41}, "commit": "` + commit + `"}`)}, events.NewTrace())
+	delivery.Source = "forge"
+	if result := svc.Handle(ctx, delivery); result.Outcome != queue.OutcomeAck {
+		t.Fatalf("the delivery is answered %+v", result)
+	}
+	route := newSeatRoute()
+	for range 2 {
+		r.e.routeSeat(ctx, "swe", r.subject, r.group, route)
+		r.e.wakeRouters.asking.Wait()
+	}
+	if first, second := r.heldBy(t, "run-1"), r.heldBy(t, "run-2"); first != 0 || second != 1 {
+		t.Fatalf("run-1 holds %d messages and run-2 %d, want only the one that made the commit to hear", first, second)
+	}
+	told := r.wakesOn(t, "run-2")[0].Happened
+	if told == nil || told.Did != "A check of what you pushed has failed" ||
+		!slices.Contains(told.Facts, types.NotificationFact{Label: module.CommitFact, Value: commit[:12]}) {
+		t.Errorf("the run is told %+v, want the check that failed and its commit", told)
 	}
 }
 

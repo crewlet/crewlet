@@ -169,6 +169,48 @@ func TestFinalizeRefusesBytesThatDoNotMatchTheirDigest(t *testing.T) {
 	}
 }
 
+// BYTES A CLIENT PUT STRAIGHT TO THE BUCKET ARE NAMED ONLY WHILE THEY ARE SURE
+// TO BE FOUND THERE: the company's files may be on their way into another one,
+// and a version that named what came too late would name what is lost once the
+// first is left. Its publish is refused as one that the store didn't answer,
+// records nothing, and goes through once they are.
+//
+// Mutation: name them without asking.
+func TestAClientsBytesAreNamedOnlyWhileTheyAreFound(t *testing.T) {
+	t.Parallel()
+	left := errors.New("the company's files are in another bucket by now")
+	h := newHarness(t, options{presign: true, left: func() error { return left }})
+	c := h.client("ada", h.opKey("create"))
+	files := map[string]string{"index.html": "<p>the page</p>"}
+	intent, err := h.svc.Intend(t.Context(), c, artifacts.ID{}, declare(files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := artifactupload.UploadKey(t.Context(), h.svc, intent.Upload, "index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := objstore.ParseKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.backend.Put(t.Context(), k.Name(), strings.NewReader(files["index.html"]), objstore.PutMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	create := artifactupload.CreateRequest{Kind: artifacts.KindHTML, Title: "x", Owner: "ada",
+		OwnerKind: "human", Upload: intent.Upload, Entry: "index.html", Files: specs(files)}
+	if _, _, err = h.svc.Create(t.Context(), c, create); !errors.Is(err, objstore.ErrUnanswered) || !errors.Is(err, left) {
+		t.Fatalf("a publish of what nobody looks for there any more: %v", err)
+	}
+	if named := h.named(); len(named) != 0 {
+		t.Errorf("%d objects are named", len(named))
+	}
+	left = nil
+	if _, _, err = h.svc.Create(t.Context(), c, create); err != nil {
+		t.Errorf("a publish of what is found there: %v", err)
+	}
+}
+
 func errorsAsMissing(err error) bool {
 	var missing *artifactupload.UploadMissing
 	return errors.As(err, &missing)
