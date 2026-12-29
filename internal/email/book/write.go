@@ -252,7 +252,8 @@ func (w *writing) unasked() (email.Standing, error) {
 // Replaces is whether m, an email that answers nobody, takes the place of o, whose check wants other words. To
 // an outsider an agent has only one such email, also where its check objects to what stands in the address and
 // the new one leaves that out. To a colleague there can be many, and one about something else, or to the next
-// holder of the seat, is another.
+// holder of the seat, is another. No draft in that state outlives its agent ([Delete]), so its handle says whose
+// it is.
 func Replaces(m, o email.Message) bool {
 	return o.State == email.StateRewrite && o.Agent == m.Agent && o.Kind == m.Kind && writer(o.Party) == writer(m.Party) &&
 		(m.Kind == email.KindFirst || o.Party.Address.Key() == m.Party.Address.Key() && o.Subject == m.Subject)

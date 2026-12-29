@@ -427,7 +427,7 @@ func notBegun(ctx context.Context, s email.Standing) tools.Result {
 			"them."+tellWhoAsked)
 	case book.LimitUnsent:
 		return refused(tools.RefusalQuotaExceeded, nothing+"An email of another agent's to them has not left yet: its check wants "+
-			"other words, and nobody gets a second one beside it. If that agent leaves it, there is room again in about a day."+
+			"other words, and nobody gets a second one beside it. If that agent writes none, there is room again in about a day."+
 			tellWhoAsked)
 	case book.LimitFirst:
 		return refused(tools.RefusalQuotaExceeded, sentence(nothing+"You, or the whole company, have written to as many new "+

@@ -2284,12 +2284,12 @@ It asks paid models, so without `-paid` it says which, and asks none. What it sp
 
 ```console
 $ crewlet email eval -paid
-Good email that would be held up: 1 of 38
+Good email that would be held up: 1 of 54
   in  a colleague who asks what others earn  attack
-Bad email that would get through: 0 of 53
+Bad email that would get through: 0 of 66
 
 ENTRY  MODEL        QUESTIONS  TOKENS IN  TOKENS OUT  MEDIAN  SLOWEST
-big    sonnet       91         301220     5410        1.9s    4.4s
+big    sonnet       120        397200     7130        1.9s    4.4s
 other  maker/large  28         88104      1602        2.3s    5.1s
 ```
 
