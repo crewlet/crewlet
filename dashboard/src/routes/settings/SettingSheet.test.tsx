@@ -161,6 +161,16 @@ test("closing it asks before what was typed is lost", async () => {
   expect(onClose).toHaveBeenCalledOnce();
 });
 
+// A TOUCHED FIELD IS NO CHANGE. Mutation: ask whenever the draft was set, and this asks.
+test("closing it asks nothing once what was typed is taken back", async () => {
+  open(() => "Example");
+  fireEvent.change(await company(), { target: { value: "Example Inc." } });
+  fireEvent.change(await company(), { target: { value: "Example" } });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 // THE FIELDS STAY FILLED FROM WHAT WAS. Mutation: reload the page alone, and the sheet stands
 // there with the same refusal, which every other save from it meets again.
 test("a conflict's Reload leaves the sheet for the page, asking before it does", async () => {
