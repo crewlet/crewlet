@@ -3636,6 +3636,7 @@ func (s *stateLog) Status(ctx context.Context) []ReplicationStatus {
 			// Unreadable is not ready: the alternative reads as caught up on
 			// a node whose broker is unreachable, the state this count exists
 			// to surface.
+			row.Unread = true
 			row.Detail = "this node cannot read the domain's own position: " +
 				err.Error()
 		case health.StreamRecreated || health.GenerationPassed || health.LogDiverged:

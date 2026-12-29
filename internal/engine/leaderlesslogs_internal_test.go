@@ -28,9 +28,9 @@ import (
 //
 // Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its gauge, its row in
 // the report, whom it evicted, the fleet's generation or who opened a later one; ask one after another whom they
-// evicted; give what the node says of itself the whole budget to read them; wait for a leader to answer about seats or
-// evictions, or for all of a peer's time; begin a join with the logs unheard; have the report say nothing of the
-// figures it couldn't read.
+// evicted; have the node say nothing of itself where none is ready, or give it the whole budget to read them; wait for
+// a leader to answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard; have
+// the report say nothing of the figures it couldn't read.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
@@ -66,9 +66,10 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	s := e.core.Load().log
 	logs := s.running()
 	last := len(logs) - 1
+	var held []*jsapitest.Held
 	unled := func(logs []*runningLog) {
 		for _, running := range logs {
-			jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(running.spec.Name), nats.Token(externaltest.Token))
+			held = append(held, jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(running.spec.Name), nats.Token(externaltest.Token)))
 		}
 	}
 	unled(logs[:last])
@@ -155,5 +156,27 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	defer cancel()
 	if err := e.rejoin(join, s); err == nil || join.Err() != nil {
 		t.Errorf("a join with %d logs that have no leader says %v (%v), want a refusal while the appliers run", len(logs), err, join.Err())
+	}
+	// ALL ANSWER AGAIN BUT THE ONE THAT NOBODY CAN BE PASSED ON, and none is ready: the others are held as passed until a
+	// beat asks them about that.
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	unread := 0
+	for i, running := range logs {
+		if !running.domain.ClaimsIdentity() {
+			unread++
+			continue
+		}
+		running.runner.ObserveFleetGeneration(running.runner.Committed().Generation + 1)
+		held[i].Release()
+	}
+	if unread != 1 {
+		t.Fatalf("premise: %d logs claim no identity, want one", unread)
+	}
+	budget, cancel = context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
+	defer cancel()
+	if status, unsaid := e.nodeStatus(budget); unsaid != nil || status.AppliersReady != 0 || status.AppliersTotal != len(logs) {
+		t.Errorf("with no log ready and one of %d without a leader the node says of itself %+v, %v; want none ready, in time",
+			len(logs), status, unsaid)
 	}
 }
