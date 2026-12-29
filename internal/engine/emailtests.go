@@ -411,12 +411,11 @@ func (e *Engine) mailTested() *coord.MailStatus {
 // yet, as each does for a moment at its start: that is no answer, or every restart of a
 // node would shut every door.
 func (e *Engine) testEmailBuilds(ctx context.Context) coord.MailTest {
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+	leases, said, err := e.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return coord.MailTest{Answer: coord.MailCantTell,
 			Said: "The coordination store doesn't answer, so nobody can say what the other servers run."}
 	}
-	said := coord.LiveNodeStatuses(records, leases)
 	var old, silent []string
 	for _, lease := range leases {
 		node, ok := coord.NodeID(lease.Resource)

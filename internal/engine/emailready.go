@@ -211,11 +211,10 @@ func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, err
 	if want.Domain == "" || want.Key == nil {
 		return want, nil
 	}
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+	_, said, err := e.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return want, err
 	}
-	said := coord.LiveNodeStatuses(records, leases)
 	addresses := map[netip.Addr]bool{}
 	for node, r := range said {
 		if node == e.selfNode() || r.Mail == nil {

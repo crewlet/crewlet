@@ -519,11 +519,10 @@ func (e *Engine) getsOut(ctx context.Context, c *Company, way int, to [len(email
 // What leaves one may have the address of this server, behind one router. NONE ANSWERS FOR ANY
 // OTHER, or two mail servers would wait for each other for ever.
 func (e *Engine) testEmailOthers(ctx context.Context) coord.MailTest {
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+	leases, said, err := e.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return emailUnheard
 	}
-	said := coord.LiveNodeStatuses(records, leases)
 	var reach, silent []string
 	for _, lease := range leases {
 		node, ok := coord.NodeID(lease.Resource)

@@ -153,12 +153,12 @@ func (w *emailWho) target(ctx context.Context, c *Company, to mailtext.Address) 
 // carriedMost is the most that the build of any live server does with email.
 func (w *emailWho) carriedMost(ctx context.Context) (int, error) {
 	return emailRead(ctx, &w.carried, func(ctx context.Context) (int, error) {
-		leases, records, err := w.engine.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+		_, said, err := w.engine.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 		if err != nil {
 			return 0, err
 		}
 		most := 0
-		for _, r := range coord.LiveNodeStatuses(records, leases) {
+		for _, r := range said {
 			if r.Mail != nil {
 				most = max(most, r.Mail.Carries)
 			}
