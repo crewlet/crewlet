@@ -71,7 +71,7 @@ The checks read a stray like any other email, and its agent may answer it. But C
 
 ## What is turned away
 
-Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. An email over 25 MB, or one whose line ends are broken, is refused by the mail server itself, without the `contact`.
+Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`. Some emails the mail server itself stops reading, and gives the reason without the `contact`: one over 25 MB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow.
 
 | | Refused |
 |---|---|
@@ -79,7 +79,7 @@ Fixed rules judge an email that comes in before any model reads it. The other ma
 | Proof | an email whose `From` domain neither SPF nor DKIM proves |
 | Your own domains | an email from one of them without both proofs |
 | The agents' domain | every email that says it is from there: no agent's email comes in from outside |
-| Form | a broken email, one without exactly one writer, one over 25 MB |
+| Form | a broken email, and one without exactly one writer |
 | Files | a program, a script, an Office file with macros, an archive with a password, and one that can have a password and that nobody here can look into, such as a RAR or a 7z |
 | Bulk | a newsletter, mass mail or an automatic notice, unless it answers an agent's email or comes from [a system or a site that you listed](#systems-and-sign-ups) |
 | Repeat | an email of a writer whom the checks [stopped too often](#limits-that-always-hold) |
@@ -300,7 +300,7 @@ A turn that starts over, as after a server has stopped, is shown once more what 
 
 **Nobody answers either of them.** No answer is owed, and Crewlet's fixed sentence never goes there.
 
-**Nobody there reads a refusal either**, and some mailing services never write to an address again that refused them once. So a system or a site hears a no only where the [mail server](#what-is-turned-away) stops reading by itself: at an email over 25 MB, one that begins with a space or a tab, and one with a NUL or a line end that email doesn't allow. The log says `email_cut_short` then, and whose it was. Where a limit is reached it hears "later", however long that lasts. What a rule or the checks stop is held: its agent never sees it, and for a day the alarm [`email_system_stopped`](../reference/alarms.md) says whose it was. `crewlet email list -state held` shows why, and `crewlet email show` opens it as it came, with its files. If it is real, do its job yourself, since nobody sends it again.
+**Nobody there reads a refusal either**, and some mailing services never write to an address again that refused them once. So a system or a site hears a no only where [the mail server itself stops reading](#what-is-turned-away). The log says `email_cut_short` then, and whose it was. Where a limit is reached it hears "later", however long that lasts. What a rule or the checks stop is held: its agent never sees it, and for a day the alarm [`email_system_stopped`](../reference/alarms.md) says whose it was. `crewlet email list -state held` shows why, and `crewlet email show` opens it as it came, with its files. If it is real, do its job yourself, since nobody sends it again.
 
 ### A private address
 
