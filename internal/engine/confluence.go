@@ -213,7 +213,7 @@ func (e *Engine) Knowledge() knowledge.Searcher {
 	// Doclet is the router's on every node running it: a node with the
 	// index answers from it, one without searches through one that has it.
 	// A data node's runtime builds its searcher, so run.wiki implies one.
-	if run := e.nativeHalves(); run.wiki && e.router != nil {
+	if run := e.usedHalves(e.Company()); run.wiki && e.router != nil {
 		return e.router.Knowledge()
 	}
 	if wiki := e.moduleWiki(); wiki != nil {

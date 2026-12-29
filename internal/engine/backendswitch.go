@@ -14,7 +14,8 @@ import (
 // follows the core's logs, run from boot whatever the company says (core.go):
 // rebuilding it at an apply would rebuild the index and feeds and re-run every
 // boot reconcile on a config edit. So a revision turning a native half on or
-// off activates `ok`, changes nothing until a restart, and is warned about by
+// off activates `ok`, changes nothing of the runtime until a restart (agents leave
+// a half that was turned off at once, [Engine.agentHalves]), and is warned about by
 // [Engine.reconcileNative] at each activation asking for it (a re-activation
 // is somebody asking again). A restart's reapply agrees with the runtime it
 // built, since `crewlet run` boots on the store's revision; a node that missed
