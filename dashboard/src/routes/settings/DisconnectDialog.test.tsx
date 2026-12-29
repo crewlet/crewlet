@@ -846,22 +846,22 @@ test("an app that is the company's chat says what to move first, and asks nothin
   stubFetch(sent);
   render(
     <DisconnectDialog
-      name="Slack"
-      kinds={["slack"]}
+      name="Acme Chat"
+      kinds={["acme_chat"]}
       keys
       jobs={[{ as: "chat", hint: "Conversations stay where they are." }]}
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  const dialog = screen.getByRole("dialog", { name: "Disconnect Slack" });
+  const dialog = screen.getByRole("dialog", { name: "Disconnect Acme Chat" });
   expect(dialog.textContent).toContain(
-    "Slack is your company’s chat, so it can’t be disconnected yet.",
+    "Acme Chat is your company’s chat, so it can’t be disconnected yet.",
   );
   expect(dialog.textContent).toContain("Conversations stay where they are.");
   expect(within(dialog).queryByRole("button", { name: "Disconnect" })).toBeNull();
   expect(within(dialog).getByRole("link", { name: "Choose another" }).getAttribute("href")).toBe(
-    "#/company/integrations/slack?tab=settings",
+    "#/company/integrations/acme_chat?tab=settings",
   );
   expect(sent).toEqual([]);
 });
@@ -884,7 +884,6 @@ test("the question says what becomes of the agents' accounts, whoever made them"
     "the account Crewlet made for it there is turned off or deleted.",
   );
   expect(screen.queryByText(/Its account there stays/)).toBeNull();
-  // NOTHING IS OFFERED BEFORE THE ENGINE HAS SAID that an account is there.
   expect(screen.queryByRole("checkbox")).toBeNull();
   rerender(ask("gave"));
   expect(screen.getByText(/Its account there stays/)).toBeTruthy();
@@ -921,4 +920,83 @@ test("the accounts a module's program made can be removed with the connection", 
   expect(asked.textContent).not.toContain("Suspend its app.");
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await waitFor(() => expect(bodies).toEqual([{ remove_seats: true, force: false }]));
+});
+
+/** The question about a module's connection, with what is known of it so far. */
+const asking = (known: Partial<Parameters<typeof DisconnectDialog>[0]>) => (
+  <DisconnectDialog
+    name="Acme"
+    kinds={["acme"]}
+    module={{ address: false, agents: "made" }}
+    onClose={() => {}}
+    onDone={() => {}}
+    {...known}
+  />
+);
+const yes = () => screen.getByRole("button", { name: /^Disconnect$/ });
+
+// PRESSED WHILE IT IS STILL BEING READ, the question was never asked whole: nobody
+// was offered to remove the accounts, and afterwards Crewlet can't. Mutation: leave
+// the button pressable, or say nothing of what it waits for.
+test("the question waits until what the agents have there is known", async () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  const { rerender } = render(asking({ accounts: "reading" }));
+  expect(screen.getByText("Looking at what your agents have at Acme…")).toBeTruthy();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByText(/turned off or deleted/)).toBeNull();
+  fireEvent.click(yes());
+  await settled();
+  expect(sent).toEqual([]);
+
+  rerender(asking({ accounts: { made: true, off: [{ who: ["CEO"], steps: "Suspend it." }] } }));
+  expect(screen.queryByText(/Looking at/)).toBeNull();
+  expect(screen.getByText("For CEO: Suspend it.")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: /Also remove the accounts/ })).toBeTruthy();
+  fireEvent.click(yes());
+  await waitFor(() => expect(sent.length).toBe(1));
+});
+
+test("the question waits until what the company uses the app for is known", async () => {
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  const { rerender } = render(asking({ module: undefined, jobs: "reading" }));
+  expect(screen.getByText("Looking at what your company uses Acme for…")).toBeTruthy();
+  fireEvent.click(yes());
+  await settled();
+  expect(sent).toEqual([]);
+  rerender(asking({ module: undefined, jobs: [] }));
+  fireEvent.click(yes());
+  await waitFor(() => expect(sent.length).toBe(1));
+});
+
+// NOT KNOWING IS NO REASON TO HIDE A CHOICE that only this disconnect has, nor to
+// hold somebody who disconnects an app because it is down. Mutation: offer nothing
+// where the steps are missing, or wait for an answer that never comes.
+test("a question whose answer can't be read offers the removal and can be answered", async () => {
+  vi.useFakeTimers();
+  const sent: Sent[] = [];
+  stubFetch(sent);
+  render(asking({ accounts: "reading" }));
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(screen.queryByText(/Looking at/)).toBeNull();
+  expect(screen.getByText(/turned off or deleted/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("checkbox", { name: /Also remove the accounts/ }));
+  fireEvent.click(yes());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(sent[0]?.body).toEqual({ remove_seats: true, force: false });
+});
+
+// FORCING IS REFUSED BY THE SAME RULE: the engine asks for something else to be done
+// first. Mutation: offer the force after every refusal.
+test("a disconnect that something else has to come before offers no force", async () => {
+  const says = "Acme is the company's chat, so it can't be disconnected.";
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(engineJson({ error: "conflict", detail: says }, 409)),
+  );
+  render(asking({ module: undefined }));
+  fireEvent.click(yes());
+  expect(await screen.findByText(says)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /anyway/ })).toBeNull();
+  expect(screen.queryByText(/Disconnecting anyway/)).toBeNull();
 });

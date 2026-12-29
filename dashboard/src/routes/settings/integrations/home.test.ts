@@ -57,9 +57,9 @@ const WAITS: [boolean, boolean] = [true, false];
 // AN AGENT THAT IS OFF IS NOT READY FOR ANYTHING, though it lacks nothing.
 // Mutation: count every agent and a new connection reads "3 of 3 agents ready".
 test("an app is read by the agents that are on it", () => {
-  expect(agentsFigure(app("Slack", "ready", [OFF, OFF, OFF]))).toBe("No agent on it yet");
-  expect(agentsFigure(app("Slack", "ready", [ON, OFF, WAITS]))).toBe("1 of 2 agents ready");
-  expect(agentsFigure(app("Slack", "ready", [ON]))).toBe("1 of 1 agent ready");
+  expect(agentsFigure(app("Acme Chat", "ready", [OFF, OFF, OFF]))).toBe("No agent on it yet");
+  expect(agentsFigure(app("Acme Chat", "ready", [ON, OFF, WAITS]))).toBe("1 of 2 agents ready");
+  expect(agentsFigure(app("Acme Chat", "ready", [ON]))).toBe("1 of 1 agent ready");
   expect(agentsFigure(app("SSH", "ready", []))).toBe("");
 });
 
@@ -67,13 +67,13 @@ test("an app is read by the agents that are on it", () => {
 test("the home says every app works only where each does and is used", () => {
   const words = (...tools: Tool[]) => standing(tools).map((l) => l.words);
   const good = ["All good. Every connected app is working, and nothing is waiting on you."];
-  expect(words(app("Slack", "ready", [ON, OFF]), app("SSH", "ready", []))).toEqual(good);
-  expect(words(app("Slack", "available", [OFF]))).toEqual([]);
-  expect(words(app("Slack", "ready", [OFF]), app("SSH", "ready", []))).toEqual([
-    "No agent is on Slack yet. Turn one on under Agents on its page.",
+  expect(words(app("Acme Chat", "ready", [ON, OFF]), app("SSH", "ready", []))).toEqual(good);
+  expect(words(app("Acme Chat", "available", [OFF]))).toEqual([]);
+  expect(words(app("Acme Chat", "ready", [OFF]), app("SSH", "ready", []))).toEqual([
+    "No agent is on Acme Chat yet. Turn one on under Agents on its page.",
   ]);
-  expect(words(app("Slack", "working", [ON]), app("Jira", "attention", [ON]))).toEqual([
-    "Jira needs attention.",
-    "Crewlet is still setting up Slack.",
+  expect(words(app("Acme Chat", "working", [ON]), app("Acme Board", "attention", [ON]))).toEqual([
+    "Acme Board needs attention.",
+    "Crewlet is still setting up Acme Chat.",
   ]);
 });

@@ -301,6 +301,7 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
   expect(asked.textContent).not.toContain("webhooks are removed");
   expect(asked.textContent).toContain("until you remove Crewlet’s address there");
   expect(within(asked).queryByRole("checkbox")).toBeNull();
+  await waitFor(() => expect(within(asked).queryByText(/Looking at/)).toBeNull());
   fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
   expect(await screen.findByText(/DESK_API_KEY/)).toBeTruthy();
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([

@@ -28,7 +28,7 @@
  * dialog says so, and where to look.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Button,
   Callout,
@@ -62,6 +62,13 @@ import type { AccountsThere } from "./integrations/accounts.ts";
  * Past it the operator is told what refused, and Disconnect again resumes.
  */
 const WAIT_WINDOW_MS = 45_000;
+
+/**
+ * How long the question waits to know what it is about. An answer takes well
+ * under a second; an app that is down answers late or never, and that is when
+ * somebody disconnects it.
+ */
+const READ_WINDOW_MS = 10_000;
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -143,9 +150,9 @@ export function DisconnectDialog({
   stuck,
   stuckOn,
   keys = false,
-  jobs = [],
+  jobs: jobsRead = [],
   module,
-  accounts,
+  accounts: accountsRead,
   onClose,
   onDone,
 }: {
@@ -178,7 +185,7 @@ export function DisconnectDialog({
    * chat, tracker or knowledge base, so the dialog says what to move first
    * rather than ask a question whose yes is refused.
    */
-  jobs?: readonly JobHeld[];
+  jobs?: readonly JobHeld[] | "reading";
   /**
    * A connection to an installed module. `address` is whether a person gave the
    * app the address its events arrive at, and `agents` whose the accounts are
@@ -187,10 +194,21 @@ export function DisconnectDialog({
    * and `accounts` is what becomes of those, once the engine has said it.
    */
   module?: { address: boolean; agents?: "gave" | "made" | undefined } | undefined;
-  accounts?: AccountsThere | undefined;
+  accounts?: AccountsThere | "reading" | undefined;
   onClose: () => void;
   onDone: () => void;
 }) {
+  // NOTHING IS ANSWERED BEFORE THE QUESTION IS WHOLE: whoever pressed while it
+  // was still being read was never asked about the accounts, which nothing in
+  // Crewlet can remove afterwards.
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaitedLong(true), READ_WINDOW_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const jobs = jobsRead === "reading" ? [] : jobsRead;
+  const accounts = accountsRead === "reading" ? { made: true, off: undefined } : accountsRead;
+  const reading = !waitedLong && (jobsRead === "reading" || accountsRead === "reading");
   const [removeSeats, setRemoveSeats] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(stuck ?? null);
@@ -198,6 +216,9 @@ export function DisconnectDialog({
   // request the config refused (`validation_error`), which forcing would only
   // be refused again for.
   const [bySettings, setBySettings] = useState(stuckOn === "settings");
+  // WHETHER FORCING WOULD BE REFUSED TOO: something else has to be done first
+  // (`conflict`), as moving the company's chat to another app.
+  const [first, setFirst] = useState(false);
   /**
    * The credentials the engine has left in the store, once it has answered.
    *
@@ -290,6 +311,7 @@ export function DisconnectDialog({
         err instanceof RestError && !err.unanswered && err.code === "validation_error" ? err : null;
       setError(held?.detail || refusalText(err));
       setBySettings(held !== null);
+      setFirst(err instanceof RestError && !err.unanswered && err.code === "conflict");
     } finally {
       setWaitingOn(null);
       setBusy(false);
@@ -427,7 +449,7 @@ export function DisconnectDialog({
             text: "What each agent signs in with is deleted. Its account there stays.",
           },
         ]
-      : module?.agents !== "made" || removeSeats
+      : module?.agents !== "made" || removeSeats || reading
         ? [] // removed, an account takes none of the steps that turn it off
         : (accounts?.off?.map(({ who, steps }) => ({
             kind: "fact" as const,
@@ -443,7 +465,7 @@ export function DisconnectDialog({
             },
           ]);
   const moduleConsequences: ConsequenceItem[] = [
-    ...(accounts?.made
+    ...(accounts?.made && !reading
       ? [
           removal(
             "Removes what Crewlet made there for each agent, one that is off included. Once disconnected, Crewlet can’t.",
@@ -495,6 +517,8 @@ export function DisconnectDialog({
       onClose={onClose}
       onConfirm={() => submit(false)}
       submitting={busy}
+      confirmDisabled={reading}
+      confirmDisabledReason={`Looking at what goes with ${name} first.`}
       message={
         module
           ? `Agents stop working in ${name}.`
@@ -504,6 +528,14 @@ export function DisconnectDialog({
       consequences={module ? moduleConsequences : consequences}
       confirmLabel="Disconnect"
     >
+      {reading && (
+        <Callout variant="neutral" role="status">
+          {accountsRead === "reading"
+            ? `Looking at what your agents have at ${name}…`
+            : `Looking at what your company uses ${name} for…`}
+        </Callout>
+      )}
+
       {/* NOT AN ERROR, so not the error banner. Something else is writing
           at this surface — a reconcile tick, or an operator's own pass — or
           the node met a condition a wait clears, and the disconnect has not
@@ -542,17 +574,20 @@ export function DisconnectDialog({
           title={stuck ? `${name} hasn’t let the disconnect finish` : undefined}
           action={
             // The way out of a teardown that can never succeed, offered only after one failed.
-            <Button
-              size="small"
-              variant="secondary"
-              onClick={() => void submit(true)}
-              disabled={busy}
-            >
-              Disconnect anyway
-            </Button>
+            first ? undefined : (
+              <Button
+                size="small"
+                variant="secondary"
+                onClick={() => void submit(true)}
+                disabled={busy || reading}
+              >
+                Disconnect anyway
+              </Button>
+            )
           }
         >
-          {error} Disconnecting anyway leaves anything still there for you to remove.
+          {error}
+          {!first && " Disconnecting anyway leaves anything still there for you to remove."}
         </Callout>
       )}
 

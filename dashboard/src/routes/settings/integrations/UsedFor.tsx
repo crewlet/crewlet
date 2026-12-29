@@ -48,6 +48,7 @@ function useJobRows() {
   return {
     admin: viewer.admin,
     rowOf: (job: Job) => settings.data?.settings.find((r) => r.key === JOBS[job].key),
+    reading: settings.loading,
     refetch: settings.refetch,
   };
 }
@@ -82,9 +83,10 @@ export interface JobHeld {
   hint: string;
 }
 
-/** The jobs the company has given to any of these connections. */
-export function useJobsHeldBy(connections: readonly string[]): JobHeld[] {
-  const { rowOf } = useJobRows();
+/** The jobs the company has given to any of these connections, "reading" until that is known. */
+export function useJobsHeldBy(connections: readonly string[]): JobHeld[] | "reading" {
+  const { rowOf, reading } = useJobRows();
+  if (reading) return "reading";
   return (Object.keys(JOBS) as Job[])
     .filter((job) => connections.some((c) => rowOf(job)?.value === c))
     .map((job) => ({ as: JOBS[job].as, hint: JOBS[job].hint }));

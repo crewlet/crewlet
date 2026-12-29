@@ -52,19 +52,23 @@ export async function accountsThere(kind: string): Promise<AccountsThere> {
   }
 }
 
-/** [accountsThere] of the connection named, undefined until it is read or where it can't be. */
-export function useAccountsThere(kind: string | undefined): AccountsThere | undefined {
+/**
+ * [accountsThere] of the connection named, "reading" until it is known. One that
+ * could not be read is taken to have accounts: not knowing is no reason to keep
+ * from anybody that they can be removed, which only this disconnect can do.
+ */
+export function useAccountsThere(kind: string | undefined): AccountsThere | "reading" | undefined {
   const [there, setThere] = useState<AccountsThere>();
   useEffect(() => {
     if (!kind) return;
     let live = true;
     accountsThere(kind).then(
       (is) => live && setThere(is),
-      () => {},
+      () => live && setThere({ made: true }),
     );
     return () => {
       live = false;
     };
   }, [kind]);
-  return there;
+  return kind ? (there ?? "reading") : undefined;
 }
