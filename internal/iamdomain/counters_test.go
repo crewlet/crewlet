@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -146,15 +147,27 @@ func (noAudit) Emit(context.Context, events.Payload) {}
 
 // AN END SENT AGAIN UNDER ITS OWN KEY SAYS WHAT NOBODY CAN TELL: the first try's answer, which
 // may be the lost one, said whether its clock was measured, and its record doesn't. One that
-// had to be made once more would else read as done.
+// had to be made once more would else read as done. A first try knows it, though the broker's
+// answer to it is lost.
 //
-// Mutations: say nothing; say that the clock isn't measured, which it is.
+// Mutations: say nothing; say that the clock isn't measured, which it is; say it of every end
+// that was found on the log.
 func TestAnEndSentAgainSaysThatItsClockIsNotKnown(t *testing.T) {
 	t.Parallel()
-	for name, measured := range map[string]bool{"first made without a measure": false, "first made with one": true} {
+	for name, of := range map[string]struct{ measured, lost bool }{
+		"first made without a measure":                  {},
+		"first made with one":                           {measured: true},
+		"first made without a measure, its answer lost": {lost: true},
+		"first made with one, its answer lost":          {measured: true, lost: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			rig := newWriteRig(t)
+			measured := of.measured
+			var broker answersLost
+			rig := newWriteRigWith(t, func(log statelog.Appender) statelog.Appender {
+				broker.Appender, broker.records = log, log.(statelog.LogReader)
+				return &broker
+			})
 			person := tokenOwner(t, rig, "jane.doe")
 			end := func(measured bool, key string) (said map[string]any) {
 				t.Helper()
@@ -167,7 +180,9 @@ func TestAnEndSentAgainSaysThatItsClockIsNotKnown(t *testing.T) {
 				rig.drain()
 				return said
 			}
+			broker.lost.Store(of.lost)
 			first := end(measured, "")
+			broker.lost.Store(false)
 			if (first["clock_unmeasured"] == true) == measured || first["clock_unknown"] != nil {
 				t.Errorf("the first answers %v, want it to say that its clock is measured: %v", first, measured)
 			}

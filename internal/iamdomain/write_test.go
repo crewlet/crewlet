@@ -159,6 +159,10 @@ func newWriteRigWith(t *testing.T,
 	if wrap != nil {
 		appender = wrap(log)
 	}
+	records, reads := appender.(statelog.LogReader) // a case may lose what the log answers too
+	if !reads {
+		records = log
+	}
 	// THE LOG'S GATE RESERVE, reading usage from the stream as the engine does:
 	// this log claims identity, and the framework refuses a publisher over one
 	// without it.
@@ -177,7 +181,7 @@ func newWriteRigWith(t *testing.T,
 		// THE SAME LOG READ BY POSITION through this node's verifier, as the
 		// engine hands it: a resolution asks a record it did not put there who
 		// wrote it.
-		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: records, Verifier: verifier},
 		Gates:  iamdomain.NewGates(db.Reader()),
 		Waiter: waiter, Voids: waiter, Identity: waiter, Admission: reserve,
 		NodeID:     "node-a",
