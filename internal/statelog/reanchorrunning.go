@@ -456,13 +456,11 @@ func (in ReanchorInputs) Passes() []string {
 	return slices.DeleteFunc(slices.Compact(past), func(node string) bool { return node == "" || node == in.Node })
 }
 
-// fuller is the peers on the log whose rows hold what a trim took from it before these read it.
+// fuller is the peers on the log whose rows hold what these lack all the same: what a trim took before these read it, or
+// what a reanchor was opened over that these don't know and those went through ([Followed.keptBy]).
 func (in ReanchorInputs) fuller() []GivenUp {
-	if !in.below() {
-		return nil
-	}
 	return slices.DeleteFunc(slices.Clone(in.OnLog), func(g GivenUp) bool {
-		return g.Generation < in.Generation || g.Generation == in.Generation && g.Seq <= in.reach()
+		return (!in.below() || !in.beyond(g)) && len(in.Followed.keptBy(g.Generation, in.StreamCreatedAt)) == 0
 	})
 }
 

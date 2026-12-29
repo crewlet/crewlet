@@ -1029,13 +1029,27 @@ func (f *Followed) asks(in ReanchorInputs) error {
 		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: re-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
 		"afterwards takes this one's rows.%s", f.Generation, in.Stream, in.Position, in.Generation, f.missing(in),
-		f.held(), also)
+		f.held(in), also)
 }
 
-// held says whose rows may still hold what f lacks, and how this node takes them.
-func (f *Followed) held() string {
+// keptBy is what of Lost the rows of a node that stands at generation gen hold: what each reanchor was opened over that
+// they went through. THAT ITS OWN RECORD IS ON THE LOG says nothing of it, since the log lost that before.
+func (f *Followed) keptBy(gen uint32, live time.Time) []ReanchoredRows {
+	if f == nil || len(f.Lost) == 0 {
+		return nil
+	}
+	went := wentThrough(f.Rows, gen, live)
+	return slices.DeleteFunc(slices.Clone(f.Lost), func(r ReanchoredRows) bool { return !slices.Contains(went, r.Opened) })
+}
+
+// held says whose rows may still hold what f lacks, and how this node takes them. Whoever stood in f went through every
+// reanchor before it, so those of an earlier generation are named only where nobody did.
+func (f *Followed) held(in ReanchorInputs) string {
 	switch len(f.Holders) {
 	case 0:
+		if before := f.heldBefore(in); before != "" {
+			return before
+		}
 		return "No other node was seen in that generation, so none is known to hold it."
 	case 1:
 		return fmt.Sprintf("%s stood in that generation, so its rows may still hold it. If it can come back, start it "+
@@ -1043,6 +1057,44 @@ func (f *Followed) held() string {
 	}
 	return fmt.Sprintf("%s stood in that generation, so their rows may still hold it. If one can come back, start it "+
 		"FIRST. Where it's evicted, %s. This node then takes its rows.", words.And(f.Holders), thenReadmit("<node>"))
+}
+
+// heldBefore is that of the peers that stand in an earlier generation and still hold some of Lost, "" for none.
+func (f *Followed) heldBefore(in ReanchorInputs) string {
+	var nodes []string
+	kept := map[uint32]bool{}
+	for _, peer := range slices.Concat(givenOf(in.Ahead), in.OnLog) {
+		rows := f.keptBy(peer.Generation, in.StreamCreatedAt)
+		if len(rows) == 0 {
+			continue
+		}
+		nodes = append(nodes, peer.Node)
+		for _, r := range rows {
+			kept[r.Opened] = true
+		}
+	}
+	if len(nodes) == 0 {
+		return ""
+	}
+	slices.Sort(nodes)
+	var they, rest HeldRecords
+	for _, r := range f.Lost {
+		if kept[r.Opened] {
+			they = append(they, r.Held)
+		} else {
+			rest = append(rest, r.Held)
+		}
+	}
+	stands, its, it := "stands", "its", "it"
+	if len(nodes) > 1 {
+		stands, its, it = "stand", "their", "one of them"
+	}
+	said := fmt.Sprintf("%s %s in an earlier generation, and %s rows may still hold %s. If %s can come back, start it "+
+		"FIRST and re-run in a minute: the answer then says which rows to go on with.", words.And(nodes), stands, its, they, it)
+	if len(rest) > 0 {
+		said += fmt.Sprintf(" No node is known to hold %s.", rest)
+	}
+	return said
 }
 
 // missing says what the log lacks of the rows f was opened over.

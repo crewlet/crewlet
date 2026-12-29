@@ -1329,6 +1329,50 @@ func TestANodePastItsOwnReanchorIsAskedWhatThatHolds(t *testing.T) {
 	}
 }
 
+// NO REANCHOR GOES PAST A RUNNING NODE THAT HOLDS WHAT IT GIVES UP, one of an earlier generation included: a's rows are a
+// copy from the first reanchor, which was opened over a room that the log has lost, and b's are gone. b sends to a, whose
+// rows go on. Where a is away, b's question names it.
+//
+// Mutations: leave out a peer whose own record is on the log; name only those seen in the newest generation.
+func TestNobodyGoesPastAnEarlierGenerationThatHoldsWhatIsLost(t *testing.T) {
+	t.Parallel()
+	for name, away := range map[string]bool{"it runs": false, "it is away": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			a.opensRoom(1)
+			a.sync()
+			a.lostTo(2, b)
+			kept := a.copied()
+			b.sync()
+			b.lostTo(3, a)
+			a.sync()
+			w.agrees()
+			b.replaced(nil)
+			a.replaced(kept)
+			a.sync()
+			w.runs = map[string]bool{"a": !away, "b": true}
+			if away {
+				b.staysOutUnasked(`"a" stands in an earlier generation`, "start it FIRST", "record 2 of generation 0")
+				return
+			}
+			if _, err := b.reanchorsAs(false, false, false); err == nil {
+				w.fails("b goes on without what a holds, unasked")
+			} else {
+				b.says(err.Error(), `"a" holds more than this node`, `run the verb on "a"`)
+			}
+			if _, err := b.reanchorsAs(true, false, true); err == nil {
+				w.fails("b goes past a, which runs and holds room-2")
+			} else {
+				b.says(err.Error(), "no flag goes past a node that runs", `run the verb on "a"`)
+			}
+			a.takes("b", false)
+			a.goesOnByWord("room-1", "room-2")
+		})
+	}
+}
+
 // A PEER WITH FULLER ROWS THAT COMES BACK AFTER THE LOSS WAS ACCEPTED takes the rows that went on
 // without it, readmitted or not: then every node holds the same again. Were the fewer rows to go on
 // in the open generation, both would stand at one record of it with other rooms, and nothing would
