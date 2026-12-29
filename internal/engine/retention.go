@@ -1203,7 +1203,7 @@ func (r *retention) apply(ctx context.Context, stream *jetstream.DomainLog, doma
 
 // heldSince is what the holds, and the nodes that went back since, permit once the floor is published. A HOLDER PUTS ITS
 // HOLD AND THEN READS THE FLOOR, so of the two one always sees the other: a hold put after this tick listed them is found
-// here, and one put later than that finds the floor ([stateLog.stillUsable], [stateLog.ownStillFits]). THE POSITIONS ARE
+// here, and one put later than that finds the floor ([stateLog.stillUsable], [stateLog.ownSnapshotFits]). THE POSITIONS ARE
 // LISTED AFTER THE HOLDS: a holder releases its own once its row says where it stands now, so whichever hold is gone by
 // then left that row.
 func (r *retention) heldSince(ctx context.Context, domain statelog.Domain, generation uint32, ends statelog.LogEnds,
