@@ -5,6 +5,8 @@
  * EACH IS CHANGED ON ITS OWN, where it is read: no node restarts for one, so
  * there is nothing to put together first, as on a node's own page
  * (`NodeSettings`). It is looked at before it is made (`FleetSettingReview`).
+ * WHERE THE COMPANY'S FILES ARE IS ONE ROW, though several settings say it: no
+ * one of them can be changed on its own.
  *
  * WHAT IT LAST SAID STAYS ON SCREEN while it can't be read.
  */
@@ -26,7 +28,8 @@ import { QueryState } from "~/components/common.tsx";
 import { SettingPencil } from "~/components/SettingEditor.tsx";
 import type { FleetSetting, FleetSettings, FleetSettingsSet } from "~/contract/nodeSettings.ts";
 import { calledAuthor } from "~/lib/attribution.ts";
-import { fleetSettingStanding, onItsWay } from "~/lib/fleetSettings.ts";
+import { FILES_AT, filesStanding, ofFiles } from "~/lib/fleetFiles.ts";
+import { fleetSettingStanding, onItsWay, type FleetSettingStanding } from "~/lib/fleetSettings.ts";
 import { FLEET_SETTING_AT } from "~/lib/fleetSettingsLink.ts";
 import { settingKind } from "~/lib/nodeSettingChange.ts";
 import { settingCards, settingLabel } from "~/lib/nodeSettings.ts";
@@ -136,22 +139,33 @@ function Cards({
 }) {
   const settings = new Map(said.settings.map((s) => [s.path, s]));
   const { by, at } = said.fleet;
+  const rows = [...settings.keys()].filter((path) => path === FILES_AT || !ofFiles(path));
+  const held = unread ? "What is set can’t be read just now." : undefined;
   return (
     <>
-      {settingCards(settings.keys()).map((card) => (
+      {settingCards(rows).map((card) => (
         <Card key={card.key} padding="none">
           <Card.Header count={card.paths.length}>
             <Card.Title id={`fleet-settings-${card.key}`}>{card.title}</Card.Title>
           </Card.Header>
           <SettingsTable aria-labelledby={`fleet-settings-${card.key}`}>
-            {card.paths.map((path) => (
-              <Row
-                key={path}
-                setting={settings.get(path)!}
-                held={unread ? "What is set can’t be read just now." : undefined}
-                onChange={(value) => onChange(path, value)}
-              />
-            ))}
+            {card.paths.map((path) =>
+              path === FILES_AT ? (
+                <FilesRow
+                  key={path}
+                  stands={filesStanding(said.files)}
+                  set={(settings.get(path)!.fleet?.value ?? null) !== null}
+                  held={held}
+                />
+              ) : (
+                <Row
+                  key={path}
+                  setting={settings.get(path)!}
+                  held={held}
+                  onChange={(value) => onChange(path, value)}
+                />
+              ),
+            )}
           </SettingsTable>
         </Card>
       ))}
@@ -165,6 +179,50 @@ function Cards({
         </p>
       )}
     </>
+  );
+}
+
+/** Where the company's files are, by all the settings that say so. */
+function FilesRow({
+  stands,
+  set,
+  held,
+}: {
+  stands: FleetSettingStanding;
+  /** The fleet is told where they are to be. */
+  set: boolean;
+  held: string | undefined;
+}) {
+  const label = settingLabel(FILES_AT);
+  return (
+    <SettingsTable.Row
+      label={label}
+      settingKey={FILES_AT}
+      source={set ? "Set for all nodes" : "Not set"}
+      changed={set}
+      actions={
+        <SettingPencil
+          id={pencilID(FILES_AT)}
+          label={label}
+          held={held ?? "Several settings say this together: crewlet fleet set changes them."}
+        />
+      }
+    >
+      <Standing stands={stands} />
+    </SettingsTable.Row>
+  );
+}
+
+function Standing({ stands }: { stands: FleetSettingStanding | undefined }) {
+  return (
+    <span className="setting-value">
+      <span>{stands ? stands.value : "Not known yet"}</span>
+      {stands?.far && (
+        <span className={stands.stuck ? "t-caption setting-value-stuck" : "t-caption"}>
+          {marked(stands.far, "inherit")}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -234,14 +292,7 @@ function Row({
         </Popover>
       }
     >
-      <span className="setting-value">
-        <span>{stands ? stands.value : "Not known yet"}</span>
-        {stands?.far && (
-          <span className={stands.stuck ? "t-caption setting-value-stuck" : "t-caption"}>
-            {marked(stands.far, "inherit")}
-          </span>
-        )}
-      </span>
+      <Standing stands={stands} />
     </SettingsTable.Row>
   );
 }

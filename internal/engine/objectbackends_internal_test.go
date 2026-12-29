@@ -73,7 +73,7 @@ func filesIn(t *testing.T, fleet coord.ObjectStores, first aStore, others ...aSt
 	w, err := objwhereabouts.Open(t.Context(), objwhereabouts.Config{Records: fleet, Name: objectStoreNamed,
 		Open: func(_ context.Context, entry coord.ObjectBackend) (objwhereabouts.Opened, error) {
 			name, err := objectStoreNamed(entry)
-			for _, s := range append(others, first) {
+			for _, s := range slices.Concat(others, []aStore{first}) { // Never into others: stores are opened beside each other.
 				if err == nil && s.is.Identity() == name {
 					return objwhereabouts.Opened{Backend: s.Backend}, nil
 				}

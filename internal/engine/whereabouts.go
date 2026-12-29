@@ -80,6 +80,18 @@ func (w whereabouts) startsAgain() bool {
 	return n != nil && (n.Reason == coord.AwayRestart || n.Reason == coord.AwayStart)
 }
 
+// profile is what the node, called id, does as it takes work: by its presence, or by its entry where it is on its way down or back, which says its
+// roles and no labels. False where neither says it, and for one that can't run its engine, whose roles the company does without already.
+func (w whereabouts) profile(id string) (placement.NodeProfile, bool) {
+	switch {
+	case w.held != nil:
+		return placement.FromLease(*w.held)
+	case w.away != nil && w.away.Roles != "" && !w.fails():
+		return placement.NodeProfile{ID: id, Roles: placement.RolesOf(w.away.Roles)}, true
+	}
+	return placement.NodeProfile{}, false
+}
+
 // liveData reports whether the node holds its presence as a data node.
 func (w whereabouts) liveData() bool {
 	if w.held == nil {
