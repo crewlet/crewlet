@@ -166,7 +166,7 @@ Where step 2 passed, the engine's own single-part puts also carry `x-amz-checksu
 
 The first node to boot records its store in the coordination store: its `store.objects` block, a small value every node reads, which is why the endpoint, the bucket and the prefix are held to 2048, 255 and 1024 characters and the block to 5 KiB as recorded. Every later node compares which store that names (`nats`, or `s3:<endpoint>/<bucket>/<prefix>`), and **a node configured with another store refuses to boot**, naming both. Credentials are not recorded: nodes may reach one bucket with different keys.
 
-**A running node follows the record.** Once a [move](#moving-the-files-to-a-bucket) points it at another store, a node whose own block still names the old one puts nothing more there, where nobody will look: until it is restarted with the fleet's block, its uploads and downloads fail, saying which store the files are in, and its log holds `object_store_unopened`.
+**A running node follows the record.** Once a [move](#moving-the-files-to-a-bucket) points it at another store, a node whose own block still names the old one puts nothing more there, where nobody will look. Until it is restarted with the fleet's block its uploads fail, it serves only what the old store has, and its log holds `object_store_unopened`, saying which store the files are in.
 
 Moving from the fleet's own bucket to S3 is a migration: see [Moving the files to a bucket](#moving-the-files-to-a-bucket).
 
