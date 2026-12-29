@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -95,6 +96,33 @@ func (e *Engine) readEvictions(ctx context.Context) logEvictions {
 		}
 	}
 	return evicted
+}
+
+// standingEvictions is that of the nodes called one of ids, but only where the eviction gives up what its node had: nobody was
+// told of what one read that went on after it ([statelog.Standings.Gone]). ASKED OF THE NODE'S ROW AS IT IS NOW, never by what a
+// beat found alone, since a removal may be asked for before this node's first. One that nobody can say it of isn't among them, so
+// what its node had read is held to the log and named.
+func (e *Engine) standingEvictions(ctx context.Context, s *stateLog, ids []string) logEvictions {
+	evicted, running := e.readEvictions(ctx), s.running()
+	gone := make([]map[string]bool, len(running))
+	var asks sync.WaitGroup
+	for i, on := range running {
+		nodes := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !evicted[on.domain.Name()][id] })
+		if len(nodes) == 0 {
+			continue
+		}
+		asks.Go(func() {
+			if out, err := s.goneOn(ctx, on.domain, on.spec, on.standing(), nodes, false); err == nil {
+				gone[i] = out
+			}
+		})
+	}
+	asks.Wait()
+	stand := make(logEvictions, len(running))
+	for i, on := range running {
+		stand[on.domain.Name()] = gone[i]
+	}
+	return stand
 }
 
 // on is how many of the logs have evicted the node.

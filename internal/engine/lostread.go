@@ -401,7 +401,8 @@ type readMore struct {
 }
 
 // ReadMore is that of each node called one of ids, by what rows say. WHAT AN EVICTION GAVE UP IS NOT AMONG IT: whoever made
-// that was told, and the node goes on without it. Every log is asked at once, as [stateLog.Holders] does.
+// that was told, and the node goes on without it. So evicted holds those that stand ([Engine.standingEvictions]). Every log is
+// asked at once, as [stateLog.Holders] does.
 func (s *stateLog) ReadMore(ctx context.Context, rows []coord.NodePositions, evicted logEvictions, ids []string) map[string]readMore {
 	running, out := s.running(), map[string]readMore{}
 	for _, row := range rows {

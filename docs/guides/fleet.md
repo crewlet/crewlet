@@ -1006,7 +1006,7 @@ you accept, and the check names each thing that is lost:
 |---|---|
 | A role that the company needs | `-without-roles` |
 | A copy of a stream, or all of the company's data, and it is down | `-without-copies` |
-| Records of a state log that [it had read and the log doesn't hold](retention.md#a-log-that-ends-before-what-this-node-had-read), and it is down | `-without-copies` |
+| Records of a state log that [it had read and the log doesn't hold](retention.md#a-log-that-ends-before-what-this-node-had-read), but for what an eviction of it gave up already, and it is down | `-without-copies` |
 
 **One whose [row can't be read](retention.md#a-node-whose-row-cant-be-read)** goes like any other
 while a node that stays has all of the company's data. Else nobody can tell what is lost with it, and it
