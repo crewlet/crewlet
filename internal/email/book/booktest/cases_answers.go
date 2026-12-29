@@ -201,7 +201,8 @@ func whatTwoWaitFor(w *world) {
 // AN ANSWER WHOSE WORD GREW OLD HAS TWELVE HOURS TO BE LET LEAVE AGAIN. In the minutes that its
 // check takes nobody ends it for the sentence, not even a server that found the day over a moment
 // before. Where no model can be asked the sentence goes after those hours. An agent whose words are
-// wanted otherwise by now has the rest of them.
+// wanted otherwise by now has the rest of them. Neither a wake that is noted late nor the removal of
+// its agent makes them fewer.
 func anAnswerCheckedOnceMore(w *world) {
 	old := func() (in email.Message, id uuid.UUID) {
 		in = w.taken(tom, "maya")
@@ -231,6 +232,10 @@ func anAnswerCheckedOnceMore(w *world) {
 
 	in, id := old()
 	w.lost(w.book.End(w.Context(), in.ID, "", email.Outcome{State: email.StateClosed}), "the sentence for one whose answer is checked once more")
+	w.lost(w.book.End(w.Context(), in.ID, "", email.Outcome{State: email.StateHanded}), "a wake of the day before, noted only now")
+	if w.isDue(in.ID) {
+		w.Error("a wake that was noted late has the email looked at again at once")
+	}
 	w.check(id, email.WordSend)
 	w.daysEnd(13) // Now no way out is open again, for longer than those hours.
 	w.is(in.ID, email.StateHanded)
@@ -253,6 +258,15 @@ func anAnswerCheckedOnceMore(w *world) {
 	w.check(id, email.WordSend)
 	w.deliver(id)
 	w.is(in.ID, email.StateAnswered)
+
+	in, id = old()
+	w.must(errOf(w.book.Delete(w.Context(), email.Filter{Agent: "maya"})), "remove its agent")
+	w.daysEnd(5)
+	if n := len(w.sentences(in.ID)); n != 0 {
+		w.Fatalf("its agent was removed while its answer is checked once more, and whoever waits hears %d sentences", n)
+	}
+	w.check(id, email.WordSend)
+	w.deliver(id)
 }
 
 // WHO HAS NO ANSWER THAT MAY LEAVE GETS THE SENTENCE, ALONE. Somebody's first email has such an

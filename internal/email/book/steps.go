@@ -538,12 +538,15 @@ func (d *decision) dayOver(in Row) error {
 }
 
 // ready is whether an answer for in may leave, and waits for nothing but its first try: whoever waits
-// has a place for it. ONE THAT IS CHECKED ONCE MORE COUNTS TOO, and shows by in alone, since only
-// [decision.checkAgain] and [decision.dayOver] put an email off whose day is over.
+// has a place for it. ONE THAT IS CHECKED ONCE MORE COUNTS TOO, and shows by in alone.
 func (d *decision) ready(in Row) (bool, error) {
 	drafts, err := d.drafts(in)
-	return d.l.late(in) && !d.l.due(in) || slices.ContainsFunc(drafts, func(r Row) bool { return r.State == email.StateWaiting }), err
+	return d.l.putOff(in) || slices.ContainsFunc(drafts, func(r Row) bool { return r.State == email.StateWaiting }), err
 }
+
+// putOff is whether in is looked at again only later although its day is over, since an answer for it
+// may still leave. Nothing but [decision.dayOver] and [decision.checkAgain] does that to an email.
+func (l Limits) putOff(in Row) bool { return l.late(in) && !l.due(in) }
 
 // isAmong is whether r is one of rows.
 func isAmong(rows []Row, r Row) bool {
@@ -739,6 +742,8 @@ func (d *decision) endWake(r *Row, o email.Outcome) error {
 		return email.ErrLost // an answer may still come, or it was put off for one meanwhile
 	case o.State != email.StateHanded:
 		return errors.New("book: an email that came in ends a step handed or closed")
+	case d.l.putOff(*r):
+		return email.ErrLost // since its agent was woken, and the time that its answer has stays
 	}
 	return d.handed(r)
 }
