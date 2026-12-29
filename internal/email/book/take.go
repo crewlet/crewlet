@@ -644,10 +644,7 @@ func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
 	if err := t.file(r, part); err != nil {
 		return err
 	}
-	r.Thread = r.ID
-	if i := slices.IndexFunc(t.named, func(n Row) bool { return n.Keys.Agent == r.Agent }); i >= 0 {
-		r.Thread = t.named[i].Thread
-	}
+	r.Thread = t.threadOf(*r)
 	if t.a.MessageID != "" && to != email.StateHeld { // where nobody goes on, since no agent is shown it
 		r.Keys.Message = t.messageKey(t.a.Writer, t.a.MessageID)
 	}
@@ -670,6 +667,20 @@ func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
 		r.AnswerBy = t.l.Now.Add(AnswerWithin)
 	}
 	return t.step(r, to)
+}
+
+// threadOf is the thread that r goes on in: that of the last email it names which its agent has, or a
+// new one. A stray is always a thread of its own (the package doc).
+func (t *arriving) threadOf(r Row) uuid.UUID {
+	if r.Stray {
+		return r.ID
+	}
+	for _, n := range t.named {
+		if n.Keys.Agent == r.Keys.Agent && !n.Stray {
+			return n.Thread
+		}
+	}
+	return r.ID
 }
 
 // hold keeps an email of a listed system or site that a rule stopped. IT IS KEPT WHOLE, as what
@@ -791,12 +802,10 @@ func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 
 // note is the row of an automatic reply or of a notice: its kind, its time and its thread.
 func (t *arriving) note(r Row) Row {
-	n := Row{Message: email.Message{ID: r.ID, Thread: r.ID, Agent: r.Agent, Kind: r.Kind, At: r.At,
+	n := Row{Message: email.Message{ID: r.ID, Thread: t.threadOf(r), Agent: r.Agent, Kind: r.Kind, At: r.At,
 		Party: email.Party{Who: t.a.Writer.Who}}, Keys: Keys{Agent: r.Keys.Agent, Same: r.Keys.Same}}
 	if about, ok := t.about[r.Agent]; ok {
 		n.Thread = about.Thread
-	} else if i := slices.IndexFunc(t.named, func(o Row) bool { return o.Keys.Agent == r.Agent }); i >= 0 {
-		n.Thread = t.named[i].Thread
 	}
 	return n
 }
@@ -846,11 +855,12 @@ func (t *arriving) room(agent string, word email.Word) (email.Room, error) {
 
 // inThread is whether the thread that the email joins has room for one more answer.
 func (t *arriving) inThread(agent string) (email.Room, error) {
-	i := slices.IndexFunc(t.named, func(n Row) bool { return n.Keys.Agent == agent })
-	if i < 0 {
+	r := t.of(agent)
+	thread := t.threadOf(r)
+	if thread == r.ID {
 		return roomy, nil
 	}
-	return t.threadRoom(t.named[i].Thread, t.a.Writer.Who, promised)
+	return t.threadRoom(thread, t.a.Writer.Who, promised)
 }
 
 // strays stands in the place of a domain for every stray, and is none, since it has no dot. WHO WROTE

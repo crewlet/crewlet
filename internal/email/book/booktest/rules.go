@@ -72,6 +72,12 @@ func (h *history) watch() {
 			threads[m.Thread] = p
 		}
 	}
+	for _, m := range all {
+		first := now[m.Thread]
+		if m.Stray && m.Thread != uuid.Nil && m.Thread != m.ID || first.Stray && !first.AnswerBy.IsZero() && !m.Out && m.ID != first.ID {
+			h.breaks("a stray that nobody has answered shares its thread with another email that came in")
+		}
+	}
 	if k := h.taken[sentence.Answers]; k != nil {
 		if k.word = sentence.ID; k.letter.arrival.Stray { // one to postmaster was held, and never promised an answer
 			h.breaks("whoever wrote email %d never sent it here, and gets the sentence", k.letter.n)

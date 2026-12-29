@@ -30,6 +30,7 @@ var wayCases = []suiteCase{
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
 	{"AStrayEndsWithoutAWord", aStrayEndsWithoutAWord},
+	{"AStrayIsAConversationOfItsOwn", aStrayIsAConversationOfItsOwn},
 	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
 	{"WhatIsBegunHidesNothingBehindIt", whatIsBegunHidesNothing},
 	{"AClockThatRanAheadStrandsNoEmail", aClockThatRanAhead},
@@ -417,15 +418,53 @@ func aStrayEndsWithoutAWord(w *world) {
 	}
 	w.answered(in)
 	w.is(in.ID, email.StateAnswered)
+}
 
-	// Where the same answer was for an email that he did send here, he hears of that one.
-	own = w.taken(tom, "maya")
+// NOTHING THAT BECOMES OF A STRAY IS FOR WHAT ITS WRITER SENT HERE, nor for another stray. So it goes on
+// in no conversation of his, and only what he answers to ours goes on in its one.
+func aStrayIsAConversationOfItsOwn(w *world) {
+	own := w.taken(tom, "maya")
 	w.hand(own.ID)
-	in = w.accepted(w.take(fine(named(w.stray(tom, "maya"), own))))
-	w.check(w.written(w.draft(in)), email.WordStop)
-	unsaid(in, 5, 0)
-	if m := w.message(own.ID); in.Thread != own.Thread || m.Reason != book.ReasonSentence || len(w.sentences(own.ID)) != 1 {
-		w.Errorf("the email that was sent here is %q for %q, with %d sentences", m.State, m.Reason, len(w.sentences(own.ID)))
+	var in []email.Message
+	for range 4 { // which makes as many with his own as one conversation gets answers in a day
+		m := w.accepted(w.take(fine(named(w.stray(tom, "maya"), own))))
+		w.hand(m.ID)
+		in = append(in, m)
+	}
+	next := w.accepted(w.take(fine(named(w.mail(tom, "maya"), own))))
+	after := w.accepted(w.take(fine(named(w.mail(tom, "maya"), in[1]))))
+	alone := map[uuid.UUID]bool{}
+	for _, m := range append(in, own, after) {
+		alone[m.Thread] = true
+	}
+	if len(alone) != 6 || next.Thread != own.Thread {
+		w.Errorf("four strays, what he sent here and what names a stray are %d conversations, want 6", len(alone))
+	}
+
+	w.must(w.book.Close(w.Context(), in[0].ID, false), "no answer")
+	w.hand(after.ID)
+	ours := w.answered(in[1])
+	for _, m := range []email.Message{own, next, after, in[2], in[3]} {
+		if w.message(m.ID).AnswerBy.IsZero() {
+			w.Errorf("with one stray that needs no answer and one that has its own, %q is %s", m.Subject, w.message(m.ID).State)
+		}
+	}
+	w.answered(after)
+	if m := w.message(in[1].ID); m.State != email.StateAnswered || w.message(in[0].ID).State != email.StateClosed {
+		w.Errorf("a stray that was answered is %s", m.State)
+	}
+	if m := w.accepted(w.take(fine(answers(w.mail(tom, "maya"), ours)))); m.Thread != in[1].Thread {
+		w.Error("his answer to ours goes on in another conversation")
+	}
+
+	// One that he sent here stays in his, also where the models' word came with a copy.
+	before := w.taken(eve, "maya")
+	sent := named(w.mail(eve, "maya"), before)
+	w.take(silent(sent))
+	sent = again(sent)
+	sent.SPF, sent.Own, sent.Stray = false, false, true
+	if m := w.accepted(w.take(fine(sent))); m.Stray || m.Thread != before.Thread {
+		w.Errorf("behind a copy of it, what she sent here is a stray: %v, and goes on in another conversation", m.Stray)
 	}
 }
 

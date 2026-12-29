@@ -118,6 +118,10 @@
 // session goes on by it. Naming an email of a thread is not enough to join it: whoever was
 // forwarded one has its id too.
 //
+// A STRAY IS A THREAD OF ITS OWN: it joins none, and nobody joins one by naming a stray. What an agent
+// answers, closes or leaves is a thread's, and nothing shows that a stray is part of what its writer
+// sent here. He goes on in it with his answer to ours, which he has read.
+//
 // An email of one of the company's people that comes in twice, sent by them and sent on by
 // somebody, is one of theirs and one of an outsider's ([email.Party.Doubt]). Where theirs is
 // first the copy is the same email again. Where the copy is first theirs is another one, with a
