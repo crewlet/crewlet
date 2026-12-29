@@ -114,8 +114,11 @@ func (p *fleetCopies) silent() {
 	}
 }
 
-// unasked is that rule for n.
+// unasked is that rule for n. One that asks isn't excused any more by a trim that passed what it had read.
 func (p *fleetCopies) unasked(n *fleetNode) {
+	if n.asking() {
+		delete(p.passed, n.id)
+	}
 	// Not one whose log moved past its generation: it answers nothing from its rows, and takes a snapshot.
 	if p.w.asks == nil || !n.up() || n.runner.StreamIdentity() != nil {
 		return
@@ -131,19 +134,21 @@ func (p *fleetCopies) unasked(n *fleetNode) {
 // nobody is asked.
 //
 // ONLY WHERE A TRIM PASSED THAT PLACE WHILE a WAS AWAY IS NOBODY ASKED, as docs/guides/retention.md says. Right before it,
-// a is.
+// a is, and once it is back it stays asked. b never had the record, so no trim excuses it.
 //
-// Mutations: in the engine take rows stored later, or ones that end below the record, for ones that hold it; in the model
-// go by when they were stored; let it miss what a trim passed.
+// Mutations: in the engine take rows stored later for ones that hold it; in the model go by when they were stored; let it
+// miss what a trim passed.
 func TestRowsThatWentOnPastALostRecordDontHoldIt(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		first uint64 // where the log begins as a comes back
+		back  bool   // whether a is back before that trim
 		asks  bool
 	}{
-		"the log holds what was written in its place": {1, true},
-		"a trim stands right before it":               {3, true},
-		"a trim passed it":                            {4, false},
+		"the log holds what was written in its place": {1, false, true},
+		"a trim stands right before it":               {3, false, true},
+		"a trim passed it":                            {4, false, false},
+		"a trim passed it once a was back":            {4, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -162,10 +167,16 @@ func TestRowsThatWentOnPastALostRecordDontHoldIt(t *testing.T) {
 			b.sync()
 			p.writes(b)
 			p.writes(b)
+			if tc.back {
+				p.replacesWith(a, len(p.copies))
+				a.sync()
+			}
 			if tc.first > 1 {
 				p.trimsTo(tc.first)
 			}
-			p.replacesWith(a, len(p.copies))
+			if !tc.back {
+				p.replacesWith(a, len(p.copies))
+			}
 			if tc.first > 1 {
 				p.takes(a)
 			}
@@ -175,8 +186,8 @@ func TestRowsThatWentOnPastALostRecordDontHoldIt(t *testing.T) {
 				w.fails("a asks %v, is up %v and holds %v, and the model finds %q; want it to ask: %v", a.asking(), a.up(),
 					p.holds(a), p.found, tc.asks)
 			}
-			if owed := slices.Contains(p.owes(a), lost); owed != tc.asks {
-				w.fails("the model says that a misses %s: %v, want %v", lost, owed, tc.asks)
+			if owed := slices.Contains(p.owes(a), lost); owed != tc.asks || p.passed[b.id][lost] {
+				w.fails("the model says that a misses %s: %v, want %v; and it excuses b: %v", lost, owed, tc.asks, p.passed[b.id][lost])
 			}
 		})
 	}
@@ -186,14 +197,14 @@ func TestRowsThatWentOnPastALostRecordDontHoldIt(t *testing.T) {
 // without what a database of it had read, an answer where another node serves the log opens no generation and stops nobody,
 // and the last node is told a way on.
 //
-// EACH SEED IS THERE FOR A RULE THAT IT BREAKS WITHOUT, all of them within a minute under the race detector. More of them
-// are played by CREWLET_FLEET_SEEDS.
+// EACH SEED IS THERE FOR A RULE THAT IT BREAKS WITHOUT. More of them are played by CREWLET_FLEET_SEEDS.
 //
-// Mutations: let no node ask, or find nobody that serves the log, or count no peer (8000003); name another record in an
-// answer that opens a generation (8000007); have one beside a node that serves the log open one (8000008); take nobody that
-// holds nothing of the log yet for one that serves it (8000010); end the question as rows grow, or by a trim (8000037), or by
-// any eviction (8000092); never ask by the register's word, or go on alone without the flag, or without saying so (8000095);
-// let a node that asks evict nobody (9000015); take each opener of a generation for a node's own (13000005).
+// Mutations: let no node ask, find nobody that serves the log, count no peer, or take rows that end below a record for
+// ones that hold it (8000003); name another record in an answer that opens a generation (8000007); have one beside a node
+// that serves the log open one (8000008); take nobody that holds nothing of the log yet for one that serves it (8000010);
+// end the question as rows grow, or by a trim (8000037), or by any eviction (8000092); never ask by the register's word,
+// or go on alone without the flag, or unsaid (8000095); let a node that asks evict nobody (9000015); take each opener for
+// a node's own (13000005).
 func TestAFleetAsksWhatItHadRead(t *testing.T) {
 	t.Parallel()
 	seeds := []int{8000003, 8000007, 8000008, 8000010, 8000037, 8000092, 8000095, 9000015, 13000005}

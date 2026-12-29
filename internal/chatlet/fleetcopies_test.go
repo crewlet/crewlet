@@ -196,7 +196,7 @@ type fleetCopies struct {
 	begins  map[int]uint64
 	gave    map[fleetSpot]map[string]bool // what was given up while the log ended there
 	open    map[string]bool               // given up, and undecided on the log that is back until somebody acts on that
-	passed  map[string]map[string]bool    // by node, what a trim passed that the log had lost, while the node didn't ask
+	passed  map[string]map[string]bool    // by node, what a trim passed that the log had lost, while its rows held it and weren't the log's
 	untold  map[string]bool               // by node, whether nothing shows it that the log is another ([fleetCopies.cantTell])
 	past    []fleetLogCopy                // the log before each restore
 	twice   bool                          // a restore can bring one of those back
@@ -404,9 +404,13 @@ func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, name
 		return
 	}
 	p.returned(n)
+	back := n.onLog()
 	for name := range p.holds(n) {
 		delete(p.given, name) // back in these rows: losing it again is a loss of its own
 		delete(p.open, name)
+		if back {
+			delete(p.passed[n.id], name)
+		}
 	}
 	missing := p.missing(n)
 	for name, why := range missing {
@@ -964,7 +968,7 @@ func (p *fleetCopies) saysRead(read *statelog.HeldRecord, name string) bool {
 	case read.Generation != spot.gen:
 		return read.Generation > spot.gen
 	default:
-		return read.Seq > spot.seq || read.Seq == spot.seq && read.StoredAt.Equal(spot.at)
+		return read.Seq > spot.seq || read.Seq == spot.seq && statelog.SameRecord(read.StoredAt, spot.at)
 	}
 }
 
@@ -1117,16 +1121,20 @@ func (p *fleetCopies) readOn() {
 	}
 }
 
-// trimsTo is the trim, up to first. WHAT IT PASSES OF A LOG THAT LOST IT is remembered for each node that doesn't ask about
-// it by then: THE LIMIT docs/guides/retention.md STATES, of a node that was away for so long. The engine's trim waits for every
-// node that has a row in the register, so this stands for one that joined after the backup that was put back.
+// trimsTo is the trim, up to first. A NODE WHOSE ROWS AREN'T THE LIVE LOG'S and still hold what that lost there was away
+// meanwhile, and isn't asked about it later: THE LIMIT that docs/guides/retention.md states. By its rows alone, never by
+// whether it asks, which is the engine's word. One that is up has the log's rows, so what it loses after the trim, by a
+// snapshot or a database put back, is asked about all the same.
+//
+// The engine's trim waits for every node that has a row in the register, so the one away stands for one that joined after
+// the backup that was put back.
 func (p *fleetCopies) trimsTo(first uint64) {
 	for _, n := range p.w.nodes {
-		if n.asking() {
+		if n.onLog() {
 			continue
 		}
-		for name, spot := range p.told {
-			if spot.created.Equal(p.w.log.created) && spot.seq < first && !p.on(spot) {
+		for name := range p.holds(n) {
+			if spot, told := p.told[name]; told && spot.created.Equal(p.w.log.created) && spot.seq < first && !p.on(spot) {
 				if p.passed[n.id] == nil {
 					p.passed[n.id] = map[string]bool{}
 				}
