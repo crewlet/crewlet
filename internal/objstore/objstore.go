@@ -146,7 +146,7 @@
 // ([Room]), under the room's lock so puts at once never share the last of it:
 // refused as a [*Full] past it, since a store need not hold a quota of its
 // own. What is used is counted from the rows that name objects
-// ([StoredBytes]), never by listing the store, plus what reservations hold.
+// ([Stored]), never by listing the store, plus what reservations hold.
 // Bytes a reservation already holds, and rewrites of what the rows already
 // name, go through [Store.Unlimited].
 //
@@ -538,11 +538,11 @@ func JoinOwner(owner ...string) string { return strings.Join(owner, "/") }
 // is owed, retired ones kept for a grace, or derived ones the engine can
 // build again (ADR-0081); every consumer reads its duties off this table:
 //
-//	Standing    Kept from collection  Audited  Carried by a backup  Copied by a store move  Declares a log
-//	Required    yes                   yes      yes                  yes                     yes
-//	Retired     yes, for its grace    no       no                   no                      no
-//	Derived     yes, while named      no       no                   yes                     no
-//	Expendable  yes, while named      no       no                   no                      no
+//	Standing    Kept from collection  Audited  Carried by a backup  Copied by a move     Declares a log
+//	Required    yes                   yes      yes                  yes                  yes
+//	Retired     yes, for its grace    no       no                   yes                  no
+//	Derived     yes, while named      no       no                   yes                  no
+//	Expendable  yes, while named      no       no                   between two buckets  no
 //
 // A backup recurs and is rarely restored, so it skips rebuildable bytes. NO
 // DEFAULT: the zero value is refused ([ReferenceTable.Validate]).
@@ -558,11 +558,11 @@ const (
 
 	// Retired is a reference the company has stopped relying on and keeps
 	// only for a grace — a replaced object a reader that has not caught up
-	// may still be fetching. It keeps the object from collection and does
-	// nothing else: the audit never asks after it, and no backup copies,
-	// counts or asks after it — on `nats` its bytes ride the bucket's stream
-	// snapshot like any other object the bucket holds, uncounted. Its
-	// domain deletes the row once the grace has passed, and the
+	// may still be fetching, from another store too once the files are moved.
+	// It keeps the object from collection: the audit never asks after it, and
+	// no backup copies, counts or asks after it — on `nats` its bytes ride the
+	// bucket's stream snapshot like any other object the bucket holds,
+	// uncounted. Its domain deletes the row once the grace has passed, and the
 	// collector's next pass deletes the object as it deletes any object
 	// nothing names.
 	Retired Standing = "retired"
@@ -570,9 +570,9 @@ const (
 	// Derived is a reference to an object the engine can build again from
 	// Required rows (an index over a repository's packs): losing one costs a
 	// rebuild, not data. Kept from collection while a row names it and copied
-	// by a store move ([PassMove]), skipped by the audit (`objects_missing`
-	// alarms lost DATA) and by backups, since a restored row naming a missing
-	// object is built again; a move that cannot read one whole leaves it.
+	// by a move, skipped by the audit (`objects_missing` alarms lost DATA) and
+	// by backups, since a restored row naming a missing object is built again;
+	// a move that cannot read one whole leaves it.
 	//
 	// IT OWES NO GRACE, unlike Retired: every reader goes on without it when
 	// a read fails, so the domain may delete the row the moment it replaces
@@ -582,11 +582,11 @@ const (
 	// Expendable is a reference to an object nothing is owed and nothing
 	// builds again, which a reader goes on without: a box a conversation's
 	// last turn left, sealed for its next turn (ADR-0204). Kept from
-	// collection while a row names it, and nothing else: never audited, never
-	// carried by a backup, and left behind by a store move, after which the
-	// next turn starts in a new box, told why. Unlike Retired it owes no
-	// grace, since its domain bounds the row's life itself; unlike Derived no
-	// move copies it, since it is gigabytes a conversation may never resume.
+	// collection while a row names it, never audited and never carried by a
+	// backup. A move takes it from one bucket to another, and never into the
+	// broker's own, where it is gigabytes that no node restores a box from:
+	// the next turn starts in a new one, told why. Unlike Retired it owes no
+	// grace, since its domain bounds the row's life itself.
 	Expendable Standing = "expendable"
 )
 

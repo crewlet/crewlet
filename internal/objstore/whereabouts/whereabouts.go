@@ -505,6 +505,18 @@ func (w *Whereabouts) Kept() objstore.Kept {
 	return w.at.kept
 }
 
+// Reached is the store called name as the node has it open, whatever the record says of what goes there, and false where it doesn't, or the
+// record names none like it.
+func (w *Whereabouts) Reached(name string) (objstore.Backend, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	i := slices.IndexFunc(w.at.stores, func(s store) bool { return s.Name == name && !s.shut() })
+	if i < 0 {
+		return nil, false
+	}
+	return w.at.stores[i].Backend, true
+}
+
 // Putting counts the put until it is done. Once the node goes by a record that leaves a store, none begins there any more,
 // so whoever waits for those that did ([State.Puts]) waits for the last of them.
 func (w *Whereabouts) Putting() (into objstore.Place, done func()) {

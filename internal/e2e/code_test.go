@@ -118,9 +118,10 @@ func codeCompany(repo string, archived bool) func(doc string) string {
 const fleetRepo = "fleet-web"
 
 // fleetCompanyDoc is the company every fleet member boots on: the golden
-// company over model, hosting [fleetRepo].
-func fleetCompanyDoc(model *scriptedModel) string {
-	return withCode(fleetRepo)(goldenCompany(model))
+// company over model with [peopleDoc]'s two seats, hosting [fleetRepo], which
+// is archived or not.
+func fleetCompanyDoc(model *scriptedModel, archived bool) string {
+	return peopleDoc(codeCompany(fleetRepo, archived)(goldenCompany(model)))
 }
 
 // gitURL is repo's address on n's API, as a person's git is given it.
@@ -329,9 +330,7 @@ func claimPersonsPushAndFetchAcrossTheFleet(t *testing.T, c *cluster) {
 	// ARCHIVED THROUGH CONFIGURATION, on one member: every member applies
 	// the write, and every member then refuses a push.
 	member := c.nodes[0]
-	c.awaitEpoch(t, putCompany(t, member,
-		codeCompany(fleetRepo, true)(goldenCompany(member.model)),
-		"archive fleet-web"))
+	c.awaitEpoch(t, putCompany(t, member, fleetCompanyDoc(member.model, true), "archive fleet-web"))
 	awaitRepo(t, fleetRepo, gitlet.RepoStatusArchived, c.nodes...)
 	third := dev.Commit(work, map[string]string{"README.md": "# fleet-web\n\nthird\n"}, "third")
 	for _, n := range c.nodes {
@@ -357,7 +356,7 @@ func claimPersonsPushAndFetchAcrossTheFleet(t *testing.T, c *cluster) {
 
 	// UNARCHIVED THE SAME WAY, and a push lands again — through the third
 	// member, so every member has received one.
-	c.awaitEpoch(t, putCompany(t, member, fleetCompanyDoc(member.model), "unarchive fleet-web"))
+	c.awaitEpoch(t, putCompany(t, member, fleetCompanyDoc(member.model, false), "unarchive fleet-web"))
 	awaitRepo(t, fleetRepo, gitlet.RepoStatusActive, c.nodes...)
 	pushed = dev.PushOnce(t.Context(), work, gitURL(c.nodes[2], fleetRepo), "main")
 	if pushed.Err != nil || !pushed.OK("refs/heads/main") {

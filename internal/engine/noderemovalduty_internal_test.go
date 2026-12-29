@@ -808,7 +808,7 @@ func TestARemovalIsTakenUpAtOnce(t *testing.T) {
 		if !slices.Equal(f.did, want) {
 			t.Errorf("a request has it do %q, want %q at once", f.did, want)
 		}
-		d.stop()
+		d.loop.stop()
 		asksFor(t, records, nil, "node-d")
 		time.Sleep(2 * nodeRemovalsLook)
 		if !slices.Equal(f.did, want) {
