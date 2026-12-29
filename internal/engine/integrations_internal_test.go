@@ -113,6 +113,49 @@ func TestTheLoopHandsAPassTheVendorsAddressAndItsKey(t *testing.T) {
 	}
 }
 
+// hookPass makes its webhook where it may write, and says what is missing where it may not.
+type hookPass struct{ made bool }
+
+func (p *hookPass) Kind() integration.Kind { return "desk" }
+
+func (p *hookPass) Run(_ context.Context, in setup.PassInput) ([]integration.Finding, error) {
+	p.made = p.made || in.Sink != nil
+	if p.made {
+		return nil, nil
+	}
+	return []integration.Finding{{Kind: integration.FindingIngressBlocked,
+		Detail: "no webhook yet. Crewlet makes it by itself, within minutes"}}, nil
+}
+
+// WHAT THE LOOP DID STANDS ON TOP OF THE LOOK BEFORE IT. The look after a save only
+// looks, so it says what is still to be made; the loop's pass right behind it makes
+// that, and the list of passes ends with one that has nothing left to do.
+//
+// Mutation: run the loop's pass past the runner.
+func TestTheLoopsPassStandsAfterTheLookThatASaveMade(t *testing.T) {
+	t.Parallel()
+	e, pass := sealingNode(t), &hookPass{}
+	e.epoch.current.Store(&Company{Config: &config.Company{}})
+	runner := setup.NewRunner([]setup.Pass{pass}, nil, nil)
+	e.setupRunner = func() *setup.Runner { return runner }
+
+	if _, err := runner.Execute(t.Context(), "desk", setup.PassInput{Cause: setup.CauseSave}, "look"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&passConverger{pass: pass, engine: e}).Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	runs := runner.Recent("desk")
+	if len(runs) != 2 || runs[0].Cause != setup.CauseLoop || len(runs[0].Findings) != 0 ||
+		runs[0].Report == nil || runs[0].Report.Phase != integration.PhaseReady {
+		t.Fatalf("the newest pass is not the loop's, with nothing left to do: %+v", runs)
+	}
+	if runs[1].ID != "look" || len(runs[1].Findings) != 1 {
+		t.Errorf("the look is not under it: %+v", runs[1])
+	}
+}
+
 // AND THE KIND IT REPORTS IS THE PASS'S OWN, which is what keys every status
 // row the loop writes.
 func TestTheConvergerReportsThePassesKind(t *testing.T) {
