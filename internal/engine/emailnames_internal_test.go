@@ -1,0 +1,336 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// WHILE NO DNS SERVER ANSWERS a mail server takes no email and sends none, and says so: the test `dns_answers`.
+
+// fewNames is a DNS that says something of these names alone: that there is an entry where the error is nil.
+type fewNames struct {
+	silentDNS
+	says  map[string]error
+	asked []string
+}
+
+func (f *fewNames) LookupMX(_ context.Context, name string) ([]*net.MX, error) {
+	f.asked = append(f.asked, name)
+	switch err, says := f.says[name]; {
+	case !says:
+		return nil, errSilentDNS
+	case err != nil:
+		return nil, err
+	}
+	return []*net.MX{{Host: "mx.example.net."}}, nil
+}
+
+// ANY ANSWER IS ONE: the company's own entry, that it has none, and where nobody says anything of that domain,
+// whose own DNS servers may be away, what is said of one that is surely there. Where nobody says a word of any
+// of them nobody can tell at first. A question that was broken off says nothing of anybody.
+//
+// Mutations, each red: ask for the company's domain alone; take "there is none" for a silence, or a silence for
+// an answer; go on asking behind an answer; count a silence that nobody waited out.
+func TestAnyAnswerIsADNSServers(t *testing.T) {
+	t.Parallel()
+	const own, one, another = "agents.example.com.", "gmail.com.", "outlook.com."
+	none := &net.DNSError{Err: "there is none", IsNotFound: true}
+	for name, tc := range map[string]struct {
+		says  map[string]error
+		want  coord.MailAnswer
+		asked []string
+	}{
+		"the company's entry":               {map[string]error{own: nil}, coord.MailYes, []string{own}},
+		"that the company has none":         {map[string]error{own: none}, coord.MailYes, []string{own}},
+		"only an entry of another domain":   {map[string]error{one: nil}, coord.MailYes, []string{own, one}},
+		"only that another domain has none": {map[string]error{another: none}, coord.MailYes, []string{own, one, another}},
+		"nothing":                           {nil, coord.MailCantTell, []string{own, one, another}},
+	} {
+		e, names := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc)), &fewNames{says: tc.says}
+		meets(e, func(w *emailWorld) { w.names = names })
+		if got := e.testEmailNames(t.Context()); got.Answer != tc.want || got.Said == "" || !slices.Equal(names.asked, tc.asked) {
+			t.Errorf("where the DNS says %s, and is asked for %q, the test says %+v; want %q after %q", name, names.asked, got, tc.want, tc.asked)
+		}
+	}
+	e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+	over, end := context.WithCancel(t.Context())
+	end()
+	if err := e.emailNamesAsked(over); !errors.Is(err, context.Canceled) || !e.email.server.silent.IsZero() {
+		t.Errorf("a question that was broken off comes to %v, and counts since %s", err, e.email.server.silent)
+	}
+}
+
+// alarmsFor looks at the two alarms about email that waits, as an operator hears them of e, every ten seconds for
+// d: when in it each was first up, and what those say that are up at its end.
+//
+//fixedwait:bubble
+func alarmsFor(t *testing.T, e *Engine, d time.Duration) (first map[statelog.Kind]time.Duration, up map[statelog.Kind]string) {
+	t.Helper()
+	first = map[statelog.Kind]time.Duration{}
+	for passed := statelog.AlarmInterval; passed <= d; passed += statelog.AlarmInterval {
+		time.Sleep(statelog.AlarmInterval)
+		synctest.Wait()
+		read := doorReading(t, e)
+		e.emailReading(&read)
+		up = map[statelog.Kind]string{}
+		for _, a := range statelog.Evaluate(read) {
+			if a.Kind != statelog.KindEmailNotTaken && a.Kind != statelog.KindEmailNotSent {
+				continue
+			}
+			if _, was := first[a.Kind]; !was {
+				first[a.Kind] = passed
+			}
+			up[a.Kind] = a.Detail
+		}
+	}
+	return first, up
+}
+
+// FIVE MINUTES WITHOUT A DNS SERVER ARE AN ALARM, both ways: nobody reaches the agents, though the door is open,
+// and they reach nobody. The server says so of itself within the minute in which it asks, so that no other one
+// believes that it takes email, and the alarms say since when nobody answers and where to look. A minute after
+// one answers again both are over, and a hiccup of a minute raises neither. EACH SILENCE COUNTS FROM ITS OWN
+// BEGINNING: email that was off meanwhile, or a name that led elsewhere, had nobody ask.
+//
+// Mutations, each red: say no at once, or never; count from the last question; have email stay out only once it
+// is a no, or not at all; shut the door; keep since when after an answer, once email went off, or once the name
+// leads elsewhere.
+func TestFiveMinutesWithoutADNSServerAreAnAlarm(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		e, o := aMailServer(t, fleet, "node-a")
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		time.Sleep(time.Second)
+		silent := func(is bool) { o.is(func(o *mailWorld) { o.silent = is }) }
+		goes := func(when string, want bool) {
+			t.Helper()
+			synctest.Wait()
+			if is := e.mailStatus(); TakesEmail(is) != want || is.Sends != want || !e.emailDoorOpen() {
+				t.Errorf("%s the server says that it takes email: %t, and sends it: %t, and its door is %s; want %t of both, and it open",
+					when, TakesEmail(is), is.Sends, is.State, want)
+			}
+		}
+		goes("with everybody there", true)
+
+		silent(true)
+		if first, _ := alarmsFor(t, e, emailEvery); len(first) != 0 {
+			t.Errorf("a minute without a DNS server is an alarm: %v", first)
+		}
+		goes("after a minute without a DNS server", false)
+		silent(false)
+		if first, _ := alarmsFor(t, e, statelog.EmailNotTakenAlarm+emailEvery); len(first) != 0 {
+			t.Errorf("a minute without a DNS server is an alarm once it is over: %v", first)
+		}
+		goes("minutes after one answers again", true)
+
+		silent(true)
+		alarmsFor(t, e, emailEvery)
+		since, said := emailSays(e, emailNamesTest).Asked, emailSays(e, emailNamesTest).Said
+		if got := emailSays(e, emailNamesTest); got.Answer != coord.MailCantTell || len(said) > coord.MaxMailSaidBytes {
+			t.Errorf("as nobody answers the test says %+v, in %d bytes", got, len(said))
+		}
+		first, up := alarmsFor(t, e, 7*time.Minute)
+		for _, kind := range []statelog.Kind{statelog.KindEmailNotTaken, statelog.KindEmailNotSent} {
+			// FROM THE FIRST QUESTION ON, which was less than a minute after the silence began.
+			if after, is := first[kind]; !is || after < 4*time.Minute || after > 6*time.Minute {
+				t.Errorf("%s is up %v after a minute without a DNS server, and at last %q", kind, after, up[kind])
+			}
+			for _, want := range []string{since.Format("15:04 on 2 January") + " UTC", "/etc/resolv.conf", "port 53", said} {
+				if !strings.Contains(up[kind], want) {
+					t.Errorf("%s says %q, without %q", kind, up[kind], want)
+				}
+			}
+		}
+		silent(false)
+		if _, still := alarmsFor(t, e, emailEvery+statelog.AlarmInterval); len(still) != 0 {
+			t.Errorf("a minute after a DNS server answers again an operator is told %q", still)
+		}
+		goes("a minute after one answers again", true)
+
+		silent(true)
+		time.Sleep(7 * time.Minute)
+		liftEmailStop(t, fleet, stopEmailOf(t, fleet))
+		time.Sleep(emailEvery)
+		synctest.Wait()
+		if got := emailSays(e, emailNamesTest); got.Answer != coord.MailCantTell {
+			t.Errorf("a minute after email went on again nobody has answered for five: %+v", got)
+		}
+		e.foundEmailTest(t.Context(), emailAddressTest, coord.MailTest{Answer: coord.MailNo, Said: "The name leads elsewhere."})
+		e.email.server.mu.Lock()
+		counts := e.email.server.silent
+		e.email.server.mu.Unlock()
+		if !counts.IsZero() {
+			t.Errorf("a server that the name doesn't lead to counts a silence since %s", counts)
+		}
+	})
+}
+
+// asksNames has e, before it starts, ask o whether a DNS server answers, as every mail server does.
+func asksNames(t *testing.T, e *Engine, o *mailWorld) {
+	t.Helper()
+	meets(e, func(w *emailWorld) { w.names = o })
+	others := e.email.tests
+	e.email.tests = nil
+	asks := testsCalled(t, e, emailNamesTest)[0]
+	e.email.tests, e.email.workers = append(others, asks), append(e.email.workers, e.emailAsker(asks))
+}
+
+// NO EMAIL IS TRIED WHILE NO DNS SERVER ANSWERS, for however long: none uses up one of its tries, none is given
+// up, and whoever waits for an answer gets that and not the fixed sentence. A SILENCE THAT BEGAN SINCE THE TEST
+// SAID YES is found right before the claim, since the first one ends the promise to whoever waits. Once a DNS
+// server answers again what waited leaves in that minute, each email once.
+//
+// Mutations, each red: go by the last answer of the test alone; hold back nothing while it can't tell; have the
+// lanes wait for their own next look.
+func TestNoEmailIsTriedWithoutADNSServer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w, o := wayOutOf(t), aWorld(mailOne)
+		o.answers = time.Second / 10
+		s := w.starts("node-a", func(e *Engine) { asksNames(t, e, o) })
+		silent := func(is bool) { o.is(func(o *mailWorld) { o.silent = is }) }
+		w.outside.answers(func(string, int) (said smtptalk.Result) { // as [mailout.Road] has it
+			said = saidYes
+			o.is(func(o *mailWorld) {
+				if o.silent {
+					said = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepGreeting, Text: "no DNS server answered"}
+				}
+			})
+			return said
+		})
+		w.sleeps(time.Second)
+		in := s.takes(email.WhoOutsider, "maya")
+		silent(true)
+		if got := emailSays(s.e, emailNamesTest); got.Answer != coord.MailYes {
+			t.Fatalf("premise: the test said %+v before the silence began", got)
+		}
+		w.turns()
+		w.toDana("colleague.example")
+		w.sleeps(time.Second)
+		untried := func(when string) {
+			t.Helper()
+			synctest.Wait()
+			for _, m := range w.changes.rows(t.Context()) {
+				if _, ours := w.wrote[m.ID]; ours && (m.Tries != 0 || m.State != email.StateWaiting && m.State != email.StateChecking) {
+					t.Errorf("%s an email is %q for %q, after %d tries", when, m.State, m.Reason, m.Tries)
+				}
+			}
+			if m := s.message(in); len(w.outside.talks) != 0 || m.AnswerBy.IsZero() && !m.Late {
+				t.Errorf("%s these were tried: %v, and whoever wrote is promised an answer by %s", when, w.outside.talks, m.AnswerBy)
+			}
+		}
+		untried("as the silence begins")
+		for range 3 * 24 / 3 {
+			w.bookPasses(3 * time.Hour)
+		}
+		untried("after three days")
+
+		_, last := w.toDana("client-9.example")
+		w.sleeps(emailEvery)
+		untried("three days later")
+		silent(false)
+		w.sleeps(emailEvery)
+		if n := w.outside.has(last); n != 1 {
+			t.Errorf("within the minute in which a DNS server answers again what waited arrived %d times", n)
+		}
+		w.comesToRest(nil)
+		if want := map[string]int{answerNo(1): 1, answerNo(2): 1, last: 1}; !maps.Equal(w.outside.arrived, want) {
+			t.Errorf("once a DNS server answers again %v arrived, want %v", w.outside.arrived, want)
+		}
+		w.holds()
+	})
+}
+
+// THROUGH A RELAY EMAILS GO ON LEAVING, since the machine's own resolver looks up its name. Only what comes in
+// waits, and that is all that the test says of it then. Nobody waits for a DNS server before an email is
+// claimed either, and that way out can be in order while none answers.
+//
+// Mutations, each red: hold back what leaves through a relay; ask before a claim there too; say of it that
+// nothing leaves; find that way in order only once a DNS server answers.
+func TestARelayNeedsNoDNSServer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w, o := wayOutOf(t), aWorld(mailOne)
+		o.drops = "MX" // each question takes as long as anybody waits
+		s := w.starts("node-a", func(e *Engine) {
+			asksNames(t, e, o)
+			throughARelay(e)
+		})
+		w.sleeps(7 * time.Minute)
+		got := emailSays(s.e, emailNamesTest)
+		if got.Answer != coord.MailNo || !strings.Contains(got.Said, "takes none for now") || strings.Contains(got.Said, "agents") {
+			t.Errorf("beside a relay the test says %+v", got)
+		}
+		_, words := w.toDana("colleague.example")
+		w.sleeps(time.Second)
+		if n, held := w.outside.has(words), s.e.emailSendingHeld(); n != 1 || held != nil || !s.e.mailStatus().Sends {
+			t.Errorf("an email through the relay arrived %d times, sending is held back by %+v, and the server says that it sends: %t", n, held,
+				s.e.mailStatus().Sends)
+		}
+
+		s.e.email.server.mu.Lock()
+		s.e.email.server.proven = emailLeavesBy{}
+		s.e.email.server.mu.Unlock()
+		for _, answer := range []coord.MailAnswer{coord.MailYes, coord.MailCantTell} {
+			s.e.foundEmailTest(t.Context(), emailAddressTest, coord.MailTest{Answer: answer, Said: "As it is."})
+		}
+		if held := s.e.emailSendingHeld(); held != nil {
+			t.Errorf("once the way through a relay was in order sending is held back by %+v", held)
+		}
+	})
+}
+
+// WHOEVER HAS AN EMAIL BUT FOR ITS LAST BYTES GETS THESE, though the next one would find no way: no DNS server
+// answers, or port 25 is shut. The no of a test that says who this server is holds them back all the same,
+// also behind the no of one of these two.
+//
+// Mutations, each red: ask before the last bytes whether a DNS server answers; look only at the first test that
+// holds back sending.
+func TestTheLastBytesAskNotForTheNextWay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		e.email.signing.key = signingKey()
+		all := []string{emailNamesTest, emailAddressTest, "dns", "reverse_name", emailOutTest}
+		e.email.tests = testsCalled(t, e, all...)
+		for _, no := range [][]string{nil, {emailNamesTest}, {emailOutTest}, {emailNamesTest, emailOutTest},
+			{emailAddressTest}, {emailNamesTest, "dns"}, {emailNamesTest, "reverse_name", emailOutTest}} {
+			mayLeave(e)
+			for _, name := range all {
+				found := coord.MailTest{Name: name, Answer: coord.MailYes}
+				if slices.Contains(no, name) {
+					found.Answer, found.Said = coord.MailNo, "A no of "+name+"."
+				}
+				e.email.server.found[name] = emailFound{of: e.Company(), MailTest: found}
+			}
+			want := ""
+			for _, name := range no {
+				if name != emailNamesTest && name != emailOutTest {
+					want = "A no of " + name + "."
+				}
+			}
+			got := ""
+			if err := e.emailForbidden(); err != nil {
+				got = err.Error()
+			}
+			if got != want || e.emailMayLeave() != (len(no) == 0) {
+				t.Errorf("with a no of %q the last bytes are kept back by %q, want %q, and the next email leaves: %t", no, got, want, e.emailMayLeave())
+			}
+		}
+	})
+}
