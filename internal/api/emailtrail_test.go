@@ -7,6 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"maps"
 	"net/http"
@@ -337,28 +340,87 @@ func (a answered) showing(word string) []string {
 	return slices.Sorted(maps.Keys(out))
 }
 
-// unasked is each read that the walk's trail answers nothing to, by its name or by how a family of them begins, under why
-// none of them repeats what a turn was told, what it said or what it did.
+// unasked is each read that shows nothing of the walk's trail, under why none of them repeats what a turn was told, what
+// it said or what it did. A name that ends in "_", "-" or "/" is that of a family.
 var unasked = map[string][]string{
-	"an app's own record under its own right, which holds what an agent wrote there and no turn's trail": {"artifact", "atlas_", "chat_",
-		"code_", "GET /gitlet/", "page", "references", "research_", "GET /worklet/", "company_feed", "home_board", "answered_decisions"},
+	"an app's own record under its own right, which holds what an agent wrote there and no turn's trail": {
+		"artifact", "artifact_", "artifacts", "GET /artifacts/", "atlas_", "chat_", "code_", "company_feed", "GET /gitlet/",
+		"home_board", "inbox", "knowledge", "GET /knowledge/", "page", "page_", "pages", "references", "research_", "GET /worklet/"},
 	"the tracker's: its own record of a task's turns is written without the words of one that held emails": {"work_"},
-	"counts, times and outcomes":                     {"event_series", "schedule_runs", "seat_activity", "token_series", "turn_outcomes", "growth_changes"},
-	"the company's settings and its machines' state": {"assistant_instructions", "backups", "containers", "email_status", "go_live_review", "GET /mcp-", "GET /setup/", "llm_", "machine_", "mcp_servers_status", "operator_notices", "retention"},
-	"the engine's own log, which belongs to no turn": {"diagnostics_insights", "engine_errors", "issue_reports"},
-	"what the Advisor found, which reads the trail as the engine and so without these words: its steps are TestTheAdvisorsStepsLeaveOutAnEmailsWords'": {"advisor_"},
+	"what a run asked, once it is answered: queries.TestAQuestionOutOfAnEmailIsReadByWhoIsAsked":           {"answered_decisions"},
+	"what agents said to each other in a meet, where each of them wrote it as in a chat":                   {"meet", "meets"},
+	"the emails themselves, by the right to read them: TestAgentsEmailIsNeverReadThroughTheAssistant":      {"email_message", "email_messages"},
+	"counts, times, states and outcomes": {
+		"GET /agents", "budgets", "event_series", "executor_browser", "growth_changes", "schedule_runs", "schedules", "seat_activity",
+		"token_series", "tokens", "turn_outcomes"},
+	"the company's settings, its people and its machines' state": {
+		"assistant_instructions", "backups", "brand", "GET /brand", "GET /brand/", "changes", "colleague", "config", "config_",
+		"GET /config", "GET /config/", "containers", "email_status", "GET /feeds/", "fleet", "fleet_broker", "GET /fleet/",
+		"go_live_review", "GET /iam/", "integrations", "limits", "link_hosts", "llm_", "machine_", "GET /mcp-", "mcp_servers_status",
+		"GET /modules", "GET /modules/", "node_profile", "node_programs", "operator_notices", "GET /org", "retention", "GET /secrets",
+		"GET /secrets/", "settings", "GET /setup/", "sign_in_policy", "GET /tools", "viewer"},
+	"the engine's own log, which belongs to no turn and never says what the company wrote": {
+		"diagnostics_insights", "engine_errors", "issue_reports", "node_log"},
+	"what the Advisor found, which reads the trail as the engine and so without these words: its steps are TestTheAdvisorsStepsLeaveOutAnEmailsWords'": {
+		"advisor_"},
 	"what an agent asked a delegate to approve":        {"delegated_"},
 	"what the agent noted for itself in its own files": {"seat_harness_"},
-	"the people of the company":                        {"colleague"},
+}
+
+// everyReadThereIs is asked and every other read there is: each question that is registered, whatever source it needs,
+// and each route of an App with all of its surfaces. One whose source this walk has not is forgotten otherwise.
+func everyReadThereIs(t *testing.T, asked map[string]bool) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("queries", "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, fset := maps.Clone(asked), token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if fn, ok := call.Fun.(*ast.SelectorExpr); !ok || fn.Sel.Name != "Register" {
+				return true
+			}
+			if question, ok := call.Args[0].(*ast.BasicLit); ok {
+				out[strings.Trim(question.Value, `"`)] = true
+			} else {
+				t.Errorf("%s: register the question by its name as it is written, which is how this walk finds it", fset.Position(call.Pos()))
+			}
+			return true
+		})
+	}
+	table, err := catalog.NewRouteTable(everySurfaceApp(t).AssistantRoutes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	questions := api.NamedReadRoutes()
+	for _, route := range table.Routes() {
+		if route.Method() == http.MethodGet && route.Pattern != catalog.QuestionRoute && questions[route.Pattern] == "" {
+			out[route.Pattern] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(out))
 }
 
 // EVERY READ OF AN AGENT'S TRAIL ASKS THE RIGHT TO ITS EMAILS for the words of a turn that held one, by the table of
-// routes that the assistant names its reads from, so that a new one is walked the moment it is mounted, or has to be
-// named in [unasked]. The agent's lead and an administrator read them, each in person, and whoever a run asks reads the
-// question. Ask Crewlet, on the same grant, reads the same trail without them, is told why, and reads the turn that held
-// no email as they do.
+// routes that the assistant names its reads from. The agent's lead and an administrator read them, each in person, and
+// whoever a run asks reads the question. Ask Crewlet, on the same grant, reads the same trail without them, is told why,
+// and reads the turn that held no email as they do. A NEW READ CAN'T BE FORGOTTEN: it shows an administrator a word of
+// the walk's trail, or [unasked] names it with why it has none.
 //
-// Mutation: take the decision out of any one question, or out of the live state's.
+// Mutation: take the decision out of any one question, or out of the live state's, or register one that neither shows
+// the trail nor is named.
 func TestEveryReadOfATrailAsksTheRightToItsEmails(t *testing.T) {
 	t.Parallel()
 	seats := []string{"GET /stream/snapshot", "agent", "decisions", "executor_session", "executor_session_plans", "executor_sessions",
@@ -422,31 +484,31 @@ func saysWithheld(body string) bool {
 	return strings.Contains(body, `"emails_withheld":"`) || strings.Contains(body, `"body_withheld":true`)
 }
 
-// coversEveryRead fails for a read that nothing in the walk was answered to and [unasked] does not name, and for a
-// name there that no such read has.
+// coversEveryRead fails for a read that showed an administrator nothing of the walk's trail and that [unasked] does not
+// name, and for a name there that no such read has.
 func coversEveryRead(t *testing.T, asked map[string]bool, person answered) {
 	t.Helper()
-	named := map[string]bool{}
-	for read := range asked {
-		if person[read] != nil {
+	shows, named := append(person.showing(emailsWord), person.showing(chatsWord)...), map[string]bool{}
+	for _, read := range everyReadThereIs(t, asked) {
+		if slices.Contains(shows, read) {
 			continue
 		}
 		found := false
-		for _, families := range unasked {
-			for _, family := range families {
-				if strings.HasPrefix(read, family) {
-					found, named[family] = true, true
+		for _, names := range unasked {
+			for _, name := range names {
+				if read == name || strings.ContainsAny(name[len(name)-1:], "_-/") && strings.HasPrefix(read, name) {
+					found, named[name] = true, true
 				}
 			}
 		}
 		if !found {
-			t.Errorf("%s was answered to nobody: have the walk's trail answer it, or say in unasked why it repeats no turn's words", read)
+			t.Errorf("%s shows nothing of the walk's trail: have the trail answer it, or say in unasked why it repeats no turn's words", read)
 		}
 	}
-	for _, families := range unasked {
-		for _, family := range families {
-			if !named[family] {
-				t.Errorf("unasked names %s, and no read of that name is left unanswered", family)
+	for _, names := range unasked {
+		for _, name := range names {
+			if !named[name] {
+				t.Errorf("unasked names %s, and there is no such read, or it shows the walk's trail", name)
 			}
 		}
 	}
