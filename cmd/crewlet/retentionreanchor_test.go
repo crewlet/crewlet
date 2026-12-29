@@ -331,6 +331,13 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	if said := prompt(); !strings.Contains(said, node.reanchorSplitting) || strings.Contains(said, "-confirm") {
 		t.Errorf("a reanchor that would split the fleet prints:\n%s", said)
 	}
+	// BUT WHAT ELSE GOES with the eviction that it asks for, and so where the case itself is refused.
+	for _, refused := range []string{node.reanchorCase, "-"} {
+		node.reanchorCase = refused
+		if said := prompt(); !strings.Contains(said, "\n"+node.reanchorLeavesOut+".\n") || !strings.Contains(said, "\n"+node.reanchorGivesBack+".\n") {
+			t.Errorf("a refusal that sends to evict leaves out what else goes:\n%s", said)
+		}
+	}
 }
 
 // A LOG EACH NODE KEEPS ITS OWN COPY OF is not followed from its end, and nobody adopts

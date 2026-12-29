@@ -193,6 +193,9 @@ func (in ReanchorInputs) eachWaySaid() string {
 	return strings.Join(said, ". ")
 }
 
+// EvictingGivesUp is whether the eviction that this reanchor's refusal sends to gives up some of what the log holds, or may.
+func (in ReanchorInputs) EvictingGivesUp() bool { return !in.AfterEviction.none() }
+
 // evictingGivesUp is refusal, which sends the operator to evict the peers past these rows, with what that gives up of what the log holds.
 func (in ReanchorInputs) evictingGivesUp(refusal error) error {
 	var told *Telling

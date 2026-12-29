@@ -1302,14 +1302,15 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 type givesBack interface{ GivesBack() string }
 
 // sayWhatElseGoes sets [ReanchorView.LeavesOut] and [ReanchorView.GivesBack] where the reanchor of in gives something up,
-// once the rest of the view says so. A LOG BUILT AGAIN THAT LOST ITS BEGINNING says it here: the force flag for that is
+// once the rest of the view says so. SO DOES ONE THAT SENDS THE OPERATOR TO EVICT what wrote it: nothing asks about that after the
+// eviction. A LOG BUILT AGAIN THAT LOST ITS BEGINNING says it here: the force flag for that is
 // asked for only once somebody has confirmed ([statelog.ReanchorInputs.WithoutBeginning]).
 func (v *ReanchorView) sayWhatElseGoes(in statelog.ReanchorInputs, leavesOut bool, back givesBack) {
 	gone, first := in.WithoutBeginning(), ""
 	if gone != nil {
 		first = fmt.Sprintf("%s lost its first records (%d to %d), so what they wrote is given up unless a node that "+
 			"holds it is left. ", in.Stream, gone.From, gone.To)
-	} else if v.Discarding+v.Lacking+v.ReadElsewhere == "" {
+	} else if v.Discarding+v.Lacking+v.ReadElsewhere == "" && (v.Splitting+v.Refusal == "" || !in.EvictingGivesUp()) {
 		return
 	}
 	if leavesOut {
