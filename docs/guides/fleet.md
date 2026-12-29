@@ -1013,7 +1013,8 @@ so once more as it joins: it starts over by itself, for up to three minutes.
 **A removal that waits for something** says what, at each step: a server without room, a
 broker that couldn't spare the node because another went down since, or that no other node
 has all of the company's data yet, as in the middle of an upgrade that adds a state log
-([Who can donate to whom](#who-can-donate-to-whom)). After half an hour without a step forward,
+([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
+be re-anchored on them. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 

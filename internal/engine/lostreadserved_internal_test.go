@@ -190,6 +190,7 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	if err != nil || view.Case != statelog.ReanchorServed || view.Splitting != "" {
 		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorServed)
 	}
+	countsAsHolder(t, e, other, running, false)
 	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
 	before := running.runner.Committed()
 	_, err = e.Reanchor(t.Context(), ask)
@@ -205,6 +206,23 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	}
 	if again := running.runner.LostRead(); again != nil {
 		t.Fatalf("answered, it asks %+v", again)
+	}
+	e.core.Load().log.publishPositions(t.Context())
+	countsAsHolder(t, e, other, running, true)
+}
+
+// countsAsHolder holds e to whether it is among those that have all of running's log, by which another node may be
+// removed: not while it asks what became of more that it had read, whoever else serves the log, and once it is answered.
+func countsAsHolder(t *testing.T, e *Engine, other string, running *runningLog, counts bool) {
+	t.Helper()
+	rows, err := e.core.Load().log.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range e.holdersOfData(t.Context(), rows) {
+		if on.log == running.domain.Name() && (on.unread != nil || on.nodes[e.id] != counts || !on.nodes[other]) {
+			t.Errorf("those with all of %s are %v (%v), want %s, and %s: %v", running.spec.Name, on.nodes, on.unread, other, e.id, counts)
+		}
 	}
 }
 

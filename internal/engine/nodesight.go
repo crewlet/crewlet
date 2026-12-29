@@ -353,6 +353,18 @@ func (n *nodeSight) lost(went map[string]bool, itself bool, shown int) (what []w
 	return what
 }
 
+// asking is the nodes that run and stay, and serve nothing of a log until somebody answers what becomes of more that they had read.
+func (n *nodeSight) asking(went map[string]bool) (nodes []words.Said) {
+	for _, row := range n.rows {
+		asks := func(at coord.DomainPosition) bool { return at.Asks != nil && *at.Asks }
+		if !went[row.NodeID] && n.where.nodes[row.NodeID].liveData() && slices.ContainsFunc(slices.Collect(maps.Values(row.Domains)), asks) {
+			nodes = append(nodes, words.Said(row.NodeID))
+		}
+	}
+	slices.Sort(nodes)
+	return nodes
+}
+
 // dataAlone is that no other node which runs and stays has all of the company's data where this one does, "" where another has, and whether
 // that is known, or only can't be told. WHAT A NODE LACKS OF A LOG that was trimmed it can't read on from there: it has to be given another
 // one's data as a whole, and only a node with all of it can.
@@ -495,6 +507,10 @@ func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]b
 	case alone != "":
 		if out.waits = alone; known {
 			out.waits += " yet: another has to be given it first, by one of its own version"
+			if asking := n.asking(went); len(asking) > 0 {
+				out.waits = fmt.Sprintf("%s yet: %s had read more of a log than that holds, so re-anchor that log there first, as `crewlet "+
+					"retention status` there says", alone, words.And(asking))
+			}
 		}
 	case roles != nil:
 		out.waits, out.unless = roles.Why()+": give another one that first, or remove "+n.id+" without it", coord.LosesRoles

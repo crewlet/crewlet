@@ -46,6 +46,7 @@ type seenFleet struct {
 	evicted map[string]int
 	lacks   map[string][]string // by state log, the nodes that haven't all of it
 	unread  map[string]error    // by state log, why nobody could tell who has
+	asks    []string            // the nodes that serve nothing of a log until somebody answers them
 	needed  []placement.NodeRole
 	streams []jetstream.FleetStream
 	copies  map[string]map[string]shortcopy.Copy // by stream and server, where that isn't known to be whole
@@ -113,7 +114,8 @@ func (f seenFleet) sight() *fleetSight {
 		profile.Labels = f.labels[node]
 		stands(profile)
 		if out.evicted[node] = f.evicted[node]; !slices.Contains(f.rowless, node) {
-			out.rows = append(out.rows, coord.NodePositions{NodeID: node})
+			asks := map[string]coord.DomainPosition{"chat": {Asks: new(false)}, "kb": {Asks: new(slices.Contains(f.asks, node))}, "tracker": {}}
+			out.rows = append(out.rows, coord.NodePositions{NodeID: node, Domains: asks})
 			out.known[node], out.counted[node] = true, len(dataLogs)
 		}
 		if counted, is := f.counted[node]; is {
@@ -371,6 +373,13 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 				"runs has all of the company's data" + start}},
 		"down by itself, with all of the data": {fleet: seenFleet{stopped: []string{goes}, lacks: map[string][]string{"kb": {"node-a", "node-b"}}},
 			step: coord.RemovalLeaves, want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
+		"the others serve nothing until somebody answers them": {fleet: seenFleet{lacks: map[string][]string{"kb": {"node-a", "node-b"}}, asks: []string{"node-a", "node-b"}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, waits: "no other node that runs has all of the company's data yet: node-a and " +
+				"node-b had read more of a log than that holds, so re-anchor that log there first, as `crewlet retention status` there says"}},
+		"one of the others does, and one that went before it": {fleet: seenFleet{data: []string{"node-a", "node-b", goes, "node-d"},
+			lacks: map[string][]string{"kb": {"node-a", "node-b", "node-d"}}, asks: []string{"node-a", "node-d"}}, step: coord.RemovalMoves, went: []string{"node-d"},
+			want: removalNext{step: coord.RemovalMoves, waits: "no other node that runs has all of the company's data yet: node-a had read more of a log " +
+				"than that holds, so re-anchor that log there first, as `crewlet retention status` there says"}},
 		"down while the others are too few": {fleet: seenFleet{silent: []string{goes, "node-b"}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
 		"the broker counts it no more": {fleet: seenFleet{stopped: []string{goes}, left: []string{goes}}, step: coord.RemovalLeaves,
