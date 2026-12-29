@@ -205,8 +205,9 @@ var (
 		{keys: fireClaimKeys, class: smallValue},
 	}, rest: smallValue}
 	// ledgerHolding is the completion ledger's: a completion's detail
-	// ([coord.MaxLedgerDetailBytes]) and instant, or a seen-through mark
-	// ([coord.MaxSeenMarkBytes]).
+	// ([coord.MaxLedgerDetailBytes]) and instant, a seen-through mark
+	// ([coord.MaxSeenMarkBytes]), or a seat's runs that are over
+	// ([coord.MaxRunsOver] of them, 5,237 bytes).
 	ledgerHolding = holding{rest: smallValue}
 	// applyStatusHolding is the config-apply status bucket's: a node's three
 	// revisions and status ([coord.MaxApplyNameBytes]) and its error, cut to
