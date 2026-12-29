@@ -84,8 +84,9 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
 // The certificate authority is blank, which a document's own check refuses, so the vendor
-// cannot be opened: a turn-on asks a step-up and nothing is cached. One switched off needs no vendor, so its offer is whole
-// and kept. Mutation: cache what failed, and the first case fails.
+// cannot be opened: a turn-on asks a step-up and nothing is cached. One switched off needs
+// no vendor, so its offer is whole and kept. Mutation: cache what failed, and the first
+// case fails.
 func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 	t.Parallel()
 	e, _ := sealingEngine(t, "https://desk.example.com")
