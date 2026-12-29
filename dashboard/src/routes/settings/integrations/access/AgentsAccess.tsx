@@ -315,6 +315,14 @@ export const AgentsAccess = memo(function AgentsAccess({
     setDraft(to);
   };
 
+  /** Open a row, or shut it. */
+  const toggle = (row: AccessRow) =>
+    setOpened((was) => {
+      const next = new Set(was);
+      if (!next.delete(row.key)) next.add(row.key);
+      return next;
+    });
+
   /** Open one agent's row at a choice still to be made there, and put the reader on it. */
   const leadTo = (seat: AccessSeat, lane: Lane, choice: OpenChoice) => {
     const key = keyOf(seat, lane);
@@ -546,7 +554,9 @@ export const AgentsAccess = memo(function AgentsAccess({
       }
     }
     if (arrived && focusedFor.current !== arrived) {
-      const el = box.current?.querySelector<HTMLElement>('[role="row"][aria-current="true"]');
+      const el = box.current
+        ?.querySelector('[role="row"] [aria-current="true"]')
+        ?.closest<HTMLElement>('[role="row"]');
       if (!el || !rows.some((r) => r.key === arrived.key)) return;
       focusedFor.current = arrived;
       reveal(el);
@@ -714,14 +724,12 @@ export const AgentsAccess = memo(function AgentsAccess({
         columns={order.map((key) => columns[key]!)}
         rowTone={(row) => toneOf(row.status)}
         isSelected={marked}
+        // A PRESS ON THE ROW DOES WHAT ITS ARROW DOES: a level in words shows no
+        // other sign of where it is changed.
+        onRowActivate={toggle}
         expansion={{
           isExpanded: (row) => opened.has(row.key),
-          onToggle: (row) =>
-            setOpened((was) => {
-              const next = new Set(was);
-              if (!next.delete(row.key)) next.add(row.key);
-              return next;
-            }),
+          onToggle: toggle,
           label: (row, isOpen) =>
             `${isOpen ? "Hide" : "Show"} ${row.seat.name}'s ${row.lane.name} ${
               choicesShown(row) ? "access and details" : "details"
