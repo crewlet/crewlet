@@ -3625,6 +3625,25 @@ a.knowledge-reader-how:hover {
   gap: var(--spacing-2);
 }
 
+/* A line of what a module asks for (.int-asks, integrations.css) that opens: its text wraps
+   whole, in the page's own size and colour, since it is what somebody agrees to. */
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__trigger {
+  align-items: flex-start;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+}
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__title {
+  white-space: normal;
+}
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__chevron {
+  flex: none;
+  margin-top: 0.2em;
+}
+/* What a line opens to stands under its words. */
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__panel {
+  padding-inline-start: calc(var(--spacing-2) * 2 + var(--spacing-1) + 2rem);
+}
+
 /* A phase whose text is arriving right now. The ring is what the seat page
    needed: a running turn that looks different from a finished one at a
    glance, rather than only by reading its badge. In the WORKING hue, like the
@@ -6446,8 +6465,32 @@ ul.md-tasks > li > input[type="checkbox"] {
 /* A DIALOG WHOSE BODY ONE CHILD FILLS keeps it filling: the place under it is
    its own height, never a share of the body's (the kit stretches every child
    of a filled body). */
-.crewlet-modal__body--fill > .refusal-place {
+.crewlet-modal__body--fill > .modal-outcome {
   flex: none;
+}
+/* WHAT A DIALOG'S PRESS CAME TO stands on its foot while the body scrolls under it,
+   over the body's own inset (the kit's `.crewlet-modal__body`), which a sticky
+   edge is measured from. */
+.modal-outcome {
+  --modal-inset: var(--spacing-4);
+
+  position: sticky;
+  bottom: calc(-1 * var(--modal-inset));
+  max-height: 50dvh;
+  margin: 0 calc(-1 * var(--modal-inset)) calc(-1 * var(--modal-inset));
+  padding: var(--spacing-3) var(--modal-inset) var(--modal-inset);
+  overflow-y: auto;
+  background: var(--color-surface-overlay);
+}
+.crewlet-modal__body--sheet > .modal-outcome,
+.crewlet-modal--prompt .modal-outcome {
+  --modal-inset: var(--spacing-6);
+}
+.crewlet-modal__body--flush > .modal-outcome {
+  --modal-inset: 0px;
+}
+.modal-outcome:not(:has(> .refusal-place > *, > .ceiling-status > *)) {
+  display: none;
 }
 /* WHY A LIST OR A BOARD TAKES NO CHANGE FROM THIS READER, said once above it —
    quiet, because it is a standing fact about the reader rather than an answer

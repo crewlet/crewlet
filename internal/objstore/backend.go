@@ -137,6 +137,10 @@ var ErrNoClock = errors.New("objstore: the backend answered without a time of it
 // in would have every name past the first stray read as absent.
 var ErrUnordered = errors.New("objstore: the backend cannot list a range of names in order")
 
+// ErrEnough is what the visitor of a ranged listing ([Ranged]) answers once it wants no more names, which ends the
+// listing as the end of its range does: with [ErrUndated] where it left an entry out before that, and nil otherwise.
+var ErrEnough = errors.New("objstore: enough of a listing")
+
 // ErrNoBatch is a batch deletion ([BatchDeleter]) the store refused as a
 // request, having removed nothing: an S3-compatible gateway that does not offer
 // the verb, or a backend that has none ([Store.DeleteKeys]). The caller deletes
@@ -356,9 +360,10 @@ type Ranged interface {
 
 	// ListRange hands visit every object whose name sorts, as bytes, after
 	// after and at or before through — after "" from the first — in that
-	// order, each once, stopping at the first error visit returns. What it
-	// hands on is what [Backend.List] would, an entry it cannot date
-	// included: left out, and the listing then fails with [ErrUndated]. A
+	// order, each once, stopping at the first error visit returns, which it
+	// answers unless that is [ErrEnough]. What it hands on is what
+	// [Backend.List] would, an entry it cannot date included: left out, and
+	// the listing then fails with [ErrUndated]. A
 	// store this backend cannot list in order answers [ErrUnordered], before
 	// it has visited anything.
 	ListRange(ctx context.Context, after, through string, visit func(Info) error) error

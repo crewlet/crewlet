@@ -211,8 +211,8 @@ const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and 
 const memoryAgentPrefix = "managed-"
 const reviewAgentPrefix = "managed-skill-"
 
-// THE EXTRACTION IS A PLAIN REQUEST FROM 0.32.0, which no update announces: an
-// agent (extractorPrefix) runs only where the request alone will not do. What tells
+// THE EXTRACTION IS PLAIN REQUESTS FROM 0.32.0 (extractionAsks), which no update
+// announces: an agent (extractorPrefix) runs only where they will not do. What tells
 // its end is Qwen Code's own record beside the project's notes, extractRecord, which
 // holds, by session, when the last extraction that ended well began: written whether
 // it saved a note or none, and by the agent's too (measured on 0.28.4 and 0.32.0).
@@ -330,12 +330,14 @@ class Host {
     this.marked = 0
     this.memoryWaiting = false
     // extracting is set while the turn's extraction is waited for, and extractCut
-    // where the wait ended first; asked is when the newest request for a client's
+    // where the wait ended first; extractAsks is the most requests one makes
+    // (extractionAsks); asked is when the newest request for a client's
     // prompt began, and learnt that of the newest prompt Qwen Code extracts from, 0
     // for none; saved is whether the newest prompt's agent wrote to its memory itself
     // (savedNote), and saving each call of its that may have.
     this.extracting = false
     this.extractCut = false
+    this.extractAsks = extractionAsks()
     this.asked = 0
     this.learnt = 0
     this.saved = false
@@ -432,12 +434,13 @@ class Host {
     const session = this.config.session
     let ended
     try {
-      await this.call("initialize", {
+      const begun = await this.call("initialize", {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         ...(this.config.hold ? { _meta: { "qwen.daemon.activeWorkHeartbeat": { v: 1, intervalMs: heartbeatMs,
           categories: heartbeatCategories } } } : {}),
       })
+      this.extractAsks = extractionAsks(begun.result?.agentInfo?.version)
       if (this.config.load) {
         // THE LOADED SESSION'S HISTORY IS REPLAYED as session/update before
         // the load answers (ACP's loadSession), none of it this run's: it is
@@ -1124,9 +1127,9 @@ class Host {
   //
   // QWEN CODE NAMES NO FAILURE AS THE EXTRACTION'S, only its model, time and status, so
   // it is taken for one in two cases, with config.passIdleMs for the record or the agent
-  // that may still come: a 401 that belongs to its key (unsigned), and any failure, or two
-  // requests ended, where nothing else can be in the count (alone). Anything else that
-  // ends without a record is waited for until extractBound.
+  // that may still come: a 401 that belongs to its key (unsigned), and any failure, or as
+  // many requests ended as it makes at most (extractAsks), where nothing else can be in the
+  // count (alone). Anything else that ends without a record is waited for until extractBound.
   async extracted() {
     if (this.extractor() || this.recorded()) return true
     const was = await this.counts
@@ -1135,7 +1138,7 @@ class Host {
     const failures = now.failures.filter((one) => one.source === undefined && one.at >= this.learntEnd)
     const unsigned = failures.find((one) => this.unsigned(one, now.models))
     const since = this.alone(was) ? failures.filter((one) => !was.failures.some((old) => old.at === one.at && old.model === one.model)) : []
-    if (!unsigned && since.length === 0 && !(this.alone(was) && now.ended >= was.ended + 2)) {
+    if (!unsigned && since.length === 0 && !(this.alone(was) && now.ended >= was.ended + this.extractAsks)) {
       this.failedAt = 0
       return false
     }
@@ -1168,8 +1171,7 @@ class Host {
   // alone reports whether a request Qwen Code did not announce, ended since it had counted
   // was, can only be the extraction's: no second model, whose title it would ask for (read
   // and measured), none out as the prompt was answered, no note to rewrite then (prompt),
-  // and none begun since (requested). ONE ANSWERED IS NO FAILURE: Qwen Code asks once more
-  // where a fact is no exact quote (read: 0.32.0's extractIncrementally).
+  // and none begun since (requested).
   alone(was) {
     return was !== null && this.counts !== null && !this.second && !secondModel()
   }
@@ -2623,8 +2625,19 @@ function memoryBoundMs(config, env) {
   return minutes === 0 ? config.passBoundMs : Math.min(2 * minutes * 60_000 + config.memoryAnswerMs, config.passBoundMs)
 }
 
-// extractBoundMs is how long the run waits for an extraction that is a plain request,
-// or two: Qwen Code's own limit over both, which cuts them short where they stand, so
+// extractionAsks is the most plain requests an extraction makes on release, an answered
+// one before the last being no failure: what to keep of the person's words, and that once
+// more where a fact is no exact quote of them (read: 0.32.0's extractIncrementally); from
+// 0.34.0 which of their words to look at before both, which may be enough alone (read: its
+// selectIncrementalChanges). One it cannot read counts as the newest: WAITED FOR TOO LONG, a
+// run's end is late; too short, its memory is lost.
+function extractionAsks(release) {
+  const [major, minor] = String(release ?? "").split(".").map(Number)
+  return major === 0 && minor < 34 ? 2 : 3
+}
+
+// extractBoundMs is how long the run waits for an extraction that is plain requests:
+// Qwen Code's own limit over them all, which cuts them short where they stand, so
 // with no room past it. Unset, config.memoryExtractMs (qwen.go, qwenMemoryExtract).
 function extractBoundMs(config, env) {
   const minutes = agentMinutes(env)

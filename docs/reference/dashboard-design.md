@@ -2406,7 +2406,7 @@ A notice is anything the dashboard says about a state rather than shows as data:
 
 **Advisories rest as one line.** A standing advisory is not an alarm: it is drawn quiet (the tone on the glyph and the edge, no fill) and `collapsible`, closed as "3 configuration warnings · Review", and remembers being opened per surface (`STORAGE_KEYS.warningsOpen`). Opened, a `compact` list gives each kind one line (its title, what it applies to ("9 agents") and its one action); the names and explanation open under one line at a time. The same warnings answering a reader's own change rest open. Refusals and alarms stay loud, tinted and open.
 
-**Placement.** One notice area per page, under the page bar and tabs, danger first. A section's own condition sits in its head; a dialog's above its footer. Two callouts of one tone from one source are one callout with a list.
+**Placement.** One notice area per page, under the page bar and tabs, danger first. A section's own condition sits in its head; a dialog's above its footer, in view however far its body is scrolled (`Modal`'s `outcome`). Two callouts of one tone from one source are one callout with a list.
 
 **Words.** What is wrong and its effect, then the fix in one short sentence. No document keys or paths in a company owner's words (the engine's `person`); the operator's sentence stays behind technical details or on the configuration page itself.
 

@@ -120,6 +120,10 @@ type AccessSync struct {
 	// the one seat a person acted on. Empty is every seat of the kind.
 	Handles []string
 
+	// Company is the sync of a save that changed the company's own answers at a
+	// module: it syncs no seat, and is Then alone.
+	Company bool
+
 	// AfterSave is the sync a save starts: taken once this node runs the
 	// revision the save wrote, rather than at once, since the sync reads the
 	// company the node runs. So is the one after a trip, which nobody can ask

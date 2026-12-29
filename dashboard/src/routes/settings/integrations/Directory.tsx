@@ -84,7 +84,7 @@ import { ServicePane } from "./ServicePane.tsx";
 import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
 import { connectionTo } from "./address.ts";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
-import { STORE, storeHref } from "./store/modules.ts";
+import { STORE, storeHref, useShelf } from "./store/modules.ts";
 import { EntryMark } from "./EntryMark.tsx";
 import { Store } from "./store/Store.tsx";
 import type { ModuleRow } from "~/contract/modules.ts";
@@ -268,7 +268,10 @@ function Directory({
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
   const crumb = store ? "Store" : (service?.name ?? entry?.name ?? tool?.entry.name);
-  const title = installed?.find((m) => m.name === module)?.title;
+  const shelf = useShelf(store && model !== null);
+  const title = [...(installed ?? []), ...(shelf.data?.modules ?? [])].find(
+    (m) => m.name === module,
+  )?.title;
   usePageLabels(
     useMemo(
       () => ({
@@ -295,7 +298,13 @@ function Directory({
   let pane: ReactNode;
   if (store) {
     pane = model ? (
-      <Store name={module} model={model} services={services} modules={model.modules} />
+      <Store
+        name={module}
+        model={model}
+        services={services}
+        modules={model.modules}
+        shelf={shelf}
+      />
     ) : (
       <AdminNote />
     );

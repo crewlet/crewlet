@@ -295,6 +295,15 @@ function CapsForm({
           </Button>
         </>
       }
+      outcome={
+        <SettingWriteStatus
+          write={write}
+          unchanged="The caps are already so."
+          // RELOAD READS THE CAPS AGAIN, so the next save is made over what is there now.
+          onReload={onSaved}
+          answersWarning
+        />
+      }
     >
       <Stack gap={4}>
         <Text as="p" tone="secondary">
@@ -446,13 +455,6 @@ function CapsForm({
             Another account
           </Button>
         </div>
-        <SettingWriteStatus
-          write={write}
-          unchanged="The caps are already so."
-          // RELOAD READS THE CAPS AGAIN, so the next save is made over what is there now.
-          onReload={onSaved}
-          answersWarning
-        />
       </Stack>
     </Modal>
   );

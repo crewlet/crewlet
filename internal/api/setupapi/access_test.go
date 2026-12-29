@@ -197,6 +197,13 @@ func (f *fakeAccess) lastSync(t *testing.T) setupapi.AccessSync {
 	return f.syncs[len(f.syncs)-1]
 }
 
+// agentsSyncs are the syncs of agents, without those of the company's own saves.
+func (f *fakeAccess) agentsSyncs() []setupapi.AccessSync {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(f.syncs), func(s setupapi.AccessSync) bool { return s.Company })
+}
+
 // robots is a module that makes each agent an account at a level, so its Agents
 // tab offers all a tab can.
 const (

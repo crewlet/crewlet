@@ -430,7 +430,7 @@ It restores, a line of progress for each step:
    external cluster whose servers set `sync_always` can end a restore the
    same way.
 4. **The object store's record**: a backup restored into another bucket than
-   it was taken from carries the old one's record in `KV_crewlet_objects`, and
+   it was taken from carries the old one's record of where the files are, and
    every node would refuse to boot against the new one. The restore points the
    record at the configured store and says so, whether the record came back
    with the backup's streams or with the cluster's own restore.
@@ -718,31 +718,22 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 
 ### Restoring into a new bucket
 
-`crewlet restore` does this itself (step 4 above). By hand, a restore whose
-`store.objects.s3` names another store than the backed-up fleet (another
-endpoint, bucket or prefix) restores every stream **except**
-`KV_crewlet_objects` (`streams/KV_crewlet_objects.snapshot`). That
-coordination bucket records which store holds the files; restored, it names
-the old one, and every node refuses to boot against the new one, naming both
-(see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
-Left out, the first node to boot records the new store. The object collector's
-last report, which described the old store, goes with it, so its first two
-passes are a collection and an
-[audit](../concepts/object-store.md#collection-and-audit) of the new one, and
+`crewlet restore` does this itself (step 4 above). By hand, where
+`store.objects.s3` names another store than the backed-up fleet's (another
+endpoint, bucket or prefix), delete the fleet's record of where the files are
+once the streams are restored and before any node starts:
+`nats kv del crewlet_statelog_positions object_backends.fleet`. Restored, it
+names the old store, and every node refuses to boot against the new one, naming
+both (see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
+With it gone, the first node to boot records the new store. The object
+collector's last report describes the old one too: the collector sets it aside,
+so its first two passes are a collection and an
+[audit](../concepts/object-store.md#collection-and-audit) of the new store, and
 an object the sync missed is reported as `objects_missing`.
 
-Restoring into the **same** bucket restores everything, the record included.
-
-Two ways of restoring put every stream back at once:
-
-- **An external cluster restored whole** (`nats account restore`): delete the
-  record after the restore and before any node starts:
-  `nats kv del crewlet_objects backend`, the gesture a
-  [move](../concepts/object-store.md#one-store-per-fleet) makes. The
-  collector sets aside the report beside it, which names the old store.
-- **A cold copy** of an embedded member's `stream.store_dir` carries the bucket
-  in the broker's own files, so for a restore into a new bucket use a
-  `crewlet backup` instead.
+A restore into the **same** bucket keeps the record. A **cold copy** of an
+embedded member's `stream.store_dir` carries it in the broker's own files, so for
+a restore into a new bucket use a `crewlet backup` instead.
 
 ### The last step is `crewlet iam invalidate-all`
 

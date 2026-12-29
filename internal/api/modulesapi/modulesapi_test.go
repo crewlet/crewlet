@@ -2,9 +2,11 @@ package modulesapi_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,7 +50,13 @@ func (p *packages) Page(context.Context, config.Module) (modulekeep.Page, error)
 	return modulekeep.Page{Logo: "<svg/>", Readme: "# Tracker", Licence: "MIT"}, nil
 }
 
-func (p *packages) Read(context.Context) (storeindex.Listing, error) { return p.listing, p.storeErr }
+// Read answers as the reader does, which has a list or a reason why not.
+func (p *packages) Read(context.Context) (storeindex.Listing, error) {
+	if p.listing.Index == nil {
+		return storeindex.Listing{}, cmp.Or(p.storeErr, storeindex.ErrNone)
+	}
+	return p.listing, p.storeErr
+}
 
 func (p *packages) Definition(_ context.Context, _ string, m config.Module) (*module.Definition, error) {
 	p.pinned = m
@@ -298,6 +306,35 @@ func TestAModuleOfTheStoreIsTakenAtItsDigest(t *testing.T) {
 		`{"name":"tracker","address":"ghcr.io/acme/tracker"}`: http.StatusBadRequest} {
 		if w = ask(t, p, nil, iam.AllGrants, "POST /modules/look", body, nil); w.Code != status {
 			t.Errorf("%s answers %d %s, want %d", body, w.Code, w.Body, status)
+		}
+	}
+}
+
+// WHO MADE A PACKAGE is the list's word on its digest, whichever listed version it is and
+// however it was asked for. Mutation: ask after the newest version alone and this is red.
+func TestAnOfferSaysWhoMadeIt(t *testing.T) {
+	t.Parallel()
+	listing := func(digests ...string) storeindex.Listing {
+		entry := storeindex.Entry{Name: "tracker", Publisher: "Acme"}
+		for i, d := range digests {
+			entry.Versions = append(entry.Versions, storeindex.Version{Version: fmt.Sprintf("%d.0.0", 9-i), Digest: d, Format: module.Format})
+		}
+		return storeindex.Listing{Index: &storeindex.Index{Modules: []storeindex.Entry{entry}}}
+	}
+	for name, tc := range map[string]struct {
+		packages packages
+		want     string
+	}{
+		"the newest listed":     {packages{listing: listing(digest)}, `"publisher":"Acme"`},
+		"an older listed one":   {packages{listing: listing("sha256:newer", digest)}, `"publisher":"Acme"`},
+		"one that isn't listed": {packages{listing: listing("sha256:newer")}, `"publisher":""`},
+		"no list to ask":        {packages{storeErr: storeindex.ErrSignature}, `"publisher":null`},
+	} {
+		tc.packages.definition = tracker(t)
+		for route, body := range map[string]string{"POST /modules/look": `{"address":"ghcr.io/acme/tracker"}`, "POST /modules": "the archive"} {
+			if w := ask(t, &tc.packages, nil, iam.AllGrants, route, body, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), tc.want) {
+				t.Errorf("%s, by %s: want %s in %d %s", name, route, tc.want, w.Code, w.Body)
+			}
 		}
 	}
 }
