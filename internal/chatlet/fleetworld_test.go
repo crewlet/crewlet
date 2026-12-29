@@ -1388,6 +1388,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 // onceEvicted is internal/engine's Engine.onceEvicted.
 func (n *fleetNode) onceEvicted(ctx context.Context, nodes []string) (statelog.VoidedBy, error) {
 	before := n.evicts
+	if !slices.ContainsFunc(nodes, func(node string) bool { return !slices.Contains(before, node) }) {
+		return statelog.VoidedBy{Uncounted: true}, nil
+	}
 	defer func() { n.evicts = before }()
 	n.evicts = slices.Concat(before, nodes)
 	after, err := n.inputs(ctx)

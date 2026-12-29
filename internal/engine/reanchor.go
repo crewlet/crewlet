@@ -972,9 +972,13 @@ func (e *Engine) reanchorInputsWithin(ctx context.Context, running *runningLog,
 }
 
 // onceEvicted is what evicting nodes gives up of what running's log holds ([statelog.OnceEvicted]). Where that can't be read the
-// refusal says that it isn't counted: a number is no reason to withhold the way on.
+// refusal says that it isn't counted: a number is no reason to withhold the way on. Nor where all of nodes are taken as evicted
+// already: THE FACTS ASK THIS AGAIN while they name anybody past these rows, and would without end.
 func (e *Engine) onceEvicted(ctx context.Context, running *runningLog, enc statelog.GenerationEncoder, nodes []string) statelog.VoidedBy {
-	then := running.evicting(slices.Concat(running.evicts, nodes))
+	then, further := running.evicting(nodes)
+	if !further {
+		return statelog.VoidedBy{Uncounted: true}
+	}
 	after, err := e.reanchorInputs(ctx, then)
 	if err != nil {
 		log.WarnContext(ctx, "retention_reanchor_uncounted", "stream", running.spec.Name, "nodes", nodes, "error", err.Error())

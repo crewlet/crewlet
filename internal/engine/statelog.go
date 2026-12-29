@@ -172,9 +172,12 @@ func (d *runningLog) standing() statelog.StandingLog {
 	return log
 }
 
-// evicting is d as a reanchor's facts are read of it once nodes are evicted ([statelog.Evicting]): a view, and never run.
-func (d *runningLog) evicting(nodes []string) *runningLog {
-	return &runningLog{domain: d.domain, spec: d.spec, runner: d.runner, log: d.log, verifier: d.verifier, evicts: nodes}
+// evicting is d as a reanchor's facts are read of it once nodes are evicted too ([statelog.Evicting]): a view, and never run.
+// further is whether any of them isn't taken as evicted there already: where none is, the facts would be the same again.
+func (d *runningLog) evicting(nodes []string) (view *runningLog, further bool) {
+	all := slices.Compact(slices.Sorted(slices.Values(slices.Concat(d.evicts, nodes))))
+	further = slices.ContainsFunc(nodes, func(node string) bool { return !slices.Contains(d.evicts, node) })
+	return &runningLog{domain: d.domain, spec: d.spec, runner: d.runner, log: d.log, verifier: d.verifier, evicts: all}, further
 }
 
 // observeLag stores this applier's distance behind the log as a duration.
