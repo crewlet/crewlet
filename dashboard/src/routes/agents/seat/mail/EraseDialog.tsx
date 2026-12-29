@@ -165,6 +165,13 @@ export function EraseDialog({
           )}
         </>
       }
+      outcome={
+        refused && (
+          <Callout variant="danger" role="alert">
+            {refused}
+          </Callout>
+        )
+      }
     >
       {choosing && (
         <>
@@ -218,11 +225,6 @@ export function EraseDialog({
       )}
       {found && body && <p className="mail-note">{goesWords(body, found, nameOf)}</p>}
       {done && <Outcome answer={done} />}
-      {refused && (
-        <Callout variant="danger" role="alert">
-          {refused}
-        </Callout>
-      )}
     </Modal>
   );
 }

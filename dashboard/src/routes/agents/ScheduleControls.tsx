@@ -406,9 +406,8 @@ function RemoveDialog({
       submitting={write.busy}
       confirmDisabledReason={access.can ? undefined : access.reason}
       onConfirm={() => write.submit({ kind: "remove", name: row.name })}
-    >
-      <WriteOutcome write={write} />
-    </ConfirmModal>
+      outcome={<WriteOutcome write={write} />}
+    />
   );
 }
 
@@ -637,6 +636,7 @@ export function ScheduleDialog({
           </Button>
         </>
       }
+      outcome={<DialogOutcome write={write} />}
     >
       {editing ? (
         // THE NAME IS FIXED ONCE THE SCHEDULE EXISTS: its runs, its history
@@ -805,7 +805,6 @@ export function ScheduleDialog({
           {reading.refused}
         </Callout>
       )}
-      <DialogOutcome write={write} />
     </Modal>
   );
 }

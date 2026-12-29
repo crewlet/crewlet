@@ -774,6 +774,13 @@ function ChangePasswordDialog({
           </Button>
         </>
       }
+      outcome={
+        refused !== null && (
+          <Callout variant="danger" role="alert">
+            {refused}
+          </Callout>
+        )
+      }
     >
       {/* WHAT THE CHANGE DOES, said where it is made: the Security card's
           line says what is true of the password now. */}
@@ -792,11 +799,6 @@ function ChangePasswordDialog({
         onConfirm={setConfirm}
         tried={tried}
       />
-      {refused !== null && (
-        <Callout variant="danger" role="alert">
-          {refused}
-        </Callout>
-      )}
     </Modal>
   );
 }

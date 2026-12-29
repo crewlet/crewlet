@@ -34,7 +34,7 @@ import { emailWords } from "~/app/assistant/fields.ts";
 import { QueryState } from "~/components/common.tsx";
 import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
 import { Modal } from "~/components/Modal.tsx";
-import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
+import { WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { linkedSeat } from "~/app/frame/cells.tsx";
 import { href } from "~/app/router.tsx";
@@ -288,12 +288,7 @@ export function CancelFollowUp({
               <Button variant="secondary" onClick={close} disabled={write.busy}>
                 Keep it
               </Button>
-              <WriteButton
-                write={write}
-                variant="danger"
-                showRefusal={false}
-                onPress={() => void submit()}
-              >
+              <WriteButton write={write} variant="danger" onPress={() => void submit()}>
                 Cancel it
               </WriteButton>
             </>
@@ -302,7 +297,6 @@ export function CancelFollowUp({
           <div className="col gap-3">
             {row.task !== "" && <p {...emailWords(row.emails)}>“{plainText(row.task)}”</p>}
             <p>{FOLLOWUP_CANCEL_WORDS}</p>
-            <RefusalNote write={write} />
           </div>
         </Modal>
       )}
