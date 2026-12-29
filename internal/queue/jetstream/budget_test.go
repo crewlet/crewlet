@@ -151,6 +151,43 @@ func TestTheTestSuitesExternalBrokerStatesItsAccountLimit(t *testing.T) {
 	}
 }
 
+// A COMMAND READS THE ROOM THAT A NODE DOES, on this node's own broker and on an operator's: a restore asks what the
+// broker would grant the backup's streams before it brings it the first.
+//
+// Mutations: leave the server's own cap out; ask for one copy whatever the stream's.
+func TestACommandReadsTheRoomThatANodeDoes(t *testing.T) {
+	t.Parallel()
+	for name, cfg := range map[string]Config{
+		"this node's own": {StoreDir: brokertest.TempDir(t), StoreMaxBytes: brokertest.StoreMaxBytes},
+		"an operator's":   {URL: externaltest.Start(t, queue.MaxPayloadBytes).URL(), Token: externaltest.Token},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, err := OpenRestore(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(c.Close)
+			before, err := c.StreamBudget(t.Context(), 1)
+			if err != nil || before.Limit != brokertest.StoreMaxBytes || before.Committed != 0 {
+				t.Fatalf("StreamBudget = (%+v, %v), want the %d bytes that the broker keeps to", before, err, brokertest.StoreMaxBytes)
+			}
+			const ceiling = int64(1) << 30
+			if _, err = c.JetStream().CreateStream(t.Context(), jetstream.StreamConfig{Name: "RESTORED",
+				Storage: jetstream.FileStorage, MaxBytes: ceiling}); err != nil {
+				t.Fatal(err)
+			}
+			if after, err := c.StreamBudget(t.Context(), 1); err != nil || after.Committed != ceiling {
+				t.Errorf("with a stream of %d bytes StreamBudget = (%+v, %v)", ceiling, after, err)
+			}
+			if thrice, err := c.StreamBudget(t.Context(), 3); c.External() && (err != nil ||
+				thrice.Limit != brokertest.StoreMaxBytes/3) {
+				t.Errorf("for three copies StreamBudget = (%+v, %v), want a third of the account's limit", thrice, err)
+			}
+		})
+	}
+}
+
 // A RESERVATION THE BROKER REFUSES FOR WANT OF ROOM IS NAMED, and one it can
 // grant is granted. The broker says only `insufficient storage resources
 // available`, so a caller must recognise the refusal without speaking this

@@ -92,14 +92,14 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		"they are there":                 {is: "a", wish: "a"},
 		"they are to go elsewhere":       {is: "a", wish: "b", writes: "a > b"},
 		"every node has it open":         {is: "a > b", wish: "b", writes: "b, a"},
-		"one can't open it":              {is: "a > b", wish: "b", b: hears(cant("b")), waits: `"node-b" can't open b: access denied`},
+		"one can't open it":              {is: "a > b", wish: "b", b: hears(cant("b")), waits: `"node-b" can't use b: access denied`},
 		"one can't open another":         {is: "a > b", wish: "b", b: hears(cant("a")), writes: "b, a"},
-		"one goes by an earlier record":  {is: "a > b", wish: "b", b: hears(at(6), puts(1)), waits: `whether "node-b" can open b isn't known yet`},
-		"one says nothing":               {is: "a > b", wish: "b", silent: true, waits: `whether "node-b" can open b isn't known yet`},
+		"one goes by an earlier record":  {is: "a > b", wish: "b", b: hears(at(6), puts(1)), waits: `whether "node-b" can use b isn't known yet`},
+		"one says nothing":               {is: "a > b", wish: "b", silent: true, waits: `whether "node-b" can use b isn't known yet`},
 		"they stay after all":            {is: "a > b", wish: "a", b: hears(cant("b")), writes: "a"},
 		"they go to a third after all":   {is: "a > b", wish: "c", b: hears(cant("b")), writes: "a > c"},
-		"they are there but for a node":  {is: "a", wish: "a", b: hears(cant("a")), waits: `"node-b" can't open a: access denied`},
-		"they are there but for hearing": {is: "a", wish: "a", silent: true, waits: `whether "node-b" can open a isn't known yet`},
+		"they are there but for a node":  {is: "a", wish: "a", b: hears(cant("a")), waits: `"node-b" can't use a: access denied`},
+		"they are there but for hearing": {is: "a", wish: "a", silent: true, waits: `whether "node-b" can use a isn't known yet`},
 
 		// Out of the one that they were in.
 		"nobody puts where they were":    {is: "b, a", wish: "b", writes: "b, a (closed)"},
@@ -145,8 +145,8 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 		"on, and not to a third":         {is: "b, a > c (closed)", wish: "b", passed: done(7), writes: "b, a (closed)"},
 		"to a third":                     {is: "b, a (closed)", wish: "c", passed: done(7), writes: "b, a > c (closed)"},
 		"to a third that is open":        {is: "b, a > c (closed)", wish: "c", writes: "c, b, a"},
-		"to a third that isn't yet":      {is: "b, a > c", wish: "c", b: hears(cant("c")), writes: "b, a > c (closed)", waits: `"node-b" can't open c: access denied`},
-		"to a third that never is":       {is: "b, a > c (closed)", wish: "c", b: hears(cant("c")), passed: done(7), writes: "b > c", waits: `"node-b" can't open c: access denied`},
+		"to a third that isn't yet":      {is: "b, a > c", wish: "c", b: hears(cant("c")), writes: "b, a > c (closed)", waits: `"node-b" can't use c: access denied`},
+		"to a third that never is":       {is: "b, a > c (closed)", wish: "c", b: hears(cant("c")), passed: done(7), writes: "b > c", waits: `"node-b" can't use c: access denied`},
 		"to a fourth":                    {is: "c, b, a", wish: "d", writes: "c, b, a (closed)", waits: "the files are in as many object stores as they may be, and all go into c first"},
 		"to a fourth, where one puts":    {is: "c, b, a", wish: "d", b: hears(puts(1)), pass: true, waits: "1 upload is still going where the files were"},
 		"to a fourth, once there's room": {is: "c, b, a (closed)", wish: "d", passed: done(7), writes: "c", waits: "the files are in as many object stores as they may be, and all go into c first"},
@@ -181,17 +181,29 @@ func TestWhatComesNextOfAMove(t *testing.T) {
 }
 
 // A STORE THAT IS TO BE REACHED IN ANOTHER WAY IS THE SAME STORE, wherever the record names it: nothing is copied for it, what a later build says
-// of it stays, and so does all else that the record says.
+// of it stays, and so does all else that the record says. Told to every node instead of named in each one's file it is reached in another way too,
+// by the same settings.
 //
-// Mutation: take it for another store; write its entry anew.
+// Mutations: take it for another store; write its entry anew; leave out that every node is told, or go by the settings alone.
 func TestAStoreReachedInAnotherWayIsTheSame(t *testing.T) {
 	t.Parallel()
 	anew := json.RawMessage(`{"store":"x","as":"other"}`)
-	for _, is := range []string{"x, a", "a, x > b (closed)", "a, b > x"} {
+	type look struct {
+		is   string
+		wish coord.ObjectBackend
+	}
+	var looks []look
+	for _, wish := range []coord.ObjectBackend{{Settings: anew}, {Settings: anew, Told: true}, {Settings: entry("x").Settings, Told: true}} {
+		for _, is := range []string{"x, a", "a, x > b (closed)", "a, b > x"} {
+			looks = append(looks, look{is, wish})
+		}
+	}
+	for _, l := range looks {
+		is := l.is
 		record := recordOf(is)
 		later := map[string]json.RawMessage{"later": json.RawMessage(`1`)}
 		record.In.Extra, record.Extra = later, later
-		step, err := move.Next(move.Look{Record: record, Wish: coord.ObjectBackend{Settings: anew}, Name: nameOf, Now: noon,
+		step, err := move.Next(move.Look{Record: record, Wish: l.wish, Name: nameOf, Now: noon,
 			Nodes: []move.Node{{Name: "node-a", Says: hears()}}})
 		if err != nil || step.Write == nil || step.Pass {
 			t.Fatalf("%s: %+v, %v", is, step, err)
@@ -203,7 +215,7 @@ func TestAStoreReachedInAnotherWayIsTheSame(t *testing.T) {
 				continue
 			}
 			if name, _ := nameOf(*b); name == "x" {
-				b.Settings = anew
+				b.Settings, b.Told = l.wish.Settings, l.wish.Told
 			}
 		}
 		if !reflect.DeepEqual(*step.Write, want) {

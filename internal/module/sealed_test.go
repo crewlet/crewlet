@@ -40,6 +40,13 @@ func TestASealedValuesNameIsItsOwn(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%+v is sealed as %q", tc, got)
 		}
+		of := module.Ref{Installed: tc.installed, Product: tc.product}
+		if back, ours := of.ConnectionAt(got, tc.value); ours != (tc.agent == "") || ours && back != tc.connection {
+			t.Errorf("%q is the company's %s at the connection %q: %t", got, tc.value, back, ours)
+		}
+		if back, ours := (module.Ref{Installed: "other", Product: tc.product}).ConnectionAt(got, tc.value); ours {
+			t.Errorf("%q is taken for one of another module's, at %q", got, back)
+		}
 		if whose, taken := seen[got]; taken {
 			t.Errorf("%q names two values: %s, and %v", got, whose, tc)
 		}
@@ -57,6 +64,13 @@ func TestASealedValuesNameIsItsOwn(t *testing.T) {
 		"PRODUCT_STRIPE", "PRODUCT_STRIPE__ACME", "PRODUCT_STRIPE__ACME__ADS"} {
 		if module.AgentSecret("stripe", name) {
 			t.Errorf("%q is taken for an agent's at stripe", name)
+		}
+	}
+	// NO CONNECTION IS CALLED THAT, or its values have another name.
+	for _, name := range []string{"", "MODULE_STRIPE__OTHER", "CONNECTION___STRIPE__KEY", "CONNECTION_Eu__STRIPE__KEY", "CONNECTION_1__STRIPE__KEY",
+		"CONNECTION_A__B__STRIPE__KEY", "CONNECTION_STRIPE__STRIPE__KEY", "PRODUCT_EU__STRIPE__KEY", "EU__STRIPE__KEY", "CONNECTION_EU__STRIPE__KEY__ADA"} {
+		if back, ours := (module.Ref{Installed: "stripe"}).ConnectionAt(name, "key"); ours {
+			t.Errorf("%q is taken for the key of the connection %q", name, back)
 		}
 	}
 	for _, name := range []string{"", "module/", "module/stripe/key", "mcp/module_stripe/refresh", "module_stripe/key", "MODULE_STRIPE__KEY"} {

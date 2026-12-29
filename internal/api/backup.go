@@ -261,8 +261,8 @@ func backupRefusal(err error) refusal {
 			code:       httpjson.CodeObjectsUnreachable,
 			retryAfter: httpjson.RetrySeconds(statelog.ElectionRetryHint),
 			hint: "the company's files name objects the object store did not answer for; " +
-				"check that this node reaches the store store.objects names (the S3 " +
-				"bucket, or the data nodes' NATS bucket) and take the backup again"}
+				"check that this node reaches the store they are in (an S3 bucket, or " +
+				"the data nodes' NATS bucket) and take the backup again"}
 	case errors.Is(err, backup.ErrObjectsMoved):
 		return refusal{status: http.StatusServiceUnavailable, code: httpjson.CodeObjectsMoved,
 			retryAfter: httpjson.RetrySeconds(takenAnew),
