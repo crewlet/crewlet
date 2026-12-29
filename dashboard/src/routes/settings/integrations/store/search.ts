@@ -1,10 +1,10 @@
 import { headingOf } from "./categories.ts";
 
-/** What a search of the store reads of an integration, and of each product in it. */
+/** What a search reads of an integration and of each product in it, or of a tool server. */
 export interface Searched {
   title: string;
   summary: string;
-  category: string;
+  category?: string | undefined;
   publisher?: string | undefined;
   products?: readonly Pick<Searched, "title" | "summary" | "category">[] | undefined;
 }
@@ -28,15 +28,16 @@ export function says(said: string, asked: string): boolean {
 }
 
 /**
- * THE ONE SEARCH OF THE STORE, wherever its integrations are looked for: what
- * is called that first, itself or a product of its, then what only says it.
- * The order given is kept in each, and an empty search finds everything.
+ * THE ONE SEARCH OF WHAT CAN BE ADDED, in the store and in the tool servers'
+ * catalogue: what is called that first, itself or a product of its, then what
+ * only says it. The order given is kept in each, and an empty search finds
+ * everything.
  */
 export function searched<T extends Searched>(all: readonly T[], asked: string): Hit<T>[] {
   const named: Hit<T>[] = [];
   const told: Hit<T>[] = [];
   const whole = (p: Pick<Searched, "title" | "summary" | "category">) =>
-    `${p.title} ${p.summary} ${headingOf(p.category)}`;
+    `${p.title} ${p.summary} ${p.category ? headingOf(p.category) : ""}`;
   for (const it of all) {
     const products = it.products ?? [];
     const product = products.find((p) => says(p.title, asked));
