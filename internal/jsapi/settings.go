@@ -83,8 +83,11 @@ func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream,
 	if err == nil {
 		return got, nil
 	}
-	// A leader that says something, a stream that isn't there among it, goes before the member.
-	if said, taken := member.word(); taken && (jsprovision.Leaderless(err) || asking.Err() != nil && ctx.Err() == nil) {
+	// A leader that says something, a stream that isn't there among it, goes before the member, also
+	// where it says it just as the member's time is over: only an asking that was called off then
+	// ends in [context.Canceled].
+	calledOff := errors.Is(err, context.Canceled) && asking.Err() != nil && ctx.Err() == nil
+	if said, taken := member.word(); taken && (jsprovision.Leaderless(err) || calledOff) {
 		return said, nil
 	}
 	return Settings{}, fmt.Errorf("jsapi: read what %s is set to: %w", name, err)

@@ -52,21 +52,8 @@ func TestWhatAStreamIsSetToIsAMembersWordOnlyWhereNobodyLeads(t *testing.T) {
 			t.Parallel()
 			nc := nobodys(t)
 			var asked atomic.Int32
-			answers := func(subject string, give []any, count *atomic.Int32) {
-				if _, err := nc.Subscribe(subject, func(m *nats.Msg) {
-					count.Add(1)
-					for _, answer := range give {
-						body, err := json.Marshal(answer)
-						if err := errors.Join(err, m.Respond(body)); err != nil {
-							t.Errorf("answer on %s: %v", m.Subject, err)
-						}
-					}
-				}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			answers("$JS."+Domain+".API.STREAM.INFO.LOG", []any{tc.first}, &asked)
-			answers(everyAnswer+"STREAM.INFO.LOG", tc.all, new(atomic.Int32))
+			answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { asked.Add(1); return []any{tc.first} })
+			answers(t, nc, everyAnswer+"STREAM.INFO.LOG", func() []any { return tc.all })
 			js, err := Embedded().Client(nc)
 			if err != nil {
 				t.Fatal(err)
@@ -91,6 +78,70 @@ func TestWhatAStreamIsSetToIsAMembersWordOnlyWhereNobodyLeads(t *testing.T) {
 			}
 		})
 	}
+}
+
+// answers has nc answer every request on subject with all that give says.
+func answers(t *testing.T, nc *nats.Conn, subject string, give func() []any) {
+	t.Helper()
+	if _, err := nc.Subscribe(subject, func(m *nats.Msg) {
+		for _, answer := range give() {
+			body, err := json.Marshal(answer)
+			if err := errors.Join(err, m.Respond(body)); err != nil {
+				t.Errorf("answer on %s: %v", m.Subject, err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AN ANSWER GOES BEFORE A MEMBER'S WORD, also one that comes just as the member's time is over: that
+// word stands for an asking that was called off then, and for a stream nobody leads.
+//
+// Mutation: in [settings] take the member's word whatever the asking ended in once its time is over.
+func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
+	t.Parallel()
+	nc := nobodys(t)
+	js, err := Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { return []any{setTo("", 0, "a member's")} })
+	for name, tc := range map[string]struct {
+		ended error // what the asking ended in once the member's time was over, nil for being called off
+		err   error
+	}{
+		"called off":         {nil, nil},
+		"nobody leads":       {LeaderlessInfo(), nil},
+		"the stream is gone": {ClientError(server.NewJSStreamNotFoundError()), jetstream.ErrStreamNotFound},
+		"the client closed":  {nats.ErrConnectionClosed, nats.ErrConnectionClosed},
+	} {
+		got, err := settings(t.Context(), jsprovision.Clustered(true).Timing(), js, "LOG", func(time.Duration) time.Duration { return 0 },
+			func(ctx context.Context, _ jsprovision.Timing, one settingsAsk) (Settings, error) {
+				if _, err := one(ctx); !errors.Is(err, ErrLeaderless) {
+					t.Errorf("premise: the member answered %v, want that nobody leads", err)
+				}
+				<-ctx.Done()
+				if tc.ended == nil {
+					return Settings{}, ctx.Err()
+				}
+				return Settings{}, tc.ended
+			})
+		if !errors.Is(err, tc.err) || err == nil != (got.Config.Metadata["by"] == "a member's") {
+			t.Errorf("%s: what it is set to = %+v, %v; want %v", name, got, err, tc.err)
+		}
+	}
+}
+
+// setTo is a stream's info by leader, or by a member where that is "": its followers were heard from
+// silent ago, and by is what it is set to.
+func setTo(leader string, silent time.Duration, by string) any {
+	cluster := &server.ClusterInfo{Leader: leader}
+	for _, name := range []string{"b", "c"} {
+		cluster.Replicas = append(cluster.Replicas, &server.PeerInfo{Name: name, Current: true, Active: silent})
+	}
+	return server.JSApiStreamInfoResponse{StreamInfo: &server.StreamInfo{Cluster: cluster, Config: server.StreamConfig{
+		Name: "LOG", Replicas: 3, Storage: server.FileStorage, Metadata: map[string]string{"by": by}}}}
 }
 
 // A MEMBER'S WORD IS HELD FOR THE LEADER'S to come as far as the member's came, and for no
