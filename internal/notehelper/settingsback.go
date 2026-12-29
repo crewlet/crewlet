@@ -684,9 +684,10 @@ func fileTimes(f flags) [2]int64 {
 	return timesIn(string(text.Bytes))
 }
 
-// stoodThere is saves with what stood at a path as the run's hold of it became one of the file's (the executor's `hzturn`), before
-// those saved there since: FOR THE CHECK ALONE, held to what the person had there, where no look has taken that text up. None of
-// saves need say so, since one made from it holds what it added as any of its launches wrote it.
+// stoodThere is saves with what stood at a path as the run's hold of it became one of the file's (the executor's `hzturn`), or what
+// had been taken up of the file as its hold became one of the path (`hzmoved`), before those saved there since: FOR THE CHECK ALONE,
+// held to what the person had there, where no look has taken that text up. None of saves need say so, since one made from it holds
+// what it added as any of its launches wrote it.
 func stoodThere(f flags, home homesettings.Text, saves []overText) ([]overText, error) {
 	copied, ok := strings.CutSuffix(f.mine, settingsMine)
 	if !ok {

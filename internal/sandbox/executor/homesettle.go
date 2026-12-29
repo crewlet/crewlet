@@ -97,6 +97,7 @@ const (
 	// heldTurned, a directory beside it, is of a path the run held as a file, as its hold became one of the link that path was
 	// (`hzturn`): its text, until a look took that up or the note helper has held the result to it, its path, what the person had
 	// (heldLent's `own`), its times (heldWhen), and what every launch wrote there (heldWrites), which a file saved there later may have.
+	// Of a hold that becomes one of the path itself (`hzmoved`), the copy by then and as the last launch left it.
 	heldTurned = ".turned"
 	// heldLinked, beside it, is what the file read as that link was made again: what is saved over the link next was read there.
 	heldLinked = ".linked"
@@ -253,6 +254,8 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	`( umask 077; rm -rf "$crhRAN.new" "$crhRAN" "$crhWRITES"; [ ! -d "$kWRITES" ] || cp -R "$kWRITES" "$crhWRITES" || exit 1; if [ -d "$hze" ]; then mkdir "$crhRAN.new" && for hzf in launched from; do [ ! -f "$hze/$hzf" ] || cat < "$hze/$hzf" > "$crhRAN.new/$hzf" || exit 1; done && ` +
 	// WHAT WAS SAVED OVER ANOTHER LINK goes along: the copy it starts from is from before that.
 	`for hzf in "$hzr"/over.*; do [ ! -d "$hzf" ] || [ "${hzf##*.}" = "$hzg" ] || cp -R "$hzf" "$crhRAN.new/" || exit 1; done && case $hzha in launch|write) ;; *) : > "$crhRAN.new/whole";; esac && mv -f "$crhRAN.new" "$crhRAN" || exit 1; fi; ` +
+	// WHAT LOOKS TOOK UP SINCE THE LAST LAUNCH goes along for the check (heldTurned): the copy it starts from is from before that too.
+	`if [ -f "$k" ] && ! hsame "$k" "$hzs" && [ ! -f "$crhTURNED/text" ]; then mkdir -p "$crhTURNED" && rm -f "$crhTURNED/own" "$crhTURNED/when" && { [ -z "$hzs" ] || cat < "$hzs" > "$crhTURNED/own"; } && printf '%s\n' "$hwa" > "$crhTURNED/path" && cat < "$k" > "$crhTURNED/text.new" && mv -f "$crhTURNED/text.new" "$crhTURNED/text" || exit 1; fi; ` +
 	`for hzf in RUNS SHUT; do [ ! -f "$k$hzf" ] || cat < "$k$hzf" > "$crh$hzf" || exit 1; done; case $hzha in put-back|write) if [ -e "$kGAVE" ]; then cat < "$kGAVE"; fi > "$crhGAVE";; esac ) || exit 1; ` +
 	`if [ -n "$hzs" ]; then hcopy "$hzs" "$crp" && mv -f "$crp" "$crh" && rm -f "$crn" || exit 1; else : > "$crn" && rm -f "$crh" || exit 1; fi; ` +
 	// THE TOKEN AND TARGET GO FIRST: without them the entry is still found, by the box and the copy it names.

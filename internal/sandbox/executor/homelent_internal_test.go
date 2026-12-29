@@ -365,6 +365,75 @@ func TestASaveAtThePathAsItsHoldGoesToTheLinkStays(t *testing.T) {
 	}
 }
 
+// WHAT A RUN'S END TOOK UP AT A PATH IS IN ITS FILE, OR KEPT BESIDE IT AND NAMED, once the file its link led to is deleted, or moved over
+// the path, and the path stays a file: also after a save there from a text older than that change. Nothing is kept where all of it stands.
+//
+// Mutation, red: have the hold go to the path without what was taken up.
+func TestWhatWasTakenUpAtAPathOutlastsTheLinksFile(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, ours = "a = 1\nc = 1\n", "model = \"of %s\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s123456789abcdef.c2VhdA\"\n"
+	for name, c := range map[string]struct {
+		moved, older bool
+		kept         int
+	}{
+		"deleted":                       {},
+		"deleted, an older text saved":  {older: true, kept: 1},
+		"moved there":                   {moved: true, kept: 1},
+		"moved there, then an older on": {moved: true, older: true, kept: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, program := root+"/dotfiles/config.toml", t.TempDir()+"/helper"
+				h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
+				putAt(t, h.target, own)
+				linkTo(t, "../elsewhere/tool.toml", path)
+				writeHostProgram(t, program, helper, 0o700)
+				var backs, texts []string
+				for _, home := range []string{"one", "two"} {
+					linkTo(t, "../dotfiles", root+"/"+home+"/.tool")
+					s := h.settingsOf(home, root+"/holds/"+home+"/config.toml")
+					s.harness, s.helper, s.live = "codex", program, root+"/"+home+"/.tool/config.toml"
+					h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
+					p := Paths{Home: root + "/" + home, Box: home}
+					putAt(t, p.LaunchedSettings(), own+fmt.Sprintf(ours, home, home))
+					h.runsWhole(launchedStands(s, p) + "ownhome")
+					backs, texts = append(backs, s.putBack()), append(texts, readAt(path))
+				}
+				h.savedOver(path, strings.Replace(texts[1], own, own+"z = 1\n", 1))
+				h.runsWhole(backs[0])
+				if c.moved {
+					h.do(os.Rename(h.target, path))
+				} else {
+					h.do(os.Remove(h.target))
+				}
+				if c.older {
+					h.savedOver(path, strings.Replace(texts[0], "a = 1\n", "a = 10\n", 1))
+				}
+				code, said := h.runs(backs[1])
+				all, kept := readAt(path), h.kept()
+				for text, at := range kept {
+					if !strings.Contains(said, at) || strings.Contains(text, "model") || strings.Contains(text, "crewlet_rt") {
+						t.Errorf("%s holds %q, want it named and nothing of a run's; said %q", at, text, said)
+					}
+					all += text
+				}
+				if code != 0 || !strings.Contains(all, "z = 1\n") || c.older && !strings.Contains(readAt(path), "a = 10\n") || strings.Contains(readAt(path), "model") || len(kept) != c.kept {
+					t.Errorf("it exited %d, the path reading %q, kept %q, want %d; said %q", code, readAt(path), kept, c.kept, said)
+				}
+			})
+		})
+	}
+}
+
 // A LINK THAT WAS DELETED OR POINTED ELSEWHERE IS THERE AGAIN AS THE RUN WHOSE OWN PATH IT IS ENDS, or its clear, though another
 // run has it further on its way: that one sees to a plain file there alone, so the end doesn't leave it to it, nor say so.
 //
