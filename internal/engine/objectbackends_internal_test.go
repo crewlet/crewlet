@@ -486,6 +486,31 @@ func TestAStoreThatEveryNodeIsToldOfIsOpenedAsItIsTold(t *testing.T) {
 	}
 }
 
+// A BUCKET THAT DOESN'T OPEN IS SAID WITH THE SETTINGS THAT GIVE IT: this node's own, or those of the whole fleet, which are changed elsewhere.
+//
+// Mutations: say the provider's error alone; name the node's own for both.
+func TestABucketThatDoesNotOpenIsSaidWithTheSettingsThatGiveIt(t *testing.T) {
+	t.Setenv("FILES_ID", "AKIAEXAMPLE")
+	t.Setenv("FILES_KEY", "example-secret")
+	srv := s3fake.Start(t, "files")
+	srv.AllowOnly("another/")
+	boot := testBootstrap(t)
+	boot.Store.Objects = bucketOn(srv)
+	own, err := objectBackendOf(boot.Store.Objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := boot.Store.Objects
+	told.S3.AccessKeyID, told.S3.SecretAccessKey = "${FILES_ID}", "${FILES_KEY}"
+	for says, store := range map[string]coord.ObjectBackend{
+		"this node's store.objects.s3: ": own, "the fleet's store.objects.s3: ": toldEntry(t, told)} {
+		_, err := openObjectStore(t.Context(), &boot, store, &Backends{Fleet: coordmemory.NewFleet()}, nil, nil)
+		if err == nil || !strings.HasPrefix(err.Error(), says) || !strings.Contains(err.Error(), "AccessDenied") {
+			t.Errorf("a bucket that takes nothing from the node opens with %v, want %q and why", err, says)
+		}
+	}
+}
+
 // THE BACKUP TAKES THE BROKER'S SNAPSHOT FOR THE FILES' COPY only where each of them is in the broker's own bucket, and
 // learns of one that went elsewhere while it was taken.
 //

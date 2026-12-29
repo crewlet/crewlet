@@ -687,8 +687,18 @@ func openObjectStore(ctx context.Context, b *config.Bootstrap, store coord.Objec
 	}
 	bucket := bucketConfig(is.S3)
 	bucket.Metrics = rec
-	client, err := s3obj.Open(ctx, bucket)
+	client, err := openBucket(ctx, bucket, "this node's")
 	return objwhereabouts.Opened{Backend: client}, err
+}
+
+// openBucket opens the bucket that whose store.objects.s3 gives. A FAILURE NAMES THE SETTINGS: a node's own and the whole fleet's are
+// changed in different places, and the bucket's address doesn't say which of them it is from.
+func openBucket(ctx context.Context, bucket s3obj.Config, whose string) (*s3obj.Backend, error) {
+	client, err := s3obj.Open(ctx, bucket)
+	if err != nil {
+		return nil, fmt.Errorf("%s store.objects.s3: %w", whose, err)
+	}
+	return client, nil
 }
 
 // openToldBucket opens the S3 store that every node is told is, with what is kept under the names that this gives its credentials.
@@ -704,7 +714,7 @@ func openToldBucket(ctx context.Context, b *config.Bootstrap, is config.StoreObj
 	if bucket.AccessKeyID, bucket.SecretAccessKey, err = keys.read(ctx); err != nil {
 		return objwhereabouts.Opened{}, err
 	}
-	client, err := s3obj.Open(ctx, bucket)
+	client, err := openBucket(ctx, bucket, "the fleet's")
 	if err != nil {
 		return objwhereabouts.Opened{}, err
 	}
