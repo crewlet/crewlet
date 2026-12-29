@@ -3,6 +3,8 @@ package notify_test
 import (
 	"cmp"
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,63 +15,82 @@ import (
 )
 
 // A VENDOR'S NOTICE SAYS WHOSE WORDS THE AGENT THAT CAUSED IT WAS AT WORK WITH (ADR-0109), as the engine
-// answers it for that agent and the two minutes before the instant the app gives: an outsider's, none, or that
+// answers it for that agent and the time in which it may have been written: an outsider's, none, or that
 // it can't be told, which a service with nobody to ask says too. Nobody is asked of a person's notice, or of one
 // that the engine's own surface sends, whose writer says it. A notice of what an agent's own act came to asks of
 // all it did until then, and starts as its own work where no run of that is left, and there alone. WHO CAUSED IT
 // IS ONE ID: the actor the app names, never the name beside it, which anybody there gives themselves.
 //
-// Mutations, each red: ask of the seat that is woken; ask up to the instant the notice arrives, or of a comment
-// from the start; leave a notice unsaid where it can't be told, an agent's own act's among them, or that act's
-// untold where its run is gone; look up the sender alone, or beside an actor that is a person's or that nobody
-// here holds.
+// ONE THAT NAMES NOBODY WHO CAUSED IT is the woken agent's own work with words that can't be told, a name without an
+// account being nobody; and an account that nobody here holds is a stranger's, which no carrier may say otherwise.
+//
+// Mutations, each red: ask of the seat that is woken; ask up to the instant the notice arrives, by the two minutes
+// before that, or of a comment from the start; leave a notice unsaid where it can't be told, an agent's own act's among
+// them and one that names nobody, or that act's untold where its run is gone; take a stranger's account for nobody;
+// look up the sender alone, or beside an actor that is a person's or that nobody here holds.
 func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 	t.Parallel()
-	const theirs = "email:7d9f3b52-1111-4222-8333-444455556666"
+	const theirs, late = "email:7d9f3b52-1111-4222-8333-444455556666", 76 * time.Hour
 	wrote := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
+	arrived := wrote.Add(5 * time.Minute)
 	cto := func(words string) *types.WorkingFor { return types.WithWords(nil, "backend-engineer", words) }
+	nobodys := types.WithWords(nil, "engineering-lead", types.WordsUntold)
 	for name, tc := range map[string]struct {
-		// actor is the account the app says caused it, "-" for none, and calls the name it gives them.
+		// actor is the account the app says caused it, "-" for none, and calls the name it gives them, "-" for none.
 		actor, calls, to, event string
+		at                      time.Time // the app's instant, wrote where zero
+		undated                 bool      // the app gives none
 		answer                  string
 		gone, noOne             bool
 		writer                  *types.NotificationWriter
 		want                    *types.WorkingFor
-		asked                   string
+		asked                   []string
 	}{
-		"at work with an outsider's words":                    {answer: theirs, want: cto(theirs), asked: "backend-engineer"},
-		"at clean work":                                       {asked: "backend-engineer"},
-		"where it can't be told":                              {answer: types.WordsUntold, want: cto(types.WordsUntold), asked: "backend-engineer"},
+		"at work with an outsider's words":                    {answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
+		"at clean work":                                       {asked: []string{"backend-engineer"}},
+		"where it can't be told":                              {answer: types.WordsUntold, want: cto(types.WordsUntold), asked: []string{"backend-engineer"}},
 		"with nobody to ask":                                  {noOne: true, want: cto(types.WordsUntold)},
-		"under the name it has there":                         {calls: "The CTO", answer: theirs, want: cto(theirs), asked: "backend-engineer"},
-		"where the app names no actor":                        {actor: "-", calls: "acct-cto", answer: theirs, want: cto(theirs), asked: "backend-engineer"},
+		"under the name it has there":                         {calls: "The CTO", answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
+		"where the app names no actor":                        {actor: "-", calls: "acct-cto", answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
 		"a person's":                                          {actor: "acct-dana", answer: theirs},
 		"somebody's the company doesn't know":                 {actor: "acct-tom", answer: theirs},
 		"a person's who calls herself by the agent's account": {actor: "acct-dana", calls: "acct-cto", answer: theirs},
 		"a stranger's who calls himself by it":                {actor: "acct-tom", calls: "acct-cto", answer: theirs},
 		"the engine's own surface":                            {answer: theirs, writer: notify.FirstPartyWriter(iam.ActorAgent, "backend-engineer", nil, nil)},
 		"its own act, at such work": {to: "backend-engineer", event: "pipeline_failed", answer: theirs, want: cto(theirs),
-			asked: "backend-engineer"},
+			asked: []string{"backend-engineer"}},
 		"its own act, where it can't be told": {to: "backend-engineer", event: "pipeline_failed", answer: types.WordsUntold,
-			want: cto(types.WordsUntold), asked: "backend-engineer"},
+			want: cto(types.WordsUntold), asked: []string{"backend-engineer"}},
 		"its own act, its run gone": {to: "backend-engineer", event: "pipeline_failed", answer: types.WordsUntold, gone: true,
-			asked: "backend-engineer"},
-		"with the run that wrote gone": {answer: types.WordsUntold, gone: true, want: cto(types.WordsUntold), asked: "backend-engineer"},
+			asked: []string{"backend-engineer"}},
+		"with the run that wrote gone": {answer: types.WordsUntold, gone: true, want: cto(types.WordsUntold), asked: []string{"backend-engineer"}},
+		"nobody's":                     {actor: "-", calls: "-", answer: types.WordsUntold, want: nobodys, asked: []string{""}},
+		"nobody's, with nobody to ask": {actor: "-", calls: "-", noOne: true, want: nobodys},
+		"nobody's, where nobody outside writes to the company": {actor: "-", calls: "-", asked: []string{""}},
+		"the engine's own, by nobody":                          {actor: "-", calls: "-", answer: types.WordsUntold, writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil)},
+		"where the app gives no instant":                       {undated: true, answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
+		"from before the app delivers by itself":               {at: arrived.Add(-100 * time.Hour), answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
+		"its own act, where the app gives no instant": {to: "backend-engineer", event: "pipeline_failed", undated: true, answer: theirs,
+			want: cto(theirs), asked: []string{"backend-engineer"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			asked := ""
+			at := cmp.Or(tc.at, wrote)
+			since, until := at.Add(-2*time.Minute), at
+			if tc.undated {
+				at, since, until = time.Time{}, arrived.Add(-late), arrived
+			}
+			if tc.event != "" {
+				since = time.Time{}
+			}
+			var asked []string
 			h := newService(t, func(o *notify.Options, _ *harness) {
 				if !tc.noOne {
 					o.WordsBetween = func(_ context.Context, handle string, from, to time.Time) (string, bool) {
-						since := wrote.Add(-2 * time.Minute)
-						if tc.event != "" {
-							since = time.Time{}
+						if !from.Equal(since) || !to.Equal(until) {
+							t.Errorf("the engine is asked for %s to %s, want %s to %s", from, to, since, until)
 						}
-						if !from.Equal(since) || !to.Equal(wrote) {
-							t.Errorf("the engine is asked for %s to %s, want %s to %s", from, to, since, wrote)
-						}
-						asked = handle
+						asked = append(asked, handle)
 						return tc.answer, !tc.gone
 					}
 				}
@@ -82,17 +103,18 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 			if tc.to == "" {
 				tc.to = "engineering-lead"
 			}
+			said := func(s string) string { return strings.TrimPrefix(s, "-") }
 			actor := cmp.Or(tc.actor, "acct-cto")
 			r := to(notify.Recipient{Handle: tc.to}, "Write to Tom.")
-			r.Sender, r.Writer, r.WakeAt = cmp.Or(tc.calls, actor), tc.writer, wrote
+			r.Sender, r.Writer, r.Sequenced = said(cmp.Or(tc.calls, actor)), tc.writer, notify.Sequenced{At: at, Late: late}
 			if tc.event != "" {
 				r.EventType = tc.event
 			}
-			if actor != "-" {
-				r.Metadata[notify.ActorField] = actor
-			}
+			r.Metadata[notify.ActorField], r.Metadata[notify.ActorNameField] = said(actor), "The CTO"
 			h.parser.out = []notify.Routed{r}
-			h.svc.Handle(t.Context(), delivery("tracker"))
+			ev := delivery("tracker")
+			ev.Timestamp = arrived
+			h.svc.Handle(t.Context(), ev)
 			woken := h.inbox(t, tc.to)
 			if len(woken) != 1 {
 				t.Fatalf("%s is woken %d times, want once", tc.to, len(woken))
@@ -101,7 +123,7 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 			if notify.WorkingForKey(n.SentFor) != notify.WorkingForKey(tc.want) || (n.SentFor == nil) != (tc.want == nil) {
 				t.Errorf("the notice came with the work %+v, want %+v", n.SentFor, tc.want)
 			}
-			if asked != tc.asked {
+			if !slices.Equal(asked, tc.asked) {
 				t.Errorf("the engine is asked of %q, want of %q", asked, tc.asked)
 			}
 		})
@@ -116,11 +138,11 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 func TestABurstHoldsOneKindOfWorkOfAnAgents(t *testing.T) {
 	t.Parallel()
 	with := types.WithWords(nil, "backend-engineer", "email:7d9f3b52-1111-4222-8333-444455556666")
-	// An app's notice names who wrote by an actor of its own, or by its sender alone.
-	for name, actor := range map[string]string{"an actor": "acct-cto", "a sender": ""} {
+	// An app's notice names who wrote by an actor of its own, by its sender alone, or not at all.
+	for name, by := range map[string]struct{ sender, actor string }{"an actor": {"The CTO", "acct-cto"}, "a sender": {"acct-cto", ""}, "nobody": {}} {
 		key := func(w *types.WorkingFor) string {
-			n := note("acct-cto", "Write to Tom.", "comment")
-			n.SentFor, n.Metadata = w, map[string]string{notify.ActorField: actor}
+			n := note(by.sender, "Write to Tom.", "comment")
+			n.SentFor, n.Metadata = w, map[string]string{notify.ActorField: by.actor}
 			ev := events.New(n, events.NewTrace())
 			ev.Payload = map[string]any{notify.PartitionField: "tracker:u-1"}
 			return notify.KeyOf(ev)

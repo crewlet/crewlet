@@ -1203,7 +1203,8 @@ func followUpCarrier(w *types.WorkingFor, seat string) *types.WorkingFor {
 // nothing was coalesced. The engine's writer counts too, carrying whom what it
 // tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). A VENDOR'S
 // notification carries its delivery's answer ([types.ExternalNotification.SentFor]),
-// nil but where an agent of ours wrote it at work with an outsider's words. Nil for
+// nil but where an agent of ours wrote it at work with an outsider's words, or nobody
+// is named who did. Nil for
 // a person's or credential's writer, who write for nobody but themselves.
 //
 // THE ONE READING for the turn it wakes, a parked run's reply

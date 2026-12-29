@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -44,6 +45,36 @@ func TestAnAppsInstantIsHeldToItsReceipt(t *testing.T) {
 				t.Errorf("Received(%v) of %v = %v, want %v", tc.receipt, tc.at, got, tc.want)
 			}
 		})
+	}
+}
+
+// WHAT AN APP TELLS OF WAS WRITTEN IN THE TWO MINUTES UP TO ITS INSTANT, however long ago that is, and not after
+// it arrived. AN ARRIVAL IS NO INSTANT: where the app gives none it may have been written at any time from as far back
+// as the app may deliver late, though no further than the week that the runs of then are kept.
+//
+// Mutations, each red: hold the instant to the app's window, or don't hold it to the arrival; take the two minutes
+// before an arrival; or ask further back than what is kept.
+func TestWhatAnAppTellsOfMayHaveBeenWrittenBefore(t *testing.T) {
+	t.Parallel()
+	receipt := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	const late, within, kept = 76 * time.Hour, 2 * time.Minute, 7 * 24 * time.Hour
+	for name, tc := range map[string]struct {
+		at, from, to time.Time
+		late         time.Duration
+	}{
+		"an instant":                               {at: receipt.Add(-time.Hour), late: late, from: receipt.Add(-time.Hour - within), to: receipt.Add(-time.Hour)},
+		"one from before the window":               {at: receipt.Add(-2 * late), late: late, from: receipt.Add(-2*late - within), to: receipt.Add(-2 * late)},
+		"one ahead of its arrival":                 {at: receipt.Add(time.Minute), late: late, from: receipt.Add(-within), to: receipt},
+		"no instant":                               {late: late, from: receipt.Add(-late), to: receipt},
+		"no instant, of an app late by a month":    {late: 30 * 24 * time.Hour, from: receipt.Add(-kept), to: receipt},
+		"no instant, of an app that is never late": {from: receipt.Add(-within), to: receipt},
+	} {
+		if from, to := (notify.Sequenced{At: tc.at, Late: tc.late}).Written(receipt); !from.Equal(tc.from) || !to.Equal(tc.to) {
+			t.Errorf("%s: it may have been written from %v to %v, want %v to %v", name, from, to, tc.from, tc.to)
+		}
+	}
+	if coord.LedgerRetention != kept {
+		t.Errorf("the runs with an outsider's words are kept for %v, want the week that this goes by", coord.LedgerRetention)
 	}
 }
 

@@ -326,7 +326,7 @@ const WriterSeparator = " by "
 // handle, a credential acting as no seat by its login, the engine as itself;
 // an agent's or the engine's writer also names whom it wrote for), and anything
 // else by the id of whoever caused it ([CausedBy]). Empty for an event that is no
-// external notification.
+// external notification, and for one that names nobody and says nothing of its words.
 //
 // THE SAME IDENTITY THE TURN IS THEN WORKED FOR: the requester a turn's reads
 // are decided for is composed from these fields (the engine's turnRequesters,
@@ -351,10 +351,13 @@ func writerOf(ev *events.Event) string {
 			return "system" + forOf(w)
 		}
 	}
-	// A VENDOR'S NOTICE BY WHOSE WORDS ITS WRITER WORKED WITH TOO ([types.ExternalNotification.SentFor]):
-	// a turn has the words of every message in it, or of none.
-	if sender := CausedBy(n.Sender, n.Metadata); sender != "" {
-		return "sender:" + url.PathEscape(sender) + WorkingForKey(n.SentFor)
+	// A VENDOR'S NOTICE BY WHOSE WORDS IT CAME WITH TOO ([types.ExternalNotification.SentFor]), one that names
+	// nobody as well: a turn has the words of every message in it, or of none.
+	switch sender, words := CausedBy(n.Sender, n.Metadata), WorkingForKey(n.SentFor); {
+	case sender != "":
+		return "sender:" + url.PathEscape(sender) + words
+	case words != "":
+		return "nobody" + words
 	}
 	return ""
 }

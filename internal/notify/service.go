@@ -3,6 +3,7 @@ package notify
 import (
 	"github.com/google/uuid"
 
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -196,9 +197,10 @@ type Options struct {
 	// asks of all it did until then, the runs answer that are not over yet.
 	//
 	// ASKED OF EVERY VENDOR'S NOTICE THAT AN AGENT CAUSED (ADR-0109): the app that sends it
-	// doesn't know whom the agent worked for, and the engine's own runs do. AS IT IS
-	// DELIVERED, since the run that wrote is then most often still there, and ONCE, so the
-	// turn, the run it may join and the partition go by one answer.
+	// doesn't know whom the agent worked for, and the engine's own runs do. AND OF ONE THAT
+	// NAMES NOBODY, for the handle "", whose words can't be told. AS IT IS DELIVERED, since
+	// the run that wrote is then most often still there, and ONCE, so the turn, the run it
+	// may join and the partition go by one answer.
 	WordsBetween func(ctx context.Context, handle string, from, to time.Time) (of string, kept bool)
 
 	// Admits gates the tick on the config posture. Nil is always.
@@ -837,7 +839,7 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	// fenced under it before the prompt renders it ([Render]), and the turn
 	// that reads the trigger moves those fences onto its own token.
 	r.Fence = provenance.NewBoundary()
-	r.SentFor = s.sentFor(ctx, reg, r, party)
+	r.SentFor = s.sentFor(ctx, reg, r, party, ev.Timestamp)
 
 	out := types.ExternalNotification{
 		NotificationSource: r.Source,
@@ -948,33 +950,33 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	return nil
 }
 
-// writtenWithin is how long before the instant a vendor's notice is dated at ([Routed.WakeAt]) an agent may have
-// written what it tells of: TWO MINUTES. An app that names no instant has its notice dated as it arrives, seconds
-// after it was written, and many where the app's edge is slow. Longer would take in runs that had stopped before.
-const writtenWithin = 2 * time.Minute
-
-// sentFor is the work of the company's own agent that a vendor's notice r came out of, where an
-// outsider's words were in that ([types.ExternalNotification.SentFor]).
+// sentFor is the work that a vendor's notice r, received at receipt, came out of, where an outsider's words were in
+// that or may have been ([types.ExternalNotification.SentFor]): of the company's own agent that caused it, and of to,
+// whom it wakes, where it names nobody who did.
 //
 // WHAT AN AGENT'S OWN ACT CAME TO (a check that failed on its push) wakes that agent, and doesn't say when it
 // acted: any run it had until then may have. Often that run is gone, and then its turn starts as its own work.
-func (s *Service) sentFor(ctx context.Context, reg *Registry, r Routed, to Party) *types.WorkingFor {
+//
+// ONE THAT NAMES NOBODY may hold anybody's words, an agent's that it wrote for somebody outside among them, so it
+// can't be told whose they are. An ACCOUNT the company doesn't know is somebody: that turn is held as a stranger's,
+// which is harder, and which it is only without a carrier.
+func (s *Service) sentFor(ctx context.Context, reg *Registry, r Routed, to Party, receipt time.Time) *types.WorkingFor {
 	wrote := agentBehind(reg, r.Inbound)
-	if wrote == "" {
+	if wrote == "" && (r.Writer != nil || CausedBy(r.Sender, r.Metadata) != "") {
 		return nil
 	}
-	var from time.Time
-	if wrote != to.Handle {
-		from = r.WakeAt.Add(-writtenWithin)
+	from, until := r.Sequenced.Written(receipt)
+	if wrote == to.Handle {
+		from = time.Time{}
 	}
 	words, kept := types.WordsUntold, true
 	if s.words != nil {
-		words, kept = s.words(ctx, wrote, from, r.WakeAt)
+		words, kept = s.words(ctx, wrote, from, until)
 	}
 	if !kept && wrote == to.Handle {
 		return nil
 	}
-	return types.WithWords(nil, wrote, words)
+	return types.WithWords(nil, cmp.Or(wrote, to.Handle), words)
 }
 
 // agentBehind is the agent seat that caused a vendor's notice ([CausedBy]): "" for a person, for anybody

@@ -20,14 +20,16 @@ import (
 // ([types.WordsUntold]), but in a company without email, which nobody outside writes to.
 //
 // FROM NO INSTANT, ONLY A RECORD THAT IS THERE SAYS ANYTHING: what an agent did at any time until now would be
-// answered for by every run it ever had that is over.
+// answered for by every run it ever had that is over. OF NOBODY, for the handle "", NO RUN SAYS ANYTHING, and none
+// of a time before those that are over are kept ([coord.LedgerRetention]): one that had such words may be forgotten.
 func (e *Engine) wordsBetween(ctx context.Context, handle string, from, to time.Time) (of string, kept bool) {
 	untold := ""
 	if c := e.Company(); c != nil && c.Config != nil && c.Config.EmailOn() {
 		untold = types.WordsUntold
 	}
 	rt := e.sandbox.Load()
-	if rt == nil || rt.pending == nil {
+	if handle == "" || rt == nil || rt.pending == nil ||
+		!from.IsZero() && to.Before(e.now().Add(-coord.LedgerRetention)) {
 		return untold, true
 	}
 	runs, err := rt.pending.ListActiveForSeat(ctx, handle)

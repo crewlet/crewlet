@@ -239,8 +239,10 @@ type ExternalNotification struct {
 	// SentFor is, on a VENDOR's notification that an agent of the company caused at work
 	// that came with an outsider's words, that agent's work with them ([WithWords]): the
 	// vendor says nothing of it, so the delivery asked which runs the agent had
-	// (internal/notify's Options.WordsBetween). Nil for an agent's work without such words,
-	// and for whatever anybody else caused.
+	// (internal/notify's Options.WordsBetween). On one that NAMES NOBODY who caused it, it is
+	// the work of the agent that is woken, with words that can't be told, in a company with
+	// email. Nil for an agent's work without such words, and for whatever a person or an
+	// account the company doesn't know caused.
 	SentFor *WorkingFor `json:"sent_for,omitempty"`
 	// Origin is what this notification is about and why it reached its
 	// seat ([TriggerOrigin]): a first-party source states it (a chat
