@@ -48,3 +48,14 @@ test("a link that waits on a form value draws the name without a link", () => {
   expect(screen.queryByRole("link")).toBeNull();
   expect(screen.getByText("Keys").closest(".crewlet-vendor-ui")).toBeTruthy();
 });
+
+test("a name to give at the app holds places too, filled as the words around it are", () => {
+  render(
+    <VendorWords
+      text={[{ text: "The agent ada of {team} is " }, { ui: ["{prefix}-ada"] }, { text: "." }]}
+      fill={(words) => words.replace("{prefix}", "acme").replace("{team}", "Acme")}
+    />,
+  );
+  expect(screen.getByText("acme-ada").closest(".crewlet-vendor-ui")).toBeTruthy();
+  expect(document.body.textContent).toBe("The agent ada of Acme is acme-ada.");
+});

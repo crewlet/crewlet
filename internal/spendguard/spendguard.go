@@ -5,8 +5,7 @@
 //
 // Money is int64 micros of the account's own currency. The guard compares
 // micros only: each adapter converts its vendor's amounts with its vendor's
-// own table (Meta's currency offsets differ from ISO 4217 for HUF, TWD and
-// COP), so a shared table here would read a budget 100x wrong for one vendor.
+// own table (a vendor's currency offsets may differ from ISO 4217), so a shared table here would read a budget 100x wrong for one vendor.
 //
 // # The rules, at the ask and at the apply
 //

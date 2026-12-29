@@ -164,7 +164,7 @@ type paramGrammar interface {
 }
 
 // ScreenAgentAction is the screen of one of an agent's row actions on an
-// integration's Agents tab, its identity sheet among them (`do=identity`).
+// integration's Agents tab (`do=`).
 const ScreenAgentAction = "integration-agent-action"
 
 // ScreenAgentForm is the screen of what an installed module asks of one agent, on
@@ -253,7 +253,7 @@ func unread(named func(map[string]string, Called) string) func(map[string]string
 }
 
 // ofIntegration names an integration's link by its name and what of it the link
-// opens ("Google Cloud setup").
+// opens ("SSH setup").
 func ofIntegration(what string) func(map[string]string, Called) string {
 	return func(p map[string]string, c Called) string { return c.integration(p) + what }
 }
@@ -289,7 +289,6 @@ type seatAction struct {
 // SEAT_LINK_ACTIONS (TestTheAgentsTabOpensTheActionsTheLinkTableNames). Never
 // a removal: nothing destructive opens from a link.
 var seatActions = []seatAction{
-	{"identity", func(a, i string) string { return a + "'s " + i + " identity" }},
 	{"grant", func(a, i string) string { return "a new " + i + " grant for " + a }},
 	{"permissions", func(a, i string) string { return a + "'s " + i + " permissions" }},
 	{"scope", func(a, i string) string { return a + "'s " + i + " scope" }},

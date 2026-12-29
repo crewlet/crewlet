@@ -128,7 +128,9 @@ func (s *Store) PresignPut(ctx context.Context, k Key, r PresignRequest) (Presig
 	if err := s.checkPresign(k, r); err != nil {
 		return Presigned{}, err
 	}
-	p, ok := s.Backend().(Presigner)
+	into, done := s.keeping.Putting()
+	defer done()
+	p, ok := into.Backend.(Presigner)
 	if !ok {
 		return Presigned{}, fmt.Errorf("%w: %s", ErrDirectUnavailable, noPresign)
 	}
@@ -139,6 +141,7 @@ func (s *Store) PresignPut(ctx context.Context, k Key, r PresignRequest) (Presig
 	if err != nil {
 		return Presigned{}, fmt.Errorf("objstore: presign a put of %s: %w", k, err)
 	}
+	s.keeping.Signed(into.Name, signed.Expires)
 	return signed, nil
 }
 
@@ -184,8 +187,8 @@ type Reserver interface {
 // Usage answers how much of a backend's byte reservation its objects take, and
 // false where none that they are in holds one.
 func (s *Store) Usage(ctx context.Context) (Usage, bool, error) {
-	for _, b := range s.keeping.Kept().each() {
-		r, ok := b.(Reserver)
+	for _, p := range s.keeping.Kept().each() {
+		r, ok := p.Backend.(Reserver)
 		if !ok {
 			continue
 		}

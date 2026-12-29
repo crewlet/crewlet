@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -94,7 +95,7 @@ type RestoreOptions struct {
 type RestoreReport struct {
 	// Manifest is the backup's.
 	Manifest backup.Manifest
-	// Held is what the node held before the restore: its store files, the
+	// Held is what the node held before the restore: its store files, its snapshots, the
 	// streams the backup names that its broker holds, and an unfinished
 	// restore's marker, each named. A forced restore replaced them.
 	Held []string
@@ -193,7 +194,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = locks.holdExisting(opts.DryRun, paths...); err != nil {
 		return report, err
 	}
-	report.Held = storesHeld(b)
+	report.Held = storesHeld(b, m)
 
 	var broker *jetstream.Coordination
 	defer func() { broker.Close() }()
@@ -279,10 +280,30 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = broker.Seal(); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
+	// WITH THE DATABASES THEY WERE TAKEN OF: left there, one that reads further than the backup has the node ask what
+	// became of that ([statelog.LostRead]), which whoever restored it has answered. ONCE THE BACKUP'S ARE IN PLACE: a
+	// restore that ends before that may leave nothing else that reads as far.
+	if err = removeSnapshots(b); err != nil {
+		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
+	}
 	if err = os.Remove(RestoreMarker(b)); err != nil {
 		return report, fmt.Errorf("%w: remove %s: %w", ErrPartlyRestored, RestoreMarker(b), err)
 	}
 	return report, nil
+}
+
+// removeSnapshots removes this node's own snapshots.
+func removeSnapshots(b *config.Bootstrap) error {
+	files, err := statelog.SnapshotFiles(b.Store.SnapshotDirFor())
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := os.Remove(file); err != nil {
+			return fmt.Errorf("engine: remove this node's snapshot: %w", err)
+		}
+	}
+	return nil
 }
 
 // restoreAll restores the objects, the streams and the object store's record,
@@ -803,15 +824,19 @@ func pointObjectStore(ctx context.Context, b *config.Bootstrap, broker *jetstrea
 	if err != nil {
 		return "", err
 	}
-	identity := b.Store.Objects.Identity()
-	recorded, err := fleet.AgreeObjectBackend(ctx, identity)
+	held, err := agreeObjects(ctx, fleet, b.Store.Objects)
+	var in config.StoreObjects
+	if err == nil {
+		in, err = storeObjectsOf(held.In)
+	}
 	if err != nil {
 		return "", fmt.Errorf("engine: read the restored object store record: %w", err)
 	}
+	recorded, identity := in.Identity(), b.Store.Objects.Identity()
 	if recorded == identity {
 		return "", nil
 	}
-	if err := fleet.MoveObjectBackend(ctx, recorded, identity); err != nil {
+	if err := pointObjects(ctx, fleet, recorded, b.Store.Objects); err != nil {
 		return "", fmt.Errorf("engine: point the restored object store record at %s: %w", identity, err)
 	}
 	return recorded, nil

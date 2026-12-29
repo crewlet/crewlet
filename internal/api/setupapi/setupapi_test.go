@@ -30,7 +30,6 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -383,9 +382,6 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	}
 	if opts.Means.SignedIn == nil {
 		opts.Means.SignedIn = noMeans.SignedIn
-	}
-	if opts.Drawers == nil {
-		opts.Drawers = map[integration.Kind]setup.Drawer{integration.KindGoogleCloud: googlecloud.Draw}
 	}
 	if opts.Sink == nil {
 		opts.Sink = func(by iam.Actor) (provision.TokenSink, error) {

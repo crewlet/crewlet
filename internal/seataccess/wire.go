@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // The access routes' wire shapes, declared beside the types they carry so the
@@ -84,7 +83,7 @@ type BoxFileLine struct {
 
 // BoxLine is one variable in a seat's box: Name set to Value, as configured
 // and never what it resolves to. A credential holds the seat's own sealed or
-// issued name as a whole reference (`${GOOGLE_CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
+// issued name as a whole reference (`${CLOUD_ACCESS_TOKEN_QA}`); a setting holds a
 // literal or a reference, or one of the box's files' paths from its home
 // (`~/.config/crewlet/token`).
 type BoxLine struct {
@@ -183,13 +182,6 @@ type SeatReview struct {
 	AtLeast bool `json:"at_least,omitempty"`
 	// Changes are the change lines it will be told, at most twenty.
 	Changes []string `json:"changes"`
-}
-
-// IdentitySaved is the answer to a seat's identity a person saved: the
-// sentence they read and the tab as it now stands.
-type IdentitySaved struct {
-	Verdict setup.Verdict `json:"verdict"`
-	Access  Answer        `json:"access"`
 }
 
 // Draft is the body of the plan and save routes: each seat's lanes as the

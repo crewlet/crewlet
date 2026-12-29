@@ -89,11 +89,7 @@ type Access interface {
 	RecordGrants(ctx context.Context, kind integration.Kind, by iam.Actor, changes []seataccess.GrantChange)
 }
 
-// ErrAgentOff refuses an identity for an agent that is not on at the
-// integration.
-var ErrAgentOff = errors.New("setupapi: this agent is not on there")
-
-// ErrNoSuchAccessSeat refuses an identity for a handle that is no agent seat
+// ErrNoSuchAccessSeat refuses a trip for a handle that is no agent seat
 // of the company.
 var ErrNoSuchAccessSeat = errors.New("setupapi: no such agent seat")
 
@@ -123,6 +119,10 @@ type AccessSync struct {
 	// Handles are the seats the sync is for: the seats a save changed, or
 	// the one seat a person acted on. Empty is every seat of the kind.
 	Handles []string
+
+	// Company is the sync of a save that changed the company's own answers at a
+	// module: it syncs no seat, and is Then alone.
+	Company bool
 
 	// AfterSave is the sync a save starts: taken once this node runs the
 	// revision the save wrote, rather than at once, since the sync reads the
@@ -519,7 +519,7 @@ func accessSavePolicy() authz.Policy {
 // address names no integration that manages an account per agent: what the
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
-	"account per agent (atlassian for Jira and Confluence, google_cloud, " +
+	"account per agent (atlassian for Jira and Confluence, " +
 	"ssh, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
@@ -663,13 +663,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 		})
 		return
 	}
-	kept, err := seataccess.KeptAccess(lane, held.Desired, held.Observed)
-	if err != nil {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-			"detail": seat.Handle + ": " + err.Error(),
-		})
-		return
-	}
+	kept := seataccess.KeptAccess(lane, held.Desired, held.Observed)
 	if seataccess.AsksStepUp(offerOf(q.Company, current, lane), held.Desired, kept) &&
 		!authz.Admit(w, r, s.guard, authz.Policy{Action: authz.ActionSetupAccessRaise}) {
 		return
@@ -812,26 +806,16 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 			return false
 		}
 		for _, lane := range sortedLanes(draft.Seats[handle]) {
-			// WHO SIGNS IS SET ON ITS OWN ROUTE (accessidentity.go) where a person hands an
-			// identity in, which is a credential write; a draft only carries it unchanged.
-			// Where the lane's own changes make the account, it is a setting like the level.
+			// WHOSE ACCOUNT THE AGENT WORKS WITH is a setting like the level, where a
+			// company chooses it.
 			want := draft.Seats[handle][lane].Identity
-			moves := want != "" && want != seat.Lanes[lane].Desired.Identity
-			if offers[lane].Identity != "" && moves {
+			if want != "" && want != seat.Lanes[lane].Desired.Identity {
 				if problem := identityProblem(want, offers[lane]); problem != "" {
 					httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 						"detail": problem, "field": "identity",
 					})
 					return false
 				}
-			} else if moves {
-				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
-					"detail": "an agent's identity is not set by a save",
-					"hint": "POST or DELETE /setup/integrations/" + string(kind) + "/access/seats/" + handle + "/" +
-						string(lane) + "/identity",
-					"field": "identity",
-				})
-				return false
 			}
 			if !slices.Contains(seataccess.LanesOf(kind), lane) {
 				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeNoSeatAccess,
@@ -1001,12 +985,13 @@ func managedOutside(current seataccess.Answer, lane seataccess.Lane) bool {
 	return false
 }
 
-// identityProblem is why an agent can't be set to work as want on a lane that offers a choice,
-// empty where it can.
+// identityProblem is why an agent can't be set to work as want on a lane, empty where it can.
 func identityProblem(want seataccess.IdentityMode, offer seataccess.Options) string {
 	switch {
 	case !want.Valid():
 		return "identity is own or company"
+	case offer.Identity == "":
+		return "whose account an agent works with is not chosen here"
 	case want == seataccess.IdentityOwn && offer.OwnUnavailable != "":
 		return offer.OwnUnavailable
 	}

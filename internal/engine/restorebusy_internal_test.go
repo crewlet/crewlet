@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -130,17 +131,22 @@ func TestARestoreOfABusyFleetsBackupAsksOnlyWhatWasOpen(t *testing.T) {
 			defer r.Stop(context.Background())
 			r.core.Load().log.publishPositions(ctx)
 			view, err := r.ReanchorStatus(ctx, stream)
-			asks := strings.Contains(view.Discarding, "up to record 1000000")
-			if err != nil || view.Case != "" || asks != tc.open || !tc.open && view.Discarding != "" {
+			asks, want := strings.Contains(view.Discarding, "up to record 1000000"), statelog.ReanchorCase("")
+			if tc.open {
+				want = statelog.ReanchorLost
+			}
+			if err != nil || view.Case != want || asks != tc.open || !tc.open && view.Discarding != "" {
 				t.Errorf("the status says case %q and asks %q (%v), want what was open before the backup alone: %v",
 					view.Case, view.Discarding, err, tc.open)
 			}
 			w, err := r.IAMWriter().InvalidateAll(ctx, statelog.NewOpID(time.Now(), "after"), "after")
-			if err != nil {
-				t.Fatalf("a write after the restore: %v", err)
+			if tc.open != errors.Is(err, statelog.ErrReadBefore) || !tc.open && err != nil {
+				t.Fatalf("a write after the restore is answered %v, want it refused as long as a question is open: %v", err, tc.open)
 			}
-			if err = r.WaitReached(ctx, w.Position); err != nil {
-				t.Fatal(err)
+			if !tc.open {
+				if err = r.WaitReached(ctx, w.Position); err != nil {
+					t.Fatal(err)
+				}
 			}
 			rows, err := r.backends.Fleet.Positions(ctx)
 			has := func(node string) bool {

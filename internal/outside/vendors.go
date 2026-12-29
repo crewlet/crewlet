@@ -11,32 +11,24 @@ import (
 // The vendor pages integration setup steps link, each the one constant both
 // a setup step and a shortcut below are built from.
 const (
-	GoogleCloudConsoleURL    = "https://console.cloud.google.com/"
-	GoogleCloudNewProjectURL = GoogleCloudConsoleURL + "projectcreate"
-	GoogleCloudShellURL      = GoogleCloudConsoleURL + "?cloudshell=true"
-
 	AtlassianAdminURL     = "https://admin.atlassian.com"
 	AtlassianAPIKeysURL   = AtlassianAdminURL + "/o/{org_id}/api-keys"
 	AtlassianProfileURL   = "https://id.atlassian.com/manage-profile/profile-and-visibility"
 	AtlassianAPITokensURL = "https://id.atlassian.com/manage-profile/security/api-tokens"
-
-	MetaSystemUsersURL = "https://business.facebook.com/settings/system-users"
-	MetaAppsURL        = "https://developers.facebook.com/apps"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, gcpProject, hostname, orgID *regexp.Regexp
+	digits, hostname, orgID *regexp.Regexp
 }
 
 func compileGrammars() grammars {
 	return grammars{
-		digits:     regexp.MustCompile(`^[0-9]{1,20}$`),
-		gcpProject: regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`),
-		hostname:   regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
-		orgID:      regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
+		digits:   regexp.MustCompile(`^[0-9]{1,20}$`),
+		hostname: regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
+		orgID:    regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
 	}
 }
 
@@ -49,28 +41,6 @@ func one(deref func(string) string, v string) []string {
 		return nil
 	}
 	return []string{v}
-}
-
-// each is every non-empty value of vs, each once.
-func each(deref func(string) string, vs []string) []string {
-	var out []string
-	for _, v := range vs {
-		for _, got := range one(deref, v) {
-			if !containsFold(out, got) {
-				out = append(out, got)
-			}
-		}
-	}
-	return out
-}
-
-func containsFold(vs []string, v string) bool {
-	for _, have := range vs {
-		if strings.EqualFold(have, v) {
-			return true
-		}
-	}
-	return false
 }
 
 // hostOf is a configured base URL's host, lower-cased, or def where base is
@@ -99,81 +69,6 @@ func BuiltIn() Set { return vendors() }
 var vendors = sync.OnceValue(func() Set {
 	g := compileGrammars()
 	return Set{
-		{
-			Kind: "google_cloud", Hosts: []string{"console.cloud.google.com"},
-			Params: map[string]Param{"project": {Pattern: g.gcpProject}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Google Cloud console"}, URL: GoogleCloudConsoleURL},
-				{ID: "console", Label: []string{"Google Cloud console", "{project}"}, Which: "project", Tail: true,
-					URL: GoogleCloudConsoleURL + "?project={project}"},
-			},
-			Places: []Place{
-				{ID: "new_project", Root: "home", Tail: "projectcreate", Label: []string{"Google Cloud console", "New project"}},
-				{ID: "cloud_shell", Root: "home", Tail: "?cloudshell=true",
-					Label: []string{"Google Cloud console", "Cloud Shell"}},
-				{ID: "project", Root: "console", Tail: "home/dashboard", Label: []string{"Google Cloud console", "{project}"}},
-				{ID: "api_library", Root: "console", Tail: "apis/library",
-					Label: []string{"Google Cloud console", "{project}", "APIs & Services", "Library"}},
-				{ID: "credentials", Root: "console", Tail: "apis/credentials",
-					Label: []string{"Google Cloud console", "{project}", "APIs & Services", "Credentials"}},
-				{ID: "audience", Root: "console", Tail: "auth/audience",
-					Label: []string{"Google Cloud console", "{project}", "Google Auth Platform", "Audience"}},
-				{ID: "iam", Root: "console", Tail: "iam-admin/iam",
-					Label: []string{"Google Cloud console", "{project}", "IAM & Admin", "IAM"}},
-				{ID: "service_accounts", Root: "console", Tail: "iam-admin/serviceaccounts",
-					Label: []string{"Google Cloud console", "{project}", "IAM & Admin", "Service accounts"}},
-				{ID: "workload_identity_pools", Root: "console", Tail: "iam-admin/workload-identity-pools",
-					Label: []string{"Google Cloud console", "{project}", "IAM & Admin", "Workload Identity Federation"}},
-				{ID: "quotas", Root: "console", Tail: "iam-admin/quotas",
-					Label: []string{"Google Cloud console", "{project}", "IAM & Admin", "Quotas"}},
-			},
-			Deny: []string{"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.GoogleCloud == nil {
-					return Values{}
-				}
-				b := c.Integrations.GoogleCloud
-				var projects []string
-				if b.Provisioning != nil {
-					projects = append(projects, b.Provisioning.IdentityProject)
-				}
-				for r := range c.EachRole() {
-					if s := r.Integrations.GoogleCloud; s != nil {
-						projects = append(projects, s.Projects...)
-					}
-				}
-				return Values{"project": each(deref, projects)}
-			},
-		},
-		{
-			Kind: "meta_ads", Hosts: []string{"adsmanager.facebook.com", "business.facebook.com",
-				"developers.facebook.com"},
-			Params: map[string]Param{"app_id": {Pattern: g.digits}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Meta Ads Manager"}, URL: "https://adsmanager.facebook.com/adsmanager/"},
-				{ID: "app", Label: []string{"Meta for Developers", "App {app_id}"}, Tail: true,
-					URL: "https://developers.facebook.com/apps/{app_id}"},
-				{ID: "business_settings", Label: []string{"Meta Business Suite", "Business settings"},
-					URL: "https://business.facebook.com/settings"},
-				{ID: "developers", Label: []string{"Meta for Developers", "My Apps"}, URL: MetaAppsURL},
-			},
-			Places: []Place{
-				{ID: "system_users", Root: "business_settings", Tail: "system-users",
-					Label: []string{"Meta Business Suite", "Business settings", "System users"}},
-				{ID: "apps", Root: "developers", Label: []string{"Meta for Developers", "My Apps"}},
-				{ID: "app_basic", Root: "app", Tail: "settings/basic",
-					Label: []string{"Meta for Developers", "App {app_id}", "App settings", "Basic"}},
-				{ID: "app_advanced", Root: "app", Tail: "settings/advanced",
-					Label: []string{"Meta for Developers", "App {app_id}", "App settings", "Advanced"}},
-			},
-			Deny: []string{"login", "dialog", "oauth", "logout"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.MetaAds == nil {
-					return Values{}
-				}
-				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
-			},
-		},
 		{
 			Kind: "atlassian", Hosts: []string{"admin.atlassian.com", "id.atlassian.com"},
 			Params: map[string]Param{"org_id": {Pattern: g.orgID}},

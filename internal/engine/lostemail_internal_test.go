@@ -520,14 +520,16 @@ func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 	SeedStore(t, &first)
 	a, stopA = boot(&first)
 	defer stopA()
-	if a.takes(5) && a.stop().By == "" {
+	if _, err := emailBook(a.T, a.e).Take(a.Context(), emailToSWE(a.T, 5)); err == nil {
 		t.Fatal("with its rows replaced, node-a wrote an email before email was stopped")
 	}
 	a.beat(true)
 	if stop := a.stop(); stop.By != engineActor {
 		t.Fatalf("a second loss, whose rows were replaced, stops nothing: %+v", stop)
 	}
-	a.goesOn(5)
+	if err := a.running.runner.StreamIdentity(); err == nil {
+		t.Fatal("the premise: node-a waits for no operator")
+	}
 	a.lift()
 	a.leftAlone("once the second is lifted too")
 }

@@ -15,12 +15,16 @@
   - `internal/queue/jetstream/jetstreamtest.TestAStreamsCopiesChangeWhileItIsWritten`
   - `internal/queue/jetstream/jetstreamtest.TestAMemberThatIsAwayHoldsNoStreamUp`
   - `internal/queue/jetstream/jetstreamtest.TestAServerThatPromisedTooMuchTakesNoChange`
+  - `internal/queue/jetstream/jetstreamtest.TestAReaderIsMadeOnceItsLogFitsItsServers`
   - `internal/engine.TestCopiesAreMadeOneStreamAtATime`
   - `internal/engine.TestCopiesCountWhoeverAskedForThem`
   - `internal/engine.TestNoServerIsFilledByACopy`
   - `internal/engine.TestAServerKeepsATenthOfWhatItMayStoreFree`
   - `internal/engine.TestNoCopyIsGivenUpThatMayBeTheLastWholeOne`
   - `internal/shortcopy.TestACopyIsVouchedForOnceItWasHeldAgainstEveryOther`
+  - `internal/engine.TestAStreamAsksForNoMoreCopiesThanItHasServers`
+  - `internal/engine.TestHowManyCopiesThereWereIsKeptBeforeAnyIsGivenUp`
+  - `internal/engine.TestNoStreamAsksForFewerCopiesThanANodeGoesBy`
   - `internal/engine.TestNothingIsChangedThatAServerWouldRefuse`
   - `internal/engine.TestASettingIsThereOnceEachServerHasIt`
   - `internal/engine.TestNoStreamWaitsForOneThatCannotGoOn`
@@ -82,6 +86,15 @@ it holds, and deletes the others for good, while a crash can leave any of them s
 keeps its copies until each that may lead is known to hold all that any other does, by the word of a
 server that has held them against its own.
 
+**No stream asks for more copies than it has servers.** One that lost a server for good takes no new
+reader: the broker keeps a reader's place in as many copies as the stream asks for, and refuses it
+where fewer servers have the stream. That holds until it counts another server, five minutes after a
+removal at the earliest, and in a fleet of two for good. An agent that is hired would get no mailbox,
+and a node that has to make its readers anew couldn't start. So each stream is made to ask for as many
+as it has, which gives up nothing, and is raised again with the rest once there is room. What it comes
+back to is the record's number. Where nobody ever gave one, that is written first, as the most that any
+stream had and as Crewlet's own change, for nothing else would say it afterwards.
+
 **No stream changes while one of its servers would refuse it.** Each server holds a change against its
 own store, and what one refuses the others have all the same. One that lacks the room for a larger log
 refuses that, and one that may store less than its streams may take refuses even a shorter age. It runs
@@ -115,6 +128,15 @@ check.
 
 **Taking the first node's value over into the record.** Nobody could tell it from what somebody
 decided, and every other file would be wrong for a reason that nobody gave.
+
+**Keeping on each stream how many copies it had** when it lost a server. That is a second place that
+says what the streams are to come to, which nobody sees and no command changes.
+
+**Asking for fewer copies of each new reader**, and leaving the streams as they are. Every reader ever
+made meanwhile would have to be found and raised by itself later, and a new stream is refused as well.
+
+**Refusing a removal that leaves fewer servers than copies.** A fleet of three whose machine died could
+never be rid of it.
 
 ## What this does not decide
 

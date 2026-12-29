@@ -70,7 +70,7 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 		"one from before agents had any email": {beforeEmail(t, none), false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			target := restoreTarget(t, boot)
+			ctx, target := t.Context(), restoreTarget(t, boot)
 			m, err := backup.ReadManifest(c.from)
 			if err != nil {
 				t.Fatal(err)

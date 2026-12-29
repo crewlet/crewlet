@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/org"
@@ -189,14 +188,9 @@ func TestALaunchsCredentialsShareOneDeadline(t *testing.T) {
 // credential its vendor was about to answer would be withheld.
 func TestALaunchsReadOutlastsEveryIssuersRequest(t *testing.T) {
 	t.Parallel()
-	for vendor, bound := range map[string]time.Duration{
-		"Google":            googleauth.ClientTimeout,
-		"a module's vendor": call.Timeout,
-	} {
-		if launchReadBound < bound {
-			t.Errorf("a launch's read is cut after %v, before %s's client gives up on one request (%v)",
-				launchReadBound, vendor, bound)
-		}
+	if launchReadBound < call.Timeout {
+		t.Errorf("a launch's read is cut after %v, before a module's request to its vendor gives up (%v)",
+			launchReadBound, call.Timeout)
 	}
 }
 

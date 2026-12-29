@@ -84,7 +84,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 	repos, checks := acmeGitlet()
 	claims, gitlet := s.Claims(now), s.Gitlet(repos, checks, now)
 	all := append(slices.Clone(claims.Claims), gitlet.Claims...)
-	if len(claims.Claims) < 70 {
+	if len(claims.Claims) < 60 {
 		t.Fatalf("the planted settings made %d claims: the test reads too little to prove anything", len(claims.Claims))
 	}
 	for name, v := range map[string]any{"settings": claims, "gitlet": gitlet, "view": atlas.Fold(all, coord.LogAt(now))} {
@@ -114,8 +114,8 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 4 {
-		t.Errorf("%d accounts, want one for each of the 3 integrations that name one (Jira and Confluence "+
+	if accounts != 3 {
+		t.Errorf("%d accounts, want one for each of the 2 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")

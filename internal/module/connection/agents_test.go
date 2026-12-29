@@ -741,11 +741,11 @@ agent:
 		"    about: File a report.\n", "    about: File a report.\n    from: answer\n")
 	in := s.input(s.company(ada))
 	lane := in.Vendor.Catalog().Lanes[0]
-	if !lane.EngineHeld || !lane.Levels || !lane.Identity.Company || lane.Identity.Offered() {
+	if !lane.EngineHeld || !lane.Levels || !lane.Identity.Company || lane.Identity.Account {
 		t.Errorf("the page is told %+v of its agents", lane)
 	}
-	seen := seataccess.IdentityOf(in.Vendor, in.Open.Config, seataccess.SeatRef{Handle: "ada"}, "desk", seataccess.Desired{Enabled: true}, seataccess.Observed{}, nil)
-	if seen == nil || seen.Said != "Acme Desk sees the company's identity for every agent." {
+	seen := seataccess.IdentityOf(in.Vendor, in.Open.Config, seataccess.SeatRef{Handle: "ada"}, "desk", seataccess.Desired{Enabled: true}, seataccess.Observed{})
+	if seen == nil || seen.Said != "Acme Desk sees the company's account for every agent." {
 		t.Errorf("and says %+v", seen)
 	}
 	for _, c := range []struct{ role, level string }{{ada, "read"}, {adaAnswers, "answer"}, {ada, "read"}} {

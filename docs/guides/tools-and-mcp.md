@@ -42,7 +42,7 @@ twenty in full.
 | `create_work_item` | File one. `project` defaults to the seat's own unit's, and is required when the unit owns none. `status` says where it starts (default `todo`). With no `assignee` it goes to the project's default assignee, else to triage for the lead, and the answer's `assignee` says which. Work filed for yourself wakes nobody, the lead included. `ask` (with an optional `decision`) files it as a question to that person, in one record: the way to reach the lead when the work waits on their decision |
 | `update_work_item` | Move it — status, assignee (with an optional `reason` the new assignee reads), priority, labels, links, one checklist change — with an optional `if_match` that refuses on a concurrent edit. `verified` is the assignee's typed answer to a check the item asks it to make: an outcome (`passed`, `failed` or `unknown`) and one line of evidence |
 | `comment_on_work_item` | Post to the thread. Mentions wake the seats they name; the turn's own key makes a re-run turn post once. `ask` puts a question to somebody and `decision` structures it as options; `answers` with `choice` answers one |
-| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration: read or write of one that gives its agents permissions one by one (some modules, GitHub's among them), or one beside the agent's level (a Google Cloud role, or one that an installed module gives, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
+| `request_access` | Ask a person for one more kind of access from a closed list, or for one permission at an integration: read or write of one that gives its agents permissions one by one (some modules, GitHub's among them), or one beside the agent's level (one that an installed module gives, for some hours or for good), as a decision on the work item that needs it; the person previews the exact change and applies it, or declines. |
 | `merge_work_item` | Fold a duplicate into the item that survives — linked, its subtasks re-parented, and closed as `cancelled` |
 | `move_work_item` | Move a top-level item and its subtasks to another project, re-keyed there with the old keys still resolving — the project lead's, as a re-route is |
 | `watch_work_item` | Set an item you hold in progress aside while the engine reads an outside check for it (a vendor probe, or a page on one of the company's own hosts) every few minutes with no turn of yours, and be handed it back once when the result changes, passes or fails, or at `until`. `stop` ends a watch: the item's assignee, its project's lead or an administrator |
@@ -958,7 +958,6 @@ and has a **gate**, which its authority row decides:
 | Health | `health` | `fleet_health` and `code_status` ([The deployment's health](#the-deployments-health)) |
 | Atlas | `atlas` | `atlas_search`, `atlas_get` and `atlas_trace` ([The company's atlas](#the-companys-atlas)) |
 | Servers | `servers` | The company's servers over SSH: `ssh_read`, `ssh_operate` and `ask_to_operate` ([SSH](../integrations/ssh.md#the-agents-tools)) |
-| Growth | `growth` | Each growth product's tools, filed from its catalog: reads, recorded changes, and spend, publishing and account changes an administrator approves first ([The sixteen rules](../concepts/identity-and-access.md#the-sixteen-rules)) |
 | Colleagues | `colleagues` | Finding a colleague, asking another agent a question |
 | Memory and skills | `memory` | The agent's own sessions and follow-ups, and skills |
 
@@ -981,9 +980,6 @@ and has a **gate**, which its authority row decides:
 | `ssh_read` | An agent whose SSH access is on with a server |
 | `ssh_operate` | An agent whose SSH access is at `operate`: `ssh_operate`, each call also waiting for the company's delegate, an administrator or a named approver, and `ask_to_operate` |
 | `delegated_decisions` | An agent a rule of [delegated decisions](delegated-decisions.md) names a delegate: `review_delegated`, filed under Work items |
-| `growth_read` | An agent on the tool's growth product at `read` or above: its reads |
-| `growth_operate` | An agent on the product at `operate` or above: reversible changes, recorded, and spend or publishing, each call waiting for an administrator |
-| `growth_administer` | An agent on the product at `administer`: account, access and irreversible changes, each call waiting for an administrator |
 
 An administrator passes every app gate. A group whose surface the company does
 not run is not there: a company on Jira holds no Worklet tool, one on a vendor's chat no
@@ -2056,19 +2052,13 @@ Adding a server starts from the **curated catalogue**: the MCP servers this buil
 | `stripe` | Stripe's remote server | OAuth, or an agent API key header |
 | `cloudflare` | The Cloudflare API server | OAuth, or an API token header |
 | `digitalocean` | DigitalOcean's MCP router | OAuth, or a token header |
-| `google-cloud-monitoring` | Google's Cloud Monitoring server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `google-cloud-logging` | Google's Cloud Logging server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `google-cloud-compute` | Google's Compute Engine server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `google-cloud-gke` | Google's Google Kubernetes Engine server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `google-cloud-run` | Google's Cloud Run server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `google-cloud-sql` | Google's Cloud SQL server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `google-cloud-storage` | Google's Cloud Storage server | Google Cloud integration (own hour-long token per agent), or bearer header |
-| `google-cloud-resource-manager` | Google's Resource Manager server | Google Cloud integration (own hour-long token per agent), or bearer header |
 | `expo` | Expo's hosted server | OAuth, as the person who signs it in. With the [Expo module](https://github.com/crewlet/integrations/tree/main/modules/expo) connected, the EAS CLI in an agent's box signs in as the agent itself |
 | `scaleway` | `scw mcp server serve`, one per agent | an API key's access key and secret, each agent's own in its `mcp_env`. scw 2.65.2 must be installed on every engine host that runs agent seats |
 | `atlassian` | `mcp-atlassian` 0.23.1 for Jira and Confluence, one per agent | the Atlassian integration |
 | `tavily` | `tavily-mcp` 0.2.22 | its API key variable |
 | `postgres` | Postgres MCP Pro (`postgres-mcp` 0.3.0), restricted to reads | its connection string variable |
+
+A server the catalogue doesn't hold is added by its address or launch line, as any other. Google's own Google Cloud servers (`https://monitoring.googleapis.com/mcp` and its siblings) take an `Authorization: Bearer` header with a token of yours.
 
 A local entry launched through a package runner names the exact release its facts were read against, and every page that launches the same package names the same release (one test holds them together).
 
@@ -2174,7 +2164,7 @@ Crewlet ships as one binary, and nothing under `internal/` is importable from ou
 
 A company's [chat](../getting-started/configuration.md#a-chat-from-a-module), its [work tracker](../getting-started/configuration.md#tracker) and its [knowledge base](../getting-started/configuration.md#knowledge) can come from a module too.
 
-The integrations below are the engine's own, in its code. Those whose events it routes are [Jira](../integrations/jira.md) and [Confluence](../integrations/confluence.md), plus Atlassian's own Forge relay, and every one routes end to end. [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
+The integrations below are the engine's own, in its code. Those whose events it routes are [Jira](../integrations/jira.md) and [Confluence](../integrations/confluence.md), plus Atlassian's own Forge relay, and every one routes end to end. [SSH](../integrations/ssh.md) receives nothing yet: it gives each agent its access and its tools only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
 
 Neither covers **company-wide periodic work**. An MCP server is called by an agent; it gets no tick of its own. Schedule it as [cron work](../concepts/scheduling.md) against a seat, which gives it an agent, a turn, and the engine's at-most-once delivery across a fleet, rather than a loop that would run once per node.
 
@@ -2420,7 +2410,7 @@ A per-role instance is launched with the base server config merged with the role
 
 ### Seat credentials the engine binds
 
-For an integration the engine manages an account or credential on (Atlassian, Google Cloud), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
+For an integration the engine manages an account or credential on (Atlassian), a seat's own credential is never named in `mcp_env`. The engine seals it under a name derived from the handle and binds it to every per-seat server (`shared: false`) that reads that integration's credential, whatever the server is called, for each seat on at that integration. The binding wins over any value a unit or seat wrote for the same key.
 
 The `mcp_servers` entry says which variable or header a server reads, under `seat_credentials`:
 
@@ -2431,7 +2421,7 @@ mcp_servers:
     shared: false
     url: "https://mcp.example.com/"
     seat_credentials:
-      - kind: atlassian          # atlassian | google_cloud
+      - kind: atlassian          # atlassian, or an installed module's
         field: EMAIL             # optional: Atlassian's TOKEN or EMAIL; empty is the credential itself
         key: X-Atlassian-User    # the variable (stdio) or header (http) the server reads
       - kind: atlassian
@@ -2444,7 +2434,6 @@ An entry that declares nothing is bound by what the engine recognises it as, by 
 
 | Server | Recognised by | Reads |
 |---|---|---|
-| Google's managed Google Cloud servers | the host of each: `monitoring`, `logging`, `compute`, `container`, `run`, `sqladmin`, `storage` and `cloudresourcemanager`, each `.googleapis.com` | `Authorization: Bearer <the agent's issued access token>` |
 | `mcp-atlassian` | the package or image name | `JIRA_API_TOKEN`, `JIRA_USERNAME`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_USERNAME` |
 | `scw mcp server serve` | the `scw` command with `mcp` | `SCW_SECRET_KEY`, `SCW_ACCESS_KEY` |
 

@@ -49,14 +49,14 @@ func (h *harness) syncOn(t *testing.T, c *config.Company, n node, at time.Time) 
 	}
 }
 
-// settlingCompany is sre on the robots at level, with a Google Cloud server bound, as
+// settlingCompany is sre on the robots at level, with a server that reads Jira's credential bound, as
 // whose lane the cases read the tool: a module's is always the engine's own,
 // so its tool reads live once nothing settles.
 func settlingCompany(level string) *config.Company {
 	c := company(&config.RoleConnection{Enabled: yes(), Level: level})
-	c.MCPServers = []config.MCPServer{{Name: "gcp", Transport: config.TransportHTTP,
-		URL: "https://mcp.gcp.example.com/", Shared: org.Off(),
-		SeatCredentials: []config.SeatCredential{{Kind: "google_cloud", Key: "Authorization"}}}}
+	c.MCPServers = []config.MCPServer{{Name: "tracker", Transport: config.TransportHTTP,
+		URL: "https://mcp.example.com/", Shared: org.Off(),
+		SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}}}
 	return c
 }
 
@@ -89,7 +89,7 @@ func TestASettlingIsNeverClearedEarlyOnAnotherNode(t *testing.T) {
 				"a nanosecond before the window ends": {at.Add(window - time.Nanosecond), seataccess.ToolWaiting, why},
 				"four caps past it":                   {at.Add(window + late), seataccess.ToolLive, ""},
 			} {
-				tool, reason := seataccess.ToolOf(c, seataccess.LaneGoogleCloud, want, lane.Observed, lane.Settling, judge.clock(tc.at))
+				tool, reason := seataccess.ToolOf(c, seataccess.LaneJira, want, lane.Observed, lane.Settling, judge.clock(tc.at))
 				if tool != tc.tool || reason != tc.reason {
 					t.Errorf("synced on %+v, judged on %+v %s: tool %q (%q), want %q (%q)",
 						stamp, judge, name, tool, reason, tc.tool, tc.reason)
@@ -173,7 +173,7 @@ func TestALaneTurnedOffRecordsItsSettling(t *testing.T) {
 		t.Fatalf("the lane turned off recorded %+v, want its disable's settling", lane.Settling)
 	}
 	want, _ := seataccess.DesiredOf(off, &off.Roles[0], robots)
-	if tool, _ := seataccess.ToolOf(off, seataccess.LaneGoogleCloud, want, lane.Observed, lane.Settling,
+	if tool, _ := seataccess.ToolOf(off, seataccess.LaneJira, want, lane.Observed, lane.Settling,
 		fleetAt(at.Add(time.Minute))); tool != seataccess.ToolOff {
 		t.Errorf("the tool of a lane turned off reads %q, want off", tool)
 	}

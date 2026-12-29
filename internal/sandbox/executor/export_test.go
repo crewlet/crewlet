@@ -850,6 +850,14 @@ func OverScript(p Paths, harness, over string) string {
 		`echo "code $code over ${over:-no}"` + "\n"
 }
 
+// AgyOverAnswer is what a request past an Antigravity CLI run's end gets, AgyOverWords
+// its words, and AgyHookTimeout the seconds agy waits on the hook that gives it.
+const (
+	AgyOverAnswer  = agyOverAnswer
+	AgyOverWords   = agyOverWords
+	AgyHookTimeout = agyHookTimeout
+)
+
 // AgyOver is the parts of an Antigravity CLI run's script that end it over its
 // shells alone: the condition as its second look has it, the commands its agent's
 // rest and its next request run around take, the answer a request past the end

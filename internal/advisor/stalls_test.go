@@ -28,11 +28,9 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {atlassian_account_id: acc-owner}
   - name: Admin
     handle: admin
     kind: human
-    contact: {atlassian_account_id: acc-admin}
   - name: Dev
     handle: dev
     llm: p

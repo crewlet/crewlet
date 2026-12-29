@@ -1,6 +1,6 @@
 /**
  * The fleet broker's members: what every node advertises about its broker
- * beside what the broker's metadata group counts, and the removal of a member
+ * beside what the broker's metadata group counts, and the way out for a member
  * that is gone for good.
  *
  * # Two records, and the disagreement that matters
@@ -27,16 +27,14 @@
  * each node row carries, and one nobody can name is a row of its own, by that
  * id.
  *
- * # Removing is typed out, and forcing is a second decision
+ * # A member goes with its node
  *
- * A removed member no longer counts in any election, which changes the quorum
- * every node runs on, so the node id — or the peer id, for a voter nobody can
- * name — is typed. A voter whose node still holds a live presence lease AS A
- * MEMBER (or does not say), or is away and comes back, is refused unless forced
- * — a running member removed from the group rejoins it as a voter at its next
- * restart — so for one the dialog asks for that separately, and says why. A
- * node alive as a leaf or a client under a voter's name needs no force, since its
- * broker never rejoins, and neither does one that somebody stopped.
+ * A dead member is a node that is gone for good, and removing that from the
+ * fleet takes it out of the group too, so its button asks for that
+ * (`RemoveNodeDialog`). Two are taken out of the group by themselves, by their
+ * peer id: a voter that nobody can name, and one whose node lives on as a leaf
+ * or a client, which votes no more. That is typed, because it counts in no
+ * election from then on, which changes the quorum every node runs on.
  */
 
 import { useState } from "react";
@@ -46,9 +44,6 @@ import {
   Button,
   Callout,
   Card,
-  ConsequenceList,
-  consequencesAnswered,
-  type ConsequenceItem,
   type DataGridColumn,
   EmptyState,
   EmptyValue,
@@ -165,6 +160,12 @@ const groupColumns: DataGridColumn<BrokerRow>[] = [
   },
 ];
 
+/** A voter by its peer id, and the node it was, empty where nobody can name that. */
+interface Voter {
+  node: string;
+  peer: string;
+}
+
 /** A voter's node id where one is known, and its peer id where only that is. */
 function voterLabel(node: string, peer?: string): string {
   return node || `peer ${peer ?? "?"}`;
@@ -176,12 +177,6 @@ function voterLabel(node: string, peer?: string): string {
  */
 export function BrokerKindTag({ kind }: { kind: string }) {
   return <Tag variant={kind === "unknown" ? "warning" : "neutral"}>{kind}</Tag>;
-}
-
-/** Who a removal names: a node id where one is known, else the peer id. */
-interface RemovalTarget {
-  node: string;
-  peer: string;
 }
 
 /** How the group counts a node, in the words the command line uses. */
@@ -213,6 +208,7 @@ export function BrokerMembership({
   answer,
   error,
   refusal = null,
+  onRemove,
   onChanged,
 }: {
   answer?: FleetBrokerAnswer;
@@ -224,10 +220,13 @@ export function BrokerMembership({
    * rather than that the membership "could not be read".
    */
   refusal?: QueryRefusal | LogRefusal | null;
-  /** Called after a removal, so the screen re-reads the group. */
+  /** Asks about the removal of a member's node. */
+  onRemove: (node: string) => void;
+  /** Called once a voter was taken out of the group, so the screen re-reads it. */
   onChanged?: () => void;
 }) {
-  const [removing, setRemoving] = useState<RemovalTarget | null>(null);
+  /** The voter that is to leave the group by itself, once that is asked about. */
+  const [removing, setRemoving] = useState<Voter | null>(null);
   if (!answer) {
     // NO READING EVER TAKEN: the failure is all there is to draw, said by
     // QueryState like every other read's, so an authority refusal names its
@@ -258,18 +257,7 @@ export function BrokerMembership({
   }
   const rows = brokerRows(answer);
   const live = new Set((answer.nodes ?? []).map((n) => n.node));
-  // WHETHER A REMOVAL NEEDS FORCE is the engine's rule, read off the same
-  // rows: the voter's node is live AS A MEMBER, does not say what its broker
-  // is, or is away and wasn't stopped. A leaf or a client under its name never
-  // rejoins the group.
-  const needsForce = (t: RemovalTarget) =>
-    rows.some(
-      (r) =>
-        (r.peer === t.peer || (t.node !== "" && r.node === t.node)) &&
-        (r.kind === "member" ||
-          r.kind === "unknown" ||
-          (r.away !== undefined && !isStopped(r.away))),
-    );
+  const goesAlone = (node: string) => node === "" || live.has(node);
   return (
     <Card padding="none">
       <Card.Header
@@ -317,9 +305,13 @@ export function BrokerMembership({
                     <Button
                       variant="secondary"
                       size="small"
-                      onClick={() => setRemoving({ node: f.node, peer: f.peer ?? "" })}
+                      onClick={() =>
+                        goesAlone(f.node)
+                          ? setRemoving({ node: f.node, peer: f.peer ?? "" })
+                          : onRemove(f.node)
+                      }
                     >
-                      Remove from the group
+                      {goesAlone(f.node) ? "Remove from the group" : "Remove the node"}
                     </Button>
                   ),
                 }))}
@@ -373,9 +365,7 @@ export function BrokerMembership({
       />
       {removing && (
         <BrokerRemoveDialog
-          node={removing.node}
-          peer={removing.peer}
-          live={needsForce(removing)}
+          voter={removing}
           onDone={() => onChanged?.()}
           onClose={() => setRemoving(null)}
         />
@@ -390,21 +380,15 @@ type Heard =
   | { kind: "refused"; detail: string; hint: string }
   | { kind: "unanswered"; why: string };
 
-/**
- * Sends one removal — by node id where one is known, else by peer id through
- * the route for a voter nobody can name — and reads back what it did.
- */
-async function remove(node: string, peer: string, force: boolean): Promise<Heard> {
-  const id = node || peer;
-  const query: Record<string, string> = { confirm: id };
-  if (force) query.force = "true";
-  const options = { body: {}, query, timeoutMs: BROKER_REMOVE_TIMEOUT_MS };
+/** Sends one removal of a voter, and reads back what it did. */
+async function remove(peer: string): Promise<Heard> {
   try {
-    // EACH ROUTE WRITTEN OUT, so the dev proxy's gate reads its path.
     const answer = (
-      await (node
-        ? rest.request("POST", `/fleet/broker/remove/${pathSegment(node)}`, options)
-        : rest.request("POST", `/fleet/broker/remove-peer/${pathSegment(peer)}`, options))
+      await rest.request("POST", `/fleet/broker/remove-peer/${pathSegment(peer)}`, {
+        body: {},
+        query: { confirm: peer },
+        timeoutMs: BROKER_REMOVE_TIMEOUT_MS,
+      })
     ).body as BrokerRemoved | null;
     if (!answer) return { kind: "unanswered", why: "the node answered with no body" };
     return { kind: "removed", answer };
@@ -439,56 +423,30 @@ export function removedWords(answer: BrokerRemoved): { title: string; message: s
 }
 
 /**
- * Removing a voter from the metadata group, named by its node id or — for one
- * nobody can name — by its peer id, which is then what is typed.
- *
- * `live` is whether this screen saw the voter's node holding a presence lease
- * as a member (or not saying), or on its way back: the engine refuses such a
- * node unless forced, so the dialog asks for that too rather than sending a
- * request it knows will be refused.
+ * Removing a voter from the metadata group, and nothing but that, by its peer id. Its node's
+ * name is typed where one is known, else the peer id. NOTHING IS FORCED: a node that still
+ * votes is no dead member, so it is never asked about here.
  */
 export function BrokerRemoveDialog({
-  node,
-  peer,
-  live,
+  voter: { node, peer },
   onDone,
   onClose,
 }: {
-  node: string;
-  peer: string;
-  live: boolean;
+  voter: Voter;
   onDone: () => void;
   onClose: () => void;
 }) {
   const [typed, setTyped] = useState("");
-  const [forcing, setForcing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState<Exclude<Heard, { kind: "removed" }> | null>(null);
   const toast = useToast();
   const id = node || peer;
-  // A RUNNING MEMBER IS REFUSED UNLESS FORCED, so forcing is an acknowledgement the remove waits on.
-  const force: ConsequenceItem[] = live
-    ? [
-        {
-          kind: "choice",
-          key: "force",
-          label: "Remove it although it is running",
-          description:
-            "It’s still running, or on its way back, and will rejoin on restart. Stop it first, or force this only if it’s stuck.",
-          tone: "danger",
-          required: true,
-          checked: forcing,
-          disabled: busy,
-          onCheckedChange: setForcing,
-        },
-      ]
-    : [];
-  const confirmed = typed.trim() === id && consequencesAnswered(force);
+  const confirmed = typed.trim() === id;
 
   async function send() {
     if (busy || !confirmed) return;
     setBusy(true);
-    const next = await remove(node, peer, live && forcing);
+    const next = await remove(peer);
     setBusy(false);
     onDone();
     if (next.kind === "removed") {
@@ -538,7 +496,6 @@ export function BrokerRemoveDialog({
           aria-label={`Type ${id} to confirm`}
         />
       </label>
-      {live && <ConsequenceList divided items={force} />}
       {heard?.kind === "refused" && (
         <Callout variant="danger" role="alert">
           <span className="col" style={{ gap: 6 }}>

@@ -82,6 +82,20 @@ func (s *fakeSource) Required(statelog.Position) []objstore.Walk {
 // table's, and a store move walks the required tables too.
 func (s *fakeSource) Moved(at statelog.Position) []objstore.Walk { return s.Required(at) }
 
+// Named is each of among that the source names, every one of them a required table's.
+func (s *fakeSource) Named(_ context.Context, among []objstore.Key,
+	_ statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[objstore.Key]objstore.Reference{}
+	for _, k := range among {
+		if ref, ok := s.named[k]; ok {
+			out[k] = ref
+		}
+	}
+	return out, !s.incomplete, nil
+}
+
 // StoredBytes counts nothing: no case here is about the storage limit.
 func (s *fakeSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
 

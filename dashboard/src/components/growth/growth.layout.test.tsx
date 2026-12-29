@@ -1,4 +1,4 @@
-// A GROWTH DECISION AND A PRODUCT'S PART OF ITS PAGE, LAID OUT at 1440, 768 and 390px in light
+// A GROWTH DECISION AND WHAT AGENTS CHANGED AT AN APP, LAID OUT at 1440, 768 and 390px in light
 // and dark: nothing runs out sideways, every name and published text is drawn
 // whole and wrapped (a person allows what they read), and the caps form's
 // fields stay inside its rows. Long names are the vendors' own limits: a
@@ -14,7 +14,6 @@ import { Router } from "~/app/router.tsx";
 import type { GrowthCard, GrowthChangeRow } from "~/contract/growth.ts";
 import { AccountList } from "./AccountList.tsx";
 import { GrowthDecisionCard } from "./GrowthDecisionCard.tsx";
-import { GrowthProductSection } from "./GrowthProduct.tsx";
 import { RecentChanges } from "./RecentChanges.tsx";
 
 // The recent changes' read and the chart's names, as an engine would answer them.
@@ -55,12 +54,12 @@ const REPLY = "Thank you for the review. ".repeat(14).slice(0, 349) + ".";
 function spend(currency: string, micros: (units: number) => string): GrowthCard {
   return {
     act: "spend",
-    product: "meta_ads",
-    app: "Meta Ads",
-    tool: "meta_ads_raise_budget",
+    product: "acme_ads",
+    app: "Acme Ads",
+    tool: "acme_ads_raise_budget",
     does: "",
     account: {
-      product: "meta_ads",
+      product: "acme_ads",
       account: "123-456-7890",
       account_name: ACCOUNT,
       currency,
@@ -247,24 +246,6 @@ const card = (data: GrowthCard) => (
 );
 
 describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
-  // EACH SECTION'S HEADING, SENTENCE AND CONTENT STAND APART: they stood as
-  // bare blocks with nothing between them. Mutation: give the sections no gap and the first step is 0.
-  test("a product's settings sections keep a step between heading, sentence and content", async () => {
-    await mount(1440, theme, <GrowthProductSection kind="meta_ads" product="Meta Ads" />);
-    const sections = [...host!.querySelectorAll<HTMLElement>(".crewlet-section")];
-    expect(sections.length).toBeGreaterThanOrEqual(2);
-    for (const section of sections) {
-      const parts = [...section.children].map((c) => c.getBoundingClientRect());
-      for (let i = 1; i < parts.length; i++) {
-        expect(
-          parts[i]!.top - parts[i - 1]!.bottom,
-          section.textContent!.slice(0, 40),
-        ).toBeGreaterThanOrEqual(7.5);
-      }
-    }
-    expect(overflowing(host!, 1440)).toEqual([]);
-  });
-
   test.each([1440, 768, 390])(
     "a spend decision in KWD stays inside %ipx, its names whole",
     async (width) => {
@@ -348,12 +329,12 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
         turn: "t",
         act: `h-${n}`,
         held: n % 2 === 0,
-        product: "meta_ads",
+        product: "acme_ads",
         connection: "main",
         account: LONG_ID.slice(0, 64),
         // A vendor's ID has no space to wrap at: the longest the log keeps, beside a long name.
         target: n % 2 === 0 ? LONG_ID : CAMPAIGN,
-        tool: "meta_ads_budget",
+        tool: "acme_ads_budget",
         class: "spend",
         step: n % 3 === 0 ? "failed" : n % 3 === 1 ? "allowed" : "applied",
         answered_by: "person",
@@ -388,7 +369,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
         width,
         theme,
         <RecentChanges
-          product="meta_ads"
+          product="acme_ads"
           accounts={
             new Map([
               [LONG_ID.slice(0, 64), { id: LONG_ID.slice(0, 64), name: "", currency: "KWD" }],

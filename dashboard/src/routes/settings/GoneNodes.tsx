@@ -16,20 +16,20 @@ import { peekHref } from "~/app/frame/peekAddress.ts";
 import { QueryState } from "~/components/common.tsx";
 import { fmtCount } from "~/lib/format.ts";
 import { startsNow } from "~/lib/nodeAway.ts";
+import { removalOf } from "~/lib/nodeRemoval.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import type { AwayNode } from "~/contract/fleet.ts";
 import type { FleetAnswer, MachineHistoriesAnswer } from "~/protocol/index.ts";
 import { HISTORY_POLL_MS, HistoryCard, useMachineHistory } from "./MachineHistory.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
-import { AwayNote } from "./NodeOrders.tsx";
+import { RemovalTag } from "./NodeRemoval.tsx";
 import { NodeTabs } from "./NodeTabs.tsx";
 
 type Kept = MachineHistoriesAnswer["nodes"][number];
 
 /**
  * The nodes that are gone, where any is: every one with a history but those in `known`,
- * the live ones and those the fleet's record says are away.
+ * the live ones and those the fleet's records say are away or removed.
  */
 export function GoneNodes({ known, now }: { known: readonly { id: string }[]; now: number }) {
   const { data, error, refusal } = useQuery("machine_histories", undefined, {
@@ -84,25 +84,40 @@ export function GoneNodes({ known, now }: { known: readonly { id: string }[]; no
 }
 
 /**
- * One node that holds no lease: what it is doing where the fleet's record says it is away,
- * its alarm where it should run, and what is kept of its machine; `none` where neither the
- * record nor a history knows it. ITS HISTORY IS OPENED ON ITS LAST HOUR, since why it went is
- * what is asked of it, and is asked for by its own name: the list has a bound, and an address
- * may be older.
+ * What became of a node that holds no lease, by what the fleet's answer says of it: that it was
+ * removed or is away, or an alarm that it should run. Null where that knows no such node.
+ */
+export function downTag(id: string, answer: FleetAnswer): React.ReactElement | null {
+  const removal = removalOf(answer, id);
+  if (removal) return <RemovalTag removal={removal} />;
+  const away = answer.away.find((a) => a.node === id);
+  if (away) return <AwayTag away={away} />;
+  const missed = answer.alarms?.some((a) => a.about === "node" && a.name === id);
+  return missed ? GONE : null;
+}
+
+const GONE = <Tag variant="neutral">gone</Tag>;
+
+/**
+ * One node that holds no lease: what the fleet says became of it, its alarm where it should run,
+ * and what is kept of its machine; `none` where nothing knows it. ITS HISTORY IS OPENED ON ITS LAST
+ * HOUR, since why it went is what is asked of it, and is asked for by its own name: the list has a
+ * bound, and an address may be older.
  */
 export function GoneNode({
   id,
   answer,
-  away,
+  notes,
   actions,
   now,
   none,
 }: {
   id: string;
   answer: FleetAnswer;
-  away: AwayNode | undefined;
-  /** What it can be told, where anything answers for it. */
-  actions?: React.ReactNode;
+  /** What the fleet's records say of it. */
+  notes: React.ReactNode;
+  /** What there is to do with it. */
+  actions: React.ReactNode;
   now: number;
   none: React.ReactNode;
 }) {
@@ -110,7 +125,9 @@ export function GoneNode({
   const { data, loading, error, refusal } = history;
   const alarms = <NodeAlarms answer={answer} node={id} />;
   const machine = data && <HistoryCard {...history} />;
-  if (!data && !away) {
+  const away = answer.away.find((a) => a.node === id);
+  const tag = downTag(id, answer);
+  if (!data && !tag) {
     if (loading) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
       <>
@@ -126,7 +143,7 @@ export function GoneNode({
         kind="Node"
         icon="server"
         title={id}
-        status={away ? <AwayTag away={away} /> : <Tag variant="neutral">gone</Tag>}
+        status={tag ?? GONE}
         actions={actions}
         facts={
           data
@@ -143,7 +160,7 @@ export function GoneNode({
             : undefined
         }
       />
-      {away && <AwayNote away={away} now={now} />}
+      {notes}
       {alarms}
       {away && startsNow(away) ? (
         <NodeTabs node={id} running={false}>

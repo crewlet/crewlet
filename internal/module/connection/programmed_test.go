@@ -1226,12 +1226,12 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 		"none":    {seen: &ask.Seen{}, want: "refused: Acme Robots has no account for this."},
 		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
 		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's."}},
-			want: "refused: Acme Robots does not work with this. | The module said: It is a person's | ! Paste a robot's."},
+			want: "refused: Acme Robots does not work with this. | ! It is a person's. Paste a robot's."},
 		"none of them": {err: &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's."},
-			want: "refused: Acme Robots does not work with this. | The module said: The key is read-only | ! Paste an owner's."},
-		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | The module said: It answered 500 | Stored: Nothing"},
-		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | The module said: the integration's program said nothing about its account | Stored: Nothing"},
-		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | The module said: no such host | Stored: Nothing"},
+			want: "refused: Acme Robots does not work with this. | ! The key is read-only. Paste an owner's."},
+		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: It answered 500."},
+		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: the integration's program said nothing about its account"},
+		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: no such host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

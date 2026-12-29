@@ -184,7 +184,7 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 			"it could not apply), so an object the pass did not see may be named; upgrade " +
 			"the node that cannot apply it and run this again")
 	}
-	if err := e.backends.Fleet.MoveObjectBackend(ctx, report.From, report.To); err != nil {
+	if err := pointObjects(ctx, e.backends.Fleet, report.From, objects); err != nil {
 		return report, fmt.Errorf("engine: move the fleet's object store record to %s: %w", report.To, err)
 	}
 	report.Moved = true
@@ -231,17 +231,17 @@ func (e *Engine) stillStoring(ctx context.Context) error {
 	if len(nodes) > 0 {
 		return migrationRefused("these nodes may still publish records naming objects, since "+
 			"each holds an admission: %s. Restart each in maintenance mode, and it withdraws its "+
-			"own. One that is gone for good is retired (`crewlet retention retire`)", words.And(nodes))
+			"own. Have the fleet do without one that is gone for good (`crewlet fleet remove`)", words.And(nodes))
 	}
 	return e.stillTaking(ctx)
 }
 
 // publishing is the nodes that may be publishing, in node order: each that holds an
-// admission, but for one that somebody retired and that nothing was heard of since. That
-// goes by its positions row, which a node with an admission writes for as long as it runs,
-// and by its presence, which one that comes back has before.
+// admission, but for one that was removed and that nothing was heard of since. That goes by
+// its positions row, which a node with an admission writes for as long as it runs, and by
+// its presence, which one that joined unasked has before.
 func (e *Engine) publishing(ctx context.Context) ([]string, error) {
-	records, err := e.backends.Fleet.NodeRecords(ctx)
+	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Admissions: true, Removals: true})
 	if err != nil {
 		return nil, err
 	}
@@ -249,9 +249,9 @@ func (e *Engine) publishing(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	gone, rows := map[string]coord.NodeRetirement{}, map[string]coord.Stored[coord.InPositions]{}
-	for _, r := range records.Retirements {
-		gone[r.NodeID] = r
+	gone, rows := map[string]coord.NodeRemoval{}, map[string]coord.Stored[coord.InPositions]{}
+	for _, r := range records.Removals {
+		gone[r.Node] = r
 	}
 	for _, lease := range live {
 		if node, ok := coord.ClassNode.Name(lease.Resource); ok {
@@ -263,7 +263,7 @@ func (e *Engine) publishing(ctx context.Context) ([]string, error) {
 	}
 	var nodes []string
 	for _, a := range records.Admissions {
-		if r, retired := gone[a.NodeID]; !retired || !r.Stands(a.StoredAt) || !r.Stands(rows[a.NodeID]) {
+		if r := gone[a.NodeID]; !r.Gone(a.StoredAt) || !r.Gone(rows[a.NodeID]) {
 			nodes = append(nodes, a.NodeID)
 		}
 	}

@@ -351,8 +351,8 @@ func (in TrimInputs) applied() Term {
 			// UNKNOWN, NOT OLD, whichever sequence it names. Only the node or its
 			// eviction ends it, so the detail says both.
 			return Term{Name: TermApplied, Detail: fmt.Sprintf("%s's last reported position %s. Start it, and "+
-				"re-anchor it if it asks for that, or evict it once you know it is gone "+
-				"(`crewlet retention evict %s -confirm %s`)", n.NodeID, why, n.NodeID, n.NodeID)}
+				"re-anchor it if it asks for that, or remove it once you know it is gone for "+
+				"good (`crewlet fleet remove %s -confirm %s`)", n.NodeID, why, n.NodeID, n.NodeID)}
 		}
 		if n.Seq < lowest {
 			lowest, who = n.Seq, n.NodeID
@@ -380,6 +380,15 @@ func (in TrimInputs) countedUnknown(unknown string) string {
 		why = "the positions register could not be listed"
 	}
 	return why + ", so " + unknown
+}
+
+// Held is what the holds, and the counted nodes where there are any, permit removing, as [Trim] decides over every term.
+func (in TrimInputs) Held() TrimDecision {
+	terms := []Term{in.minHold()}
+	if len(in.Counted) > 0 {
+		terms = append(terms, in.applied())
+	}
+	return Trim(terms)
 }
 
 // minHold is the lowest live pin. A hold watched unrenewed past HoldStale is

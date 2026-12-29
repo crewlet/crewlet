@@ -40,14 +40,8 @@ providers:
         files: {"/root/.npmrc": "//registry.example.com/:_authToken=setup-file-literal"}
         env: {REGISTRY_TOKEN: setup-env-literal}
 integrations:
-  confluence:
-    url: https://wiki.example.com
-    token: cf-literal-token
-    webhook_secret: cf-literal-secret
-  jira:
-    url: https://jira.example.com
-    webhook_secret: "${JIRA_HOOK}"
-    token: jira-literal-pat
+  ssh:
+    provisioning: {certificate_authority: "${SSH_CA}"}
 mcp_servers:
   - name: notion
     command: notion-mcp
@@ -75,6 +69,13 @@ func credentialCompany(t *testing.T) *Company {
 	return cfg
 }
 
+// setAPIKey writes the key of [credentialDoc]'s one model.
+func setAPIKey(c *Company, key string) {
+	entry := c.Providers.LLM["zulu"]
+	entry.Auth.APIKey = key
+	c.Providers.LLM["zulu"] = entry
+}
+
 func TestNoLiteralCredentialSurvivesRedaction(t *testing.T) {
 	t.Parallel()
 	// The assertion is over the SERIALIZED form, because that is what
@@ -87,10 +88,8 @@ func TestNoLiteralCredentialSurvivesRedaction(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	for _, literal := range []string{
-		"sk-literal-key", "pl-literal-secret",
-		"jira-literal-pat", "literal-notion-token", "per-seat-literal",
-		"xoxb-literal-bot-token", "header-literal-token", "setup-file-literal",
-		"setup-env-literal",
+		"sk-literal-key", "literal-notion-token", "per-seat-literal",
+		"header-literal-token", "setup-file-literal", "setup-env-literal",
 	} {
 		if strings.Contains(string(blob), literal) {
 			t.Errorf("the redacted config still carries %q", literal)
@@ -107,7 +106,7 @@ func TestAReferenceIsNotACredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reference := range []string{"${ROTATED_KEY}", "${JIRA_HOOK}"} {
+	for _, reference := range []string{"${ROTATED_KEY}", "${SSH_CA}"} {
 		if !strings.Contains(string(blob), reference) {
 			t.Errorf("the redacted config lost the reference %q", reference)
 		}
@@ -246,8 +245,8 @@ func TestAnEmptyCredentialStaysEmpty(t *testing.T) {
 	// facts. Masking an empty one would let a round trip turn the first
 	// into the second.
 	cfg := credentialCompany(t)
-	cfg.Integrations.Jira.Token = ""
-	if got := cfg.Redact().Integrations.Jira.Token; got != "" {
+	setAPIKey(cfg, "")
+	if got := cfg.Redact().Providers.LLM["zulu"].Auth.APIKey; got != "" {
 		t.Errorf("an empty credential redacted to %q", got)
 	}
 }
@@ -353,24 +352,24 @@ func TestARealChangeToACredentialIsKept(t *testing.T) {
 	// old one — which would make rotation through this surface impossible.
 	original := credentialCompany(t)
 	edited := original.Redact()
-	edited.Integrations.Confluence.WebhookSecret = "a-new-secret"
+	setAPIKey(edited, "sk-a-new-key")
 	edited.RestoreRedacted(original)
-	if got := edited.Integrations.Confluence.WebhookSecret; got != "a-new-secret" {
-		t.Errorf("webhook secret = %q, want the caller's new value", got)
+	if got := edited.Providers.LLM["zulu"].Auth.APIKey; got != "sk-a-new-key" {
+		t.Errorf("api key = %q, want the caller's new value", got)
 	}
 }
 
 func TestAClearedCredentialStaysCleared(t *testing.T) {
 	t.Parallel()
-	// Removing a credential is a real operation — disabling an
-	// integration's write access without deleting the block. Restoring it
-	// would make that impossible and look like the API ignored the edit.
+	// Removing a credential is a real operation: an entry left to sign in
+	// from its harness's own variable. Restoring it would make that
+	// impossible and look like the API ignored the edit.
 	original := credentialCompany(t)
 	edited := original.Redact()
-	edited.Integrations.Jira.Token = ""
+	setAPIKey(edited, "")
 	edited.RestoreRedacted(original)
-	if got := edited.Integrations.Jira.Token; got != "" {
-		t.Errorf("token = %q, want the clearing honoured", got)
+	if got := edited.Providers.LLM["zulu"].Auth.APIKey; got != "" {
+		t.Errorf("api key = %q, want the clearing honoured", got)
 	}
 }
 

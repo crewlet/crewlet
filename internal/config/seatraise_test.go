@@ -206,21 +206,10 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
-	googleCloud := func(level string, grants ...SeatGrant) RoleIntegrations {
-		return RoleIntegrations{GoogleCloud: &RoleGoogleCloud{Enabled: yes(), Level: level, Grants: grants}}
-	}
 	sshAt := func(on *bool, level string, hosts ...string) RoleIntegrations {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations { return sshAt(yes(), level, hosts...) }
-	metaAt := func(level string, accounts ...string) RoleIntegrations {
-		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), Level: level, AdAccounts: accounts}}
-	}
-	meta := func(whole bool, accounts ...string) RoleIntegrations {
-		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), BusinessResources: whole, AdAccounts: accounts}}
-	}
-	dns := SeatGrant{ID: "g1", Permission: "DNS Write", Scope: []string{"a.example.com"}}
-	wider := SeatGrant{ID: "g1", Permission: "DNS Write"}
 
 	for _, tc := range []struct {
 		name          string
@@ -251,28 +240,11 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
 		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
 
-		{"google_cloud raised", googleCloud("operator"), googleCloud("administer"), "google_cloud.level level"},
-		{"google_cloud its default written out", googleCloud(""), googleCloud("viewer"), ""},
-		{"google_cloud lowered to its default", googleCloud("operator"), googleCloud(""), ""},
-		{"google_cloud an unknown level", googleCloud("viewer"), googleCloud("root"), "google_cloud.level level"},
-		{"google_cloud a grant", googleCloud("viewer"), googleCloud("viewer", dns), "google_cloud.grants grant"},
-		{"google_cloud a grant taken out", googleCloud("viewer", dns), googleCloud("viewer"), ""},
-		{"google_cloud a grant widened", googleCloud("viewer", dns), googleCloud("viewer", wider), "google_cloud.grants grant"},
-
 		{"ssh raised", ssh("read", "a"), ssh("operate", "a"), "ssh.level level"},
 		{"ssh raised while off", sshAt(no(), "read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},
 		{"ssh turned off and raised", ssh("read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},
-
-		{"meta raised", metaAt("read", "act_1"), metaAt("operate", "act_1"), "meta_ads.level level"},
-		{"meta lowered", metaAt("administer", "act_1"), metaAt("operate", "act_1"), ""},
-		{"meta its default written out", metaAt("", "act_1"), metaAt("read", "act_1"), ""},
-		{"meta an ad account added", metaAt("read", "act_1"), metaAt("read", "act_1", "act_2"), "meta_ads.ad_accounts scope"},
-
-		{"meta what no ad account owns", meta(false, "act_1"), meta(true, "act_1"), "meta_ads.business_resources scope"},
-		{"meta its ad accounts alone", meta(true, "act_1"), meta(false, "act_1"), ""},
-		{"meta an ad account respelled", meta(false, "1"), meta(false, "act_1"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

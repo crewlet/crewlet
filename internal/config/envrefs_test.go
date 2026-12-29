@@ -27,10 +27,10 @@ providers:
       auth: {mode: api-key, api_key: sk-a-literal-key}
       env: {ROTATED_KEY: "${ROTATED_KEY}"}
 integrations:
-  jira:
-    url: https://jira.example.com
-    webhook_secret: "${JIRA_HOOK}"
-    token: "${JIRA_TOKEN}"
+  ssh:
+    provisioning:
+      certificate_authority: "${SSH_CA}"
+      next_certificate_authority: "${SSH_CA_NEXT}"
 mcp_servers:
   - name: notion
     command: notion-mcp
@@ -63,8 +63,8 @@ func TestEveryReferenceIsReportedAtItsOwnPath(t *testing.T) {
 	t.Parallel()
 	got := References(referenceCompany(t))
 	want := []Reference{
-		{Path: "integrations.jira.token", Name: "JIRA_TOKEN"},
-		{Path: "integrations.jira.webhook_secret", Name: "JIRA_HOOK"},
+		{Path: "integrations.ssh.provisioning.certificate_authority", Name: "SSH_CA"},
+		{Path: "integrations.ssh.provisioning.next_certificate_authority", Name: "SSH_CA_NEXT"},
 		{Path: "mcp_servers[0].env.NOTION_TOKEN", Name: "NOTION_TOKEN"},
 		{Path: "providers.llm.zulu.env.ROTATED_KEY", Name: "ROTATED_KEY"},
 		{Path: "roles[0].mcp_env.notion.NOTION_TOKEN", Name: "NOTION_TOKEN"},

@@ -5,17 +5,14 @@
 //   - the company's servers (ADR-0134): on each that opts in, the ports it
 //     listens on and the containers it runs. The engine hands this one to the
 //     worker, since it runs commands through the node's SSH runner.
-//   - Google Cloud (ADR-0137): every project as an account, and what its
-//     enabled APIs say it is used for. Where a company asks, what each runs
-//     (ADR-0149), under an identity made for the atlas.
 //   - Atlassian (ADR-0138): every site of the organization as an account, and
 //     each product as what its account does.
 //
 // A connection to an installed module is a source too, where the module's program
 // reads its vendor (internal/module/atlasread). The company's document brings those,
-// so the worker asks for them on every tick (Options.More). ADR-0139, ADR-0144,
-// ADR-0146 and ADR-0148 are how Slack, Scaleway, DigitalOcean and AWS were read
-// before each became a module.
+// so the worker asks for them on every tick (Options.More). ADR-0137, ADR-0139,
+// ADR-0144, ADR-0146, ADR-0148 and ADR-0149 are how Google Cloud, Slack, Scaleway,
+// DigitalOcean and AWS were read before each became a module.
 //
 // # A source may be the company's choice
 //
@@ -36,7 +33,7 @@
 // needs the node's own wiring. The duty's lease is re-claimed before every
 // source and sized from one visit ([VisitDeadline]), and a read is recorded
 // as the engine's own actor. Where the two read the same
-// list (Google Cloud's projects), this one repeats one cheap call an hour, which is
+// list (an organization's sites), this one repeats one cheap call an hour, which is
 // the price of keeping the two contracts apart.
 //
 // # A read is level-triggered, and records only what changed

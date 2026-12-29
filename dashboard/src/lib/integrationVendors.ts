@@ -8,7 +8,5 @@ import type { INTEGRATION_TOOLS } from "~/contract/integrations.ts";
 
 export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor> = {
   atlassian: "atlassian",
-  meta_ads: "meta-ads",
-  google_cloud: "google-cloud",
   ssh: "ssh",
 };

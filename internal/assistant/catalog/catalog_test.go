@@ -384,7 +384,7 @@ func TestALinkAsksOnlyWhatItsToolLists(t *testing.T) {
 	for _, screen := range cards.Screens() {
 		for _, kind := range []string{"ssh", "stripe"} {
 			_, probe, err := catalog.Open(catalog.Args{"screen": screen, "kind": kind, "handle": "ada", "key": "ENG",
-				"id": uuid.NewString(), "action": "identity", "direction": "up"})
+				"id": uuid.NewString(), "action": "scope", "direction": "up"})
 			if err != nil || probe == nil {
 				continue
 			}

@@ -275,11 +275,13 @@ func TestACopyThatIsTakenAnewIsLeftToItsMember(t *testing.T) {
 // A COPY THAT IS STILL BEING MADE IS NONE YET, and one that is being given up proves nothing any more: what acknowledges a
 // write is what counts, and the fleet is told how many copies there are, not how many there are to be. A member that is
 // away is taken in all the same where enough others run, and has nothing yet. One that has joined holds everything only
-// once its leader gives it nothing more, and who is to be given a copy is told from the moment that it was asked for.
+// once its leader gives it nothing more, and who is to be given a copy is told from the moment that it was asked for. So is who gives
+// one up, which still has it.
 //
 // Mutations: count one that is pending, or lose it from those that have a member; go by those alone that joined already;
 // count a member that is away as one that runs, or one that is behind as one that holds everything; have a write count for as
-// many as were asked for, or for all that are still there; leave out who is to be given one, or name twice who has one already.
+// many as were asked for, or for all that are still there; leave out who is to be given one, or name twice who has one already; leave out
+// who gives one up, or name them all while nobody was picked yet.
 func TestACopyBeingMadeIsNoneYet(t *testing.T) {
 	t.Parallel()
 	peer := func(name string, change func(*jetstream.PeerInfo)) *jetstream.PeerInfo {
@@ -301,9 +303,9 @@ func TestACopyBeingMadeIsNoneYet(t *testing.T) {
 	away := func(pending bool) *jetstream.PeerInfo {
 		return peer("c", func(p *jetstream.PeerInfo) { p.Offline, p.Pending, p.Lag = true, pending, 9 })
 	}
-	asked := func(is *jetstream.StreamInfo, offline ...string) *jetstream.StreamInfo {
+	to := func(is *jetstream.StreamInfo, peers string, offline ...string) *jetstream.StreamInfo {
 		is.Cluster.Desired = &jetstream.DesiredClusterInfo{}
-		for _, name := range []string{"a", "b", "c"} {
+		for _, name := range strings.Split(peers, "") {
 			is.Cluster.Desired.Replicas = append(is.Cluster.Desired.Replicas,
 				&jetstream.DesiredPeerInfo{Name: name, Peer: raftpeer.IDOf(name), Offline: slices.Contains(offline, name)})
 		}
@@ -314,27 +316,35 @@ func TestACopyBeingMadeIsNoneYet(t *testing.T) {
 		placed, has, full, counted int
 		behind, away               string
 		lacks                      uint64
+		leave                      string
 	}{
-		"a server that has no peers":  {&jetstream.StreamInfo{Config: jetstream.StreamConfig{Replicas: 1}}, 1, 1, 1, 1, "", "", 0},
-		"asked for a moment ago":      {asked(of(3)), 3, 1, 1, 1, "bc", "", 0},
-		"asked for, and one is away":  {asked(of(3), "c"), 3, 1, 1, 1, "b", "c", 0},
-		"asked for, and one has come": {asked(of(3, there("b"))), 3, 2, 2, 2, "c", "", 0},
-		"two being made":              {of(3, made("b"), made("c")), 3, 1, 1, 1, "bc", "", 14},
-		"one of them there":           {of(3, there("b"), made("c")), 3, 2, 2, 2, "c", "", 7},
-		"one of them still filled":    {of(3, there("b"), filled), 3, 3, 2, 3, "c", "", 5},
-		"all there, one away":         {of(3, there("b"), away(false)), 3, 3, 2, 3, "", "c", 0},
-		"one away before its copy":    {of(3, there("b"), away(true)), 3, 2, 2, 2, "", "c", 0},
-		"no member for the third":     {of(3, there("b")), 2, 2, 2, 2, "", "", 0},
-		"two being given up":          {of(1, there("b"), there("c")), 3, 3, 3, 1, "", "", 0},
+		"a server that has no peers":  {&jetstream.StreamInfo{Config: jetstream.StreamConfig{Replicas: 1}}, 1, 1, 1, 1, "", "", 0, ""},
+		"asked for a moment ago":      {to(of(3), "abc"), 3, 1, 1, 1, "bc", "", 0, ""},
+		"asked for, and one is away":  {to(of(3), "abc", "c"), 3, 1, 1, 1, "b", "c", 0, ""},
+		"asked for, and one has come": {to(of(3, there("b")), "abc"), 3, 2, 2, 2, "c", "", 0, ""},
+		"two being made":              {of(3, made("b"), made("c")), 3, 1, 1, 1, "bc", "", 14, ""},
+		"one of them there":           {of(3, there("b"), made("c")), 3, 2, 2, 2, "c", "", 7, ""},
+		"one of them still filled":    {of(3, there("b"), filled), 3, 3, 2, 3, "c", "", 5, ""},
+		"all there, one away":         {of(3, there("b"), away(false)), 3, 3, 2, 3, "", "c", 0, ""},
+		"one away before its copy":    {of(3, there("b"), away(true)), 3, 2, 2, 2, "", "c", 0, ""},
+		"no member for the third":     {of(3, there("b")), 2, 2, 2, 2, "", "", 0, ""},
+		"two being given up":          {of(1, there("b"), there("c")), 3, 3, 3, 1, "", "", 0, ""},
+		"one goes to another member":  {to(of(3, there("b"), there("c")), "abd"), 3, 3, 3, 3, "d", "", 0, "c"},
+		"the only one does":           {to(of(1), "b"), 1, 1, 1, 1, "b", "", 0, "a"},
+		"nobody picked for it yet":    {to(of(3, there("b"), there("c")), ""), 3, 3, 3, 3, "", "", 0, ""},
 	} {
+		var leave []string
+		for _, name := range strings.Split(tc.leave, "") {
+			leave = append(leave, raftpeer.IDOf(name))
+		}
 		got := fleetStreamOf(tc.info)
 		if got.Placed != tc.placed || got.Has != tc.has || got.Full != tc.full || got.Lacks != tc.lacks ||
-			strings.Join(got.Behind, "") != tc.behind || strings.Join(got.Away, "") != tc.away {
-			t.Errorf("%s: it is told as %+v, want %d members, %d copies, %d of them full, %q behind by %d and %q away",
-				name, got, tc.placed, tc.has, tc.full, tc.behind, tc.lacks, tc.away)
+			strings.Join(got.Behind, "") != tc.behind || strings.Join(got.Away, "") != tc.away || !slices.Equal(got.Leave, leave) {
+			t.Errorf("%s: it is told as %+v, want %d members, %d copies, %d of them full, %q behind by %d, %q away and %q to leave",
+				name, got, tc.placed, tc.has, tc.full, tc.behind, tc.lacks, tc.away, leave)
 		}
-		if members := slices.Compact(slices.Sorted(slices.Values(got.On))); len(members) != len(got.On) || tc.info.Cluster != nil && len(members) != tc.placed {
-			t.Errorf("%s: it is on %q, want each of %d once", name, got.On, tc.placed)
+		if members := slices.Compact(slices.Sorted(slices.Values(got.On))); len(members) != len(got.On) || tc.info.Cluster != nil && len(members) != tc.placed+len(leave) {
+			t.Errorf("%s: it is on %q, want each of %d once", name, got.On, tc.placed+len(leave))
 		}
 		if got := copiesSaidBy(tc.info).copies; got != tc.counted {
 			t.Errorf("%s: a write counts for %d copies, want %d", name, got, tc.counted)

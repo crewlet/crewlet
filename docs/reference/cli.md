@@ -21,8 +21,8 @@ subcommand below is served by it.
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
 | `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (every one but the usage log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
-| `crewlet retention retire <node> -confirm <node>` | Record that [no process will run under a node id again](../guides/retention.md#retiring-a-node-id), so nothing waits for what its last one left behind. Refused while the node runs or comes back (live, away, or with a broker the other members still hear) |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. Nor does it where another node serves the log as it is and this one had read more: `-discard` then gives that up here. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
+| `crewlet retention adopt-snapshot -stream NAME [-confirm <created_at>]` | Put this node's own newest snapshot back, where it reads a log further than the node's rows and the log do. Gives nothing up and re-anchors nothing: the answer lists the logs to re-anchor afterwards |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -38,6 +38,9 @@ subcommand below is served by it.
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
 | `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Warns where only that node may hold some messages. Token takes `admin` |
 | `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
+| `crewlet fleet remove <node> [config] [-confirm <node>] [-now] [-without-roles] [-without-copies] [-wait]` | Take a node out of the fleet for good, through any running node: others are given its copies, it goes down, and nothing counts it any more. Without `-confirm` it only says what that comes to. Token takes `admin` |
+| `crewlet fleet readmit <node> [config] [-wait]` | Have a removed node back, so that it may start again. Token takes `admin` |
+| `crewlet fleet removals [config] [-json]` | Every node that somebody removed, how far that is, and what it waits for. Token takes `admin` |
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
 | `crewlet fleet set <node> -keep [config]` | Have a node keep a change that it is at work with and would go back from: one of who gets in, or where, to the only node that takes requests. Token takes `admin` |
@@ -45,7 +48,7 @@ subcommand below is served by it.
 | `crewlet fleet programs <node> [config] [-json]` | What runs on a node's machine and how much of it each program takes, watched for two seconds, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet profile <node> [config] [-json]` | What a node's engine is busy with and what it waits for, by places in Crewlet's code, watched for five seconds, through any running node. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
-| `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
+| `crewlet fleet broker remove -peer <peer> -confirm <peer> [-force]` | Stop the metadata group counting a voter that no node can be named for, by the peer id `list` shows. Where you know the node, `crewlet fleet remove` does that too. Refused while a node that runs or is expected back is that voter; `-force` is for a member wedged yet still renewing its lease. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
 | `crewlet feeds dead-letters [config] [-json]` | The wake feeds' dead letters (records no node could read in the hour each was handed back), from a running node: per entry, by the id `discard` names, its feed, why no node read it, where its record was delivered from, how long ago kept and how long left. A feed the node could not list is named with its error and **exits non-zero**. Token takes `admin` |
 | `crewlet feeds discard <id> -confirm <id>` | Give up one dead letter's wake for good (an entry no build will read, such as a record sealed under a key retired from every node); no node will derive it. Token takes `admin` |
@@ -1032,7 +1035,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints who made it by the store's list, and **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1085,7 +1088,7 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, checks it as the engine will, and reads its title, logo, README, licence and what it asks for out of the package. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. One that doesn't is asked again for up to a minute. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 
@@ -2057,6 +2060,36 @@ Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-
 
 **An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
 
+## `crewlet fleet remove`
+
+```
+crewlet fleet remove <node> [-confirm <node>] [-now] [-without-roles] [-without-copies] [-wait] [<config.yaml>] [-api URL]
+crewlet fleet readmit <node> [-wait] [<config.yaml>] [-api URL]
+crewlet fleet removals [-json] [<config.yaml>] [-api URL]
+```
+
+[Remove a node](../guides/fleet.md#removing-a-node) for good, or have one back. Any running node takes either for any other, over the routes in the [API reference](api-endpoints.md#removing-a-node). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+**Without `-confirm` nothing is removed.** The command says what it would come to and fails, since the node is still there:
+
+```
+$ crewlet fleet remove node-c
+Before node-c goes, other nodes are given 3 copies of streams that it keeps, 12 MiB in all.
+It finishes its work, goes down, and stays down until somebody has it back.
+Warning: Only node-a and node-b are left to keep the company's data then, and nothing can be changed while either is down.
+crewlet: nothing was done yet: run this again with -confirm node-c
+```
+
+| Flag | |
+|---|---|
+| `-confirm <node>` | The node id again: remove it |
+| `-now` | Don't wait for the work it runs: its turns and what its agents run in boxes there are ended, and run again elsewhere |
+| `-without-roles` | Remove it although no other node has a role that the company needs, and do without each that was named |
+| `-without-copies` | Remove one that is down although nothing else may have a copy of something, or it had read records that a state log doesn't hold, which are lost for good then. Of a node that runs nothing is given up: others are given its copies first, and it answers for those records before it goes |
+| `-wait` | Go on until it is removed (`remove`) or counts again (`readmit`), printing how far it is whenever that changes |
+
+The fleet goes on with a removal whether or not anybody waits. Asked once more for a node that is on its way out, the command says how far it is, and has it hurry, or go without what you name, where you confirm that. With `-wait` it fails where the removal has waited for the same thing for half an hour, where somebody takes it back, and where the node you ask is the one that goes: `-api` names another. `removals` lists every node that was removed until it is had back.
+
 ## `crewlet fleet settings`
 
 ```
@@ -2141,7 +2174,6 @@ A place in the code is printed as the functions that led there, each called by t
 
 ```
 crewlet fleet broker list [-json] [<config.yaml>] [-api URL]
-crewlet fleet broker remove <node> -confirm <node> [-force] [<config.yaml>] [-api URL]
 crewlet fleet broker remove -peer <peer> -confirm <peer> [-force] [<config.yaml>] [-api URL]
 crewlet fleet broker credential [<config.yaml>] -o FILE [-api URL]
 ```
@@ -2154,7 +2186,7 @@ It answers **does the broker still count a member I have lost?** One row per liv
 
 Voters are counted by raft peer id, derived from the node id. A member hears another's name only from that server, so a voter whose survivors restarted since it died is listed as `(name unknown)` by peer id alone; a voter is matched to its node by peer id, never by a name the answering member heard.
 
-- **DEAD MEMBER**: a voter no live node is, or whose node was [stopped](#crewlet-fleet-stop) or came back as a leaf or a client. Every election and create goes on counting it; the line prints the `remove` command for once it is not coming back, by `-peer` for a voter nobody can name.
+- **DEAD MEMBER**: a voter no live node is, or whose node was [stopped](#crewlet-fleet-stop) or came back as a leaf or a client. Every election and create goes on counting it; the line prints the command for once it is not coming back: [`crewlet fleet remove`](#crewlet-fleet-remove) for its node, or `crewlet fleet broker remove -peer` for a voter nobody can name.
 - **NOT COUNTED**: a live node advertising a member the group does not count: still joining, or removed while it ran.
 - **UNKNOWN**: a live node whose presence says nothing this build knows of its broker, as a newer build's may.
 - **AWAY**: a voter whose node is starting, or [restarts or is drained](../guides/fleet.md#restarting-or-draining-a-node): no disagreement, and nothing to remove.
@@ -2163,7 +2195,7 @@ A group no member could report is said to be unread, never shown empty. On a fle
 
 ### `crewlet fleet broker remove`
 
-Stops the metadata group counting a member once the group has committed the change, printing which member's system account carried it and the voters that remain. Name it by **node id** (reaches it by the peer id the id hashes to, whether or not any member remembers its name), or by **`-peer`** with the peer id `list` shows, for a voter nobody can name. **Refused while its node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member removed rejoins as a voter at its next restart, so [stop it](#crewlet-fleet-stop) first. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive under the voter's name as a **leaf** or **client** is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
+Stops the metadata group counting a voter that no node can be named for, by the peer id `list` shows, and prints which member's system account carried it and the voters that remain. A member whose node you know is taken out with [the node itself](#crewlet-fleet-remove). **Refused while the voter's node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member that is taken out stores and answers nothing until its next start. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or **client** under the voter's peer id is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
 
 One wait bounds the removal: the carrying member's commit budget and a round trip. A carrying member that does not answer, an answer the node cannot believe, or a carrier that proposed the removal and then lost its own view of the group (its JetStream went off) ends it as an outcome nobody knows (it may have committed) rather than another member proposing again; `list` reads the group before asking again. Requests and answers are signed under the fleet keyring and bound to that one request, because the member carries a removal out through its system account and the broker's admission vouches for a connection, never a request. A member holding no key the request is signed under, or with no process there to take it, runs nothing and the next member is asked.
 
@@ -2478,7 +2510,7 @@ room's depends on what the room had, which the command does not read.
 ## `crewlet retention`
 
 ```
-crewlet retention status|snapshots|ack|evict|readmit|retire|reanchor|verify
+crewlet retention status|snapshots|ack|evict|readmit|reanchor|adopt-snapshot|verify
     [<config.yaml>] [-api URL]
 ```
 
@@ -2495,7 +2527,8 @@ engine, which binds no socket. The exception is `verify --restore`, which reads 
 
 A domain this node **refuses** leads with the
 refusal's own sentence, and for a `wrong_stream` the finding behind it
-(`recreated`, `ahead_of_log`, `log_diverged`, `generation_passed`):
+(`recreated`, `ahead_of_log`, `log_diverged`, `read_before`,
+`generation_passed`):
 
 ```
 NOT READY pages: wrong_stream (recreated): pages's rows are keyed to the stream created at … and the broker's CREWLET_PAGES_LOG was created at …
@@ -2578,7 +2611,8 @@ each of them a line too where there are several.
 Its own verb because the repository is per
 node: *which of my machines can donate, and how old is what they hold*. A node with no artefact still gets a row carrying the reason:
 `sole_node`, `lagging`, `unhydrated`, `deferred`, `insufficient_space`,
-`ahead_of_log`, `log_diverged`, `generation_passed`, `recreated` or `failed`. A
+`ahead_of_log`, `log_diverged`, `read_before`, `generation_passed`,
+`recreated` or `failed`. A
 node holding a current artefact carries no reason (`recent` is the
 skip a healthy node takes, never published).
 
@@ -2611,7 +2645,9 @@ crewlet retention evict node-4 -confirm node-4
 
 An absent node pins the `applied` term for ever: its position never advances,
 so nothing above it can be deleted. Right for a node that is
-coming back; eviction is for one that is not.
+coming back; an eviction ends it for one that is not. [`crewlet fleet
+remove`](#crewlet-fleet-remove) makes it with everything else that a node's
+going takes, so use this one only where you are asked to, as in re-anchoring a log.
 
 `-confirm` repeats the node id. The trim counts nodes per log, so the eviction is a record on every log that
 counts nodes, which is every one but the usage log, and each answers on
@@ -2622,6 +2658,7 @@ its own line with its
 ```
 $ crewlet retention evict node-4 -confirm node-4
 evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
+  What node-4 had read is known by its report of 2026-09-23T12:01:40Z. Whatever it read after that and the logs don't hold is given up too.
   tracker: applied at CREWLET_TRACKER_LOG 918280002
   pages: applied at CREWLET_PAGES_LOG 4410
   iam: applied at CREWLET_IAM_LOG 58311
@@ -2657,6 +2694,9 @@ eviction takes effect: **the node stays counted for about a minute**, so a live
 one has read its own tombstone before the trim passes it.
 The node you ran it on writes every log itself (every data node holds the
 whole estate).
+Under a log that doesn't hold a record the node had read, a line names that
+record: it is [given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
+The line below the operation says as of when it is known what the node had read, or that it isn't.
 
 The gesture is **judged once, before any log is written**. A node that still
 runs or comes back is refused with `409 eviction_refused`, since eviction would
@@ -2665,7 +2705,8 @@ a live presence lease, or is
 [away](../guides/fleet.md#restarting-or-draining-a-node) and wasn't stopped.
 [Stop it](#crewlet-fleet-stop) and wait for its `LIVE` column in `crewlet retention
 status` to read `stopped`, or `no` for one its machine stopped (it says what a
-node that is away does, and `?` where nobody could tell), or pass
+node that is away does, `removed` of one taken out of the fleet, and `?` where nobody
+could tell), or pass
 `-force` for one that won't stop or isn't coming back; the refusal
 prints both. A node
 that can't read which nodes are live or away answers `503 eviction_unjudged`;
@@ -2777,15 +2818,25 @@ pin the eviction had lifted, so the trim stops
 advancing. The node's writes were never the danger; its own fence refuses any write
 that assumes a history it does not hold.
 
-### `crewlet retention retire`
+### `crewlet retention adopt-snapshot`
 
 ```
-crewlet retention retire node-4 -confirm node-4
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG
+crewlet retention adopt-snapshot -stream CREWLET_TRACKER_LOG -confirm 2031-04-02T03:00:00.418226517Z
 ```
 
-Records that [no process will run under a node id again](../guides/retention.md#retiring-a-node-id),
-for the whole fleet: it names no log. `-confirm` repeats the id. A node that runs or comes back is
-refused, and so is one of which the node you ask can't tell.
+For a node that
+[had read more of a log](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+than its rows and the log hold now, and whose own newest snapshot holds some of
+that. Without `-confirm` it prints how far the snapshot reads, which logs are
+read again from there and which wait for a reanchor afterwards, then the command
+to run, and changes nothing. With it, the snapshot is put back whole, over the
+rows of every log.
+
+It refuses where the node isn't asking about that log, where the snapshot holds
+nothing more, and where another log would lose records by it, naming that log.
+It re-anchors nothing: until you run the `reanchor` commands it prints, the node
+goes on refusing those logs.
 
 ### `crewlet retention reanchor`
 
@@ -2802,7 +2853,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The six cases are where the log is followed **from**:
+The eight cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2841,7 +2892,7 @@ The six cases are where the log is followed **from**:
   [just what an evicted peer's had](../guides/retention.md#going-on-in-an-evicted-peers-generation)
   when that one opened it, or this node had stood there itself. Where the rows end
   up as every node's there, the verb opens no new generation: it follows the log in
-  the open one, from where the log and the rows still agree. Where they hold more, it opens the next one over that. Where the
+  the open one, from where the log and the rows still agree. Where they hold more, or end short of what this node had read there, it opens the next one over that. Where the
   replaced database held records that the log and these rows both lack, it names
   them and every other log that asks the same, and refuses unless you pass
   `-force`, which opens the next generation. In an evicted peer's generation, it
@@ -2855,6 +2906,18 @@ The six cases are where the log is followed **from**:
   where the log still holds a record that this node wrote in it. It
   [asks for `-discard` as well](../guides/retention.md#after-this-nodes-database-was-replaced)
   where nothing says whether that generation still counted;
+- **lost**: the rows and the log agree, but this node
+  [had read more](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read)
+  than both hold, or nobody can say whether it had. It is followed from this
+  node's own checkpoint, in the next generation. The verb names the newest record
+  that is gone and refuses unless you pass `-discard`, and names the node's own
+  snapshot first where that holds more;
+- **served**: as *lost*, while another node serves the log as it is, from rows that
+  end within it. Nothing is re-anchored and no other node has to take a snapshot:
+  `-discard` gives up what this node had read, and it goes on from its own
+  checkpoint in the generation that is open. So a node
+  [whose rows were moved aside](../guides/retention.md#after-a-nodes-rows-were-moved-aside)
+  asks once;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
@@ -2910,6 +2973,13 @@ flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-g
 and holds what this one lacks. The verb never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
+
+It refuses too where a peer
+[had read more than its rows hold now](../guides/retention.md#a-log-that-ends-before-what-this-node-had-read),
+and neither the log nor this node's rows are shown to hold that. It names the
+peer, the record and how far the peer's newest snapshot reads: put that one back
+first if it reaches further. `-force` goes on without it, also while that peer
+runs, since it answers nothing from that log.
 
 It also refuses while a peer has already re-anchored **another** of those logs,
 and says what to do instead: the other nodes adopt one node's database whole,
@@ -3244,7 +3314,7 @@ expect:
   steps:                          # steps of the active plan once the turn ends, as the person reads it
     - {id: revoke-old, state: done, run: already, held: false}  # its state, its run's outcome, a hold for a press
     - {id: tell-team, gone: true} #   or gone from the plan
-  links: [google_cloud:console/run]  # vendor pages linked, each kind:root[/path prefix]
+  links: [atlassian:home]            # vendor pages linked, each kind:root[/path prefix]
   plan:                           # one plan card holding all of these, as the engine bound them
     kinds: [outside, change]      # step kinds in this order (others may come between)
     min_steps: 2                  # its fewest steps

@@ -276,7 +276,7 @@ func TestADryRunAnswersTheBaseTheWarningsAndTheDerivedHierarchy(t *testing.T) {
 	empty := newCountedSurface(t)
 	created := empty.do(t, http.MethodPut, "/config?dry_run=true", strings.Replace(
 		companyJSONDoc, `"name":"Acme",`, `"name":"Acme","roles":[{"name":"Founder",`+
-			`"kind":"human","contact":{"atlassian_account_id":"acc-founder"}}],`, 1),
+			`"kind":"human"}],`, 1),
 		map[string]string{"If-None-Match": "*"})
 	if created.Code != http.StatusOK {
 		t.Fatalf("create dry run = %d, want 200: %s", created.Code, created.Body)

@@ -247,6 +247,10 @@ const (
 	// ([ErrLogDiverged]).
 	CauseLogDiverged IdentityCause = "log_diverged"
 
+	// CauseReadBefore — this node had read more of the log than its rows and the log now
+	// hold ([ErrReadBefore]).
+	CauseReadBefore IdentityCause = "read_before"
+
 	// CauseGenerationPassed — a peer re-anchored the log past this node's
 	// generation ([ErrGenerationPassed]).
 	CauseGenerationPassed IdentityCause = "generation_passed"
@@ -255,7 +259,7 @@ const (
 // IdentityCauses is every [IdentityCause] this build names.
 func IdentityCauses() []IdentityCause {
 	return []IdentityCause{CauseRecreated, CauseAheadOfLog, CauseLogDiverged,
-		CauseGenerationPassed}
+		CauseReadBefore, CauseGenerationPassed}
 }
 
 // Valid reports whether c is a cause this build names.
@@ -325,6 +329,9 @@ func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 		}
 		if h.LogDiverged {
 			out.Causes = append(out.Causes, CauseLogDiverged)
+		}
+		if h.ReadBefore {
+			out.Causes = append(out.Causes, CauseReadBefore)
 		}
 		if h.GenerationPassed {
 			out.Causes = append(out.Causes, CauseGenerationPassed)
@@ -400,6 +407,11 @@ type NodeReport struct {
 	// the last word where Live is true beside it: the lease is then that of a
 	// process that was killed.
 	Away *NodeAwayReport `json:"away,omitempty"`
+
+	// Removal is how far somebody's removal of it is, empty for a node that
+	// nobody removed. Its gate is that removal's then: taken back, it is
+	// readmitted with everything else that counts it.
+	Removal coord.RemovalStep `json:"removal,omitempty"`
 
 	// At is when it last wrote its row, zero for a live node that has never
 	// reported: rendered as counted with no position yet, not position zero,
@@ -742,6 +754,10 @@ type ReportInputs struct {
 	Away             map[string]coord.NodeAway
 	PresenceReadable bool
 
+	// Removals is how far the removal is of each node that somebody removed,
+	// by its id, empty where that couldn't be read.
+	Removals map[string]coord.RemovalStep
+
 	// Tombstones is one per node evicted on EVERY identity log, the latest,
 	// which the node block renders as evicted; each log's own are its
 	// [DomainInputs.Tombstones].
@@ -924,7 +940,7 @@ func (in ReportInputs) remedy(t Term) string {
 	switch t.Name {
 	case TermApplied:
 		return "A counted node is behind the rest, or its last position is on another history " +
-			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
+			"of this log. Bring it back, or remove it with `crewlet fleet remove` once you " +
 			"know it is not coming."
 	case TermMinHold:
 		return "A live hold pins the log's tail: a backup or a joining node is " +
@@ -1044,7 +1060,7 @@ func (in ReportInputs) nodes() []NodeReport {
 
 	out := make([]NodeReport, 0, len(ids))
 	for _, id := range ids {
-		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id]}
+		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id], Removal: in.Removals[id]}
 		if away, is := in.Away[id]; is {
 			row.Away = awayReport(away)
 		}

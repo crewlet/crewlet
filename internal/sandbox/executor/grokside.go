@@ -138,11 +138,14 @@ const grokUsageMark = "crewlet.grok_usage"
 // daemon log's size in bytes and name, a line each ([Paths.GrokDaemonStart]);
 // none written, a log that could not be measured among them, means the run's
 // requests are not counted off the logs, and gsz, the script's, says they were.
+// Grok's own log ([Paths.GrokLog]) has a line too, 0 where it is not there yet and
+// none where it could not be measured, so a Stop hook then goes without it.
 func grokRunStart(paths Paths) string {
 	q := shellword.Quote
 	start := q(paths.GrokDaemonStart())
 	return unreadRecordShell + `gsz=; rm -f ` + start + ` && { gu=; crrootwhole ` + q(paths.GrokDaemonLogs()) + ` || gu=1; for f in ` +
-		q(paths.GrokDaemonLogs()) + `/*.log; do if crplain "$f"; then gb=$(wc -c < "$f") || gu=1; printf '%s %s\n' "${gb##* }" "${f##*/}"; elif crthere "$f"; then gu=1; fi; done; [ -z "$gu" ]; } > ` +
+		q(paths.GrokDaemonLogs()) + `/*.log; do if crplain "$f"; then gb=$(wc -c < "$f") || gu=1; printf '%s %s\n' "${gb##* }" "${f##*/}"; elif crthere "$f"; then gu=1; fi; done; ` +
+		`f=` + q(paths.GrokLog()) + `; if crplain "$f"; then gb=$(wc -c < "$f") && printf '%s %s\n' "${gb##* }" "${f##*/}"; elif ! crthere "$f"; then printf '0 %s\n' "${f##*/}"; fi; [ -z "$gu" ]; } > ` +
 		start + `.next && mv -f ` + start + `.next ` + start +
 		` && gsz=1 || echo 'crewlet: the agent host logs were not measured as the run began, so its requests are read off its stream alone' >&2` + "\n"
 }
@@ -425,25 +428,32 @@ const grokTurnDone = "crewlet.turn_done"
 // grokTurns is the shell function that prints Grok's log's line of the main
 // agent's latest turn: its start or, with its outcome, its end. Of the lines past
 // the log's size as the run begins alone, since a home keeps its log; its last
-// byte, the newline before them, comes with them.
+// byte, the newline before them, comes with them. And grokidle, whether it has
+// stood on an end for [grokOpensWithin] looks in a row.
 func grokTurns(paths Paths) string {
 	return fmt.Sprintf(`gl=%s; gls=$(wc -c < "$gl" 2> /dev/null) || gls=0
 grokturn() { tail -c +"$gls" "$gl" 2> /dev/null | grep -F '"sid":"'"$s"'"' | grep -F '"msg":"agent-host live turn ' | tail -n 1; }
-`, shellword.Quote(paths.GrokLog()))
+grokidle() { gt=$(grokturn); [ "$gt" = "${gtw:-}" ] || { gtw=$gt gtq=0; }; case $gt in *'"msg":"agent-host live turn settled"'*) gtq=$((gtq + 1)); [ "$gtq" -ge %d ];; *) false;; esac; }
+`, shellword.Quote(paths.GrokLog()), grokOpensWithin)
 }
 
-// grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags
-// no line with its agent: a background shell was started, since Grok leaves by
-// itself where none runs; its Stop hook does not ask, while the process its
-// mark names runs ([markGone]), Grok resting in the hook; every background
-// sub-agent has ended; and the main agent's latest turn failed or met its own
-// turn cap, by Grok's log, or, with no note's beat standing, it answered the
-// last message, by its session's record, read by the run's helper on the node
-// Grok unpacks: GROK WAITS ON A SHELL after either, and opens a turn on a
-// sub-agent's end at once. Or the engine's hold told the run it is over
-// ([Paths.HoldEnded]), as Grok never is itself. A NATURAL END WAITS ON THE
-// CAPTURE UP TO ITS BOUND ([grokCaptureWait]); AN ORDERED END CUTS IT: a stop,
-// the engine's cap, the deadline or a retire is the end request no watch holds.
+// grokOpensWithin is how many looks, a second apart, Grok is given to open its
+// agent's turn on an end the Stop hook let go for: twice the 5 s it waits for a
+// shell whose process is gone while a child holds its output (measured on 2.0.15
+// and 2.0.30; an end it records at once opens one in 0.4 s).
+const grokOpensWithin = 10
+
+// grokOver is [overWatch]'s condition for a Grok Build run, whose stream tags no line
+// with its agent. GROK WAITS ON A SHELL its agent left, and by itself leaves only where
+// none runs: the run is over once one was started, the Stop hook does not ask (its mark
+// names no process that runs, [markGone]), every background sub-agent has ended, and the
+// main agent's latest turn failed or met its cap, by Grok's log, or it answered the last
+// message, by its session's record, read by the run's helper on the node Grok unpacks,
+// and no beat of a turn's stands: one does from the hook's return for a turn Grok is to
+// open too, and ONE THAT NEVER CAME counts as none (grokidle), as nobody holds that rest.
+// Or once the engine's hold says so ([Paths.HoldEnded]). A NATURAL END WAITS ON THE
+// CAPTURE UP TO ITS BOUND ([grokCaptureWait]); AN ORDERED END CUTS IT: a stop, the
+// engine's cap, the deadline or a retire is the end request no watch holds.
 func grokOver(paths Paths) string {
 	// A block opens no turn, which settles only after its last Stop, so one
 	// failed under a beat is the note's own (measured on 2.0.15; unheld, the
@@ -458,7 +468,7 @@ func grokOver(paths Paths) string {
 	// (measured on 2.0.15).
 	q := shellword.Quote
 	return fmt.Sprintf(`{ [ -s %[1]s ] || { grep -qF '"type":"BackgroundTaskStarted"' %[2]s && %[3]s && ! grokagents | grep -q ' working$' && {
-    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { %[4]s && {
+    grokturn | grep -qF -e '"outcome":"Failed"' -e '"outcome":"MaxStepsReached"' || { { %[4]s || grokidle; } && {
     %[5]s    [ -n "$gn" ] && "$gn" --no-warnings %[6]s over %[7]s/"$s"/session.sqlite %[8]s %[9]s 2> /dev/null; }; }; }; }; } && {
     %[5]s    [ -z "$gn" ] || { gwn=$("$gn" --no-warnings %[6]s capturing %[10]s 2> /dev/null); gwc=$?; [ $gwc = 1 ] && gw=; } || { [ $gwc = 3 ] || { [ "$gwn" = "$gwj" ] || gw=; gwj=$gwn; }; gw=${gw:-$(%[12]s)}; crewlet_since gw; [ "$ce" -ge %[11]d ]; }; }`,
 		q(paths.HoldEnded()), q(Grok{}.Output(paths).Stdout), markGone(paths.HoldAsking()), markGone(paths.HoldBeat()),

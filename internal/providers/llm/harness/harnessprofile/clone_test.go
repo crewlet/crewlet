@@ -24,26 +24,31 @@ func TestCloneSharesNoMutableField(t *testing.T) {
 
 // fill gives every slice, map and pointer under v one element, so a shared
 // backing store is visible.
-func fill(v reflect.Value) {
+func fill(v reflect.Value) { fillWith(v, 1) }
+
+// fillWith is [fill] with that many elements in each slice.
+func fillWith(v reflect.Value, elements int) {
 	switch v.Kind() {
 	case reflect.Struct:
 		for i := range v.NumField() {
-			fill(v.Field(i))
+			fillWith(v.Field(i), elements)
 		}
 	case reflect.Slice:
-		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
-		fill(v.Index(0))
+		v.Set(reflect.MakeSlice(v.Type(), elements, elements))
+		for i := range elements {
+			fillWith(v.Index(i), elements)
+		}
 	case reflect.Map:
 		m := reflect.MakeMap(v.Type())
 		key := reflect.New(v.Type().Key()).Elem()
-		fill(key)
+		fillWith(key, elements)
 		elem := reflect.New(v.Type().Elem()).Elem()
-		fill(elem)
+		fillWith(elem, elements)
 		m.SetMapIndex(key, elem)
 		v.Set(m)
 	case reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))
-		fill(v.Elem())
+		fillWith(v.Elem(), elements)
 	case reflect.String:
 		v.SetString("x")
 	case reflect.Bool:
@@ -76,6 +81,26 @@ func assertUnshared(t *testing.T, path string, a, b reflect.Value) {
 		}
 		if !a.IsNil() && !b.IsNil() {
 			assertUnshared(t, path, a.Elem(), b.Elem())
+		}
+	}
+}
+
+// A CLONE KEEPS AN EMPTY LIST APART FROM NONE, in a field as in a list of lists: an override may set
+// either ("run it with no arguments"), and what a copy says must be what the profile did.
+//
+// Mutation: copy a list by appending to a nil one.
+func TestCloneKeepsAnEmptyListApartFromNone(t *testing.T) {
+	t.Parallel()
+	var empty Profile
+	fillWith(reflect.ValueOf(&empty).Elem(), 0)
+	for what, original := range map[string]Profile{"a profile of nothing": {}, "a profile of empty lists": empty} {
+		if clone := original.Clone(); !reflect.DeepEqual(original, clone) {
+			for i := range reflect.TypeFor[Profile]().NumField() {
+				a, b := reflect.ValueOf(original).Field(i), reflect.ValueOf(clone).Field(i)
+				if !reflect.DeepEqual(a.Interface(), b.Interface()) {
+					t.Errorf("%s: %s is %#v, and %#v in its clone", what, reflect.TypeFor[Profile]().Field(i).Name, a, b)
+				}
+			}
 		}
 	}
 }

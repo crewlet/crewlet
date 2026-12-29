@@ -1740,74 +1740,6 @@
         "null"
       ]
     },
-    "GoogleCloud": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/GoogleCloudProvisioning",
-          "description": "The provisioner service account, the Workload Identity Federation provider and the engine's federation key the agents' service accounts are made with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleCloudProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas_read": {
-          "description": "Let the atlas list what each project the provisioner reads runs (instances, databases, Cloud Run services, functions, buckets and topics) through Cloud Asset Inventory, as the service account crewlet-atlas in the identity project, which may only search resources by name and type. Off by default. Turning it on changes the Cloud Shell block: run it again.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "federation_key": {
-          "description": "The engine's ES256 private key (PKCS#8 PEM) whose public half the federation provider holds. Minted by the connect form and never shown; it can act as the provisioner, which can create service accounts in the identity project and grant the agent levels.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "identity_project": {
-          "description": "ID of the Google Cloud project kept for Crewlet's own service accounts: the provisioner crewlet-provisioner@<identity_project>.iam.gserviceaccount.com and every agent's account are made in it. A new, empty project; the Cloud Shell block creates it if it does not exist.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "provider": {
-          "description": "Full resource name of the Workload Identity Federation provider holding the engine's public key: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>. Until it is set, no agent's account can be made.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "GrowthCap": {
       "additionalProperties": false,
       "properties": {
@@ -2042,17 +1974,9 @@
             "null"
           ]
         },
-        "google_cloud": {
-          "$ref": "#/$defs/GoogleCloud",
-          "description": "Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."
-        },
         "jira": {
           "$ref": "#/$defs/Jira",
           "description": "Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."
-        },
-        "meta_ads": {
-          "$ref": "#/$defs/MetaAds",
-          "description": "The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -3130,126 +3054,6 @@
         "null"
       ]
     },
-    "MetaAds": {
-      "additionalProperties": false,
-      "properties": {
-        "ad_accounts": {
-          "description": "Optional. IDs of the ad accounts agents may be given, act_ and its digits (bare digits are read as act_ and them). Absent: every ad account the system user is assigned.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "admin_system_user_token": {
-          "description": "Optional. Reference to the sealed token of the business's Admin system user, from the same app, with business_management. Crewlet uses it only to make each agent's own Employee system user, assign it the agent's ad accounts, mint, renew and revoke its token, never for an agent's call. Needs business_id. Without it a person makes each agent's system user in Business settings.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "admin_token": {
-          "description": "Optional. Reference to the sealed token of the same system user with business_management, used only for account changes an administrator allows (users, assets, catalogs, deletes), never for a read or a change made at once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "app_id": {
-          "description": "The company's own Meta app's ID (digits), a Business app with the Marketing API product. Required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "app_secret": {
-          "description": "Reference to the sealed app secret, from the app's Basic settings. Every call carries a proof made with it, so turn on Require App Secret in the app's Advanced settings. Required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "approvers": {
-          "description": "Optional. Handles of human seats asked first about a spend, something customers see or an account change an agent asks for. Only an administrator may answer; without this list every administrator is asked.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "business_id": {
-          "description": "Optional. The business portfolio's ID (digits). When set, the system user's ad accounts are read as this business's.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "operate_token": {
-          "description": "Optional. Reference to the sealed token of the same system user with ads_management, for operate changes and the spend and public acts an administrator allows. Without it agents read only.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "read_token": {
-          "description": "Reference to the sealed token of the app's Employee system user with ads_read and no permission that writes, for every read. Required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "spend": {
-          "$ref": "#/$defs/GrowthSpend",
-          "description": "Optional. The spending caps per ad account (act_ and its digits), in its currency. An ad account without both caps refuses every spend act; reads, operate changes and pausing still work."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Module": {
       "additionalProperties": false,
       "properties": {
@@ -3954,59 +3758,6 @@
         "null"
       ]
     },
-    "RoleGoogleCloud": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Google Cloud service account. Off disables it and removes its roles; the account and its audit history stay.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "Google Cloud roles this agent's account holds beside its level, each on some projects (its own projects where it names none) whose grants list names the role, added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "viewer (the default): read the project, Compute, GKE, Cloud Run, Cloud SQL, DNS, buckets, metrics and logs, and call Google's MCP tools. operator: viewer plus restarting and scaling VMs, pods and Cloud SQL, running Cloud Run jobs, editing alerting and reading and writing Cloud Storage objects. administer: operator plus managing VMs, networks, firewalls, clusters, Cloud SQL, DNS and buckets, which can leave access behind; granting it needs a fresh sign-in.",
-          "enum": [
-            "viewer",
-            "operator",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "projects": {
-          "description": "Google Cloud project IDs this agent's level is granted on, each prepared for Crewlet. Required when enabled: an agent in no project can reach nothing.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleIntegrations": {
       "additionalProperties": {
         "$ref": "#/$defs/RoleConnection"
@@ -4016,17 +3767,9 @@
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
         },
-        "google_cloud": {
-          "$ref": "#/$defs/RoleGoogleCloud",
-          "description": "This seat's own Google Cloud service account: whether it is on, its level and its projects."
-        },
         "jira": {
           "$ref": "#/$defs/RoleJira",
           "description": "This seat's Jira access: whether it is on, its project role and its projects."
-        },
-        "meta_ads": {
-          "$ref": "#/$defs/RoleMetaAds",
-          "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
         },
         "ssh": {
           "$ref": "#/$defs/RoleSSH",
@@ -4072,67 +3815,6 @@
           "type": [
             "array",
             "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleMetaAds": {
-      "additionalProperties": false,
-      "properties": {
-        "ad_accounts": {
-          "description": "IDs of the ad accounts this agent may touch, act_ and its digits. Required while enabled.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "business_resources": {
-          "description": "Optional. Let this agent reach what no ad account owns (the business portfolio, Pages, Instagram accounts, pixels, catalogs, apps, billing), within its level, and name it in a change.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may use Meta Ads through the engine's tools. No agent holds a token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "identity": {
-          "description": "Optional. own: calls go as this agent's own Employee system user, which Meta records under it: Crewlet makes it with integrations.meta_ads.admin_system_user_token, or a person makes it in Business settings and hands in its token, and Crewlet checks it before it keeps it and on every pass. Until one is kept, and while the business holds Meta's system user cap, calls go as the company's system user and the agent reads Needs you. company (the default): calls go as the company's system user.",
-          "enum": [
-            "own",
-            "company",
-            "",
-            null
-          ]
-        },
-        "level": {
-          "description": "read (the default): reads ad accounts, campaigns, ad sets, ads, creatives, audiences and insights. operate: also pauses, lowers budgets and bids and makes changes nothing serves yet at once, and asks an administrator for any spend or anything customers see. administer: also asks for account changes and deletes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
           ]
         }
       },
@@ -4972,7 +4654,6 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "google_cloud",
             "",
             null
           ]

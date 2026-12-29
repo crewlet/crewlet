@@ -17,8 +17,7 @@ type Card struct {
 	Product string `json:"product"`
 	App     string `json:"app"`
 	Tool    string `json:"tool"`
-	// Does is the whole call in one line, for a module's tool, whose acts may each do
-	// something else. A growth product has none: its acts are alike.
+	// Does is the whole call in one line, since its acts may each do something else.
 	Does string `json:"does"`
 	// Account is the vendor account the act changes.
 	Account Account `json:"account"`
@@ -38,8 +37,7 @@ type Card struct {
 	Moved bool `json:"moved"`
 	// OtherOpenAsks counts other open asks that change the same target.
 	OtherOpenAsks int `json:"other_open_asks"`
-	// Sends are the exact requests Allow once sends, for a module's tool. A
-	// growth product has none: its acts say what it sends.
+	// Sends are the exact requests Allow once sends.
 	Sends []CardRequest `json:"sends"`
 	// Files are those that the requests of a module's tool have in them.
 	Files []CardFile `json:"files"`

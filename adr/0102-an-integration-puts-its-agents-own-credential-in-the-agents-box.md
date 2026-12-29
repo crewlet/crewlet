@@ -5,7 +5,6 @@
 - **Enforced-by:**
   - `internal/seataccess.TestBoxDefaultsReachOnlyASeatWithItsLaneOn`
   - `internal/seataccess.TestAVendorGainsBoxDefaultsOnlyByAReviewedChange`
-  - `internal/engine.TestTheBuildIssuesGoogleCloudsToken`
   - `internal/engine.TestALineAnIntegrationsCredentialReplacesIsSaid`
   - `internal/engine.TestAToolTokenUnderASignInNameIsWithheldAndSaid`
   - `internal/engine.TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll`
@@ -17,7 +16,7 @@
 **An integration that gives an agent a credential puts it in that agent's
 box itself, for as long as the agent is on at it.** A vendor whose agents use a
 CLI in the box declares what it reads as a `seataccess.BoxDefaulter`: a
-credential (Google Cloud's access token), a setting, or a file. The launch resolves each credential through the seat's own
+credential, a setting, or a file. The launch resolves each credential through the seat's own
 resolution, scrubs it from the run's output, never counts it as the harness's
 sign-in, and withholds it under a name a member of the seat's executor chain
 signs in by. A sealed credential is put there where the engine provisions the

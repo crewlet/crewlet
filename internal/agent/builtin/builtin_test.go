@@ -17,10 +17,10 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -44,16 +44,12 @@ roles:
   - name: Founder
     kind: human
     contact:
-      atlassian_account_id: acc-founder
+      accounts: {desk: acc-founder}
 `
 
 func organization(t *testing.T) *org.Organization {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(companyDoc))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	o, err := cfg.Organization()
+	o, err := moduletest.CompanyAtDesk(t, companyDoc).Organization()
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
@@ -420,12 +416,6 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.ReadEmailTool:   false,
 		builtin.CloseEmailTool:  false,
 		builtin.SignUpEmailTool: false,
-		// A GROWTH PRODUCT'S: its reads are reads; every other class changes
-		// or asks to change the company's vendor account.
-		growthReadTool:    false,
-		growthOperateTool: true,
-		growthSpendTool:   true,
-		growthAdminTool:   true,
 	}
 
 	reg := tools.NewRegistry()
@@ -542,7 +532,7 @@ func TestALookupResolvesAContactThroughTheNodesOwnLookup(t *testing.T) {
 	}
 }
 
-// handedFounder is agent-ceo's turn over a chart whose founder's Atlassian account is
+// handedFounder is agent-ceo's turn over a chart whose founder's account at the desk is
 // the `${VAR}` variable — which the premise holds is set in no process — and a
 // lookup that answers it as acc-handed, as a node's own chain would.
 func handedFounder(t *testing.T, variable string) (*turnctx.Turn, org.EnvLookup) {
@@ -550,12 +540,8 @@ func handedFounder(t *testing.T, variable string) (*turnctx.Turn, org.EnvLookup)
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
-	cfg, err := config.ParseCompany([]byte(strings.Replace(companyDoc,
-		"atlassian_account_id: acc-founder", "atlassian_account_id: ${"+variable+"}", 1)))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	o, err := cfg.Organization()
+	o, err := moduletest.CompanyAtDesk(t, strings.Replace(companyDoc,
+		"{desk: acc-founder}", `{desk: "${`+variable+`}"}`, 1)).Organization()
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
@@ -669,9 +655,6 @@ func fullDeps(t *testing.T) builtin.Deps {
 			Chart: chartLeads},
 		// AND A DELEGATE'S VERDICT, over a desk holding no request.
 		Delegated: builtin.DelegatedDeps{Desk: &fakeDesk{}},
-		// AND THE GROWTH TOOLS, one fake product's, at no seat's level.
-		Growth: builtin.GrowthDeps{Clock: fleettime.New(nil, nil), Products: []builtin.GrowthProduct{&fakeAds{levels: map[string]growth.Level{}}},
-			Requesters: codeRequesters(), Chart: chartLeads, Audit: &growthAudit{}},
 		// AND THE ATLAS, over the settings acme runs, and an agent's two
 		// records in it, over its log and a day's count.
 		Atlas:       builtin.AtlasDeps{Settings: runsAcme},

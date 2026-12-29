@@ -1,6 +1,7 @@
 package seataccess_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -108,20 +109,20 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 	at := func(level string) *config.Company {
 		on := true
 		return &config.Company{
-			Integrations: config.Integrations{MetaAds: &config.MetaAds{Enabled: true}},
+			Integrations: config.Integrations{SSH: &config.SSH{Enabled: true, Hosts: []config.SSHHost{{ID: "api-1"}},
+				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}}},
 			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				MetaAds: &config.RoleMetaAds{Enabled: &on, Level: level, AdAccounts: []string{"act_1234"}}}}},
+				SSH: &config.RoleSSH{Enabled: &on, Level: level, Hosts: []string{"api-1"}}}}},
 		}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		return seataccess.UnreadOffers(nil, kind, false)
 	}
-	for _, to := range []string{"operate", "read"} {
-		if got := seataccess.RaisesBetween(at("administer"), at(to), unread); len(got) != 0 {
-			t.Errorf("Administer to %s = %+v, want no raise", to, got)
-		}
+	read, operate := at(config.SSHLevelRead), at(config.SSHLevelOperate)
+	if got := seataccess.RaisesBetween(operate, read, unread); len(got) != 0 {
+		t.Errorf("Operate to Read = %+v, want no raise", got)
 	}
-	if got := seataccess.RaisesBetween(at("read"), at("operate"), unread); len(got) != 1 {
+	if got := seataccess.RaisesBetween(read, operate, unread); len(got) != 1 {
 		t.Errorf("Read to Operate = %+v, want one raise", got)
 	}
 }
@@ -130,20 +131,26 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 //
 // An account turned off at the vendor is kept off with the role the document
 // names, so turning it back on restores that; an account at another role keeps
-// that role. Mutation: keep the observed state wholesale, and a case here
-// fails.
+// that role, and its permissions and scope as the vendor has them. An account
+// that is not there is off. Mutation: keep the observed state wholesale, or the
+// document's, and a case here fails.
 func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 	t.Parallel()
 	want := seataccess.Desired{Enabled: true, Level: "role-std"}
-	got, err := seataccess.KeptAccess(robots, want,
+	got := seataccess.KeptAccess(robots, want,
 		seataccess.Observed{Exists: true, Enabled: false})
-	if err != nil || got.Enabled || got.Level != "role-std" {
-		t.Errorf("kept off = %+v, %v; want off at the document's role", got, err)
+	if got.Enabled || got.Level != "role-std" {
+		t.Errorf("kept off = %+v; want off at the document's role", got)
 	}
-	got, err = seataccess.KeptAccess(robots, want,
-		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro"})
-	if err != nil || !got.Enabled || got.Level != "role-ro" {
-		t.Errorf("kept the vendor's role = %+v, %v; want on at role-ro", got, err)
+	got = seataccess.KeptAccess(robots, want,
+		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro", Scope: []string{"eu"},
+			Permissions: seataccess.Permissions{"contents": config.PermissionRead}})
+	if !got.Enabled || got.Level != "role-ro" || !slices.Equal(got.Scope, []string{"eu"}) ||
+		got.Permissions["contents"] != config.PermissionRead {
+		t.Errorf("kept the vendor's role = %+v; want on at role-ro, on eu alone, reading contents", got)
+	}
+	if got = seataccess.KeptAccess(robots, want, seataccess.Observed{Enabled: true}); got.Enabled {
+		t.Errorf("kept an account that is not there = %+v; want off", got)
 	}
 }
 

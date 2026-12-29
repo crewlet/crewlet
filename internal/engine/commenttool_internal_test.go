@@ -31,10 +31,9 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/org"
@@ -59,8 +58,8 @@ var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration strin
 
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
-// managed by ana, a person, who so leads it. It is granted Google Cloud,
-// which takes grants beside a level, and Meta Ads at read.
+// managed by ana, a person, who so leads it. It is on the made-up robots,
+// which take grants beside a level.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
 	chain, fallback := "zulu", ""
@@ -69,6 +68,8 @@ func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	}
 	return `
 name: Acme
+modules:
+  robots: {source: ghcr.io/acme/crewlet-robots, version: 1.0.0, digest: "` + moduletest.Digest + `"}
 ` + on.tracker + `providers:
   sandbox: {fake: true}
   llm:
@@ -77,19 +78,7 @@ name: Acme
       model: claude-sonnet-5
       run_in: container
 ` + fallback + `integrations:
-` + on.integration + `  google_cloud:
-    enabled: true
-    provisioning:
-      identity_project: acme-crewlet-id
-      provider: ` + gcpProvider + `
-      federation_key: "${` + googlecloud.FederationKeySecret + `}"
-  meta_ads:
-    enabled: true
-    app_id: "987654321012345"
-    app_secret: ${META_ADS_APP_SECRET}
-    business_id: "1234567890"
-    ad_accounts: ["act_1112223333"]
-    read_token: ${META_ADS_READ_TOKEN}
+` + on.integration + `  robots: {}
 roles:
   - name: Ana
     handle: ana
@@ -101,8 +90,7 @@ roles:
     handle: web
     llm: ` + chain + `
     integrations:
-      google_cloud: {enabled: true, projects: [acme-prod]}
-      meta_ads: {enabled: true, level: read, ad_accounts: ["act_1112223333"]}
+      robots: {enabled: true, scope: [acme-prod]}
 `
 }
 
@@ -237,7 +225,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	mux.Handle(mcpbridge.BrowserPattern, bridge.BrowserHandler())
 	serving.Store(mux)
 
-	c, err := NewCompany(parseCompany(t, sweptCompany(tracker, box.laterAsks)))
+	cfg, err := config.ParseCompanyDocument([]byte(sweptCompany(tracker, box.laterAsks)))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Robots}); err != nil {
+		t.Fatalf("the robots: %v", err)
+	}
+	c, err := NewCompany(cfg)
 	if err != nil {
 		t.Fatalf("NewCompany: %v", err)
 	}
@@ -261,8 +256,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	}
 	c.Models = launchable
 	e, runners := launchRigRunners(t, c, bridge)
-	// META ADS' KEYS ANSWER, so what refuses a call on it is the call itself.
-	e.environ = config.MapSource{"META_ADS_APP_SECRET": "app-secret", "META_ADS_READ_TOKEN": "read-token"}
+	(&standInHost{}).on(e)
 	jobs := runners["claude-code"]
 	jobs.HoldAsks, runners["opencode"].HoldAsks = box.asks, box.laterAsks
 	provider, err := c.catalogue.Provider(sandbox.Container)
@@ -296,14 +290,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatalf("equip: %v", err)
 	}
 
-	// ITS Google Cloud ACCOUNT ACTIVE, as a sync records it, so its line says
-	// how a permission Google Cloud refuses is asked for.
+	// ITS ACCOUNT AT THE ROBOTS ACTIVE, as a sync records it, so its line says
+	// how a permission they refuse is asked for.
 	ledger, err := e.seatAccessReads()
 	if err != nil {
 		t.Fatalf("the seat access ledger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "web",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: "robots", Handle: "web",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{"robots": {
 			Observed: seataccess.Observed{Exists: true, Enabled: true}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -379,7 +373,7 @@ func lineWith(text, words string) string {
 // reads them.
 const (
 	sweptAccess     = "Your access's opening"
-	sweptGrant      = "Your access's Google Cloud line"
+	sweptGrant      = "Your access's line on the robots"
 	sweptEscalation = "the escalation section"
 	sweptAsk        = "the ask section"
 	sweptBrowser    = "the browser paragraph"
@@ -453,7 +447,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
 				sweptAccess:     lineWith(access, "What you can reach with your own credentials now."),
-				sweptGrant:      lineWith(access, "- Google Cloud (acme-prod): "),
+				sweptGrant:      lineWith(access, "- Acme Robots (acme-prod): "),
 				sweptEscalation: section(run.job.System, "## When a decision is not yours to make"),
 				sweptAsk:        section(run.job.System, "## When you need a person's answer"),
 				sweptBrowser:    lineWith(run.job.System, "can take control of your browser"),
@@ -487,7 +481,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				said[tool.Name+"'s description"], said[tool.Name+"'s arguments"] = tool.Description, string(schema)
 			}
 			for _, tool := range []string{builtin.AskAndWaitTool, builtin.CommentOnPageTool, builtin.WithdrawAskTool,
-				builtin.CommentOnArtifactTool, "meta_ads_read", builtin.WaitForBrowserTool} {
+				builtin.CommentOnArtifactTool, builtin.WaitForBrowserTool} {
 				if !slices.Contains(names, tool) {
 					t.Fatalf("the premise: the run's bridge lists no %s: %v", tool, names)
 				}
@@ -507,7 +501,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 					"role": "release owner", "options": []any{
 						map[string]any{"id": "grant-admin", "label": "Admin", "detail": "Ship it as an admin."},
 						map[string]any{"id": "hold", "label": "Hold", "detail": "Ship it next week."}}},
-				"meta_ads_read": {"operation": "campaign.update"},
 			} {
 				res, err := run.box.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 				if err != nil {
@@ -522,7 +515,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnPageTool:     "`asks` is true and this names a person (",
 				builtin.CommentOnArtifactTool: "`asks` is true and this names a person (",
 				builtin.AskAndWaitTool:        "which only an access request the engine builds may use",
-				"meta_ads_read":               "is operate-class, which meta_ads_read does not make",
 			} {
 				if !strings.Contains(said[tool+"'s refusal"], refused) {
 					t.Fatalf("the premise: %s was not refused as the case asks: %q", tool, said[tool+"'s refusal"])
@@ -548,9 +540,8 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnWorkTool: {sweptEscalation, sweptAsk, sweptBrowser,
 					builtin.AskAndWaitTool + "'s description", builtin.CommentOnPageTool + "'s description",
 					builtin.WithdrawAskTool + "'s description", builtin.CommentOnPageTool + "'s refusal",
-					builtin.CommentOnArtifactTool + "'s refusal", "meta_ads_read's refusal"},
-				builtin.RequestAccessTool: {sweptAccess, sweptGrant, builtin.AskAndWaitTool + "'s refusal",
-					"meta_ads_read's refusal"},
+					builtin.CommentOnArtifactTool + "'s refusal"},
+				builtin.RequestAccessTool: {sweptAccess, sweptGrant, builtin.AskAndWaitTool + "'s refusal"},
 			}
 			instead := map[string]string{
 				sweptAccess:  "ask one for more in a message.",
@@ -559,7 +550,6 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				sweptBrowser: "To have one act in it, ask them with a message, then wait",
 				builtin.AskAndWaitTool + "'s refusal": "give the option another id, or ask an administrator " +
 					"for access in a message",
-				"meta_ads_read's refusal": ", in words: they set it under Settings",
 				builtin.CommentOnPageTool + "'s refusal": "A comment here asks agents only: ask a person in a " +
 					"message, or with `" + builtin.AskAndWaitTool + "`",
 				builtin.CommentOnArtifactTool + "'s refusal": "A comment here asks agents only: ask a person in a " +

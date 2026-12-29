@@ -28,7 +28,7 @@ import (
 // `mcp_servers` entry declares it.
 type SeatCredential struct {
 	// Kind is the integration whose seat credential it is.
-	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|google_cloud" desc:"Integration whose per-seat credential this server reads."`
+	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian" desc:"Integration whose per-seat credential this server reads."`
 
 	// Field is which of the integration's seat credentials: TOKEN or EMAIL
 	// for Atlassian; empty is the integration's credential itself.
@@ -49,7 +49,7 @@ type SeatCredential struct {
 // SeatCredentialKinds is every integration a server can read a seat
 // credential of.
 func SeatCredentialKinds() []string {
-	return []string{"atlassian", "google_cloud"}
+	return []string{"atlassian"}
 }
 
 // SeatCredentialKind is the integration a seat block's lane belongs to:
@@ -63,7 +63,7 @@ func SeatCredentialKind(lane string) string {
 
 // SeatServerName is the name a server named after lane's integration carries,
 // in a server name's alphabet: the lane's key with its underscores as hyphens,
-// so google_cloud's server is google-cloud.
+// so acme_cloud's server is acme-cloud.
 func SeatServerName(lane string) string { return strings.ReplaceAll(lane, "_", "-") }
 
 // SeatServerKind is the integration a server, or an `mcp_env` block, named

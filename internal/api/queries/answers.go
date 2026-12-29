@@ -340,6 +340,10 @@ type Sources struct {
 	// leaves `away` out of the answer.
 	FleetNodes AwayLister
 
+	// NodeRemovals is the nodes that somebody removed, and how far each is, for the fleet view. Nil leaves
+	// `removals` out of the answer.
+	NodeRemovals RemovalLister
+
 	// NodeLooks is what goes on inside each node. Nil leaves `node_log`, `node_programs` and `node_profile` unregistered.
 	NodeLooks NodeLooks
 
@@ -1380,7 +1384,7 @@ func Register(r *Registry, s Sources) {
 		r.Register("delegated_decisions", DecidedBy(authz.ActionDelegatedRead), s.delegatedDecisions)
 	}
 	if s.Growth != nil {
-		// THE RECENT AGENT CHANGES TO THE COMPANY'S GROWTH ACCOUNTS, the
+		// WHAT AGENTS ASKED FOR AT A MODULE'S APP, the
 		// company-wide trail's question (ADR-0171).
 		r.Register("growth_changes", DecidedBy(authz.ActionAuditRead), s.growthChanges)
 	}

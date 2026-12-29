@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,25 +24,46 @@ type grokTask struct {
 // grokPlainID is an id a file can be named by: Grok's own are uuids and numbers.
 var grokPlainID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// grokLook is what still runs of tasks, the Stop's list, read against the
-// harness's records beside transcript, the main agent's: Grok cannot add to the
-// list while its agent rests in the hook, and the hook's input is never read
-// again, so a piece is gone once its own record says it ended.
-func grokLook(tasks []grokTask, transcript string) hookLook {
-	return func(context.Context) ([]heldWork, error) {
-		work := []heldWork{}
-		for _, t := range tasks {
-			if (t.Status != "" && t.Status != "running") || t.ID == "" || grokTaskEnded(t, transcript) {
-				continue
-			}
-			kind := t.Type
-			if kind != "subagent" && kind != "shell" {
-				kind = "subagent" // a kind this build does not know holds the run as a sub-agent does
-			}
-			work = append(work, heldWork{ID: t.ID, Kind: kind, Name: holdName(t.Description)})
+// grokWatch reads what a Grok Build run's main agent left running at a Stop: tasks, the
+// Stop's list, against the harness's records beside transcript, the main agent's. Grok
+// cannot add to the list while its agent rests in the hook, and the hook's input is never
+// read again, so a piece has ended once its own record says so.
+type grokWatch struct {
+	tasks      []grokTask
+	transcript string
+	notices    *grokNotices
+}
+
+func newGrokWatch(in grokHookInput, f flags) *grokWatch {
+	return &grokWatch{tasks: in.Tasks, transcript: in.Transcript, notices: newGrokNotices(f, in.Session)}
+}
+
+// look is [hookLook] over the list: a piece that ended since the Stop has not been told
+// to the agent, which rests.
+func (w *grokWatch) look(context.Context) ([]heldWork, error) {
+	work := []heldWork{}
+	for _, t := range w.tasks {
+		if (t.Status != "" && t.Status != "running") || t.ID == "" {
+			continue
 		}
-		return work, nil
+		kind := t.Type
+		if kind != "subagent" && kind != "shell" {
+			kind = "subagent" // a kind this build does not know holds the run as a sub-agent does
+		}
+		work = append(work, heldWork{ID: t.ID, Kind: kind, Name: holdName(t.Description),
+			untold: grokTaskEnded(t, w.transcript)})
 	}
+	return work, nil
+}
+
+// asked is the look of an ask, over once Grok has something to tell its agent
+// ([errHookLets]): a piece on the list ended, or a notice waits ([grokNotices]).
+func (w *grokWatch) asked(ctx context.Context) ([]heldWork, error) {
+	work, err := w.look(ctx)
+	if w.notices.wait() || slices.ContainsFunc(work, func(p heldWork) bool { return p.untold }) {
+		return nil, errHookLets
+	}
+	return work, err
 }
 
 // grokTaskEnded reports whether t's own record says it ended, measured on

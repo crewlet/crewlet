@@ -9,7 +9,7 @@
   - `internal/engine.TestADisconnectEndsAModulesSignIn`
   - `internal/api/setupapi.TestAConsentGestureIsRefusedACallerWithoutSecretsWrite`
   - `internal/fleetsecrets.TestAnOAuthGrantIsUnreachableFromTheOperatorsView`
-  - `internal/api/configapi.TestADisconnectGivesUpTheIntegrationsConsentGrant`
+  - `internal/api/configapi.TestADisconnectGivesUpTheConnectionsSignIn`
 - **Cost-when-tried:** not tried. Some vendors let nobody in but a person, AdSense and AdMob among them; without an engine-held grant, a person's token would have to be pasted, unrenewed, or put in an agent's box.
 - **Tag-status:** unreleased
 

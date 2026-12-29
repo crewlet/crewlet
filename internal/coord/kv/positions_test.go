@@ -30,19 +30,20 @@ func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 		Domains: map[string]coord.DomainPosition{}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{coord.PositionKey("node-2"), coord.CaptureStampKey("node-2"),
-		coord.AdmissionKey("node-2"), coord.RetirementKey("node-2")} {
+	every := coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Admissions: true, Removals: true}
+	for _, key := range []string{coord.PositionKey("node-2"), coord.ClockKey("node-2"), coord.CaptureStampKey("node-2"),
+		coord.AdmissionKey("node-2"), coord.NodeRemovalKey("node-2")} {
 		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
 			t.Fatal(err)
 		}
-		if nodes, err := store.NodeRecords(ctx); err == nil || !strings.Contains(err.Error(), key) {
+		if nodes, err := store.NodeRecords(ctx, every); err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("with %s unreadable the listing answers %+v, %v, want an error that names the key", key, nodes, err)
 		}
 		if err := store.positions.Delete(ctx, key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if nodes, err := store.NodeRecords(ctx); err != nil || len(nodes.Positions) != 1 {
+	if nodes, err := store.NodeRecords(ctx, every); err != nil || len(nodes.Positions) != 1 {
 		t.Errorf("with every record readable the listing answers %+v, %v, want node-1's row", nodes, err)
 	}
 }
@@ -98,7 +99,7 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 // node stamped it then, with no acknowledgement to measure a clock by, one that can't be read is replaced, and a node
 // that wrote its first since has none. Of the rows that the backup couldn't read, one written again since goes too, and
 // one that still can't be read stays, for its node. A ROW NOBODY WROTE SINCE KEEPS THE STORE'S INSTANT: a new one would say that a
-// retired node had come back.
+// removed node had come back.
 //
 // Mutations: write every row; keep the acknowledgement; drop the stamp; leave the newcomer's row, or the one written again; remove the unread.
 func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
@@ -115,10 +116,10 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 		return row
 	}
 	rows := map[string]coord.NodePositions{}
-	for _, node := range []string{"retired", "busy", "damaged"} {
+	for _, node := range []string{"removed", "busy", "damaged"} {
 		rows[coord.PositionKey(node)] = put(node, at, 3)
 	}
-	retired, _, err := store.PositionsOf(ctx, "retired")
+	removed, _, err := store.PositionsOf(ctx, "removed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,9 +153,9 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 		if !row.At.Equal(at) {
 			t.Errorf("%s's row says that its node stamped it at %v, want %v", row.NodeID, row.At, at)
 		}
-		if row.NodeID == "retired" {
-			if row.StoredAt != retired.StoredAt {
-				t.Errorf("the retired node's row is from %v, want it as it was at %v", row.StoredAt, retired.StoredAt)
+		if row.NodeID == "removed" {
+			if row.StoredAt != removed.StoredAt {
+				t.Errorf("the removed node's row is from %v, want it as it was at %v", row.StoredAt, removed.StoredAt)
 			}
 		} else if row.AckWithin != 0 {
 			t.Errorf("%s's row measures a clock: acknowledged within %v", row.NodeID, row.AckWithin)

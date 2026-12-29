@@ -971,9 +971,15 @@ type leaving struct {
 	left func() error
 }
 
-func (l leaving) Kept() objstore.Kept { return objstore.Kept{In: l.Backend} }
+func (l leaving) Kept() objstore.Kept { return objstore.Kept{In: objstore.Place{Backend: l.Backend}} }
 
-func (l leaving) Landed(context.Context, objstore.Backend) error { return l.left() }
+func (l leaving) Putting() (objstore.Place, func()) { return l.Kept().In, func() {} }
+
+func (leaving) Signed(string, time.Time) {}
+
+func (l leaving) Landed(context.Context, string) error { return l.left() }
+
+func (leaving) Moved(context.Context, objstore.Kept) (bool, error) { return false, nil }
 
 // signingBackend is the object store's twin as a bucket whose provider proved
 // direct puts: it signs a put, and a test plays the client making it.
