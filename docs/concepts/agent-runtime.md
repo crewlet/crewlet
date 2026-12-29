@@ -455,7 +455,7 @@ There is no pool of agent instances. Three structures answer the questions a poo
 
 - **Which seats exist**: the epoch's `Organization`. `Company.Seats()` lists its agent seats for placement; human seats are left out.
 - **Which seats this node runs**: the seat host (`internal/seat`), from the leases it holds. A node takes the seats that fall to it, attaches each seat's mailbox last, and releases a seat whose role an apply removed. See [Seat Ownership](seat-ownership.md).
-- **Who an event is for**: the party registry (`notify.Registry`), rebuilt on every apply, which resolves a handle, a role name, a derived agent id, an email or an external ID on any connected surface. Resolution derives from the organization, so the node that consumes a delivery can route to a seat it is not running.
+- **Who an event is for**: the party registry (`notify.Registry`), rebuilt on every apply, which resolves a handle, an email or an external ID on any connected surface. Resolution derives from the organization, so the node that consumes a delivery can route to a seat it is not running.
 
 A failure is scoped to a turn, not an instance: a phase that breaks fails that turn (see [Turn Engine](turn-engine.md)), and a seat whose acquire hook fails, or whose lease is lost while it runs, is released and not re-attempted on that node for one lease TTL, giving a peer a clear run at it ([Seat Ownership](seat-ownership.md#establishing-a-seat-and-giving-it-back)).
 

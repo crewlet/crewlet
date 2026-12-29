@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 )
@@ -30,9 +28,8 @@ type Registry struct {
 
 	// Immutable after construction. No lock guards these.
 	byHandle map[string]Party
-	byID     map[uuid.UUID]string // derived id -> handle
-	byEmail  map[string]string    // matched form (iam.NormalizeEmail) -> handle
-	parties  []Party              // org order, stable
+	byEmail  map[string]string // matched form (iam.NormalizeEmail) -> handle
+	parties  []Party           // org order, stable
 	// handles is every namespace whose ids ARE seat handles — see
 	// [NewRegistry]. A fact about the engine rather than the org, and
 	// fixed for the registry's life like the rest of this half.
@@ -88,7 +85,6 @@ type identityKey struct{ namespace, externalID string }
 func NewRegistry(o *org.Organization, lookup org.EnvLookup, handleNamespaces ...string) *Registry {
 	r := &Registry{
 		byHandle: make(map[string]Party),
-		byID:     make(map[uuid.UUID]string),
 		byEmail:  make(map[string]string),
 		handles:  make(map[string]bool, len(handleNamespaces)),
 		external: make(map[string]map[string]string),
@@ -129,11 +125,6 @@ func NewRegistry(o *org.Organization, lookup org.EnvLookup, handleNamespaces ...
 		}
 		r.byHandle[handle] = p
 		r.parties = append(r.parties, p)
-		if p.AgentID != uuid.Nil {
-			if _, dup := r.byID[p.AgentID]; !dup {
-				r.byID[p.AgentID] = handle
-			}
-		}
 		if email := iam.NormalizeEmail(role.ResolvedEmail(lookup)); email != "" {
 			if _, dup := r.byEmail[email]; !dup {
 				r.byEmail[email] = handle
@@ -142,9 +133,6 @@ func NewRegistry(o *org.Organization, lookup org.EnvLookup, handleNamespaces ...
 	}
 	return r
 }
-
-// OrgName is the company the registry answers for. Empty without an org.
-func (r *Registry) OrgName() string { return r.orgName }
 
 // Standing is the reading of the identity directory this registry's human
 // contacts were reconciled against — the zero, chart-only value until a
@@ -187,27 +175,6 @@ func (r *Registry) Withheld() []string {
 func (r *Registry) ByHandle(handle string) (Party, bool) {
 	p, ok := r.byHandle[handle]
 	return p, ok
-}
-
-// ByAgentID resolves a derived agent id to a party — the inverse of
-// [org.DeriveAgentID].
-//
-// Internal events carry an agent id rather than a handle, and every node can
-// recompute every seat's id, so this is answerable anywhere with no store.
-//
-// A human seat NEVER matches here: it has no agent id. A caller that must
-// tell "human recipient" from "unknown recipient" has to ask by handle or by
-// role, and the two answers mean different things — one is a person who will
-// reply on their own surface, the other is mail with nowhere to go.
-func (r *Registry) ByAgentID(id uuid.UUID) (Party, bool) {
-	if id == uuid.Nil {
-		return Party{}, false
-	}
-	handle, ok := r.byID[id]
-	if !ok {
-		return Party{}, false
-	}
-	return r.ByHandle(handle)
 }
 
 // ByEmail resolves an address to a party. TWO ARMS, in this order:

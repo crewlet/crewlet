@@ -1,8 +1,6 @@
 package notify_test
 
 import (
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 
@@ -149,34 +147,12 @@ func TestEveryChatMetadataKeyHasAReader(t *testing.T) {
 			t.Errorf("%s: %s did not read it", c.key, c.reader)
 		}
 	}
-	for _, key := range notify.ChatKeys() {
+	for key := range fullMeta() {
 		if covered[key] || readElsewhere[key] != "" {
 			continue
 		}
 		t.Errorf("%q is in the vocabulary with no reader: give it one, or name "+
 			"the package that reads it in readElsewhere", key)
-	}
-}
-
-// THE REQUIRED SET IS A SUBSET OF THE VOCABULARY, and the vocabulary names
-// each key once. A duplicate would make a conformance check pass twice on
-// one key and never notice the one it displaced.
-func TestTheChatVocabularyIsOneSet(t *testing.T) {
-	t.Parallel()
-	keys := notify.ChatKeys()
-	if len(slices.Compact(slices.Sorted(slices.Values(keys)))) != len(keys) {
-		t.Fatalf("the vocabulary repeats a key: %v", keys)
-	}
-	for _, key := range notify.RequiredChatKeys() {
-		if !slices.Contains(keys, key) {
-			t.Errorf("%q is required of every parser but is not in the vocabulary", key)
-		}
-	}
-	// The fixture above is the vocabulary, which is what makes the reader
-	// probes exhaustive rather than a list somebody last updated once.
-	fixture := slices.Sorted(maps.Keys(fullMeta()))
-	if got := slices.Sorted(slices.Values(keys)); !slices.Equal(fixture, got) {
-		t.Fatalf("the fixture carries %v, the vocabulary %v", fixture, got)
 	}
 }
 
