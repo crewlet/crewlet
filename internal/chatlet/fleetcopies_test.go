@@ -405,11 +405,6 @@ func (p *fleetCopies) judges(n *fleetNode, had map[string]bool, asked bool, name
 	p.returned(n)
 	for name := range p.holds(n) {
 		delete(p.given, name) // back in these rows: losing it again is a loss of its own
-		// So is what a database put back holds, and what is read from a log without the record that gave it up: whoever begins
-		// empty can take it from there.
-		if by, void := p.voided[name]; void && (!p.fresh[n.id] || !p.on(by)) {
-			delete(p.voided, name)
-		}
 		delete(p.open, name)
 	}
 	missing := p.missing(n)
@@ -460,7 +455,8 @@ func (p *fleetCopies) refusedBy(spot fleetSpot, o fleetOpenedOver) bool {
 
 // returned holds n to what was refused or given up on this log, of which n knows by the record that did it: rows never
 // hold a write that was refused, and rows that began empty none that was given up. NOT WHAT REPLACED ROWS WENT ON WITHOUT:
-// no record is void by that, and the next generation, opened from what a trimmed log holds, has it again.
+// no record is void by that, and the next generation, opened from what a trimmed log holds, has it again. NOR WHAT A LATER
+// GENERATION ON THE LOG WAS OPENED OVER: a database put back held it, and whoever begins empty takes it from there.
 func (p *fleetCopies) returned(n *fleetNode) {
 	knew := p.knows(n)
 	for name := range p.holds(n) {
@@ -474,7 +470,8 @@ func (p *fleetCopies) returned(n *fleetNode) {
 				break
 			}
 		}
-		if by, void := p.voided[name]; void && !p.without[name] && p.fresh[n.id] && p.on(by) && by.seq > spot.seq && knew[by.gen] == by.seq {
+		if by, void := p.voided[name]; void && !p.without[name] && p.fresh[n.id] && p.on(by) && by.seq > spot.seq && knew[by.gen] == by.seq &&
+			!slices.ContainsFunc(p.openers, func(o fleetOpenedOver) bool { return p.on(o.fleetSpot) && o.seq > by.seq && o.rooms[name] }) {
 			p.finds("BACK: %s began empty and holds %s, which was given up at %d", n.id, name, by.seq)
 		}
 	}
