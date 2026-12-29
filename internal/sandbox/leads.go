@@ -165,8 +165,9 @@ type LeadAnswer struct {
 	Cut   int    `json:"cut"`
 
 	// By is who answered, "" where the reply's route did not say; Label who
-	// wrote the words, as a chat reply's fence labelled them, nil for an
-	// answer by turn (ADR-0040, ADR-0068).
+	// wrote the words, as a chat reply's fence labelled them or as the
+	// delegates who denied a held call, nil for a person's answer by turn
+	// (ADR-0040, ADR-0068).
 	By    string            `json:"by"`
 	Label *provenance.Label `json:"label"`
 
