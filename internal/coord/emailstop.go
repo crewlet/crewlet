@@ -204,12 +204,13 @@ func (l EmailLosses) With(more EmailLoss) EmailLosses {
 			runs = append(runs, run)
 		}
 	}
-	l.Runs = append(runs, more)
-	slices.SortStableFunc(l.Runs, func(a, b EmailLoss) int { return a.Upto.Compare(b.Upto) })
-	if len(l.Runs) > MaxEmailLosses {
-		l.Runs[1] = l.Runs[0].with(l.Runs[1])
-		l.Runs = l.Runs[1:]
+	runs = append(runs, more)
+	slices.SortStableFunc(runs, func(a, b EmailLoss) int { return a.Upto.Compare(b.Upto) })
+	if len(runs) > MaxEmailLosses {
+		runs[1] = runs[0].with(runs[1])
+		runs = runs[1:]
 	}
+	l.Runs = runs
 	return l
 }
 
