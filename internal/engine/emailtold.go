@@ -190,8 +190,7 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	out.EmailLockOpen = told.pastLock()
 	switch {
 	case !e.mailServer():
-		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
-			"to `node.roles` in the own settings of one that has `data`, and restart it."
+		out.EmailShutFor, out.EmailShutWhy = since, EmailNoServer
 	case others.sayFor(own): // Nobody meant this one to take email. Of two that hear different things each says so in the end.
 		if others.split && since > statelog.EmailMovingAlarm {
 			out.EmailShutFor, out.EmailShutWhy = since, others.hearOtherwise()
@@ -250,7 +249,7 @@ func (p mailPeers) hearOtherwise() string {
 }
 
 func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
-	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
+	leases, said, err := e.liveStatuses(ctx, coord.NodeStatusRead{Mail: true})
 	if err != nil {
 		return mailPeers{}, err
 	}
@@ -259,7 +258,7 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 		is.there = is.there || ok && n.RunsMail()
 	}
 	leads, sure := e.email.server.ledTo(e.emailSettings().ServerName), false
-	for node, r := range coord.LiveNodeStatuses(records, leases) {
+	for node, r := range said {
 		if r.Mail == nil || node == e.selfNode() {
 			continue
 		}
