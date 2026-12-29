@@ -1134,7 +1134,7 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 		bs.publishPositions(t.Context())
 		return errors.Is(bs.Domain(worklet.Domain{}.Name()).runner.StreamIdentity(), statelog.ErrGenerationPassed)
 	})
-	rows, err := s.fleet.Positions(t.Context())
+	rows, _, err := s.fleet.ReadablePositions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

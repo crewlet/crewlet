@@ -1426,6 +1426,17 @@ func TestANodeWhoseRowCantBeReadIsRemoved(t *testing.T) {
 			readsOne(t, s.Domain(worklet.Domain{}.Name()))
 			s.publishPositions(t.Context())
 			standsX(t, n.back, e.id, false)
+			// WHAT IT HAD READ IS ON THE LOG, up to the record that this node read last: nothing is lost with it.
+			row, _, err := n.back.Fleet.PositionsOf(t.Context(), "node-x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := row.Domains[worklet.Domain{}.Name()]
+			at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
+			row.Domains[worklet.Domain{}.Name()] = at
+			if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
 			s.publishPositions(t.Context())
 			unreadRow(t, n.back, "node-x", newer)
 			knows := func(when string, want bool) {
