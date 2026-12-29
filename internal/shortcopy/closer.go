@@ -252,7 +252,7 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 		if c.group == "" || c.group != was.group {
 			continue
 		}
-		c.writes, c.keepsFor, c.dropsOnAcks, c.replaces, c.copies, c.lowered = was.writes, was.keepsFor, was.dropsOnAcks, was.replaces, was.copies, was.lowered
+		c.writes, c.keepsFor, c.dropsOnAcks, c.copies, c.lowered = was.writes, was.keepsFor, was.dropsOnAcks, was.copies, was.lowered
 		if other, mine := r.open(stream, member, now); other {
 			looked[stream] = c
 		} else if mine {
