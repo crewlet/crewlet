@@ -455,7 +455,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   // AN AGENT THAT IS OFF KEEPS ITS SCOPE, shown only where an entry of it is gone: it can't be
   // turned on again with that one. Read off what is saved too, so taking it off keeps the place.
   const showsGone = ({ lane, want, saved }: AccessRow) =>
-    !want.enabled &&
     [want.scope, saved.desired.scope].some((held) => goneWords(lane, held) !== null);
   const editsPermissions = ({ seat, lane, want }: AccessRow) =>
     !offRow(seat, want) && !readOnly && lane.levels.length === 0 && Boolean(lane.permissions);
