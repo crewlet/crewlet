@@ -259,37 +259,14 @@ func toldID(id uuid.UUID, state email.State, rewrites int) uuid.UUID {
 // OriginalPath is where, below the company's own address, people open an email as it came.
 func OriginalPath(id uuid.UUID) string { return "/email/messages/" + id.String() + "/original" }
 
-// Why is why an agent is told of an email of its own. The list is closed, since what the
-// book keeps as a reason can be the words of another mail server.
+// Why is why an agent is told of an email of its own: a word of the check that wants other ones
+// ([email.Rewrites]), or a reason of the book's own ([book.Reasons]). No other is told, since what
+// the book keeps as one can be the words of another mail server.
 type Why string
 
-// WhyAddress is an address that does not exist, WhyTried one whose mail server never took the
-// email, WhyTwice one whose server took it twice and gave no answer, WhyLeft one that was a
-// colleague's and is none's any more, WhyUnfit an email that Crewlet itself could not send, and
-// WhyUnread one that it could not read. WhyFull, WhySpam and
-// WhyUnsaid are of one of which a mail server took a copy and sent it back. Every other reason is
-// a word of the check ([email.Rewrites]), or one of the book's own.
-const (
-	WhyAddress Why = book.ReasonGone
-	WhyFull    Why = book.ReasonFull
-	WhySpam    Why = book.ReasonSpam
-	WhyUnsaid  Why = book.ReasonUnsaid
-	WhyTried   Why = book.ReasonTries
-	WhyTwice   Why = book.ReasonTwice
-	WhyLeft    Why = book.ReasonLeft
-	WhyUnfit   Why = book.ReasonUnfit
-	WhyUnread  Why = book.ReasonUnread
-	WhyStopped Why = book.ReasonStopped
-	WhySilent  Why = book.ReasonSilent
-	WhyBroken  Why = book.ReasonBroken
-	WhyDomain  Why = book.ReasonDomain
-)
-
-// Valid reports a reason of the list.
+// Valid reports one of these.
 func (w Why) Valid() bool {
-	return email.Word(w).Rewrite() ||
-		slices.Contains([]Why{WhyAddress, WhyFull, WhySpam, WhyUnsaid, WhyTried, WhyTwice, WhyLeft, WhyUnfit, WhyUnread,
-			WhyStopped, WhySilent, WhyBroken, WhyDomain}, w)
+	return email.Word(w).Rewrite() || slices.Contains(book.Reasons(true), string(w))
 }
 
 // whyOf is why m stands where it does, and nothing where that would be somebody else's words.

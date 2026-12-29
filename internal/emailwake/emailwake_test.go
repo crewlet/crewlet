@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -724,6 +725,31 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	if got := told(t, unread); !strings.Contains(got, "(What you wrote can't be read any more") ||
 		!strings.Contains(got, "- **What to do:** write the answer again") {
 		t.Errorf("an email of its own whose text can't be read is told as:\n%s", got)
+	}
+}
+
+// EVERY REASON THAT THE BOOK HAS FOR AN EMAIL OF AN AGENT'S HAS WORDS FOR IT, but for those that no
+// agent is told of. Another one says here why it has none, or gets some.
+//
+// Mutation: leave a reason out of why an email will not leave, did not arrive or may have.
+func TestEveryReasonOfTheBookHasWordsForItsAgent(t *testing.T) {
+	t.Parallel()
+	untold := map[string]string{
+		book.ReasonNotRewritten: "whoever wrote it was asked for other words and gave none, so nobody wakes them for that",
+		book.ReasonNoRoom:       "it is on its way",
+		book.ReasonNoAnswer:     "it ended with the wait for it, by what its agent said",
+		book.ReasonSentence:     "it ended with the wait for it, as the sentence went out",
+	}
+	why := func(state email.State, reason string) string {
+		m := draft(t)
+		m.State, m.Reason = state, reason
+		return lineOf(told(t, emailwake.Of(m, "Our price is 40.", "")), "- **Why:** ")
+	}
+	for _, reason := range book.Reasons(true) {
+		has := slices.ContainsFunc(emailwake.Told, func(state email.State) bool { return why(state, reason) != why(state, "450 later") })
+		if because, is := untold[reason]; has == is {
+			t.Errorf("%q has words for its agent: %t, and is none of those that need them: %q", reason, has, because)
+		}
 	}
 }
 

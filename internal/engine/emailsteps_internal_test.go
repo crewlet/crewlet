@@ -1676,7 +1676,7 @@ func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 						why = append(why, r.Why)
 					}
 				}
-				if !slices.Equal(why, []emailwake.Why{emailwake.WhyUnread}) || !maps.Equal(w.outside.arrived, map[string]int{theSentence: 1}) {
+				if !slices.Equal(why, []emailwake.Why{book.ReasonUnread}) || !maps.Equal(w.outside.arrived, map[string]int{theSentence: 1}) {
 					t.Errorf("its agent is told %q, and %v arrived, want why once, and the sentence for whoever wrote", why, w.outside.arrived)
 				}
 			})
@@ -2441,7 +2441,7 @@ func TestAChangedAddressShutsNoDoor(t *testing.T) {
 // Mutation: hand the reason on as it is, keep only the text of the answer, or log the answer.
 func TestTheirWordsReachNoAgent(t *testing.T) {
 	logs := captureLogs(t)
-	texts := []string{strangers, string(emailwake.WhyDomain), string(emailwake.WhyTried)}
+	texts := []string{strangers, book.ReasonDomain, book.ReasonTries}
 	var woken []emailwake.Request
 	var wakes []*events.Event
 	var company *Company
@@ -2630,8 +2630,8 @@ func TestWhatCanNeverArriveIsNotTriedAgain(t *testing.T) {
 		reason string
 		why    emailwake.Why
 	}{
-		"nobody can send it":          {cantLeave, book.ReasonUnfit, emailwake.WhyUnfit},
-		"nobody has the address":      {saidNoSuch, book.ReasonGone, emailwake.WhyAddress},
+		"nobody can send it":          {cantLeave, book.ReasonUnfit, book.ReasonUnfit},
+		"nobody has the address":      {saidNoSuch, book.ReasonGone, book.ReasonGone},
 		"their server wants it never": {saidNever, "554 5.7.1 (message) Not here", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -39,7 +39,7 @@ var fates = map[email.State]fate{
 		because: checked,
 		next: func(why Why, kind email.Kind) string {
 			switch {
-			case why == WhyLeft && kind != email.KindAnswer:
+			case why == book.ReasonLeft && kind != email.KindAnswer:
 				return "if somebody else looks after it now, write to them, with `to`. If not, tell whoever asked for it that " +
 					"it has not left."
 			case unchecked(why):
@@ -55,26 +55,26 @@ var fates = map[email.State]fate{
 		became: "did not arrive.",
 		because: func(why Why) string {
 			switch why {
-			case WhyAddress:
+			case book.ReasonGone:
 				return "the address does not exist."
-			case WhyFull:
+			case book.ReasonFull:
 				return "their inbox is full, so it came back."
-			case WhySpam:
+			case book.ReasonSpam:
 				return "a mail server on its way to them took it for spam, or has another rule against it."
-			case WhyUnsaid:
+			case book.ReasonUnsaid:
 				return "a mail server took it and sent it back later, and gave no reason that Crewlet can read."
-			case WhyTried:
+			case book.ReasonTries:
 				return "it was tried for days, and no mail server took it."
-			case WhyUnfit:
+			case book.ReasonUnfit:
 				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
 			return "the mail server that was to take it said no."
 		},
 		next: func(why Why, kind email.Kind) string {
 			switch why {
-			case WhyAddress:
+			case book.ReasonGone:
 				return nobodyThere(kind)
-			case WhySpam:
+			case book.ReasonSpam:
 				return "do not write the same again in other words, which makes it worse. If the work needs it, find another way." +
 					tellAsker(kind)
 			}
@@ -86,9 +86,9 @@ var fates = map[email.State]fate{
 		because: taken,
 		next: func(why Why, kind email.Kind) string {
 			switch why {
-			case WhyTwice:
+			case book.ReasonTwice:
 				return "it is not sent a third time. Do not write the same again, since they may have it twice." + tellAsker(kind)
-			case WhyAddress:
+			case book.ReasonGone:
 				return nobodyThere(kind)
 			}
 			return "it is not sent again. Do not write the same again, since they may have it." + tellAsker(kind)
@@ -117,25 +117,25 @@ func nobodyThere(kind email.Kind) string {
 func taken(why Why) string {
 	const once = "a mail server took all of it once, and gave no answer. "
 	switch why {
-	case WhyTwice:
+	case book.ReasonTwice:
 		return "the mail server it went to took all of it twice, and gave no answer."
-	case WhyTried:
+	case book.ReasonTries:
 		return once + "It was tried for days beside that, and no mail server took it."
-	case WhyAddress:
+	case book.ReasonGone:
 		return once + "Another copy was refused or came back, since the address does not exist."
-	case WhyFull:
+	case book.ReasonFull:
 		return once + "Another copy came back, since their inbox is full."
-	case WhySpam:
+	case book.ReasonSpam:
 		return once + "Another copy came back: a mail server on its way to them took it for spam, or has another rule against it."
-	case WhyUnsaid:
+	case book.ReasonUnsaid:
 		return once + "Another copy came back, and no reason was given that Crewlet can read."
-	case WhyUnfit:
+	case book.ReasonUnfit:
 		return once + "Crewlet could not send it once more as it was written."
-	case WhyLeft:
+	case book.ReasonLeft:
 		return once + "Nobody active in the company has this address any more."
-	case WhyUnread:
+	case book.ReasonUnread:
 		return once + "After that Crewlet could not read it."
-	case WhyDomain:
+	case book.ReasonDomain:
 		return once + "The company's mail domain was changed since."
 	}
 	return once + "At the next try the answer was no."
@@ -187,7 +187,7 @@ func Stopped(s email.Standing) string {
 // says.
 func unchecked(why Why) bool {
 	switch why {
-	case WhySilent, WhyBroken, WhyLeft, WhyUnread:
+	case book.ReasonSilent, book.ReasonBroken, book.ReasonLeft, book.ReasonUnread:
 		return true
 	}
 	return false
@@ -199,15 +199,15 @@ func checked(why Why) string {
 		return because
 	}
 	switch why {
-	case WhyStopped:
+	case book.ReasonStopped:
 		return "it was there for nothing but what must not leave, or did what somebody outside ordered against the company."
-	case WhySilent:
+	case book.ReasonSilent:
 		return "no check gave a word about it, and nothing leaves without one."
-	case WhyBroken:
+	case book.ReasonBroken:
 		return "it ended every server that was to check it."
-	case WhyLeft:
+	case book.ReasonLeft:
 		return "it is for a colleague, and nobody active in the company has this address any more."
-	case WhyUnread:
+	case book.ReasonUnread:
 		return "Crewlet could not read what it says, what it answers or who gets it."
 	}
 	return "it holds something that must not leave."
