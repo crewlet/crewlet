@@ -49,8 +49,11 @@ type EmailStop struct {
 	Version uint64 `json:"version"`
 }
 
-// NewEmailStop is s as an answer carries it.
-func NewEmailStop(s coord.EmailStop) EmailStop { return EmailStop{EmailStop: s, Version: s.Version} }
+// NewEmailStop is s as an answer carries it, without what only the engine reads of it.
+func NewEmailStop(s coord.EmailStop) EmailStop {
+	s.Lost = coord.EmailLoss{}
+	return EmailStop{EmailStop: s, Version: s.Version}
+}
 
 // EmailNode is one node's part in the company's email, as it says it on its status record.
 type EmailNode struct {

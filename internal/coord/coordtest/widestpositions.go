@@ -726,8 +726,9 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
+	lost := coord.EmailLoss{After: widestAt.Add(-time.Nanosecond), Upto: widestAt}
 	stop := coord.EmailStop{By: actor, ByKind: iam.ActorOperator, OperatorID: credential,
-		Reason: escaped(coord.MaxEmailStopReasonRunes), At: widestAt}
+		Reason: escaped(coord.MaxEmailStopReasonRunes), At: widestAt, Lost: lost}
 	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailStopKey(), Bound: coord.SmallValueBytes,
 		Record: stop,
 		Write: func(ctx context.Context, f coord.Fleet) error {
@@ -738,6 +739,18 @@ func WidestPositionsRecords() []PositionsWidest {
 			past := stop
 			past.Reason += "<"
 			_, _, err := f.CreateEmailStop(ctx, past)
+			return err
+		}})
+
+	losses := coord.EmailLosses{Runs: slices.Repeat([]coord.EmailLoss{lost}, coord.MaxEmailLosses)}
+	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailLossKey(), Bound: coord.SmallValueBytes,
+		Record: losses,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, err := f.SetEmailLosses(ctx, losses)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			_, err := f.SetEmailLosses(ctx, coord.EmailLosses{Runs: append(slices.Clone(losses.Runs), lost)})
 			return err
 		}})
 

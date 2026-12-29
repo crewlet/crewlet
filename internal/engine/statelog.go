@@ -269,6 +269,9 @@ type stateLog struct {
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
 
+	// lostEmail is what the log of emails lost, and whether this node writes it (lostemail.go).
+	lostEmail lostEmail
+
 	// clock is the engine's measure of this node's clock against the fleet's,
 	// which every publish records (fleetclock.go) under publishing.
 	clock *fleetClock
@@ -480,6 +483,11 @@ type applyHooks struct {
 	// this node's copy of the book of emails ([Engine.EmailBook]).
 	emailMoves *emaildomain.Moves
 
+	// readEmailStop brings this node's copy of the stop of email up to date, which each
+	// look at what the log of emails lost ends with ([stateLog.lookAt]). No batch calls
+	// it. Nil on a runtime with no copy.
+	readEmailStop func(ctx context.Context) error
+
 	// replaced is what the state log calls once its replicated estate was
 	// replaced under a running node ([stateLog.estateReplaced]), for what is
 	// derived from those rows by a forward-only walk: the chat index and the
@@ -499,6 +507,7 @@ func (e *Engine) applyHooks() applyHooks {
 		artifactDataMoved: e.artifactDataMoved,
 		chatApplied:       e.chatApplied,
 		emailMoves:        &e.emailMoves,
+		readEmailStop:     e.readEmailStop,
 		replaced:          e.estateReplaced,
 	}
 }
@@ -1299,8 +1308,8 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		// write they dropped is refused under them.
 		Voids: runner,
 		// The runner is the identity, as it is the waiter: the health refuses
-		// on exactly what the writes refuse on.
-		Identity: runner,
+		// on exactly what the writes refuse on. Emails wait for more ([emailIdentity]).
+		Identity: s.identityFor(domain, runner),
 		// Read fresh on every publish: a reanchor moves the generation under
 		// a running process, and a stale stamp would read as safely stale.
 		Generation: func() uint32 { return runner.Committed().Generation },
@@ -2782,14 +2791,16 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 // snapshotAsked tells every applier what the ask for a snapshot came to
 // ([statelog.Runner.SnapshotAsked]): an artefact covers every log, so its absence
 // keeps every passed one waiting. A donor that is not ready says nothing of a
-// fault of this node's own, which only an install ends.
+// fault of this node's own, which only an install ends; nor do rows that wait for the
+// stop of email alone, which one more ask gives up with nobody acting.
 func (s *stateLog) snapshotAsked(outcome joinOutcome, need joinNeed) {
+	kept := need.toDecide()
 	for _, running := range s.running() {
-		if outcome == joinKeptOut {
-			running.runner.SnapshotKeptOut(need.kept, need.unread)
+		if outcome == joinKeptOut && len(kept) > 0 {
+			running.runner.SnapshotKeptOut(kept, need.unread)
 			continue
 		}
-		if outcome == joinDonorUnready {
+		if outcome == joinKeptOut || outcome == joinDonorUnready {
 			running.runner.SnapshotComing()
 			continue
 		}
@@ -2988,6 +2999,10 @@ type joinNeed struct {
 	// gave no answer to the first, so kept may lack what they lost.
 	kept   []statelog.LostRows
 	unread []string
+
+	// untold is the one of kept, if any, that nobody has to decide about: what shows that the
+	// log of emails lost records, until email is stopped for it ([stateLog.emailRowsUntold]).
+	untold *statelog.LostRows
 
 	// lost is, by log, what these rows applied and the log lost from inside it since,
 	// which an artefact has to cover ([stateLog.lostInside]).
@@ -4472,6 +4487,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// Behind is read from the broker's last sequence, not the consumer's
 		// backlog: an idle node owes nothing, and a stall needs owed work.
 		stats, statsErr := running.log.Stats(ctx)
+		s.lookForLostEmail(ctx, running, rows, stats, errors.Join(rowsErr, statsErr))
 		behind := backlogOf(stats, statsErr, at.Seq, running.progress.owed())
 		if statsErr == nil {
 			// How long behind, for the request path ([runningLog.lagNanos]).
@@ -4586,6 +4602,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	switch {
 	case unpublished == nil:
 		s.clock.wrote(at)
+		s.lostEmail.wrote = row.At
 	case ctx.Err() != nil:
 		return
 	default:
