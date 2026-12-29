@@ -505,9 +505,9 @@ func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
 		{"to Eve, stopped at abuse", tom, "eve@customer.example", "abuse", []string{"From: " + toms, "To: " + eves}, signed, nil,
 			email.WordSpam, Stopped, true, "", []email.State{email.StateRefused}},
 		{"to postmaster, stopped", tom, toms, "postmaster", []string{"From: " + toms, "To: postmaster@" + domain}, signed, nil,
-			email.WordSpam, Held, false, "", []email.State{email.StateWaiting, email.StateHeld}},
+			email.WordSpam, Held, false, "", []email.State{email.StateHeld, email.StateWaiting}},
 		{"to postmaster, sent on and stopped", eve, eves, "postmaster", []string{"From: " + toms, "To: postmaster@" + domain}, signed, nil,
-			email.WordSpam, Held, false, "", []email.State{email.StateWaiting, email.StateHeld}},
+			email.WordSpam, Held, false, "", []email.State{email.StateHeld, email.StateWaiting}},
 
 		// Why it isn't a colleague's for this agent now is another question than whether they sent it here.
 		{"of a colleague to a colleague, sent on", tom, "omar@example.com", "maya", []string{"From: " + danas, "To: omar@example.com"}, signed, nil,
@@ -551,7 +551,7 @@ func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
 					t.Errorf("the book has %+v", m)
 				}
 			}
-			if !slices.Equal(states, c.states) {
+			if slices.Sort(states); !slices.Equal(states, c.states) { // two that came to be at one moment have no order
 				t.Errorf("the book has emails that are %v, want %v", states, c.states)
 			}
 		})
