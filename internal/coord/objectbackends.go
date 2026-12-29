@@ -172,8 +172,8 @@ func ObjectBackendsStandKey() string {
 	return DocumentKey(ObjectBackendsStandClass, objectBackendsEntry)
 }
 
-// ObjectStores is what the whole fleet has to agree on about the object store (ADR-0026): where its files are, and
-// what its collector last found.
+// ObjectStores is what the whole fleet has to agree on about the object store (ADR-0026): where its files are, which
+// marks its collectors left there, and what they last found.
 //
 // No lock (ADR-0027): an object's key is minted for its one upload, so no writer re-uses an object the collector
 // could be deleting.
@@ -197,6 +197,13 @@ type ObjectStores interface {
 	// answered by a member that lost the others and has not heard of a later record: the object would be named, and
 	// be in a backend that nobody looks into any more.
 	ObjectBackendsStand(ctx context.Context, version uint64) (bool, error)
+
+	// CollectorMarks reads which marks the company's own collectors left: a record for each object store that they ever left
+	// one in.
+	CollectorMarks(ctx context.Context) ([]CollectorMarks, error)
+
+	// SetCollectorMarks writes m as that of its store, as [ObjectStores.SetObjectBackends] does its record.
+	SetCollectorMarks(ctx context.Context, m CollectorMarks) (CollectorMarks, bool, error)
 
 	// RecordObjectCollection stores what the collector last found, an
 	// opaque value its owner (internal/engine) encodes, replacing the last

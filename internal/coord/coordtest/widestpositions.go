@@ -845,6 +845,25 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
+	// AS MANY MARKS AS A RECORD KEEPS, in a store with the longest name.
+	marks := coord.CollectorMarks{Store: escaped(coord.MaxObjectBackendBytes / 6), Marks: make([]uuid.UUID, coord.MaxCollectorMarks)}
+	for i := range marks.Marks {
+		marks.Marks[i] = uuid.New()
+	}
+	add(PositionsWidest{Class: coord.CollectorMarksClass, Key: coord.CollectorMarksKey(coord.CollectorMarksEntry(marks.Store)),
+		Bound: coord.SmallValueBytes, Record: marks,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetCollectorMarks(ctx, marks)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := marks
+			past.Marks = append(slices.Clone(marks.Marks), uuid.New())
+			_, _, err := f.SetCollectorMarks(ctx, past)
+			return err
+		},
+	})
+
 	series := coord.UsageTotalsSeries{
 		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},
 		Epoch:  coord.UsageTotalsMark{Value: plain(coord.MaxUsageTotalsEpoch), MintedAt: widestAt},
