@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/events/types"
 )
 
 // The two errors every part of the engine that carries an email knows.
@@ -373,6 +374,10 @@ type Message struct {
 	Kind   Kind
 	State  State
 	Party  Party
+	// For is whom the turn worked for that wrote an email which answers none, within what it held:
+	// the agent's own seat where nobody had asked for it. What becomes of the email is told for them.
+	// It is nil of every other email.
+	For *types.WorkingFor
 	// Return is the return address of an email of ours.
 	Return             mailtext.Address
 	Subject, MessageID string   `untrusted:"name"`
@@ -458,8 +463,10 @@ type Draft struct {
 	Another, Again bool
 	Agent          string
 	Subject        string
-	// To is whom it goes to where it answers nobody.
+	// To is whom it goes to where it answers nobody, and For whom the turn works for that writes it
+	// ([Message.For]).
 	To   Party
+	For  *types.WorkingFor
 	Body Body
 	// Size is the Body's where that is left out ([Draft.Unread]).
 	Size int64
