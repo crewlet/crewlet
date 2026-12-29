@@ -122,6 +122,7 @@ import {
   drawnPage,
   pageAt,
   PUBLIC_HOSTS,
+  standsBelow,
   type LinkedApp,
   type ReferenceSign,
 } from "./codeHosts.ts";
@@ -659,10 +660,18 @@ function hostAndPath(app: LinkedApp | null, url: URL): LinkDescription {
 /**
  * A page of a code host's, the company's own before the public ones: the
  * reference it is, linked where the repository is the company's
- * (`lib/codeHosts.ts`), and its host and path where it is any other page there.
+ * (`lib/codeHosts.ts`), and its host and path where it is any other page there,
+ * or one of an app that stands below the code host ([standsBelow]).
  */
 function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | null {
-  const all = [...codeHosts(hosts), ...PUBLIC_HOSTS];
+  const company = hosts.flatMap((row) =>
+    codeHosts([row]).map((host) => {
+      const others = hosts.filter((h) => h !== row);
+      return { host, below: standsBelow(url, host.url, others, host.owners) };
+    }),
+  );
+  const own = company.flatMap(({ host, below }) => (below === null ? [host] : []));
+  const all = [...own, ...PUBLIC_HOSTS];
   for (const host of all) {
     const page = pageAt(host, url);
     if (page === null) continue;
@@ -676,7 +685,9 @@ function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | n
     };
   }
   const at = all.find((host) => under(url, host.url) !== null);
-  return at === undefined ? null : hostAndPath(at.app, url);
+  if (at !== undefined) return hostAndPath(at.app, url);
+  const app = company.find(({ below }) => below !== null)?.below?.app;
+  return app ? hostAndPath({ name: app.title, vendor: null, logo: app.logo }, url) : null;
 }
 
 const SLACK: LinkedApp = { name: "Slack", vendor: "slack" };
