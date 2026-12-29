@@ -161,6 +161,8 @@ func (e *emailTrail) happened(turn *trailTurn) []*events.Event {
 			ConversationKey: turn.conversation, LaunchID: turn.launch}, trace),
 		events.New(types.AgentPhaseCompleted{Agent: agent, RoleName: "CTO", TurnID: turn.id, Phase: types.PhaseExecute, Trigger: trigger,
 			SystemPrompt: w, UserPrompt: w, Response: w, ToolExecutions: calls, StartedAt: started}, trace),
+		events.New(types.AgentTurnStopped{Agent: agent, AgentHandle: "cto", RoleName: "CTO", TurnID: turn.id, StoppedBy: "boss",
+			StoppedByKind: "human", Reason: w}, trace),
 		events.New(types.AgentTurnCompleted{Agent: agent, RoleName: "CTO", TurnID: turn.id, Trigger: trigger, Prompt: w, Response: w,
 			ToolExecutions: calls, Decision: "done"}, trace),
 		events.New(types.TurnCompleted{Agent: agent, AgentHandle: "cto", RoleName: "CTO", TurnID: turn.id, StartedAt: started, EndedAt: time.Now().UTC(),
@@ -376,8 +378,8 @@ var unasked = map[string][]string{
 		"diagnostics_insights", "engine_errors", "issue_reports", "node_log"},
 	"what the Advisor found, which reads the trail as the engine and so without these words: its steps are TestTheAdvisorsStepsLeaveOutAnEmailsWords'": {
 		"advisor_"},
-	"what an agent asked a delegate to approve":        {"delegated_"},
-	"what the agent noted for itself in its own files": {"seat_harness_"},
+	"a server command, a merge or a deploy that a delegate decided, in the access log": {"delegated_"},
+	"what the agent noted for itself in its own files":                                 {"seat_harness_"},
 }
 
 // everyReadThereIs is asked and every other read there is: each question that is registered, whatever source it needs,
