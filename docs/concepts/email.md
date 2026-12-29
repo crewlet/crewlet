@@ -59,9 +59,11 @@ So a colleague's own email counts as an outsider's where the agent is only in `B
 - A server that the SPF entry of their domain lists brought it, with their own return address. That covers an agent in `Bcc`. With another return address such a server shows nothing: a mail service sends the email of one customer on for another.
 - `To` or `Cc` names an address at one of the company's own domains, on a line that counts by the rule above. Where both lines count and name more than 100 together, Crewlet reads no further and takes it to be so. A line that no program can read names nobody but the address in angle brackets that it ends in: whoever gets an email chooses the name and the address that stand there for them.
 
-The checks read a stray like any other email, and its agent may answer it. But Crewlet itself never writes to its writer, who may not know that the company exists. A stray is a [conversation](conversation-sessions.md) of its own, and the checks read it as one, so what becomes of it changes nothing for what its writer did send here. Of all strays together [ten a day](#limits-that-always-hold) are taken.
+The checks read a stray like any other email, and its agent may answer it. But Crewlet itself never writes to its writer, who may not know that the company exists. A stray is a [conversation](conversation-sessions.md) of its own, and the checks read it as one, so what becomes of it changes nothing for what its writer did send here.
 
 **That has a price.** Some who did write to the company hear nothing if no agent answers: their email came through an address that sends it on to an agent, and that address is at a domain that is none of the company's own, or stands in a `Cc` that no signature covers while one covers `To`, as from iCloud.
+
+**All strays together share [ten a day](#limits-that-always-hold).** They are one pot, so one sender can use them up for all, and what comes after them is told to come again the next day. Another domain of the company's counts as its own once one of its active people has an address there, and what is written to that domain is no stray then.
 
 **A copy can still pass for an email to the company.** Where the writer's mail service signs no `To`, as Microsoft 365 doesn't, whoever has the email can write one of the company's addresses there. And a server that the writer's SPF entry lists can keep their return address when it sends an email on.
 
@@ -419,7 +421,7 @@ These come on top of the budgets and are no settings.
 |---|---|
 | One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one, and at Gmail so is every way to set the dots |
 | The outsiders at one domain together | 10 emails a day from writers no agent has answered yet. From the others a fifth of what the company may receive or send in a day, whichever is less, and never under 10 |
-| All [strays](#who-wrote) together, whichever domains they are from | 10 emails a day |
+| All [strays](#who-wrote) together, whichever domains they are from | 10 emails a day. They are one pot, so one sender can use them up for all |
 | All outsiders together | three quarters of each budget, and writers no agent has answered yet half |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
