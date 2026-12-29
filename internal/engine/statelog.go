@@ -245,8 +245,8 @@ type stateLog struct {
 	// that says so once the database under it was replaced.
 	stood map[string]coord.StoodIn
 
-	// unjudged is the logs that the last beat got no full answer of, under publishing ([stateLog.sayUnjudged]).
-	unjudged string
+	// unanswered is the logs that the last beat got no full answer of, under publishing ([stateLog.sayUnanswered]).
+	unanswered string
 
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
@@ -392,6 +392,10 @@ type stateLog struct {
 	rejoining   bool
 	rejoinAfter time.Time
 	rejoinPause time.Duration
+	// unaskedOver is the log that last kept a rejoin from asking anybody, "" for none since one asked,
+	// and unaskedSaid when that was said.
+	unaskedOver string
+	unaskedSaid time.Time
 
 	// tailHoldEvery is how often the join's pin on the replay tail is
 	// renewed: [statelog.TrimHoldHeartbeat], set once at start. A field so
@@ -554,9 +558,19 @@ var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
 var errKeptOut = errors.New("engine: this node's rows hold records no other node is known " +
 	"to hold, which a peer's snapshot would replace")
 
-// errFleetUnasked reports a runtime join that ended before it asked anybody or stopped anything:
-// a log gave no answer ([Engine.rejoin]). The next heartbeat tries again.
-var errFleetUnasked = errors.New("engine: the fleet was not asked for a snapshot")
+// fleetUnasked is a runtime join that ended before it asked anybody or stopped anything: domain's
+// log gave no answer, err saying why ([Engine.rejoin]). The next heartbeat tries again.
+type fleetUnasked struct {
+	domain string
+	err    error
+}
+
+func (e *fleetUnasked) Error() string {
+	return fmt.Sprintf("engine: the fleet was not asked for a snapshot: what to ask for turns on every log, "+
+		"and that of %s couldn't be read: %v", e.domain, e.err)
+}
+
+func (e *fleetUnasked) Unwrap() error { return e.err }
 
 // estate is the replicated estate's file as the runtime hands it to the
 // framework and domains: resolved through this node's handle on every call,
@@ -2685,8 +2699,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	for i, look := range looksAt(ctx, held, nil) {
 		if look.err != nil {
 			s.snapshotUnasked()
-			return fmt.Errorf("%w: what to ask for turns on every log, and that of %s couldn't be read: %w",
-				errFleetUnasked, held[i].domain.Name(), look.err)
+			return &fleetUnasked{domain: held[i].domain.Name(), err: look.err}
 		}
 	}
 	log.WarnContext(ctx, "statelog_rejoin_started", "node", s.nodeID,
@@ -2893,7 +2906,7 @@ func (s *stateLog) tellLost(why error) {
 // opens the node serves no replicated read; a reopen moves no schedule. Asking
 // the fleet costs an offer window of refusals and maybe a whole transfer, so
 // it runs one attempt at a time and every failed ask widens the interval, but
-// one that ended before anybody was asked ([errFleetUnasked]): the next beat
+// one that ended before anybody was asked ([fleetUnasked]): the next beat
 // tries again, or a node would come back minutes after its logs do. A
 // lost estate is logged at ERROR, naming the file, as the one outcome an
 // operator may fix by hand.
@@ -2929,6 +2942,9 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		s.rejoinMu.Lock()
 		defer s.rejoinMu.Unlock()
 		s.rejoining = false
+		if asked && !errors.As(err, new(*fleetUnasked)) {
+			s.unaskedOver = "" // The logs answered, so the next to say nothing is news.
+		}
 		if err == nil {
 			if asked {
 				s.rejoinPause = 0
@@ -2938,8 +2954,8 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		if s.run.Err() != nil {
 			return
 		}
-		unasked := errors.Is(err, errFleetUnasked)
-		if asked && !unasked {
+		var unasked *fleetUnasked
+		if asked && !errors.As(err, &unasked) {
 			if s.rejoinPause == 0 {
 				s.rejoinPause = statelog.PositionHeartbeat
 			} else {
@@ -2961,7 +2977,13 @@ func (s *stateLog) requestRejoin(now time.Time) {
 			return
 		}
 		retry := s.rejoinPause
-		if unasked {
+		if unasked != nil {
+			// SAID AS IT BEGINS, and as another log keeps it from asking, else no more often than an ask that
+			// goes on failing: this is tried at every heartbeat, for as long as the log says nothing.
+			if unasked.domain == s.unaskedOver && time.Since(s.unaskedSaid) < RejoinRetryCeiling {
+				return
+			}
+			s.unaskedOver, s.unaskedSaid = unasked.domain, time.Now()
 			retry = statelog.PositionHeartbeat
 		}
 		log.WarnContext(s.run, "statelog_rejoin_deferred",
@@ -4438,14 +4460,14 @@ func (s *stateLog) publish(ctx context.Context) {
 	s.clock.observe(own, peers, true, readFailure(rowsErr))
 	found := s.beatsOn(asking, held, looks, beatReading{at: row.At, rows: rows, rowsErr: rowsErr, floors: floors})
 	below := false
-	var unjudged []string
+	var unanswered []string
 	for i, running := range held {
 		name, of := running.domain.Name(), found[i]
 		if ctx.Err() == nil {
 			s.sayUnread(ctx, running, of)
 		}
-		if of.unjudged {
-			unjudged = append(unjudged, name)
+		if of.unanswered {
+			unanswered = append(unanswered, name)
 		}
 		// ON EVERY BEAT until it runs, and not through the join: that asks the
 		// fleet for a snapshot nobody needs here, and waits out its pause first.
@@ -4462,7 +4484,7 @@ func (s *stateLog) publish(ctx context.Context) {
 		row.Domains[name] = of.pos
 	}
 	if ctx.Err() == nil {
-		s.sayUnjudged(ctx, strings.Join(unjudged, ", "))
+		s.sayUnanswered(ctx, strings.Join(unanswered, ", "))
 	}
 	// AND WHILE NO DATABASE IS OPEN, whatever the logs say: a join that lost it may have
 	// run on a verdict lifted since, and nothing else would open it again.
