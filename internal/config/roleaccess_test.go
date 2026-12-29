@@ -21,7 +21,7 @@ func TestASeatAccessBlockIsHeldToItsTerms(t *testing.T) {
 		{"a level the integration has not",
 			"handle: sre, integrations: {ssh: {enabled: false, level: root}}", "roles[0].integrations.ssh.level", ErrUnknownValue},
 		{"a server the company does not have",
-			"handle: sre, integrations: {ssh: {enabled: false, hosts: [web]}}", "roles[0].integrations.ssh.hosts[0]", ErrUnknownValue},
+			"handle: sre, integrations: {ssh: {enabled: true, hosts: [web]}}", "roles[0].integrations.ssh.hosts[0]", ErrUnknownValue},
 		{"a block on a human seat",
 			"handle: sre, kind: human, integrations: {ssh: {enabled: false}}", "roles[0].integrations.ssh", ErrConflict},
 	} {
