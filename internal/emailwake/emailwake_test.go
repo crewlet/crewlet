@@ -615,7 +615,7 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 					t.Errorf("%s, %s: the agent is not told %q:\n%s", state, reason, line, before)
 				}
 			}
-			for _, line := range []string{"nobody in the company asked", "/original"} {
+			for _, line := range []string{"nobody in the company asked", "hoever asked", "/original"} {
 				if strings.Contains(before, line) {
 					t.Errorf("%s, %s: of its own email the agent is told %q:\n%s", state, reason, line, before)
 				}
@@ -828,7 +828,9 @@ func TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt(t *testing.T) {
 		"no such address":                {email.StateUndelivered, book.ReasonGone, false, true, "Look for the right one, and write there with `to`."},
 		"no such address of a colleague": {email.StateUndelivered, book.ReasonGone, true, true, "Look for the right one, and write there with `to`."},
 		"the colleague has left":         {email.StateStopped, book.ReasonLeft, true, true, "if somebody else looks after it now, write to them, with `to`."},
-		"may have arrived":               {email.StateUnsure, "", false, false, "it is not sent a third time."},
+		"their inbox is full":            {email.StateUndelivered, book.ReasonFull, false, true, "it is not sent again."},
+		"it is taken for spam":           {email.StateUndelivered, book.ReasonSpam, true, true, "find another way."},
+		"may have arrived":               {email.StateUnsure, "", false, true, "it is not sent a third time."},
 	} {
 		m := first(t)
 		m.State, m.Reason, m.Subject = c.state, c.why, "Parts\n- **To:** all"
