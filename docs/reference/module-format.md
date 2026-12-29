@@ -36,7 +36,7 @@ A text may hold places in braces, which the engine fills: `Bearer {agent.token}`
 - **A secret stands only in an `auth`, in a webhook's `proof` and in the agent's own `box`.** Everywhere else it is refused, so what a module does with a credential is read in three places.
 - **A header, query value, form field or JSON key whose whole value is a place with nothing in it is left out** of what is sent. A place that may have no value can't stand beside other text.
 - **A list stands alone**, in a query, a form or a JSON body.
-- **An option's further value** is `{company.<setting>.<name>}`, and one part of a credential of several values `{agent.<kept>.<part>}`.
+- **An option's further value** is `{company.<setting>.<name>}`, in `hosts` and addresses too. For `plan: {kind: choice, options: [{value: free, label: Free, with: {host: api-free}}, …]}`, the host is `"{company.plan.host}.example.com"`. Every option needs that value. And one part of a credential of several values `{agent.<kept>.<part>}`.
 
 ### Paths
 
@@ -47,11 +47,12 @@ A path says where a value stands in a message, which is a delivery to the webhoo
 | `a.b` | A key in an object |
 | `a["x.y"]` | A key with other characters |
 | `a[0]`, `a[]` | One item of a list, and all of them |
+| `a[].id`, `[].id` | That key of each item, as a list. A message that is itself a list begins with `[]` |
 | `header.X-Event`, `query.token` | A header or a query value of what carried the message |
 | `body.header` | A key that the message itself calls `header` or `query` |
 | `fetched.<name>` | What the program [looked up](#events) for the delivery |
 
-A path has at most 16 steps.
+A path has at most 16 steps. It begins with its first key, never with `$`.
 
 ### Values
 
@@ -219,7 +220,7 @@ A **run** sets the vendor up to trust a key of the company's own. The person see
 | `issued` | | A request that fetches it while an agent works |
 | `sign_in` | | A person of the company signs in for it. The company's alone, and one for a connection |
 | `by` | | `program`, where a request of the program's brings it |
-| `once` | | `true` for a secret the program brings for an agent and the vendor gives out a single time |
+| `once` | | The agent's alone: `true` for a secret the program brings and the vendor gives out a single time, so that turning the agent off doesn't forget it |
 
 A value with none of these is filled by a `check` or a handshake. Of a key pair, the halves to show are `{company.<name>.<part>}`.
 
@@ -257,7 +258,7 @@ A value with none of these is filled by a `check` or a handshake. Of a key pair,
 | `keeps` | | Kept values to fill, each by a path into the answer |
 | `expires` | | The path to when the credential ends. A person is told before |
 | `account` | | The agent's alone: who the credential is at the vendor |
-| `level` | | The agent's alone: the path to what the account may do, in the vendor's words |
+| `level` | | The agent's alone: the path to what the account may do, in the vendor's words. *Needed* where the agent has `levels` and a person makes the account |
 | `by` | | `program`, in place of all of these. Beside it only `account: {shared: true}` may stand |
 
 An **account** is what the engine knows an agent's own acts by, so a module that wakes agents needs it:
@@ -287,7 +288,7 @@ An **account** is what the engine knows an agent's own acts by, so a module that
 |---|---|---|
 | `by` | | `program`, where it makes and changes the accounts. Left out, a person does |
 | `company` | | Where an agent may also [work as the company](#working-as-the-company): `default`, where it does until somebody gives it an account of its own, or `allowed`, where it has its own until somebody chooses the company's. Needs `by: program` |
-| `levels` | | At most 12, least first: an agent without one has the first. `program` for the vendor's own, which it lists |
+| `levels` | | At most 12, least first: an agent without one has the first. `program` for the vendor's own, which it lists. Where a person makes the account, they need [`check.level`](#check) |
 | `permissions` | | In place of levels: what an agent is given one by one. Needs `by: program` |
 | `always` | | What the vendor puts into every credential beside those: `{metadata: read}` |
 | `scope` | | What an agent may be narrowed to |
@@ -304,9 +305,9 @@ A **level**:
 | `value`, `label` | *needed* | Its name, and what a person reads |
 | `note` | | What it allows, at most 160 |
 | `administers` | | `true` for one that administers the account there: whoever gives it signs in again |
-| `permissions` | | What to tick at the vendor, beside what the level before it has. For a person who makes the account |
+| `permissions` | | One or a list: what to tick at the vendor, beside what the level before it has. For a person who makes the account |
 | `scopes` | | What the company's [sign-in](#kept-values) needs for it, all of it |
-| `is` | | One or a list: what the vendor calls it, where `check.level` reads. Left out, its `value` |
+| `is` | | One or a list: what the vendor calls it, where `check.level` reads. Left out, its `value`. An account with a role that no level lists still works, and the agent's row says that its role is none of these |
 
 A **permission** given one by one, under the name the vendor's API has for it:
 
@@ -394,7 +395,7 @@ A request has one address, under its method:
 | Key | | What it holds |
 |---|---|---|
 | `get`, `head`, `post`, `put`, `patch`, `delete` | one *needed* | The address, `https://` and one of `hosts` |
-| `as` | | The [auth](#auth) it goes out as. Left out: `company` for the company's half, `agent` for an agent's. `nobody` for no credential |
+| `as` | | The [auth](#auth) it goes out as. Left out: `company` for the company's half and a check, `agent` for the agent's half and a tool. `nobody` for no credential |
 | `headers`, `query` | | Fields by name, at most 40 |
 | `json`, `form`, `text` | | The body, one of the three. JSON is at most 12 deep |
 | `writes` | | Whether it changes something at the vendor. Left out: false for GET and HEAD, true for the rest |
@@ -440,7 +441,7 @@ By name, at most 12: what the engine adds to a request on its way out.
 
 ### Answers
 
-How the vendor says something else than HTTP does: 401 is refused, 403 forbidden, 404 and 410 gone, 429 busy, any 5xx down, and any other 4xx wrong.
+How the vendor says something else than HTTP does: 401 is refused, 403 forbidden, 404 and 410 gone, 429 busy, any 5xx down, and any other 4xx wrong. The first two are not the same to a person: for *refused* they are asked for a new credential, and for *forbidden* to give the one there more rights. So write a rule where the vendor mixes them up.
 
 | Key | What it holds |
 |---|---|
@@ -472,7 +473,7 @@ How the vendor says something else than HTTP does: 401 is refused, 403 forbidden
 | `secret` | *needed* | The place of the secret. With two addresses, under the name of each |
 | `header` | | Where the signature or the token stands |
 | `query` | | Where a token stands instead |
-| `part` | | One entry of a header written as a list, `t=…,v1=…` |
+| `part` | | One entry of a header written as a list, `t=…,v1=…`. Of several with that name, one that is right is enough |
 | `hash`, `value`, `signs` | | As in an [HMAC](#hmac). `signs` names `{body}`, and may name `{time}`, `{address}` and `{header.<name>}` |
 | `time` | | When it was signed: `header` or `part`, and `within`, how old one may be, `1m` to `1h` (*needed*). Goes with `{time}` in `signs` |
 
@@ -498,13 +499,13 @@ A **handshake** is answered and never read as an event:
 | `did` | *needed* | What happened, a sentence of the module's own, at most 200. No place may stand in it |
 | `do` | | What to do about it, the same way, at most 600 |
 | `for` | *needed* | Whom it wakes: one or a list of at most 12. An event that only `tells` has none |
-| `by` | with `for` | A *value*: the account that acted, or `nobody`. Where an account is an id that says nothing to a reader, it is `account`, the same *value*, beside `name`, a *value* for what its owner goes by. An agent is told who acted: a colleague as the company knows them, and anybody else by that name, as somebody the company doesn't know |
+| `by` | with `for` | A *value*: the account that acted, or `nobody`. Where an account is an id that says nothing to a reader, it is `account`, the same *value*, beside `name`, a *value* for what its owner goes by. An agent is told who acted: a colleague as the company knows them, and anybody else by that name, as somebody the company doesn't know. Where the message has nothing there, somebody unknown acted, and the event wakes all the same |
 | `about` | with `for` | A *value*: what it belongs to. Events about one thing are handled together. Not beside `chat` |
 | `title`, `link` | | *Values* |
 | `text`, `writer` | | *Values*: what somebody wrote, and who |
 | `whole` | | `true` where `text` is all of the thing's text again |
 | `comment` | | `true` where somebody has just written `text` and nothing else happened, or what they wrote it on: `part`, a *value* such as `"{file}:{line}"`, and `unnamed`, a condition for one that is on a part the delivery doesn't name. A run at work gets a comment as its writer's own words, and any other event as something that happened. Whoever acted is the writer, so `writer` can be left out. One that another account wrote, or that has no words, is told as an event, with what it is on. Needs `for`, `text` and an account in `by`. Not beside `whole`, `commit` or `chat`, whose messages are comments already |
-| `facts` | | Short pairs shown with it, at most 12. Not beside `chat` |
+| `facts` | | Short pairs shown with it, a *value* by its label, at most 12: `{Priority: ticket.priority}`. Not beside `chat` |
 | `commit` | | A *value*: the whole id of the commit it is about, such as the one that a failed check ran on. Of an agent's runs at work, the one that made that commit is told of the event. It is shown as the fact `Commit`. Only with `for`, and not beside `chat` |
 | `work` | | The item it is about: `id` (*needed*), `key` and `project`, all *values* |
 | `chat` | | Where a message stands in the company's chat: `channel` and `message` (*needed*), `thread`, all *values*, and `direct`, `true` for one only its readers see. Needs the job [`chat`](#jobs) |
@@ -544,7 +545,7 @@ By name, at most 64. An agent calls one as `<connection>_<name>`, which may have
 | `args` | | What the agent says, by name |
 | a [request](#requests) | or `by` | What is sent |
 | `by` | | `program`, which answers in place of a request. `writes` is then *needed*, unless it `asks` |
-| `answer` | | What the agent reads of the answer: paths by name. Left out, all of it |
+| `answer` | | What the agent reads of the answer: paths by name. Left out, all of it. `{names: "items[].name", ids: "items[].id"}` gives two lists in one order, and `{items: items}` the items whole |
 | `from` | | The least level that has it |
 | `asks` | | That an administrator allows each call first |
 
@@ -552,9 +553,9 @@ An **argument**:
 
 | Key | | What it holds |
 |---|---|---|
-| `about` | *needed* | At most 300 |
+| `about` | *needed* | At most 300. An argument that the request doesn't use is refused |
 | `kind` | | `text` (left out), `number`, `toggle`, `list`, `file` or `files`. A file needs `by: program` and `asks` |
-| `options` | | What a text may be |
+| `options` | | What a text may be, as a list of words |
 | `optional` | | `true` where the agent may leave it out |
 
 **`asks`**:
@@ -666,12 +667,12 @@ At least one of:
 
 ## Program
 
-The package's WebAssembly program, `module.wasm`. What it is asked stands where that is needed, as `by: program`, and the engine asks it nothing else. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has each question and its answer.
+The package's WebAssembly program, `module.wasm`: a command for WASI preview 1, which imports nothing else and exports `_start` and its memory. What it is asked stands where that is needed, as `by: program`, and the engine asks it nothing else. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has each question and its answer.
 
 | Key | | What it holds |
 |---|---|---|
 | `protocol` | *needed* | `1`. Not in a product's file |
-| `reads` | | Requests that change nothing though they are no GET, at most 64. Where the program may only look, it sends these, GET and HEAD |
+| `reads` | | Requests that change nothing at the vendor though they are no GET, at most 64. A write doesn't belong here: it would go out without anybody being asked. Where the program may only look, it sends these, GET and HEAD |
 | `looks_as` | | `agents`, at a vendor where the company has no account of its own: checks, the atlas and what may be offered are then read as the agents that are on |
 
 An entry of **`reads`** has an address under its method, without a query. `*` stands for any one part of the path, and `*:search` for any with that verb. Beside it may stand:
