@@ -214,8 +214,9 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"again. Nothing was scheduled.", tool, followUpFaults(faults))), nil
 	}
 	// A PERSON'S WORD TO THIS RUN GOES ALONG with one that fires once, as "Yes, but on Monday" asks. It was for
-	// one email, and a recurrence goes on for weeks.
-	if ceiling.WordsOf != "" && n.Cron == "" {
+	// one email, and a recurrence goes on for weeks. In the conversation of the very outsider it has nothing to
+	// say: whatever anybody writes, work there writes to nobody else ([sendEmail.whom]).
+	if ceiling.WordsOf != "" && ceiling.WordsOf != turn.ConversationKey && n.Cron == "" {
 		if n.Asked.Freed, err = t.said.free(ctx, turn, ceiling); err != nil {
 			return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was scheduled."), nil
 		}

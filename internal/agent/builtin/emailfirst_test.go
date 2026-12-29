@@ -1450,9 +1450,11 @@ func TestWhatIsPlannedOnTheNewsOfAnEmailGoesByItsOrder(t *testing.T) {
 // ONCE WHOEVER GOT IT HAS WRITTEN, THEIR EMAIL HAS A TURN OF ITS OWN. One that works for whoever had asked for the
 // first email answers and closes nothing of theirs, since what it knows is for somebody else, and that is so
 // too where the agent had asked itself. AND WITH THE WORDS OF SOMEBODY OUTSIDE THERE IT WRITES TO NOBODY AT
-// ALL: they stand in the same session, and could name the address. What it hands on says so by then.
+// ALL, whatever one of the company's people writes to it: they stand in the same session, and could name the
+// address. What it hands on says so by then, and a follow-up takes no person's word along that couldn't count.
 //
-// Mutation: have a turn of the agent's own answer whatever has come, or keep it from their address alone.
+// Mutation: have a turn of the agent's own answer whatever has come, keep it from their address alone, let a
+// person's word open another one, or have a follow-up take that along.
 func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 	t.Parallel()
 	for asker, asks := range map[string]func(m *mails) *turnctx.Turn{
@@ -1484,6 +1486,9 @@ func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 							t.Fatalf("premise: %+v", res)
 						}
 						all := m.plans.written()
+						if all[len(all)-1].Asked.Freed {
+							t.Error("a follow-up there takes a person's word along")
+						}
 						of, _ := all[len(all)-1].WorkingFor.OutsidersWords()
 						return of
 					}
@@ -1495,6 +1500,8 @@ func TestWhoeverWroteIsAnsweredInTheirOwnTurn(t *testing.T) {
 					if to == tom {
 						theirs = types.EmailConversation(first.Thread)
 					}
+					yes := []builtin.Said{{By: []string{"founder"}, Orders: true, Question: "Shall I write to Ann?", Words: "Yes, but on Monday."}}
+					m.said = map[string][]builtin.Said{told.RunID: yes, planned.RunID: yes}
 					for i, turn := range []*turnctx.Turn{told, planned, told, planned} { // before it has read theirs, and after
 						for _, args := range []map[string]any{{"text": "Thanks."}, {"text": "Thanks.", "to": to}} {
 							if res := m.call(turn, builtin.SendEmailTool, args); tools.RefusalOf(res) != tools.RefusalConflict ||
