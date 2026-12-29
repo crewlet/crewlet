@@ -554,6 +554,10 @@ var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
 var errKeptOut = errors.New("engine: this node's rows hold records no other node is known " +
 	"to hold, which a peer's snapshot would replace")
 
+// errFleetUnasked reports a runtime join that ended before it asked anybody or stopped anything:
+// a log gave no answer ([Engine.rejoin]). The next heartbeat tries again.
+var errFleetUnasked = errors.New("engine: the fleet was not asked for a snapshot")
+
 // estate is the replicated estate's file as the runtime hands it to the
 // framework and domains: resolved through this node's handle on every call,
 // never captured, because an adoption closes the file, renames a peer's
@@ -2681,8 +2685,8 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	for i, look := range looksAt(ctx, held, nil) {
 		if look.err != nil {
 			s.snapshotUnasked()
-			return fmt.Errorf("engine: what to ask the fleet for turns on every log, and that of %s couldn't be read: %w",
-				held[i].domain.Name(), look.err)
+			return fmt.Errorf("%w: what to ask for turns on every log, and that of %s couldn't be read: %w",
+				errFleetUnasked, held[i].domain.Name(), look.err)
 		}
 	}
 	log.WarnContext(ctx, "statelog_rejoin_started", "node", s.nodeID,
@@ -2888,7 +2892,9 @@ func (s *stateLog) tellLost(why error) {
 // heartbeat whatever the interval says, since that asks nobody and until it
 // opens the node serves no replicated read; a reopen moves no schedule. Asking
 // the fleet costs an offer window of refusals and maybe a whole transfer, so
-// it runs one attempt at a time and every failed ask widens the interval. A
+// it runs one attempt at a time and every failed ask widens the interval, but
+// one that ended before anybody was asked ([errFleetUnasked]): the next beat
+// tries again, or a node would come back minutes after its logs do. A
 // lost estate is logged at ERROR, naming the file, as the one outcome an
 // operator may fix by hand.
 func (s *stateLog) requestRejoin(now time.Time) {
@@ -2932,7 +2938,8 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		if s.run.Err() != nil {
 			return
 		}
-		if asked {
+		unasked := errors.Is(err, errFleetUnasked)
+		if asked && !unasked {
 			if s.rejoinPause == 0 {
 				s.rejoinPause = statelog.PositionHeartbeat
 			} else {
@@ -2953,8 +2960,12 @@ func (s *stateLog) requestRejoin(now time.Time) {
 					"refuses to open) for an operator to fix")
 			return
 		}
+		retry := s.rejoinPause
+		if unasked {
+			retry = statelog.PositionHeartbeat
+		}
 		log.WarnContext(s.run, "statelog_rejoin_deferred",
-			"node", s.nodeID, "retry_in", s.rejoinPause, "error", err.Error())
+			"node", s.nodeID, "retry_in", retry, "error", err.Error())
 	}()
 }
 

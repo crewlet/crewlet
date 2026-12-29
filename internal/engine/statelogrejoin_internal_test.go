@@ -1293,6 +1293,21 @@ func TestALostEstateIsReopenedAtOnceAndTheFleetAskedOnItsInterval(t *testing.T) 
 		}
 	})
 
+	// Mutation: widen the pause for it as for any other, and a node comes back minutes after its logs.
+	t.Run("a log that gave no answer, so nobody was asked", func(t *testing.T) {
+		t.Parallel()
+		h := boot(t, func(*harness) error { return fmt.Errorf("%w: no leader", errFleetUnasked) })
+		h.s.rejoinPause = RejoinRetryCeiling // Of asks before.
+		for asks := range int64(3) {
+			if !request(t, h) || h.asks.Load() != asks+1 {
+				t.Fatalf("heartbeat %d tried nothing (%d so far), want a try at each", asks+1, h.asks.Load())
+			}
+		}
+		if p, after := pause(h); p != RejoinRetryCeiling || !after.IsZero() {
+			t.Errorf("three tries that asked nobody leave a pause of %s until %s, want it as it was", p, after)
+		}
+	})
+
 	t.Run("an ask that lost the estate", func(t *testing.T) {
 		t.Parallel()
 		h := boot(t, func(h *harness) error {
