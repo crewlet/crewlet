@@ -75,6 +75,7 @@ import type {
 } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { handleLabel } from "~/lib/seats.ts";
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import {
@@ -480,8 +481,8 @@ export function ReviewDialog({
         {plan?.step_up && (
           <Callout variant="warning" title="Administration access">
             {raises.length > 0
-              ? `${raises.map(({ seat }) => seat.name).join(", ")} ${raises.length === 1 ? "gets" : "get"} administration access at ${name}. Saving asks you to confirm it is you.`
-              : `This change grants administration access at ${name}. Saving asks you to confirm it is you.`}
+              ? `${raises.map(({ seat }) => seat.name).join(", ")} ${raises.length === 1 ? "gets" : "get"} administration access at ${name}. ${stepUpAhead("Saving")}.`
+              : `This change grants administration access at ${name}. ${stepUpAhead("Saving")}.`}
           </Callout>
         )}
         {reviews.length > 0 && (

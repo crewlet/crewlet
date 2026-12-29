@@ -1016,8 +1016,8 @@ func declaredInboundSources() []string {
 // EVERY ONE ON EVERY NODE, whatever its runtime was built with: one group takes the
 // fleet's deliveries, so what a peer's Chatlet says comes to a node that was built
 // without it, which would acknowledge it unparsed and wake nobody. A parser reads the
-// record's routing snapshot and the chart, never a row. A service nobody uses writes no
-// record.
+// record's routing snapshot and the chart, never a row. A service that the company left
+// still says what people write there until the nodes restart, and that wakes whom it names.
 //
 // PER EPOCH, unlike the rest of this file: a parser's one company-derived input
 // is the org chart, which an apply changes ([Engine.reconcileNative]).
@@ -1523,8 +1523,8 @@ func (skillDetector) IsSkill(body string) bool { return skills.IsSkill(body) }
 // Both halves nil omits every tracker tool, as on a company with a connected tracker: a tool
 // against a tracker the company does not run would fail at the call.
 func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
-	halves, ok := e.trackerHalves()
-	if tracker, _, _ := e.agentHalves(c); !ok || !tracker {
+	halves, ok := e.agentTracker(c)
+	if !ok {
 		return builtin.WorkDeps{}
 	}
 	return builtin.WorkDeps{
@@ -1570,9 +1570,9 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		// index, and the tool is then not advertised.
 		Search:   WorkSearcher(e),
 		Mentions: seatMentions{org: c.Org},
-		// THE ROSTER and the chart seams below are read PER CALL: a seat's tools
-		// are cloned into its lease and an apply does not rebuild the clone, so a
-		// captured chart would refuse a colleague who joined and admit one who left.
+		// THE ROSTER and the chart seams below are read PER CALL: a turn keeps the
+		// tools it began with over an apply, so a captured chart would refuse a
+		// colleague who joined and admit one who left.
 		Grants:    e.GrantDesk(),
 		ChangeRef: e.codeHosts.ChangeRef,
 		Seats:     e.seatCorpus,
@@ -1644,6 +1644,15 @@ func (e *Engine) trackerHalves() (trackerSeams, bool) {
 		// applied this far.
 		await: r.Await,
 	}, true
+}
+
+// agentTracker is [Engine.trackerHalves] where an agent of c works in Worklet
+// ([Engine.agentHalves]), else false.
+func (e *Engine) agentTracker(c *Company) (trackerSeams, bool) {
+	if tracker, _, _ := e.agentHalves(c); !tracker {
+		return trackerSeams{}, false
+	}
+	return e.trackerHalves()
 }
 
 // ChartUnits is an org chart as the tracker's unit seam.

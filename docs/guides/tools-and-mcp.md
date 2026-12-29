@@ -1540,6 +1540,8 @@ A call to a tool at `approve` is never made until a person answers it
   later attempt at the same answer (after a node restart, or a relaunch refused
   after the call was made, by the seat's budget say) hands the run that result,
   or says the call may or may not have taken effect; it never calls again.
+  The run reads the result as somebody else's words, in a fence
+  ([ADR-0040](https://github.com/crewlet/crewlet/blob/main/adr/0040-content-a-model-reads-carries-its-provenance.md)).
   Before an attempt, a tool blocked or changed since the call was held is not
   called and the run is told why; so is one a required tool skill covers that
   the carrying session has not loaded, which leaves the answer unused: the run
