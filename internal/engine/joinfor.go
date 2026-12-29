@@ -11,7 +11,7 @@ import (
 // mayJoinFor reports whether work for wake may join a run that works for run, THE ONE
 // RULE every way for work into a running run asks: a message about its work ([joins]),
 // another run's start it is given ([Engine.takeOverCheck]), new work its seat judges part
-// of it ([Engine.takersOf]) and a colleague's call to a meet ([meetHolder.joined]). Not a
+// of it ([Engine.takersOf]), and both ways round a meet of two runs ([mayMeet]). Not a
 // person's note to the run ([runSteers.File]), whom the chart or the company lets steer the
 // seat: it is about the work the run is on, whosever that is, and no work of theirs.
 //
@@ -27,6 +27,11 @@ func mayJoinFor(wake, run types.WorkingFor) bool {
 	// ONE THAT NAMES NO THREAD joins nothing: it is nobody's in particular.
 	return wake.IsOutsiders() && wake.Kind == run.Kind && wake.Login == run.Login
 }
+
+// mayMeet reports whether a run that works for a and one that works for b may talk in a meet: each says
+// what its own work came with, so each has to be let into the other ([mayJoinFor]). Asked one way, a run
+// without an outsider's words would call one that has them and hear them as its own work's.
+func mayMeet(a, b types.WorkingFor) bool { return mayJoinFor(a, b) && mayJoinFor(b, a) }
 
 // apartLine is why one run of a seat may not take what another works on, as the run that
 // asks is told it: true of either of the two, whichever works for the outsider or came with their words.

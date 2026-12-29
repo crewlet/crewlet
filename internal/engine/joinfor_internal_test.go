@@ -346,6 +346,9 @@ func callsJoinTheirOwn(t *testing.T) {
 		{"for bob, a person's run", bob, forSeat("boss"), false},
 		{"for a person, bob's run", forSeat("boss"), bob, false},
 		{"for the caller itself, bob's run", nil, bob, false},
+		{"for a person, a run with bob's words", forSeat("boss"), withWordsOf("boss", bob), false},
+		{"with bob's words, a run with none", withWordsOf("boss", bob), forSeat("boss"), false},
+		{"with bob's words, a run with them", withWordsOf("boss", bob), withWordsOf("swe", bob), true},
 	} {
 		n := strconv.Itoa(i)
 		for seat, by := range map[string]*types.WorkingFor{"lead": tc.caller, "swe": tc.run} {
@@ -393,7 +396,7 @@ func callsJoinTheirOwn(t *testing.T) {
 func runsMeetTheirOwn(t *testing.T) {
 	r := newMeetRig(t)
 	for turnID, whom := range map[string]*types.WorkingFor{"bobs": bob, "bobs-too": bob, "mias": mia,
-		"ours": forSeat("boss")} {
+		"ours": forSeat("boss"), "ours-with-words": withWordsOf("boss", bob)} {
 		if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: turnID, AgentHandle: "lead",
 			Role: "Lead", Harness: "claude-code", ConversationKey: "chatlet:" + turnID, WorkingFor: whom,
 			CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
@@ -403,7 +406,8 @@ func runsMeetTheirOwn(t *testing.T) {
 	for _, tc := range []struct {
 		caller, run string
 		joins       bool
-	}{{"bobs", "bobs-too", true}, {"bobs", "mias", false}, {"bobs", "ours", false}, {"ours", "bobs", false}} {
+	}{{"bobs", "bobs-too", true}, {"bobs", "mias", false}, {"bobs", "ours", false}, {"ours", "bobs", false},
+		{"ours", "ours-with-words", false}, {"ours-with-words", "ours", false}} {
 		got, err := r.e.callMeet(t.Context(), meetCalling{Turn: tc.caller, Summary: "the branch",
 			Message: "Which of us pushes?", Seats: []meetInvite{{Seat: "lead", Run: tc.run}}})
 		var refused *meetRunRefused
@@ -422,10 +426,12 @@ func callsAreGivenToTheirOwn(t *testing.T) {
 	model := &llmtest.Script{Runs: []llmtest.Run{intakeRun("run_1")}}
 	r := newDecidingMeetRig(t, model)
 	r.works(t, "swe", "ours", "boss")
-	if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "theirs", AgentHandle: "swe",
-		Role: "swe", Harness: "claude-code", ConversationKey: types.EmailConversation(uuid.New()), WorkingFor: bob,
-		TaskDescription: "an email", CreatedAt: time.Now().UTC().Add(time.Second)}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch theirs: %v", err)
+	for turnID, whom := range map[string]*types.WorkingFor{"theirs": bob, "with-words": withWordsOf("boss", bob)} {
+		if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: turnID, AgentHandle: "swe",
+			Role: "swe", Harness: "claude-code", ConversationKey: types.EmailConversation(uuid.New()), WorkingFor: whom,
+			TaskDescription: "an email", CreatedAt: time.Now().UTC().Add(time.Second)}, sandbox.Fence{}); err != nil {
+			t.Fatalf("BeginLaunch %s: %v", turnID, err)
+		}
 	}
 	got := r.answers(t, nil, "swe")["swe"]
 	asked := intakesAsked(model)
@@ -460,6 +466,12 @@ func meetMessagesJoinTheirOwn(t *testing.T) {
 		"a meet for a person, bob's run":    {forSeat("boss"), bob, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
 		"a meet for nobody, bob's run":      {nil, bob, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
 		"a meet for nobody, a person's run": {nil, forSeat("boss"), meetVerdict{act: meetNote, joins: true}},
+		"a meet for a person, a run with bob's words": {forSeat("boss"), withWordsOf("boss", bob),
+			meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
+		"a meet with bob's words, a run with none": {withWordsOf("boss", bob), forSeat("boss"),
+			meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
+		"a meet with bob's words, a run with them": {withWordsOf("boss", bob), withWordsOf("swe", bob),
+			meetVerdict{act: meetNote, joins: true}},
 	} {
 		m := meet.Meet{ID: uuid.New(), Conversation: "chatlet:c1", Budget: meet.MessageBudget, WorkingFor: tc.meet,
 			Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined}, {Seat: "swe", State: meet.StateJoined}}}
