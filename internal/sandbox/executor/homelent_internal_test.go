@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,6 +204,85 @@ func TestASharedPathIsTheLinkAgainWhereverAnEndIsKilled(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A LINK THAT WAS DELETED OR POINTED ELSEWHERE IS THERE AGAIN AS THE RUN WHOSE OWN PATH IT IS ENDS, or its clear, though another
+// run has it further on its way: that one sees to a plain file there alone, so the end doesn't leave it to it, nor say so.
+//
+// Mutation, red: wait for every run that has the path on its way, whatever stands there.
+func TestALinkGoneFromAnotherRunsWayIsMadeAgainByItsOwn(t *testing.T) {
+	t.Parallel()
+	for name, does := range map[string]func(s *sharedLink){
+		"deleted":         func(s *sharedLink) { s.do(os.Remove(s.path)) },
+		"led elsewhere":   func(s *sharedLink) { s.do(os.Remove(s.path)); linkTo(s.t, "other.json", s.path) },
+		"a directory now": func(s *sharedLink) { s.do(os.Remove(s.path)); s.do(os.Mkdir(s.path, 0o700)) },
+	} {
+		for _, order := range [][]int{{0, 1}, {1, 0}} {
+			for _, killed := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/its own ending as number %d, killed %t", name, order[0]+1, killed), func(t *testing.T) {
+					t.Parallel()
+					underEveryShell(t, func(t *testing.T, argv []string) {
+						s := newSharedLink(t, argv, false)
+						further := s.root + "/further/.tool/settings.json"
+						linkTo(t, "../../dotfiles/settings.json", further)
+						s.use(1, further)
+						s.starts(0)
+						s.starts(1)
+						putAt(t, s.path[:len(s.path)-len("settings.json")]+"other.json", "other\n")
+						does(s)
+						said := ""
+						for _, i := range order {
+							words := s.must(map[bool]string{true: "che=1 chl=1; "}[killed] + s.back[i])
+							if strings.Contains(words, "makes it the link") {
+								t.Errorf("run %d leaves it to another: %q", i+1, words)
+							}
+							said += words
+						}
+						// What stood there may be somebody's: it is set aside, named.
+						if aside := s.path + heldAside; strings.Contains(said, "What stood there is "+aside+",") {
+							s.do(os.RemoveAll(aside))
+						}
+						s.isOver("at the end", said)
+						if to, _ := os.Readlink(further); to != "../../dotfiles/settings.json" {
+							t.Errorf("the other home's path leads to %q; said %q", to, said)
+						}
+						if !strings.Contains(said, s.path) && !strings.Contains(said, sharedHomes[0]+"/.tool/settings.json") {
+							t.Errorf("the link is there again unsaid: %q", said)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// A PATH LEFT TO ANOTHER RUN IS SAID TO BE THE LINK AGAIN ONLY IF A PLAIN FILE IS THERE THEN: deleted after that, it stays gone where that
+// run has it further on its way, and what was changed there is in the link's file.
+//
+// Mutation, red: say that the other run makes it the link, whatever is there.
+func TestAPathLeftToAnotherRunAndDeletedStaysGone(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		s := newSharedLink(t, argv, false)
+		further := s.root + "/further/.tool/settings.json"
+		linkTo(t, "../../dotfiles/settings.json", further)
+		s.use(1, further)
+		s.starts(0)
+		s.starts(1)
+		s.changes("during both\n")
+		said := s.must(s.back[0])
+		if !strings.Contains(said, ", and makes it the link as it ends if a plain file is there then\n") {
+			t.Errorf("the first end says %q", said)
+		}
+		s.do(os.Remove(s.path))
+		said += s.must(s.back[1])
+		if _, err := os.Lstat(s.path); !os.IsNotExist(err) || !strings.Contains(readAt(s.end), "during both\n") {
+			t.Errorf("at the path: %v, want nothing; the link's file reads %q; said %q", err, readAt(s.end), said)
+		}
+		if again := s.must("che=1 chl=1; " + s.back[1]); again != "" {
+			t.Errorf("a clear after it says %q", again)
+		}
+	})
 }
 
 // WHERE A THIRD RUN HOLDS THE LINK'S FILE BY A LINK OF ITS OWN, what was changed at the path goes into
