@@ -460,7 +460,7 @@ How the vendor says something else than HTTP does: 401 is refused, 403 forbidden
 | `proof` | *needed* | How a delivery is proven |
 | `handshakes` | | One or a list of at most 4: deliveries that only try the address |
 | `id` | *needed* | A *value*: the vendor's id of the event, the same in every try of it and at every address |
-| `at` | | A *value*: when it happened. Without it the arrival counts, and of what an agent wrote in the app it is seldom clear [whose words came with it](../concepts/email.md#whose-words-came-with-the-work) |
+| `at` | | A *value*: when it happened. Without it the arrival counts, and what an agent wrote in the app is held to [all that it worked on in the days before](../concepts/email.md#whose-words-came-with-the-work) |
 | `events` | *needed* | At most 100. Every one whose `when` holds counts |
 | `missed` | | How a delivery nobody took comes again |
 | `gives_up` | | That the vendor stops sending after failures |
@@ -503,7 +503,7 @@ A **handshake** is answered and never read as an event:
 | `about` | with `for` | A *value*: what it belongs to. Events about one thing are handled together. Not beside `chat` |
 | `title`, `link` | | *Values* |
 | `text`, `writer` | | *Values*: what somebody wrote, and who. Only what whoever acted wrote can [order an email](../concepts/email.md#writing-first), and of an agent only a `comment` or a message in the `chat` |
-| `whole` | | `true` where `text` is all of the thing's text again. Its `writer` stands only in the event that opened the thing, since anybody may have changed it by a later one: one named there counts only where they are who acted |
+| `whole` | | `true` where `text` is all the text of what the event is `about`, as a ticket's description is, which each event on it may bring again. An agent that reads several events at once is shown only the last one's, so never for a comment, nor for one that was changed or deleted. The `writer` stands only in the event that opened the thing, since anybody may have changed it by a later one: one named there counts only where they are who acted |
 | `comment` | | `true` where somebody has just written `text` and nothing else happened, or what they wrote it on: `part`, a *value* such as `"{file}:{line}"`, and `unnamed`, a condition for one that is on a part the delivery doesn't name. A run at work gets a comment as its writer's own words, and any other event as something that happened. Whoever acted is the writer, so `writer` can be left out. One that another account wrote, or that has no words, is told as an event, with what it is on. Needs `for`, `text` and an account in `by`. Not beside `whole`, `commit` or `chat`, whose messages are comments already |
 | `facts` | | Short pairs shown with it, a *value* by its label, at most 12: `{Priority: ticket.priority}`. Not beside `chat` |
 | `commit` | | A *value*: the whole id of the commit it is about, such as the one that a failed check ran on. Of an agent's runs at work, the one that made that commit is told of the event. It is shown as the fact `Commit`. Only with `for`, and not beside `chat` |
