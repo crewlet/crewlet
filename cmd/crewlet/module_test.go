@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 )
@@ -354,6 +355,11 @@ func TestAPackedFolderIsWhatANodeTakes(t *testing.T) {
 	if err != nil || !strings.Contains(out.String(), pack.Digest(archive)) {
 		t.Fatalf("%v, printed %s", err, out.String())
 	}
+	for _, said := range []string{"What it asks a company for:\n\nSends requests to\n  mcp.tracker.example.com", "Holds these secrets\n  API key, the company's"} {
+		if !strings.Contains(out.String(), said) {
+			t.Errorf("its author isn't shown %q:\n%s", said, out.String())
+		}
+	}
 	if _, d, _, err := (&modulekeep.Packages{Dir: t.TempDir()}).Add(archive); err != nil || d.Name != "tracker" {
 		t.Errorf("a node reads it as %+v, %v", d, err)
 	}
@@ -379,6 +385,26 @@ func TestAPackedFolderIsWhatANodeTakes(t *testing.T) {
 	if err := runModule(config.MapSource{}, []string{"pack", dir}, nil, io.Discard, io.Discard); err == nil ||
 		!strings.Contains(err.Error(), pack.Logo) {
 		t.Errorf("a folder with no logo: %v", err)
+	}
+}
+
+// TestAPackedProgramIsOneThatANodeRuns holds whoever packs a module to what a node compiles
+// before the first run, and shows the author what a company is asked.
+func TestAPackedProgramIsOneThatANodeRuns(t *testing.T) {
+	t.Parallel()
+	dir := trackerFolder(t)
+	for name, body := range map[string]string{pack.Definition: moduletest.Shelf, pack.Program: "\x00asm\x01\x00\x00\x00"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	to := filepath.Join(t.TempDir(), "shelf.tar.gz")
+	err := runModule(config.MapSource{}, []string{"pack", dir, "-o", to}, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "the program is a library: build it as a command") {
+		t.Errorf("a program with nothing to start: %v", err)
+	}
+	if _, err := os.Stat(to); !os.IsNotExist(err) {
+		t.Errorf("a package was written all the same: %v", err)
 	}
 }
 
