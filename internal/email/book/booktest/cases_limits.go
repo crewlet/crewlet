@@ -724,8 +724,9 @@ func everyLimitHolds(w *world) {
 			one: func(int) { w.taken(person("ada"), "maya") }, most: 2, more: come(person("bob"), "maya"), may: email.MayLater},
 		{limit: book.LimitWriter, one: func(i int) { w.taken(tom, []string{"maya", "ben"}[i%2]) }, most: 5,
 			more: come(outsider("Tom+more@customer.example"), "carl"), may: email.MayLater, opens: true},
-		{limit: book.LimitWriter, one: func(int) { w.taken(system("bills"), "maya") }, most: 100,
-			more: come(system("bills"), "ben"), may: email.MayLater, opens: true},
+		{limit: book.LimitWriter, one: func(int) { // which its own domain need not list, since nobody else can bring one of its
+			w.accepted(w.take(fine(signed.brings(w.mail(system("bills"), "maya")))))
+		}, most: 100, more: come(system("bills"), "ben"), may: email.MayLater, opens: true},
 		{limit: book.LimitWriter, one: func(i int) { w.must(w.book.Close(w.Context(), w.taken(adas[i%2], "maya").ID, false), "close") }, most: 100,
 			more: come(adas[0], "ben"), may: email.MayLater, opens: true},
 		{limit: book.LimitDomain, one: func(i int) { w.taken(outsider(fmt.Sprintf("n%d@unknown.example", i/5)), "maya") }, most: 10,

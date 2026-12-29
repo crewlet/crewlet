@@ -43,15 +43,6 @@ func (w *world) allAnswered(all ...email.Party) {
 	w.newDayKeeping()
 }
 
-// sendsFor has the company's domain send on so many days, which is what its slow start counts.
-func (w *world) sendsFor(days int) {
-	w.Helper()
-	for range days {
-		w.answered(w.taken(person("ada"), "maya"))
-		w.newDayKeeping()
-	}
-}
-
 // customers are n outsiders, each at a domain of his own, whom an agent has answered.
 func (w *world) customers(n int) []email.Party {
 	w.Helper()
@@ -259,10 +250,16 @@ func oneDomainHasAFifthOfTheDay(w *world) {
 	}
 	// The domain of the company is young, and may send 50 emails a day whatever the settings say.
 	fills(day(200), day(1000), 10)
-	w.sendsFor(2)
+	for range 2 {
+		w.answered(w.taken(person("ada"), "maya"))
+		w.newDayKeeping()
+	}
 	fills(day(200), day(1000), 15) // of 75, once there were three days on which it sent
 	w.set(func(l *book.Limits) { l.Received, l.Sent = day(200), day(1000) })
-	w.sendsFor(24)
+	for range 24 {
+		w.answered(w.taken(person("ada"), "maya"))
+		w.newDayKeeping()
+	}
 	month := coord.Caps{period.Month: 9000}
 	fills(day(101), day(1000), 21) // rounded up
 	fills(day(200), day(101), 21)
@@ -275,31 +272,22 @@ func oneDomainHasAFifthOfTheDay(w *world) {
 // A DAY IS ONE DAY HOWEVER ITS EMAILS ARE PROVEN: a writer's own, that of the new ones at his domain, and
 // that of those whom an agent has answered there. What a signature alone proves has half of it, and
 // together with what a server of the domain's brought three quarters. So copies leave the rest to what
-// is surer to come from the writer himself. Of what the company listed nobody else can bring any, so a
-// program that its own domain doesn't list has its whole day.
+// is surer to come from the writer himself.
 func aDayIsOneHoweverProven(w *world) {
 	at := func(name string, i int) email.Party { return outsider(fmt.Sprintf("%s%d@firm.example", name, i)) }
-	known := make([]email.Party, 8)
-	for i := range known {
-		known[i] = at("k", i)
-	}
+	known := []email.Party{at("k", 0), at("k", 1), at("k", 2)} // who have ten together while the company's domain is young
 	w.allAnswered(known...)
-	w.sendsFor(24)
-	w.set(func(l *book.Limits) { l.Received = day(150) }) // of which a fifth is thirty
-	orders := [][3]proven{{signed, listed, himself}, {himself, listed, signed}, {listed, signed, himself}, {signed, himself, listed}}
 	for _, c := range []struct {
 		limit string
 		from  func(i int) email.Party
 		// parts is what each way of [proven] has of it.
-		parts  [3]int
-		orders [][3]proven
+		parts [3]int
 	}{
-		{book.LimitWriter, func(int) email.Party { return outsider("ann@another-firm.example") }, [3]int{3, 4, 5}, orders},
-		{book.LimitDomain, func(int) email.Party { return at("n", w.next()) }, [3]int{5, 8, 10}, orders},
-		{book.LimitDomain, func(i int) email.Party { return known[i%len(known)] }, [3]int{15, 23, 30}, orders},
-		{book.LimitWriter, func(int) email.Party { return system("bills") }, [3]int{100, 100, 100}, orders[:1]},
+		{book.LimitWriter, func(int) email.Party { return outsider("ann@another-firm.example") }, [3]int{3, 4, 5}},
+		{book.LimitDomain, func(int) email.Party { return at("n", w.next()) }, [3]int{5, 8, 10}},
+		{book.LimitDomain, func(i int) email.Party { return known[i%len(known)] }, [3]int{5, 8, 10}},
 	} {
-		for _, order := range c.orders {
+		for _, order := range [][3]proven{{signed, listed, himself}, {himself, listed, signed}, {listed, signed, himself}, {signed, himself, listed}} {
 			taken := 0
 			for _, how := range order {
 				want := max(taken, c.parts[how]) // of which it has what the ones before it have left
