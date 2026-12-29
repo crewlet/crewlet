@@ -82,18 +82,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: confluenceLevel(b)}
-	case LaneSlack:
-		b := in.Slack
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
-	case LaneGoogleCloud:
-		b := in.GoogleCloud
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Scope: b.Projects, Grants: b.Grants}
 	case LaneSSH:
 		b := in.SSH
 		if b == nil {
@@ -112,12 +100,7 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			}
 			return d.NormalizedFor(lane), true
 		}
-		// A growth product's seat block, read through config's one shape.
-		a, ok := role.GrowthSeatAccess(string(lane))
-		if !ok {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(a.On), Level: a.Level, Identity: IdentityMode(a.Identity)}
+		return Desired{}, false
 	}
 	_, d.Scope = role.SeatScope(string(lane))
 	return d.NormalizedFor(lane), true
@@ -149,17 +132,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		} else {
 			in.Confluence.SpaceRole, in.Confluence.Operations = d.Level, nil
 		}
-	case LaneSlack:
-		if in.Slack == nil {
-			in.Slack = &config.RoleSlack{}
-		}
-		in.Slack.Enabled = &on
-	case LaneGoogleCloud:
-		if in.GoogleCloud == nil {
-			in.GoogleCloud = &config.RoleGoogleCloud{}
-		}
-		in.GoogleCloud.Enabled, in.GoogleCloud.Level, in.GoogleCloud.Projects = &on, d.Level, d.Scope
-		in.GoogleCloud.Grants = d.Grants
 	case LaneSSH:
 		if in.SSH == nil {
 			in.SSH = &config.RoleSSH{}
@@ -184,17 +156,7 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			parts[string(lane)], in.Connections = part, parts
 			return nil
 		}
-		// A DRAFT THAT NAMES NO IDENTITY KEEPS THE ONE WRITTEN: the identity is
-		// set by its own route ([IdentityAsk]), and a level edit must not
-		// quietly put a seat back on the company's.
-		identity := string(d.Identity)
-		if prior, ok := role.GrowthSeatAccess(string(lane)); ok && identity == "" {
-			identity = prior.Identity
-		}
-		if !role.SetGrowthSeatAccess(string(lane), config.GrowthSeatAccess{On: &on, Level: d.Level,
-			Scope: d.Scope, Identity: identity}) {
-			return fmt.Errorf("seataccess: %q is not a lane this build manages", lane)
-		}
+		return fmt.Errorf("seataccess: %q is not a lane this build manages", lane)
 	}
 	return nil
 }

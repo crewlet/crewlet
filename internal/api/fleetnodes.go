@@ -73,11 +73,12 @@ func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)
 // fleetNodePath is what precedes the node id in the route of op.
 func fleetNodePath(op engine.NodeOp) string { return "/fleet/" + string(op) + "/" }
 
-// ordersANode reports whether path is one of the orders' or of a node's settings, a change of
-// which restarts it as an order does: the drain gate serves them. The whole fleet's any other node
+// ordersANode reports whether path is one of the orders', of a node's settings, a change of
+// which restarts it as an order does, or of a removal, which many a drain is for and which
+// starts nothing here: the drain gate serves them. The whole fleet's settings any other node
 // changes as well.
 func ordersANode(path string) bool {
-	return strings.HasPrefix(path, settingsPath+"/") ||
+	return strings.HasPrefix(path, settingsPath+"/") || strings.HasPrefix(path, removePath) || strings.HasPrefix(path, readmitPath) ||
 		slices.ContainsFunc(engine.NodeOps, func(op engine.NodeOp) bool {
 			return strings.HasPrefix(path, fleetNodePath(op))
 		})
@@ -172,7 +173,7 @@ func (a *App) auditNodeOrder(r *http.Request, by iam.Actor, record types.NodeOrd
 	switch {
 	case err == nil:
 		record.Outcome = types.AuditApplied
-	case errors.Is(err, engine.ErrNodeUnanswered):
+	case errors.Is(err, engine.ErrNodeUnanswered), errors.Is(err, engine.ErrRemovalUnanswered):
 		record.Outcome = types.AuditUnknown
 	case refusal.Code != "" && refusal.Status != http.StatusInternalServerError: // Which is a failure, however it is worded.
 		record.Outcome, record.Refusal = types.AuditRefused, string(refusal.Code)
@@ -214,11 +215,7 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 // restarts it.
 func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool) {
 	refuse := func(status int, code httpjson.Code, detail, hint string) (FleetRefusal, bool) {
-		out := FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"detail": detail, "hint": hint}}
-		if status == http.StatusServiceUnavailable {
-			out.RetryAfter = httpjson.RetrySeconds(statelog.ElectionRetryHint)
-		}
-		return out, true
+		return refusedFor(status, code, detail, hint), true
 	}
 	// WHAT FORCING GETS PAST says so in `actions`, as a gate's refusal does
 	// ([statelog.GateAction]): each surface offers it in its own way. The hint names the node that is
@@ -249,12 +246,6 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 		out.Fields["actions"] = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
 		return out, known
 	}
-	unreached := func() string {
-		if said, passes := builtin.ConditionSentence(err); passes {
-			return said
-		}
-		return err.Error()
-	}
 	const allTheSame, doWithout = "to go all the same", "to go, and do without it until it is started"
 	var away *engine.OthersAway
 	var needs *engine.BrokerNeedsNode
@@ -262,9 +253,12 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 	var fails *engine.WouldNotStart
 	var unwritten *engine.ListUnwritten
 	var last *engine.LastCopies
+	var removed *engine.NodeRemoved
 	switch {
 	case err == nil:
 		return FleetRefusal{}, false
+	case errors.As(err, &removed):
+		return refuse(http.StatusConflict, httpjson.CodeNodeRemoved, removed.Why(), "have it back first, if the fleet is to count it again")
 	case errors.As(err, &last) && changes:
 		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, "nothing was changed: "+last.Why()+". "+last.Restarts("This change restarts the node, which"),
 			more.Way(hintFor(last)))
@@ -343,16 +337,24 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 		return refuse(http.StatusConflict, httpjson.CodeNodeRestarted, err.Error(),
 			"look at how it is now, and ask again if you still want it")
 	case errors.Is(err, engine.ErrNodeUndecided):
-		return forceable(http.StatusServiceUnavailable, httpjson.CodeNodeUndecided, unreached(),
+		return forceable(http.StatusServiceUnavailable, httpjson.CodeNodeUndecided, unreached(err),
 			"ask again", "to go without knowing")
 	case errors.Is(err, engine.ErrNodeNotAsked):
-		return refuse(http.StatusServiceUnavailable, httpjson.CodeNodeNotAsked, unreached(),
+		return refuse(http.StatusServiceUnavailable, httpjson.CodeNodeNotAsked, unreached(err),
 			"ask again, or ask the node itself at its own address")
 	case errors.Is(err, engine.ErrNodeUnanswered):
 		return refuse(http.StatusGatewayTimeout, httpjson.CodeNodeUnanswered, err.Error(),
 			"look at how it is before asking again: it may be doing it")
 	}
 	return FleetRefusal{}, false
+}
+
+// unreached is what a person is told of err, by which something couldn't be read or reached.
+func unreached(err error) string {
+	if said, passes := builtin.ConditionSentence(err); passes {
+		return said
+	}
+	return err.Error()
 }
 
 // endsAway is what has nodes, which are away, be back. Nobody waits for one that was drained, which stays

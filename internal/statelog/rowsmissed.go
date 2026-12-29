@@ -360,6 +360,7 @@ func (in ReanchorInputs) regainedSaid(refusal error, lost SkippedRecords) error 
 			"them. If there's none, run this verb again: with the flags it names then, it goes on from the log's first "+
 			"record, %d", in.FirstSeq)
 	}
+	keep += ". " + AsksOnce
 	return joined(refusal, fmt.Sprintf("%s holds %s by %s again that a trim had removed before this node's rows could read "+
 		"them, and that a restore brought back. These rows go on without them, so this reanchor makes them void on every "+
 		"node. The newest is %s, stored at %s. To keep them, stop this node, "+MoveAside+" and start it again%s. Otherwise "+

@@ -155,7 +155,7 @@ var objectBodies = map[string]map[string]any{
 			"to 1,500,000 tokens"},
 	"set_seat_access": {"seats": map[string]any{"qa": map[string]any{"hub": map[string]any{
 		"enabled": true, "level": "20"}}}},
-	"do_setup_step": {"values": map[string]any{"enabled": "true"}, "summary": "Turn Google Play on",
+	"do_setup_step": {"values": map[string]any{"connection.module": "shop"}, "summary": "Connect Acme Shop",
 		"if_match": "rev-4"},
 	// THE ROOM'S MEMBERSHIP AS THE CARD READ IT rides the call as its
 	// expectation, beside the membership the call states.

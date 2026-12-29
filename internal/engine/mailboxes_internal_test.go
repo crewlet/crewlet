@@ -77,8 +77,6 @@ roles:
     llm: zulu
   - name: Founder
     kind: human
-    contact:
-      slack_user_id: U0FOUNDER
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)

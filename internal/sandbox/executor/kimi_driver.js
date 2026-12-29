@@ -65,8 +65,8 @@
 // `/prompts` under a prompt_id of the run's own (holdPrefix), never `/steer`,
 // so it is queued behind any turn Kimi opened itself, and tells the helper the
 // note delivered as its turn takes a step in the main agent's record. Told to end, it
-// stops each sub-agent and shell it listed and lets the turns Kimi opens on
-// their ends run whole before the run ends (stopHeld).
+// stops each sub-agent it listed and lets the turns Kimi opens on their ends run
+// whole before the run ends (stopHeld); a shell ends with the server, as in any run.
 //
 // A CHECKOUT CLONED DURING THE RUN. Kimi loads a repository's instructions
 // and skills only where a session starts, so after each of the main loop's
@@ -169,29 +169,6 @@ const holdID = holdPrefix + randomUUID() + "-"
 // the notice's turn at about 5.61 s (measured on 2.7.2), so a stopped task's
 // end is in, and the turn telling of it has begun, well within.
 const holdEndBoundMs = 15_000
-
-// webTools is Kimi's own web tools, posted with the brief and every steered
-// note as the session's disabled_tools on a web-denied run, which every agent
-// of the session is held to, a subagent included; any other run leaves them
-// out, so a session a denied run carried here gets its web back (kimi.go,
-// kimiWebTools).
-const webTools = ["FetchURL", "WebSearch"]
-
-// goalTools is Kimi's goal tools, posted as the session's disabled_tools on a
-// run with no turn cap: Kimi continues a goal turn after turn with no bound of
-// its own a run can set, so an uncapped one never ends (kimi.go, kimiGoalTools).
-const goalTools = ["CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"]
-
-// workflowTools is Kimi's multi-agent workflow, posted as the session's
-// disabled_tools on every run beside the allowlist that leaves it out (kimi.go,
-// kimiWorkflowTools, says which of the two was measured).
-const workflowTools = ["AgentSwarm"]
-
-// disabledTools is the session's disabled_tools for this run ([workflowTools],
-// [webTools], [goalTools]).
-function disabledTools() {
-  return [...workflowTools, ...(settings.webDenied ? webTools : []), ...(settings.turnCap > 0 ? [] : goalTools)]
-}
 
 // stepped holds the run to its turn cap across its turns and agents, a goal's
 // included, as Kimi's own cap (KIMI_LOOP_MAX_STEPS_PER_TURN) holds one turn of
@@ -368,8 +345,8 @@ const turns = turnOpenings()
 const startedBy = new Map()
 // hold is the helper's hold client where the run asks the engine (holdThrough),
 // null otherwise. holdOver is why the engine ended the run, null before,
-// holdStopUntil when the wait for what stopHeld stopped gives out, 0 before,
-// and holdUnsettled whether it gave out with work left (holdHolds).
+// holdStoppedAt when stopHeld stopped what it left, 0 before, and holdUnsettled
+// whether the wait for that gave out with work left (holdHolds).
 // holdGiven is each note's number by its prompt_id, holdNote the one whose turn
 // has not ended (delivered once its turn takes a step), holdDelivered the
 // newest whose turn did, holdHeard the newest whose turn ended, holdAsked
@@ -377,7 +354,7 @@ const startedBy = new Map()
 // helper of (holdTell).
 let hold = null
 let holdOver = null
-let holdStopUntil = 0
+let holdStoppedAt = 0
 let holdUnsettled = false
 const holdGiven = new Map()
 let holdNote
@@ -444,7 +421,7 @@ async function run() {
   if (settings.turnCap > 0) setInterval(readRecords, recordPollMs).unref()
   const briefID = briefPrefix + randomUUID()
   ours.add(briefID)
-  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: briefID, content: [{ type: "text", text: brief }], disabled_tools: disabledTools() })
+  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: briefID, content: [{ type: "text", text: brief }], disabled_tools: settings.disabledTools })
   if (refused !== "") return refuse()
   if (!posted.ok) return fail("Kimi refused the brief: " + posted.why)
 
@@ -625,17 +602,26 @@ async function handsKept(turns) {
   }
 }
 
-// outcome is the run's outcome: the session's, unless its last turns are
-// prompts a hook kept from the model, a checkout's hand or a person's note
-// (blocked refuses the rest), then that of the last turn before them, since a
-// kept prompt fails a turn the run's work never was.
+// outcome is the run's outcome: the session's, unless its last turns are none of
+// the run's work, then that of the last turn before them. Two kinds are: a prompt a
+// hook kept from the model, a checkout's hand or a person's note (blocked refuses
+// the rest), and a turn Kimi opened itself once the engine ended the run (afterEnd).
 function outcome(turns, last) {
   for (let i = turns.length - 1; i >= 0; i--) {
-    if (keptBy(turns[i], hands) === undefined && keptBy(turns[i], ours) === undefined) {
+    if (keptBy(turns[i], hands) === undefined && keptBy(turns[i], ours) === undefined && !afterEnd(turns[i])) {
       return i === turns.length - 1 ? last : turns[i].outcome
     }
   }
   return last
+}
+
+// afterEnd is whether Kimi opened turn itself once the engine had ended the run, as
+// it does to tell of a sub-agent that end stopped: the same clock dates both, and no
+// prompt of the run's is in it. The stream is judged so too, by the date it is told
+// (kimievents.go).
+function afterEnd(turn) {
+  return holdStoppedAt > 0 && Date.parse(turn?.started_at) >= holdStoppedAt &&
+    !(turn.items ?? []).some((i) => i?.type === "user_message" && (ours.has(i.item_id) || hands.has(i.item_id)))
 }
 
 // hand runs a firing of the note helper's kimi-nested adapter and hands over
@@ -669,8 +655,9 @@ async function handOnce() {
       resolve(error ? "" : stdout)
     }),
   )
-  // NOTHING PAST THE TURN CAP (judged): the hand would open a turn.
-  if (text === "" || life.signal.aborted || capped) return
+  // NOTHING PAST THE TURN CAP (judged), nor once the engine ended the run: the hand
+  // would open a turn.
+  if (text === "" || life.signal.aborted || capped || holdOver !== null) return
   const id = handPrefix + randomUUID()
   hands.add(id)
   const steered = await handOver(id, text)
@@ -1135,7 +1122,7 @@ async function steerable() {
 // (steerable), so neither ever cuts a turn Kimi opened itself.
 async function handOver(id, text) {
   const route = (await steerable()) ? "steer" : "prompts"
-  const handed = await call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  const handed = await call("POST", `/api/v1/sessions/${sid}/${route}`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: settings.disabledTools })
   // The main agent's record says which turn took a steer (steeredInto).
   if (route === "steer") readAgents()
   return handed
@@ -1177,7 +1164,7 @@ async function holdSay(text, number) {
     return true
   }
   holdUnheard(id, mine, () => undelivered() && quietly(holdBlocked()))
-  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: disabledTools() })
+  const posted = await call("POST", `/api/v1/sessions/${sid}/prompts`, { prompt_id: id, content: [{ type: "text", text }], disabled_tools: settings.disabledTools })
   if (posted.ok || posted.code === 40927) return true
   return !undelivered()
 }
@@ -1304,10 +1291,11 @@ function holdTell() {
 
 // holdHolds is whether a run that asks the engine goes on: while its main agent
 // works, a note of the engine's is in flight, or anything runs in the
-// background that the engine has not ended. Once it has, what the run listed is
-// stopped (stopHeld), and the run goes on, within holdEndBoundMs, until that
-// has ended and the turns Kimi opens to tell of it are over. Records that went,
-// or cannot be read, hold nothing, as for a run that asks nothing.
+// background that the engine has not ended. Once it has, each sub-agent the run
+// listed is stopped (stopHeld), and the run goes on, within holdEndBoundMs, until
+// those have ended and the turns Kimi opens to tell of them are over: no shell
+// holds it. Records that went, or cannot be read, hold nothing, as for a run that
+// asks nothing.
 async function holdHolds(session) {
   const read = readHeld()
   if (settings.turnCap > 0) judged()
@@ -1315,25 +1303,27 @@ async function holdHolds(session) {
   if (read === false) return false
   const background = session.activity === "background"
   if (holdOver === null) return holdNote !== undefined || (background && (read === true || turning.get("main") || atWork.size > 0 || shells.size > 0))
-  if (holdStopUntil === 0) await stopHeld()
-  const working = background && (turning.get("main") || atWork.size > 0 || shells.size > 0)
-  if (!working || Date.now() < holdStopUntil) return working
+  if (holdStoppedAt === 0) await stopHeld()
+  const working = background && (turning.get("main") || atWork.size > 0)
+  if (!working || Date.now() < holdStoppedAt + holdEndBoundMs) return working
   // A WAIT THE BOUND ENDS SAYS SO, once, as a Qwen Code run's does.
   if (!holdUnsettled) process.stderr.write(`crewlet: Kimi did not settle within ${holdEndBoundMs / 1000}s of the engine's end; the run ends\n`)
   holdUnsettled = true
   return false
 }
 
-// stopHeld stops what runs once the engine ended the run: each sub-agent the
-// run reported (holdListed), at any depth and deepest first, by `:cancel`
+// stopHeld stops the sub-agents still at work once the engine ended the run: each
+// the run reported (holdListed), at any depth and deepest first, by `:cancel`
 // naming its agent, its own background with it, so no cancel names one its
-// parent's cancel already stopped; and each shell by its process group. A stopped
-// sub-agent's task ends `failed` ("Aborted by the user") and Kimi opens a turn
-// to tell the main agent (measured on 2.7.2), which runs whole: a turn Kimi
-// opens is never cut. A note of the engine's still queued is withdrawn first
-// (holdWithdraw).
+// parent's cancel already stopped. A stopped one's task ends `failed` ("Aborted by
+// the user") and Kimi opens a turn to tell the main agent (measured on 2.7.2), which
+// runs whole: a turn Kimi opens is never cut, and none of it is the run's work
+// (kimievents.go, outcome). A SHELL IS LEFT to the server's stop: Kimi opens such a
+// turn on one stopped sooner too (measured on 2.11.1), for nothing. A note of the
+// engine's still queued is withdrawn first (holdWithdraw).
 async function stopHeld() {
-  holdStopUntil = Date.now() + holdEndBoundMs
+  holdStoppedAt = Date.now()
+  say({ type: "crewlet.engine_end", at: holdStoppedAt })
   await holdWithdraw()
   const listed = [...atWork.values()].filter((task) => holdListed(task) && typeof task.agent === "string" && task.agent !== "")
   const parent = new Map(listed.map((task) => [task.agent, task.of]))
@@ -1342,7 +1332,6 @@ async function stopHeld() {
     const stopped = await call("POST", `/api/v1/sessions/${sid}:cancel`, { agent_id: task.agent, include_background: true })
     if (!stopped.ok) process.stderr.write(`crewlet: Kimi did not stop the sub-agent ${task.agent} the engine ended: ${stopped.why}\n`)
   }
-  for (const [id, shell] of [...shells]) killShell(id, shell)
 }
 
 // holdWithdraw withdraws each note of the engine's KAP still lists queued, by

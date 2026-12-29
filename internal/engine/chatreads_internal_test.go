@@ -39,13 +39,9 @@ roles:
   - name: Founder
     handle: founder
     kind: human
-    contact:
-      slack_user_id: U0FOUNDER
   - name: Designer
     handle: designer
     kind: human
-    contact:
-      slack_user_id: U0DESIGNER
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)

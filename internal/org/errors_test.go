@@ -85,8 +85,8 @@ func TestASeatErrorCarriesItsSeatAndField(t *testing.T) {
 		{"a name that yields a handle the engine writes as", &Role{Name: "Org Chart"},
 			ErrReservedHandle, []any{"name"}},
 		{"one agent-only field on a person", human(func(r *Role) {
-			r.Slack = SlackIdentity{BotToken: "xoxb-1"}
-		}), ErrHumanSeatField, []any{"integrations", "slack"}},
+			r.Project = "ENG"
+		}), ErrHumanSeatField, []any{"project"}},
 		{"several agent-only fields on a person", human(func(r *Role) {
 			r.TokenBudget = TokenCeilings{period.Month: 10}
 			r.LLMIntake = ProviderKeys{"gpt-4o"}
@@ -94,8 +94,8 @@ func TestASeatErrorCarriesItsSeatAndField(t *testing.T) {
 		{"a human-only field on an agent", &Role{Name: "Dev", Availability: "mornings"},
 			ErrAgentSeatField, []any{"availability"}},
 		{"an embedded reference", human(func(r *Role) {
-			r.Contact = &HumanContact{SlackUserID: "U${SUFFIX}"}
-		}), ErrEmbeddedEnvRef, []any{"contact", "slack_user_id"}},
+			r.Contact = &HumanContact{AtlassianAccountID: "acc-${SUFFIX}"}
+		}), ErrEmbeddedEnvRef, []any{"contact", "atlassian_account_id"}},
 		{"a schedule field", &Role{Name: "Dev", Schedules: []Schedule{
 			{Name: "standup", Cron: "0 9 * * *", Task: "post"},
 			{Name: "report", Cron: "0 9 * *", Task: "post"},
@@ -210,7 +210,7 @@ func TestADuplicateErrorCarriesEveryEntity(t *testing.T) {
 // A THIRD SEAT ON ONE ACCOUNT IS STILL ONE MISTAKE.
 //
 // The pairwise reading is the one to guard against, because it looks right
-// until a third seat arrives: three seats on one Slack id are three PAIRS, so
+// until a third seat arrives: three seats on one account are three PAIRS, so
 // a validator comparing them two at a time reports two problems, and NEITHER
 // message names all three. Whoever reads it edits one line, revalidates, and
 // meets the collision again — and [internal/config] can only place a problem
@@ -222,11 +222,11 @@ func TestADuplicateErrorCarriesEveryEntity(t *testing.T) {
 func TestThreeSeatsOnOneAccountAreOneMessageNamingEveryOne(t *testing.T) {
 	t.Parallel()
 	ada := &Role{Name: "Ada", Kind: KindHuman,
-		Contact: &HumanContact{SlackUserID: "U0FOUNDER"}}
+		Contact: &HumanContact{AtlassianAccountID: "acc-founder"}}
 	rui := &Role{Name: "Rui", Kind: KindHuman,
-		Contact: &HumanContact{SlackUserID: "U0FOUNDER"}}
+		Contact: &HumanContact{AtlassianAccountID: "acc-founder"}}
 	mei := &Role{Name: "Mei", Kind: KindHuman,
-		Contact: &HumanContact{SlackUserID: "U0FOUNDER"}}
+		Contact: &HumanContact{AtlassianAccountID: "acc-founder"}}
 	o := normalized(&Organization{Name: "T", Roles: []*Role{ada}, Units: []*Unit{
 		{Name: "Engineering", Roles: []*Role{rui}},
 		{Name: "Product", Roles: []*Role{mei}},
@@ -245,9 +245,9 @@ func TestThreeSeatsOnOneAccountAreOneMessageNamingEveryOne(t *testing.T) {
 			"rather than one per pair", len(found), err)
 	}
 	dup := found[0]
-	if !dup.Kind.Valid() || dup.Key != "U0FOUNDER" {
+	if !dup.Kind.Valid() || dup.Key != "acc-founder" {
 		t.Errorf("kind %q key %q, want %q %q", dup.Kind, dup.Key,
-			DuplicateIdentity, "U0FOUNDER")
+			DuplicateIdentity, "acc-founder")
 	}
 	// IN THE ORDER MET, walking the chart, so the problems a caller places
 	// land in document order rather than in map order.

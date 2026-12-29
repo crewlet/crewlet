@@ -86,25 +86,6 @@ type Verdict struct {
 
 	// Warnings are what a person has to act on, each with its action.
 	Warnings []Warning `json:"warnings,omitempty"`
-
-	// FailedAt is the step a refused check stopped at, by its id, where the
-	// check lists its steps; the steps after it were not run.
-	FailedAt string `json:"failed_at,omitempty"`
-
-	// Steps are what each step that ran found, by its id, where the check
-	// lists its steps.
-	Steps []StepNote `json:"steps,omitempty"`
-}
-
-// StepNote is what one step of a check found.
-type StepNote struct {
-	ID string `json:"id"`
-
-	// Said is the finding in a sentence: why the step failed, or what it read.
-	Said string `json:"said,omitempty"`
-
-	// Detail is the vendor's answers to the step's calls, a machine's line.
-	Detail string `json:"detail,omitempty"`
 }
 
 // Fact is one thing a check read, as a label and its value.
@@ -179,10 +160,9 @@ func Expiry(at, now time.Time) []Detail {
 
 // VerifyBudget bounds one check, end to end.
 //
-// TEN SECONDS, the same order as the vendor clients' own per-request
-// timeouts (Jira and Slack each take ten), because
-// a check is one such request and occasionally two (Slack's auth.test is
-// followed by bots.info). A
+// TEN SECONDS, the same order as the vendor clients' own per-request timeouts
+// (Jira takes ten), because a check is one such request and occasionally two (a
+// module's program may ask who the credential is and then what it reaches). A
 // person is waiting on a button, so a vendor slower than this is reported as
 // not answering rather than waited out: nothing is stored either way, and
 // pressing the button again costs nothing.
@@ -209,10 +189,6 @@ type Check struct {
 	// host rule names (Isolated Cloud), from it. Every client this engine
 	// builds for those products is handed the same declaration.
 	Declared atlassianhost.Deployment
-
-	// Company is the company's name, carried for Google Cloud's probe: the
-	// federation token it signs names an issuer and a subject made from it.
-	Company string
 }
 
 // Secret is the credential under check, for a probe that must keep it out
@@ -321,12 +297,11 @@ type Failure struct {
 	App string
 	// Err is what the client returned.
 	Err error
-	// Status is the HTTP status of the vendor's refusal, 0 when there was
-	// none (a transport failure, or a vendor like Slack that refuses
-	// inside a 200).
+	// Status is the HTTP status of the vendor's refusal, 0 when there was none
+	// (a transport failure, or a vendor that refuses inside a 200).
 	Status int
 	// Refused is the vendor's own refusal where it carries no status:
-	// Slack's `invalid_auth`. A 401 or 403 needs no help here.
+	// a reason in a 200's body. A 401 or 403 needs no help here.
 	Refused bool
 	// Reason is the vendor's own words about the refusal, when it gave any.
 	Reason string
@@ -443,12 +418,6 @@ func Sayable(reason string, secrets ...string) string {
 // or an empty fact where it gave none fit to repeat ([Sayable]).
 func SaidBy(app, reason string, secrets ...string) Fact {
 	return Fact{Label: app + " said", Value: strings.TrimRight(Sayable(reason, secrets...), ".")}
-}
-
-// ErrorOf is an error's text as a verdict's fact, for a failure no vendor
-// sentence describes.
-func ErrorOf(err error) Fact {
-	return Fact{Label: "Error", Value: strings.TrimRight(strings.TrimSpace(err.Error()), ".")}
 }
 
 func statusText(status int) string {

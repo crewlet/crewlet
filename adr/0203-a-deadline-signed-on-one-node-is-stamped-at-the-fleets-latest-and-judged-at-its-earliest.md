@@ -25,7 +25,6 @@
   - `internal/iam/session.TestADeadlineAnotherNodeSignedIsNeverReadAsPassedEarly`
   - `internal/artifactserve/ticket.TestATicketAnotherNodeMintedIsNeverExpiredEarly`
   - `internal/engine.TestASignInLandsOnANodeWhoseClockRunsAhead`
-  - `internal/slack.TestASpentLinkStaysSpentWhileAnyNodeHonoursItsState`
   - `internal/api/trips.TestAUsedStateStaysUsed`
   - `internal/gitlet/checkrun.TestAHomeAheadOfTheFleetNeverEndsALiveCheckEarly`
   - `internal/gitlet/checkrun.TestARunnerStampsItsClaimOnTheFleetsTime`
@@ -111,8 +110,6 @@
   - `internal/seataccess.TestALaneKeepsTheSettlingThatEndsLast`
   - `internal/seataccess.TestASettlingEncodesAsItsTimeDid`
   - `internal/seataccess.TestASyncWithNoFleetClockIsRefused`
-  - `internal/googlecloud.TestEachSpanIsNeverEarlierThanTheRawTermItReplaced`
-  - `internal/googlecloud.TestAnObserveWithNoFleetClockIsRefused`
   - `internal/watch.TestAWatchsEndIsNeverEarlyOnAnotherNode`
   - `internal/watch.TestAWatchsEndIsRoundedUpToItsRow`
   - `internal/watch.TestAWatchsNextRunIsNeverEarlyOnTheNextHolder`
@@ -128,9 +125,6 @@
   - `internal/agent/prefetch.TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce`
   - `internal/api/queries.TestTheWorkAnswersAskAtTheFleetsEarliestEdge`
   - `internal/seataccess.TestAStepThatFailsAfterItsWriteKeepsItsSettling`
-  - `internal/googlecloud.TestAGrantWrittenByAStepThatThenFailedStillSettles`
-  - `internal/googlecloud.TestAWriteWhoseAnswerWasLostStillSettles`
-  - `internal/googlecloud.TestAnAccountMadeByAStepThatThenFailedStillSettles`
   - `internal/advisor.TestAnAppliedFixIsIneffectiveOnlyOnceItsHorizonPassedOnFleetTime`
   - `internal/advisor.TestAnUnconfirmedFindingExpiresNeverEarlyWhenTheLeaseMoves`
   - `internal/advisor/duty.TestEveryPassJudgesTheEffectCheckOnTheFleetsTime`
@@ -153,7 +147,6 @@
   - `internal/engine.TestTheEventMintNeverStepsBackAcrossMeasures`
   - `internal/notify.TestAnAppsInstantIsHeldToItsReceipt`
   - `internal/notify.TestAWakeWithNoInstantTakesItsDeliverys`
-  - `internal/slack.TestTwoRepliesOfOneThreadAreReadInSlacksOrder`
   - `internal/changefeed.TestADeliveryCarriesItsRecordsBrokerInstant`
   - `internal/engine.TestADomainsWakesAreReadAsItsLogStoredThem`
   - `internal/fleettime.TestAStartsQueryBoundSelectsExactlyTheStartsOlderWould`
@@ -221,14 +214,11 @@ preview (a ticketed file's `max-age`, the whole seconds left on the clock
 `Open` judges on, cut down; and the ready beacon's judge of a frame's ticket:
 refused as ended only once it passes, and a report's time refused only past the
 lifetime less the time left plus both edges' widths, four caps), an MCP
-server's OAuth sign-in (the state and the coordination record), a seat's Slack
-install link (the state, and its nonce's
-claims, held for `coord.MaxClaimTTL` with each side's bound capped at a
-quarter of that less the link's life, so the spent claim outlives every
-honoured state), a check's running attempt (its `StartedAt` stamped at
+server's OAuth sign-in (the state and the coordination record), a check's running attempt (its `StartedAt` stamped at
 the runner's latest, aged by the home's sweep at its earliest), a model's
 device sign-in and check (each record's deadline and linger), a person's trip
-to a module's app (its state's spent claim held as the install link's is), an agent
+to a module's app (the state, and its spent claim, held for
+`coord.MaxSpendClaimTTL`, so it outlives every honoured state), an agent
 seat's grant beside its level (its expiry a `Lapse`, minted at the earliest
 and judged at the latest, so no node honours it late, and off the credential
 `seataccess.LapseLead` before it at the latest), a scheduled turn's wall-clock
@@ -333,9 +323,8 @@ stated the instant is inherent to reading it, as checking it against now
 already is. A seat access lane's settling (`seataccess.Settling`) is one: the
 syncing node converts its vendor's guess on the pass's reading
 (`syncer.settlingOf`) from every step that wrote or may have, failed or
-not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
-Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
-past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
+not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf` and
+the sync) reads `seataccess.SettleClock`.
 A watch's end is another: the registering node converts the `until` an agent
 names on the reading it validated it against (`watch.Registration.End`,
 rounded up to the microsecond its row keeps), and the duty's holder judges it
@@ -412,8 +401,8 @@ clocks within 0.1 to 1 ms.
 
 **So a wake takes the instant its change's sequencer gave it**, and a
 thread's order does not rest on the band. A vendor's delivery wakes under the
-vendor's own instant (Slack's message `ts`, Jira's and Confluence's
-`timestamp`, and on GitHub and GitLab a comment's, a
+vendor's own instant (Jira's and Confluence's `timestamp`,
+the instant a module's file names, and on GitHub and GitLab a comment's, a
 note's or a review's creation, the events that add to a thread), held to [receipt − the vendor's
 retry window, receipt] at receipt (`notify.Sequenced`): a retry keeps its
 instant, one ahead of the receipt is the receipt, and a payload with none is

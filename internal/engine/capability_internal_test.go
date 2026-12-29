@@ -15,9 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -288,22 +287,20 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 }
 
 // A TURN NAMES A LEVEL AS ITS VENDOR DOES, from what the integration's last
-// writing sync recorded, with no vendor asked at dispatch: a Jira project role is
-// its name, never its id; and a fixed level this build names (SSH's Operate)
+// writing sync recorded, with no vendor asked at dispatch: a connected app's level
+// is what the app calls it now; and a fixed level this build names (SSH's Operate)
 // is its name before any sync recorded one.
 //
 // Mutation: drop the recorded words from the snapshot's input and the seat is
-// told the role's id.
+// told the name in the module's file.
 func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	e := &Engine{backends: &Backends{Fleet: coordmemory.NewFleet()}}
-	const role = "10101"
+	e := connectedEngine(t, "")
 	on := true
-	cfg := &config.Company{Name: "Example", Mission: "Ship it.",
-		Integrations: config.Integrations{Jira: &config.Jira{}},
-		Roles: []config.Role{{Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
-			Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &on, ProjectRole: role}}}}}
+	cfg := revisedWith(t, e, moduletest.Installed, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Site Reliability Engineer, handle: sre, integrations: {desk: {enabled: true, level: build}}}]
+`, moduletest.Robots).Config
 	told := func() string {
 		t.Helper()
 		in, err := e.capabilityInputOf(ctx, cfg, nil, "sre")
@@ -316,21 +313,21 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SeatAccessLedger: %v", err)
 	}
-	account := seataccess.Observed{Exists: true, Enabled: true, Level: role}
-	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindAtlassian, Handle: "sre",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: {Observed: account}}}); err != nil {
+	account := seataccess.Observed{Exists: true, Enabled: true, Level: "build"}
+	if err := ledger.Put(ctx, seataccess.Record{Kind: "desk", Handle: "sre",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{"desk": {Observed: account}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Jira: "+role+".") {
+	if got := told(); !strings.Contains(got, "- Acme Robots: Build.") {
 		t.Fatalf("before any sync recorded its name the seat is told\n%s", got)
 	}
-	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindAtlassian, Handle: "sre",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: {Observed: account,
-			Words: &seataccess.GrantWords{Levels: []seataccess.Level{{ID: role, Name: "Developers"}}}}}}); err != nil {
+	if err := ledger.Put(ctx, seataccess.Record{Kind: "desk", Handle: "sre",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{"desk": {Observed: account,
+			Words: &seataccess.GrantWords{Levels: []seataccess.Level{{ID: "build", Name: "Pipelines"}}}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Jira: Developers.") || strings.Contains(got, role) {
-		t.Errorf("once a sync recorded the role's name the seat is told\n%s", got)
+	if got := told(); !strings.Contains(got, "- Acme Robots: Pipelines.") {
+		t.Errorf("once a sync recorded the level's name the seat is told\n%s", got)
 	}
 
 	cfg.Integrations = config.Integrations{SSH: &config.SSH{Enabled: true}}

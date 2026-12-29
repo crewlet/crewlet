@@ -251,11 +251,8 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		e.reconcileConfluence(next)
 		e.reconcileJira(ctx, next)
 		e.reconcileModules(ctx, next)
-		// The chat surface too, or one connected after boot routes every
-		// delivery to nobody until a restart ([Engine.reconcileSlack]).
-		e.reconcileSlack(ctx, next)
-		// The engine's own chat's indicator: its mode is live founder policy
-		// and a revision can switch its surface ([Engine.applyChatStatus]).
+		// The chat's indicator: its mode is live founder policy and a revision
+		// can switch its surface ([Engine.applyChatStatus]).
 		e.applyChatStatus(ctx, next)
 	} else if err := e.startInbound(ctx, next); err != nil {
 		// A node that booted with no company has no edge for the reconcilers

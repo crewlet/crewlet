@@ -221,12 +221,12 @@ func TestAGrowthBudgetIsTheRoomAnUpdateIsHeldTo(t *testing.T) {
 	if room.Source != BudgetServerStore || room.Available() <= 0 {
 		t.Fatalf("a lone file-store broker's growth budget = %+v, want its own stated room", room)
 	}
-	err = q.SetStreamSize(t.Context(), "GROW", uint64(ceiling+room.Available()+1))
+	err = q.SetStreamSize(t.Context(), "GROW", uint64(ceiling+room.Available()+1), false)
 	if !errors.Is(err, ErrInsufficientStorage) || !jsprovision.OutOfCapacity(err) {
 		t.Fatalf("a raise one byte past the stated room returned %v, want the "+
 			"broker's refusal: the budget understates what it grants", err)
 	}
-	if err := q.SetStreamSize(t.Context(), "GROW", uint64(ceiling+room.Available())); err != nil {
+	if err := q.SetStreamSize(t.Context(), "GROW", uint64(ceiling+room.Available()), false); err != nil {
 		t.Fatalf("a raise of exactly the stated room was refused, so the budget "+
 			"overstates it: %v", err)
 	}

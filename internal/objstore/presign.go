@@ -105,7 +105,7 @@ const noPresign = "this backend streams every upload through the engine " +
 // and why not where it cannot: the reason health reports beside
 // `objects.direct_upload`.
 func (s *Store) DirectUpload() (bool, string) {
-	p, ok := s.backend.(Presigner)
+	p, ok := s.Backend().(Presigner)
 	if !ok {
 		return false, noPresign
 	}
@@ -128,7 +128,7 @@ func (s *Store) PresignPut(ctx context.Context, k Key, r PresignRequest) (Presig
 	if err := s.checkPresign(k, r); err != nil {
 		return Presigned{}, err
 	}
-	p, ok := s.backend.(Presigner)
+	p, ok := s.Backend().(Presigner)
 	if !ok {
 		return Presigned{}, fmt.Errorf("%w: %s", ErrDirectUnavailable, noPresign)
 	}
@@ -181,16 +181,19 @@ type Reserver interface {
 	Usage(ctx context.Context) (Usage, error)
 }
 
-// Usage answers how much of the backend's byte reservation its objects take,
-// and false where the backend holds none.
+// Usage answers how much of a backend's byte reservation its objects take, and
+// false where none that they are in holds one.
 func (s *Store) Usage(ctx context.Context) (Usage, bool, error) {
-	r, ok := s.backend.(Reserver)
-	if !ok {
-		return Usage{}, false, nil
+	for _, b := range s.keeping.Kept().each() {
+		r, ok := b.(Reserver)
+		if !ok {
+			continue
+		}
+		u, err := r.Usage(ctx)
+		if err != nil {
+			return Usage{}, true, fmt.Errorf("objstore: read the backend's usage: %w", err)
+		}
+		return u, true, nil
 	}
-	u, err := r.Usage(ctx)
-	if err != nil {
-		return Usage{}, true, fmt.Errorf("objstore: read the backend's usage: %w", err)
-	}
-	return u, true, nil
+	return Usage{}, false, nil
 }

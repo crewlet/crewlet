@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -99,7 +100,7 @@ func HappeningAt(commit, did string, facts ...types.NotificationFact) *types.Not
 		return Happening(did, facts...)
 	}
 	stated := Happening(did, slices.Insert(slices.Clone(facts), min(1, len(facts)),
-		types.NotificationFact{Label: "Commit", Value: commit[:shortCommit]})...)
+		types.NotificationFact{Label: module.CommitFact, Value: commit[:shortCommit]})...)
 	if stated != nil {
 		stated.Commit = commit
 	}

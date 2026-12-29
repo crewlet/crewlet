@@ -21,22 +21,17 @@ import (
 // it.
 func TestTheSurfaceLeaseIsHeldWhenThePassIsRecorded(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-	// THE REQUIREMENTS SATISFIED, because a pass refuses to run against a
-	// half-configured integration and this case is about what happens after
-	// one runs.
-	s.seal(t, map[string]string{"OPS_EMAIL": "ops@example.com", "OPS_TOKEN": "a-jira-token"})
-	status, runner := s.withPass(t, &recordingPass{kind: integration.KindJira})
+	s := workingAtDesk(t)
+	status, runner := s.withPass(t, &recordingPass{kind: "desk"})
 
 	var writes, unguarded int
 	status.mu.Lock()
 	status.onSave = func(state integration.State) {
-		if state.Kind != integration.KindJira {
+		if state.Kind != "desk" {
 			return
 		}
 		writes++
-		_, release, held, err := runner.Hold(context.Background(), integration.KindJira)
+		_, release, held, err := runner.Hold(context.Background(), "desk")
 		if err != nil {
 			return
 		}
@@ -47,7 +42,7 @@ func TestTheSurfaceLeaseIsHeldWhenThePassIsRecorded(t *testing.T) {
 	}
 	status.mu.Unlock()
 
-	out := s.do(t, http.MethodPost, "/setup/integrations/jira/provision", `{}`, nil)
+	out := s.do(t, http.MethodPost, "/setup/integrations/desk/provision", `{}`, nil)
 	if out.Code != http.StatusOK {
 		t.Fatalf("provision = %d: %s", out.Code, out.Body)
 	}
@@ -70,15 +65,13 @@ func TestTheSurfaceLeaseIsHeldWhenThePassIsRecorded(t *testing.T) {
 // route addressable.
 func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-	s.seal(t, map[string]string{"OPS_EMAIL": "ops@example.com", "OPS_TOKEN": "a-jira-token"})
-	s.withPass(t, &recordingPass{kind: integration.KindJira})
+	s := workingAtDesk(t)
+	s.withPass(t, &recordingPass{kind: "desk"})
 
 	// BEFORE ANY PASS: an empty list, never null, and it says whose
 	// history it is — a node that ran nothing here is an honest answer to
 	// a question the reader did not mean to ask.
-	before := s.do(t, http.MethodGet, "/setup/integrations/jira/runs", "", nil)
+	before := s.do(t, http.MethodGet, "/setup/integrations/desk/runs", "", nil)
 	if before.Code != http.StatusOK {
 		t.Fatalf("runs = %d: %s", before.Code, before.Body)
 	}
@@ -98,13 +91,13 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 			"this node's rather than the fleet's")
 	}
 
-	if out := s.do(t, http.MethodPost, "/setup/integrations/jira/provision",
+	if out := s.do(t, http.MethodPost, "/setup/integrations/desk/provision",
 		`{}`, nil); out.Code != http.StatusOK {
 
 		t.Fatalf("provision = %d: %s", out.Code, out.Body)
 	}
 
-	after := s.do(t, http.MethodGet, "/setup/integrations/jira/runs", "", nil)
+	after := s.do(t, http.MethodGet, "/setup/integrations/desk/runs", "", nil)
 	var listed struct {
 		Runs []map[string]any `json:"runs"`
 	}
@@ -121,7 +114,7 @@ func TestThePassesOfOneSurfaceAreListable(t *testing.T) {
 	}
 
 	// AND THE ID ADDRESSES THE RUN, which is what the listing exists for.
-	one := s.do(t, http.MethodGet, "/setup/integrations/jira/runs/"+id, "", nil)
+	one := s.do(t, http.MethodGet, "/setup/integrations/desk/runs/"+id, "", nil)
 	if one.Code != http.StatusOK {
 		t.Fatalf("runs/%s = %d: %s", id, one.Code, one.Body)
 	}

@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"net/smtp"
@@ -82,11 +83,7 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 		}
 	})
 	waitFor(t, "every test of the mail server to say yes", func() bool {
-		for _, test := range s.emailTests() { // This server's own record is written a moment after its start.
-			if emailSays(s.Engine, test.name).Answer != coord.MailYes {
-				s.askEmailTest(t.Context(), test)
-			}
-		}
+		s.asksAgain()
 		return s.emailDoorOpen()
 	})
 	waitFor(t, "the port", func() bool {
@@ -95,6 +92,18 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 		return s.email.entrance.at != nil
 	})
 	return s
+}
+
+// asksAgain has the server ask each test that hasn't said yes again now, not in a minute: what some
+// look at, such as its own record, is written a moment after its start.
+//
+// ITS OWN WORKERS ASK, never the test beside them: what a test keeps between two answers has no lock,
+// since one worker alone asks it.
+func (s *realMailServer) asksAgain() {
+	s.email.server.mu.Lock()
+	maps.DeleteFunc(s.email.server.found, func(_ string, got emailFound) bool { return got.Answer != coord.MailYes })
+	s.email.server.mu.Unlock()
+	s.kickEmail()
 }
 
 // isShut is whether nobody can connect.

@@ -70,6 +70,17 @@ function confirmAndPress(node: string, verb: "Evict" | "Readmit") {
   fireEvent.click(screen.getByRole("button", { name: verb }));
 }
 
+// AN EVICTION IS ONE PART OF A NODE'S REMOVAL, and leaves whatever else counts the node as it was.
+// Mutation: say it of a readmission too, or lead to anywhere but the node's page.
+test("an eviction says where a node that won't come back is removed", () => {
+  const way = () => screen.queryByRole("link", { name: "remove it" })?.getAttribute("href");
+  render(<GateDialog node="node-4" evict onHeld={() => {}} onClose={() => {}} />);
+  expect(way()).toBe("#/settings/nodes/node-4");
+  cleanup();
+  render(<GateDialog node="node-4" evict={false} onHeld={() => {}} onClose={() => {}} />);
+  expect(way()).toBeUndefined();
+});
+
 // --- the outcome, per log -------------------------------------------------
 
 // APPLIED ON EVERY LOG IS THE CONFIRMATION — and it is what the old dialog
@@ -80,6 +91,15 @@ test("a gesture applied on every log renders as the confirmation", () => {
   expect(screen.getByText(/evicted on every log/)).toBeTruthy();
   expect(screen.queryByText(/No acknowledgement/)).toBeNull();
   expect(screen.getByText(/CREWLET_PAGES_LOG 4410/)).toBeTruthy();
+});
+
+// WHAT AN EVICTION GIVES UP IS SAID on the log it was read from, in the engine's words.
+// So is as of when that is known. Mutation: leave either sentence out.
+test("an eviction names what the node had read and the log doesn't hold", () => {
+  render(<GateOutcome result={answer("gives_up")} evict />);
+  expect(screen.getByRole("status").className).toContain("success");
+  expect(screen.getByText(/node-4 had read CREWLET_PAGES_LOG up to record 4633/)).toBeTruthy();
+  expect(screen.getByText(/is known by its report of 2026-09-21T12:00:05Z/)).toBeTruthy();
 });
 
 // `pending` IS DURABLE AND UNRESOLVED: not success, not a failure, and never

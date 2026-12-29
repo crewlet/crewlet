@@ -16,14 +16,8 @@ func Curated() []Entry {
 }
 
 // Each entry's facts are what its vendor's own page said on ReadAt, and a
-// local server's what its Release did. The keys a recognised server reads are
-// the vendors' credential keys, held to each vendor package's CredentialKeys
-// by internal/seataccess's suite.
+// local server's what its Release did.
 var (
-	// Google's managed servers read a short-lived OAuth access token as a
-	// bearer header: each agent's own, issued at use.
-	googleCloudKeys   = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	slackKeys         = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
 	mcpAtlassianKeys  = []SeatKey{{Field: "TOKEN", Env: "JIRA_API_TOKEN"}, {Field: "EMAIL", Env: "JIRA_USERNAME"}, {Field: "TOKEN", Env: "CONFLUENCE_API_TOKEN"}, {Field: "EMAIL", Env: "CONFLUENCE_USERNAME"}}
 	tavilyReads       = []string{"tavily_search", "tavily_extract", "tavily_crawl", "tavily_map", "tavily_research"}
 	readsTheOpenWorld = Hints{ReadOnly: yes(), OpenWorld: yes()}
@@ -39,28 +33,6 @@ const scalewayNamespaces = "account,audit-trail,block,cockpit,dns,instance,ipam,
 const scalewayCLIRelease = "2.65.2"
 
 func yes() *bool { v := true; return &v }
-
-// googleCloud is one of Google's managed remote MCP servers: Streamable HTTP
-// at the product's own host, read with the agent's own issued access token,
-// and gated by the product's API and MCP Tool User on the project.
-func googleCloud(name, title, host, path, about string) Entry {
-	return Entry{
-		ID: name, Name: name, Title: title, Vendor: "google-cloud",
-		Description: about + " Through Google's own server.",
-		Transport:   TransportHTTP, URL: "https://" + host + path,
-		Headers: []Input{{Name: "Authorization", Required: true, Secret: true, FromIntegration: true,
-			Format: "Bearer <access token>",
-			Description: "A Google OAuth access token: each agent's own, issued for an hour at a time, " +
-				"where the Google Cloud integration is on."}},
-		Auth:        []AuthMethod{AuthIntegration, AuthHeaders},
-		Integration: "google_cloud",
-		Prerequisite: "The product's API is enabled on the project, and the agent holds MCP Tool User " +
-			"there, which every Google Cloud level grants.",
-		Docs:      "https://docs.cloud.google.com/mcp/supported-products",
-		ReadAt:    "2026-11-03",
-		recognise: []recognition{{match: hostIs(host), keys: googleCloudKeys}},
-	}
-}
 
 // curated is the table, built once.
 var curated = sync.OnceValue(func() []Entry {
@@ -181,23 +153,6 @@ var curated = sync.OnceValue(func() []Entry {
 			ReadAt:      "2026-11-01",
 			recognise:   []recognition{{match: hostIs("mcp.cloudflare.com")}},
 		},
-		// THE CONVENTIONAL GOOGLE CLOUD SERVER IS THE FIRST: Monitoring.
-		googleCloud("google-cloud-monitoring", "Cloud Monitoring", "monitoring.googleapis.com", "/mcp",
-			"Metrics, alerting policies, dashboards and uptime checks."),
-		googleCloud("google-cloud-logging", "Cloud Logging", "logging.googleapis.com", "/mcp",
-			"Log entries, log buckets and sinks."),
-		googleCloud("google-cloud-compute", "Compute Engine", "compute.googleapis.com", "/mcp",
-			"VMs, disks, networks, firewall rules and load balancers."),
-		googleCloud("google-cloud-gke", "Google Kubernetes Engine", "container.googleapis.com", "/mcp",
-			"GKE clusters and node pools, and the workloads they run."),
-		googleCloud("google-cloud-run", "Cloud Run", "run.googleapis.com", "/mcp",
-			"Cloud Run services, revisions and jobs."),
-		googleCloud("google-cloud-sql", "Cloud SQL", "sqladmin.googleapis.com", "/mcp",
-			"Cloud SQL instances, databases and backups."),
-		googleCloud("google-cloud-storage", "Cloud Storage", "storage.googleapis.com", "/storage/mcp",
-			"Buckets and the objects in them."),
-		googleCloud("google-cloud-resource-manager", "Resource Manager", "cloudresourcemanager.googleapis.com", "/mcp",
-			"Projects and folders, and their allow policies."),
 		{
 			ID: "digitalocean", Name: "digitalocean", Title: "DigitalOcean", Vendor: "digitalocean",
 			Description: "Droplets, Kubernetes, databases, networking, volumes, apps and monitoring, through " +
@@ -252,31 +207,6 @@ var curated = sync.OnceValue(func() []Entry {
 			Docs:      "https://github.com/scaleway/scaleway-cli/blob/v" + scalewayCLIRelease + "/docs/commands/mcp.md",
 			ReadAt:    "2026-11-03",
 			recognise: []recognition{{match: scwServe}},
-		},
-		{
-			ID: "slack", Name: "slack", Title: "Slack", Vendor: "slack",
-			Description: "Channels, threads, messages and reactions, as each agent's own Slack bot.",
-			Transport:   TransportStdio, Command: "npm",
-			Args: []string{"exec", "--yes", "--", "slack-mcp-server@1.3.0", "--transport", "stdio"},
-			Env: []Input{
-				{Name: "SLACK_MCP_XOXB_TOKEN", Required: true, Secret: true, FromIntegration: true,
-					Description: "Each agent's own bot token, which the Slack integration hands it."},
-				{Name: "SLACK_MCP_ADD_MESSAGE_TOOL", Value: "true",
-					Description: "Registers conversations_add_message: without it an agent reads every " +
-						"message and can answer none."},
-				{Name: "SLACK_MCP_REACTION_TOOL", Value: "true",
-					Description: "Registers reactions_add and reactions_remove."},
-			},
-			ToolPrefix:  "slack_",
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "slack",
-			Docs:        "https://github.com/korotovsky/slack-mcp-server",
-			ReadAt:      "2026-10-13",
-			// Read at this release: the switches, the channel cache and the
-			// rules internal/config's slackRefusal restates.
-			Release:   "1.3.0",
-			Package:   "slack-mcp-server",
-			recognise: []recognition{{match: launches("slack-mcp-server"), keys: slackKeys}},
 		},
 		{
 			ID: "atlassian", Name: "atlassian", Title: "Jira and Confluence", Vendor: "atlassian",

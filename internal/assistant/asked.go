@@ -38,7 +38,7 @@ func askedToOpen(question string, names []string, setup bool) bool {
 }
 
 // plainWords is s lowercased with every run of characters other than letters,
-// digits, hyphens and underscores one space, so "Google Cloud's" reads "google
+// digits, hyphens and underscores one space, so "Acme Cloud's" reads "acme
 // cloud s". AN IDENTIFIER IS ONE WORD: "raise store.max_open_conns" asks to
 // open nothing.
 func plainWords(s string) string {

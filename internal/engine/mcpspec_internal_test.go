@@ -195,16 +195,12 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 	t.Parallel()
 	mintsNoSeatCredential := map[integration.Kind]string{
-		// Issued at use by impersonating its service account.
-		integration.KindGoogleCloud: "no pass mints a seat's Google Cloud credential",
 		// Both read the agent's Atlassian account.
 		integration.KindJira:       "reads the account the atlassian pass mints",
 		integration.KindConfluence: "reads the account the atlassian pass mints",
 		// Signed at use.
 		integration.KindSSH: "no pass mints a seat's SSH credential",
 		// The system user's tokens stay in the engine, which makes every call (ADR-0170).
-		integration.KindMetaAds:    "no seat holds a Meta Ads token",
-		integration.KindGooglePlay: "no pass mints a seat's Google Play credential: its tokens are minted at use",
 	}
 	e := &Engine{}
 	for _, pass := range e.setupPasses() {

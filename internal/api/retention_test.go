@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -53,9 +54,6 @@ type fakeStateLog struct {
 	generations map[string]uint32
 	asked       string
 
-	// retired is who the last retirement was handed.
-	retired iam.Actor
-
 	// unreadable is the broker's answer to a LIVE read of a stream's
 	// instant, nil while it answers.
 	unreadable error
@@ -73,9 +71,12 @@ type fakeStateLog struct {
 	emailStopped bool
 	emailStood   bool
 
-	// gestureErr, where set, is what a retirement and a reanchor answer
-	// instead of their defaults.
+	// gestureErr, where set, is what a reanchor answers instead of its plan.
 	gestureErr error
+
+	// own is the snapshot an adoption goes back to, and adopted the last one asked for.
+	own     engine.OwnSnapshot
+	adopted engine.OwnSnapshotRequest
 }
 
 func (f *fakeStateLog) ReanchorStatusWithin(_ context.Context, stream string, within time.Duration) (
@@ -95,6 +96,22 @@ func (f *fakeStateLog) ReanchorStatusWithin(_ context.Context, stream string, wi
 	view := f.view
 	view.CreatedAt, view.Generation = time.Unix(1700000000, 0).UTC(), generation
 	return view, nil
+}
+
+func (f *fakeStateLog) OwnSnapshotStatus(_ context.Context, stream string) (engine.OwnSnapshot, time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.generationOf(stream); err != nil {
+		return engine.OwnSnapshot{}, time.Time{}, err
+	}
+	return f.own, time.Unix(1700000000, 0).UTC(), f.gestureErr
+}
+
+func (f *fakeStateLog) AdoptOwnSnapshot(_ context.Context, req engine.OwnSnapshotRequest) (engine.OwnSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.adopted = req
+	return f.own, f.gestureErr
 }
 
 func (f *fakeStateLog) StreamGeneration(stream string) (uint32, error) {
@@ -124,20 +141,10 @@ func (f *fakeStateLog) Reanchor(_ context.Context, req engine.ReanchorRequest) (
 	if f.gestureErr != nil {
 		return engine.Reanchored{EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, f.gestureErr
 	}
-	if f.plan.Generation == 0 {
+	if f.plan.Case == "" { // one beside a node that serves the log opens no generation
 		return engine.Reanchored{}, errors.New("not exercised here")
 	}
 	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, nil
-}
-
-func (f *fakeStateLog) RetireNode(_ context.Context, node string, by iam.Actor) (coord.NodeRetirement, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.retired = by
-	if f.gestureErr != nil {
-		return coord.NodeRetirement{}, f.gestureErr
-	}
-	return coord.NodeRetirement{NodeID: node, By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID}, nil
 }
 
 // ackApp mounts the retention routes over the two seams the ack needs.
@@ -160,12 +167,12 @@ func postAck(t *testing.T, a *api.App, path string) (int, map[string]any) {
 }
 
 // THE FLEET'S CONTROLS RECORD WHO PRESSED THEM: the eviction gate is handed
-// the caller whole, and a re-anchor and a retirement name the caller's author
-// and the credential beside it.
+// the caller whole, and a re-anchor names the caller's author and the credential
+// beside it.
 //
 // The gate was handed nothing about its caller, so an eviction recorded this
-// node's own writer. Mutation: hand any of them an empty party and the
-// matching half fails.
+// node's own writer. Mutation: hand either an empty party and the matching half
+// fails.
 func TestTheFleetControlsRecordWhoPressedThem(t *testing.T) {
 	t.Parallel()
 	gate := &fakeNodeGate{}
@@ -199,11 +206,6 @@ func TestTheFleetControlsRecordWhoPressedThem(t *testing.T) {
 		"&confirm=2031-04-02T03:00:00Z")
 	if log.reanchored.By != want {
 		t.Errorf("the reanchor was handed %+v, want %+v", log.reanchored.By, want)
-	}
-
-	postAck(t, a, "/worklet/retention/retire?node=n9&confirm=n9")
-	if log.retired != want {
-		t.Errorf("the retirement was handed %+v, want %+v", log.retired, want)
 	}
 }
 
@@ -436,7 +438,6 @@ func TestAnAcknowledgementNamingAnUnknownStreamIsRefused(t *testing.T) {
 func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 	t.Parallel()
 	raw := errors.New("nats: timeout")
-	told := &statelog.Telling{Say: "node-9 is running, so it was not retired", Err: raw}
 	reanchorTold := &statelog.Telling{Say: "the confirmation names \"x\"", Err: statelog.ErrReanchorRefused}
 	cases := []struct {
 		name, method, path string
@@ -457,11 +458,6 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", raw,
 			http.StatusServiceUnavailable, httpjson.CodeStreamUnreadable,
 			"Couldn't read CREWLET_TRACKER_LOG just now, so nothing was decided. Ask again in a moment."},
-		{"a retirement refused", http.MethodPost, "/worklet/retention/retire?node=node-9&confirm=node-9", told,
-			http.StatusConflict, httpjson.CodeRetirementRefused, "node-9 is running, so it was not retired."},
-		{"a retirement's fault", http.MethodPost, "/worklet/retention/retire?node=node-9&confirm=node-9", raw,
-			http.StatusInternalServerError, httpjson.CodeRetirementFailed,
-			"Retiring node-9 stopped on an error, and this node's log says which: ask again."},
 		{"a reanchor refusal", http.MethodPost,
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG&confirm=x", reanchorTold,
 			http.StatusConflict, httpjson.CodeReanchorRefused,
@@ -585,7 +581,8 @@ func TestTheDeploymentControlsRefuseInTheEnvelope(t *testing.T) {
 		{http.MethodPost, "/worklet/retention/evict/node-2", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 		{http.MethodGet, "/worklet/retention/reanchor", http.StatusBadRequest, httpjson.CodeStreamRequired},
 		{http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeConfirmRequired},
-		{http.MethodPost, "/worklet/retention/retire?node=node-9", http.StatusBadRequest, httpjson.CodeConfirmRequired},
+		{http.MethodGet, "/worklet/retention/adopt-snapshot", http.StatusBadRequest, httpjson.CodeStreamRequired},
+		{http.MethodPost, "/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -952,6 +949,11 @@ func TestTheReanchorStatusTellsAnUnknownStreamFromAnUnreadableOne(t *testing.T) 
 		body["own_copy"] != true {
 		t.Fatalf("a reanchor that goes on without records answered %v, want why", body)
 	}
+	// AND WHAT ANOTHER NODE HAD READ, whose snapshot comes first.
+	node.view.ReadElsewhere = "node-b had read it up to 112"
+	if _, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); body["read_elsewhere"] != node.view.ReadElsewhere {
+		t.Fatalf("a reanchor past what another node had read answered %v, want its word", body)
+	}
 	node.view = engine.ReanchorView{Refusal: "nothing to re-anchor: the applier follows it"}
 	if code, body := get("/worklet/retention/reanchor?stream=CREWLET_PAGES_LOG"); code != http.StatusOK ||
 		body["case"] != nil || body["nothing_to_reanchor"] != node.view.Refusal {
@@ -1080,6 +1082,45 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	}
 }
 
+// A NODE'S OWN SNAPSHOT IS LOOKED AT BEFORE IT IS PUT BACK: the read says what it holds, what each other log does then
+// and the instant that confirms it, and changes nothing; the write carries that instant and who asked.
+func TestANodesOwnSnapshotIsReadBeforeItIsPutBack(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 0},
+		own: engine.OwnSnapshot{Read: statelog.HeldRecord{Seq: 41}, Decide: []string{"CREWLET_TRACKER_LOG"},
+			Again: []engine.ReadAgain{{Stream: "CREWLET_PAGES_LOG", After: 7, To: 9}}}}
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	call := func(method, query string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG"+query, nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		_ = json.NewDecoder(rec.Result().Body).Decode(&body)
+		return rec.Code, body
+	}
+	holds := func(body map[string]any) bool {
+		own, _ := body["own_snapshot"].(map[string]any)
+		read, _ := own["read"].(map[string]any)
+		again, _ := own["again"].([]any)
+		return read["seq"] == float64(41) && len(again) == 1 && fmt.Sprint(own["decide"]) == "[CREWLET_TRACKER_LOG]"
+	}
+	code, body := call(http.MethodGet, "")
+	if code != http.StatusOK || body["created_at"] != "2023-11-14T22:13:20Z" || !holds(body) || node.adopted.Stream != "" {
+		t.Fatalf("the read answers %d: %v, having asked for %+v", code, body, node.adopted)
+	}
+	code, body = call(http.MethodPost, "&confirm=2023-11-14T22:13:20Z")
+	if code != http.StatusOK || !holds(body) || node.adopted.Confirm != "2023-11-14T22:13:20Z" || node.adopted.By.Name == "" {
+		t.Fatalf("the write answers %d: %v, having asked for %+v", code, body, node.adopted)
+	}
+	node.gestureErr = errors.New("a disk that is full")
+	if code, body = call(http.MethodPost, "&confirm=2023-11-14T22:13:20Z"); code < http.StatusInternalServerError ||
+		!strings.Contains(fmt.Sprint(body), "adoption of this node's snapshot") {
+		t.Fatalf("a failure is answered %d: %v, want what failed", code, body)
+	}
+}
+
 // A STOPPED EMAIL IS SAID WHETHER THE REANCHOR CAME THROUGH OR NOT: the stop comes before it and outlives its failure, so
 // an answer without it leaves an administrator wondering later why no agent answers.
 //
@@ -1158,6 +1199,12 @@ func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
 	}
 	if plan.HoldsMore = true; reanchor(plan)["holds_more"] != true {
 		t.Errorf("one that opened it because these rows hold more doesn't say so")
+	}
+	// WHERE OTHERS SERVE THE LOG, the answer says who, and whose rows still keep every node from writing to it.
+	body = reanchor(statelog.ReanchorPlan{Case: statelog.ReanchorServed, ServedBy: []string{"node-b"}, WritesWaitOn: []string{"node-c"}})
+	if serves, waits := body["served_by"], body["writes_wait_on"]; !reflect.DeepEqual(serves, []any{"node-b"}) ||
+		!reflect.DeepEqual(waits, []any{"node-c"}) {
+		t.Errorf("one beside node-b, past node-c, answers %v", body)
 	}
 	// WHO IS KEPT OUT of the one it goes on in is said there, never found out from an alarm.
 	plan = statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorReplaced,

@@ -132,10 +132,10 @@ describe("outside the chart", () => {
       cleanup();
       return getPath(toDocument(view.state().draft).document, ["integrations", "desk"]);
     };
-    expect(answers({ optional: true, none: "None: leave them" }, "None: leave them")).toEqual({
+    expect(answers({ needs: 0, none: "None: leave them" }, "None: leave them")).toEqual({
       settings: { triage: "none" },
     });
-    expect(answers({ optional: true }, "Nobody")).toEqual({});
+    expect(answers({ needs: 0 }, "Nobody")).toEqual({});
   });
 
   test("a setting another seat has of its own is asked about by that seat's name", () => {
@@ -145,8 +145,16 @@ describe("outside the chart", () => {
     doc.roles![0]!.integrations = entry;
     // The removed seat's own answer goes with it.
     doc.units![0]!.children![0]!.roles![0]!.integrations = entry;
-    const seatSettings = [
-      { path, per_seat: true, integration: "Desk", label: "Escalates to", optional: false },
+    const seatSettings: SeatSetting[] = [
+      {
+        path,
+        per_seat: true,
+        subject: "Desk",
+        label: "Escalates to",
+        holds: "agent",
+        list: false,
+        needs: 1,
+      },
     ];
     const view = open(keyedState(doc, { seatSettings }), "seat:sre");
     expect(screen.getAllByLabelText(/Escalates to/)).toHaveLength(1);
@@ -180,17 +188,93 @@ describe("outside the chart", () => {
       integrations: { desk: { settings: { triage: "only" } } },
       roles: [
         { name: "Only" },
-        { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
+        { name: "Pat", kind: "human", contact: { atlassian_account_id: "acc-pat" } },
       ],
     };
     open(keyedState(doc), "seat:only");
     expect(screen.queryByLabelText(ASKED)).toBeNull();
     expect(
       screen.getByText(
-        /names Only, and no other agent can take over\. Add an agent first, or disconnect Desk\./,
+        /names Only, and no other agent can take over\. Add one first, or disconnect Desk\./,
       ),
     ).toBeDefined();
     expect(deleteButton().disabled).toBe(true);
+  });
+
+  /** A company whose rule two agents decide, with one person asked beside them. */
+  const panel = (): { doc: CompanyDocument; seatSettings: SeatSetting[] } => ({
+    doc: {
+      name: "X",
+      delegated_decisions: { rules: [{ delegates: ["ada", "bob"], escalate_to: ["pat"] }] },
+      roles: [
+        { name: "Ada", handle: "ada" },
+        { name: "Cleo", handle: "cleo" },
+        { name: "Pat", handle: "pat", kind: "human" },
+      ],
+      units: [{ name: "Web", id: "web", roles: [{ name: "Bob", handle: "bob" }] }],
+    },
+    seatSettings: [
+      {
+        path: ["delegated_decisions", "rules", 0, "delegates"],
+        per_seat: false,
+        subject: "Rule 1",
+        label: "Who decides",
+        holds: "agent",
+        list: true,
+        needs: 2,
+      },
+      {
+        path: ["delegated_decisions", "rules", 0, "escalate_to"],
+        per_seat: false,
+        subject: "Rule 1",
+        label: "Who gets an escalation",
+        holds: "human",
+        list: true,
+        needs: 1,
+      },
+    ],
+  });
+  const rule = (state: BuilderState) =>
+    getPath(toDocument(state.draft).document, ["delegated_decisions", "rules", 0]);
+
+  test("a list that would be left with too few names asks who takes over, or lets the others stay", () => {
+    const { doc, seatSettings } = panel();
+    for (const [choice, delegates] of [
+      ["Cleo", ["ada", "cleo"]],
+      ["Nobody: the others stay", ["ada"]],
+    ] as const) {
+      const view = open(keyedState(doc, { seatSettings }), "seat:bob");
+      expect(deleteButton().disabled).toBe(true);
+      // Neither the one who stays nor a person is on offer.
+      const select = screen.getByLabelText("Rule 1: Who decides");
+      expect(() => pick(select, "Ada")).toThrow();
+      expect(() => pick(select, "Pat")).toThrow();
+      pick(select, choice);
+      fireEvent.click(deleteButton());
+      expect(rule(view.state())).toEqual({ delegates, escalate_to: ["pat"] });
+      cleanup();
+    }
+  });
+
+  test("the last person of a list that needs one is a dead end that names where to change it", () => {
+    const { doc, seatSettings } = panel();
+    open(keyedState(doc, { seatSettings }), "seat:pat");
+    expect(
+      screen.getByText(
+        /names Pat, and no other person's seat can take over\. Add one first, or change it in Delegated decisions\./,
+      ),
+    ).toBeDefined();
+    expect(screen.getByRole("link", { name: "Open Delegated decisions" })).toBeDefined();
+    expect(deleteButton().disabled).toBe(true);
+  });
+
+  test("a list that can do without the seat loses it with nobody asked, and says so", () => {
+    const { doc, seatSettings } = panel();
+    const optional = seatSettings.map((setting) => ({ ...setting, needs: 0 }));
+    const view = open(keyedState(doc, { seatSettings: optional }), "seat:pat");
+    expect(changeLines()).toContain("The company · Rule 1: Who gets an escalation: Removed: Pat");
+    fireEvent.click(deleteButton());
+    expect(rule(view.state())).toEqual({ delegates: ["ada", "bob"], escalate_to: [] });
   });
 
   test("what the engine made at the vendors and the entries the seat references are named, never a credential", () => {
@@ -198,32 +282,25 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
-      slack: { enabled: true },
     };
     doc.units![0]!.roles![1] = {
       name: "Dev",
       integrations: {
-        slack: { bot_token: "${DEV_SLACK_TOKEN}", signing_secret: "${DEV_SLACK_KEY}" },
-        google_cloud: { enabled: true, level: "operator" },
         jira: { enabled: true },
       },
-      mcp_env: { jira: { JIRA_API_TOKEN: "__redacted__" } },
+      mcp_env: {
+        jira: { JIRA_API_TOKEN: "__redacted__" },
+        wiki: { WIKI_TOKEN: "${DEV_WIKI_TOKEN}", WIKI_KEY: "${DEV_WIKI_KEY}" },
+      },
     };
     const view = open(keyedState(doc), "seat:dev");
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
-    const entry = screen.getByText(/its Slack app/);
-    expect(entry.textContent).toContain("its Google Cloud service account");
-    expect(entry.textContent).toContain("its Atlassian account");
-    expect(entry.textContent).toContain("DEV_SLACK_KEY");
-    expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
+    const entry = screen.getByText(/its Atlassian account/);
+    expect(entry.textContent).toContain("DEV_WIKI_KEY");
+    expect(entry.textContent).toContain("DEV_WIKI_TOKEN");
     // Named as the kit's code chips, which cut with the whole name on hover.
     expect([...entry.querySelectorAll(".crewlet-resource-name")].map((c) => c.textContent)).toEqual(
-      ["DEV_SLACK_KEY", "DEV_SLACK_TOKEN"],
+      ["DEV_WIKI_KEY", "DEV_WIKI_TOKEN"],
     );
     const html = view.container.ownerDocument.body.innerHTML;
     expect(html).not.toContain("__redacted__");
@@ -241,37 +318,23 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
     };
-    // Dev holds only the unit's tracker credential; Google Cloud and Atlassian are
-    // connected in this company all the same.
+    // Dev holds only the unit's tracker credential; Atlassian is connected in this
+    // company all the same.
     open(keyedState(doc), "seat:dev");
-    expect(screen.queryByText(/service account|Atlassian account/)).toBeNull();
+    expect(screen.queryByText(/Atlassian account/)).toBeNull();
     cleanup();
 
     const unitDoc = fixtureCompany();
-    unitDoc.integrations = {
-      ...unitDoc.integrations,
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
-    };
-    unitDoc.units![1]!.mcp_env = { google_cloud: { CLOUDSDK_CORE_PROJECT: "${SALES_PROJECT}" } };
+    unitDoc.integrations = { ...unitDoc.integrations, atlassian: { org_id: "acme" } };
+    unitDoc.units![1]!.mcp_env = { jira: { JIRA_PROJECTS: "${SALES_PROJECT}" } };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.queryByText(/its Google Cloud service account/)).toBeNull();
+    expect(screen.queryByText(/its Atlassian account/)).toBeNull();
     cleanup();
 
-    unitDoc.units![1]!.roles![0]!.integrations = {
-      google_cloud: { enabled: true, level: "operator" },
-    };
+    unitDoc.units![1]!.roles![0]!.integrations = { jira: { enabled: true } };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.getByText(/its Google Cloud service account/)).toBeDefined();
+    expect(screen.getByText(/its Atlassian account/)).toBeDefined();
     cleanup();
 
     const added = builderReducer(keyedState(unitDoc), {
@@ -283,7 +346,7 @@ describe("outside the chart", () => {
         data: {
           name: "Closer",
           handle: "closer",
-          integrations: { google_cloud: { enabled: true, level: "operator" } },
+          integrations: { jira: { enabled: true } },
         },
       },
     });
@@ -388,7 +451,7 @@ describe("before the seats go", () => {
           schedules: [{ name: "sweep", cron: "0 * * * *", task: "Sweep" }],
           roles: [
             { name: "Runner" },
-            { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
+            { name: "Pat", kind: "human", contact: { atlassian_account_id: "acc-pat" } },
           ],
         },
       ],

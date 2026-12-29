@@ -1,6 +1,7 @@
 package call
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -125,6 +126,47 @@ func TestADefinitionsHostIsReachedOnThePublicInternetAlone(t *testing.T) {
 	} {
 		if _, err := New(o); err == nil {
 			t.Errorf("a caller was made with %s", name)
+		}
+	}
+}
+
+// TestADefaultIsReachedOnThePublicInternetAlone holds that an address nobody at the company
+// gave is the author's, whichever way a request goes there, and that one they gave on the
+// same machine is dialled.
+func TestADefaultIsReachedOnThePublicInternetAlone(t *testing.T) {
+	here := "https://" + httpxtest.Refusing(t)
+	d, err := module.Parse([]byte(strings.Replace(strings.Replace(desk,
+		"url: {kind: url, label: Address}", `url: {kind: url, label: Address, default: "`+here+`"}`, 1),
+		"auth:\n", "  servers:\n    ours: {url: \"{company.url}/mcp\", as: company}\nauth:\n", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBench(t)
+	if b.Caller, err = New(Options{Definition: d, Connection: "desk", Stored: b.stored.get}); err != nil {
+		t.Fatal(err)
+	}
+	b.pause = b.clock.Wait
+	for name, send := range map[string]func(address string) error{
+		"a request of the definition": func(string) error { _, err := b.tool(t, "own", "ada", nil); return err },
+		"a program's": func(address string) error {
+			_, err := b.pass(t, Passed{Method: "GET", URL: address + "/api/me", As: "company"})
+			return err
+		},
+		"one to a tool server": func(string) error {
+			s, err := b.Server(t.Context(), &d.Agent.Servers[0], "ada")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = post(t, s)
+			return err
+		},
+	} {
+		for answer, public := range map[string]bool{"": true, here + "/": true, here + "/theirs": false} {
+			b.stored.set("company.url", answer)
+			address := cmp.Or(strings.TrimSuffix(answer, "/"), here)
+			if err := send(address); err == nil || errors.Is(err, httpx.ErrNotPublic) != public {
+				t.Errorf("%s, with the answer %q, said %v; held to the public internet: want %v", name, answer, err, public)
+			}
 		}
 	}
 }

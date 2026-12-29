@@ -172,7 +172,7 @@ func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	for _, e := range now.Events {
 		events = append(events, e.Did)
 	}
-	if !slices.Equal(now.Jobs, []asks.Job{asks.JobCodeHost, asks.JobCodeFiles}) || !slices.Equal(events, []string{"Somebody commented"}) {
+	if !slices.Equal(now.Jobs, []asks.Job{asks.JobCodeHost, asks.JobCodeFiles}) || !slices.Equal(events, []string{"Somebody commented", "A check of what you pushed has failed"}) {
 		t.Errorf("it answers for %q and wakes agents when %q", now.Jobs, events)
 	}
 	if quiet := version(strings.Replace(moduletest.Forge, "    files: true\n", "", 1)); !slices.Equal(quiet.Jobs, []asks.Job{asks.JobCodeHost}) {
@@ -552,6 +552,35 @@ func TestAProductIsAgreedToByItself(t *testing.T) {
 	}
 }
 
+// A PRODUCT SAYS ONLY WHAT ITS MODULE DOESN'T, since the module is connected before it.
+// Mutation: leave `beside` out of `Of` and this is red.
+func TestAProductDoesntRepeatItsModulesHosts(t *testing.T) {
+	t.Parallel()
+	got := suite(t, "hosts: [ads.suite.example.com]", "hosts: [api.suite.example.com, ads.suite.example.com]",
+		"https://ads.suite.example.com/v1/me", "https://api.suite.example.com/v1/me")
+	if ads := got.Products[1].Asks; !slices.Equal(got.Hosts, []string{"api.suite.example.com"}) ||
+		!slices.Equal(ads.Hosts, []string{"ads.suite.example.com"}) {
+		t.Errorf("the module talks to %q, and its product besides to %q", got.Hosts, ads.Hosts)
+	}
+	if more := got.Beyond(suite(t)); !more.None() {
+		t.Errorf("a product that talks to its module's host too asks for %+v more", more)
+	}
+}
+
+func TestATypedAddressIsNamedByItsField(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]string{
+		"<Site address>":          "the address you give as Site address",
+		"api.example.com":         "api.example.com",
+		"<Workspace>.example.com": "<Workspace>.example.com",
+		"<Region>.<Zone>":         "<Region>.<Zone>",
+	} {
+		if got := asks.HostSaid(host); got != want {
+			t.Errorf("%s is told as %q, want %q", host, got, want)
+		}
+	}
+}
+
 // WHAT AN AGENT CAN BE GIVEN THERE IS AGREED TO, and one more of it with an update is
 // asked about, by its name and not by its words.
 func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
@@ -574,6 +603,31 @@ func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
 	}
 	if got := version(issues, "      issues: {label: Tickets}\n").Beyond(now); !got.None() {
 		t.Errorf("an update with another word for one asks for %+v", got)
+	}
+}
+
+// AN ADDRESS'S DEFAULT IS A HOST THE AUTHOR CHOSE, so it is shown beside what somebody may
+// type in its place, and an update that moves it is asked about.
+func TestADefaultAddressIsAgreedTo(t *testing.T) {
+	t.Parallel()
+	const line = `default: "https://club.example.com"`
+	read := func(with string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.Replace(moduletest.Club, line, with, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := read(line)
+	if want := []string{"club.example.com", "<Address>"}; !slices.Equal(now.Hosts, want) {
+		t.Fatalf("the hosts are %q, want %q", now.Hosts, want)
+	}
+	if got := read(`default: "https://Club.example.net:8443/api"`).Beyond(now); !slices.Equal(got.Hosts, []string{"club.example.net:8443"}) || got.None() {
+		t.Errorf("an update that moves the default asks for %q", got.Hosts)
+	}
+	if got := read("").Hosts; !slices.Equal(got, []string{"<Address>"}) {
+		t.Errorf("without a default the hosts are %q", got)
 	}
 }
 

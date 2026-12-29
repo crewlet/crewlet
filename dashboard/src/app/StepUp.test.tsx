@@ -14,7 +14,6 @@ import {
   LiveSocket,
   RestError,
   Store,
-  confirmStepUp,
   currentSessionNeed,
   rest,
   sessionRestored,
@@ -165,36 +164,6 @@ describe("a gesture that needs a fresher proof", () => {
       const username = dialog.querySelector<HTMLInputElement>('input[autocomplete="username"]');
       expect(username?.value).toBe("jane.doe");
     });
-  });
-
-  // WHO ASKED IS SAID IN THE ONE DIALOG: a confirmation a plan Ask Crewlet
-  // works asks for (a key saved for an agent) says so in one line, and one
-  // the person's own press asks for says nothing more; Cancel answers no.
-  // Mutation: drop the line, and the dialog reads as the person's own press.
-  test("says who asked for a confirmation that names it, in one line", async () => {
-    engine({});
-    mount();
-    let asked: Promise<boolean> = Promise.resolve(true);
-    act(() => {
-      asked = confirmStepUp(
-        "Requested by Ask Crewlet to check Growth's own account at Meta Ads Manager",
-      );
-    });
-    const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
-    expect(
-      within(dialog).getByText(
-        "Requested by Ask Crewlet to check Growth's own account at Meta Ads Manager",
-      ),
-    ).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(await asked).toBe(false);
-    act(() => {
-      asked = confirmStepUp();
-    });
-    const own = await screen.findByRole("dialog", { name: "Confirm it’s you" });
-    expect(within(own).queryByText(/Requested by/)).toBeNull();
-    fireEvent.click(within(own).getByRole("button", { name: "Cancel" }));
-    expect(await asked).toBe(false);
   });
 
   test("asks for the password, and then the same request goes through", async () => {

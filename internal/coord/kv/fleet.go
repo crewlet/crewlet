@@ -280,8 +280,8 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	mailboxes  none: an age cannot tell a present seat from a removed one, and
 //	           would forget a mailbox still retaining mail
 
-//	objects    none: an expired record lets a node record another backend,
-//	           splitting the company's files between two stores
+//	objects    none: the collector's and the trash reaper's next holder goes on
+//	           from the last report, however long ago that was
 //	custody    thirty-two days, a day past the event log's retention: it must
 //	           outlive every row it can be asked about
 //	uploads    thirty hours, the longest hold a reservation or a seat's save
@@ -362,7 +362,7 @@ type FleetConfig struct {
 	// the catchup ceiling like LedgerRetention, but not the same number.
 	FireRetention time.Duration
 
-	// FollowRetention is how long a chat thread-follow survives with no
+	// FollowRetention is how long a follow of a conversation survives with no
 	// activity; every re-assert rewrites the record, so the age is that stamp.
 	FollowRetention time.Duration
 
@@ -551,8 +551,8 @@ type FleetStore struct {
 	// Node-wide round-trip estimates ([roundTrip]) of the buckets whose
 	// compare-and-swap loops are not coalesced ([casRetry]); positionTrips is
 	// the positions register's (feed marks, MCP checks and restarts).
-	claimTrips, spendTrips, noticeTrips, custodyTrips, objectTrips, followTrips, runTrips, chatReadTrips roundTrip
-	positionTrips, nodeStatusTrips                                                                       roundTrip
+	claimTrips, spendTrips, noticeTrips, custodyTrips, followTrips, runTrips, chatReadTrips roundTrip
+	positionTrips, nodeStatusTrips                                                          roundTrip
 
 	// jumped, set only by this package's tests, is how far every handle on one
 	// store has moved the clock [FleetStore.StoreClock] reads forward

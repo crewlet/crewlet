@@ -84,6 +84,12 @@ type DomainPosition struct {
 	// log refuses its own writes while this says so, as for a peer past the
 	// log's end, until the operator picks the history the fleet keeps.
 	LogDiverged bool `json:"log_diverged,omitempty"` //wiregate:absent-is-false a node on the log it reads
+
+	// Asks reports that this node had read more of the log than its rows and the log hold, or can't say whether, and
+	// serves nothing of it until somebody decides ([statelog.LostRead]). Stood shows the first alone, and a node that
+	// asks what was lost must not be taken for one that goes on without it ([statelog.ServedBy]). NIL IS A ROW THAT DOESN'T
+	// SAY, as an older build's, and never one that asks nothing.
+	Asks *bool `json:"asks,omitempty"`
 }
 
 // Judged is the position by the record that says whether the log holds this node's
@@ -230,7 +236,7 @@ func lastRan(said, stored Stored[InPositions]) Stored[InPositions] {
 // than the fence window), and its row is what a READMISSION is judged by
 // ([statelog.PermitReadmission]), so a removal verb would invite wiring it into
 // the eviction. The register is bounded by the node ids a deployment has ever
-// configured: each node replaces its own row, so only a retired id leaves one.
+// configured: each node replaces its own row, so only one that is gone leaves one.
 // A restore alone writes others' rows, before any node runs on what it restored.
 type PositionRegister interface {
 	// PutPositions writes this node's row, replacing it wholesale. Last writer

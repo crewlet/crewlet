@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // refusal is what a refused configuration document answers.
@@ -189,14 +190,12 @@ func TestARefusedDocumentCarriesLocatedProblems(t *testing.T) {
 // refuses, so it is judged, and each judgement is checked for the value.
 func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 	t.Parallel()
-	const literal = "CONFLUENCELITERAL"
-	s := newSurface(t)
-	s.seedStored(t, companyDoc, func(document map[string]any) {
-		integrations := document["integrations"].(map[string]any)
-		integrations["confluence"] = map[string]any{
-			"url": "https://example.atlassian.net/wiki", "webhook_token": literal,
-		}
+	const literal = "DESKLITERAL"
+	s := newSurfaceWith(t, func(o *configapi.Options) {
+		o.Modules = moduletest.Packages{moduletest.Digest: strings.Replace(moduletest.Desk, "hint: Shown once.",
+			`hint: Shown once., shape: {pattern: "whsec_.*", says: "whsec_ and the key"}`, 1)}
 	})
+	s.seedStored(t, strings.Replace(companyDoc, signingSecret, literal, 1), func(map[string]any) {})
 	read := s.do(t, http.MethodGet, "/config", "", nil)
 	if read.Code != http.StatusOK {
 		t.Fatalf("GET /config = %d: %s", read.Code, read.Body)
@@ -215,7 +214,7 @@ func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 		for _, p := range body.Problems {
 			judged[p.Path] = true
 		}
-		if path := "integrations.confluence.webhook_token"; !judged[path] {
+		if path := "integrations.desk.settings.key"; !judged[path] {
 			t.Errorf("%s: nothing judged %s, so its message was never checked: %s", name, path, res.Body)
 		}
 		text := res.Body.String()

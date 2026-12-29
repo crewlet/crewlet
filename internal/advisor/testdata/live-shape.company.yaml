@@ -11,7 +11,7 @@ roles:
   - name: Owner
     kind: human
     contact:
-      slack_user_id: U0OWNER
+      atlassian_account_id: acc-owner
 units:
   - name: Team
     id: team

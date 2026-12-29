@@ -328,27 +328,28 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 	}
 }
 
-// stateLogs is the slice of the engine that a reanchor and a node's retirement need.
+// stateLogs is the slice of the engine that a reanchor and a way back to the node's own snapshot need.
 //
 // Declared here, by the consumer: a route that could also reach the seat host
 // or the config surface would eventually be given a reason to.
 type stateLogs interface {
 	Reanchor(ctx context.Context, req engine.ReanchorRequest) (engine.Reanchored, error)
+	OwnSnapshotStatus(ctx context.Context, stream string) (engine.OwnSnapshot, time.Time, error)
+	AdoptOwnSnapshot(ctx context.Context, req engine.OwnSnapshotRequest) (engine.OwnSnapshot, error)
 	ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (engine.ReanchorView, error)
 	StreamGeneration(stream string) (uint32, error)
-	RetireNode(ctx context.Context, node string, by iam.Actor) (coord.NodeRetirement, error)
 }
 
 // mountStateLogs registers them, on every node and in every mode: a reanchor is
 // asked of the node whose rows it goes by.
 func (a *App) mountStateLogs(mount func(string, authz.Effect, http.HandlerFunc)) {
-	// A RETIREMENT IS TAKEN BACK by the node itself running again, so it
-	// rewrites the node's standing rather than destroying it.
-	mount("POST /worklet/retention/retire", authz.EffectRewrites, a.serveRetire)
 	mount("GET /worklet/retention/reanchor", "", a.serveReanchorStatus)
 	// A REANCHOR DECLARES EVERY POSITION BELOW ITS NEW GENERATION STALE, and
 	// on a restored log discards what the restore did not hold.
 	mount("POST /worklet/retention/reanchor", authz.EffectDestroys, a.serveReanchor)
+	mount("GET /worklet/retention/adopt-snapshot", "", a.serveOwnSnapshot)
+	// REWRITES, not destroys: it gives nothing up, and the reanchor after it asks about the rest.
+	mount("POST /worklet/retention/adopt-snapshot", authz.EffectRewrites, a.serveAdoptSnapshot)
 }
 
 // reanchorCount is how long a reanchor's status counts what the reanchor would lose: half of the
@@ -433,8 +434,14 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.Lacking != "" {
 		answer["lacking"] = view.Lacking
 	}
+	if view.ReadElsewhere != "" {
+		answer["read_elsewhere"] = view.ReadElsewhere
+	}
 	if view.OwnCopy {
 		answer["own_copy"] = true
+	}
+	if view.OwnSnapshot != nil {
+		answer["own_snapshot"] = view.OwnSnapshot
 	}
 	writeJSON(w, http.StatusOK, answer)
 }
@@ -462,30 +469,15 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		Discard: r.URL.Query().Get("discard") == "true",
 	})
 	if err != nil {
-		log.WarnContext(r.Context(), "api_reanchor_refused", "stream", stream, "by", by.Name,
-			"operator", by.OperatorID, "error", err)
-		said, told := statelog.Tell(err)
 		stopped := ""
 		if plan.EmailStopped {
-			said, stopped = strings.TrimSuffix(said, "."), ". The agents' email is stopped since: `crewlet email status` says why"
+			stopped = ". The agents' email is stopped since: `crewlet email status` says why"
 			if plan.EmailStoppedAlready {
 				stopped = ". The agents' email was stopped already, and has to be looked at anew before that stop is lifted: " +
 					"`crewlet email status` says why"
 			}
 		}
-		switch {
-		case errors.Is(err, engine.ErrUnknownStream):
-			unknownStream(w, stream, err)
-		case told:
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeReanchorRefused,
-				map[string]string{"detail": said + stopped})
-		default:
-			httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeReanchorFailed,
-				map[string]string{"detail": fmt.Sprintf("the reanchor of %s stopped "+
-					"on an error, and this node's log says which. Read where it "+
-					"stands with `crewlet retention reanchor -stream %s` before "+
-					"running it again", stream, stream) + stopped})
-		}
+		reanchorRefused(w, r, "the reanchor", stream, by, err, stopped)
 		return
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
@@ -524,6 +516,14 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	if plan.ReadBefore != nil {
 		answer["read_before"] = plan.ReadBefore
 	}
+	if len(plan.ServedBy) > 0 {
+		// NO GENERATION WAS OPENED, for these nodes serve the log as it is.
+		answer["served_by"] = plan.ServedBy
+	}
+	if len(plan.WritesWaitOn) > 0 {
+		// IT ISN'T DONE: no node can write to the log while the rows of these count.
+		answer["writes_wait_on"] = plan.WritesWaitOn
+	}
 	if len(plan.Evicted) > 0 {
 		// WHO STAYS OUT of the generation it goes on in, which its own rows didn't say.
 		answer["evicted"] = plan.Evicted
@@ -556,25 +556,33 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, answer)
 }
 
-// givenUpNodes is whose rows a forced reanchor went past.
-func givenUpNodes(peers []statelog.GivenUp) []string {
-	out := make([]string, len(peers))
-	for i, peer := range peers {
-		out[i] = peer.Node
+// serveOwnSnapshot answers GET /worklet/retention/adopt-snapshot: what this node would go back to, and the instant that
+// confirms it.
+func (a *App) serveOwnSnapshot(w http.ResponseWriter, r *http.Request) {
+	stream := r.URL.Query().Get("stream")
+	if stream == "" {
+		httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeStreamRequired)
+		return
 	}
-	return out
+	caller, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	own, created, err := a.stateLogs.OwnSnapshotStatus(r.Context(), stream)
+	if err != nil {
+		reanchorRefused(w, r, "a look at this node's snapshot", stream, iam.ActorFor(caller), err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stream": stream, "created_at": created, "own_snapshot": own})
 }
 
-// serveRetire answers POST /worklet/retention/retire: an operator's assertion
-// that ?node= will never run again, so nothing waits for what its build reads
-// ([engine.Engine.RetireNode]). Fleet-wide, so no log is named; the node id is
-// repeated in ?confirm=.
-func (a *App) serveRetire(w http.ResponseWriter, r *http.Request) {
-	node := r.URL.Query().Get("node")
-	if node == "" || r.URL.Query().Get("confirm") != node {
+// serveAdoptSnapshot answers POST /worklet/retention/adopt-snapshot.
+func (a *App) serveAdoptSnapshot(w http.ResponseWriter, r *http.Request) {
+	stream, confirm := r.URL.Query().Get("stream"), r.URL.Query().Get("confirm")
+	if stream == "" || confirm == "" {
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, map[string]string{
-			"detail": "repeat the node id in ?confirm=. Retiring a node asserts that no process will " +
-				"run under its id again, so nothing waits for what its build reads",
+			"detail": "echo the stream's own created_at from GET /worklet/retention/adopt-snapshot. This puts the rows of " +
+				"every log back to where this node's snapshot has them, and the confirmation is what says you looked at it",
 		})
 		return
 	}
@@ -583,20 +591,43 @@ func (a *App) serveRetire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by := iam.ActorFor(caller)
-	retired, err := a.stateLogs.RetireNode(r.Context(), node, by)
+	own, err := a.stateLogs.AdoptOwnSnapshot(r.Context(), engine.OwnSnapshotRequest{Stream: stream, Confirm: confirm, By: by})
 	if err != nil {
-		log.WarnContext(r.Context(), "api_node_retire_refused", "node", node, "by", by.Name, "operator", by.OperatorID,
-			"error", err)
-		if said, told := statelog.Tell(err); told {
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeRetirementRefused,
-				map[string]string{"detail": said})
-			return
-		}
-		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeRetirementFailed,
-			map[string]string{"detail": fmt.Sprintf("retiring %s stopped on an error, and this node's "+
-				"log says which: ask again", node)})
+		reanchorRefused(w, r, "the adoption of this node's snapshot", stream, by, err, "")
 		return
 	}
-	log.InfoContext(r.Context(), "node_retire", "node", node, "by", by.Name, "operator", by.OperatorID)
-	writeJSON(w, http.StatusOK, map[string]any{"retired": retired})
+	writeJSON(w, http.StatusOK, map[string]any{"stream": stream, "own_snapshot": own})
+}
+
+// reanchorRefused answers a gesture over stream's log, a reanchor or what comes before one, that ended in err. also is
+// what stands all the same, a sentence that opens with its full stop, or empty.
+func reanchorRefused(w http.ResponseWriter, r *http.Request, gesture, stream string, by iam.Actor, err error, also string) {
+	log.WarnContext(r.Context(), "api_reanchor_refused", "gesture", gesture, "stream", stream, "by", by.Name,
+		"operator", by.OperatorID, "error", err)
+	said, told := statelog.Tell(err)
+	if also != "" {
+		said = strings.TrimSuffix(said, ".") + also
+	}
+	switch {
+	case errors.Is(err, engine.ErrUnknownStream):
+		unknownStream(w, stream, err)
+	case told:
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeReanchorRefused,
+			map[string]string{"detail": said})
+	default:
+		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeReanchorFailed,
+			map[string]string{"detail": fmt.Sprintf("%s for %s stopped "+
+				"on an error, and this node's log says which. Read where it "+
+				"stands with `crewlet retention reanchor -stream %s` before "+
+				"running it again", gesture, stream, stream) + also})
+	}
+}
+
+// givenUpNodes is whose rows a forced reanchor went past.
+func givenUpNodes(peers []statelog.GivenUp) []string {
+	out := make([]string, len(peers))
+	for i, peer := range peers {
+		out[i] = peer.Node
+	}
+	return out
 }

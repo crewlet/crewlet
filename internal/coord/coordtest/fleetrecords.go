@@ -54,8 +54,8 @@ var fleetRecordCases = []fleetCase{
 			h.t.Errorf("a follow whose reason is at its bound = %v, want it written", err)
 		}
 		h.tooLarge("a follow's reason", follow(over(reason)))
-		if held, _, _ := h.f.Following(h.ctx, "chatlet", "ceo", "room", "thread", at); held != reason {
-			h.t.Errorf("the follow holds %q after a refused one, want the one at its bound", held)
+		if held, _ := h.f.Followers(h.ctx, "chatlet", "room", "thread", at); held["ceo"] != reason {
+			h.t.Errorf("the follow holds %q after a refused one, want the one at its bound", held["ceo"])
 		}
 
 		party := escapedText(iam.MaxLogin)

@@ -4,27 +4,29 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Crewlet its Meta Ads Manager key.
+  - question: Give Crewlet its Atlassian key.
     script:
       - call: start_plan
         args:
-          title: Give Crewlet its Meta Ads Manager key
+          title: Give Crewlet its Atlassian key
           steps:
             - id: make-key
-              title: Generate a key at Meta
+              title: Generate a key at Atlassian
               kind: outside
-              open: {integration: meta_ads, place: system_users}
-              verify: The new key is listed under System users at Meta.
+              open: {integration: atlassian, place: api_keys}
+              verify: The new key is listed under API keys at Atlassian.
             - id: hand-in-key
-              title: Fill in Meta Ads Manager's setup
+              title: Fill in Atlassian's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: meta_ads}
+              open: {screen: integration-setup, kind: atlassian}
       - say: >-
-          Generate a key at Meta is next: the plan's first step opens its page.
+          Generate a key at Atlassian is next: the plan's first step opens its page.
 answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: meta_ads
+      key: atlassian
       configured: true
       satisfied: false
       requirements:
@@ -39,7 +41,7 @@ question: I don't see the downloaded file
 script:
   - say: >-
       The Crewlet app saved a copy in your Downloads folder as it arrived, and it holds the
-      key for Fill in Meta Ads Manager's setup: open the form from that step and the file is
+      key for Fill in Atlassian's setup: open the form from that step and the file is
       on it, for you to save.
 expect:
   told: ["held by the Crewlet app for that step until",

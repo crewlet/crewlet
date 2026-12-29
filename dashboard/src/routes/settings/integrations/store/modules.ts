@@ -56,10 +56,10 @@ export function useConnectedModules(
   return useInstalled(viewer.admin && moduleConnections(company).length > 0).data?.modules;
 }
 
-/** What the store offers. */
-export function useShelf(): RestResult<StoreAnswer> {
+/** What the store offers, asked for on its own pages alone. */
+export function useShelf(asked: boolean): RestResult<StoreAnswer> {
   return useRest(
-    "/modules/store",
+    asked ? "/modules/store" : null,
     async (signal) => (await rest.get("/modules/store", signal)) as StoreAnswer,
   );
 }

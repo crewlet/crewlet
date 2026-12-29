@@ -339,6 +339,7 @@ func TestAnEventTellsOfAChangeThatEnded(t *testing.T) {
 		"of another app's code":    {"", merged, merged, "the module hosts no code: add jobs.code_host"},
 		"to somebody, without who acted": {owned, "tells: {change:", "for: {account: user}, about: change.id, tells: {change:",
 			`needs "by"`},
+		"of a commit, to nobody":   {owned, "tells: {change:", "commit: change.head, tells: {change:", "commit goes with for"},
 		"without telling anything": {owned, ", tells: {change: {address: change.url, state: merged, at: change.merged_at}}", "", `needs "for"`},
 	} {
 		t.Run(name, func(t *testing.T) {

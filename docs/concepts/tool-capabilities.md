@@ -1,6 +1,6 @@
 # Tool Capabilities
 
-Crewlet is **tool-stack agnostic**: the engine hardcodes no integration, in prompts or runtime logic. When it must reason about *what a tool does* (not *that a named tool exists*), it derives the answer from the tool's **capabilities**, sourced from the MCP server that advertises it. The LLM chooses *which* tool to call from the descriptions in its catalogue. So one engine runs a company on Slack + Jira + Confluence + GitHub, or Teams + Linear + Notion + GitLab, with only different MCP servers in config.
+Crewlet is **tool-stack agnostic**: the engine hardcodes no integration, in prompts or runtime logic. When it must reason about *what a tool does* (not *that a named tool exists*), it derives the answer from the tool's **capabilities**, sourced from the MCP server that advertises it. The LLM chooses *which* tool to call from the descriptions in its catalogue. So one engine runs a company on Jira, Confluence and GitHub, or on Linear, Notion and GitLab, with only different servers and modules in config.
 
 ---
 
@@ -8,8 +8,8 @@ Crewlet is **tool-stack agnostic**: the engine hardcodes no integration, in prom
 
 | Concern | Coupled approach (rejected) | Crewlet's approach |
 |---|---|---|
-| *Which* tool should the LLM call to deliver a reply? | Name `slack_conversations_add_message` etc. in the prompt | Prompt names the **capability** ("the reply tool for the channel the trigger arrived on"); the LLM maps it to a catalogue tool by description |
-| *Did a call of this tool reach anybody?* | A hardcoded list of `slack_*` / `jira_*` / `confluence_*` / `*copilot*` names | Derived from the tool's **MCP annotations** (`readOnlyHint` / `destructiveHint` / `openWorldHint`) |
+| *Which* tool should the LLM call to deliver a reply? | Name `jira_add_comment` etc. in the prompt | Prompt names the **capability** ("the reply tool for the channel the trigger arrived on"); the LLM maps it to a catalogue tool by description |
+| *Did a call of this tool reach anybody?* | A hardcoded list of `jira_*` / `confluence_*` / `*copilot*` names | Derived from the tool's **MCP annotations** (`readOnlyHint` / `destructiveHint` / `openWorldHint`) |
 
 The LLM reasons from descriptions; the engine reasons from annotations. Neither needs a concrete tool name.
 
@@ -128,11 +128,11 @@ mcp_servers:
 
 Keys accept snake_case (`read_only`) or the MCP camelCase (`readOnlyHint`). Overrides win over what the server advertised (`mcp.Annotations.Merge`); a hint the override leaves unset keeps the server's value.
 
-The **tool-name key** matches the server's raw name or the catalogue name with the entry's `tool_prefix` applied (for a Slack server with `tool_prefix: slack_`, `conversations_add_message` **or** `slack_conversations_add_message`; the raw name wins when both are present). A key matching neither (a tool the server does not list, or lists under another name) overrides nothing.
+The **tool-name key** matches the server's raw name or the catalogue name with the entry's `tool_prefix` applied (for a wiki server with `tool_prefix: wiki_`, `save_page` **or** `wiki_save_page`; the raw name wins when both are present). A key matching neither (a tool the server does not list, or lists under another name) overrides nothing.
 
 The server's Tools tab on **Settings › MCP & tools** names the keys no started instance lists (`unlisted_annotations` in [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers)): every one of them, unless an entry's keys outgrow what a node's status row holds, when it names the first by sort and says how many more there may be (`unlisted_annotations_count`), and each instance's `tools_discovered` log line names the keys its own listing does not answer (`annotation_keys_unlisted`). Only the first is a mistake: a per-role child serves what its seat's credentials reach (`mcp-atlassian` lists no Confluence tool to a seat holding only a Jira credential), so a `confluence_*` key is right for one seat and absent from another's, while a key no instance lists is a misspelling or a tool the server no longer serves. Take names from the server's own listing, which its `tools_discovered` line carries.
 
-Every tool server, including Jira/Confluence (`atlassian`), Slack and GitHub, is an `mcp_servers` entry, so `tool_annotations` is declared the same way on all:
+Every tool server, including Jira/Confluence (`atlassian`) and GitHub, is an `mcp_servers` entry, so `tool_annotations` is declared the same way on all. A module's tools say what they do in the module's own file.
 
 ```yaml
 mcp_servers:
@@ -143,15 +143,6 @@ mcp_servers:
     tool_annotations:
       jira_add_comment:       { read_only: false, open_world: true }
       confluence_create_page: { read_only: false, open_world: true }
-  - name: slack
-    shared: false
-    command: npm
-    args: ["exec", "--yes", "--", "slack-mcp-server@1.3.0", "--transport", "stdio"]
-    # without these the server registers no tool that posts or reacts; each
-    # seat's mcp_env.slack adds its token and its own SLACK_MCP_CHANNELS_CACHE
-    env: { SLACK_MCP_ADD_MESSAGE_TOOL: "true", SLACK_MCP_REACTION_TOOL: "true" }
-    tool_annotations:
-      conversations_add_message: { read_only: false, open_world: true }
   - name: github
     transport: http
     shared: false

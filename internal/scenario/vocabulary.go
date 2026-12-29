@@ -105,10 +105,13 @@ var documentWords = []string{"Example", "Owner", "Team", "team", "PM", "Designer
 	"Write the stand-up note.", "Check the service.", "Look for a release to ship.",
 	"Check the last release."}
 
-var (
-	cronLine    = regexp.MustCompile(`^[0-9*/,-]+( [0-9*/,-]+){4}$`)
-	placeholder = regexp.MustCompile(`^U0[A-Z0-9]+$`)
-)
+var cronLine = regexp.MustCompile(`^[0-9*/,-]+( [0-9*/,-]+){4}$`)
+
+// placeholderID reports a person's made-up account at an app: acc- and a handle.
+func placeholderID(value string) bool {
+	handle, ok := strings.CutPrefix(value, "acc-")
+	return ok && slices.Contains(Handles, handle)
+}
 
 // DocumentVocabulary admits a company document fixture's own words: a key the
 // schema names (schemaKeys) or one from the closed list, and values from the
@@ -119,7 +122,7 @@ func DocumentVocabulary(schemaKeys []string) Vocabulary {
 			return slices.Contains(schemaKeys, value) || slices.Contains(documentWords, value)
 		}
 		return slices.Contains(documentWords, value) || slices.Contains(Handles, value) ||
-			cronLine.MatchString(value) || placeholder.MatchString(value)
+			cronLine.MatchString(value) || placeholderID(value)
 	}
 }
 

@@ -9,21 +9,17 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// accessCompany is kind's access query over a company with the SRE on it
-// (Google Cloud at Operator) and the CTO on nothing, under a case's integrations.
+// accessCompany is kind's access query over a company with the SRE on Jira
+// and the CTO on nothing, under a case's integrations.
 func accessCompany(t *testing.T, kind integration.Kind, integrations string) setupapi.AccessQuery {
 	t.Helper()
-	block := `{"enabled": true, "level": "operator", "projects": ["acme-web"]}`
-	if kind == integration.KindSlack {
-		block = `{"enabled": true, "bot_token": "${SRE_BOT}", "signing_secret": "${SRE_SIGNING}"}`
-	}
 	cfg, err := config.ParseCompany([]byte(`{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "integrations": ` + integrations + `,
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {"` + string(kind) + `": ` + block + `}},
+     "integrations": {"jira": {"enabled": true, "project_role": "10101"}}},
     {"name": "CTO", "handle": "cto", "llm": "zulu"}
   ]
 }`))
@@ -37,19 +33,18 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
 	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: "rev-1"}
 }
 
-// handedInSlack is Slack connected with nothing for the engine to provision by,
-// so its accounts are managed outside Crewlet.
-const handedInSlack = `{"slack": {}}`
+// handedInJira is Jira connected with nothing for the engine to provision by, so
+// its accounts are managed outside Crewlet.
+const handedInJira = `{"jira": {"url": "https://jira.example.com", "token": "${JIRA_TOKEN}", "webhook_secret": "${JIRA_HOOK}"}}`
 
-// provisionedCloud is Google Cloud connected and provisioned by the engine, its
-// federation key named but unset, so its vendor cannot be read.
-const provisionedCloud = `{"google_cloud": {"enabled": true, "provisioning": {
-  "identity_project": "acme-crewlet-id", "provider": "` + gcpProvider + `",
-  "federation_key": "${GOOGLE_CLOUD_FEDERATION_KEY}"}}}`
+// provisionedJira is Jira on an Atlassian organization whose accounts the engine makes,
+// its key named but unset, so its vendor cannot be read.
+const provisionedJira = `{"atlassian": {"deployment": "cloud", "org_id": "o-1", "api_key": "${ATLASSIAN_ORG_KEY}"},
+  "jira": {"url": "https://acme.atlassian.net", "token": "${JIRA_TOKEN}", "webhook_secret": "${JIRA_HOOK}"}}`
 
 // A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (H3).
 //
-// Google Cloud provisioned: the CTO's turn-on is planned. Managed outside:
+// Atlassian provisioned: the CTO's turn-on is planned. Managed outside:
 // no plan and no step-up. Mutation: plan regardless of the mode, and a case here
 // fails.
 func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
@@ -58,9 +53,6 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 	api := e.SeatAccessAPI(nil)
 	turnOn := func(lane seataccess.Lane, level string) seataccess.Draft {
 		on := seataccess.Desired{Enabled: true, Level: level}
-		if lane == seataccess.LaneGoogleCloud {
-			on.Scope = []string{"acme-web"}
-		}
 		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{"cto": {lane: on}}}
 	}
 	steps := func(p seataccess.PlanAnswer) int {
@@ -76,8 +68,8 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 		integrations    string
 		planned, stepUp bool
 	}{
-		"provisioned":             {seataccess.LaneGoogleCloud, "operator", provisionedCloud, true, true},
-		"managed outside Crewlet": {seataccess.LaneSlack, "", handedInSlack, false, false},
+		"provisioned":             {seataccess.LaneJira, "10101", provisionedJira, true, true},
+		"managed outside Crewlet": {seataccess.LaneJira, "10101", handedInJira, false, false},
 	} {
 		q := accessCompany(t, tc.lane.Kind(), tc.integrations)
 		plan, err := api.Plan(t.Context(), q, turnOn(tc.lane, tc.level))
@@ -110,7 +102,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
-// Google Cloud's federation key is unset, so its vendor cannot be opened: the lane offers no
+// The Atlassian organization's key is unset, so its vendor cannot be opened: the lane offers no
 // levels (a turn-on asks a step-up) and nothing is cached. One managed
 // outside Crewlet needs no vendor, so its offer is whole and kept. Mutation:
 // cache what failed, and the first case fails.
@@ -123,22 +115,22 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 		_, ok := e.offers.byKey[string(kind)+"\x00"+revision]
 		return ok
 	}
-	q := accessCompany(t, integration.KindGoogleCloud, provisionedCloud)
+	q := accessCompany(t, integration.KindAtlassian, provisionedJira)
 	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed")
-	if len(offers) != 1 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
-		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "operator", Scope: []string{"acme-web"}}) {
-		t.Errorf("an unreadable Google Cloud offers %+v, want no levels, so a turn-on asks a "+
+	if len(offers) != 2 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
+		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "10101"}) {
+		t.Errorf("an unreadable Atlassian offers %+v, want no levels, so a turn-on asks a "+
 			"step-up", offers)
 	}
-	if cached(integration.KindGoogleCloud, "rev-failed") {
+	if cached(integration.KindAtlassian, "rev-failed") {
 		t.Error("an offer that could not be read was cached")
 	}
-	q = accessCompany(t, integration.KindSlack, handedInSlack)
+	q = accessCompany(t, integration.KindAtlassian, handedInJira)
 	offers = e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-external")
-	if len(offers) != 1 || offers[0].Managed != seataccess.ManagedExternal ||
-		!cached(integration.KindSlack, "rev-external") {
-		t.Errorf("an external Slack offers %+v (cached %v), want it external and kept",
-			offers, cached(integration.KindSlack, "rev-external"))
+	if len(offers) != 2 || offers[0].Managed != seataccess.ManagedExternal ||
+		!cached(integration.KindAtlassian, "rev-external") {
+		t.Errorf("an external Atlassian offers %+v (cached %v), want it external and kept",
+			offers, cached(integration.KindAtlassian, "rev-external"))
 	}
 }
 
@@ -154,14 +146,14 @@ func TestALiveOfferKeepsTheCatalogsFactsAndMarksItsScopeRead(t *testing.T) {
 		len(live.Scope) != 1 || live.ScopeNames["web-1"] != "Web 1" {
 		t.Fatalf("live offer = %+v", live)
 	}
-	unscoped := liveOffer(seataccess.Options{Lane: seataccess.LaneSlack}, seataccess.Options{Lane: seataccess.LaneSlack, Live: true})
+	unscoped := liveOffer(seataccess.Options{Lane: seataccess.LaneConfluence}, seataccess.Options{Lane: seataccess.LaneConfluence, Live: true})
 	if unscoped.Scoped || unscoped.ScopeLive {
 		t.Errorf("an unscoped lane = %+v, want neither scoped nor read", unscoped)
 	}
 	// THE VENDOR'S PAGE IS THE VENDOR'S, beside what the catalog keeps.
-	const page = "https://api.slack.com/apps"
-	paged := liveOffer(seataccess.Options{Lane: seataccess.LaneSlack, Rotatable: true},
-		seataccess.Options{Lane: seataccess.LaneSlack, ActionURL: page})
+	const page = "https://admin.example.com/apps"
+	paged := liveOffer(seataccess.Options{Lane: seataccess.LaneConfluence, Rotatable: true},
+		seataccess.Options{Lane: seataccess.LaneConfluence, ActionURL: page})
 	if !paged.Rotatable || paged.ActionURL != page {
 		t.Errorf("a live offer with a page = %+v, want it rotatable with its page", paged)
 	}

@@ -319,8 +319,8 @@ func TestAMergeAlreadyMadeIsAnsweredWithoutWakingItsDelegate(t *testing.T) {
 // lapse is logged as an administrator's denial.
 func TestAGrowthActLapsesADayAfterItWasHeld(t *testing.T) {
 	t.Parallel()
-	if step, _ := (growth.Call{Approver: engineActor}).Denial(); step != growth.StepLapsed {
-		t.Errorf("the engine answers as %q, which a growth product records as %s", engineActor, step)
+	if step, _ := growth.Denial(engineActor); step != growth.StepLapsed {
+		t.Errorf("the engine answers as %q, which the access log records as %s", engineActor, step)
 	}
 	heldAt := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
 	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)

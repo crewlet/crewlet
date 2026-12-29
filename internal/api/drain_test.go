@@ -56,7 +56,8 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 	t.Helper()
 	b := closedPosture()
 	b.API.Auth.AllowedOrigins = []string{"https://ops.example.com"}
-	desk, err := module.Parse([]byte(moduletest.Desk))
+	// One with an address of the company's and one for each agent.
+	desk, err := module.Parse([]byte(moduletest.Apps()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,9 +127,9 @@ var startsWork = []struct {
 	mounted      bool
 }{
 	{http.MethodPost, "/webhooks/desk", true},
-	{http.MethodPost, "/webhooks/slack/ceo", true},
+	{http.MethodPost, "/webhooks/desk/ceo", true},
 	{http.MethodGet, "/webhooks/desk?challenge=c", true},
-	{http.MethodGet, "/webhooks/slack-oauth?code=c", true},
+	{http.MethodGet, "/webhooks/mcp-oauth?code=c", true},
 	{http.MethodGet, "/trips/desk?code=c&state=s", false},
 	{http.MethodGet, "/trips/desk/go?state=s", false},
 	{http.MethodPut, "/config", false},
@@ -140,7 +141,6 @@ var startsWork = []struct {
 	{http.MethodPost, "/setup/integrations/github/provision", false},
 	{http.MethodPost, "/backup", true},
 	{http.MethodPost, "/worklet/retention/ack", true},
-	{http.MethodPost, "/fleet/broker/remove/node-c", true},
 	{http.MethodPost, "/fleet/broker/remove-peer/abcdefgh", true},
 	{http.MethodPatch, "/fleet/settings", true},
 	// UNCONFIRMED, so a serving node's handler answers it 400 rather than the
@@ -179,10 +179,10 @@ func TestADrainRefusesEveryRequestThatWouldStartWork(t *testing.T) {
 	}
 }
 
-// A NODE TOLD TO DRAIN CAN BE TOLD TO COME BACK: it stays drained until somebody
+// A NODE TOLD TO DRAIN CAN BE TOLD TO COME BACK, OR TO GO: it stays drained until somebody
 // restarts it, so the orders are served, another node's among them, and the sign-in and the
 // recent proof one asks for. The one such node of a company could only be brought back from
-// its machine otherwise.
+// its machine otherwise, and many a node is drained to be taken out.
 //
 // Mutation: drop any of them from the gate.
 func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
@@ -190,7 +190,8 @@ func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
 	a := drainingApp(t, true)
 	for path, status := range map[string]int{"/fleet/restart/node-a?confirm=node-a": http.StatusAccepted,
 		"/fleet/drain/node-a?confirm=node-a&now=true": http.StatusAccepted, "/fleet/start/node-b?confirm=node-b": http.StatusAccepted,
-		"/fleet/settings/node-b/keep": http.StatusOK} {
+		"/fleet/settings/node-b/keep": http.StatusOK, "/fleet/remove/node-a?dry_run=true": http.StatusOK,
+		"/fleet/remove/node-a?confirm=node-a": http.StatusAccepted, "/fleet/readmit/node-b?confirm=node-b": http.StatusAccepted} {
 		if rec := send(t, a, http.MethodPost, path); rec.Code != status {
 			t.Errorf("POST %s answered %d %s on a drained node, want the order taken", path, rec.Code, rec.Body)
 		}

@@ -22,12 +22,7 @@ import type { AdvisorRedirectMoved, AdvisorRegisteredClient } from "~/protocol/a
 /** What a client is, and the address its last sign-in came back to. */
 function clientFact(c: AdvisorRegisteredClient): string {
   const uses = andList(c.uses.map((u) => u.title));
-  const what =
-    c.vendor === "mcp"
-      ? "The MCP server's own client"
-      : c.vendor === "module"
-        ? `The app ${uses} signs in as`
-        : `Google client of ${uses}`;
+  const what = c.vendor === "mcp" ? "The MCP server's own client" : `The app ${uses} signs in as`;
   return `${what}, last signed in through ${hostOf(c.redirect)}`;
 }
 
@@ -80,13 +75,11 @@ export function RedirectStale({ integrations }: { integrations: readonly string[
   const notices = reads && Array.isArray(data?.notices) ? data.notices : undefined;
   const client = staleClientOf(notices, integrations);
   if (!client) return null;
-  const google = client.vendor === "google";
   return (
     <Callout variant="warning" title="Redirect URI out of date">
       This client last signed in through <InlineCode close=",">{client.redirect}</InlineCode> an
-      earlier address of this engine. Add the current redirect URI to its{" "}
-      {google ? "Authorized redirect URIs in Google Cloud" : "redirect URIs at the vendor"} before
-      the next sign-in, or {google ? "Google" : "the vendor"} refuses it.
+      earlier address of this engine. Add the current redirect URI to its redirect URIs at the
+      vendor before the next sign-in, or the vendor refuses it.
     </Callout>
   );
 }

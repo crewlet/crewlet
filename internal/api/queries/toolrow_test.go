@@ -64,11 +64,11 @@ func TestAnUnadvertisedHintTravelsAsItself(t *testing.T) {
 	t.Parallel()
 	got := queries.CatalogueRow(tools.Entry{
 		Tool:   catalogueTool{name: "post"},
-		Origin: tools.Origin("slack"),
+		Origin: tools.Origin("lounge"),
 		Annotations: tools.Annotations{
 			Title: "Post", ReadOnly: mcp.No, OpenWorld: mcp.Yes,
 		},
-	}, "slack", nil)
+	}, "lounge", nil)
 
 	if got.Annotations.ReadOnly != "no" || got.Annotations.OpenWorld != "yes" {
 		t.Errorf("annotations = %+v, want what the registry recorded", got.Annotations)
@@ -84,7 +84,7 @@ func TestAnUnadvertisedHintTravelsAsItself(t *testing.T) {
 	// re-derived from the origin: a proven read-only MCP tool delivers
 	// nowhere, and Worklet's comment tool delivers although it
 	// is a builtin.
-	if got.Delivers != "slack" {
+	if got.Delivers != "lounge" {
 		t.Errorf("delivers = %q", got.Delivers)
 	}
 }
@@ -186,9 +186,9 @@ func catalogueOffer() queries.BuiltinOffer { return queries.BuiltinOffer{Rows: c
 // The MCP page draws one rail entry per shelf and the shelf's tools in the
 // order the engine files them, so the answer is in that order whatever order
 // the registry handed them over in. A shelf this company offers nothing of is
-// left out (an empty "Chat" on a company running Slack would say its agents
-// hold a group they do not), and a built-in the catalogue does not file has
-// no shelf to sit on.
+// left out (an empty "Chat" on a company talking in a vendor's chat would say
+// its agents hold a group they do not), and a built-in the catalogue does not
+// file has no shelf to sit on.
 func TestTheBuiltinsAreShelvedInTheCataloguesOrder(t *testing.T) {
 	t.Parallel()
 	got := askMCPStatus(t, mcpSources(t, mcpFleet(t))).Builtin

@@ -34,7 +34,7 @@ var (
 		hookAdditionalContext hookCount hookErrors hookInfos interruptedByShutdown interruptedBySystem
 		interruptedMessageId invokedSkill isApiErrorMessage isCompactSummary isMeta isSidechain isUnmetered isVirtual
 		isVisibleInTranscriptOnly joinedNoticeLengths joinedNoticeOwn joinedNoticeRunIds level logicalParentUuid
-		madeBy mcpCallNotReadOnly mcpMeta message messageCount noOpStreak origin parentUuid
+		madeBy mcpCallNotReadOnly mcpMeta message messageCount noOpStreak origin ownNote ownNoteText parentUuid
 		pendingBackgroundAgentCount perTurnEffort permissionDecision permissionMode preventedContinuation prompt
 		promptCacheRequested promptId promptSource queueOrigin queuePriority queueSkipAttachments
 		queueSkipSlashCommands queueTranscriptOnly quotaLimits refusedMessageId rendered renderedBesideToolResult

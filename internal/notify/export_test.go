@@ -6,6 +6,10 @@ import "context"
 // holds each word to what a follow record keeps.
 var FollowReasons = followReasons
 
+// Keep is the rule for which reason a follow holds, for the case that puts each
+// pair to it.
+var Keep = keep
+
 // StatusRequestTimeout is the budget every indicator request runs under, for
 // the cases that measure a teardown against it on a fake clock. A test
 // spelling the number itself would be a second copy free to disagree.

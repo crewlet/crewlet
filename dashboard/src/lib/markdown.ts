@@ -382,8 +382,8 @@ export interface RenderOptions {
    * `checked`: a link is live only where the dashboard BUILT it, from parts
    * it checked, to a place that is the company's (`LinkMode` in
    * `lib/inlineTokens.ts`). For words written by an agent or a model that may
-   * have read anything: the Dashboard Assistant's answers, the Inbox and a
-   * an executor's question. Any other address is drawn inert, its label and
+   * have read anything: the Dashboard Assistant's answers, the Inbox, an
+   * executor's question, and a turn's prompts and transcript. Any other address is drawn inert, its label and
    * then the address it names with that address's mark, in the text's own
    * ink as a bare address is, readable and copyable and never a control.
    */
@@ -1007,21 +1007,17 @@ export function renderQuoted(source: string, given: RenderOptions = {}): Quoted 
 }
 
 /**
- * How a MODEL'S WORDS are rendered: a round's speech, an
- * executor's report. Every newline is the line break the model meant, and a heading
- * is emphasis inside one transcript item rather than a section of the page —
- * see [RenderOptions]. One constant, so the transcript's every block of a
- * model's prose reads by one rule.
+ * How a MODEL'S WORDS are rendered: the Dashboard Assistant's prose, a round's
+ * speech, an executor's report, and the prompt a phase was given. Every newline
+ * is the line break the model meant, and a heading is emphasis inside one
+ * transcript item rather than a section of the page (see [RenderOptions]).
+ * ANYBODY'S WORDS CAN STAND IN THEM, an email's or a page's among them, so a
+ * link is live only where the dashboard built it (`links: "checked"`) and a
+ * picture is its alt text, never fetched (an `image` that shows none).
  */
-export const MODEL_WORDS: RenderOptions = { breaks: "hard", headings: "text" };
-
-/**
- * How the Dashboard Assistant's prose is read: a model's words, whose links
- * are live only where the dashboard built them (`links: "checked"`) and whose
- * pictures are their alt text, never fetched (an `image` that shows none).
- */
-export const ASSISTANT_WORDS: RenderOptions = {
-  ...MODEL_WORDS,
+export const MODEL_WORDS: RenderOptions = {
+  breaks: "hard",
+  headings: "text",
   links: "checked",
   image: () => null,
 };
@@ -1030,8 +1026,8 @@ export const ASSISTANT_WORDS: RenderOptions = {
  * How words an agent wrote for a person to act on are read, in the Inbox (an
  * ask, its context, its conversation) and in an executor's Answer dialog
  * (its question's context, `components/answers.tsx`): a link is live only
- * where the dashboard built it (`links: "checked"`), as in the assistant's
- * answers and in the links a chat message carries
+ * where the dashboard built it (`links: "checked"`), as in a model's words
+ * ([MODEL_WORDS]) and in the links a chat message carries
  * (`routes/chatlet/MessageLinks.tsx`).
  */
 export const CHECKED_WORDS: RenderOptions = { links: "checked" };
@@ -1047,7 +1043,6 @@ export const CHECKED_WORDS: RenderOptions = { links: "checked" };
 export const CHAT_WORDS: RenderOptions = {
   ...MODEL_WORDS,
   links: "own",
-  image: () => null,
   code: "copy",
 };
 

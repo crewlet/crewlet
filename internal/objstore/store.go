@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +23,7 @@ var ErrTooLarge = errors.New("objstore: the object is over its size limit")
 // whose every read is checked against the row that names the object on the
 // way out.
 type Store struct {
-	backend Backend
+	keeping Keeping
 	now     func() time.Time
 
 	// stall is [Stall], a field so a test can watch a stall end a read
@@ -45,15 +46,23 @@ func NewStore(backend Backend) (*Store, error) { return NewStoreAt(backend, time
 // now answers — so a test can mint keys at the instant its own clock says,
 // which is what a write and the collector both judge a key's age by.
 func NewStoreAt(backend Backend, now func() time.Time) (*Store, error) {
-	if backend == nil || now == nil {
+	if backend == nil {
 		return nil, errors.New("objstore: a store needs a backend and a clock")
 	}
-	return &Store{backend: backend, now: now, stall: Stall,
+	return NewStoreKept(always{backend}, now)
+}
+
+// NewStoreKept is [NewStoreAt] over whichever backends keeping says.
+func NewStoreKept(keeping Keeping, now func() time.Time) (*Store, error) {
+	if keeping == nil || now == nil {
+		return nil, errors.New("objstore: a store needs a backend and a clock")
+	}
+	return &Store{keeping: keeping, now: now, stall: Stall,
 		served: semaphore.NewWeighted(ServedReads), gzips: semaphore.NewWeighted(StreamedGzips)}, nil
 }
 
-// Backend is the store's backend, for the collector and the backup.
-func (s *Store) Backend() Backend { return s.backend }
+// Backend is the backend that new objects go into, for the collector and the backup.
+func (s *Store) Backend() Backend { return s.keeping.Kept().In }
 
 // Put streams r into a new object, under a key minted for it, and answers what
 // a row names it by: the key, and the digest and size of what r yielded.
@@ -112,26 +121,38 @@ func (s *Store) put(ctx context.Context, key Key, r io.Reader, limit int64, m Pu
 		return Object{}, fmt.Errorf("objstore: store the object: %w", err)
 	}
 	in := &metered{ctx: ctx, r: r, limit: limit, digest: sha256.New(), held: held}
-	err = s.backend.Put(ctx, key.Name(), in, m)
+	into := s.keeping.Kept().In
+	err = into.Put(ctx, key.Name(), in, m)
 	switch {
 	case in.err != nil:
 		return Object{}, in.err
-	case err != nil && ctx.Err() != nil:
-		// THE CALLER'S OWN CONTEXT ENDED while the backend held the put,
-		// which says so whatever the backend's library called it.
-		return Object{}, fmt.Errorf("objstore: store the object: %w: %w", ctx.Err(), err)
-	case err != nil && !errors.Is(err, ErrFull):
-		return Object{}, fmt.Errorf("objstore: store the object: %w: %w", ErrUnanswered, err)
 	case err != nil:
-		return Object{}, fmt.Errorf("objstore: store the object: %w", err)
+		return Object{}, untaken(ctx, err)
 	case !in.ended:
 		// A BACKEND THAT STOPPED READING BEFORE THE END stored part of
 		// the content, and the row would record the part as the whole.
 		return Object{}, fmt.Errorf("objstore: the backend stored %s after %d bytes, "+
 			"before the content ended", key, in.n)
 	}
+	if err = s.keeping.Landed(ctx, into); err != nil {
+		return Object{}, untaken(ctx, err)
+	}
 	held.Stored()
 	return Object{Key: key, Hash: Hash(hex.EncodeToString(in.digest.Sum(nil))), Size: in.n}, nil
+}
+
+// untaken is err, for which an object's bytes weren't taken, as every surface
+// tells one such from another.
+func untaken(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		// THE CALLER'S OWN CONTEXT ENDED while the backend held the put,
+		// which says so whatever the backend's library called it.
+		return fmt.Errorf("objstore: store the object: %w: %w", ctx.Err(), err)
+	case !errors.Is(err, ErrFull):
+		return fmt.Errorf("objstore: store the object: %w: %w", ErrUnanswered, err)
+	}
+	return fmt.Errorf("objstore: store the object: %w", err)
 }
 
 // metered is a put's reader: counted, hashed, held to its limit, the storage
@@ -216,7 +237,20 @@ func (s *Store) Open(ctx context.Context, o Object) (io.ReadCloser, error) {
 // o's deadline runs while the others stream. Each of those objects' own opens
 // keeps its own budget, and every wait on the backend is held to [Stall].
 func (s *Store) OpenSpanning(ctx context.Context, o Object, span int64) (io.ReadCloser, error) {
-	v, err := s.open(ctx, o, span, s.backend.Get)
+	if err := o.Validate(); err != nil {
+		return nil, err
+	}
+	v, err := s.open(ctx, o.Key.Name(), o, span, s.reads(plain))
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// OpenListed is [Store.Open] of what a listing named and no row does, or none that this build reads: it is checked
+// against what the listing says of it, its size and, where the backend keeps one, its digest.
+func (s *Store) OpenListed(ctx context.Context, i Info) (io.ReadCloser, error) {
+	v, err := s.open(ctx, i.Name, Object{Hash: i.Digest, Size: i.Size}, i.Size, s.reads(plain))
 	if err != nil {
 		return nil, err
 	}
@@ -241,11 +275,7 @@ func (s *Store) OpenServed(ctx context.Context, o Object) (io.ReadCloser, error)
 			context.Cause(ctx))
 	}
 	release := sync.OnceFunc(func() { s.served.Release(1) })
-	get := s.backend.Get
-	if served, ok := s.backend.(Served); ok {
-		get = served.GetServed
-	}
-	v, err := s.open(ctx, o, o.Size, get)
+	v, err := s.open(ctx, o.Key.Name(), o, o.Size, s.reads(served))
 	if err != nil {
 		release()
 		return nil, err
@@ -309,20 +339,28 @@ func (s *Store) TakeGzip() (release func(), ok bool) {
 // getter is one of a backend's reads: [Backend.Get] or [Served.GetServed].
 type getter func(ctx context.Context, name string, off, n int64) (io.ReadCloser, error)
 
-// open is [Store.OpenSpanning] through get.
-func (s *Store) open(ctx context.Context, o Object, span int64, get getter) (*verifier, error) {
-	if err := o.Validate(); err != nil {
-		return nil, err
+// plain is b's way for the engine's own reads, and served the one for reads that the engine does not pace.
+func plain(b Backend) getter { return b.Get }
+
+func served(b Backend) getter {
+	if apart, ok := b.(Served); ok {
+		return apart.GetServed
 	}
+	return b.Get
+}
+
+// open is [Store.OpenSpanning] of what is held under name, through get. An o without a digest is checked for its size.
+func (s *Store) open(ctx context.Context, name string, o Object, span int64, get getter) (*verifier, error) {
+	what := strings.TrimPrefix(name, Namespace)
 	ctx, cancel, t := withBudget(ctx, ReadBudget(max(span, o.Size)))
-	body, err := s.begin(ctx, cancel, t, o, 0, -1, get)
+	body, err := s.begin(ctx, cancel, t, name, 0, -1, get)
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("objstore: open %s: %w", o.Key, err)
+		return nil, fmt.Errorf("objstore: open %s: %w", what, err)
 	}
 	return &verifier{
-		object: o, body: &watched{ctx: ctx, cancel: cancel, r: body, what: o.Key, stall: s.stall, turns: t},
-		digest: sha256.New(),
+		what: what, object: o, digest: sha256.New(),
+		body: &watched{ctx: ctx, cancel: cancel, r: body, what: what, stall: s.stall, turns: t},
 	}, nil
 }
 
@@ -332,6 +370,7 @@ func (v *verifier) Most() (int64, bool) { return v.object.Size - v.n + int64(len
 
 // verifier is an open object's reader: see [Store.Open].
 type verifier struct {
+	what   string
 	object Object
 	body   *watched
 	digest hash.Hash
@@ -369,11 +408,11 @@ func (v *verifier) Read(p []byte) (int, error) {
 		switch {
 		case err == io.EOF: //nolint:errorlint // the end is io.EOF itself, as [Fill] reads it
 			v.err = fmt.Errorf("%w: %s ended at %d of the %d bytes it was stored as",
-				ErrCorrupt, v.object.Key, v.n, v.object.Size)
+				ErrCorrupt, v.what, v.n, v.object.Size)
 			return n, v.err
 		case err != nil:
 			v.err = fmt.Errorf("objstore: read %s at %d of %d bytes: %w",
-				v.object.Key, v.n, v.object.Size, err)
+				v.what, v.n, v.object.Size, err)
 			return n, v.err
 		}
 		return n, nil
@@ -399,18 +438,18 @@ func (v *verifier) tail() error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("objstore: read %s at %d of %d bytes: %w",
-			v.object.Key, v.n, v.object.Size, err)
+			v.what, v.n, v.object.Size, err)
 	case !end || int64(n) > left:
 		return fmt.Errorf("%w: %s holds more than the %d bytes it was stored as",
-			ErrCorrupt, v.object.Key, v.object.Size)
+			ErrCorrupt, v.what, v.object.Size)
 	case int64(n) < left:
 		return fmt.Errorf("%w: %s ended at %d of the %d bytes it was stored as",
-			ErrCorrupt, v.object.Key, v.n, v.object.Size)
+			ErrCorrupt, v.what, v.n, v.object.Size)
 	}
 	_, _ = v.digest.Write(buf[:n])
-	if got := Hash(hex.EncodeToString(v.digest.Sum(nil))); got != v.object.Hash {
-		return fmt.Errorf("%w: %s hashes to %s and its row says %s",
-			ErrCorrupt, v.object.Key, got, v.object.Hash)
+	if got := Hash(hex.EncodeToString(v.digest.Sum(nil))); v.object.Hash != "" && got != v.object.Hash {
+		return fmt.Errorf("%w: %s hashes to %s and was stored as %s",
+			ErrCorrupt, v.what, got, v.object.Hash)
 	}
 	v.held = buf[:n]
 	return nil
@@ -419,7 +458,7 @@ func (v *verifier) tail() error {
 // Close ends the read, the backend's stream with it.
 func (v *verifier) Close() error { return v.body.Close() }
 
-// begin asks the backend for n bytes of o from off — to the end where n is
+// begin asks the backend for n bytes of name from off — to the end where n is
 // negative — under the stall watchdog: a backend that has handed back no
 // stream within [Stall] has the read's context cancelled (cancel) and the
 // read fails as [ErrStalled], as a Read waiting as long does ([watched]). A
@@ -430,11 +469,11 @@ func (v *verifier) Close() error { return v.body.Close() }
 // Read exists for [watched] to time. Unwatched, an open the backend kept
 // failing and retrying held the read and its node slot for the whole budget,
 // hours for a pack bundle near its ceiling.
-func (s *Store) begin(ctx context.Context, cancel context.CancelFunc, t *turns, o Object, off, n int64,
+func (s *Store) begin(ctx context.Context, cancel context.CancelFunc, t *turns, name string, off, n int64,
 	get getter) (io.ReadCloser, error) {
 
 	stop := t.watch(s.stall, cancel)
-	body, err := get(ctx, o.Key.Name(), off, n)
+	body, err := get(ctx, name, off, n)
 	if stop() {
 		return body, err
 	}
@@ -456,7 +495,7 @@ type watched struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	r      io.ReadCloser
-	what   Key
+	what   string
 	stall  time.Duration
 	turns  *turns
 
@@ -521,12 +560,12 @@ func (s *Store) ReadAt(ctx context.Context, o Object, off, n int64) ([]byte, err
 		ask++
 	}
 	ctx, cancel, t := withBudget(ctx, ReadBudget(off+ask))
-	body, err := s.begin(ctx, cancel, t, o, off, ask, s.backend.Get)
+	body, err := s.begin(ctx, cancel, t, o.Key.Name(), off, ask, s.reads(plain))
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("objstore: read %s: %w", o.Key, err)
 	}
-	r := &watched{ctx: ctx, cancel: cancel, r: body, what: o.Key, stall: s.stall, turns: t}
+	r := &watched{ctx: ctx, cancel: cancel, r: body, what: o.Key.String(), stall: s.stall, turns: t}
 	defer func() { _ = r.Close() }()
 	// ONE BYTE PAST THE PAGE, so a backend answering more than the page —
 	// the probe's byte, or one that ignored its range — is caught rather
@@ -545,22 +584,23 @@ func (s *Store) ReadAt(ctx context.Context, o Object, off, n int64) ([]byte, err
 	return page, nil
 }
 
-// Stat answers what the backend holds under k — for the collector's audit and
-// the backup, each of which checks that an object a required table names is
+// Stat answers what is held under k — for the collector's audit and the
+// backup, each of which checks that an object a required table names is
 // there.
-func (s *Store) Stat(ctx context.Context, k Key) (Info, error) {
-	info, err := s.backend.Stat(ctx, k.Name())
+func (s *Store) Stat(ctx context.Context, k Key) (info Info, err error) {
+	err = s.wherever(func(b Backend) (err error) { info, err = b.Stat(ctx, k.Name()); return err })
 	if err != nil {
 		return Info{}, fmt.Errorf("objstore: stat %s: %w", k, err)
 	}
 	return info, nil
 }
 
-// Ranged reports whether the store's backend can list a range of its names in
-// order ([Ranged]) — whether [Store.ListKeys] can answer at all.
+// Ranged reports whether the objects are in one backend, which can list a range
+// of its names in order ([Ranged]) — whether [Store.ListKeys] can answer at all.
 func (s *Store) Ranged() bool {
-	_, ok := s.backend.(Ranged)
-	return ok
+	b, alone := s.alone()
+	_, ok := b.(Ranged)
+	return alone && ok
 }
 
 // ListKeys hands visit every object the store holds whose key comes after
@@ -574,16 +614,20 @@ func (s *Store) Ranged() bool {
 // with [ErrUnordered] — every caller reads an object missing from a range as
 // one the store does not hold, so a listing that broke its order would have
 // it read objects the store holds as lost. A backend that is not [Ranged]
-// answers ErrUnordered at once.
+// answers ErrUnordered at once, and so do objects in several.
 func (s *Store) ListKeys(ctx context.Context, after, through Key, visit func(Key, Info) error) error {
-	r, ok := s.backend.(Ranged)
+	b, alone := s.alone()
+	if !alone {
+		return fmt.Errorf("%w: the objects are being moved, and are in several backends until then", ErrUnordered)
+	}
+	r, ok := b.(Ranged)
 	if !ok {
 		return fmt.Errorf("%w: this backend keeps no order", ErrUnordered)
 	}
 	// EVERY KEY'S NAME SORTS AFTER THE NAMESPACE ITSELF, which is a proper
 	// prefix of it — so from there is from the first key, past every name
 	// outside the namespace that sorts before it.
-	prev := namespace
+	prev := Namespace
 	if !after.IsZero() {
 		prev = after.Name()
 	}
@@ -601,29 +645,40 @@ func (s *Store) ListKeys(ctx context.Context, after, through Key, visit func(Key
 	})
 }
 
-// Delete removes k's object. Deleting what is not there is not an error.
+// Delete removes k's object from wherever it is. Deleting what is not there is
+// not an error.
 func (s *Store) Delete(ctx context.Context, k Key) error {
-	if err := s.backend.Delete(ctx, k.Name()); err != nil {
+	var failed []error
+	for _, b := range s.keeping.Kept().each() {
+		failed = append(failed, b.Delete(ctx, k.Name()))
+	}
+	if err := errors.Join(failed...); err != nil {
 		return fmt.Errorf("objstore: delete %s: %w", k, err)
 	}
 	return nil
 }
 
-// BatchDeletes reports whether the store's backend can delete many objects in
-// one request ([BatchDeleter]) — whether [Store.DeleteKeys] can answer at all.
+// BatchDeletes reports whether the objects are in one backend, which can delete
+// many in one request ([BatchDeleter]) — whether [Store.DeleteKeys] can answer
+// at all.
 func (s *Store) BatchDeletes() bool {
-	_, ok := s.backend.(BatchDeleter)
-	return ok
+	b, alone := s.alone()
+	_, ok := b.(BatchDeleter)
+	return alone && ok
 }
 
 // DeleteKeys removes the objects of keys — at most [MaxDeleteBatch] — in one
 // batch deletion, answering how many the store says it removed: all of them
 // when err is nil; all but the names a [*DeleteBatchError] gives when the store
 // answered name by name; and none it can count otherwise — for [ErrNoBatch], a
-// store that refused the request or a backend with no such verb, none at all.
-// Deleting what is not there is not an error.
+// store that refused the request, a backend with no such verb or objects in
+// several, none at all. Deleting what is not there is not an error.
 func (s *Store) DeleteKeys(ctx context.Context, keys []Key) (int, error) {
-	b, ok := s.backend.(BatchDeleter)
+	in, alone := s.alone()
+	if !alone {
+		return 0, fmt.Errorf("%w: the objects are being moved, and are in several backends until then", ErrNoBatch)
+	}
+	b, ok := in.(BatchDeleter)
 	if !ok {
 		return 0, fmt.Errorf("%w: this backend deletes one name a request", ErrNoBatch)
 	}

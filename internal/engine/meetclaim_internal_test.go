@@ -146,7 +146,7 @@ func TestAStartedSeatContinuesTheCallersConversationElseItsTaskElseTheMeets(t *t
 		"a schedule, on a task":   {sandbox.PendingRun{ConversationKey: daily, WorkItem: task}, onTask},
 		"no conversation, a task": {sandbox.PendingRun{WorkItem: task}, onTask},
 		"an event's own, a task":  {sandbox.PendingRun{ConversationKey: notify.Fallback("e1"), WorkItem: task}, onTask},
-		"another tracker's item": {sandbox.PendingRun{WorkItem: &types.WorkItem{Backend: types.WorkJira, ID: "10042"}},
+		"another tracker's item": {sandbox.PendingRun{WorkItem: &types.WorkItem{Backend: "desk", ID: "10042"}},
 			"meet:" + id.String()},
 		"nothing": {sandbox.PendingRun{}, "meet:" + id.String()},
 	} {

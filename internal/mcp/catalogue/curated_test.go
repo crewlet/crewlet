@@ -245,17 +245,8 @@ var replaced = []struct {
 	vendor, server string
 	keys           []key
 }{
-	{"slack", "slack", []key{{"BOT_TOKEN", "SLACK_MCP_XOXB_TOKEN", "Authorization", "Bearer "}}},
 	{"atlassian", "atlassian", []key{{"TOKEN", "JIRA_API_TOKEN", "", ""}, {"EMAIL", "JIRA_USERNAME", "", ""},
 		{"TOKEN", "CONFLUENCE_API_TOKEN", "", ""}, {"EMAIL", "CONFLUENCE_USERNAME", "", ""}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
 }
 
 func keysOf(in []catalogue.SeatKey) []key {
@@ -294,11 +285,9 @@ func TestRecognitionMatchesTheSeatBindingsItReplaces(t *testing.T) {
 		{"a host under GitHub's", remote("https://x.api.githubcopilot.com/mcp/"), "", nil},
 		{"GitHub's local server", stdio("github-mcp-server", "stdio"), "", nil},
 		{"GitHub's image", stdio("docker", "run", "-i", "--rm", "ghcr.io/github/github-mcp-server"), "", nil},
-		{"slack-mcp-server", stdio("npm", "exec", "--yes", "--", "slack-mcp-server@1.3.0"), "slack", bound(0)},
-		{"slack-mcp-server's image", stdio("docker", "run", "ghcr.io/korotovsky/slack-mcp-server"), "slack", bound(0)},
-		{"slack-mcp-server named in an address", remote("https://example.com/slack-mcp-server"), "", nil},
-		{"mcp-atlassian", stdio("uvx", "mcp-atlassian==0.23.1"), "atlassian", bound(1)},
-		{"mcp-atlassian's image", stdio("docker", "run", "ghcr.io/sooperset/mcp-atlassian:latest"), "atlassian", bound(1)},
+		{"mcp-atlassian", stdio("uvx", "mcp-atlassian==0.23.1"), "atlassian", bound(0)},
+		{"mcp-atlassian's image", stdio("docker", "run", "ghcr.io/sooperset/mcp-atlassian:latest"), "atlassian", bound(0)},
+		{"mcp-atlassian named in an address", remote("https://example.com/mcp-atlassian"), "", nil},
 		{"DigitalOcean's router", remote("https://mcp.digitalocean.com/mcp"), "", nil},
 		{"a DigitalOcean service's own server", remote("https://droplets.mcp.digitalocean.com/mcp"), "", nil},
 		{"DigitalOcean's API itself", remote("https://api.digitalocean.com/v2/"), "", nil},
@@ -307,13 +296,8 @@ func TestRecognitionMatchesTheSeatBindingsItReplaces(t *testing.T) {
 		{"scw serving MCP", stdio("scw", "mcp", "server", "serve"), "", nil},
 		{"scw by its path", stdio("/usr/local/bin/scw", "mcp", "server", "serve", "namespaces=instance"), "", nil},
 		{"scw doing something else", stdio("scw", "instance", "server", "list"), "", nil},
-		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "google_cloud", bound(2)},
-		{"Google's Storage server", remote("https://storage.googleapis.com/storage/mcp"), "google_cloud", bound(8)},
-		{"Google's Resource Manager server", remote("https://cloudresourcemanager.googleapis.com/mcp"), "google_cloud", bound(9)},
-		{"a host under a Google server's", remote("https://x.monitoring.googleapis.com/mcp"), "", nil},
+		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "", nil},
 		{"a lookalike of a Google server", remote("https://monitoring.googleapis.com.example.net/mcp"), "", nil},
-		{"a Google API nobody recognises", remote("https://bigquery.googleapis.com/mcp"), "", nil},
-		{"a Google host spelled on stdio", stdio("curl", "https://compute.googleapis.com/mcp"), "", nil},
 		{"a server nobody recognises", stdio("uvx", "some-server==1.0.0"), "", nil},
 		{"an address nobody recognises", remote("https://mcp.example.com/"), "", nil},
 		{"an address that does not parse", remote("://mcp.cloudflare.com"), "", nil},

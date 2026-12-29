@@ -66,20 +66,14 @@ func (a *agyStreamCount) made() (int, error) {
 	if err := a.tail.read(a.line); err != nil {
 		return 0, err
 	}
-	n := a.responses
 	if a.fired == "" {
-		return n, nil
+		return a.responses, nil
 	}
-	fired, err := os.Stat(a.fired)
-	switch {
-	case err == nil && fired.Size() > math.MaxInt32:
-		return math.MaxInt32, nil
-	case err == nil:
-		return max(n, int(fired.Size())), nil
-	case os.IsNotExist(err):
-		return n, nil
+	fired, err := agyFirings(a.fired)
+	if err != nil {
+		return 0, err
 	}
-	return 0, err
+	return max(a.responses, fired), nil
 }
 
 // line counts one stream line's request.
@@ -133,6 +127,19 @@ func agyFired(path string) error {
 	}
 	_, err = f.Write([]byte{'\n'})
 	return errors.Join(err, f.Close())
+}
+
+// agyFirings is how many firings path records ([agyFired]), none for a file no
+// firing wrote yet.
+func agyFirings(path string) (int, error) {
+	fired, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return int(min(fired.Size(), math.MaxInt32)), nil
 }
 
 // errCountUnknown is a count its record could not tell: the run's cap is

@@ -37,11 +37,22 @@ type bridge struct {
 	endpoint string
 	tool     *checkTool
 	inbox    *noteInbox
+	held     bool // whether the run's box has someone to ask how it ends
 }
 
-// serveBridge opens a session for a run of harness, with the note and the message
-// for it from the told'th time it asks, 0 for none.
-func serveBridge(t *testing.T, harness string, told int) *bridge {
+// beside is what a run of the check's is given beside its request.
+type beside struct {
+	// told is the time the run asks, counted from 1, from which its inbox holds the note
+	// and the message, and 0 holds nothing.
+	told int
+	// hold says what becomes of the work the run's agent leaves running, asked as the
+	// engine is ([mcpbridge.Session.Hold]): nil for a run nobody holds.
+	hold func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error)
+}
+
+// serveBridge opens a session for a run of harness, with what it is given beside its
+// request.
+func serveBridge(t *testing.T, harness string, given beside) *bridge {
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
@@ -53,9 +64,10 @@ func serveBridge(t *testing.T, harness string, told int) *bridge {
 	mux := http.NewServeMux()
 	mux.Handle(mcpbridge.PathPrefix+"{token}", served.Handler())
 	mux.Handle(mcpbridge.SteerPattern, served.SteerHandler())
+	mux.Handle(mcpbridge.HoldPattern, served.HoldHandler())
 	server.Config.Handler = mux
 
-	b := &bridge{tool: &checkTool{}, inbox: &noteInbox{harness: harness, from: told}}
+	b := &bridge{tool: &checkTool{}, held: given.hold != nil, inbox: &noteInbox{harness: harness, from: given.told}}
 	registry := tools.NewRegistry()
 	if err = registry.Register(b.tool, tools.OriginBuiltin); err != nil {
 		t.Fatalf("Register: %v", err)
@@ -71,7 +83,7 @@ func serveBridge(t *testing.T, harness string, told int) *bridge {
 	b.endpoint = served.Open(t.Context(), &mcpbridge.Session{
 		RunID: checkRun, Launch: checkLaunch, Handle: "dev", Role: "Engineer",
 		Surface: tools.NewSurface("execute", registry.Snapshot(), checkTools).ForTurn(turn),
-		Ledger:  ledger{}, Steer: b.inbox,
+		Ledger:  ledger{}, Steer: b.inbox, Hold: given.hold,
 	})
 	if b.endpoint == "" {
 		t.Fatal("the bridge minted no endpoint for the run")
@@ -85,7 +97,7 @@ const (
 	checkClock  = "harness-check-clock"
 )
 
-// wire hands req the bridge as a launch does: its server and its notes.
+// wire hands req the bridge as a launch does: its server, its notes and its hold.
 func (b *bridge) wire(req sandbox.RunRequest) sandbox.RunRequest {
 	req.MCPServers = map[string]sandbox.MCPServer{config.ToolServerName: {
 		Name: config.ToolServerName, Transport: sandbox.TransportHTTP, URL: b.endpoint,
@@ -93,6 +105,9 @@ func (b *bridge) wire(req sandbox.RunRequest) sandbox.RunRequest {
 	}}
 	req.Steer = sandbox.SteerWiring{Server: config.ToolServerName, Tool: mcpbridge.SteerTool,
 		URL: mcpbridge.SteerURL(b.endpoint)}
+	if b.held {
+		req.Hold = mcpbridge.HoldURL(b.endpoint)
+	}
 	return req
 }
 

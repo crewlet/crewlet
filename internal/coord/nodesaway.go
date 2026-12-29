@@ -84,6 +84,10 @@ type NodeAway struct {
 	// as long as that one said so, added up by the clocks of the processes themselves.
 	Trying time.Duration `json:"trying,omitempty"`
 
+	// Roles is what the node does as it takes work, comma-separated, as its presence says it: this does while it
+	// holds none. Empty where no engine of it has said so, or it is stopped.
+	Roles string `json:"roles,omitempty"`
+
 	// Until is when the entry lapses unless its node writes it again.
 	Until fleettime.Deadline `json:"until"`
 
@@ -316,6 +320,8 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: %q is no state", ErrInvalidNodesAway, n.State)
 	case !plainWithin(n.Mode, maxAwayModeBytes):
 		return fmt.Errorf("%w: its mode takes more than %d plain bytes", ErrInvalidNodesAway, maxAwayModeBytes)
+	case !plainWithin(n.Roles, MaxNodeRolesBytes):
+		return fmt.Errorf("%w: its roles take more than %d plain bytes", ErrInvalidNodesAway, MaxNodeRolesBytes)
 	case n.ByKind != "" && !n.ByKind.Valid():
 		return fmt.Errorf("%w: %q is no kind of author", ErrInvalidNodesAway, n.ByKind)
 	case n.InFlight < 0:
@@ -336,7 +342,7 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: %s has nothing left to wait for once its engine failed", ErrInvalidNodesAway, n.Node)
 	case n.stopped() && (n.Reason != AwayStop || !n.Ordered()):
 		return fmt.Errorf("%w: it doesn't say who stopped %s", ErrInvalidNodesAway, n.Node)
-	case n.stopped() && (n.Mode != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
+	case n.stopped() && (n.Mode != "" || n.Roles != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
 		return fmt.Errorf("%w: %s is stopped, so it neither works, nor waits, nor starts", ErrInvalidNodesAway, n.Node)
 	}
 	if n.Failed != nil {

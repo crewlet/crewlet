@@ -38,6 +38,14 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 			return nil, err
 		}
 	}
+	// WHICH OF THEM SOMEBODY REMOVED, or has back, and how far that is.
+	var removals []engine.NodeRemovalView
+	if s.NodeRemovals != nil {
+		var err error
+		if removals, err = s.NodeRemovals.All(ctx); err != nil {
+			return nil, err
+		}
+	}
 	// The listings through ONE error path. Written out, they were
 	// three identical checks of which a test could only ever exercise the
 	// first — and three copies of "the lease table IS the fleet, so an
@@ -263,6 +271,9 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	if s.FleetNodes != nil {
 		out["away"] = away
 	}
+	if s.NodeRemovals != nil {
+		out["removals"] = removals
+	}
 	// WHICH MODELS AND TOOL SERVERS SOMETHING IS WRONG WITH, each once, whichever nodes say
 	// so. ABSENT where none has judged them, as a node's own list is.
 	if runs := s.companyRuns(statuses); runs != nil {
@@ -292,6 +303,11 @@ type BrokerLister interface {
 // [engine.FleetNodes.Away].
 type AwayLister interface {
 	Away(ctx context.Context) ([]engine.AwayNode, error)
+}
+
+// RemovalLister is every removal of a node as the fleet question reads it — see [engine.NodeRemovals.All].
+type RemovalLister interface {
+	All(ctx context.Context) ([]engine.NodeRemovalView, error)
 }
 
 // fleetBroker answers the fleet_broker question.

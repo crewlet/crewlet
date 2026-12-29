@@ -17,24 +17,18 @@ var handedInKeys = map[integration.Kind]struct{ servers, keys []string }{
 			"CONFLUENCE_PERSONAL_TOKEN", "JIRA_TOKEN", "CONFLUENCE_TOKEN", "Authorization"}},
 }
 
-// HandedInName is the variable a seat names for its credential at kind where that
-// credential comes from outside Crewlet, which the Agents tab shows: its own
-// block's for Slack, its tool server's otherwise. Empty where the
-// seat names none, or holds a literal, which names no variable to show.
+// HandedInName is the variable a seat names for its credential at kind where
+// that credential comes from outside Crewlet, which the Agents tab shows: its
+// tool server's. Empty where the seat names none, or holds a literal, which
+// names no variable to show.
 func HandedInName(role *config.Role, kind integration.Kind) string {
-	var written []string
-	if b := role.Integrations.Slack; b != nil && kind == integration.KindSlack {
-		written = []string{b.BotToken}
-	}
 	read := handedInKeys[kind]
 	for _, server := range read.servers {
 		for _, key := range read.keys {
-			written = append(written, strings.TrimPrefix(strings.TrimSpace(role.MCPEnv[server][key]), "Bearer "))
-		}
-	}
-	for _, value := range written {
-		if name, whole := envref.Whole(strings.TrimSpace(value)); whole {
-			return name
+			value := strings.TrimPrefix(strings.TrimSpace(role.MCPEnv[server][key]), "Bearer ")
+			if name, whole := envref.Whole(strings.TrimSpace(value)); whole {
+				return name
+			}
 		}
 	}
 	return ""

@@ -36,7 +36,7 @@ import type {
   AssistantTableCard,
 } from "~/contract/assistant.ts";
 import { exportFile } from "~/protocol/assistant.ts";
-import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
+import { MODEL_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtExact } from "~/lib/format.ts";
 import { useLatestHandlers } from "~/lib/useLatestHandlers.ts";
 import { href as hrefOf } from "../../router.tsx";
@@ -408,7 +408,7 @@ export function Answer({
     ));
     // RENDERED FIRST, so `named` is whole before the Also looked up line reads it.
     const rendered =
-      text.trim() === "" ? [] : renderMarkdown(text, { ...ASSISTANT_WORDS, prose: mentions.prose });
+      text.trim() === "" ? [] : renderMarkdown(text, { ...MODEL_WORDS, prose: mentions.prose });
     return { nodes: rendered, named: mentions.named };
   }, [text, reads, handlers]);
   // A WEB PAGE IS CITED under Sources, never also on the Also looked up line.

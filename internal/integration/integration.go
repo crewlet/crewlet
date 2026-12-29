@@ -3,8 +3,8 @@
 //
 // # Why this exists before any third-party app sits on it
 //
-// Three integration packages already know how to bring their surface into line:
-// slack, jira and confluence. What none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
+// The integration packages each know how to bring their surface into line. What
+// none of them had was a way to SAY WHERE THEY GOT TO. Each returned a
 // bag of its own nouns (Created, Rotated, Kept, Pending, Failed, Notes), each
 // was called once from its own CLI subcommand, and nothing anywhere turned
 // one of those bags into "this integration is waiting on you to install an
@@ -22,7 +22,7 @@
 //
 //   - The VOCABULARY a pass reports in: [Phase], [Actor], [Finding] and the
 //     [Report] they fold into. One vocabulary for every surface, because a
-//     founder asking "is my Slack working" and "is my Jira working" is
+//     founder asking "is my chat working" and "is my Jira working" is
 //     asking one question, and answering it in two third-party apps' words makes them
 //     compare two things that were never the same shape.
 //   - The CADENCE the next pass runs on ([Schedule]), which is derived from
@@ -94,26 +94,12 @@ type Kind string
 // fleet's coordination store and on the wire, so a rename is a migration
 // rather than an edit.
 const (
-	KindSlack      Kind = "slack"
 	KindJira       Kind = "jira"
 	KindConfluence Kind = "confluence"
-
-	// KindGoogleCloud provisions one service account per agent and, in this
-	// build, ingests nothing.
-	KindGoogleCloud Kind = "google_cloud"
 
 	// KindSSH signs short-lived certificates for agents to reach the
 	// company's servers with and ingests nothing.
 	KindSSH Kind = "ssh"
-
-	// KindMetaAds reaches the company's Meta ad accounts for the agents
-	// through the engine's own tools and ingests nothing.
-	KindMetaAds Kind = "meta_ads"
-
-	// KindGooglePlay is Google Play: agents read and manage apps as their
-	// Google growth identity, through engine tools, publishing held for an
-	// administrator. It ingests nothing.
-	KindGooglePlay Kind = "google_play"
 
 	// KindAtlassian is the ORGANIZATION, not a third product. Jira and
 	// Confluence are sites this engine reads and writes as an account; this
@@ -124,13 +110,12 @@ const (
 )
 
 // Kinds is every surface this package knows, in the order an operator reads
-// them: chat first, then the tracker and its wiki, then
-// observability, the edge, app delivery, the cloud and servers. A stable order
-// so a status listing does not reshuffle between two reads of the same fleet.
+// them: the tracker and its wiki first, then observability, the edge, app
+// delivery, the cloud and servers. A stable order so a status listing does not
+// reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
-	KindSlack, KindJira, KindConfluence,
-	KindGoogleCloud, KindSSH, KindMetaAds, KindAtlassian,
-	KindGooglePlay,
+	KindJira, KindConfluence,
+	KindSSH, KindAtlassian,
 }
 
 // ConvergeOrder is the order the reconcile loop VISITS surfaces in, which is
@@ -148,11 +133,7 @@ var Kinds = []Kind{
 var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
-	KindSlack,
-	KindGoogleCloud, KindSSH, KindMetaAds,
-	// GOOGLE PLAY AFTER GOOGLE CLOUD, whose company pass makes the growth
-	// identities it signs in as (internal/googleauth).
-	KindGooglePlay,
+	KindSSH,
 }
 
 // Valid reports whether k is a surface this build knows.
@@ -204,16 +185,12 @@ const (
 // Ingress reports who maintains this surface's inbound address.
 //
 // Jira and Confluence expose an API for registering their delivery address, which
-// each pass uses. Slack's Request URL is a
-// settings-page field with no write API, so it holds whatever a person last
-// typed. Atlassian, Google Cloud and the other identity-only surfaces ingest
+// each pass uses. Atlassian, SSH and the other identity-only surfaces ingest
 // nothing, so none has an inbound address to go stale.
 func (k Kind) Ingress() Ingress {
 	switch k {
 	case KindJira, KindConfluence:
 		return IngressEngine
-	case KindSlack:
-		return IngressOperator
 	default:
 		return IngressNone
 	}
@@ -225,9 +202,9 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); Google Cloud, SSH and the growth products are likewise: credentials there are minted,
-// pasted or issued, and nothing they send is routed to a seat.
+// and parser); SSH is likewise: credentials there are issued, and nothing it
+// sends is routed to a seat.
 func (k Kind) Ingests() bool {
 	return k != KindAtlassian &&
-		k != KindGoogleCloud && k != KindSSH && k != KindMetaAds && k != KindGooglePlay
+		k != KindSSH
 }

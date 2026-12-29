@@ -802,7 +802,7 @@ func TestTheTwoScansKeepTheirStandingsApart(t *testing.T) {
 	if _, repos, err := forgeStore.Load(t.Context(), "hub"); err != nil || len(repos) != 1 {
 		t.Errorf("the forges' reader reads %d standings, %v, want its own", len(repos), err)
 	}
-	if _, repos, _ := forgeStore.Load(t.Context(), integration.KindJira); len(repos) != 0 {
+	if _, repos, _ := forgeStore.Load(t.Context(), "desk"); len(repos) != 0 {
 		t.Errorf("one forge reads another's standings: %v", repos)
 	}
 	if len(log.entries(forgeVoice)) == 0 || len(log.entries("shop")) == 0 {

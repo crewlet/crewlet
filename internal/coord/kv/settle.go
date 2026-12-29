@@ -191,11 +191,10 @@ var (
 	// notices', the delivery memory's, the operation-id rebases' and the event
 	// custody's buckets: a claim or a record of one to three instants, and
 	// custody's keeper, a node's id. A spend claim is a ttl under a key of at
-	// most 83 bytes escaped, two per Slack link and one per GitHub App state
-	// within coord.MaxSpendClaimTTL: about 256 bytes stored with its subject
-	// and headers, so a thousand setup links an hour hold under 1.2 MB, inside
-	// the 768 MiB the harness pending bucket leaves the others
-	// ([coord.HarnessPendingMaxBytes]).
+	// most 83 bytes escaped, one per trip within coord.MaxSpendClaimTTL: about
+	// 256 bytes stored with its subject and headers, so a thousand setup links
+	// an hour hold under 1.2 MB, inside the 768 MiB the harness pending bucket
+	// leaves the others ([coord.HarnessPendingMaxBytes]).
 	claimHolding = holding{rest: smallValue}
 	// issuerCheckHolding is the issuer checks' bucket's: a sealed token
 	// ([coord.MaxIssuerCheckSealed]) and an instant, and the last pass's instant.
@@ -225,9 +224,8 @@ var (
 	// meetsHolding is the meets bucket's: a meet's record, which names no
 	// words, at most coord.MaxMeetParticipants seats each at its bounds.
 	meetsHolding = holding{rest: smallValue}
-	// objectsHolding is the objects bucket's: the agreed store's identity,
-	// 13,292 bytes at most (internal/config's S3 bounds), and the
-	// collector's and the trash reaper's reports, each cut to fit.
+	// objectsHolding is the objects bucket's: the collector's and the trash
+	// reaper's reports, each cut to fit.
 	objectsHolding = holding{rest: smallValue}
 	// leaseHolding is the seat and presence leases' bucket's and the duties':
 	// a lease's record, three names at [coord.MaxLeaseNameBytes], a claim's
@@ -283,7 +281,7 @@ var (
 		{keys: coord.DocumentFilter(coord.FloorClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.BackupPointClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.AdmissionClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.RetirementClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.NodeRemovalClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CaptureStampClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.RecordReadsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.ClockClass), class: smallValue},
@@ -306,12 +304,13 @@ var (
 		{keys: coord.DocumentFilter(coord.PushDeviceClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.PushToldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.EmailStopClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.FleetSettingsStateClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.ObjectBackendsClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.ObjectBackendsStandClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: usageTotalsValue},
 	}, rest: smallValue}
 
@@ -635,6 +634,22 @@ func (b settledBucket) Update(ctx context.Context, key string, value []byte, rev
 func (b settledBucket) update(ctx context.Context, key string, value []byte, revision uint64,
 	beside stated) (uint64, error) {
 
+	return b.write(ctx, key, value, jetstream.WithExpectLastSequencePerSubject(revision), beside)
+}
+
+// updateWhile writes a value whatever the key holds, but only while of, another key of the bucket, is still at
+// revision: [settledBucket.update] conditioned on the other. The condition names of's subject as the stream has it,
+// which no client's API prefix is part of.
+func (b settledBucket) updateWhile(ctx context.Context, key string, value []byte, of string, revision uint64) error {
+	_, err := b.write(ctx, key, value,
+		jetstream.WithExpectLastSequenceForSubject(revision, bucketSubjects(b)+of), nil)
+	return err
+}
+
+// write is the one publish of [settledBucket.update] and [settledBucket.updateWhile], taken only as expect says.
+func (b settledBucket) write(ctx context.Context, key string, value []byte, expect jetstream.PublishOpt,
+	beside stated) (uint64, error) {
+
 	size := len(value)
 	if beside != nil {
 		size += beside.counted()
@@ -657,8 +672,7 @@ func (b settledBucket) update(ctx context.Context, key string, value []byte, rev
 		if beside != nil {
 			sent = beside.header()
 		}
-		ack, sendErr := b.js.PublishMsg(ctx, &nats.Msg{Subject: subject, Header: sent, Data: value},
-			jetstream.WithExpectLastSequencePerSubject(revision))
+		ack, sendErr := b.js.PublishMsg(ctx, &nats.Msg{Subject: subject, Header: sent, Data: value}, expect)
 		if sendErr != nil {
 			return revisionMismatch(sendErr)
 		}

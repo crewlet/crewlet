@@ -22,6 +22,14 @@ func requirementOf(t *testing.T, s *surface, kind, field string) map[string]any 
 	return nil
 }
 
+// newSurfaceSeeded is a surface over the plain company, nothing connected.
+func newSurfaceSeeded(t *testing.T) *surface {
+	t.Helper()
+	s := newSurface(t)
+	s.seed(t)
+	return s
+}
+
 // THE SETTINGS ROUTE WRITES A SETTING AND NEVER A CREDENTIAL: a key sent to it
 // is refused before anything is sealed, naming the settings it does write, and
 // a setting lands as the inputs route would land it. Mutation: let Settable
@@ -46,11 +54,10 @@ func TestTheSettingsRouteWritesASettingAndNeverACredential(t *testing.T) {
 	}
 }
 
-// ONE REQUIREMENT IS CHECKED IN WORDS AND BUDGETED: the answer is an outcome
-// and a sentence, never a value; a field the integration lacks is not found;
-// and a person pressing past the budget is told when to ask again. Mutation:
-// drop the budget, or answer a value, and this fails.
-func TestARequirementIsCheckedInWordsAndBudgeted(t *testing.T) {
+// ONE REQUIREMENT IS CHECKED IN WORDS: the answer is an outcome and a
+// sentence, never a value, and a field the integration lacks is not found.
+// Mutation: answer a value, or an unknown field as missing, and this fails.
+func TestARequirementIsCheckedInWords(t *testing.T) {
 	t.Parallel()
 	s := newSurfaceSeeded(t)
 	path := "/setup/integrations/jira/requirements/token/check"
@@ -61,13 +68,6 @@ func TestARequirementIsCheckedInWordsAndBudgeted(t *testing.T) {
 	}
 	if res := s.do(t, http.MethodGet, "/setup/integrations/jira/requirements/nope/check", "", nil); res.Code != http.StatusNotFound {
 		t.Errorf("an unknown field = %d, want 404", res.Code)
-	}
-	var last int
-	for range 3 {
-		last = s.do(t, http.MethodGet, path, "", nil).Code
-	}
-	if last != http.StatusTooManyRequests {
-		t.Errorf("the fourth check in a row = %d, want 429", last)
 	}
 }
 

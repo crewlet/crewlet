@@ -52,9 +52,6 @@ func newFakeBrokerNode(t *testing.T) *fakeBrokerNode {
 			switch {
 			case strings.HasPrefix(r.URL.Path, "/fleet/broker/remove-peer/"):
 				done.Peer = strings.TrimPrefix(r.URL.Path, "/fleet/broker/remove-peer/")
-			case strings.HasPrefix(r.URL.Path, "/fleet/broker/remove/"):
-				done.Node = strings.TrimPrefix(r.URL.Path, "/fleet/broker/remove/")
-				done.Peer = raftpeer.IDOf(done.Node)
 			default:
 				http.NotFound(w, r)
 				return
@@ -78,7 +75,7 @@ func newFakeBrokerNode(t *testing.T) *fakeBrokerNode {
 
 // THE LISTING PUTS WHAT EACH NODE ADVERTISES BESIDE WHAT THE GROUP COUNTS, and
 // says in words what disagrees and what to do: a dead member gets the exact
-// command that stops the group counting it, and a voter with no live node is
+// command that removes its node, and a voter with no live node is
 // still a row — the member an operator is looking for. And it names the
 // answering member's loopback client listener, whose port the OS chose at the
 // broker's start.
@@ -96,7 +93,7 @@ func TestFleetBrokerListNamesTheDeadMemberAndTheRemedy(t *testing.T) {
 		"sat-eu-1", "leaf",
 		"node-c", "offline, last heard 1h30m ago", raftpeer.IDOf("node-c"),
 		"DEAD MEMBER node-c",
-		"crewlet fleet broker remove node-c -confirm node-c",
+		"crewlet fleet remove node-c -confirm node-c",
 		"UNKNOWN old-1",
 		// NOR IS A VOTER WHOSE NODE IS RESTARTING ONE TO REMOVE.
 		"AWAY node-d: it is restarting (down now). The group goes on counting it, and there is nothing to remove.",
@@ -178,57 +175,37 @@ func TestFleetBrokerListOnAnExternalCluster(t *testing.T) {
 	}
 }
 
-// A REMOVAL REPEATS THE NODE, forces only when asked, and a refusal reaches the
-// operator with the node's own detail and hint. A voter named by -peer goes to
-// the peer route, and naming it both ways — or neither — is refused before
+// A VOTER IS TAKEN OUT BY ITS PEER ID, repeated, and forced only when asked. A refusal reaches the
+// operator with the node's own detail and hint, and one that isn't confirmed is refused before
 // anything is sent.
+//
+// Mutation: send one that names no voter, or another than -confirm does; force each.
 func TestFleetBrokerRemoveConfirmsForcesOnlyOnAskAndRelaysRefusals(t *testing.T) {
 	t.Parallel()
 	node := newFakeBrokerNode(t)
 	conf := bootstrapForURL(t, node.server.URL)
-	if _, _, err := cli(t, "fleet", "broker", "remove", "node-c", conf); err == nil ||
-		!strings.Contains(err.Error(), "-confirm") {
-		t.Fatalf("an unconfirmed removal answered %v", err)
+	peer := raftpeer.IDOf("node-e")
+	for _, args := range [][]string{{"-peer", peer}, {"-peer", peer, "-confirm", "node-e"}, {"-confirm", peer}, {}} {
+		_, _, err := cli(t, append([]string{"fleet", "broker", "remove", conf}, args...)...)
+		if err == nil || !strings.Contains(err.Error(), "-confirm") || len(node.removed) != 0 {
+			t.Errorf("a removal with %v = %v, and reached the node %d times", args, err, len(node.removed))
+		}
 	}
-	out, stderr, err := cli(t, "fleet", "broker", "remove", "node-c", conf, "-confirm", "node-c")
+	out, stderr, err := cli(t, "fleet", "broker", "remove", "-peer", peer, "-confirm", peer, conf)
 	if err != nil {
 		t.Fatalf("remove: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(out, "node-c is no longer a voter") || !strings.Contains(out, "node-a's system account") {
+	if !strings.Contains(out, "(peer "+peer+") is no longer a voter") || !strings.Contains(out, "node-a's system account") {
 		t.Errorf("the removal's answer:\n%s", out)
 	}
-	if _, _, err := cli(t, "fleet", "broker", "remove", "node-d", conf, "-confirm", "node-d", "-force"); err != nil {
+	if _, _, err := cli(t, "fleet", "broker", "remove", conf, "-peer", peer, "-confirm", peer, "-force"); err != nil {
 		t.Fatal(err)
 	}
 	if len(node.forced) != 2 || node.forced[0] || !node.forced[1] {
 		t.Fatalf("forced %v, want only the second removal forced", node.forced)
 	}
-	peer := raftpeer.IDOf("node-e")
-	out, stderr, err = cli(t, "fleet", "broker", "remove", "-peer", peer, "-confirm", peer, conf)
-	if err != nil {
-		t.Fatalf("remove by peer id: %v\n%s", err, stderr)
-	}
-	if got := node.removed[len(node.removed)-1]; got != "/fleet/broker/remove-peer/"+peer {
-		t.Fatalf("a removal by -peer was posted to %s", got)
-	}
-	if !strings.Contains(out, "(peer "+peer+") is no longer a voter") {
-		t.Errorf("the removal's answer:\n%s", out)
-	}
-	for _, args := range [][]string{
-		{"remove", "node-e", "-peer", peer, "-confirm", peer},
-		{"remove", "-peer", peer, "-confirm", "node-e"},
-		{"remove", "-confirm", peer},
-	} {
-		sent := len(node.removed)
-		if _, _, err := cli(t, append(append([]string{"fleet", "broker"}, args...), conf)...); err == nil {
-			t.Errorf("%v was accepted", args)
-		}
-		if len(node.removed) != sent {
-			t.Errorf("%v reached the node", args)
-		}
-	}
 	node.refuse = &engine.BrokerMemberLive{Node: "node-b"}
-	_, _, err = cli(t, "fleet", "broker", "remove", "node-b", conf, "-confirm", "node-b")
+	_, _, err = cli(t, "fleet", "broker", "remove", "-peer", peer, "-confirm", peer, conf)
 	if err == nil || !strings.Contains(err.Error(), "member_live") ||
 		!strings.Contains(err.Error(), "Stop the node first") {
 		t.Fatalf("a live member's refusal reached the operator as %v", err)

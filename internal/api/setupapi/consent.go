@@ -15,8 +15,8 @@ import (
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
-// AN INTEGRATION'S CONSENT GRANT, for a product that refuses service accounts
-// (ADR-0178): a `consent` requirement's three routes.
+// A CONNECTION'S SIGN-IN, where its module has a person sign in (ADR-0178): a
+// `consent` requirement's three routes.
 //
 //   - `POST /setup/integrations/{kind}/consent` starts a sign-in and answers
 //     the address the person's browser is sent to (201). The connect verb,
@@ -26,16 +26,16 @@ import (
 //   - `DELETE /setup/integrations/{kind}/consent` gives the grant up.
 //
 // The vendor sends the person back to `GET /webhooks/mcp-oauth`, which
-// finishes MCP servers' and integrations' sign-ins alike.
+// finishes MCP servers' and connections' sign-ins alike.
 
 // ConsentSignIns is the engine as the consent routes start, read and give up
-// an integration's consent grant through.
+// a connection's sign-in through.
 type ConsentSignIns interface {
 	StartConsent(ctx context.Context, kind integration.Kind, by iam.Actor) (ConsentSignIn, error)
 	ConsentSignIn(ctx context.Context, id uuid.UUID) (ConsentSignIn, error)
 	SignOutConsent(ctx context.Context, kind integration.Kind, by iam.Actor) (ConsentSignOut, error)
 	// SignInCallback is where the vendor sends the person back, the redirect
-	// URI a consent product's client registers; "" with no public address.
+	// URI the company's client registers; "" with no public address.
 	SignInCallback() string
 	// ConsentHeld reports whether kind's grant is held and its vendor has not
 	// refused it for good.

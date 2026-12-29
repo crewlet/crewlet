@@ -81,7 +81,6 @@ crewlet secrets keygen -key-id 2026-01   # the id crewlet.yaml's secrets: names;
 export CREWLET_SECRET_KEY_2026_01="<the base64 key it printed>"
 export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 export ANTHROPIC_API_KEY="sk-ant-..."             # a Claude Code entry on auth.mode api-key
-export SLACK_FOUNDER_USER_ID="U0FOUNDER"          # your Slack member ID
 ```
 
 The model's own key is the one variable the config may *not* mention: an entry
@@ -127,10 +126,10 @@ so each fire costs more as that session grows, up to the harness's window.
 
 ### 8. Add one integration at a time
 
-> Add Slack so the team can talk in channels and DM me.
+> Add Jira so the team works on our issues.
 
 Pick your stack in [Choosing your stack](choosing-your-stack.md), create the
-accounts it names (the assistant writes config; it can't create a Slack app), then let it wire the config and re-validate. One
+accounts it names (the assistant writes config; it can't create an account at a vendor), then let it wire the config and re-validate. One
 integration per pass, so a failure is unambiguous, and each lands working
 before the next.
 
@@ -386,7 +385,7 @@ repo checkout, fetch it from
 
 ### What it can't do
 
-It writes config; it doesn't provision. Setting up the Slack workspace, the
+It writes config; it doesn't provision. Setting up the workspace of your chat, the
 Atlassian site, the API keys, and the
 harness your model runs through
 ([installed on the engine host](installation.md#a-harness)) is your job;

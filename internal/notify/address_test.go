@@ -2,7 +2,6 @@ package notify_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 // package-level list could not express, and the one every future backend is.
 var nativeRule = notify.AddressRule{
 	DirectKinds: []string{"direct", "huddle"},
-	Follows:     notify.AddressingFollows(),
+	Follows:     []notify.FollowReason{notify.FollowMention},
 }
 
 // nativeMeta is one delivery from that backend.
@@ -135,16 +134,6 @@ func TestAStandingFollowIsNotAnAsk(t *testing.T) {
 			t.Errorf("a reply riding a %q follow obliges an answer", reason)
 		}
 	}
-	// The set a rule is built from is the same answer, derived rather than
-	// written out twice.
-	for _, reason := range notify.AddressingFollows() {
-		if !reason.Addresses() {
-			t.Errorf("AddressingFollows offers %q, which does not address", reason)
-		}
-	}
-	if got := notify.AddressingFollows(); !slices.Equal(got, []notify.FollowReason{notify.FollowMention}) {
-		t.Fatalf("AddressingFollows = %v, want the mention alone", got)
-	}
 }
 
 // A REASON OFF THE WIRE IS A VALUE, not a panic: a follow row or a
@@ -152,7 +141,7 @@ func TestAStandingFollowIsNotAnAsk(t *testing.T) {
 // does not, which a rolling upgrade guarantees.
 func TestAFollowReasonReportsWhetherTheEngineKnowsIt(t *testing.T) {
 	t.Parallel()
-	for _, reason := range notify.AddressingFollows() {
+	for _, reason := range notify.FollowReasons {
 		if !reason.Valid() {
 			t.Errorf("%q is not a reason the engine knows", reason)
 		}
@@ -194,27 +183,5 @@ func TestTheZeroRuleAddressesNothing(t *testing.T) {
 		delete(m, notify.ChannelTypeField)
 	})) {
 		t.Fatal("a message with no channel type was read as direct")
-	}
-}
-
-// THE DM PREFIX IS OPT-IN, because a backend whose ids are opaque would
-// otherwise mark arbitrary public channels as direct messages — and then
-// every seat in them owes an answer to traffic nobody addressed to any of
-// them.
-func TestTheChannelIDPrefixIsOptIn(t *testing.T) {
-	t.Parallel()
-	opaque := nativeRule
-	prefixed := notify.AddressRule{
-		DirectKinds: slices.Clone(nativeRule.DirectKinds),
-		DMPrefix:    "D",
-		Follows:     notify.AddressingFollows(),
-	}
-	meta := nativeMeta(func(m map[string]string) { m[notify.ChannelField] = "D0ANA" })
-
-	if !prefixed.IsDirect(meta) {
-		t.Fatal("a declared prefix did not answer")
-	}
-	if opaque.IsDirect(meta) {
-		t.Fatal("a backend that declared no prefix used one anyway")
 	}
 }

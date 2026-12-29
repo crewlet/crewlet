@@ -53,6 +53,6 @@ func (d *Definition) Trip(name string) (Trip, bool) {
 // or one of its pages', with the company's answers in it. Whoever installed the module
 // agreed to both ([Definition.PageHosts]).
 func (d *Definition) Leads(u *url.URL, values Values) (bool, error) {
-	_, leads, _, err := among(slices.Concat(d.Hosts, d.PageHosts()), u, values)
-	return leads, err
+	at, _, err := among(slices.Concat(d.Hosts, d.PageHosts()), u, values)
+	return at != nil, err
 }
