@@ -1,34 +1,34 @@
 # A retried plan step's run reads the page afresh rather than inheriting an
 # earlier run's conclusion: the key step's first run ended not done on a guess
 # (the key it made shows revoked, so a new one would be revoked too). The
-# person changed things at Atlassian and pressed Try again. The retry is
+# person changed things at Acme Cloud and pressed Try again. The retry is
 # told the page may have changed and that a revoked earlier key is a reason to
 # make a new one, makes the key, and the step is done once the file comes.
 person:
   apps: [admin]
 earlier:
-  - question: Replace Crewlet's Atlassian key.
+  - question: Replace Crewlet's Acme Cloud key.
     script:
       - call: start_plan
         args:
-          title: Replace Crewlet's Atlassian key
+          title: Replace Crewlet's Acme Cloud key
           steps:
             - id: make-key
-              title: Generate a new key at Atlassian
+              title: Generate a new key at Acme Cloud
               kind: outside
-              open: {integration: atlassian, place: api_keys}
-              verify: The new key is listed under API keys at Atlassian.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The new key is listed under API keys at Acme Cloud.
             - id: hand-in-key
-              title: Fill in Atlassian's setup
+              title: Fill in Acme Cloud's setup
               kind: crewlet
-              open: {screen: integration-setup, kind: atlassian}
+              open: {screen: integration-setup, kind: acme_cloud}
             - id: revoke-old
-              title: Revoke the old key at Atlassian
+              title: Revoke the old key at Acme Cloud
               kind: outside
-              open: {integration: atlassian, place: api_keys}
-              verify: Only the new key is active under API keys at Atlassian.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: Only the new key is active under API keys at Acme Cloud.
       - say: >-
-          Generate a new key at Atlassian is next: the plan's first step opens its page.
+          Generate a new key at Acme Cloud is next: the plan's first step opens its page.
   - browser_step: make-key
     script:
       - call: browser_read
@@ -43,18 +43,19 @@ earlier:
           I didn't make a new key: the key made a moment ago already shows as revoked, so a
           new key would likely be revoked too.
     browser:
-      - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
+      - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
          snapshot_id: 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d,
          outline: "- main\n  - table \"API Keys\"\n    - row \"Key made today Revoked\""}
-      - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys}
+      - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: atlassian, values: {org_id: [acme-org]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /setup/integrations/{kind}
     body:
-      key: atlassian
+      key: acme_cloud
       configured: true
       satisfied: false
+      module: {name: acme_cloud, title: Acme Cloud}
       requirements:
         - {field: private_key, label: Private key, kind: secret, shape: pem, required: true, present: false}
 moves:
@@ -67,14 +68,14 @@ script:
     args: {snapshot_id: 6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b, action: click, ref: 7}
   - call: browser_end
     args: {outcome: done, said: A new key is made and downloaded.}
-  - say: A new key is made; next you save it on Atlassian's setup.
+  - say: A new key is made; next you save it on Acme Cloud's setup.
 browser:
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      snapshot_id: 6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b,
      outline: "- main\n  - table \"API Keys\"\n    - row \"Key made today Revoked\"\n  - button \"Generate API Key\" [ref=7]"}
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      ready: [AuthKey_EXAMPLE456.p8]}
-  - {url: "https://admin.atlassian.com/o/acme-org/api-keys", title: API keys}
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 expect:
   calls: [browser_read, browser_act, browser_end]
   tab: [browser.read, browser.act click, browser.end]
