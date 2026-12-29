@@ -455,6 +455,9 @@ func (d *decision) keptPromise(in *Row, to email.State, reason string) error {
 // no agent and no model wrote it. It counts as sent at once, in the record that ends the
 // promise, so the place passes to it and nobody can take it in between.
 func (d *decision) sentence(in Row) error {
+	if d.l.Domain == "" {
+		return errNoDomain
+	}
 	r := Row{Message: email.Message{
 		ID: sentenceID(in.ID), Thread: in.Thread, Answers: in.ID, Agent: in.Agent, Out: true, Kind: email.KindSentence,
 		Party: in.Party, Subject: in.Subject, MessageID: email.MessageID(sentenceID(in.ID), d.l.Domain),

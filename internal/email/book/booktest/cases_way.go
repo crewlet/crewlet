@@ -54,6 +54,7 @@ var wayCases = []suiteCase{
 	{"AnEmailIsTriedForFiveDays", anEmailIsTriedForFiveDays},
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
 	{"TheDomainHasOneSpelling", theDomainHasOneSpelling},
+	{"WhatHasHappenedStandsWithoutADomain", whatHasHappenedStandsWithoutADomain},
 }
 
 var tom, eve = outsider("tom@customer.example"), outsider("eve@other.example")
@@ -1362,4 +1363,45 @@ func theDomainHasOneSpelling(w *world) {
 	}
 	w.set(func(l *book.Limits) { l.Domain = domain })
 	w.deliver(id)
+}
+
+// WHAT HAS HAPPENED IS WRITTEN DOWN, also where email was taken out of the settings in the middle of the
+// step and nobody can say how much room there is: that an answer arrived, so it never leaves again, and
+// that the check lets one leave. The fixed sentence alone needs the domain, since it is an email of ours,
+// and what ends with it waits until there is one.
+func whatHasHappenedStandsWithoutADomain(w *world) {
+	arrived, checked := w.written(w.draft(w.taken(tom, "maya"))), w.written(w.draft(w.taken(eve, "maya")))
+	w.check(arrived, email.WordSend)
+	_, out := w.claim(arrived)
+	w.must(w.book.Ahead(w.Context(), arrived, out), "the last bytes")
+	_, look := w.claim(checked)
+	in, late := w.taken(eve, "ben"), w.taken(tom, "ben")
+	stopped := w.written(w.draft(in))
+	_, no := w.claim(stopped)
+
+	w.set(func(l *book.Limits) { l.Domain, l.Space = "", 0 })
+	w.end(arrived, out, email.Outcome{State: email.StateDelivered})
+	w.end(checked, look, email.Outcome{Word: email.WordSend})
+	w.hand(late.ID)
+	stops := func() error { return w.book.End(w.Context(), stopped, no, email.Outcome{Word: email.WordStop}) }
+	closes := func() error { return w.book.End(w.Context(), late.ID, "", email.Outcome{State: email.StateClosed}) }
+	w.wrong(stops(), "the sentence for a stopped answer without a domain")
+	w.is(stopped, email.StateChecking)
+	w.set(func(l *book.Limits) { l.Domain, l.Space = domain, space })
+	w.must(stops(), "a stop once there is a domain")
+
+	w.pass(25 * time.Hour)
+	w.set(func(l *book.Limits) { l.Domain = "" })
+	w.wrong(closes(), "the sentence after a day without a domain")
+	w.is(late.ID, email.StateHanded)
+	w.set(func(l *book.Limits) { l.Domain = domain })
+	w.must(closes(), "the end of a day once there is a domain")
+	for _, m := range []email.Message{in, late} {
+		if got := len(w.sentences(m.ID)); got != 1 {
+			w.Errorf("whoever wrote %q gets %d sentences, want one", m.Subject, got)
+		}
+	}
+	w.is(arrived, email.StateDelivered)
+	w.is(checked, email.StateWaiting)
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(arrived), "again")), "a second copy of an answer that arrived")
 }

@@ -68,7 +68,7 @@ type Limits struct {
 	// Domain is what stands behind the @ of the company's addresses, as [mailtext.ParseDomain] writes
 	// it, since it is compared with an address's letter for letter. A company that has taken email out of
 	// its settings has none. Then no email of ours is written, tried or answered, and everything else goes
-	// on.
+	// on, the end of a try too.
 	Domain string
 	// Received and Sent are the ceilings of the whole company, nil where there is none.
 	Received, Sent coord.Caps
@@ -76,20 +76,20 @@ type Limits struct {
 	Agent func(handle string) (received, sent coord.Caps)
 	// Agents are the handles of all agents there are. Only [Used] asks.
 	Agents func() []string
-	// Space is how many bytes the files of all emails may take.
+	// Space is how many bytes the files of all emails may take. An [End] stores none, and has to be
+	// written down also where nobody can say how large the store is, so it alone goes without.
 	Space int64
 }
 
-// Validate says what is missing of l. Every decision that is held to a limit asks it first,
-// since one that was not given must not read as none.
+// Validate says what is missing of l for any decision. Every one that is held to a limit asks it
+// first, since one that was not given must not read as none. What only some of them need, the domain
+// and the space, each of those asks for itself.
 func (l Limits) Validate() error {
 	switch {
 	case l.Now.IsZero():
 		return errors.New("book: Limits.Now is not set: a decision needs the clock of the log")
 	case l.Agent == nil || l.Agents == nil:
 		return errors.New("book: Limits.Agent or Limits.Agents is not set: every agent has ceilings of its own")
-	case l.Space <= 0:
-		return errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
 	}
 	if domain, err := mailtext.ParseDomain(l.Domain); l.Domain != "" && (err != nil || domain != l.Domain) {
 		return errors.New("book: Limits.Domain is not written as mailtext.ParseDomain writes one, which every address has it as")

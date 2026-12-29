@@ -29,13 +29,20 @@ type decision struct {
 	gone  []uuid.UUID
 }
 
+var errNoDomain = errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
+
+// decide begins a decision, once l says all that it needs. AN END SAYS WHAT HAS HAPPENED, whatever
+// the settings are now: one that was refused would have the same email sent a second time. So it
+// needs no space, and a domain only where it writes the fixed sentence ([decision.sentence]).
 func decide(v View, l Limits, by Verb) (*decision, error) {
-	if err := l.Validate(); err != nil {
+	err := l.Validate()
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	if l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim, VerbEnd}, by) {
-		// Each of them can write or try an email of ours, which has it in its addresses.
-		return nil, errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
+	case l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim}, by):
+		return nil, errNoDomain
+	case l.Space <= 0 && by != VerbEnd:
+		return nil, errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
 	}
 	return begin(v, l, by), nil
 }

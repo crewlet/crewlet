@@ -26,12 +26,17 @@ func (v unread) Key(string) string {
 	return ""
 }
 
+// empty is a view of a book without an email.
+type empty struct{ book.View }
+
+func (empty) Rows(book.Pick) ([]book.Row, error) { return nil, nil }
+
 // A LIMIT THAT NOBODY GAVE IS NOT ONE THAT NOBODY SET. The zero value of Limits has no
 // ceiling, no clock and no room, and every verb refuses it, and each field that is missing,
 // before it reads the book. So it does with a domain that is written in a second way, by the name
-// of the field.
+// of the field. Only the end of a step needs neither the domain nor the space to begin with.
 //
-// Mutation: pass over the domain in Validate.
+// Mutation: pass over the domain in Validate, or ask an end for the domain or the space.
 func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 	t.Parallel()
 	whole := book.Limits{Now: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC), Domain: "agents.example.com", Space: 1 << 30,
@@ -69,7 +74,6 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 		"the windows":          func(l *book.Limits) { l.Windows = coord.Windows{} },
 		"an agent's ceilings":  func(l *book.Limits) { l.Agent = nil },
 		"the agents":           func(l *book.Limits) { l.Agents = nil },
-		"the space":            func(l *book.Limits) { l.Space = 0 },
 		"a ceiling above zero": func(l *book.Limits) { l.Received = coord.Caps{period.Day: 0} },
 		"a period":             func(l *book.Limits) { l.Sent = coord.Caps{"year": 5} },
 	} {
@@ -90,11 +94,20 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 			}
 		}
 	}
-	nowhere := whole
-	nowhere.Domain = ""
-	for _, name := range []string{"look", "take", "write", "claim", "end"} {
+	nowhere, unsized := whole, whole
+	nowhere.Domain, unsized.Space = "", 0
+	for _, name := range []string{"look", "take", "write", "claim"} {
 		if err := verbs[name](nowhere); err == nil || errors.Is(err, email.ErrLost) {
 			t.Errorf("%s without a domain that an email of ours could be from: %v", name, err)
 		}
+	}
+	for _, name := range []string{"look", "take", "write", "close", "due", "claim", "ahead", "used"} {
+		if err := verbs[name](unsized); err == nil || errors.Is(err, email.ErrLost) {
+			t.Errorf("%s without the space: %v", name, err)
+		}
+	}
+	nowhere.Space = 0
+	if _, err := book.End(empty{}, nowhere, id, "a", email.Outcome{}); !errors.Is(err, email.ErrLost) {
+		t.Errorf("end without either: %v, want that there is no such email", err)
 	}
 }
