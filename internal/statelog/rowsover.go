@@ -560,11 +560,12 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			kinds = append(kinds, &out.Before, &out.Since)
 		}
 	}
-	passed := which == ReanchorPassed && len(wrote.since) > 0 // one that is repeated named them when it was asked
-	if passed {
+	// ONE THAT IS REPEATED ASKS TOO: the log can hold more by now than when it was asked first.
+	reads := which != ReanchorRestored && len(wrote.since) > 0
+	if reads {
 		kinds = append(kinds, &out.Evicted)
 	}
-	last, after := over.behindWithin(len(trimmed) > 0 || passed, ends)
+	last, after := over.behindWithin(len(trimmed) > 0 || reads, ends)
 	// ONE WALK FOR ALL OF THEM: each reads every record back, and a status has no time for more.
 	err = walkBack(ctx, log, last, after, func(seq uint64, read loggedRecord) (bool, error) {
 		env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
@@ -591,7 +592,7 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			}
 		} else if by := over.gaveUp(env.Gen, seq); by > 0 {
 			of, out.GivenUpBy, out.GivenUpFrom = &out.GivenUp, max(out.GivenUpBy, by), min(cmp.Or(out.GivenUpFrom, by), by)
-		} else if passed && env.Gen <= in.Generation && wrote.drops(env, seq) {
+		} else if reads && env.Gen <= in.Generation && wrote.drops(env, seq) {
 			of = &out.Evicted
 		}
 		if of != nil {

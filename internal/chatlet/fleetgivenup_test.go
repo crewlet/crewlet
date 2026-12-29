@@ -300,7 +300,7 @@ func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 // the two from a's rows: somebody was told that b's room is applied, so a holds it or is asked about it.
 //
 // Mutations: go by the eviction that these rows hold; by the instants, which two brokers' clocks don't order; by a gate that a
-// reanchor went past.
+// reanchor went past; ask no more where the reanchor is repeated.
 func TestNoRoomOfAnEvictedNodeGoesUnnamed(t *testing.T) {
 	t.Parallel()
 	const room = "room-5" // b's
@@ -385,6 +385,35 @@ func TestNoRoomOfAnEvictedNodeGoesUnnamed(t *testing.T) {
 			w.a.build()
 			w.a.sync()
 		}, 6},
+		"a longer copy brought it back once a had been asked": {func(w world) {
+			w.a.opensRoom(9) // at 6
+			w.a.sync()
+			w.restored(5)
+			w.a.build()
+			w.a.sync()
+			leaves(w, w.a, w.b)
+			w.a.goesOn(false) // its record is at 6 now
+			w.b.beat(true, map[string]bool{"a": true})
+			w.b.opensRoom(8)
+			w.a.opensRoom(6)
+			w.b.opensRoom(5) // at 9
+			w.a.sync()
+			whole := w.logCopy()
+			leaves(w, w.a)
+			w.again(1)
+			w.a.goesOn(false)
+			w.a.gone(w.b, false)
+			w.a.replaced(nil)
+			w.a.goesOn(true)
+			w.comesBack(whole, 7, 6)
+			if plan, err := w.a.reanchorsAs(true, false, true); err != nil || plan.Case != statelog.ReanchorPassed {
+				w.fails("a re-anchors as %q over the first seven (%v), want it past them", plan.Case, err)
+			}
+			w.nodes = nil // a stopped before it read on
+			w.comesBack(whole, 9, 6)
+			w.nodes = []*fleetNode{w.a}
+			w.a.build()
+		}, 9},
 		"evicted in a generation that a went past": {func(w world) {
 			w.c.opensRoom(9) // at 6, which nobody else reads
 			w.c.sync()
