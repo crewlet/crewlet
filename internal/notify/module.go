@@ -518,6 +518,7 @@ const (
 	moduleAboutField   = "module_about"
 	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
+	moduleByNameField  = "module_by_name"
 
 	moduleWorkIDField      = "module_work_id"
 	moduleWorkKeyField     = "module_work_key"
@@ -572,6 +573,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleAboutField:   r.About,
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
+		moduleByNameField:  oneLine(r.ByName, maxModuleName),
 		BodyAuthorField:    r.Writer,
 
 		moduleWorkIDField:      item.ID,
@@ -659,6 +661,10 @@ func (p *moduleParser) answer(a *deliver.Answer) string {
 // where a title belongs, and it stands outside every fence.
 const maxModuleTitle = 200
 
+// maxModuleName keeps the name and the account of who acted to a line, as a run at work is
+// shown them (steer.MaxNameRunes).
+const maxModuleName = 128
+
 // oneLine is s as a line of the prompt's own, so that a stranger's title or
 // value can't begin another.
 func oneLine(s string, limit int) string {
@@ -726,11 +732,7 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	}
 	line("App", p.source)
 	line("Why you", sentence(meta[moduleBecauseField]))
-	if parties != nil {
-		if party, ok := parties.ByExternalID(n.Source, meta[ActorField]); ok {
-			line("By", party.Label())
-		}
-	}
+	line("By", actedBy(n, parties))
 	// What the app's tools name a chat's message by, for one that reacts to it.
 	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
 	stated := n.Happened
@@ -761,6 +763,26 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 		b.WriteString("\nNobody waits for an answer from you here. If there is nothing for you to do, leave it.")
 	}
 	return b.String()
+}
+
+// actedBy is who caused n, as its agent is told: a colleague by the chart's label, and anybody
+// else by what the app calls them. Empty where it names no account.
+//
+// A STRANGER IS TOLD AS ONE, WHATEVER THEY GO BY, since a name is its owner's own choice: it
+// stands in quotes, as their account does, and what the engine says of them beside it.
+func actedBy(n Inbound, parties Parties) string {
+	shown := func(s string) string { return provenance.Quoted(n.Fence, s, maxModuleName) }
+	account, name := shown(n.Metadata[ActorField]), shown(n.Metadata[moduleByNameField])
+	if parties == nil || account == "" {
+		return ""
+	}
+	if party, ok := parties.ByExternalID(n.Source, n.Metadata[ActorField]); ok {
+		return party.Label()
+	}
+	if name != "" && name != account {
+		account = name + " (account " + account + ")"
+	}
+	return account + ", somebody the company doesn't know"
 }
 
 // writtenOnLabel is what a comment's place stands under.

@@ -42,6 +42,10 @@ type Event struct {
 	By         Value
 	TellAuthor bool
 
+	// ByName is what whoever acted goes by at the vendor, for an account that is an id: an
+	// agent is told it of somebody the company doesn't know. Zero where the file has none.
+	ByName Value
+
 	// Follows is for how long the agent that acted hears what else happens to what the
 	// event is about, as one of the Followers, and zero for not at all: who comments "yours,
 	// Bo" has let go of it. Agents that an entry names hear it for [MostFollows] either way.
@@ -247,10 +251,7 @@ func (a at) event() Event {
 		"tells": func(v at) {
 			v.unfetched("and the engine takes this from the delivery before anything is fetched", func() { e.Tells = v.tells() })
 		},
-		"by": func(v at) {
-			v.unfetched("and who acted has to stand in the delivery: an agent whose own act nobody knows would wake itself",
-				func() { e.By = v.actor() })
-		},
+		"by":          func(v at) { e.By, e.ByName = v.actor() },
 		"tell_author": func(v at) { e.TellAuthor = v.flag() },
 		"follows":     func(v at) { e.Follows = v.follows() },
 		"about":       func(v at) { e.About = v.value() },
@@ -387,13 +388,24 @@ func (a at) tells() Tells {
 	return t
 }
 
-// actor reads who acted: a value, or the word for a vendor that names nobody.
-func (a at) actor() Value {
+// actor reads who acted: an account, alone or beside the name its owner goes by, or the word
+// for a vendor that names nobody. THE NAME MAY BE FETCHED, since only the account decides
+// whom the event wakes.
+func (a at) actor() (account, name Value) {
 	if a.node.Kind == yaml.ScalarNode && a.node.Value == Nobody {
-		return Value{}
+		return Value{}, Value{}
 	}
-	a.r.accounts = append(a.r.accounts, a)
-	return a.value()
+	read := func(v at) {
+		v.r.accounts = append(v.r.accounts, v)
+		v.unfetched("and who acted has to stand in the delivery: an agent whose own act nobody knows would wake itself",
+			func() { account = v.value() })
+	}
+	if !a.isMapping() {
+		read(a)
+		return account, name
+	}
+	a.object(keys{"account": read, "name": func(v at) { name = v.value() }}, "account", "name")
+	return account, name
 }
 
 // sentence is the definition's own words, which hold no place.
