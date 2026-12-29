@@ -51,6 +51,7 @@ var subagentRuns = []struct {
 	{Copilot{}, "1.0.129", "again", "", false, "one was given more work, and that answer reached the main agent too"},
 	{Copilot{}, "1.0.129", "recovered", "", false, "the main agent was refused once, and went on when one ended"},
 	{Copilot{}, "1.0.129", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
+	{Copilot{}, "1.0.129", "ended", types.SubagentCut, true, "the engine ended the run once its main agent was at rest, with one at work"},
 	{Copilot{}, "1.0.129", "unheard", types.SubagentCut, false, "one ended with a turn left under the cap, too few to tell of it"},
 	{Copilot{}, "1.0.129", "unheardspent", types.SubagentCut, false, "one ended with none left"},
 	{Copilot{}, "1.0.129", "unheardboth", types.SubagentCut, false, "one did, then its caller's own shell, and Copilot stayed"},

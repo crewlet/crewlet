@@ -2183,6 +2183,33 @@ func TestACopilotRunIsNotFailedByItsSubAgentsError(t *testing.T) {
 	}
 }
 
+// A COPILOT RUN IS NOT ABORTED WITH A SUB-AGENT ITS END CANCELS: told to end once its
+// main agent has answered, its extension cancels each sub-agent at work, whose `abort`
+// names it, and the run is a success with that answer. The main agent's own fails it, a
+// sub-agent's after it or not.
+//
+// Mutations, each red: take any agent's abort for the run's, or a sub-agent's for the
+// undoing of the run's own.
+func TestACopilotRunIsNotAbortedWithASubAgentItsEndCancels(t *testing.T) {
+	t.Parallel()
+	run := strings.Join(subagentLines(t, Copilot{}, "1.0.129", "ended"), "\n") + "\n"
+	const theirs = `{"type":"abort","data":{"reason":"remote_command"},"agentId":"4527b17c-4a95-44b1-894c-c3cd7c9e3a57"}`
+	const own, aborted = `{"type":"abort","data":{"reason":"user_initiated"}}`, "the run was aborted before it finished"
+	if strings.Count(run, `"type":"abort"`) != 1 || !strings.Contains(run, theirs) {
+		t.Fatal("the record holds no abort of its sub-agent's alone")
+	}
+	for name, tc := range map[string]struct{ abort, want string }{
+		"a sub-agent's":                {theirs, ""},
+		"its own":                      {own, aborted},
+		"its own before a sub-agent's": {own + "\n" + theirs, aborted},
+	} {
+		res := (Copilot{}).Parse([]byte(strings.Replace(run, theirs, tc.abort, 1)))
+		if res.Success != (tc.want == "") || !strings.Contains(res.Error, tc.want) || res.Text != "check-answer-leave" {
+			t.Errorf("%s: success %v, error %q, text %q; want the error %q", name, res.Success, res.Error, res.Text, tc.want)
+		}
+	}
+}
+
 // A COPILOT RUN THAT TURNED A PROMPT AWAY KEEPS ITS ANSWER. Copilot exits 1 for any
 // prompt a hook refused, whatever its agent answered before; the run's own extension
 // refuses one only where the cap leaves no turn for it or the engine ended the run.

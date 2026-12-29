@@ -247,9 +247,9 @@ type copilotEvents struct {
 	recovered, turnedAway bool
 	limit                 string
 
-	// aborted is an `abort` line, idleAborted an `assistant.idle` whose turn
-	// was aborted, and capped the extension's line saying the cap stopped the
-	// run ([copilotCapMessage]): the three together are a capped run.
+	// aborted is an `abort` line of the main agent's, idleAborted an
+	// `assistant.idle` whose turn was aborted, and capped the extension's line saying
+	// the cap stopped the run ([copilotCapMessage]): the three together are a capped run.
 	aborted, idleAborted bool
 	// over is the script's word that it ended the harness ([copilotOver]), and
 	// stopped whether the main agent's latest turn was aborted BEFORE that: by
@@ -503,7 +503,9 @@ func (d *copilotEvents) Line(line []byte) {
 		}
 		d.transcript.add(activityline.Words(activityline.TagError, failure))
 	case "abort":
-		d.aborted = true
+		// A SUB-AGENT'S IS NOT THE RUN'S: a run told to end once its main agent is at
+		// rest cancels each one at work, whose `abort` names it (measured on 1.0.129).
+		d.aborted = d.aborted || root
 	case copilotShellsEvent:
 		var ended struct {
 			Shells []struct{ ID, Command string }
