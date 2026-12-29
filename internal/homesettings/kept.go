@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -17,7 +18,7 @@ const blanked = 12
 // have is blanked, any twelve bytes in a row of it, so that a token a save cut short goes too; one
 // the home had as an earlier launch wrote is nobody's but the person's. What has the form of a run's goes
 // recorded or not. What the home has word for word stays ([nobodys]). False where that
-// can't be done for sure: a launch's text doesn't read, or a secret of the run's servers is
+// can't be done for sure: what a launch wrote doesn't read ([Run.added]), or a secret of the run's servers is
 // shorter than that or is written with an escape.
 func Kept(t Texts, run Run) ([]byte, bool) {
 	h, err := run.Form.values(t.Home.Bytes)
@@ -34,7 +35,7 @@ func Kept(t Texts, run Run) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	all, err := run.launches(Texts{Home: t.Home, From: t.Home, Launched: t.Home, Launches: t.Launches})
+	all, err := run.launches(Texts{Home: t.Home, From: t.Home, Launched: t.Home, Launches: run.added(t.Launches)})
 	if err != nil || !blankOwn(out, t.Now.Bytes, texts(l), had, nobodys(had), run) {
 		return nil, false
 	}
@@ -48,6 +49,30 @@ func Kept(t Texts, run Run) ([]byte, bool) {
 		}
 	}
 	return out, true
+}
+
+// added is launches with each that was made over a text that doesn't read as WHAT IT ADDED THERE ALONE, the lines that text lacks: they are
+// all that is the run's, and read by themselves. One that did more than add lines stays as it is, for nobody to tell what is whose.
+func (r Run) added(launches []Launch) []Launch {
+	out := slices.Clone(launches)
+	for i, one := range out {
+		if _, err := r.once(one.From.Bytes); err == nil {
+			continue
+		}
+		var own []string
+		before := strings.Split(string(one.From.Bytes), "\n")
+		for _, line := range strings.Split(string(one.Launched.Bytes), "\n") {
+			if len(before) > 0 && line == before[0] {
+				before = before[1:]
+				continue
+			}
+			own = append(own, line)
+		}
+		if len(before) == 0 {
+			out[i].From, out[i].Launched.Bytes = Text{}, []byte(strings.Join(own, "\n"))
+		}
+	}
+	return out
 }
 
 // formedText is what has the form of a run's in a file however it reads: a bridge's address from its route

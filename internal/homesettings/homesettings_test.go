@@ -389,6 +389,32 @@ func TestAFileKeptToLookAtHoldsNothingOfTheRuns(t *testing.T) {
 	}
 }
 
+// A LAUNCH OVER A FILE THAT DOES NOT READ IS KNOWN BY THE LINES IT ADDED: what somebody saved elsewhere is kept without them,
+// and not at all where it did more than add lines, or its token is too short to be found.
+//
+// Mutations, each red: keep nothing once such a launch is on record; go by what stands behind the file's beginning, changed or not;
+// leave such a launch out.
+func TestAFileKeptLacksWhatALaunchAddedToOneThatDoesNotRead(t *testing.T) {
+	const broken, saved = "a = 1\n\n[mcp_serv", "a = 2\n\n[mcp_servers.docs]\ncommand = \"/opt/the/docs/server\"\n"
+	const server = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/tok\"\nhttp_headers = {X = \"%s\"}\n"
+	long := fmt.Sprintf(server, "Bearer 0123456789abcdef")
+	for name, tc := range map[string]struct {
+		launched string
+		kept     bool
+	}{
+		"lines added":           {"model = \"the-model-of-the-run\"\n" + broken + long, true},
+		"one of its own gone":   {strings.TrimPrefix(broken, "a = 1\n") + long, false},
+		"a short token":         {broken + fmt.Sprintf(server, "0123"), false},
+		"its last line changed": {broken + "ers.x]" + long, false},
+	} {
+		kept, ok := Kept(Texts{Home: text(saved), Launched: text(saved), Now: text(saved + long + "model = \"the-model-of-the-run\"\n"),
+			Launches: []Launch{launched(broken, tc.launched)}}, codex())
+		if got := string(kept); ok != tc.kept || ok && (!strings.HasPrefix(got, saved) || strings.Contains(got, "0123456789") || strings.Contains(got, "127.0.0.1/b") || strings.Contains(got, "model-of")) {
+			t.Errorf("%s: Kept = %v\n%s\nwant %v, all of the person's and nothing of the run's", name, ok, got, tc.kept)
+		}
+	}
+}
+
 // Trust in a directory a run works in goes, however it is written and whoever
 // wrote it; a person's own, and trust in another place, stay.
 func TestTrustInARunsDirectoryNeverStays(t *testing.T) {

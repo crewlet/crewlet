@@ -86,7 +86,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"the same in both": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"removed in one, changed in the other": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\n", now: "c = 1\n", over: "a = 1\nc = 2\n",
-			code: exitSettingsOut, out: "c = 2\n", said: ", or has it as it was before. That change was kept there: a", kept: none},
+			code: exitSettingsOut, out: "c = 2\n", said: "config.toml lacks entries it had before DIR/path.toml was saved over a link to it", kept: "a = 1\nc = 2\n"},
 		"deleted at its end, saved over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"moved from its end over the link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none, over: "a = 1\nb = 1\n",
@@ -476,7 +476,8 @@ func TestWhatAnyTextChangedIsThereOrKept(t *testing.T) {
 // entries alone may be somebody's removal: it stands, and the save is kept too, but where that lacks them as well.
 //
 // Mutations, each red: go by a short file as it stands; take one that lacks whole entries for one cut short; keep nothing beside one that stands so;
-// keep a save that lacks the same.
+// take a file with a change above the cut for a whole one; ask of what was cut before the run alone; keep a save that lacks the same;
+// keep nothing once a launch on a file that does not read is on record.
 func TestAFileCutShortTakesNoSaveOverItsLinkAlong(t *testing.T) {
 	t.Parallel()
 	const (
@@ -491,15 +492,20 @@ func TestAFileCutShortTakesNoSaveOverItsLinkAlong(t *testing.T) {
 		held, heldOut string // what is kept where one launched on it, and what it is to have then
 		over          string // what was saved over the link
 	}{
-		"does not read":        {"a = 100\nb =", saved, saved, "-", saved},
-		"empty":                {"", saved, saved, "k = 5", saved},
-		"inside a value":       {"a = 1", saved, saved, "k = 5", saved},
-		"inside a server":      {inside, saved, saved, "k = 5", saved},
-		"its last server gone": {"a = 100\nb = 1\n", "a = 100\nb = 1\nk = 5\n", saved, "k = 5", saved},
-		"more of it gone":      {"a = 100\n", "a = 100\nk = 5\n", saved, "k = 5", saved},
-		"gone from both":       {"a = 100\nb = 1\n", "a = 100\nb = 1\nk = 5\n", "", "k = 5", "a = 100\nb = 1\nk = 5\n"},
+		"does not read":                   {"a = 100\nb =", saved, saved, "-", saved},
+		"empty":                           {"", saved, saved, "k = 5", saved},
+		"inside a value":                  {"a = 1", saved, saved, "k = 5", saved},
+		"inside a server":                 {inside, saved, saved, "k = 5", saved},
+		"its last server gone":            {"a = 100\nb = 1\n", "a = 100\nb = 1\nk = 5\n", saved, "k = 5", saved},
+		"more of it gone":                 {"a = 100\n", "a = 100\nk = 5\n", saved, "k = 5", saved},
+		"more of it gone, below a change": {"a = 100\nz = 7\n", "a = 100\nz = 7\nk = 5\n", saved, "k = 5", saved},
+		"gone from both":                  {"a = 100\nb = 1\n", "a = 100\nb = 1\nk = 5\n", "", "k = 5", "a = 100\nb = 1\nk = 5\n"},
 	} {
-		for _, held := range []bool{false, true} {
+		for _, held := range []string{"", "by a run", "by a run, the path given on to it",
+			"by a run, the path given on to it, another's launch on it on record", "by the run it was cut during"} {
+			if strings.Contains(held, "during") && !strings.Contains(name, "below a change") {
+				continue // that one is told by itself ([homesettings.ErrCut])
+			}
 			dir := t.TempDir()
 			base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
 			at := base + settingsRan + "/"
@@ -510,9 +516,18 @@ func TestAFileCutShortTakesNoSaveOverItsLinkAlong(t *testing.T) {
 			if strings.Contains(name, "gone") {
 				kept = tc.held
 			}
-			if held {
+			if held != "" {
 				now, kept = base+".now", tc.held
+				if strings.Contains(held, "given on") { // held to what the file had as the path was a file of another run's
+					records[over+"text"], records[over+"launched"], records[over+settingsSeen] = tc.over, own, ""
+				}
 				records[at+"launched"], records[now] = tc.file+"\n"+ran, tc.file+"\n"+ran
+				if strings.Contains(held, "on record") {
+					records[base+settingsWrites+"/1/from"], records[base+settingsWrites+"/1/launched"] = tc.file, tc.file+"\n"+ran
+				}
+				if strings.Contains(held, "during") {
+					records[base], records[at+"launched"], records[at+"from"] = own, own+ran, own
+				}
 			} else {
 				records[at+settingsWord] = own
 			}
@@ -523,17 +538,17 @@ func TestAFileCutShortTakesNoSaveOverItsLinkAlong(t *testing.T) {
 			code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
 				"-base", base, "-kept", base, "-none", base + ".none", "-now", now, "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
 			out, said, beside := readSettings(base+".out"), stderr.String(), keptBy(t, file)
-			if right := out == tc.out; !once || code == exitError || code == exitSettingsHeld || !held && !right ||
-				held && (!strings.Contains(out, tc.heldOut) || strings.Contains(out, "crewlet_rt1")) {
-				t.Errorf("%s, held %v: it answered %d, giving\n%s\nit said %q", name, held, code, out, said)
+			if right := out == tc.out; !once || code == exitError || code == exitSettingsHeld || held == "" && !right ||
+				held != "" && (!strings.Contains(out, tc.heldOut) || strings.Contains(out, "crewlet_rt1")) {
+				t.Errorf("%s, held %q: it answered %d, giving\n%s\nit said %q", name, held, code, out, said)
 			}
-			if (kept == "" && name != "empty") != (said == "") || strings.Contains(said, "something else now") || strings.Contains(said, "fewer entries") != (kept != "" && strings.Contains(name, "gone")) || len(beside) != min(len(kept), 1) {
-				t.Errorf("%s, held %v: kept %q; it said %q", name, held, beside, said)
+			if (kept == "" && name != "empty") != (said == "") || strings.Contains(said, "something else now") || strings.Contains(said, "lacks entries") != (kept != "" && strings.Contains(name, "gone")) || len(beside) != min(len(kept), 1) {
+				t.Errorf("%s, held %q: kept %q; it said %q", name, held, beside, said)
 				continue
 			}
 			for _, at := range beside {
 				if text := readSettings(at); !strings.HasPrefix(text, kept) || !strings.Contains(said, at) || strings.Contains(text, "crewlet_rt1") {
-					t.Errorf("%s, held %v: kept\n%s\nwant\n%s\nnamed, and nothing of the run's; it said %q", name, held, text, kept, said)
+					t.Errorf("%s, held %q: kept\n%s\nwant\n%s\nnamed, and nothing of the run's; it said %q", name, held, text, kept, said)
 				}
 			}
 		}

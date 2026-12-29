@@ -308,15 +308,18 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	in, taken, itself := home, copied, f.now != ""
 	// Where that reads as a save cut short, or not at all, it tells nothing, and the text before is what is written into.
 	_, untold := run.Changed(homesettings.Texts{Home: word, From: word, Launched: word, Now: in})
-	short := run.Unfinished(in, word)
-	cut := short != nil && !errors.Is(short, homesettings.ErrFewer)
+	cut := run.Unfinished(in, word) != nil
 	if word.Exists && (untold == nil || cut) {
 		if !itself {
 			now, itself = in, true
 		}
 		if home, ran.launched, ran.from = word, word, word; cut {
-			in, taken, short = word, word, nil
+			in, taken = word, word
 		}
+	}
+	stands := home // the file as it is
+	if itself {
+		stands = now
 	}
 	saves := overs
 	if itself {
@@ -354,10 +357,13 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		if over.after = over.after && madeErr == nil; over.after {
 			over.texts.Home = made.Text
 		}
-		if !word.Exists {
-			short = run.Unfinished(home, over.texts.From)
+		var short error
+		if over.whole = word; !word.Exists {
+			over.whole = over.texts.From
+			short = run.Unfinished(home, over.whole)
 		}
-		kept, keptErr := keptOfShort(f.file, over, run, home, short)
+		over.told = short != nil
+		kept, keptErr := keptOfShort(f.file, over, run, short)
 		if said = append(said, kept...); keptErr != nil {
 			return exitSettingsHeld, kept, keptErr
 		}
@@ -445,6 +451,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			f.say, entriesNamed(back.Dropped)))
 	}
 	said = append(said, lacking(f.file, run, heard, back)...)
+	fewer, fewerErr := keptOfFewer(f.file, run, heard, stands, back.Text)
+	if fewerErr != nil {
+		return exitSettingsHeld, fewer, fewerErr
+	}
+	said = append(said, fewer...)
 	if heard, err = stoodThere(f, home, heard); err != nil {
 		return held(err)
 	}
@@ -490,7 +501,7 @@ func unheard(file string, run homesettings.Run, saves []overText, back homesetti
 				before = append(before, one.Path)
 			}
 		}
-		if again = append(again, tells[i]...); len(before) == 0 || !save.texts.Home.Exists {
+		if again = append(again, tells[i]...); len(before) == 0 || len(bytes.TrimSpace(save.texts.Home.Bytes)) == 0 {
 			continue
 		}
 		at, _, keptErr := setAside(file, save.texts.Home.Bytes)
@@ -632,6 +643,8 @@ type overText struct {
 	change homesettings.Change
 	// spared is what it lacks and the file keeps, said ([homesettings.Change.Spared]).
 	spared []string
+	whole  homesettings.Text // the file as it was when this was saved
+	told   bool              // that the file was cut short since is said, and this kept
 }
 
 // before reports that o was saved before p for sure: earlier, or at the same path and taken up before it.
@@ -821,24 +834,36 @@ func entriesNamed(paths []string) string {
 }
 
 // keptOfShort keeps a file saved over a link whole beside file, which is home and short of what it had: WHAT THAT LACKS IS IN THE SAVE
-// ALONE, and nothing shows that anybody took it out. Nothing where the save lacks it too, or an earlier look had taken that up.
-func keptOfShort(file string, save overText, run homesettings.Run, home homesettings.Text, short error) ([]string, error) {
+// ALONE, and nothing shows that anybody took it out. Nothing where the save lacks it too, or nobody has saved there.
+func keptOfShort(file string, save overText, run homesettings.Run, short error) ([]string, error) {
 	t := save.texts
-	if short == nil || t.Seen || !t.Now.Exists {
+	if short == nil || !t.Now.Exists || bytes.Equal(t.Now.Bytes, t.Launched.Bytes) {
 		return nil, nil
 	}
 	say := "%s was cut short after %s was saved over a link to it, and may lack what that had"
-	switch {
-	case errors.Is(short, homesettings.ErrUnread):
+	if errors.Is(short, homesettings.ErrUnread) {
 		say = "%s does not read as settings, so what was saved at %s, a link to it, is not put into it"
-	case errors.Is(short, homesettings.ErrFewer):
-		if len(run.Missing(run.Tells(homesettings.Texts{Home: t.From, From: t.From, Launched: t.From, Now: home}), t.Now)) == 0 {
-			return nil, nil
-		}
-		say = "%s has fewer entries than before %s was saved over a link to it, and whether somebody took them out or a save was cut short cannot be told"
 	}
 	save.texts.Home = t.From
 	return keptSave(file, save, run, fmt.Sprintf(say, file, save.path))
+}
+
+// keptOfFewer keeps such a save beside file where that, stands, lacks entries it had as the save was made and the save has, and back is not to
+// have them either: SOMEBODY TOOK THEM OUT THERE, or a save of the file was cut short between two entries, whatever it changed above that.
+func keptOfFewer(file string, run homesettings.Run, saves []overText, stands, back homesettings.Text) (said []string, err error) {
+	for _, save := range saves {
+		if save.file || save.told || !save.texts.Now.Exists || len(run.Gone(save.whole, stands, back, save.texts.Now)) == 0 {
+			continue
+		}
+		save.texts.Home = save.whole
+		kept, keptErr := keptSave(file, save, run, fmt.Sprintf(
+			"%s lacks entries it had before %s was saved over a link to it, and whether somebody took them out or a save was cut short cannot be told", file, save.path))
+		if keptErr != nil {
+			return kept, keptErr
+		}
+		said = append(said, kept...)
+	}
+	return said, nil
 }
 
 // keptSave keeps what was saved at save's path beside file, without what is a run's, and is what to say of it, say first.

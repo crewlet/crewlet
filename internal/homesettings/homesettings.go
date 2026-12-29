@@ -129,9 +129,6 @@ var (
 	// ErrCut is a file that is a beginning of what the launch wrote: it may still read, `300`
 	// as `30`, or without its last tables. Somebody who took those out finds it kept, and named.
 	ErrCut = errors.New("was cut short")
-	// ErrFewer is a beginning of what a file had that lacks whole entries alone: SOMEBODY TOOK THEM OUT, or a save was cut
-	// short between two of them. Nobody can tell, so it counts as it is ([Run.Unfinished]).
-	ErrFewer = errors.New("has fewer entries")
 )
 
 // Back is the settings file without what is the run's: the home's own, with what
@@ -238,12 +235,13 @@ func (r Run) Changed(t Texts) (Change, error) {
 }
 
 // Unfinished is how t reads as a save cut short of a file that read whole before: [ErrUnread], [ErrEmpty], or, of a beginning of it
-// that breaks off inside an entry, a server being one, [ErrCut], and that lacks whole ones alone, [ErrFewer]. Nil where it does not.
+// that breaks off inside an entry, a server being one, [ErrCut]. Nil where it does not: one that lacks whole entries alone may be
+// somebody's removal, so it counts as it is ([Run.Gone]).
 func (r Run) Unfinished(t, whole Text) error {
 	w, err := r.Form.values(whole.Bytes)
 	switch {
 	case err != nil, !t.Exists, !whole.Exists, t.equal(whole):
-		return nil
+		return nil //nolint:nilerr // what did not read before tells nothing of a cut
 	case t.blank() && !whole.blank():
 		return ErrEmpty
 	}
@@ -251,12 +249,25 @@ func (r Run) Unfinished(t, whole Text) error {
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w: %w", ErrUnread, err)
-	case !bytes.HasPrefix(whole.Bytes, t.Bytes), same(n, w):
-		return nil
-	case r.partOf(nil, entry{n, true}, entry{w, true}):
-		return ErrFewer
+	case bytes.HasPrefix(whole.Bytes, t.Bytes) && !r.partOf(nil, entry{n, true}, entry{w, true}):
+		return ErrCut
 	}
-	return ErrCut
+	return nil
+}
+
+// Gone is each entry, by path, that whole had, and t, the same file since, lacks, as back, what it is to have, does, where save still has it.
+func (r Run) Gone(whole, t, back, save Text) (paths []string) {
+	b, berr := r.Form.values(back.Bytes)
+	s, serr := r.Form.values(save.Bytes)
+	if errors.Join(berr, serr) != nil {
+		return nil
+	}
+	for _, one := range r.Tells(Texts{Home: whole, From: whole, Launched: whole, Now: t}) {
+		if one.Out && !r.entryAt(b, one.path).set && r.entryAt(s, one.path).set {
+			paths = append(paths, one.Path)
+		}
+	}
+	return paths
 }
 
 // partOf reports that each entry below path that n has is as whole has it.
