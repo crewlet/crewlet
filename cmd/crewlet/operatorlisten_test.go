@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
@@ -42,12 +43,7 @@ func TestAListeningAssistantIsToldWhenAnApplyChangesItsTools(t *testing.T) {
 		t.Fatalf("the premise: a company with a tracker and no knowledge base is offered %v", listed)
 	}
 
-	wiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"results":[],"size":0}`))
-	}))
-	t.Cleanup(wiki.Close)
-	if err := n.settle(n.put(companyYAML + confluenceKnowledgeYAML(wiki.URL))); err != nil {
+	if err := n.settle(n.put(companyYAML + n.itsWikiYAML(t))); err != nil {
 		t.Fatalf("the knowledge base: %v", err)
 	}
 	told(t, changed, "the revision that added a knowledge base")
@@ -72,18 +68,24 @@ const noKnowledgeYAML = `knowledge:
   backend: none
 `
 
-// confluenceKnowledgeYAML keeps the company's knowledge base on the
-// Confluence at url, appended to [companyYAML]: an address nothing outside
-// this test serves is Data Center, which signs its deliveries, and the
-// credentials are literals so the node's searcher is built from the document
-// alone.
-func confluenceKnowledgeYAML(url string) string {
-	return `integrations:
-  confluence:
-    url: ` + url + `
-    token: a-confluence-token-for-the-org
-    webhook_secret: a-confluence-webhook-secret-long-enough
-`
+// itsWikiYAML keeps the company's knowledge base in a wiki that a module connects, appended
+// to [companyYAML], with the module's package in the node's own folder. It comes and goes
+// with a revision, where a node keeps serving Doclet until it restarts. Nobody asks its
+// program anything: the search is offered by the connection alone.
+func (n *unconfiguredNode) itsWikiYAML(t *testing.T) string {
+	t.Helper()
+	archive, err := pack.Write(pack.Files{Definition: []byte(moduletest.Shelf), Program: []byte("\x00asm\x01\x00\x00\x00"),
+		Logo: []byte("<svg/>"), Readme: []byte("# Shelf\n"), Licence: []byte("MIT\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, _, _, err := n.e.Modules().Add(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "modules:\n  shelf: {version: 1.0.0, digest: \"" + digest + "\"}\n" +
+		"integrations:\n  shelf: {settings: {site: acme, key: a-key-for-the-wiki}}\n" +
+		"knowledge: {backend: shelf}\n"
 }
 
 // A PEER'S REBUILD REACHES AN ASSISTANT LISTENING HERE, through the engine's

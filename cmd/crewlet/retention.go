@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -50,8 +51,6 @@ func runRetention(environ config.Source, args []string, stdout, stderr io.Writer
 		return retentionGate(environ, rest, stdout, stderr, true)
 	case "readmit":
 		return retentionGate(environ, rest, stdout, stderr, false)
-	case "retire":
-		return retentionRetire(environ, rest, stdout, stderr)
 	case "reanchor":
 		return retentionReanchor(environ, rest, stdout, stderr)
 	case "adopt-snapshot":
@@ -60,7 +59,7 @@ func runRetention(environ config.Source, args []string, stdout, stderr io.Writer
 		return retentionVerify(rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, "usage: crewlet retention "+
-			"status|snapshots|ack|evict|readmit|retire|reanchor|adopt-snapshot|"+
+			"status|snapshots|ack|evict|readmit|reanchor|adopt-snapshot|"+
 			"verify [<config.yaml>] [-api URL]")
 		return flag.ErrHelp
 	default:
@@ -195,6 +194,9 @@ type retentionNode struct {
 
 	// Away is what it does where it takes no work and isn't gone.
 	Away *awayNodeView `json:"away"`
+
+	// Removal is how far somebody's removal of it is, empty for one that nobody removed.
+	Removal coord.RemovalStep `json:"removal"`
 
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
@@ -512,9 +514,11 @@ func rowsStandingText(rows string) string {
 }
 
 // liveCell is n's LIVE cell: what it does where it takes no work, since an eviction is refused then
-// too unless it is stopped, and "?" where the node asked couldn't tell.
+// too unless it is stopped, that it was removed, and "?" where the node asked couldn't tell.
 func (r retentionReport) liveCell(n retentionNode) string {
 	switch {
+	case n.Removal == coord.RemovalOut:
+		return "removed"
 	case !r.PresenceReadable:
 		return "?"
 	case n.Away != nil:
@@ -1002,32 +1006,6 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stdout, "  %s trim floor %s → %s\n", d.domain, d.floor, after)
 	}
 	return nil
-}
-
-// retentionRetire is `crewlet retention retire`: a node id gone for good, for
-// which nothing waits from then on (the node's own running again voids it).
-// Fleet-wide, so it names no log.
-func retentionRetire(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	node, rest := splitSubject(args)
-	var confirm *string
-	client, err := nodeClientFor(environ, rest, "retention retire", stderr, func(fs *flag.FlagSet) {
-		confirm = fs.String("confirm", "", "repeat the node id")
-	})
-	if err != nil {
-		return err
-	}
-	if node == "" || *confirm != node {
-		fmt.Fprintln(stderr, "usage: crewlet retention retire <node-id> -confirm <node-id>")
-		return errors.New("retiring a node asserts that no process will run under its id again. " +
-			"Repeat the node id")
-	}
-	path := "/worklet/retention/retire?" + url.Values{"node": {node}, "confirm": {node}}.Encode()
-	if err = client.post(context.Background(), path, nil); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "%s is retired: nothing waits for what it can read. If it runs again under "+
-		"its id, it counts again.\n", node)
-	return err
 }
 
 // gateAnswer is the gate routes' answer as this command reads it — a shape of

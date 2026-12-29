@@ -16,7 +16,6 @@ export type SetupRequirementKind =
   | "handle"
   | "email"
   | "toggle"
-  | "add_identity"
   | "consent"
   | "redirect";
 
@@ -26,15 +25,9 @@ export interface SetupStep {
   title?: string;
   where?: string;
   text: VendorTextPart[];
-  /** Permissions, roles or scopes to grant there, in the app's own words. */
-  grants?: string[];
-  /** What the person sees once the step worked. */
-  result?: VendorTextPart[];
-  /** What people hit at this step, each with its fix. */
-  trouble?: SetupTrouble[];
-  /** The field the step produces a value for. */
   /** The step's id in its guide, for good. */
   id: string;
+  /** The field the step produces a value for. */
   yields?: string;
   /** The form's fields the step is answered with, each a step of a setup plan. */
   asks?: string[];
@@ -51,27 +44,10 @@ export interface SetupStep {
   done: boolean;
 }
 
-/** One way a step goes wrong: what the person sees, and the fix. */
-export interface SetupTrouble {
-  sign: VendorTextPart[];
-  fix: VendorTextPart[];
-}
-
 /** The one risk an app's credential carries, said once per form. */
 export interface SetupCaution {
   title: string;
   body: string;
-}
-
-/** An identity a person adds at the vendor; `seat` names the agent when `level` is "seat". */
-interface SetupIdentityStep {
-  email: string;
-  role: { id: string; name: string };
-  where: VendorTextPart[];
-  level: "company" | "seat";
-  seat?: string;
-  /** Whether the engine saw the identity hold the role. */
-  state: "present" | "missing" | "unknown";
 }
 
 /** A `redirect` step's address: the engine's sign-in callback, "" with no public address, and the setting it is built on. */
@@ -105,8 +81,6 @@ export interface SetupRequirement {
   connect?: boolean;
   /** One value across every surface of the tool, asked once (Atlassian's account). */
   shared?: boolean;
-  /** The form it is asked in where a tool has more than one: "sign_in" is the Google sign-in client. */
-  group?: string;
   /** A suggestion the form offers where the company has no value, never stored by itself. */
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
@@ -128,8 +102,6 @@ export interface SetupRequirement {
   public?: SetupPublicView;
   /** The field whose block, run at the app, prints this value: needed to finish, never to save. */
   printed_by?: string;
-  /** An `add_identity` step: the email to add at the vendor, at which role and where. */
-  identity?: SetupIdentityStep;
   /** A `redirect` step: the address to register at the vendor. */
   redirect?: SetupRedirectStep;
   /** Written from its default without being asked. */
@@ -322,7 +294,7 @@ export interface SetupSeatState {
 }
 
 /** What a Test of a typed credential found (`setup.VerifyOutcomes`). */
-export type VerifyOutcome = "works" | "refused" | "unreachable" | "unchecked";
+export type VerifyOutcome = "works" | "partly" | "refused" | "unreachable" | "unchecked";
 
 /** One thing a Test read: a term and its value. */
 export interface SetupVerdictFact {
@@ -338,23 +310,14 @@ export interface SetupVerdictWarning {
   action: string;
 }
 
-/** A Test's answer: one sentence beside the control, the facts it read and the warnings it raises. */
+/** A Test's answer: one sentence, the facts it read and the warnings it raises. */
 export interface SetupVerdict {
   outcome: VerifyOutcome;
   summary: string;
   facts?: SetupVerdictFact[];
   warnings?: SetupVerdictWarning[];
-  /** The step a refused check stopped at, by its id; the steps after it did not run. */
-  failed_at?: string;
-  /** What each step that ran found, by its id. */
-  steps?: SetupVerdictStep[];
-}
-
-/** What one step of a check found: why it failed or what it read, and the vendor's answers in a machine's line. */
-export interface SetupVerdictStep {
-  id: string;
+  /** What a program or a network said of the failure, word for word. */
   said?: string;
-  detail?: string;
 }
 
 /** A consent sign-in (`POST /setup/integrations/{kind}/consent`, `GET /setup/consent-sign-ins/{id}`). */

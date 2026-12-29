@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 
 	"github.com/nats-io/nats-server/v2/server"
 
@@ -29,6 +30,8 @@ type natsLogger struct {
 	// death is where a Fatalf is declared: the server's own, built beside
 	// it so the declaration reaches whoever started this server.
 	death *Death
+	// removed is set once the server says that the others took it out ([embeddedServer.takenOut]).
+	removed *atomic.Bool
 }
 
 // newNATSLogger builds the bridge, BOUND TO THE MEMBER IT SPEAKS FOR. It takes
@@ -39,8 +42,8 @@ type natsLogger struct {
 // fleet test's members), and the question about a fleet that did not form is
 // WHICH MEMBER said "has NO quorum". Empty is rendered, not omitted: a blank
 // says "one member" (solo), a missing attribute "this build does not report it".
-func newNATSLogger(serverName string, death *Death) natsLogger {
-	return natsLogger{log: logging.Get("queue.nats.server").With("server", serverName), death: death}
+func newNATSLogger(serverName string, death *Death, removed *atomic.Bool) natsLogger {
+	return natsLogger{log: logging.Get("queue.nats.server").With("server", serverName), death: death, removed: removed}
 }
 
 // Every line is event `nats_server` with nats-server's sentence under
@@ -60,7 +63,7 @@ func (l natsLogger) Warnf(format string, v ...any)   { l.emit(slog.LevelWarn, fo
 func (l natsLogger) Debugf(format string, v ...any)  { l.emit(slog.LevelDebug, format, v...) }
 func (l natsLogger) Tracef(format string, v ...any)  { l.emit(slog.LevelDebug, format, v...) }
 
-// Errorf is an Error line, but for two of nats-server's own reports.
+// Errorf is an Error line, but for three of nats-server's own reports.
 //
 // A connection its authenticator refused (server/client.go authViolation) is
 // DEBUG: it repeats per attempt, at a rate and with a username the peer chooses,
@@ -69,7 +72,7 @@ func (l natsLogger) Tracef(format string, v ...any)  { l.emit(slog.LevelDebug, f
 // 'Authorization Violation'") keeps its level: that is this node failing to
 // join, bounded by the route's back-off.
 //
-// A peer that can't be reached is WARN ([unreachablePeer]).
+// A peer that can't be reached is WARN ([unreachablePeer]), and so is that this server was taken out, which somebody asked for ([takenOutSaid]).
 func (l natsLogger) Errorf(format string, v ...any) {
 	level := slog.LevelError
 	switch {
@@ -77,9 +80,17 @@ func (l natsLogger) Errorf(format string, v ...any) {
 		level = slog.LevelDebug
 	case unreachablePeer(format):
 		level = slog.LevelWarn
+	case format == takenOutSaid:
+		level = slog.LevelWarn
+		l.removed.Store(true)
 	}
 	l.emit(level, format, v...)
 }
+
+// takenOutSaid is nats-server's report that the others took this server out of their group, in the moment before it switches its streams off
+// (jetstream_cluster.go processRemovePeer, v2.15.4). NOTHING ELSE IT OFFERS TELLS THAT from streams switched off for a disk. That it still says
+// so in these words is jetstreamtest's to hold, on a real one.
+const takenOutSaid = "JetStream being DISABLED, our server was removed from the cluster"
 
 // refusedAuthentication reports whether a line is nats-server's report of an
 // authentication it refused: [server.ErrAuthentication] handed in as an

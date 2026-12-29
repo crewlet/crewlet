@@ -194,13 +194,14 @@ func (in ReanchorInputs) mayServe() (may mayServe) {
 }
 
 // mayServeFirst is the refusal over [ReanchorInputs.mayServe], which the force flag accepts, "" for none. NO EVICTION IS
-// NAMED where the log begins past these rows, since this node's is refused there ([ReanchorInputs.below]).
+// NAMED where this node's is refused ([ReanchorInputs.evictsNobody]): the log begins past these rows, or a trim's floor,
+// which outlives a restore, lies past them.
 func (in ReanchorInputs) mayServeFirst() string {
 	may := in.mayServe()
 	nodes, parted := may.away, may.parted
 	evict := func(nodes []string, before, after string) string {
 		switch {
-		case in.below():
+		case in.evictsNobody():
 			return ""
 		case len(nodes) > 1:
 			return before + "evict it (`crewlet retention evict <node> -confirm <node>` for each)" + after

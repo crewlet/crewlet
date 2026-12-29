@@ -31,15 +31,12 @@ import (
 
 // setupPasses are the third-party apps this build can provision over the API.
 //
-// The per-agent identities of Google Cloud and SSH are the access sync's alone.
+// The agents' own SSH access is the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
-		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
-		&metaAdsPass{engine: e},
-		&googleGrowthPass{engine: e, kind: integration.KindGooglePlay, name: "Google Play"},
 		&atlassianPass{engine: e},
 	}
 }

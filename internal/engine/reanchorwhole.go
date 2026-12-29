@@ -207,7 +207,7 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	if !sameStream(at.StreamCreatedAt, stats.CreatedAt) || at.Seq > stats.LastSeq {
 		return true, nil
 	}
-	if at.Seq < stats.FirstSeq {
+	if at.Seq == 0 || at.Seq < stats.FirstSeq { // no record, so none it could have lost; an empty log begins at 0 too
 		return false, nil
 	}
 	_, _, stored, held, err := on.log.At(ctx, at.Seq)

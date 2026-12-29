@@ -1168,16 +1168,11 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return false
 	}
 	in := c.Integrations
-	if slices.Contains(growthBlockKeys(), surface) {
-		return in.growthBlock(surface) != nil
-	}
 	switch surface {
 	case "jira":
 		return in.Jira != nil
 	case "confluence":
 		return in.Confluence != nil
-	case "google_cloud":
-		return in.GoogleCloud.Started()
 	case "ssh":
 		return in.SSH != nil
 	case "atlassian":

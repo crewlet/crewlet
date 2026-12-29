@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -101,11 +101,11 @@ func TestAFieldBothSuppliedAndGeneratedSaysSo(t *testing.T) {
 func TestTheAuditSummaryCarriesTheCallersWordsWhole(t *testing.T) {
 	t.Parallel()
 	words := strings.Repeat("é", 200) + " rotated after the incident"
-	got := auditSummary(integration.KindJira, "  "+words+"\nsecond line ")
-	if got != "connect jira: "+words+" second line" {
+	got := auditSummary("desk", "  "+words+"\nsecond line ")
+	if got != "connect desk: "+words+" second line" {
 		t.Errorf("auditSummary = %q, want the words whole on one line", got)
 	}
-	if got := auditSummary(integration.KindJira, " \n "); got != "connect jira" {
+	if got := auditSummary("desk", " \n "); got != "connect desk" {
 		t.Errorf("an empty note = %q, want the generated sentence alone", got)
 	}
 }
@@ -128,7 +128,7 @@ func TestASaveMintsAKeyBeforeAFieldThatWaitsOnIt(t *testing.T) {
 	if err := mintInto(values, reqs, []string{"signing_key"}); err != nil {
 		t.Fatalf("mintInto: %v", err)
 	}
-	if _, err := setup.ES256KeyID(values["signing_key"]); err != nil {
+	if _, err := es256.ParseKey(values["signing_key"]); err != nil {
 		t.Fatalf("the minted value is not an ES256 key: %v", err)
 	}
 	if _, sent := values["trust_link"]; sent {

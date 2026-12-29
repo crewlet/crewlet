@@ -73,7 +73,7 @@ func moduleCmd(t *testing.T, n *moduleNode, typed string, args ...string) (strin
 const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func offeredTracker() modulesapi.Offer {
-	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
+	a := moduleasks.Asks{Hosts: []string{"api.example.com", "<Site address>"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
 		SignIn: &moduleasks.SignIn{Label: "Sign in to Acme", Scopes: []string{"issues.read"}},
 		Box:    []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
 		Program: true, Accounts: true, Ends: true, Spend: &moduleasks.Spend{Label: "Ad account"}, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
@@ -85,7 +85,8 @@ func offeredTracker() modulesapi.Offer {
 		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"},
 		Products: []moduleasks.Product{{Name: "tracker_forms", Title: "Acme Forms", Asks: moduleasks.Asks{Hosts: []string{"forms.example.com"},
 			Tools: []moduleasks.Tool{{Name: "find", About: "Search the forms."}}}}}}
-	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
+	by := "Acme"
+	return modulesapi.Offer{New: a, Publisher: &by, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
 		Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: trackerDigest, Asks: a}}
 }
 
@@ -98,7 +99,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "nothing was changed") || n.patched != "" {
 			t.Errorf("answering %q says %v and sends %q", typed, err, n.patched)
 		}
-		for _, want := range []string{"api.example.com", "Links people to pages at\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
+		for _, want := range []string{"Made by Acme\n", "Sends requests to\n  api.example.com\n  the address you give as Site address\n", "Links people to pages at\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
 			"API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
 			"Has one of you sign in for the company\n  Sign in to Acme, which allows\n    issues.read\n  What is done there with it is done as that person.\n",
 			"Signs git in, in each agent's box and as that agent, to", "git.example.com",
@@ -122,6 +123,20 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		if err != nil || n.looked != `{"address":"ghcr.io/acme/tracker","as":""}` || n.summary != "Install Acme Tracker 1.4.0" ||
 			n.patched != `{"modules":{"tracker":{"digest":"`+trackerDigest+`","source":"ghcr.io/acme/tracker","version":"1.4.0"}}}` {
 			t.Errorf("%q: %v, looked at %s, sent %s as %q\n%s", args, err, n.looked, n.patched, n.summary, out)
+		}
+	}
+}
+
+func TestAPackageNobodyVouchesForSaysSo(t *testing.T) {
+	t.Parallel()
+	unlisted := ""
+	for want, by := range map[string]*string{
+		"It isn't in the store, so nobody says who made it.":                    &unlisted,
+		"The node can't read the store's list now, so nobody says who made it.": nil,
+	} {
+		var out bytes.Buffer
+		if describe(&out, modulesapi.Offer{Publisher: by}, "tracker"); !strings.Contains(out.String(), want) {
+			t.Errorf("it never says %q:\n%s", want, out.String())
 		}
 	}
 }

@@ -116,6 +116,12 @@ func (c *CopiesRestedOn) Error() string {
 	return "engine: the fleet's settings aren't changed: " + c.Why()
 }
 
+// need is that beside what the streams lack, as a sentence goes on.
+func (c *CopiesRestedOn) need() string {
+	return fmt.Sprintf("nothing new can read them meanwhile: %s%s by %d copies (`stream.sync`)", words.AndMore(c.Nodes, namesSaid),
+		oneOr(c.Nodes, " goes", " go"), c.Copies)
+}
+
 // Why is who goes by how many, in a sentence's words.
 func (c *CopiesRestedOn) Why() string {
 	return fmt.Sprintf("%s%s a write before it is on the disk (`stream.sync`), which loses nothing only while each stream is "+
@@ -262,9 +268,7 @@ func (s *FleetSettings) judgeCopies(ctx context.Context, now streamsNow, of flee
 		return out, rests
 	}
 	if len(unsaid) > 0 {
-		out.warns = append(out.warns, fmt.Sprintf("%s%s said whether a write is on the disk there before it is acknowledged. Where it "+
-			"isn't (`stream.sync` is a time), fewer than %d copies of each stream can lose one, so look at that first",
-			words.AndMore(unsaid, namesSaid), oneOr(unsaid, " hasn't", " haven't"), config.SyncWindowCopies))
+		out.warns = append(out.warns, syncUnsaid(unsaid))
 	}
 	switch run, there, known := s.brokerServers(ctx); {
 	case known && there < int(to):
@@ -280,6 +284,13 @@ func (s *FleetSettings) judgeCopies(ctx context.Context, now streamsNow, of flee
 		}
 	}
 	return out, nil
+}
+
+// syncUnsaid is that nodes haven't said whether they go by more copies than there would be, without its full stop.
+func syncUnsaid(nodes []string) string {
+	return fmt.Sprintf("%s%s said whether a write is on the disk there before it is acknowledged. Where it isn't (`stream.sync` is a "+
+		"time), fewer than %d copies of each stream can lose one, so look at that first", words.AndMore(nodes, namesSaid),
+		oneOr(nodes, " hasn't", " haven't"), config.SyncWindowCopies)
 }
 
 // streamsNow is what a change is judged by beforehand: what the fleet's streams have, none where this node's queue keeps none, and what
@@ -344,9 +355,7 @@ func (n streamsNow) takes(of fleetSetting, to int64) (more int64) {
 	return more
 }
 
-// restsOnCopies is who of the nodes that run goes by more copies of each stream than to, nil for nobody, and who hasn't
-// said: a node says it with its status, which one that started a moment ago hasn't written yet and one that is drained
-// has no more.
+// restsOnCopies is who of the nodes that run goes by more copies of each stream than to, nil for nobody, and who hasn't said.
 func (s *FleetSettings) restsOnCopies(ctx context.Context, to int) (*CopiesRestedOn, []string, error) {
 	if to >= config.SyncWindowCopies {
 		return nil, nil, nil
@@ -355,9 +364,26 @@ func (s *FleetSettings) restsOnCopies(ctx context.Context, to int) (*CopiesReste
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrFleetSettingsUnread, err)
 	}
-	records, err := s.e.backends.Fleet.NodeStatusRecords(ctx, coord.NodeStatusRead{})
+	needs, err := s.e.copiesNeeded(ctx, all)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrFleetSettingsUnread, err)
+	}
+	who, unsaid := needs.over(to, nil)
+	return who, unsaid, nil
+}
+
+// copiesNeeded is in how many copies each node that runs has to have each stream kept ([config.Stream.RestsOnCopies]), by id, and
+// [copiesUnsaid] for one that hasn't said: a node says it with its status, which one that started a moment ago hasn't written yet and
+// one that is drained has no more.
+type copiesNeeded map[string]int
+
+const copiesUnsaid = -1
+
+// copiesNeeded is that for the nodes of all.
+func (e *Engine) copiesNeeded(ctx context.Context, all fleetWhere) (copiesNeeded, error) {
+	records, err := e.backends.Fleet.NodeStatusRecords(ctx, coord.NodeStatusRead{})
+	if err != nil {
+		return nil, err
 	}
 	var held []coord.Lease
 	for _, at := range all.nodes {
@@ -365,21 +391,32 @@ func (s *FleetSettings) restsOnCopies(ctx context.Context, to int) (*CopiesReste
 			held = append(held, *at.held)
 		}
 	}
-	said, who := coord.LiveNodeStatuses(records, held), &CopiesRestedOn{}
-	var unsaid []string
-	for _, node := range slices.Sorted(maps.Keys(all.nodes)) {
-		status, known := said[node]
-		needs := status.Infra.RestsOnCopies
-		if _, runs := all.nodes[node].engine(); known && needs > to {
-			who.Nodes, who.Copies = append(who.Nodes, node), max(who.Copies, needs)
-		} else if runs && !known {
-			unsaid = append(unsaid, node)
+	out, said := copiesNeeded{}, coord.LiveNodeStatuses(records, held)
+	for node, at := range all.nodes {
+		if status, known := said[node]; known {
+			out[node] = status.Infra.RestsOnCopies
+		} else if _, runs := at.engine(); runs {
+			out[node] = copiesUnsaid
 		}
 	}
-	if len(who.Nodes) == 0 {
-		who = nil
+	return out, nil
+}
+
+// over is who of them needs more than to, nil for nobody, and who hasn't said. Those of goes count no more.
+func (c copiesNeeded) over(to int, goes map[string]bool) (who *CopiesRestedOn, unsaid []string) {
+	for _, node := range slices.Sorted(maps.Keys(c)) {
+		switch needs := c[node]; {
+		case goes[node]:
+		case needs == copiesUnsaid:
+			unsaid = append(unsaid, node)
+		case needs > to:
+			if who == nil {
+				who = &CopiesRestedOn{}
+			}
+			who.Nodes, who.Copies = append(who.Nodes, node), max(who.Copies, needs)
+		}
 	}
-	return who, unsaid, nil
+	return who, unsaid
 }
 
 // brokerServers is how many of the broker's servers run, and how many there are, false where that can't be told: an external

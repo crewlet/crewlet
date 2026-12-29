@@ -738,8 +738,7 @@ type GrowthCount struct {
 
 // GrowthChanged counts the changes to one target that took effect at the
 // vendor since an instant: allowed calls applied, and operate calls made at
-// once. What a product holds to a vendor's rate rule (Meta's budget changes per
-// ad set an hour) before it calls.
+// once. What a product holds to a vendor's rate rule before it calls.
 func (r *Reader) GrowthChanged(ctx context.Context, q GrowthCount, fresh statelog.Freshness) (int, error) {
 	switch {
 	case !growthProductPattern().MatchString(q.Product):

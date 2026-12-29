@@ -30,13 +30,10 @@ func TestTheEnginesNamespaceAndTheOperatorsNeverOverlap(t *testing.T) {
 		{"mcp/linear/refresh", true, true},
 		{"mcp/", true, false},
 		// AN INTEGRATION'S CONSENT GRANT, under its own owner.
-		{"integration/google_play/refresh", true, true},
+		{"integration/club/refresh", true, true},
 		{"integration/", true, false},
-		{"INTEGRATION_GOOGLE_PLAY_TOKEN", false, false},
-		{"integrations/google_play/refresh", false, false},
-		// A GROWTH PRODUCT'S RENEWED TOKEN, under the engine's own owner.
-		{"growth/meta_ads/token/read", true, true},
-		{"growth/", true, false},
+		{"INTEGRATION_CLUB_TOKEN", false, false},
+		{"integrations/club/refresh", false, false},
 		// WHAT A MODULE'S CONNECTION RENEWS, apart from the values a ${VAR} names.
 		{"module/connection_depot_eu__depot/access", true, true},
 		{"module/", true, false},

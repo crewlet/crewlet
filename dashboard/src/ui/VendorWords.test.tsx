@@ -20,8 +20,8 @@ test("a linked vendor UI name is the link, its new-tab mark inside the chip", ()
           { ui: ["Web application"] },
           { text: " client from " },
           {
-            ui: ["Google Cloud", "Credentials"],
-            url: "https://console.cloud.google.com/apis/credentials",
+            ui: ["Acme Console", "Credentials"],
+            url: "https://console.example.com/credentials",
           },
           { text: ", in a project you control." },
         ]}
@@ -29,7 +29,7 @@ test("a linked vendor UI name is the link, its new-tab mark inside the chip", ()
     </p>,
   );
   const link = screen.getByRole("link", {
-    name: /^Google Cloud then Credentials\s\(opens in a new tab\)$/,
+    name: /^Acme Console then Credentials\s\(opens in a new tab\)$/,
   });
   expect(link.classList).toContain("crewlet-vendor-ui");
   expect(link.getAttribute("target")).toBe("_blank");
@@ -47,4 +47,15 @@ test("a link that waits on a form value draws the name without a link", () => {
   );
   expect(screen.queryByRole("link")).toBeNull();
   expect(screen.getByText("Keys").closest(".crewlet-vendor-ui")).toBeTruthy();
+});
+
+test("a name to give at the app holds places too, filled as the words around it are", () => {
+  render(
+    <VendorWords
+      text={[{ text: "The agent ada of {team} is " }, { ui: ["{prefix}-ada"] }, { text: "." }]}
+      fill={(words) => words.replace("{prefix}", "acme").replace("{team}", "Acme")}
+    />,
+  );
+  expect(screen.getByText("acme-ada").closest(".crewlet-vendor-ui")).toBeTruthy();
+  expect(document.body.textContent).toBe("The agent ada of Acme is acme-ada.");
 });

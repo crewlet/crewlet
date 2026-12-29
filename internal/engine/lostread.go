@@ -1,16 +1,19 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // readKnown takes over what this node knows of how far it read its logs, as it starts: by its row in the register,
@@ -322,27 +325,116 @@ func (s *stateLog) readPast(ctx context.Context, node string) (past map[string]s
 	past = map[string]statelog.HeldRecord{}
 	for _, running := range s.running() {
 		name := running.domain.Name()
-		stood := row.Domains[name].Judged().Stood
-		if !running.domain.ClaimsIdentity() || stood.Seq == 0 {
-			continue
-		}
-		stats, err := running.log.Stats(ctx)
+		read, left, err := readPastOf(ctx, running, row.Domains[name])
 		if err != nil {
-			return nil, time.Time{}, fmt.Errorf("engine: read where %s ends: %w", running.spec.Name, err)
+			return nil, time.Time{}, err
 		}
-		if sameStream(stood.StreamCreatedAt, stats.CreatedAt.UTC()) {
-			held, err := statelog.HoldsRecord(ctx, running.log, stood.Seq, stood.StoredAt)
-			if err != nil {
-				return nil, time.Time{}, err
-			}
-			if held || stood.Seq < stats.FirstSeq {
-				continue
-			}
+		if left == readNamed {
+			past[name] = read
 		}
-		past[name] = statelog.HeldRecord{StreamCreatedAt: stood.StreamCreatedAt, Generation: stood.Generation,
-			Seq: stood.Seq, StoredAt: stood.StoredAt}
 	}
 	return past, row.At.UTC(), nil
+}
+
+// readLeft is what a node's row says of more that it had read of a log than that holds.
+type readLeft int
+
+const (
+	readNothing readLeft = iota
+	readNamed            // up to which record
+	// readUnnamed is that the node asks, and its row names no record that is missing: nobody can say how far it had read,
+	// or a trim has passed the record since.
+	readUnnamed
+)
+
+// readPastOf is what the node that stands at at had read of running's log and the log doesn't hold, and whether there is
+// any. NOTHING THAT A REANCHOR DECIDED ALREADY, as nobody is asked of it then ([statelog.DecidedRead]): by where this node
+// knows the log to go on, since one with rows from before the reanchor looks at itself too as it goes.
+func readPastOf(ctx context.Context, running *runningLog, at coord.DomainPosition) (statelog.HeldRecord, readLeft, error) {
+	stood, unnamed := at.Stood, readNothing
+	if at.Asks != nil && *at.Asks {
+		unnamed = readUnnamed
+	}
+	if !running.domain.ClaimsIdentity() || stood.Seq == 0 {
+		return statelog.HeldRecord{}, unnamed, nil
+	}
+	stats, err := running.log.Stats(ctx)
+	if err != nil {
+		return statelog.HeldRecord{}, readNothing, fmt.Errorf("engine: read where %s ends: %w", running.spec.Name, err)
+	}
+	live := stats.CreatedAt.UTC()
+	if statelog.DecidedRead(stood, running.runner.KeyedTo(), running.runner.GoesOnIn(), live) {
+		return statelog.HeldRecord{}, readNothing, nil
+	}
+	if sameStream(stood.StreamCreatedAt, live) {
+		held, err := statelog.HoldsRecord(ctx, running.log, stood.Seq, stood.StoredAt)
+		if err != nil || held || stood.Seq < stats.FirstSeq {
+			return statelog.HeldRecord{}, unnamed, err
+		}
+	}
+	return statelog.HeldRecord{StreamCreatedAt: stood.StreamCreatedAt, Generation: stood.Generation, Seq: stood.Seq,
+		StoredAt: stood.StoredAt}, readNamed, nil
+}
+
+// readMore is what a node had read that the logs don't hold, so that it may be nowhere but with that node.
+type readMore struct {
+	logs   []words.Said // each log, and up to which record of it
+	asks   []words.Said // each log that the node asks about, where its row names no such record
+	unread error        // why that of one of them can't be told, nil where it can
+}
+
+// ReadMore is that of each node called one of ids, by what rows say. WHAT AN EVICTION GAVE UP IS NOT AMONG IT: whoever made
+// that was told, and the node goes on without it. Every log is asked at once, as [stateLog.Holders] does.
+func (s *stateLog) ReadMore(ctx context.Context, rows []coord.NodePositions, evicted logEvictions, ids []string) map[string]readMore {
+	running, out := s.running(), map[string]readMore{}
+	for _, row := range rows {
+		if !slices.Contains(ids, row.NodeID) {
+			continue
+		}
+		logs, unnamed, unread := make([]words.Said, len(running)), make([]words.Said, len(running)), make([]error, len(running))
+		var asks sync.WaitGroup
+		for i, on := range running {
+			name := on.domain.Name()
+			if evicted[name][row.NodeID] {
+				continue
+			}
+			asks.Go(func() {
+				read, left, err := readPastOf(ctx, on, row.Domains[name])
+				switch unread[i] = err; {
+				case err != nil:
+				case left == readNamed:
+					read.StoredAt = time.Time{} // Of no use to whoever reads that.
+					logs[i] = words.Said(on.spec.Name + " up to " + read.String())
+				case left == readUnnamed:
+					unnamed[i] = words.Said(on.spec.Name)
+				}
+			})
+		}
+		asks.Wait()
+		none := func(log words.Said) bool { return log == "" }
+		out[row.NodeID] = readMore{logs: slices.DeleteFunc(logs, none), asks: slices.DeleteFunc(unnamed, none), unread: cmp.Or(unread...)}
+	}
+	return out
+}
+
+// clause says it of the node, naming at most shown logs, "" where there is nothing to say.
+func (r readMore) clause(shown int) string {
+	var named, asks string
+	if len(r.logs) > 0 {
+		named = "it had read " + words.AndMore(r.logs, shown) + ", which " + oneOf(len(r.logs), "the log doesn't", "those logs don't") + " hold"
+	}
+	if len(r.asks) > 0 {
+		asks = "it asks what becomes of what it had read of " + words.AndMore(r.asks, shown)
+	}
+	switch {
+	case named != "" && asks != "":
+		return named + ", and " + asks
+	case named+asks != "":
+		return named + asks
+	case r.unread != nil:
+		return "whether it had read more of a log than that holds can't be told: " + removalSays(r.unread)
+	}
+	return ""
 }
 
 // takesReadBack ends the question of what this node had read of running's log, in the generation that is open, once an

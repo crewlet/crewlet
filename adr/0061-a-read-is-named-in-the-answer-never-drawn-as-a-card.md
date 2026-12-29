@@ -31,7 +31,6 @@
   - `internal/outside.TestAModelNeverSuppliesAQuery`
   - `internal/outside.TestAComposedPageIsLabelledFromItsRootAndPath`
   - `internal/outside.TestASelfHostedCodeHostOpensAtItsOwnHost`
-  - `internal/outside.TestAPlayConsoleAppIsItsPackageBesideItsNumbers`
   - `internal/assistant.TestAPageOpensFromItsRootAndAPath`
 - **Cost-when-tried:** the drawer drew a folded card for every read a turn made. An answer on the Inbox that read two tasks, a table and an agent, and then both tasks again, stood six cards of about 140px each between the reader and the answer in a 560px drawer, each saying its key twice (in its summary and as its link's label), and the same record twice. An answer on Company › Brand added a blue notice per read and table cards whose CSV, XLSX and link wrapped onto a second line or not depending on the length of the title.
 - **Tag-status:** unreleased
@@ -259,7 +258,7 @@ still writes no address, and nothing it wrote is opened.
 
 - **A closed set.** Each integration's places are declared once
   (`internal/outside`): the vendor's home, then the places people work in
-  (Play Console's app list, the Google Cloud console's API library), each with its words in the
+  (a site's projects, an organization's API keys), each with its words in the
   vendor's own terms and its address. The integrations' setup steps link
   the same constants. The model names an integration and a place from this
   set (`open_outside`), never an address.
@@ -296,8 +295,8 @@ values (config, or a record the engine wrote from the vendor's API: a
 Play Console app's id). A model may extend a root with a path held to one grammar
 (unreserved characters, never a leading dot, at most 8 segments and 160
 bytes, no credential shape), never a host, a bound segment, a query or a fragment. A
-root's declared query is filled from bound values only (the Google Cloud
-console's `?project=`). Each vendor declares the tails it refuses: sign-in,
+root's declared query is filled from bound values only (a console's
+`?project=`). Each vendor declares the tails it refuses: sign-in,
 consent, install, download and off-host redirects, refused wherever such a
 run of segments reaches into the path. A host the company configures (a
 self-hosted code host, a Jira or Confluence site)

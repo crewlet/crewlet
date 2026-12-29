@@ -111,9 +111,10 @@
 // ([SignMixedLetters]).
 //
 // What an earlier message said stands behind the new words. It is told by what mail programs
-// leave around it: a quote sign, an element, the header lines that Outlook puts before it.
-// That is the writer's claim, and the copy calls it one. Between two new lines it stays where
-// it is, because it is what they answer, unless there is no room for all that is new.
+// leave around it: a quote sign, an element, the header lines before it in the order of each
+// program, the line that some draw above those. That is the writer's claim, and the copy calls it
+// one. Between two new lines it stays where it is, because it is what they answer, unless there is
+// no room for all that is new.
 //
 // # Files
 //

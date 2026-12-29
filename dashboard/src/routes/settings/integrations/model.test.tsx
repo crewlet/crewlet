@@ -67,7 +67,7 @@ function inputs(over: Partial<ToolInputs>): ToolInputs {
 
 // EVERY APP SAYS WHAT CONNECTING IT GIVES. A card with no story opens on an
 // empty "Your agents can" and an empty "Each agent", which reads as an app
-// that does nothing. Mutation: drop Google Cloud's story and this goes red.
+// that does nothing. Mutation: drop SSH's story and this goes red.
 test("every app in the catalogue says what agents do there and how each gets in", () => {
   for (const { key } of CATALOG) {
     const story = STORIES[key];
@@ -75,7 +75,7 @@ test("every app in the catalogue says what agents do there and how each gets in"
     expect(story!.does.length, key).toBeGreaterThan(0);
     expect(story!.identity, key).not.toBe("");
   }
-  expect(deriveTool(entry("google_cloud"), inputs({})).story).toBe(STORIES.google_cloud);
+  expect(deriveTool(entry("ssh"), inputs({})).story).toBe(STORIES.ssh);
 });
 
 // A WORKING TOOL RAISES NOTHING. Two surfaces at ready, the roll-up connected:
@@ -185,6 +185,74 @@ test("a failed pass is reported as a failed pass, owed by Crewlet", () => {
   );
   expect(tool.issues.map((i) => [i.problem, i.owner])).toEqual([
     ["The last check of Jira failed: the Jira API timed out.", "crewlet"],
+  ]);
+});
+
+// WHERE THE ENGINE KNOWS WHAT THE FAULT COMES TO, that is the problem, and the fault its
+// detail. Mutation: say the fault, a request's whole line, as the problem.
+test("a fault the engine has words for is said in them, word for word beside", () => {
+  const last_error = 'Get "https://acme.example.com/me": dial tcp: connection refused';
+  const last_problem = "Jira could not be reached: the connection was refused or timed out.";
+  const tool = deriveTool(
+    entry("atlassian"),
+    inputs({
+      rows: rowsOf({
+        key: "jira",
+        configured: true,
+        reconcile: { phase: "activating", last_error, last_problem },
+      }),
+    }),
+  );
+  expect(tool.issues.map((i) => [i.problem, i.said, i.owner])).toEqual([
+    [last_problem, last_error, "crewlet"],
+  ]);
+});
+
+// A KEY AMONG SEVERAL IS REPLACED WHERE IT IS HELD: a finding that names the setting of one
+// offers what a refused credential does, and the form knows which field it is. Mutation:
+// offer it for a refused credential alone.
+test("a finding about one key offers to replace that key", () => {
+  const config_path = "integrations.jira.settings.read_key";
+  const found = (subject: string) => ({
+    kind: "grant_short",
+    phase: "degraded",
+    actor: "admin",
+    subject,
+    detail: "Jira refused the read key",
+  });
+  const tool = deriveTool(
+    entry("atlassian"),
+    inputs({
+      setup: new Map([
+        [
+          "jira",
+          listing("jira", {
+            requirements: [
+              {
+                field: "read_key",
+                label: "Read key",
+                kind: "secret",
+                config_path,
+                required: false,
+                present: true,
+              },
+            ],
+          }),
+        ],
+      ]),
+      rows: rowsOf({
+        key: "jira",
+        configured: true,
+        reconcile: {
+          phase: "degraded",
+          findings: [found(config_path), found("integrations.jira")],
+        },
+      }),
+    }),
+  );
+  expect(tool.issues.map((i) => [i.fix?.intent, i.keyAt])).toEqual([
+    ["rotate", config_path],
+    [undefined, undefined],
   ]);
 });
 

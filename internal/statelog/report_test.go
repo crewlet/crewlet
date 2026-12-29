@@ -586,7 +586,9 @@ func TestALiveNodeWithNoPositionIsCountedAndRendered(t *testing.T) {
 // what its engine ended on, words of somebody else's; and one that no log counts and no row names
 // gets none for being away.
 //
-// Mutation: leave the entry off the row, or give a row to every node that is away.
+// ONE THAT SOMEBODY REMOVED SAYS THAT AS WELL, whatever it does: its gate is no gesture's of its own any more.
+//
+// Mutation: leave the entry off the row, or give a row to every node that is away; leave the removal off it.
 func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
 	t.Parallel()
 	failed := reportAt.Add(-time.Hour)
@@ -602,13 +604,14 @@ func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
 				Failed: &coord.NodeFailure{Error: "no such key", Tries: 3, Since: failed}},
 			"seats-only": {Node: "seats-only", Reason: coord.AwayDrain, State: coord.AwayDrained},
 		},
+		Removals: map[string]coord.RemovalStep{"node-2": coord.RemovalMoves},
 	})
 	if len(rep.Nodes) != 3 {
 		t.Fatalf("the node block holds %+v, want node-1, node-2 and node-3", rep.Nodes)
 	}
 	for i, want := range []string{
 		`{"node_id":"node-1","counted":false,"live":true,"at":"2031-04-02T03:14:00Z"}`,
-		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"at":"2031-04-02T03:14:00Z"}`,
+		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"removal":"moving","at":"2031-04-02T03:14:00Z"}`,
 		`{"node_id":"node-3","counted":false,"live":true,"away":{"reason":"start","state":"failed",` +
 			`"failed":{"tries":3,"since":"2031-04-02T02:14:00Z"}},"at":"2031-04-02T03:14:00Z"}`,
 	} {

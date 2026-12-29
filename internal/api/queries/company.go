@@ -11,13 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/metaads"
-
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
@@ -245,9 +242,9 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// THREE-VALUED again: null means nothing checks this surface from
 		// here, an absent entry means the loop has not reached it yet, a
 		// present one is a real finding. A ROW IS NOT A REPORT: the setup
-		// write stamps an address on a surface no pass converges, leaving a
-		// row with no phase, which rendered as a card with no state;
-		// [integration.State.Observed] is the test.
+		// write stamps an address that a person pasted before any pass ran,
+		// leaving a row with no phase, which rendered as a card with no
+		// state; [integration.State.Observed] is the test.
 		if !reconcileKnown {
 			row["reconcile"] = nil
 		} else if state, checked := reconciled[kind]; checked && state.Observed() {
@@ -313,41 +310,10 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE: nothing arrives from Google, so
-		// there is no delivery secret. The identity project, which holds
-		// every agent's account, is what the row names.
-		var project string
-		if in.GoogleCloud.Provisioning != nil {
-			project = in.GoogleCloud.Provisioning.IdentityProject
-		}
-		add("google_cloud", in.GoogleCloud.Enabled, nil, map[string]any{"identity_project": project})
-	}
 	if in.SSH != nil {
 		// NOTHING INBOUND: the engine dials out to each registered server,
 		// and the row says how many there are.
 		add("ssh", in.SSH.Enabled, nil, map[string]any{"hosts": len(in.SSH.Hosts)})
-	}
-	if m := in.MetaAds; m != nil {
-		// THE APP AND THE TOKEN SLOTS FILLED, never a token: what each
-		// permission a token may hold allows.
-		var tokens []string
-		for _, t := range []struct{ name, ref string }{{"read", m.ReadToken}, {"operate", m.OperateToken},
-			{"admin", m.AdminToken}} {
-			if t.ref != "" {
-				tokens = append(tokens, t.name)
-			}
-		}
-		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
-			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
-	}
-	if in.GooglePlay != nil {
-		// NO SECRET: the apps, developer accounts and reports buckets the
-		// company names, and its catalog's permissions with what each allows.
-		add("google_play", in.GooglePlay.Enabled, nil, map[string]any{
-			"apps": nonNil(in.GooglePlay.Apps), "developer_accounts": nonNil(in.GooglePlay.DeveloperAccounts),
-			"reports_buckets": nonNil(in.GooglePlay.ReportsBuckets), "console_apps": consoleApps(in.GooglePlay),
-			"roles": growthRoles("google_play")})
 	}
 	if in.Atlassian != nil {
 		// THE ORGANIZATION, not a third product: where the account itself is
@@ -383,7 +349,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
 		var secret *bool
-		if c != nil && c.Module.Webhook != nil {
+		if c != nil && c.Receives() {
 			if written, inDocument := deliverySecretWritten(c); inDocument {
 				secret = boolPtr(written)
 			} else if verifiableKnown {
@@ -878,6 +844,7 @@ func reconcileRow(state integration.State) map[string]any {
 		"outcome":       string(state.Outcome),
 		"attempts":      state.Attempts,
 		"last_error":    state.LastError,
+		"last_problem":  state.LastProblem,
 		// WHAT A FAILED DISCONNECT WAS HELD BY (`vendor` or `settings`), ""
 		// where none failed, so a screen names the real cause.
 		"teardown_held_by": string(state.TeardownHeldBy),
@@ -975,22 +942,4 @@ func instantOrNil(at time.Time) any {
 		return nil
 	}
 	return at.UTC().Format(time.RFC3339)
-}
-
-// growthRoles is kind's catalog's roles, each with what it allows, for the
-// setup card ([growth.Catalog.RoleOffers]); nil for a kind with no catalog.
-func growthRoles(kind string) []growth.RoleOffer {
-	c, ok := growth.CatalogOf(kind)
-	if !ok {
-		return nil
-	}
-	return c.RoleOffers()
-}
-
-// consoleApps are the block's console apps, an empty map for none.
-func consoleApps(b *config.GooglePlay) map[string]string {
-	if b.ConsoleApps == nil {
-		return map[string]string{}
-	}
-	return b.ConsoleApps
 }

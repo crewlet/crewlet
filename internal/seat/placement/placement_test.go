@@ -269,6 +269,25 @@ func TestParseRoles(t *testing.T) {
 	}
 }
 
+// What a node wrote of its roles as a list reads back as its presence does: a role of a newer build stays itself, and a node that says none does
+// everything.
+//
+// Mutation: read a list as one name, or refuse one with a name that this build doesn't know.
+func TestRolesReadBackFromTheirList(t *testing.T) {
+	t.Parallel()
+	for _, roles := range []RoleSet{Roles(RoleSeats), Roles(RoleData, RoleGitlet, RoleMail), DefaultRoles()} {
+		if back := RolesOf(roles.String()); !back.Equal(roles) {
+			t.Errorf("%q reads back as %q", roles, back)
+		}
+	}
+	if newer := RolesOf("data,telepathy"); !newer.Has(RoleData) || newer.Has(RoleSeats) {
+		t.Errorf("beside a role of a newer build a node does %q, want only what it says", newer)
+	}
+	if silent := RolesOf(""); !silent.Has(RoleSeats) {
+		t.Errorf("a node that names none does %q, want every role", silent)
+	}
+}
+
 // The Go-native half of "a presence row with no meta reads as the old
 // behaviour": a caller that never set Roles gets a node that does
 // everything, not one that does nothing and drops out of the denominator.

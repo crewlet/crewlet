@@ -52,8 +52,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/gitlet/readaudit"
-	"github.com/crewlet/crewlet/internal/googleauth"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -118,11 +116,6 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// googleIssuer holds the access tokens issued to agents' Google
-	// accounts, the cloud identity's and the growth identity's, one per
-	// account and scope set, in memory only. See googlecloudtoken.go and
-	// googlegrowth.go.
-	googleIssuer googleauth.SeatIssuer
 	// issuers replaces the integrations that issue seat credentials, for a
 	// test of their shared contract; nil is the build's ([Engine.seatIssuers]).
 	issuers []seatIssuer
@@ -447,10 +440,6 @@ type Engine struct {
 	// runner rows and infra summary, beside its presence (nodestatusrecord.go).
 	statusRecords statusRecords
 
-	// growthSignals is what this node's growth products met at their vendors,
-	// published on its status record ([Engine.GrowthSignals]).
-	growthSignals atomic.Pointer[growth.Signals]
-
 	// machine is this node's meter of the machine it runs on (machine.go),
 	// published on its status record.
 	machine machineMeter
@@ -577,10 +566,7 @@ type Engine struct {
 	// sshRunner runs the SSH tools' commands, holding each turn's read
 	// certificate in memory until it ends ([Engine.sshRun]).
 	sshRunnerOnce sync.Once
-	// growthOnce makes the growth products once ([Engine.growthProducts]).
-	growthOnce sync.Once
-	growth     []builtin.GrowthProduct
-	sshRunner  *sshint.Runner
+	sshRunner     *sshint.Runner
 
 	// batch is the inbox coalescing window and cap, shared with every seat
 	// attachment here. ONE VALUE on the engine, mutated in place:
@@ -1201,6 +1187,10 @@ type Engine struct {
 	// alarms go by of it, there from the start.
 	fleetSettings       *fleetSettingsDuty
 	fleetSettingsRaised fleetSettingsRaises
+
+	// nodeRemovals sees to the nodes that somebody removes, or has back, where this node holds that
+	// duty ([Engine.startNodeRemovals]).
+	nodeRemovals *nodeRemovalsDuty
 
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
@@ -2155,11 +2145,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// engine's registries when a catalogue changes; before equip, which starts
 	// the company's shared servers on it.
 	e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
-	// A token Google refused is held on the restart schedule the seats' tool
-	// servers retry that refusal on, before anything reads a seat's token:
-	// every reader of one account meets the held refusal within the wait
-	// instead of asking Google again ([googleauth.SeatIssuer]).
-	e.googleIssuer.RetryWait = e.seatRetryDelay
 
 	// The view of the fleet's data nodes, built before the router that asks it
 	// on every request. Building lists nothing: it runs once the boot's failure
@@ -2807,6 +2792,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startCopyRefills(ctx)
 	// And what the whole fleet has one value of, whose holder writes its record.
 	e.startFleetSettings(ctx)
+	// And whoever is to go from the fleet for good, whose holder has the state logs count it no more.
+	e.startNodeRemovals(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -3560,6 +3547,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
 	e.stopMachineHistory()
 	e.stopFleetSettings()
+	e.stopNodeRemovals()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache

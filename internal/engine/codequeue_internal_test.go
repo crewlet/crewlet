@@ -68,12 +68,12 @@ func TestAQueuedCloseIsWrittenAsItsEnqueuer(t *testing.T) {
 
 	err := queueCloser{}.CloseWorkItem(t.Context(), gitlethome.TaskClose{
 		As:       gitlet.Principal{Kind: gitlet.PrincipalAgent, Seat: "dev"},
-		WorkItem: types.WorkItem{Backend: types.WorkJira, ID: "10042", Key: "ENG-42"},
+		WorkItem: types.WorkItem{Backend: "desk", ID: "10042", Key: "ENG-42"},
 	})
 	var refused *gitlethome.NotClosed
 	if !errors.Is(err, errQueueCloseNotWorklet) || !errors.As(err, &refused) ||
 		!strings.Contains(refused.Why, "ENG-42") {
-		t.Fatalf("closing a Jira issue answered %v, want it settled not closed, naming ENG-42, as not Worklet's",
+		t.Fatalf("closing another tracker's item answered %v, want it settled not closed, naming ENG-42, as not Worklet's",
 			err)
 	}
 	// A CLOSE NO ASKING AGAIN CHANGES is final; an unbound enqueuer is one.

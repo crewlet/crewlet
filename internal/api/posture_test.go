@@ -282,8 +282,12 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
 		{"readmitting a node", "POST", "/worklet/retention/readmit/n1?confirm=n1", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
-		// ADMITTED AS A 400: no node named.
-		{"retiring a node", "POST", "/worklet/retention/retire", "",
+		// ADMITTED AS A 400: the node isn't named twice.
+		{"removing a node for good", "POST", "/fleet/remove/n1", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"what removing a node comes to", "POST", "/fleet/remove/n1?dry_run=true", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		{"having a removed node back", "POST", "/fleet/readmit/n1", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		{"the value a reanchor must echo", "GET",
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", "",

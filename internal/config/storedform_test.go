@@ -432,20 +432,18 @@ name: Acme
 roles:
   - name: Founder
     kind: human
-    contact: {atlassian_account_id: founder}
     integrations:
-      jira: {enabled: false}
+      ssh: {enabled: false}
   - name: Builder
     integrations:
-      jira: {enabled: false}
+      ssh: {enabled: false}
 units:
   - name: Engineering
     roles:
       - name: Lead
         kind: human
-        contact: {atlassian_account_id: acc-lead}
         integrations:
-          jira: {enabled: false}
+          ssh: {enabled: false}
 `
 	if _, err := config.ParseCompany([]byte(doc)); err == nil {
 		t.Fatal("a submitted document with an account on a human seat was accepted")
@@ -459,7 +457,7 @@ units:
 		t.Fatalf("ValidateAdmission() = %v, want the human seats' accounts refused", admission)
 	}
 	for _, want := range []string{
-		"roles[0].integrations.jira", "units[0].roles[0].integrations.jira",
+		"roles[0].integrations.ssh", "units[0].roles[0].integrations.ssh",
 	} {
 		if !strings.Contains(admission.Error(), want) {
 			t.Errorf("the refusal does not name %s: %v", want, admission)

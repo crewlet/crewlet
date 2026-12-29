@@ -132,7 +132,7 @@ func (c *Chat) accounts(handle string) (own func(account string) bool, known boo
 	if !read || i < 0 || len(agents[i].IDs) == 0 {
 		return nil, false
 	}
-	people := c.of.Module.People
+	people := c.of.Module.KnowsPeople()
 	as := org.PeopleApp{IgnoreCase: people != nil && people.IgnoreCase}
 	return func(account string) bool { return slices.Contains(agents[i].IDs, as.Fold(account)) }, true
 }

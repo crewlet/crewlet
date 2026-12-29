@@ -277,7 +277,7 @@ func (s *Service) bindBrowser(ctx context.Context, p iam.Principal, conversation
 		b.Rest = &built
 	}
 	if built.Source == wire.PlanFromSetup {
-		b.Values, b.Facts = slices.Clone(st.Copy), setupFacts(built, st)
+		b.Values, b.Facts = slices.Clone(st.Copy), setupFacts(built)
 		b.Refusal, b.Vendor = seat.Refusal, seat.Integration
 	}
 	b.Facts = strings.TrimSpace(checkFacts(st) + " " + b.Facts)
@@ -548,33 +548,21 @@ func lookAgain(refuted bool) string {
 		"otherwise end it not_done, naming the one thing that blocks it and what fixes it."
 }
 
-// setupFacts is what the engine reads now of a setup plan's step st that a
-// run decides on: which identity it invites where the plan reaches an
-// agent's goal, the agent's row and why it is not working yet, and what the
-// company's connection lists; "" where the plan holds none of these.
-func setupFacts(card wire.PlanCard, st wire.PlanStep) string {
-	seat := card.Seat
-	if seat == nil {
+// setupFacts is what a run on a setup plan's step decides on where the plan
+// reaches an agent's goal, read by the engine now: why the agent's row is not
+// working yet; "" for a plan of no agent's.
+func setupFacts(card wire.PlanCard) string {
+	if card.Seat == nil {
 		return ""
 	}
 	var out strings.Builder
-	switch {
-	case st.ID == plan.SeatStepsOf(*seat).Invite:
-		fmt.Fprintf(&out, "This step invites %s's own account, not the company reader (Crewlet's "+
-			"read-only account): say so as you start, and where the reader is already there, say "+
-			"that %s needs its own too.", oneLine(seat.Name), oneLine(seat.Name))
-	case st.Field == "reader":
-		fmt.Fprintf(&out, "This step invites the company reader (Crewlet's read-only account), not "+
-			"%s's own account, which a later step invites: say so as you start.",
-			oneLine(seat.Name))
-	}
 	if g := card.Goal; g != nil && !g.Met && g.Blocks != "" {
-		fmt.Fprintf(&out, " What Crewlet reads of the goal now: %s", oneLine(g.Blocks))
+		fmt.Fprintf(&out, "What Crewlet reads of the goal now: %s ", oneLine(g.Blocks))
 	}
-	out.WriteString(" Where that identity is already there with what it needs, end the step " +
-		"already. Where the account shown holds none of the apps to give, don't end it not_done: ask " +
-		"the person whether to create them there, switch account or stop.")
-	return strings.TrimSpace(out.String())
+	out.WriteString("Where what the step makes is already there with what it needs, end the step already. " +
+		"Where the account shown holds none of what the step gives access to, don't end it not_done: ask the " +
+		"person whether to create it there, switch account or stop.")
+	return out.String()
 }
 
 // runWords is how a run ended its step, as a retry is told it.

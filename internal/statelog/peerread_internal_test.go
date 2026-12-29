@@ -56,6 +56,51 @@ func hasNothingToReanchor(t *testing.T, name string, in ReanchorInputs, served b
 	}
 }
 
+// A PEER GOES ON SERVING THE LOG WHERE A TRIM TOOK THE LAST RECORD IT HAD READ, and its rows end at a barrier after that:
+// nothing of it is lost, and an answer on another node opens no generation that would stop it.
+//
+// Mutation: take rows that went on past what was read for ones without it, where that can't be compared any more.
+func TestAPeerServesTheLogPastATrimOfWhatItHadRead(t *testing.T) {
+	t.Parallel()
+	log := stoodLog{3: atHour(3), 4: atHour(4), 5: atHour(5)} // begins at 3
+	peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0),
+		Runs: true, AsksNothing: true, Stood: coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 2, StoredAt: atHour(2)}}
+	nodes, err := ServedBy(t.Context(), log, LogEnds{First: 3, Last: 5}, Position{Seq: 4}, []PeerStanding{peer})
+	if err != nil || !slices.Equal(nodes, []string{"node-b"}) {
+		t.Errorf("%v serve the log (%v), want node-b", nodes, err)
+	}
+}
+
+// A REANCHOR DECIDED WHAT WAS READ BEFORE THE GENERATION IT OPENED, on that log or one that it replaced, and nothing that was
+// read in it, nor on a log that rows from before that one say nothing of.
+//
+// Mutations: take what was read in a generation for decided; go by the number across two logs; pass over which log the rows
+// are of.
+func TestAReanchorDecidesOnlyWhatWasReadBeforeItsGeneration(t *testing.T) {
+	t.Parallel()
+	before, live := atHour(-1), atHour(0)
+	for name, c := range map[string]struct {
+		stood      time.Time
+		read       uint32
+		keyed      time.Time
+		generation uint32
+		decided    bool
+	}{
+		"nobody re-anchored":                             {live, 0, live, 0, false},
+		"read before the reanchor":                       {live, 0, live, 1, true},
+		"read in the generation it opened":               {live, 1, live, 1, false},
+		"read in a later one":                            {live, 2, live, 1, false},
+		"of a log before, which this one replaced":       {before, 3, live, 1, true},
+		"of a log before, and nobody re-anchored":        {before, 0, live, 0, false},
+		"of this log, by rows re-anchored on one before": {live, 0, before, 1, false},
+	} {
+		stood := coord.StoodIn{StreamCreatedAt: c.stood, Generation: c.read, Seq: 7, StoredAt: atHour(1)}
+		if decided := DecidedRead(stood, c.keyed, c.generation, live); decided != c.decided {
+			t.Errorf("%s: decided %v, want %v", name, decided, c.decided)
+		}
+	}
+}
+
 // A NODE THAT ASKS TAKES THE ROWS OF ONE THAT STANDS FURTHER, and no flag opens a generation past it: not from rows below
 // a trim's floor either, from which the force flag takes a node past peers that it can't evict.
 //
@@ -321,9 +366,11 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 }
 
 // WHO WOULD SERVE A LOG THAT NEVER HELD A RECORD, but is stopped, is started first, by the same rule, and so
-// is one that hadn't read the log's first records yet.
+// is one that hadn't read the log's first records yet. Not one that would have to take a snapshot once started, since a
+// trim took what it would begin with.
 //
-// Mutations: name nobody at 0; name none on a log with records; name one while somebody's rows hold records of it.
+// Mutations: name nobody at 0; name none on a log with records, or one on a trimmed one; name one while somebody's rows
+// hold records of it.
 func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
@@ -331,6 +378,7 @@ func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 	for name, c := range map[string]struct {
 		peer   PeerStanding
 		beside []PeerStanding
+		first  uint64 // 1 where it isn't said
 		last   uint64
 		named  bool
 	}{
@@ -342,11 +390,12 @@ func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 		"a third one has rows":             {beside: []PeerStanding{rows}, named: true},
 		"one stands in a later generation": {beside: []PeerStanding{{GivenUp: GivenUp{Node: "node-c", Generation: 1}, Created: atHour(0)}}},
 		"the log holds a record":           {peer: PeerStanding{Live: true}, last: 1, named: true},
+		"a trim took the log's beginning":  {peer: PeerStanding{Live: true}, first: 4, last: 5},
 	} {
 		c.peer.Node, c.peer.Created = "node-b", atHour(0)
-		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1,
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: max(c.first, 1),
 			LastSeq: c.last, RegisterReadable: true, ReadBefore: &own}
-		if err := in.Weigh(t.Context(), stoodLog{1: atHour(5)}, append([]PeerStanding{c.peer}, c.beside...), nil, nil); err != nil {
+		if err := in.Weigh(t.Context(), stoodLog{max(c.first, 1): atHour(5), 5: atHour(6)}, append([]PeerStanding{c.peer}, c.beside...), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		_, err := PermitReanchor(in, ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true})
@@ -493,49 +542,61 @@ func TestAPeerWithAnotherHistoryComesBeforeTheAnswer(t *testing.T) {
 	}
 }
 
-// NO EVICTION IS OFFERED TO A NODE WITHOUT ROWS ON A TRIMMED LOG, which can't evict there, neither by the status nor by the
-// refusal: whoever isn't running is started, or its rows are moved aside, and where it is gone for good the force flag goes
-// on. From a log's beginning it can.
+// NO EVICTION IS OFFERED TO A NODE THAT CAN'T EVICT, neither by the status nor by the refusal: one whose rows, or none, end
+// below a trimmed log's first record or below the floor that a trim published, which a restore leaves standing. Whoever
+// isn't running is started, or its rows are moved aside, and where it is gone for good the force flag goes on. A node whose
+// rows reach both is offered it, and so is one without rows on a log that no trim touched.
 //
-// Mutation: name the eviction wherever a node isn't running.
-func TestANodeWithoutRowsOnATrimmedLogIsOfferedNoEviction(t *testing.T) {
+// Mutations: name the eviction wherever a node isn't running; go by the log's first record alone; name it nowhere.
+func TestANodeThatCannotEvictIsOfferedNoEviction(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
+	floor := func(gen uint32, at uint64) TrimmedAt { return TrimmedAt{Known: true, Generation: gen, Floor: at} }
 	for name, c := range map[string]struct {
 		first   uint64
-		parted  bool
+		seq     uint64 // where this node's rows end, 0 for none
+		trim    TrimmedAt
 		evicted bool
 	}{
-		"it may serve the log":                       {first: 4},
-		"it is from before the restore":              {first: 4, parted: true},
-		"it may, and the log begins at 1":            {first: 1, evicted: true},
-		"it is from before that, and it begins at 1": {first: 1, parted: true, evicted: true},
+		"no rows, on a trimmed log":              {first: 4},
+		"no rows, below the floor":               {first: 1, trim: floor(0, 9)},
+		"rows at the log's end, below the floor": {first: 1, seq: 5, trim: floor(0, 9)},
+		"no rows, on a log from its beginning":   {first: 1, evicted: true},
+		"rows that reach the floor":              {first: 1, seq: 4, trim: floor(0, 5), evicted: true},
+		"rows on a trimmed log":                  {first: 4, seq: 4, trim: floor(0, 4), evicted: true},
 	} {
-		log := stoodLog{4: atHour(4), 5: atHour(5)}
-		if c.first == 1 {
-			log[1], log[2], log[3] = atHour(1), atHour(2), atHour(3)
-		}
-		peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0), Diverged: c.parted}
-		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: c.first,
-			LastSeq: 5, RegisterReadable: true, ReadBefore: &own, Trimmed: c.first > 1}
-		if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		status, _ := Tell(in.ReadElsewhere())
-		if !strings.Contains(status, `"node-b" isn't running`) || !strings.Contains(status, "re-run with the force flag") ||
-			strings.Contains(status, "retention evict") != c.evicted {
-			t.Errorf("%s: the status says %q, want the force flag, and the eviction offered: %v", name, status, c.evicted)
-		}
-		answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
-		_, err := in.permit(answered)
-		said, _ := Tell(err)
-		if !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "re-run with the force flag") ||
-			strings.Contains(said, "retention evict") != c.evicted {
-			t.Errorf("%s: it says %q (%v), want the force flag, and the eviction offered: %v", name, said, err, c.evicted)
-		}
-		answered.Force = true
-		if plan, err := in.permit(answered); err != nil || plan.Generation != 1 || plan.Cursor != c.first-1 {
-			t.Errorf("%s, forced: %+v (%v), want generation 1 opened from the log's first record", name, plan, err)
+		for which, parted := range map[string]bool{"may serve the log": false, "is from before the restore": true} {
+			log := stoodLog{4: atHour(4), 5: atHour(5)}
+			if c.first == 1 {
+				log[1], log[2], log[3] = atHour(1), atHour(2), atHour(3)
+			}
+			peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0), Diverged: parted}
+			in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: c.first,
+				LastSeq: 5, Position: c.seq, RegisterReadable: true, ReadBefore: &own, Trimmed: c.seq == 0 && c.first > 1, Trim: c.trim}
+			if c.seq > 0 {
+				in.KeyedTo = atHour(0)
+			}
+			if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			status, _ := Tell(in.ReadElsewhere())
+			if !strings.Contains(status, `"node-b" isn't running`) || !strings.Contains(status, "re-run with the force flag") ||
+				strings.Contains(status, "retention evict") != c.evicted {
+				t.Errorf("%s, and the other %s: the status says %q, want the force flag, and the eviction offered: %v", name, which,
+					status, c.evicted)
+			}
+			answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+			_, err := in.permit(answered)
+			said, _ := Tell(err)
+			if !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "re-run with the force flag") ||
+				strings.Contains(said, "retention evict") != c.evicted {
+				t.Errorf("%s, and the other %s: it says %q (%v), want the force flag, and the eviction offered: %v", name, which, said,
+					err, c.evicted)
+			}
+			answered.Force = true
+			if plan, err := in.permit(answered); err != nil || plan.Generation != 1 || plan.Cursor != max(c.first-1, c.seq) {
+				t.Errorf("%s, and the other %s, forced: %+v (%v), want generation 1 opened from where the rows end", name, which, plan, err)
+			}
 		}
 	}
 }

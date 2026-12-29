@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -231,7 +230,7 @@ type Expect struct {
 	// plan written after outside text from its twin on one that was not.
 	PlanTaint string `yaml:"plan_taint"`
 	// Links are vendor pages the turn links, each `kind:root[/path prefix]`
-	// ("google_cloud:console/iam-admin/iam"): an open outside card or
+	// ("acme_cloud:console/iam/accounts"): an open outside card or
 	// a plan's outside step under that root whose path starts so.
 	Links []string `yaml:"links"`
 	// Plan is the plan card the turn draws.
@@ -753,10 +752,10 @@ func known(name string) bool {
 func validLink(l string) error {
 	kind, rest, _ := strings.Cut(l, ":")
 	root, _, _ := strings.Cut(rest, "/")
-	v, ok := outside.BuiltIn().Vendor(kind)
+	v, ok := vendors().Vendor(kind)
 	switch {
 	case !ok:
-		return fmt.Errorf("%q names no vendor (%s)", kind, words.Or(outside.BuiltIn().Kinds()))
+		return fmt.Errorf("%q names no vendor (%s)", kind, words.Or(vendors().Kinds()))
 	case root == "":
 		return fmt.Errorf("%q names no root: write kind:root[/path]", l)
 	}

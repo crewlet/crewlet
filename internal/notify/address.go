@@ -1,9 +1,6 @@
 package notify
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // THE ONE RULE FOR "IS SOMEBODY WAITING ON THIS SEAT?".
 //
@@ -36,26 +33,14 @@ type AddressRule struct {
 	// channel is a room.
 	DirectKinds []string
 
-	// DMPrefix marks a direct message by CHANNEL ID alone, for the
-	// backend whose ids carry their kind — the belt-and-braces answer for
-	// an event that arrives with no channel type at all, such as Slack's
-	// app_mention.
-	//
-	// OPT-IN, and it must stay empty where a backend's ids are opaque: a
-	// prefix test against arbitrary alphanumerics marks random public
-	// channels as direct messages, and then every seat in them owes an
-	// answer to traffic nobody addressed to any of them.
-	DMPrefix string
-
 	// Follows are the reasons for being in a conversation that oblige a
-	// reply. [AddressingFollows] is that set for the vocabulary this
-	// package defines, and every shipped backend states it.
+	// reply, and none for a backend that says so of each wake
+	// ([AddressRule.WaitsField]).
 	//
 	// STATED RATHER THAN INHERITED, because the reason a seat is in a
-	// conversation belongs to the BACKEND: Chatlet
-	// routes on reasons this package has never heard of, and a rule that
-	// silently fell back to this package's reasons would read every one of
-	// them as "does not address".
+	// conversation belongs to the BACKEND: Chatlet routes on reasons this
+	// package has never heard of, and a rule that silently fell back to
+	// this package's would read every one of them as "does not address".
 	Follows []FollowReason
 
 	// WaitsField is the metadata key under which a wake says itself that
@@ -65,31 +50,18 @@ type AddressRule struct {
 	WaitsField string
 }
 
-// AddressingFollows are the follow reasons that oblige a reply.
-//
-// DERIVED from [FollowReason.Addresses] rather than written out again, so the
-// vocabulary's own answer and every rule built from it cannot come apart.
-func AddressingFollows() []FollowReason {
-	out := make([]FollowReason, 0, len(followReasons))
-	for _, reason := range followReasons {
-		if reason.Addresses() {
-			out = append(out, reason)
-		}
-	}
-	return out
-}
-
 // IsDirect reports whether an event happened in a direct conversation.
+//
+// ONLY BY THE CHANNEL TYPE, never by the channel's id: a backend's ids are opaque,
+// and a test of how one is spelt marks random rooms as direct messages, where
+// every seat then owes an answer to traffic nobody addressed to it.
 func (r AddressRule) IsDirect(metadata map[string]string) bool {
-	// An EMPTY channel type is "the backend did not say", never a kind —
-	// Slack's app_mention omits the field entirely. Matching it would let
-	// a rule that happened to list the empty string read every room as a
-	// direct message, so the emptiness is refused before the lookup
-	// rather than trusted to the list.
-	if kind := metadata[ChannelTypeField]; kind != "" && slices.Contains(r.DirectKinds, kind) {
-		return true
-	}
-	return r.DMPrefix != "" && strings.HasPrefix(metadata[ChannelField], r.DMPrefix)
+	// An EMPTY channel type is "the backend did not say", never a kind.
+	// Matching it would let a rule that happened to list the empty string
+	// read every room as a direct message, so the emptiness is refused
+	// before the lookup rather than trusted to the list.
+	kind := metadata[ChannelTypeField]
+	return kind != "" && slices.Contains(r.DirectKinds, kind)
 }
 
 // Addressed reports whether this message obliges the seat an answer.

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -135,11 +136,10 @@ func (f fakeUsage) ServerToolCalls(_ context.Context, q usage.ServerToolCallsQue
 	return out, f.err
 }
 
-// company is acme with Google Cloud, two servers, two tool servers and a model.
+// company is acme with a desk, two servers, two tool servers and a model.
 func company() *config.Company {
 	c := acme()
-	c.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true,
-		Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-prod"}}
+	moduletest.ConnectDesk(c)
 	c.Integrations.SSH = &config.SSH{Enabled: true, Hosts: []config.SSHHost{
 		{ID: "web-1", Address: "9.9.9.9"}, {ID: "db-1", Address: "10.0.0.5"}}}
 	c.MCPServers = []config.MCPServer{
@@ -183,11 +183,11 @@ func records(t *testing.T, c *config.Company) gather.Sources {
 		Log:    fakeLog{},
 		Gitlet: &fakeGitlet{page: 10},
 		Integrations: fakeIntegrations{
-			{Kind: integration.KindGoogleCloud, Endpoint: "https://hooks.acme.example", Outcome: integration.OutcomeBlocked,
+			{Kind: "desk", Endpoint: "https://hooks.acme.example", Outcome: integration.OutcomeBlocked,
 				LastAttemptAt: now.Add(-time.Hour), RequestedBy: integration.Requester{Name: "ops@acme.example"}},
 		},
-		SeatAccess: fakeLedger{integration.KindGoogleCloud: {
-			"sre": {Kind: integration.KindGoogleCloud, Handle: "sre", Name: "sre@acme.example",
+		SeatAccess: fakeLedger{"desk": {
+			"sre": {Kind: "desk", Handle: "sre", Name: "sre@acme.example",
 				Account: &seataccess.Account{ID: "u-1", Name: "sre@acme.example"},
 				Lanes: map[seataccess.Lane]seataccess.LaneRecord{"account": {
 					Observed:   seataccess.Observed{Exists: true, Enabled: true, Level: "edit", Account: "sre@acme.example"},
@@ -255,15 +255,15 @@ func TestRecordsJoinTheEntryTheyAreAbout(t *testing.T) {
 		}
 		return ""
 	}
-	cf := find(atlas.KindAccount, "google_cloud/acme-prod")
-	if value(cf, atlas.FactInboundURL) != "https://hooks.acme.example" {
-		t.Errorf("Google Cloud's inbound address: %+v", cf.Facts)
+	desk := find(atlas.KindAccount, "desk")
+	if value(desk, atlas.FactInboundURL) != "https://hooks.acme.example" {
+		t.Errorf("the desk's inbound address: %+v", desk.Facts)
 	}
-	if got := cf.Signals; len(got) != 1 || got[0].Kind != atlas.SignalIntegrationBlocked || got[0].Audience != atlas.AudienceAdmins {
-		t.Errorf("Google Cloud's signals: %+v, want one for administrators", got)
+	if got := desk.Signals; len(got) != 1 || got[0].Kind != atlas.SignalIntegrationBlocked || got[0].Audience != atlas.AudienceAdmins {
+		t.Errorf("the desk's signals: %+v, want one for administrators", got)
 	}
-	if len(cf.Holders) != 1 || cf.Holders[0].Seat != "sre" || cf.Holders[0].Level != "edit" {
-		t.Errorf("the agents holding a Google Cloud account: %+v", cf.Holders)
+	if len(desk.Holders) != 1 || desk.Holders[0].Seat != "sre" || desk.Holders[0].Level != "edit" {
+		t.Errorf("the agents holding an account at the desk: %+v", desk.Holders)
 	}
 	tickets := find(atlas.KindToolServer, "mcp/tickets")
 	for f, want := range map[atlas.Fact]string{atlas.FactServerName: "Tickets", atlas.FactServerVersion: "2.4.1",

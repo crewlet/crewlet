@@ -420,16 +420,16 @@ func TestAStatusReadReadsNoFindings(t *testing.T) {
 	fleet := &countingFleet{Fleet: memory.NewFleet()}
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	state, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	state, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
 	if err := store.RecordPass(ctx, state); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
 	rows, err := store.LoadIntegrations(ctx)
 	if err != nil || len(rows) != 1 || rows[0].Findings != nil || !rows[0].FindingsRecord.Named() {
-		t.Fatalf("the status pass reads %+v (%v), want confluence's status naming its findings", rows, err)
+		t.Fatalf("the status pass reads %+v (%v), want the wiki's status naming its findings", rows, err)
 	}
-	one, found, err := store.LoadIntegration(ctx, KindConfluence)
+	one, found, err := store.LoadIntegration(ctx, "wiki")
 	if err != nil || !found || one.Findings != nil || one.FindingsRecord.PersonOwes != 1 {
 		t.Fatalf("the status by key reads %+v (%t, %v), want it alone, a person owing one finding", one, found,
 			err)
@@ -439,7 +439,7 @@ func TestAStatusReadReadsNoFindings(t *testing.T) {
 	}
 	shown, err := store.LoadIntegrationsWithFindings(ctx)
 	if err != nil || len(shown) != 1 || len(shown[0].Findings) != 1 || shown[0].Findings[0].Subject != "sre" {
-		t.Errorf("the statuses with their findings read %+v (%v), want confluence's finding attached", shown, err)
+		t.Errorf("the statuses with their findings read %+v (%v), want the wiki's finding attached", shown, err)
 	}
 	if fleet.findingsReads != 1 {
 		t.Errorf("reading the findings took %d reads, want one pass", fleet.findingsReads)
@@ -457,17 +457,17 @@ func TestFindingsTheirStatusDoesNotNameReadAsUnread(t *testing.T) {
 	fleet := memory.NewFleet()
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	state, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	state, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
 	if err := store.RecordPass(ctx, state); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	status, _, err := fleet.IntegrationStatus(ctx, "confluence")
+	status, _, err := fleet.IntegrationStatus(ctx, "wiki")
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := []byte(`[{"kind":"grant_short","subject":"cto"}]`)
-	if err := fleet.RecordIntegrationPass(ctx, "confluence", status, other); err != nil {
+	if err := fleet.RecordIntegrationPass(ctx, "wiki", status, other); err != nil {
 		t.Fatal(err)
 	}
 	shown, err := store.LoadIntegrationsWithFindings(ctx)
@@ -492,12 +492,12 @@ func TestAFoldThatFoundNothingRemovesTheFindingsItsStatusNamed(t *testing.T) {
 	fleet := memory.NewFleet()
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	state, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	state, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
 	if err := store.RecordPass(ctx, state); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	read, _, err := store.LoadIntegration(ctx, KindConfluence)
+	read, _, err := store.LoadIntegration(ctx, "wiki")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,33 +505,33 @@ func TestAFoldThatFoundNothingRemovesTheFindingsItsStatusNamed(t *testing.T) {
 	if err := store.SaveIntegration(ctx, read); err != nil {
 		t.Fatalf("SaveIntegration: %v", err)
 	}
-	if _, found, _ := fleet.IntegrationFindingsOf(ctx, "confluence"); !found {
+	if _, found, _ := fleet.IntegrationFindingsOf(ctx, "wiki"); !found {
 		t.Fatal("a status written alone dropped the findings it names")
 	}
-	asked := AskTeardown(read, KindConfluence, false, iam.Actor{Name: "ana", Kind: iam.ActorOperator})
+	asked := AskTeardown(read, "wiki", false, iam.Actor{Name: "ana", Kind: iam.ActorOperator})
 	if err := store.RecordPass(ctx, asked); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "confluence"); found {
+	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "wiki"); found {
 		t.Errorf("a disconnect over a pass with findings left them: %s", got)
 	}
-	if err := store.SaveIntegration(ctx, State{Kind: KindConfluence, Findings: []Finding{{}}}); err == nil {
+	if err := store.SaveIntegration(ctx, State{Kind: "wiki", Findings: []Finding{{}}}); err == nil {
 		t.Error("a status carrying a fold's findings was written alone, naming a record holding others")
 	}
 	// A RECORD NO STATUS NAMES, as a write that failed between its two
 	// keys leaves one, goes with the next pass that found nothing.
-	if err := fleet.RecordIntegrationPass(ctx, "jira", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`)); err != nil {
+	if err := fleet.RecordIntegrationPass(ctx, "desk", []byte(`{}`), []byte(`[{"kind":"grant_short"}]`)); err != nil {
 		t.Fatal(err)
 	}
-	unnamed, _, err := store.LoadIntegration(ctx, KindJira)
+	unnamed, _, err := store.LoadIntegration(ctx, "desk")
 	if err != nil || unnamed.FindingsRecord.Named() {
 		t.Fatalf("premise: the status reads %+v (%v), want it naming no record", unnamed, err)
 	}
-	quiet, _ := Observe(unnamed, KindJira, nil, nil, widestInstant)
+	quiet, _ := Observe(unnamed, "desk", nil, nil, widestInstant)
 	if err := store.RecordPass(ctx, quiet); err != nil {
 		t.Fatalf("RecordPass: %v", err)
 	}
-	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "jira"); found {
+	if got, found, _ := fleet.IntegrationFindingsOf(ctx, "desk"); found {
 		t.Errorf("a pass that found nothing left a record no status names: %s", got)
 	}
 }
@@ -554,9 +554,9 @@ func TestAFailedFindingsPassReadsTheFindingsUnread(t *testing.T) {
 	fleet := failingFindings{memory.NewFleet()}
 	store := newCoordStore(t, fleet)
 	ctx := t.Context()
-	named, _ := Observe(State{}, KindConfluence, []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
+	named, _ := Observe(State{}, "wiki", []Finding{{Kind: FindingGrantShort, Subject: "sre"}}, nil,
 		widestInstant)
-	quiet, _ := Observe(State{}, KindJira, nil, nil, widestInstant)
+	quiet, _ := Observe(State{}, "desk", nil, nil, widestInstant)
 	for _, state := range []State{named, quiet} {
 		if err := store.RecordPass(ctx, state); err != nil {
 			t.Fatalf("RecordPass: %v", err)
@@ -567,7 +567,7 @@ func TestAFailedFindingsPassReadsTheFindingsUnread(t *testing.T) {
 		t.Fatalf("the statuses with a failed findings pass read %+v (%v), want both", states, err)
 	}
 	for _, state := range states {
-		if want := state.Kind == KindConfluence; state.FindingsUnread != want || state.Report.Phase == "" {
+		if want := state.Kind == "wiki"; state.FindingsUnread != want || state.Report.Phase == "" {
 			t.Errorf("%s reads unread %t with phase %q, want unread %t and its phase", state.Kind,
 				state.FindingsUnread, state.Report.Phase, want)
 		}

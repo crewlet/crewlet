@@ -12,10 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 )
 
-// outsideStep is a goal step at Google Cloud that no check sees, named id.
+// outsideStep is a goal step at Acme Cloud that no check sees, named id.
 func outsideStep(id, title string) plan.GoalStep {
 	return plan.GoalStep{ID: id, Title: title, Kind: wire.PlanOutside, Verify: "Listed on the page.",
-		Open: map[string]any{"integration": "google_cloud", "root": "console", "which": "acme-prod"}}
+		Open: map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod"}}
 }
 
 // budgetsStep is a goal step that opens the budgets screen in Crewlet.

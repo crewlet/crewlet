@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -133,6 +134,9 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 			t.Fatalf("the Stop hooks are %+v, want one under %d s", events.Stop, hookHoldSeconds)
 		}
 		asks(t, "Antigravity", events.Stop[0].Command)
+		if ended := "'-ended' '" + paths.HoldEnded() + "'"; !strings.Contains(events.Stop[0].Command, ended) {
+			t.Errorf("the Stop hook %q marks no end, by which agy's script ends a run a message waits in", events.Stop[0].Command)
+		}
 		for _, h := range events.PreInvocation {
 			if h.Timeout != agyHookTimeout {
 				t.Errorf("a PreInvocation hook's limit is %d s, want %d", h.Timeout, agyHookTimeout)
@@ -276,23 +280,7 @@ func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
 // end the engine gave skipping the capture wait.
 func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 	t.Parallel()
-	p := museScriptHome(t, nil)
-	stdout := Grok{}.Output(p).Stdout
-	if err := os.MkdirAll(filepath.Dir(stdout), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(stdout, []byte(`{"type":"BackgroundTaskStarted"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// The helper's stand-in says the main agent answered the last message
-	// where the case says so, and a capture still to settle where it says so.
-	runtime := t.TempDir()
-	node := filepath.Join(runtime, "build", "node", "bin", "node")
-	if err := os.MkdirAll(filepath.Dir(node), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeHostProgram(t, node, []byte("#!/bin/sh\n[ \"$3\" != capturing ] || { [ \"$GROK_CAPTURING\" = yes ] && echo j1; exit; }\n"+
-		"[ \"$GROK_ANSWERED\" = yes ]\n"), 0o700)
+	p, runtime := grokLeftAShell(t)
 	gone := exec.Command("true")
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
@@ -354,12 +342,75 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 			}
 			got := strings.TrimSpace(string(runSh(t, "GROK_AGENT_HOST_RUNTIME_DIR="+shellword.Quote(runtime)+
 				"; GROK_ANSWERED="+answered+"; GROK_CAPTURING="+capturing+"; export GROK_ANSWERED GROK_CAPTURING; s=s\n"+
-				sinceShell(openCodeClock)+"grokagents() { :; }; grokturn() { echo "+
+				sinceShell(openCodeClock)+"grokagents() { :; }; grokidle() { false; }; grokturn() { echo "+
 				shellword.Quote(tc.turn)+"; }\nif "+grokOver(p)+"; then echo over; else echo held; fi")))
 			if got != tc.want {
 				t.Errorf("the run is %s, want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// grokLeftAShell is a box home whose run's stream shows a shell left in the background,
+// and the directory of a Grok runtime whose node stands in for the run's helper: it says
+// the main agent answered the last message where GROK_ANSWERED is yes, and a memory
+// capture still to settle where GROK_CAPTURING is.
+func grokLeftAShell(t *testing.T) (p Paths, runtime string) {
+	t.Helper()
+	p, runtime = museScriptHome(t, nil), t.TempDir()
+	stdout, node := Grok{}.Output(p).Stdout, filepath.Join(runtime, "build", "node", "bin", "node")
+	for _, dir := range []string{filepath.Dir(stdout), filepath.Dir(node)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(stdout, []byte(`{"type":"BackgroundTaskStarted"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeHostProgram(t, node, []byte("#!/bin/sh\n[ \"$3\" != capturing ] || { [ \"$GROK_CAPTURING\" = yes ] && echo j1; exit; }\n"+
+		"[ \"$GROK_ANSWERED\" = yes ]\n"), 0o700)
+	return p, runtime
+}
+
+// AN ANSWERED GROK RUN IS OVER ONCE THE TURN ITS HOOK LET GO FOR NEVER CAME: the hook
+// returned for a turn Grok was to open itself, its beat standing from then on, so with no
+// such turn nobody holds the agent's rest or asks what becomes of the shell beside it. Its
+// last turn's end stands [grokOpensWithin] looks first, and a turn that did open starts
+// them anew. A line of another session's, or of an earlier run's, is none of its turns.
+//
+// Mutations, each red: a beat that holds a turn that never came; over at the first look; a
+// count no turn starts anew; a turn under way taken for one that ended.
+func TestAnAnsweredGrokRunIsOverOnceTheTurnItWasLetGoForNeverCame(t *testing.T) {
+	t.Parallel()
+	p, runtime := grokLeftAShell(t)
+	line := func(session, turn, word string) string {
+		return fmt.Sprintf(`{"sid":%q,"msg":"agent-host live turn %s","ctx":{"turn_id":%q,"outcome":"Completed"}}`, session, word, turn)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.GrokLog()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.GrokLog(), []byte(line("s", "earlier", "settled")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.HoldBeat(), []byte(strconv.Itoa(os.Getpid())+" 0a1b2c3d4e5f6789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := func(text string) string {
+		return "printf '%s\\n' " + shellword.Quote(text) + " >> " + shellword.Quote(p.GrokLog()) + "\n"
+	}
+	most := grokOpensWithin
+	script := "GROK_AGENT_HOST_RUNTIME_DIR=" + shellword.Quote(runtime) + "; GROK_ANSWERED=yes; export GROK_ANSWERED; s=s\n" +
+		sinceShell(openCodeClock) + "grokagents() { :; }\n" + grokTurns(p) +
+		"looks() { zn=$1; while [ \"$zn\" -gt 0 ]; do zn=$((zn - 1)); if " + grokOver(p) +
+		"; then zw=over; else zw=held; fi; done; printf '%s ' \"$zw\"; }\n" +
+		fmt.Sprintf("looks %d\n", most+1) + // no turn of this run's yet
+		logs(line("s", "one", "started")) + fmt.Sprintf("looks %d\n", most+1) +
+		logs(line("s", "one", "settled")) + logs(line("other", "two", "started")) + fmt.Sprintf("looks %d\nlooks 1\n", most-1) +
+		logs(line("s", "three", "started")) + "looks 1\n" +
+		logs(line("s", "three", "settled")) + fmt.Sprintf("looks %d\nlooks 1\n", most-1)
+	if got, want := strings.TrimSpace(string(runSh(t, script))), "held held held over held held over"; got != want {
+		t.Errorf("the run is %q, want %q: before its first turn, in it, %d looks past it, one more, in the next, %d looks "+
+			"past that, one more", got, want, most-1, most-1)
 	}
 }
 
@@ -385,9 +436,12 @@ func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	}
 	grok := grokHooks(paths, false, false, true, 30, nil)
 	has(t, "Grok", grok, "-limit 30", "-daemon-start "+paths.GrokDaemonStart(), "-daemon-logs "+paths.GrokDaemonLogs(), "-home "+paths.Home)
-	if strings.Contains(grokHooks(paths, false, false, true, 0, nil), "-limit") {
+	uncapped := grokHooks(paths, false, false, true, 0, nil)
+	if strings.Contains(uncapped, "-limit") {
 		t.Error("an uncapped Grok run's hook reports a cap")
 	}
+	has(t, "an uncapped Grok", uncapped, "-log "+paths.GrokLog(), "-daemon-start "+paths.GrokDaemonStart(),
+		"-stream "+Grok{}.Output(paths).Stdout)
 	req := sandbox.RunRequest{Hold: "https://engine.example.com/hold", Limits: sandbox.Limits{MaxTurns: 30}}
 	has(t, "Muse", strings.Join(museAsks(req, paths), " "), "-limit 30", "-children "+paths.MuseChildRecords(),
 		"-pointer "+paths.CountRecord())

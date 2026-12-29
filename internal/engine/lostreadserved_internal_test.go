@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
+	"github.com/crewlet/crewlet/internal/words"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -159,7 +160,8 @@ func generations(e *Engine) map[string]uint32 {
 }
 
 // answersBeside holds e, which lacks what it had read of stream, to asking once: its texts send nobody back to the
-// database that was moved aside, the verb refuses without the flag, and with it opens nothing while other serves.
+// database that was moved aside, the verb refuses without the flag, and with it opens nothing while other serves. Until
+// then its own removal has it answer first, and another's counts it for none that has all of the log.
 func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	t.Helper()
 	var running *runningLog
@@ -190,6 +192,8 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	if err != nil || view.Case != statelog.ReanchorServed || view.Splitting != "" {
 		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorServed)
 	}
+	countsAsHolder(t, e, other, running, false)
+	keepsWhatItRead(t, e, stream, true)
 	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
 	before := running.runner.Committed()
 	_, err = e.Reanchor(t.Context(), ask)
@@ -205,6 +209,45 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 	}
 	if again := running.runner.LostRead(); again != nil {
 		t.Fatalf("answered, it asks %+v", again)
+	}
+	e.core.Load().log.publishPositions(t.Context())
+	countsAsHolder(t, e, other, running, true)
+	keepsWhatItRead(t, e, stream, false)
+}
+
+// countsAsHolder holds e to whether it is among those that have all of running's log, by which another node may be
+// removed: not while it asks what became of more that it had read, whoever else serves the log, and once it is answered.
+func countsAsHolder(t *testing.T, e *Engine, other string, running *runningLog, counts bool) {
+	t.Helper()
+	rows, err := e.core.Load().log.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range e.holdersOfData(t.Context(), rows) {
+		if on.log == running.domain.Name() && (on.unread != nil || on.nodes[e.id] != counts || !on.nodes[other]) {
+			t.Errorf("those with all of %s are %v (%v), want %s, and %s: %v", running.spec.Name, on.nodes, on.unread, other, e.id, counts)
+		}
+	}
+}
+
+// keepsWhatItRead holds e to whether its own removal is told that it had read more of stream than that holds: while it
+// asks, when it doesn't go down for good either, and no more once it is answered.
+func keepsWhatItRead(t *testing.T, e *Engine, stream string, keeps bool) {
+	t.Helper()
+	rows, err := e.core.Load().log.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	more := e.readMoreOf(t.Context(), rows, []string{e.id})[e.id]
+	if more.unread != nil || strings.Contains(more.clause(len(more.logs)), stream+" up to record ") != keeps {
+		t.Errorf("its removal is told %+v, want %s among it: %v", more, stream, keeps)
+	}
+	if !keeps {
+		return
+	}
+	still, held := errors.AsType[*stillKeeps](e.keepsNothing(t.Context()))
+	if !held || !strings.HasPrefix(still.what, "it had read ") || !strings.Contains(still.what, stream+" up to record ") {
+		t.Errorf("as it goes for good it is held by %v, want what it had read of %s", still, stream)
 	}
 }
 
@@ -320,8 +363,7 @@ func failsToAnswer(t *testing.T, e *Engine, stream string) Reanchored {
 // A NODE TOLD TO MOVE ITS ROWS ASIDE GOES ON WITH ONE ANSWER, and the node that serves the log never stops: no
 // generation is opened that nobody needs. Here the other node wrote on past what this one had read, so the log diverged.
 //
-// Mutations: open the next generation all the same; count a node that asks itself as serving; keep the word in the row
-// or in the own database; let the older snapshot ask again.
+// Mutations: open the next generation all the same; count a node that asks itself as serving; keep the word in the row.
 func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 	t.Parallel()
 	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
@@ -532,7 +574,8 @@ func domainOn(t *testing.T, stream string) statelog.Domain {
 // chosen one had nothing to re-anchor on, and one answer there leaves the chosen one serving.
 //
 // Mutations: open the next generation all the same; refuse because another log was re-anchored elsewhere; go on where the
-// node's own database didn't take the answer; have a row say that nothing is asked before that is settled, or write none.
+// node's own database didn't take the answer; have a row say that nothing is asked before that is settled, or write none; keep
+// what was given up as read in the own database, or don't mark it there, so that the older snapshot asks again.
 func TestOneNodeChosenForARestoreIsNeverStoppedByTheOther(t *testing.T) {
 	t.Parallel()
 	identity := iamdomain.Domain{}.Stream().Name
@@ -794,11 +837,132 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 			gone && read.Seq != c.stood.Seq || len(past) > 1 {
 			t.Errorf("where %s its eviction gives up %+v by a report of %s (%v), want something: %v", name, past, report, err, c.gone)
 		}
+		// Its removal says the same, unless an eviction gave that up before.
+		rows, err := s.fleet.Positions(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []words.Said
+		if c.gone {
+			want = []words.Said{words.Said(fmt.Sprintf("%s up to record %d of generation 0", tracker.spec.Name, c.stood.Seq))}
+		}
+		gone := logEvictions{tracker.domain.Name(): {"node-gone": true}}
+		if more := s.ReadMore(t.Context(), rows, logEvictions{}, []string{"node-gone"}); len(more) != 1 || !slices.Equal(more["node-gone"].logs, want) ||
+			more["node-gone"].unread != nil {
+			t.Errorf("where %s its removal is told %+v, want %v", name, more, want)
+		}
+		if more := s.ReadMore(t.Context(), rows, gone, []string{"node-gone"}); len(more["node-gone"].logs) > 0 || more["node-gone"].unread != nil {
+			t.Errorf("where %s, and an eviction gave it up, its removal is told %+v", name, more)
+		}
+		if loses, what := losesOnceDown(t, e, "node-gone"); (loses == coord.LosesCopies) != c.gone || (len(what) > 0) != c.gone {
+			t.Errorf("where %s its removal, once it is down, loses %q: %q, want something: %v", name, loses, what, c.gone)
+		}
+	}
+	// One that never had the company's data has nothing to lose, though the fleet knows it by another record.
+	if err := s.fleet.PutCaptureStamp(t.Context(), coord.CaptureStampRecord{NodeID: "node-seats", CaptureStampVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if loses, what := losesOnceDown(t, e, "node-seats"); loses != "" || len(what) > 0 {
+		t.Errorf("the removal of a node without the company's data loses %q: %q", loses, what)
 	}
 	// NO ROW IS NO WORD, never that nothing was read.
 	if past, report, err := s.readPast(t.Context(), "node-unheard-of"); err != nil || !report.IsZero() || len(past) > 0 {
 		t.Errorf("a node with no row had read %+v by a report of %s (%v), want no report", past, report, err)
 	}
+}
+
+// WHAT A REANCHOR DECIDED IS NAMED TO NOBODY AGAIN, by the eviction or the removal of a node from before it: whoever opened
+// the generation asked about it then, and nothing answers it now. That node is told the same of itself. What was read in the
+// generation that is open, or in a later one, is named, and so is what it had read of a log that nobody re-anchored.
+//
+// Mutations: name what stood in an earlier generation; pass over what stood in this one; judge by this node's rows alone;
+// name what was read of the log before this one.
+func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
+	t.Parallel()
+	n, a, _ := oneChosen(t)
+	s := a.core.Load().log
+	tracker := s.Domain(worklet.Domain{}.Name())
+	live, end := tracker.runner.KeyedTo(), tracker.runner.Committed().Seq
+	// IT ASKS, and its row names no record that is missing: that it asks is enough.
+	//
+	// Mutations: go by what the row names alone; take one that asks nothing for one that does.
+	for name, stood := range map[string]coord.StoodIn{
+		"nobody can say how far":            {},
+		"a record that the log still holds": {StreamCreatedAt: live, Generation: 1, Seq: end, StoredAt: tracker.runner.Stance().StoredAt},
+	} {
+		for _, asks := range []bool{true, false} {
+			more := s.ReadMore(t.Context(), []coord.NodePositions{{NodeID: "node-asks", Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {
+				StreamCreatedAt: live, Generation: 1, Seq: end, Stood: stood, Asks: &asks}}}}, logEvictions{}, []string{"node-asks"})["node-asks"]
+			want := ""
+			if asks {
+				want = "it asks what becomes of what it had read of " + tracker.spec.Name
+			}
+			if said := more.clause(1); more.unread != nil || said != want {
+				t.Errorf("%s, asking %v: its removal says %q (%v), want %q", name, asks, said, more.unread, want)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		created    time.Time
+		generation uint32
+		named      bool
+	}{
+		"before the reanchor":           {live, 0, false},
+		"on a log before this one":      {live.Add(-time.Hour), 0, false},
+		"in the generation that's open": {live, 1, true},
+		"in a later one":                {live, 2, true},
+	} {
+		stood := coord.StoodIn{StreamCreatedAt: c.created, Generation: c.generation, Seq: end + 9, StoredAt: live.Add(time.Minute)}
+		if err := s.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone", Domains: map[string]coord.DomainPosition{
+			tracker.domain.Name(): {StreamCreatedAt: c.created, Generation: c.generation, Seq: 1, Stood: stood}}}); err != nil {
+			t.Fatal(err)
+		}
+		past, _, err := s.readPast(t.Context(), "node-gone")
+		if _, named := past[tracker.domain.Name()]; err != nil || named != c.named {
+			t.Errorf("what it had read %s: its eviction gives up %+v (%v), want it named: %v", name, past, err, c.named)
+		}
+		if loses, what := losesOnceDown(t, a, "node-gone"); (loses == coord.LosesCopies) != c.named {
+			t.Errorf("what it had read %s: its removal loses %q: %q, want it named: %v", name, loses, what, c.named)
+		}
+	}
+	// THE OTHER NODE RUNS ON ITS ROWS FROM BEFORE, which hold what no log does.
+	b, _ := bootPresent(t, &n.node, n.cfg)
+	bs := b.core.Load().log
+	waitUntil(t, 30*time.Second, "the node to find its tracker re-anchored", func() bool {
+		bs.publishPositions(t.Context())
+		return errors.Is(bs.Domain(worklet.Domain{}.Name()).runner.StreamIdentity(), statelog.ErrGenerationPassed)
+	})
+	rows, err := s.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, judge := range []*Engine{a, b} {
+		more := judge.readMoreOf(t.Context(), rows, []string{b.id})[b.id]
+		if said := more.clause(len(more.logs)); more.unread != nil || strings.Contains(said, tracker.spec.Name+" ") ||
+			!strings.Contains(said, iamdomain.Domain{}.Stream().Name+" up to record ") {
+			t.Errorf("%s says of the removal of %s: %q (%v), want the identity log alone, which nobody re-anchored", judge.id, b.id,
+				said, more.unread)
+		}
+	}
+}
+
+// losesOnceDown is what the company loses by the removal of node, which is down, as e judges it: by which word it goes all
+// the same, "" where it needs none.
+func losesOnceDown(t *testing.T, e *Engine, node string) (coord.RemovalLoss, []words.Said) {
+	t.Helper()
+	fleet, err := e.fleetSight(t.Context())
+	if err == nil {
+		err = e.copiesOn(t.Context(), fleet, node)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := fleet.of(node, nil)
+	if n.there() || !n.heardOf() {
+		t.Fatalf("%s runs: %v, and was heard of: %v, want one that is down", node, n.there(), n.heardOf())
+	}
+	loss, what, _ := n.loses(coord.NodeRemoval{Node: node}, map[string]bool{node: true})
+	return loss, what
 }
 
 // WHAT A NODE READ AFTER IT WAS EVICTED NOBODY GAVE UP: it was taken back since, or read on as an evicted node does. So it
@@ -1697,29 +1861,36 @@ func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
 	}
 }
 
-// AN EVICTION THAT ONLY THE LOG HOLDS gives up what the node had read as one in its rows does: a node judges what it had
-// read as it starts, before its rows have come to that eviction.
+// AN EVICTION THAT ONLY THE LOG HOLDS gives up what the node had read as one in its rows does: a node judges that as it
+// starts, before its loop has come to the eviction. Asked until then, its operator is told to re-anchor for nothing.
 //
 // Mutation: go by the evictions that the rows hold alone.
 func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 	t.Parallel()
-	identity := iamdomain.Domain{}
-	n := readsPastACopy(t, "read-before-the-restore")
-	n.brokerBack(t)
-	n.together(t)
-	a, _ := bootPresent(t, &n.aged, n.cfg)
-	quietRetention(t, a)
-	servesEveryLog(t, "the other node", a)
-	n.readEarlier(t, a, identity, time.Minute)
-	if res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, Force: true,
-		OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator}); err != nil || !res.Complete() {
-		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+	n := beforeACopy(t)
+	e, _ := bootNode(t, &n.node, n.cfg)
+	s, tracker := e.core.Load().log, e.core.Load().log.Domain(worklet.Domain{}.Name())
+	waitApplied(t, tracker)
+	s.haltAppliers()
+	at := tracker.runner.Committed().Seq
+	had := statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: coord.StoodIn{StreamCreatedAt: tracker.runner.KeyedTo(),
+		Seq: at + 9, StoredAt: time.Now().Add(-time.Hour)}}
+	asks := func() *statelog.LostRead {
+		t.Helper()
+		if err := s.judgeRead(t.Context(), tracker.domain, tracker.runner, tracker.log, []statelog.KnownRead{had}); err != nil {
+			t.Fatal(err)
+		}
+		return tracker.runner.LostRead()
 	}
-	n.drops(t, false)
-	b, _ := bootPresent(t, &n.node, n.cfg)
-	quietRetention(t, b)
-	if lost := b.core.Load().log.Domain(identity.Name()).runner.LostRead(); lost != nil {
-		t.Fatalf("evicted since, it asks %+v", lost)
+	if asks() == nil {
+		t.Fatal("it asks nothing about a record that neither its rows nor the log hold, so nothing was staged")
+	}
+	evicted := appendEviction(t, tracker, "op-evict", n.node.Node.ID)
+	if lost := asks(); lost != nil {
+		t.Errorf("evicted since, it asks %+v", lost)
+	}
+	if now := tracker.runner.Committed().Seq; now >= evicted {
+		t.Fatalf("its rows reach %d and hold the eviction at %d, which isn't this case", now, evicted)
 	}
 }
 

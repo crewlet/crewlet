@@ -427,6 +427,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 			return map[string]int{"a stream made now": made.Stream.Replicas}, nil
 		}, "set the fleet to that many (`crewlet fleet set stream.replicas=%[1]d`), or take stream.sync out of this node's file")
 	}
+	asksToJoin(b, &cfg)
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding
@@ -642,8 +643,8 @@ func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 type ObjectStoreMismatchError struct {
 	// Configured is the identity this node's store.objects names.
 	Configured string
-	// Fleet is the identity the fleet recorded when its first node opened a
-	// store ([coord.Fleet.AgreeObjectBackend]).
+	// Fleet is the identity of the one that the fleet's record names
+	// ([coord.ObjectBackends]).
 	Fleet string
 }
 
@@ -669,12 +670,20 @@ func (e *ObjectStoreMismatchError) Error() string {
 func openObjects(ctx context.Context, b *config.Bootstrap, out *Backends, js natsjs.JetStream, rec *metrics.Recorder) error {
 	objects := b.Store.Objects
 	identity := objects.Identity()
-	agreed, err := out.Fleet.AgreeObjectBackend(ctx, identity)
+	held, err := agreeObjects(ctx, out.Fleet, objects)
+	var in config.StoreObjects
+	if err == nil {
+		in, err = storeObjectsOf(held.In)
+	}
 	if err != nil {
 		return fmt.Errorf("engine: check store.objects against the fleet's object store: %w", err)
 	}
-	if agreed != identity {
+	if agreed := in.Identity(); agreed != identity {
 		return &ObjectStoreMismatchError{Configured: identity, Fleet: agreed}
+	}
+	if len(held.Named()) > 1 {
+		return errors.New("engine: the company's files are being moved from one object store to another, which this " +
+			"build knows nothing of. Run this node on the build that the others run")
 	}
 	out.objectsIdentity = identity
 	switch objects.BackendOrDefault() {
@@ -908,15 +917,9 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		return out, q.Conn(), nil
 	}
 
-	server, err := jetstream.StartServer(ctx, cfg)
+	server, q, err := jetstream.Join(ctx, cfg, func(began *jetstream.Server) { began.OnPeerRefused(countRefusals(rec)) }, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("engine: stream: %w", err)
-	}
-	server.OnPeerRefused(countRefusals(rec))
-	q, err := server.Client(ctx, opts...)
-	if err != nil {
-		server.Shutdown()
-		return nil, nil, fmt.Errorf("engine: stream client: %w", err)
 	}
 	q.OnFeedGap(countFeedGaps(rec))
 	q.OnFeedRestart(countFeedRestarts(rec))

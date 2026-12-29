@@ -149,8 +149,9 @@ const (
 	// launch-node watch, the integration reconcile, the atlas collect duty,
 	// the atlas wake duty, the state logs' trim, the identity sweep, the
 	// object store's collector, the storage count, the fleet settings duty,
-	// the trash reaper, Chatlet's message horizon, the code-retention duty,
-	// the box meter, the machine history and the delegated decisions sweep.
+	// the node removals, the trash reaper, Chatlet's message horizon, the
+	// code-retention duty, the box meter, the machine history and the
+	// delegated decisions sweep.
 	// Exactly one node does each at a time; a fleet with none of these does
 	// none of them.
 	RoleWorkers NodeRole = "workers"
@@ -242,6 +243,9 @@ func (s RoleSet) Equal(other RoleSet) bool {
 
 // String renders the set for logs.
 func (s RoleSet) String() string { return strings.Join(s.Names(), ",") }
+
+// RolesOf reads what [RoleSet.String] wrote of a peer, by the rules of its presence ([FromMeta]).
+func RolesOf(list string) RoleSet { return rolesFromMeta(strings.Split(list, ",")) }
 
 // ParseRoles coerces role names from config, defaulting to every role.
 //

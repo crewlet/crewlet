@@ -21,7 +21,7 @@ import type { IntegrationsAnswer, ReconcileFinding } from "~/contract/integratio
 import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
-import { googleCloudAnswer } from "./access/fixtures.ts";
+import { sshAnswer } from "./access/fixtures.ts";
 import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
@@ -38,16 +38,18 @@ class InertWebSocket {
   close(): void {}
 }
 
-const expiring = "The Meta Ads Manager key expires in 3 days.";
+const expiring = "The Acme Ads key expires in 3 days.";
 
 /**
- * Meta Ads Manager connected with its admin token about to lapse, Google Cloud connected and
+ * Acme Ads connected with its admin token about to lapse, SSH connected and
  * working, Confluence connected without Jira, and everything else not in use.
  */
 const answer: IntegrationsAnswer = {
   integrations: [
     {
-      key: "meta_ads",
+      key: "acme_ads",
+      module: "acme_ads",
+      title: "Acme Ads",
       configured: true,
       inbound: 4,
       reconcile: {
@@ -63,21 +65,21 @@ const answer: IntegrationsAnswer = {
         ],
       },
     },
-    { key: "google_cloud", configured: true, inbound: 0, reconcile: { phase: "ready" } },
+    { key: "ssh", configured: true, inbound: 0, reconcile: { phase: "ready" } },
     { key: "confluence", configured: true, inbound: 2, reconcile: { phase: "ready" } },
   ],
   tools: [
     {
-      key: "meta_ads",
-      surfaces: ["meta_ads"],
+      key: "acme_ads",
+      surfaces: ["acme_ads"],
       state: "attention",
       label: "Credential expiring",
       reason: expiring,
-      surface: "meta_ads",
+      surface: "acme_ads",
     },
     {
-      key: "google_cloud",
-      surfaces: ["google_cloud"],
+      key: "ssh",
+      surfaces: ["ssh"],
       state: "connected",
       label: "Connected",
       reason: "",
@@ -89,13 +91,6 @@ const answer: IntegrationsAnswer = {
       label: "Connected",
       reason: "",
     },
-    ...["google_cloud", "ssh"].map((key) => ({
-      key,
-      surfaces: [key],
-      state: "not_in_use" as const,
-      label: "Not in use",
-      reason: "",
-    })),
   ],
   traffic_known: true,
   traffic_since: null,
@@ -124,10 +119,14 @@ function tool(key: string, configured = false): SetupToolState {
 
 const listing = {
   tools: [
-    { ...tool("meta_ads", true), can_provision: true },
-    tool("google_cloud", true),
+    {
+      ...tool("acme_ads", true),
+      can_provision: true,
+      module: { name: "acme_ads", version: "1.0.0", title: "Acme Ads", category: "advertising" },
+    },
+    tool("ssh", true),
     tool("confluence", true),
-    ...["atlassian", "jira", "google_cloud", "ssh"].map((k) => tool(k)),
+    ...["atlassian", "jira"].map((k) => tool(k)),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -202,6 +201,7 @@ function mount(
       const method = (init?.method ?? "GET").toUpperCase();
       fetched.push(method === "GET" ? path : `${method} ${path}`);
       if (path === "/setup/integrations") return engineJson(setup.body, setup.status);
+      if (path === "/modules") return engineJson({ modules: [] }, 200);
       // AN APP'S AGENTS, as the access route answers them: nobody on it yet.
       const access = /^\/setup\/integrations\/([^/]+)\/access$/.exec(path);
       if (access && method === "GET") {
@@ -257,15 +257,28 @@ function mount(
   return { asked, fetched };
 }
 
-/** The integrations answer with these findings on Google Cloud. */
-function googleCloudFinding(...findings: ReconcileFinding[]): IntegrationsAnswer {
+/** The integrations answer with these findings on SSH. */
+function sshFinding(...findings: ReconcileFinding[]): IntegrationsAnswer {
   return {
     ...answer,
     integrations: answer.integrations.map((row) =>
-      row.key === "google_cloud" ? { ...row, reconcile: { phase: "ready", findings } } : row,
+      row.key === "ssh" ? { ...row, reconcile: { phase: "ready", findings } } : row,
     ),
   };
 }
+
+/** The company before it connects SSH: the integrations answer, and the setup listing. */
+const noSSH: { integrations: IntegrationsAnswer } = {
+  integrations: {
+    ...answer,
+    integrations: answer.integrations.filter((row) => row.key !== "ssh"),
+    tools: (answer.tools ?? []).filter((t) => t.key !== "ssh"),
+  },
+};
+const noSSHListing = {
+  ...listing,
+  tools: listing.tools.map((t) => (t.key === "ssh" ? tool("ssh") : t)),
+} as SetupListing;
 
 /** One finding, a note unless `phase` says otherwise. */
 function finding(kind: string, subject: string, detail: string, phase = "ready"): ReconcileFinding {
@@ -321,9 +334,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)"]],
-    ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
-    ["Mobile apps", ["Google Play"]],
-    ["Advertising", ["Meta Ads Manager"]],
+    ["Cloud and Infrastructure", ["SSH"]],
   ]);
 });
 
@@ -331,7 +342,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
 // the list has no line for Jira, nor for an app nobody connected: those are in
 // the store. Mutation: draw every line for an Admin and SSH is back.
 test("each line carries its own state, and a product only its own", async () => {
-  mount(ADMIN);
+  mount(ADMIN, undefined, BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
   expect((await line(/Confluence/)).textContent).toContain("Connected");
   const nav = screen.getByRole("navigation", { name: "Integrations" });
   expect(within(nav).queryByRole("link", { name: /^Jira/ })).toBeNull();
@@ -339,7 +350,7 @@ test("each line carries its own state, and a product only its own", async () => 
   expect(screen.getByRole("link", { name: "Add integration" }).getAttribute("href")).toBe(
     "#/company/integrations/store",
   );
-  expect((await line(/Meta Ads Manager/)).textContent).toContain("Needs attention");
+  expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
   expect((await line(/Worklet/)).textContent).toContain("In use");
   expect((await line(/Chatlet/)).textContent).toContain("In use");
 });
@@ -348,7 +359,7 @@ test("each line carries its own state, and a product only its own", async () => 
 // (the relay and Atlassian select Jira's line) or a service.
 test("an address selects its line, Atlassian and its relay on Jira's", async () => {
   for (const [kind, name] of [
-    ["meta_ads", /Meta Ads Manager/],
+    ["ssh", /SSH/],
     ["atlassian", /^Jira/],
     ["forge", /^Jira/],
     ["confluence", /Confluence/],
@@ -368,9 +379,9 @@ test("the summary lists what needs a look and links to each app", async () => {
   mount(ADMIN);
   expect(await screen.findByText(expiring)).toBeTruthy();
   const tile = screen.getByText(expiring).closest(".int-issue") as HTMLElement;
-  const open = within(tile).getByRole("link", { name: "Replace key Meta Ads Manager" });
+  const open = within(tile).getByRole("link", { name: "Replace key Acme Ads" });
   expect(open.textContent).toBe("Replace key");
-  expect(open.getAttribute("href")).toBe("#/company/integrations/meta_ads?edit=key");
+  expect(open.getAttribute("href")).toBe("#/company/integrations/acme_ads?edit=key");
 });
 
 // ON A PHONE THE BARE ADDRESS LEADS WITH WHAT NEEDS A LOOK, then the
@@ -458,11 +469,11 @@ test("an integration whose every product a Crewlet service holds says so and off
 // attributes are written again on each re-read.
 test("a re-read of an unchanged reading draws no row of the agents again", async () => {
   // THE SAME READING EACH TIME, as a new object: the fixture's times are relative.
-  const reading = googleCloudAnswer();
-  const { fetched } = mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+  const reading = sshAnswer();
+  const { fetched } = mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
     access: () => structuredClone(reading),
   });
-  await screen.findByRole("switch", { name: "SRE on Google Cloud" });
+  await screen.findByRole("switch", { name: "SRE on SSH" });
   await settled(() => fetched.length);
   const writes: MutationRecord[] = [];
   const observer = new MutationObserver((records) => writes.push(...records));
@@ -478,7 +489,7 @@ test("a re-read of an unchanged reading draws no row of the agents again", async
 // THE HOME IS WHAT IS IN USE: the connected apps (Confluence as its own
 // product) and the services the company runs, each a compact card with its
 // state and one action; an app nobody connected is the list's alone.
-// Mutation: list every catalogue entry and SSH appears.
+// Mutation: list every catalogue entry and Jira appears.
 test("the home shows only what is in use, each a compact card with one action", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
@@ -489,18 +500,16 @@ test("the home shows only what is in use, each a compact card with one action", 
     "Doclet",
     "Confluence",
     "Gitlet",
-    "Google Cloud",
-    "Meta Ads Manager",
+    "SSH",
+    "Acme Ads",
   ]);
   for (const card of inUse.querySelectorAll(".crewlet-catalog-tile")) {
     expect(card.className).toContain("crewlet-catalog-tile--compact");
   }
-  const ads = within(inUse)
-    .getByRole("link", { name: "Meta Ads Manager" })
-    .closest("li") as HTMLElement;
-  expect(
-    within(ads).getByRole("link", { name: "Replace key Meta Ads Manager" }).getAttribute("href"),
-  ).toBe("#/company/integrations/meta_ads?edit=key");
+  const ads = within(inUse).getByRole("link", { name: "Acme Ads" }).closest("li") as HTMLElement;
+  expect(within(ads).getByRole("link", { name: "Replace key Acme Ads" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_ads?edit=key",
+  );
   // THE COUNT BESIDE IN USE is of every card under it, the services included.
   expect(within(inUse).getAllByRole("heading")[0]!.textContent).toBe("In use 7");
 });
@@ -512,14 +521,14 @@ test("the home shows only what is in use, each a compact card with one action", 
 test("a service's state and an app's are drawn the same way, tile and row", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
-  for (const name of ["Worklet", "Google Cloud"]) {
+  for (const name of ["Worklet", "SSH"]) {
     const card = within(inUse).getByRole("link", { name }).closest(".crewlet-catalog-tile")!;
     const state = card.querySelector(".crewlet-catalog-tile__status")!;
     expect(state.querySelector(".crewlet-status-dot"), name).toBeTruthy();
     expect(card.querySelector(".crewlet-tag"), name).toBeNull();
   }
   expect(inUse.querySelector(".crewlet-catalog-tile__status")?.textContent?.trim()).toBe("In use");
-  for (const name of [/Worklet/, /Google Cloud/]) {
+  for (const name of [/Worklet/, /SSH/]) {
     const row = await line(name);
     expect(row.querySelector(".crewlet-status-dot"), String(name)).toBeTruthy();
     expect(row.querySelector(".crewlet-tag"), String(name)).toBeNull();
@@ -527,7 +536,7 @@ test("a service's state and an app's are drawn the same way, tile and row", asyn
 });
 
 // EVERY CARD'S ACTION NAMES ITS CARD: a reader listing the links in In use
-// meets "Open Worklet" and "Replace key Meta Ads Manager", never a column of
+// meets "Open Worklet" and "Replace key Acme Ads", never a column of
 // "Open". Mutation: drop the action's aria-label and the names repeat.
 test("each card's action is named for its app, and no two share a name", async () => {
   mount(ADMIN);
@@ -548,15 +557,13 @@ test("each card's action is named for its app, and no two share a name", async (
 // A FIX LANDS ON ITS FORM'S OWN ADDRESS, which stays: a reload or a copied
 // link opens the same form, inside the Settings tab under the page's header.
 test("an address naming a form opens it in place, and keeps it", async () => {
-  location.hash = "#/company/integrations/meta_ads?edit=key";
+  location.hash = "#/company/integrations/acme_ads?edit=key";
   mount(ADMIN, ROUTED);
-  expect(
-    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
-  ).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
+  expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Acme Ads" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
   await settled();
-  expect(location.hash).toBe("#/company/integrations/meta_ads?edit=key");
+  expect(location.hash).toBe("#/company/integrations/acme_ads?edit=key");
 });
 
 // A FIX FOLLOWED FROM THE HOME OPENS ITS FORM: the page stays mounted while
@@ -564,44 +571,38 @@ test("an address naming a form opens it in place, and keeps it", async () => {
 test("a fix followed from the home opens its form on the app's page", async () => {
   mount(ADMIN, ROUTED);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
-  const ads = within(inUse)
-    .getByRole("link", { name: "Meta Ads Manager" })
-    .closest("li") as HTMLElement;
+  const ads = within(inUse).getByRole("link", { name: "Acme Ads" }).closest("li") as HTMLElement;
   location.hash = within(ads)
     .getByRole("link", { name: /^Replace key/ })
     .getAttribute("href")!;
-  expect(
-    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
-  ).toBeTruthy();
+  expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
 });
 
 // COMING BACK THROUGH THE LIST LANDS ON THE PAGE, not the form: the list links
 // the bare address, which for a working app is its Agents tab.
 test("coming back to an app through the list does not reopen its form", async () => {
-  location.hash = "#/company/integrations/meta_ads?edit=key";
+  location.hash = "#/company/integrations/acme_ads?edit=key";
   mount(ADMIN, ROUTED);
-  expect(
-    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
-  ).toBeTruthy();
-  location.hash = (await line(/Google Cloud/)).getAttribute("href")!;
-  expect(await screen.findByRole("heading", { level: 2, name: "Google Cloud" })).toBeTruthy();
-  location.hash = (await line(/Meta Ads Manager/)).getAttribute("href")!;
-  expect(await screen.findByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
+  expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
+  location.hash = (await line(/SSH/)).getAttribute("href")!;
+  expect(await screen.findByRole("heading", { level: 2, name: "SSH" })).toBeTruthy();
+  location.hash = (await line(/Acme Ads/)).getAttribute("href")!;
+  expect(await screen.findByRole("heading", { level: 2, name: "Acme Ads" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
-  expect(screen.queryByRole("form", { name: "Replace the Meta Ads Manager key" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "Replace the Acme Ads key" })).toBeNull();
 });
 
 // EACH TAB IS AN ADDRESS: a tab pressed is written into the address (so Back,
 // a reload and a copied link land on it), and an address naming a tab opens
 // on it. Mutation: hold the tab in state again and the address never moves.
 test("each tab of an app's page has its own address", async () => {
-  location.hash = "#/company/integrations/meta_ads?tab=activity";
+  location.hash = "#/company/integrations/acme_ads?tab=activity";
   mount(ADMIN, ROUTED);
   expect(await screen.findByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads?tab=settings"));
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/acme_ads?tab=settings"));
   expect(await screen.findByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
-  location.hash = "#/company/integrations/meta_ads?tab=agents";
+  location.hash = "#/company/integrations/acme_ads?tab=agents";
   expect(await screen.findByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
 });
 
@@ -610,70 +611,73 @@ test("each tab of an app's page has its own address", async () => {
 // the tab's read view. Mutation: draw the form in place of the page again and
 // the tabs are gone.
 test("Edit settings opens the form inside the Settings tab, and Cancel returns to it", async () => {
-  location.hash = "#/company/integrations/meta_ads?tab=settings";
+  location.hash = "#/company/integrations/acme_ads?tab=settings";
   mount(ADMIN, ROUTED);
   fireEvent.click(await screen.findByRole("button", { name: "Edit settings" }));
-  expect(await screen.findByRole("form", { name: "Meta Ads Manager settings" })).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
+  expect(await screen.findByRole("form", { name: "Acme Ads settings" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Acme Ads" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/ })).toBeTruthy();
-  expect(location.hash).toBe("#/company/integrations/meta_ads?edit=settings");
+  expect(location.hash).toBe("#/company/integrations/acme_ads?edit=settings");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads?tab=settings"));
-  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/acme_ads?tab=settings"));
+  expect(screen.queryByRole("form", { name: "Acme Ads settings" })).toBeNull();
   expect(await screen.findByRole("button", { name: "Edit settings" })).toBeTruthy();
 });
 
-/** The listing with Meta Ads Manager's own connection set but not finished. */
-const unfinished = {
-  ...listing,
-  tools: listing.tools.map((t) => (t.key === "meta_ads" ? { ...t, satisfied: false } : t)),
-} as unknown as SetupListing;
+/** The listing with `key`'s own connection set but not finished. */
+const unfinished = (key: string) =>
+  ({
+    ...listing,
+    tools: listing.tools.map((t) =>
+      t.key === key ? { ...t, satisfied: false, form_complete: false } : t,
+    ),
+  }) as unknown as SetupListing;
 
 // A SAVE THAT FINISHES THE SETUP LANDS ON AGENTS, decided from the reading that
 // shows the save, never from the one before it, which would open the form again.
 // Mutation: close the form at once on an unfinished connection and the page
 // lands back on the form.
 test("saving the last answer of an unfinished connection lands on Agents", async () => {
-  location.hash = "#/company/integrations/meta_ads";
+  location.hash = "#/company/integrations/ssh";
   // THE READ AFTER THE SAVE STILL PREDATES IT, as an engine's may; the next has it.
   let after = -1;
   const setup = {
     status: 200,
     get body(): unknown {
-      if (after < 0) return unfinished;
-      return after++ === 0 ? unfinished : listing;
+      if (after < 0) return unfinished("ssh");
+      return after++ === 0 ? unfinished("ssh") : listing;
     },
   };
   mount(ADMIN, ROUTED, BUILT_IN, setup);
-  const form = await screen.findByRole("form", { name: "Meta Ads Manager settings" });
+  const form = await screen.findByRole("form", { name: "SSH settings" });
   fireEvent.change(within(form).getByLabelText(/Admin token/), { target: { value: "glpat-new" } });
   after = 0;
   fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads"));
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/ssh"));
   expect(await screen.findByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
-  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "SSH settings" })).toBeNull();
 });
 
 // AN UNFINISHED CONNECTION LEADS WITH ITS SETUP: the bare address opens the
 // form (written into the address), and its Agents tab says what is next
 // rather than offering agents it cannot give access to yet.
 test("an unfinished connection opens on its form, and its Agents tab leads with the next step", async () => {
-  location.hash = "#/company/integrations/meta_ads";
-  mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: unfinished });
-  expect(await screen.findByRole("form", { name: "Meta Ads Manager settings" })).toBeTruthy();
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads?edit=settings"));
-  location.hash = "#/company/integrations/meta_ads?tab=agents";
-  expect(await screen.findByText("Finish setting up Meta Ads Manager")).toBeTruthy();
-  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
+  location.hash = "#/company/integrations/acme_ads";
+  mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: unfinished("acme_ads") });
+  expect(await screen.findByRole("form", { name: "Acme Ads settings" })).toBeTruthy();
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/acme_ads?edit=settings"));
+  location.hash = "#/company/integrations/acme_ads?tab=agents";
+  expect(await screen.findByText("Finish setting up Acme Ads")).toBeTruthy();
+  expect(screen.queryByRole("form", { name: "Acme Ads settings" })).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
 });
 
-/** Meta Ads Manager connected, with one agent turned on and waiting on a step of its own. */
+/** Acme Ads connected, with one agent turned on and waiting on a step of its own. */
 const waitingAgent = {
   ...listing,
   tools: listing.tools.map((t) =>
-    t.key === "meta_ads"
+    t.key === "acme_ads"
       ? {
           ...t,
           agents_waiting: ["sre-lead"],
@@ -697,16 +701,16 @@ const waitingAgent = {
 // Mutation: read a waiting agent as an unfinished connection and the form
 // opens, the callout says "Finish setting up" and the table goes.
 test("a working connection with an agent waiting lists its agents and counts the one waiting", async () => {
-  location.hash = "#/company/integrations/meta_ads";
+  location.hash = "#/company/integrations/acme_ads";
   mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: waitingAgent }, undefined, {
-    access: () => googleCloudAnswer(),
+    access: () => sshAnswer(),
   });
-  expect(await screen.findByText("1 agent can't act on Meta Ads Manager yet")).toBeTruthy();
+  expect(await screen.findByText("1 agent can't act on Acme Ads yet")).toBeTruthy();
   expect(screen.getByText(/SRE Lead has a step left, on its row below/)).toBeTruthy();
   expect(await screen.findByRole("table")).toBeTruthy();
-  expect(screen.queryByText("Finish setting up Meta Ads Manager")).toBeNull();
-  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
-  expect(location.hash).toBe("#/company/integrations/meta_ads");
+  expect(screen.queryByText("Finish setting up Acme Ads")).toBeNull();
+  expect(screen.queryByRole("form", { name: "Acme Ads settings" })).toBeNull();
+  expect(location.hash).toBe("#/company/integrations/acme_ads");
 });
 
 // A HOME WITH NOTHING IN USE says so and points at the list.
@@ -720,30 +724,28 @@ test("a company with nothing in use is told to pick from the list", async () => 
 // asks for. Replace key opens the settings form in place inside the Settings
 // tab, saying why, with the header, the tabs and the directory still there.
 test("an app's page offers Replace key, which opens its form in the Settings tab", async () => {
-  location.hash = "#/company/integrations/meta_ads";
+  location.hash = "#/company/integrations/acme_ads";
   mount(ADMIN, ROUTED);
-  expect(await screen.findByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { level: 2, name: "Acme Ads" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Replace key Meta Ads Manager" }));
-  expect(
-    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
-  ).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Replace key Acme Ads" }));
+  expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
-  expect(location.hash).toBe("#/company/integrations/meta_ads?edit=key");
-  expect(await line(/Meta Ads Manager/)).toBeTruthy();
+  expect(location.hash).toBe("#/company/integrations/acme_ads?edit=key");
+  expect(await line(/Acme Ads/)).toBeTruthy();
 });
 
 // CHECK NOW SITS AT THE FAR END OF THE TAB ROW, beside the tabs and never
 // among them, on every tab of a connected app, and asks the loop to look.
 test("Check now sits beside the tabs on every tab, and asks the loop to look", async () => {
-  const { fetched } = mount(ADMIN, "meta_ads");
-  const tabs = await screen.findByRole("tablist", { name: "Meta Ads Manager sections" });
+  const { fetched } = mount(ADMIN, "acme_ads");
+  const tabs = await screen.findByRole("tablist", { name: "Acme Ads sections" });
   const check = await screen.findByRole("button", { name: "Check now" });
   expect(tabs.contains(check)).toBe(false);
   fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
   expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Check now" }));
-  await waitFor(() => expect(fetched).toContain("POST /setup/integrations/meta_ads/check"));
+  await waitFor(() => expect(fetched).toContain("POST /setup/integrations/acme_ads/check"));
   // THE BUTTON'S OWN BUSY STATE IS THE ANSWER: nothing is said beside it
   // unless the loop refused.
   await waitFor(() =>
@@ -770,17 +772,17 @@ test.each([
     "a pass is running",
   ],
 ])("Check now %s answer refused says who refused it", async (_whose, check, said) => {
-  mount(ADMIN, "meta_ads", BUILT_IN, undefined, undefined, { check });
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { check });
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
   expect(await screen.findByText(said)).toBeTruthy();
   expect(screen.queryByText(/^Refused\.$|Service Unavailable/)).toBeNull();
 });
 
 // THE AGENTS TAB COUNTS THE AGENTS THAT ARE ON, once the access answer has
-// said: one of Google Cloud's agents. Mutation: count every agent and it reads more.
+// said: one of SSH's agents. Mutation: count every agent and it reads more.
 test("the Agents tab counts the agents that are on", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
   });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   // THE TAB BAR AND ITS PANEL share one `.tab-detail` column, one shared
@@ -790,11 +792,11 @@ test("the Agents tab counts the agents that are on", async () => {
   expect(within(tab).queryByText("3")).toBeNull();
 });
 
-// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: Meta Ads Manager has an issue, so its
+// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: Acme Ads has an issue, so its
 // tab carries the dot, and still counts the one agent that is on, before it.
 // Mutation: let the marker stand in for the count and the "1" goes.
 test("an Agents tab that needs attention still counts the agents that are on", async () => {
-  mount(ADMIN, "meta_ads", BUILT_IN, undefined, undefined, { access: () => googleCloudAnswer() });
+  mount(ADMIN, "acme_ads", BUILT_IN, undefined, undefined, { access: () => sshAnswer() });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   const count = await within(tab).findByText("1");
   const dot = tab.querySelector(".crewlet-tabs__marker--warning");
@@ -810,7 +812,7 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
   const waiting: IntegrationsAnswer = {
     ...answer,
     integrations: answer.integrations.map((row) =>
-      row.key === "google_cloud"
+      row.key === "ssh"
         ? {
             ...row,
             reconcile: {
@@ -830,13 +832,13 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
         : row,
     ),
   };
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
     integrations: waiting,
   });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   await waitFor(() => expect(tab.querySelector(".crewlet-tabs__marker--warning")).not.toBeNull());
-  await screen.findByRole("table", { name: "Agents on Google Cloud" });
+  await screen.findByRole("table", { name: "Agents on SSH" });
   expect(document.querySelector(".int-issue")).toBeNull();
   expect(screen.queryByText(/approve SRE's role/)).toBeNull();
 });
@@ -845,23 +847,23 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
 // with its key and address set as code, and what would change it beneath.
 // Mutation: draw the notes above the table, or drop the lead, and it fails.
 test("a working integration's notes sit under its agents, each led by its title", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
-    integrations: googleCloudFinding({
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
+    integrations: sshFinding({
       kind: "coverage_partial",
       subject: "api.external_url",
-      title: "Google Cloud can't reach this engine",
+      title: "SSH can't reach this engine",
       detail: "`api.external_url` is `http://localhost:8200`, so no events arrive",
       remedy: "Set `api.external_url` to a public address to receive events",
       phase: "ready",
     }),
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
-  const lead = within(notes).getByText("Google Cloud can't reach this engine.");
+  const lead = within(notes).getByText("SSH can't reach this engine.");
   expect(lead.tagName).toBe("STRONG");
   expect(within(notes).getByText("http://localhost:8200").tagName).toBe("CODE");
   expect(within(notes).getByText(/to a public address to receive events\./)).toBeTruthy();
-  const table = await screen.findByRole("table", { name: "Agents on Google Cloud" });
+  const table = await screen.findByRole("table", { name: "Agents on SSH" });
   expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -869,13 +871,13 @@ test("a working integration's notes sit under its agents, each led by its title"
 // that had been off read as the same words twice. One about a setting has
 // nobody to name. Mutation: draw a note without its subjects and it fails.
 test("a note about an agent names it, and links to it", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
     roles: [
       { name: "Ada", handle: "ada", llm: "zulu" },
       { name: "Bob", handle: "bob", llm: "zulu" },
     ],
-    integrations: googleCloudFinding(
+    integrations: sshFinding(
       finding("deliveries_missed", "ada", "It was off since noon"),
       finding("deliveries_missed", "bob", "It was off since noon"),
       finding("coverage_partial", "api.external_url", "No events"),
@@ -901,13 +903,13 @@ test("a note about an agent names it, and links to it", async () => {
 // were one key twice, which React reports and then draws as it likes.
 // Mutation: key a row by what it is about alone and the case fails on that.
 test("two findings of one kind about one thing are each drawn", async () => {
-  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => googleCloudAnswer(),
-    integrations: googleCloudFinding(
-      finding("registration_orphaned", "integrations.google_cloud", "One is old"),
-      finding("registration_orphaned", "integrations.google_cloud", "Two is old"),
-      finding("grant_short", "integrations.google_cloud", "It can't read", "degraded"),
-      finding("grant_short", "integrations.google_cloud", "It can't write", "degraded"),
+  mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => sshAnswer(),
+    integrations: sshFinding(
+      finding("registration_orphaned", "integrations.ssh", "One is old"),
+      finding("registration_orphaned", "integrations.ssh", "Two is old"),
+      finding("grant_short", "integrations.ssh", "It can't read", "degraded"),
+      finding("grant_short", "integrations.ssh", "It can't write", "degraded"),
     ),
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
@@ -925,12 +927,12 @@ test("two findings of one kind about one thing are each drawn", async () => {
 test("the integration is read again the moment a sync ends", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   let syncing = true;
-  const { asked, fetched } = mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
-    access: () => ({ ...googleCloudAnswer(), syncing }),
+  const { asked, fetched } = mount(ADMIN, "ssh", BUILT_IN, undefined, undefined, {
+    access: () => ({ ...sshAnswer(), syncing }),
   });
   const reads = () => asked.length + fetched.length;
   await settled(reads);
-  expect(screen.getByRole("table", { name: "Agents on Google Cloud" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Agents on SSH" })).toBeTruthy();
   const before = asked.filter((q) => q === "integrations").length;
   syncing = false;
   await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));
@@ -962,7 +964,7 @@ test("the engine's address sits once at the foot of the home, copyable", async (
 // hand apart from the values to have ready. Mutation: put the key back on the
 // header, or the step back in the list, and the case fails.
 test("an app's page names it once, and keeps what to do apart from what to have", async () => {
-  mount(ADMIN, "ssh");
+  mount(ADMIN, "ssh", BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
   expect(await screen.findByRole("heading", { level: 2, name: "SSH" })).toBeTruthy();
   expect(screen.queryByText("ssh", { exact: true })).toBeNull();
   expect(screen.getAllByText(/signs a certificate for each agent's session/)).toHaveLength(1);
@@ -998,7 +1000,7 @@ test("a loopback address apps are given is said to be unreachable from outside",
 // seals a value the document already names.
 test("a managed document holds Connect and keeps Replace key", async () => {
   const managed = { ...ADMIN, config_writer: false, config_managed_by: ["gitops"] };
-  mount(managed, "ssh");
+  mount(managed, "ssh", BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
   // THE PAGE SAYS IT ONCE, and each held control carries the same sentence.
   expect(
     (await screen.findAllByText(/Managed by gitops\. Change it there\./)).some(
@@ -1011,20 +1013,19 @@ test("a managed document holds Connect and keeps Replace key", async () => {
   expect(screen.queryByRole("form")).toBeNull();
   cleanup();
 
-  mount(managed, "meta_ads");
-  fireEvent.click(await screen.findByRole("button", { name: "Replace key Meta Ads Manager" }));
-  expect(
-    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
-  ).toBeTruthy();
+  mount(managed, "acme_ads");
+  fireEvent.click(await screen.findByRole("button", { name: "Replace key Acme Ads" }));
+  expect(await screen.findByRole("form", { name: "Replace the Acme Ads key" })).toBeTruthy();
 });
 
 // AN ADMIN THE ENGINE REFUSES `/setup` is told what it takes, and every form
 // action is held with that reason rather than removed.
 test("a refused setup listing names the access it takes and holds every form action", async () => {
-  mount(ADMIN, "ssh", BUILT_IN, {
+  const refused = {
     status: 403,
     body: { error: "unauthorized", reason: "no_grant", grants: ["admin"] },
-  });
+  };
+  mount(ADMIN, "ssh", BUILT_IN, refused, undefined, noSSH);
   expect(await screen.findByText(/Reading the integrations' setup state needs Admin/)).toBeTruthy();
   const connect = await screen.findByRole("button", { name: "Connect SSH" });
   expect(connect.getAttribute("aria-disabled")).toBe("true");
@@ -1039,7 +1040,7 @@ test("a refused setup listing names the access it takes and holds every form act
 test("a reader without Admin is shown the services and asked nothing an Admin's", async () => {
   const { asked, fetched } = mount(MEMBER);
   expect((await line(/Worklet/)).textContent).toContain("In use");
-  expect((await line(/Meta Ads Manager/)).textContent).toBe("Meta Ads Manager");
+  expect((await line(/SSH/)).textContent).toBe("SSH");
   // NO HINT to connect what an Admin connects.
   expect(screen.queryByText(CONNECT_HINT)).toBeNull();
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
@@ -1117,7 +1118,7 @@ test("a service run elsewhere says what replaces it and asks nothing of it", asy
     "#/company/integrations/jira",
   );
   // The connections are known once the directory says how one of them is.
-  expect((await line(/Meta Ads Manager/)).textContent).toContain("Needs attention");
+  expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
   expect(screen.queryByText(/is not connected\.$/)).toBeNull();
   expect(asked).not.toContain("work_projects");
 });

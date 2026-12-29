@@ -44,7 +44,8 @@ func AlarmReference() string {
 	}
 	if perNode := KindsAbout(AboutNode); len(perNode) > 0 {
 		fmt.Fprintf(&b, perNodeNote, saidKinds(perNode),
-			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries, spokenDays(coord.StoppedKept))
+			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries, spokenDays(coord.StoppedKept),
+			spoken(NodeRemovalGrace))
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
@@ -325,8 +326,10 @@ var alarmMeaning = map[Kind]string{
 	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
-	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
-		"another member for a minute or longer. The member compares its count with the others' " +
+	KindStreamCopyShort: "This node's embedded broker holds fewer messages of a stream than " +
+		"another member. A copy whose alarm stood when the node stopped or crashed, or that lost files after a " +
+		"clean stop, is named at once, any other once it has been short for a minute, or for half a minute where the " +
+		"other member stops writing its own copy then. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
 		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
 		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
@@ -490,6 +493,10 @@ var alarmMeaning = map[Kind]string{
 		"failed starts in a row since the first of them, or how long its starts have taken " +
 		"together against the rejoin window. The node takes no work meanwhile, and its copy " +
 		"of the company's data falls behind.",
+	KindNodeRemovalWaits: "A node that somebody removed can't leave, or one that was taken back can't come back, " +
+		"until somebody does what the detail names: another node is away that has to be asked, no other has the room " +
+		"for what this one keeps or a role of its that is needed, this one runs and asks about more that it had read " +
+		"than a log holds, or it is down and may have something that no other has. It clears as soon as the removal gets further.",
 }
 
 // perLogNote says which alarms are evaluated once per log, rendered from the
@@ -573,16 +580,19 @@ Each lists the nodes it stands on in ` + "`entries`" + `, a node's id as ` + "`k
 as each log line's ` + "`entry`" + `. A node that is down can't say so, so every other
 data node judges it, from what the company's stores keep of it: its row in the
 positions register, its presence, and what it last said of itself among the nodes
-away (` + "`GET /fleet`" + `'s ` + "`away`" + `). None goes by what it saw itself, so the two
-read the same on every data node, one that has just started included. A node
+away (` + "`GET /fleet`" + `'s ` + "`away`" + `). None goes by what it saw itself, so each
+reads the same on every data node, one that has just started included. A node
 should run while a log still counts it, and for %s after it was to be back from a
 restart. ` + "`node_gone`" + ` stands once nothing has come from it for %s in which
 another was heard, and ` + "`node_failing`" + ` where it goes on trying: once %d of its
 starts in a row have failed, or they have taken the rejoin window together. A
 drained node raises neither, nor does one in maintenance mode, one that starts for
-the first time, or one that every log has evicted. Nor does one that somebody
-stopped, unless nothing there has answered for %s, or a node without ` + "`data`" + `
-that stops at work without a word: nothing waits for it.
+the first time, one that somebody removed, or one that every log has evicted. Nor
+does one that somebody stopped, unless nothing there has answered for %s, or a node
+without ` + "`data`" + ` that stops at work without a word: nothing waits for it.
+` + "`node_removal_waits`" + ` stands once a removal, or a return after one, has waited for
+the same thing for %s, by the fleet's record of its removals. One that only waits for
+another node's removal to end raises none.
 `
 
 // localNote says which alarms a node without `data` judges, from the table's own

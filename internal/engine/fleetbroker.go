@@ -137,8 +137,9 @@ const (
 	BrokerDeadMember BrokerFindingKind = "dead_member"
 
 	// BrokerNotInGroup is a live node advertising a member that the
-	// metadata group does not list: still joining, or removed while it ran,
-	// in which case it rejoins as a voter at its next restart.
+	// metadata group does not list: still joining, which the group lets one
+	// that it took out do only five minutes later, or taken out while it ran, in
+	// which case it stores and answers nothing until it is restarted.
 	BrokerNotInGroup BrokerFindingKind = "not_in_group"
 
 	// BrokerUnknownKind is a live node whose presence advertises no kind
@@ -308,8 +309,8 @@ var ErrRemovalOutcomeUnknown = errors.New("engine: the member carrying the " +
 
 // BrokerMemberLive is a removal refused because the named voter's node holds a
 // live presence lease AS A MEMBER (or does not say what its broker is): it is
-// running, and a running member removed from the group rejoins as a voter the
-// next time it restarts. A node that is alive as a leaf or a client under the
+// running, and a running member taken out of the group stores and answers nothing
+// until its next start. A node that is alive as a leaf or a client under the
 // voter's name is not refused — its broker runs no JetStream and never rejoins.
 type BrokerMemberLive struct {
 	Node string
@@ -325,9 +326,8 @@ func (e *BrokerMemberLive) Error() string {
 	if e.Away != nil {
 		is = awayAs(*e.Away) + ", so its broker still runs or comes back"
 	}
-	return "engine: " + e.Node + " " + is + ": stop it first — or remove it with force, " +
-		"knowing a running member removed from the metadata group rejoins it as a " +
-		"voter at its next restart"
+	return "engine: " + e.Node + " " + is + ": stop it first, or remove it with force: a running " +
+		"member taken out of the metadata group stores and answers nothing until its next start"
 }
 
 // FleetBroker is the fleet's broker membership, for the operator surfaces.
@@ -1050,8 +1050,9 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 			!group.Counts(raftpeer.IDOf(id)):
 			out = append(out, BrokerFinding{Kind: BrokerNotInGroup, Node: id,
 				Detail: "it advertises a member and the metadata group does not " +
-					"count it: it is still joining, or it was removed while it ran " +
-					"and joins again as a voter at its next restart"})
+					"count it: it is still joining, which takes a node that was removed " +
+					"five minutes at least, or it was taken out while it ran and joins " +
+					"again once it is restarted"})
 		}
 	}
 	return out
@@ -1059,8 +1060,8 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 
 // Remove removes a voter from the metadata group through a live member's
 // system account. Unless forced, it is REFUSED while the voter's node is away and
-// not stopped ([coord.NodesAway]) or holds a live presence lease as a member or an unknown
-// kind: a running member removed rejoins as a voter at its next restart; one
+// comes back ([Engine.staysAway]) or holds a live presence lease as a member or an unknown
+// kind: a running member taken out stores and answers nothing until its next start; one
 // alive as a LEAF or a CLIENT never rejoins. The voter never carries its own
 // removal ([jetstream.ErrRemovingSelf]): with no other member, it is refused.
 //
@@ -1097,8 +1098,12 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 	}
 	if n, is := awayPeers[peer]; is {
 		node = n.Node
-		if _, running := live[node]; !running && !req.Force && n.State != coord.AwayStopped {
-			return BrokerRemoved{}, &BrokerMemberLive{Node: node, Away: &n}
+		if _, running := live[node]; !running && !req.Force {
+			if stays, err := f.e.staysAway(ctx, n); err != nil {
+				return BrokerRemoved{}, err
+			} else if !stays {
+				return BrokerRemoved{}, &BrokerMemberLive{Node: node, Away: &n}
+			}
 		}
 	}
 	done := func(reply brokerReply) BrokerRemoved {

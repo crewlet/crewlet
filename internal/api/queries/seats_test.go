@@ -31,7 +31,6 @@ roles:
     llm: zulu
   - name: Founder
     kind: human
-    contact: {atlassian_account_id: acc-f}
 units:
   - name: Engineering
     id: eng

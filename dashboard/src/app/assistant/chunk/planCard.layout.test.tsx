@@ -27,10 +27,10 @@ const { resetLeaseForTest } = await import("./planLease.ts");
 
 const CHECK = "POST /assistant/cards/{id}/plan/check";
 const READ = "GET /assistant/cards/{id}/plan";
-const users = "https://play.google.com/console/developers/users-and-permissions";
+const users = "https://console.shop.example.com/users";
 
 const TITLES: Record<string, string> = {
-  a: "Invite the company reader",
+  a: "Invite the read-only account",
   b: "Invite the release reader",
   c: "Invite the finance reader",
 };
@@ -48,31 +48,31 @@ function card(ids: readonly string[], done: ReadonlySet<string>, shows: Shows): 
     plan_id: "0193a5c0-0000-7000-8000-00000000a001",
     source: "setup",
     setup: "integration",
-    kind: "google_play",
-    title: "Set up Google Play",
-    from: "From Google Play's own setup",
+    kind: "acme_shop",
+    title: "Set up Acme Shop",
+    from: "From Acme Shop's own setup",
     revision: 1,
     stopped: false,
     mode: "guide",
     steps: ids.map((id) => ({
       id,
       title: TITLES[id]!,
-      where: "Play Console",
+      where: "Shop console",
       kind: "outside",
       state: done.has(id) ? "done" : "checking",
       reopenable: false,
       watch: "check",
       outside: {
-        integration: "google_play",
+        integration: "acme_shop",
         place: "users",
         root: "home",
-        path: "developers/users-and-permissions",
+        path: "users",
         declared: true,
-        label: ["Play Console", "Users and permissions"],
+        label: ["Shop console", "Users and permissions"],
         url: users,
-        host: "play.google.com",
+        host: "console.shop.example.com",
       },
-      browser: { sites: ["play.google.com"], url: users },
+      browser: { sites: ["console.shop.example.com"], url: users },
       ...(shows === "run line"
         ? {
             run: {

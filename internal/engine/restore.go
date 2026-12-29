@@ -824,15 +824,19 @@ func pointObjectStore(ctx context.Context, b *config.Bootstrap, broker *jetstrea
 	if err != nil {
 		return "", err
 	}
-	identity := b.Store.Objects.Identity()
-	recorded, err := fleet.AgreeObjectBackend(ctx, identity)
+	held, err := agreeObjects(ctx, fleet, b.Store.Objects)
+	var in config.StoreObjects
+	if err == nil {
+		in, err = storeObjectsOf(held.In)
+	}
 	if err != nil {
 		return "", fmt.Errorf("engine: read the restored object store record: %w", err)
 	}
+	recorded, identity := in.Identity(), b.Store.Objects.Identity()
 	if recorded == identity {
 		return "", nil
 	}
-	if err := fleet.MoveObjectBackend(ctx, recorded, identity); err != nil {
+	if err := pointObjects(ctx, fleet, recorded, b.Store.Objects); err != nil {
 		return "", fmt.Errorf("engine: point the restored object store record at %s: %w", identity, err)
 	}
 	return recorded, nil

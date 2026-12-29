@@ -12,10 +12,8 @@ func (c *Company) SeatAccessConnected(kind string) bool {
 	switch kind {
 	case "atlassian":
 		return in.Jira != nil || in.Confluence != nil
-	case "google_cloud":
-		return in.GoogleCloud.Started()
 	case "ssh":
 		return in.SSH != nil
 	}
-	return c.connects(kind) || isGrowthSeat(kind) && in.growthBlock(kind) != nil
+	return c.connects(kind)
 }

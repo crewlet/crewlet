@@ -509,6 +509,9 @@ function RemoveRuleDialog({
           </Button>
         </>
       }
+      outcome={
+        <SettingWriteStatus write={write} unchanged="Already removed." onReload={onReload} />
+      }
     >
       <p className="t-body" style={{ margin: 0 }}>
         {`People will decide ${kinds.toLowerCase()} again.`}
@@ -516,7 +519,6 @@ function RemoveRuleDialog({
           ? ` Rules after it move up one: rule ${rule.rule + 1} becomes rule ${rule.rule}.`
           : ""}
       </p>
-      <SettingWriteStatus write={write} unchanged="Already removed." onReload={onReload} />
     </Modal>
   );
 }

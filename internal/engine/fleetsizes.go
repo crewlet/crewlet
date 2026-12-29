@@ -70,8 +70,8 @@ func sizeSetting(path, name, domain string, most func(to uint64) uint64, gives f
 		asks:  func(s seenStream) int64 { return int64(s.MaxBytes) },
 		has:   func(s seenStream) int64 { return int64(s.MaxBytes) },
 		own:   func(c shortcopy.Copy) int64 { return c.MaxBytes },
-		set: func(ctx context.Context, b streamSettings, stream string, to int64) error {
-			return b.SetStreamSize(ctx, stream, uint64(to))
+		set: func(ctx context.Context, b streamSettings, stream string, to int64, left bool) error {
+			return b.SetStreamSize(ctx, stream, uint64(to), left)
 		},
 		spells: func(bytes int64) float64 { return float64(bytes) },
 		says: func(bytes float64) string {

@@ -68,6 +68,7 @@ function fleet(nodes: FleetNode[], gone: AwayNode[] = []): FleetAnswer {
     unplaceable: [],
     unmanned_roles: [],
     away: gone,
+    removals: [],
     this_node: "core-2",
     target_epoch: 3,
   } as FleetAnswer;

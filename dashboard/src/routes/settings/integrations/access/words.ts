@@ -39,10 +39,6 @@ export interface LaneWords {
     empty: string;
     none?: string;
     noneLink?: DocSection & { label: string };
-    /** Where the picker's entries come from, said under its list. */
-    listed?: string;
-    /** What a typed entry must be, said where the text typed is not one (the shape is the engine's). */
-    typedHint?: string;
   };
   /** The tool a seat uses its credential through, in a few words. */
   tool: string;
@@ -51,11 +47,6 @@ export interface LaneWords {
    * ("an hour"), where the lane's credential is issued rather than sealed.
    */
   issued?: string;
-  /**
-   * What the details add beside the settings Crewlet puts in a seat's box,
-   * where the CLI they serve has to come with the box image.
-   */
-  boxNote?: string;
 }
 
 /** What a credential the account still holds besides the sealed one is called: one of them, and several. */
@@ -98,29 +89,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     scope: { noun: "Spaces", singular: "space", empty: "No space" },
     tool: "Crewlet's own Confluence tools",
   },
-  google_cloud: {
-    name: "Google Cloud",
-    access: "Roles on its projects",
-    turnOn:
-      "Turning it on creates a Google Cloud service account for the agent and grants it the chosen level's roles on its projects.",
-    off: "Crewlet disables the agent's service account, so it loses Google Cloud at once, and removes its roles on every chosen project. The account and its audit history stay, so turning it back on keeps the same identity.",
-    remove: "Crewlet deletes the service account. Cloud Audit Logs keep its entries.",
-    rotate: "Google issues the agent's token for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Projects",
-      singular: "project",
-      empty: "No project",
-      none: "No projects are set up for Crewlet yet",
-      noneLink: {
-        label: "Prepare a project",
-        doc: "google-cloud",
-        anchor: "prepare-a-project-for-crewlet",
-      },
-    },
-    tool: "Google Cloud MCP servers, one set per agent",
-    issued: "an hour",
-    boxNote: "gcloud token file provided; the Google Cloud CLI must be in the box image",
-  },
   ssh: {
     name: "SSH",
     access: "Level on its servers",
@@ -139,56 +107,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     },
     tool: "ssh_read, ssh_operate and ask_to_operate, built in",
     issued: "15 minutes",
-  },
-  meta_ads: {
-    name: "Meta Ads Manager",
-    access: "Level on its ad accounts",
-    turnOn:
-      "Turning it on lets the agent use the chosen ad accounts at the chosen level through Crewlet's own tools, as its own system user once it has one. The agent never holds a token.",
-    off: "The agent's next Meta Ads call is refused. Where it has its own system user, Crewlet revokes its token and takes its ad accounts.",
-    remove:
-      "Meta deletes no system user: the agent's own stays there with no token and no ad accounts, and is reused if the agent comes back.",
-    rotate:
-      "Crewlet renews the agent's own system user's token before it ends and revokes the old one. The agent never holds it.",
-    scope: {
-      noun: "Ad accounts",
-      singular: "ad account",
-      empty: "No ad account",
-      none: "No ad accounts are reachable yet",
-      noneLink: {
-        label: "Connect your Meta app",
-        doc: "meta-ads",
-        anchor: "connect-your-meta-app",
-      },
-    },
-    tool: "meta_ads tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
-  google_play: {
-    name: "Google Play",
-    access: "Level on its apps",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen apps at the chosen level. Invite the identity's email in Play Console with the app permissions its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its permissions in Play Console stay, so turning it back on restores it.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its permissions.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Apps",
-      singular: "app",
-      listed: "What Crewlet's company reader sees in Play Console.",
-      typedHint: "An app is its package name, such as com.example.app",
-      empty: "No app",
-      none: "No apps are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-play",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "google_play tools, built in",
-    issued: "an hour",
   },
 };
 

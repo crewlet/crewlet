@@ -17,9 +17,10 @@ const movedOn = (err: unknown) => err instanceof RestError && err.code === "vers
 
 /**
  * A change that is asked for first as a check, and made once somebody has
- * looked at what that says. Both name the settings that it is made from, by
- * `tag` (`If-Match`): WHERE THOSE MOVED they are read again and the change is
- * checked again, so nothing is made that nobody has looked at.
+ * looked at what that says. Both name what it is made from, by `tag`, which
+ * for settings is their version (`If-Match`): WHERE THOSE MOVED they are read
+ * again and the change is checked again, so nothing is made that nobody has
+ * looked at.
  */
 export function useCheckedChange<T>({
   tag,
@@ -73,6 +74,8 @@ export function useCheckedChange<T>({
     busy,
     /** Why it wasn't made, or wouldn't be. */
     err: unmade?.tag === tag ? unmade.err : checking ? null : check.error,
+    /** That is of the change itself, and not of a check, which makes nothing whatever came of it. */
+    tried: unmade?.tag === tag,
     make,
     /** Lets go of why it wasn't made, to look at the check again. */
     again: () => setUnmade(null),

@@ -75,23 +75,11 @@ type OpenInput struct {
 	// and restores nothing.
 	WebhookBase string
 
-	// Derive is a 32-byte key for one purpose, derived from the fleet's
-	// secrets keyring and alike on every node ([secrets.Keyring.Derive]),
-	// for a fingerprint the ledger may record in place of a value. Nil where
-	// the caller holds no keyring, as a migration's read does.
-	Derive func(info string) []byte
-
-	// Tokens issues what a session checks an identity with where nothing is
-	// sealed ([IssuedTokens]); nil on a preview or a migration's read, which
-	// check no identity.
-	Tokens IssuedTokens
-
 	// Reads is what the company half of the same pass already read at the
-	// vendor, handed on so the session reads it no second time: Google
-	// Cloud's inspection of its projects and roles is one read a pass, not
-	// two. Nil where the session opens on its
-	// own (a preview, a migration), or the pass read nothing it can use. A
-	// session takes only its own vendor's reads and never another's.
+	// vendor, handed on so the session reads it no second time.
+	// Nil where the session opens on its own (a preview, a migration), or the
+	// pass read nothing it can use. A session takes only its own vendor's
+	// reads and never another's.
 	Reads PassReads
 }
 
@@ -493,8 +481,8 @@ type LaneSpec struct {
 	Issued string
 
 	// EngineHeld is a lane whose credential the engine holds and calls with
-	// itself, which no seat, variable or box ever holds (a growth lane,
-	// ADR-0170): it names no sealed or issued field.
+	// itself, which no seat, variable or box ever holds
+	// (ADR-0170): it names no sealed or issued field.
 	EngineHeld bool
 
 	// Grants is a lane that takes extra grants beside its level ([Grant]):
@@ -507,8 +495,7 @@ type LaneSpec struct {
 	// set wherever Grants is.
 	GrantTerms GrantTerms
 
-	// Identity is how the lane offers a seat its own identity at the vendor
-	// ([IdentitySpec]); zero on a lane that offers none.
+	// Identity is whose account the lane's seats work with ([IdentitySpec]).
 	Identity IdentitySpec
 }
 
@@ -626,7 +613,7 @@ func WithReach(o Options, v Vendor, c *config.Company, roster *org.Organization)
 }
 
 // Listing is what the vendor's session itself listed for the lane, whatever
-// the company document's list made of Scope: what a company reader reaches.
+// the company document's list made of Scope.
 func (o Options) Listing() []string {
 	if o.ScopeDocument {
 		return o.ScopeListed
@@ -801,12 +788,8 @@ type Options struct {
 	ScopeTyped string `json:"scope_typed,omitempty"`
 
 	// ScopeUnlisted is why the entries a seat may be given could not be
-	// listed, in a person's words; "" where they were. ScopeUnanswered marks
-	// a vendor that did not answer the listing just now, which says nothing
-	// of the company's reach (Crewlet asks again shortly), apart from one
-	// that refused it or a connection not set up yet.
-	ScopeUnlisted   string `json:"scope_unlisted,omitempty"`
-	ScopeUnanswered bool   `json:"scope_unanswered,omitempty"` //wiregate:absent-is-false the vendor answered, or nothing was asked
+	// listed, in a person's words; "" where they were.
+	ScopeUnlisted string `json:"scope_unlisted,omitempty"`
 
 	// ScopeLive is whether Scope and ScopeOpen were answered by the vendor's
 	// session just now; false where it could not be read, so an empty Scope
@@ -985,7 +968,7 @@ type Level struct {
 	// site's permission schemes decide what it sees).
 	Note string `json:"note,omitempty"`
 
-	// Unavailable is why no seat can be given the level yet ([LevelGap]),
+	// Unavailable is why no seat can be given the level yet,
 	// empty where one can. A picker offers it disabled with this reason,
 	// rather than as a choice a save would only fail at.
 	Unavailable string `json:"unavailable,omitempty"`

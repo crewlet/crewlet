@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// The chat thread-follows, one record per (backend, seat, channel, thread),
+// Who is in which conversation, one record per (backend, seat, channel, thread),
 // the seat named by its handle; see [coord.Follows].
 //
 // The key is four segments, not a composed string: a key is a subject token
@@ -110,8 +110,8 @@ func (f *FleetStore) Follow(ctx context.Context, backend, handle, channel, threa
 // value).
 //
 // A RECORD THAT DOES NOT DECODE is no follow at ITS revision, so the write
-// replaces exactly it. [FleetStore.Following] raises on one, as a read should;
-// refusing here would leave a seat unable ever to follow that thread.
+// replaces exactly it: refusing here would leave a seat unable ever to follow
+// that thread.
 func (f *FleetStore) readFollow(ctx context.Context, key string) (followRecord, bool, uint64, error) {
 	entry, err := f.get(ctx, f.follows, key)
 	switch {
@@ -154,36 +154,6 @@ func (f *FleetStore) writeFollowAt(ctx context.Context, key string, revision uin
 		}
 	}
 	return err == nil, err
-}
-
-// Following reports why a seat follows a thread, and whether it does.
-//
-// THREE ANSWERS: a missing key is definitively not following; an unreadable
-// store is UNKNOWN and raised, not flattened into false, since the fail-closed
-// choice is only safe while the caller makes it. See [coord.Follows].
-func (f *FleetStore) Following(ctx context.Context, backend, handle, channel, thread string,
-	at time.Time) (string, bool, error) {
-
-	if backend == "" || handle == "" || thread == "" {
-		return "", false, nil
-	}
-	entry, err := f.get(ctx, f.follows, followKey(backend, handle, channel, thread))
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, unavailable(
-			fmt.Sprintf("read the follow on %s thread %s for %s", backend, thread, handle), err)
-	}
-	var rec followRecord
-	if err := json.Unmarshal(entry.Value(), &rec); err != nil {
-		return "", false, fmt.Errorf("coord/kv: decode the follow on %s thread %s for %s: %w",
-			backend, thread, handle, err)
-	}
-	if coord.FollowEnded(rec.Until, at) {
-		return "", false, nil
-	}
-	return rec.Reason, true, nil
 }
 
 // Followers is every seat that follows a thread, by its reason.

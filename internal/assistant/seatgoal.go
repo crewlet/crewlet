@@ -134,11 +134,11 @@ func (s *Service) agentsTab(ctx context.Context, read exec.Grant, setup plan.Set
 }
 
 // readSeat is what seat's steps read of it now through read: its lane as
-// the document holds it, its row in words, its own identity where a person
-// invites it at the vendor, and what the company's connection lists. A read
-// that fails leaves the row unread, so no seat step reads done on it.
+// the document holds it, its row in words, and what the company's connection
+// lists. A read that fails leaves the row unread, so no seat step reads done
+// on it.
 func (s *Service) readSeat(ctx context.Context, read exec.Grant, setup plan.Setup, seat wire.PlanSeat) plan.SeatRead {
-	kind, lane := setup.Kind, seataccess.Lane(seat.Lane)
+	lane := seataccess.Lane(seat.Lane)
 	answer, err := s.agentsTab(ctx, read, setup)
 	if err != nil {
 		return plan.SeatRead{}
@@ -163,29 +163,5 @@ func (s *Service) readSeat(ctx context.Context, read exec.Grant, setup plan.Setu
 		out.Status, out.StatusLabel, out.Reason, out.Refusal = view.Status, view.StatusLabel, view.Reason,
 			view.Refusal
 	}
-	if id := la.Identity; id != nil && id.Offered && invitedAtVendor(kind, lane) {
-		out.Identity = &plan.SeatIdentity{Status: id.Status, Said: id.Said, CheckedAt: id.CheckedAt}
-		if g := id.Guide; g != nil {
-			out.Identity.Email, out.Identity.Needs = g.Name, g.Role
-			for _, step := range g.Steps {
-				out.Identity.Pages = append(out.Identity.Pages, step.Text.URLs()...)
-			}
-		}
-		if id.Problem != nil && id.Problem.Body != "" {
-			out.Identity.Said = id.Problem.Body
-		}
-	}
 	return out
-}
-
-// invitedAtVendor reports a lane whose agent's identity is its own for good
-// and a person invites at the vendor (a Google identity, ADR-0172): the one
-// a seat goal's invite step is for.
-func invitedAtVendor(kind string, lane seataccess.Lane) bool {
-	v, ok := seataccess.Lookup(integration.Kind(kind))
-	if !ok {
-		return false
-	}
-	spec, ok := v.Catalog().Lane(lane)
-	return ok && spec.Identity.Standing && slices.Contains(spec.Identity.Ways, seataccess.WayInvited)
 }

@@ -24,7 +24,7 @@ func TestACredentialHandedInIsNamedAndNeverShown(t *testing.T) {
 	}{
 		"a bearer header":       {server("jira", "Authorization", "Bearer ${JT}"), integration.KindAtlassian, "JT"},
 		"jira's own server":     {server("jira", "JIRA_API_TOKEN", "${JT}"), integration.KindAtlassian, "JT"},
-		"another app's server":  {server("jira", "JIRA_API_TOKEN", "${JT}"), integration.KindGoogleCloud, ""},
+		"another app's server":  {server("jira", "JIRA_API_TOKEN", "${JT}"), integration.KindSSH, ""},
 		"a literal":             {server("jira", "JIRA_API_TOKEN", "written-in-place"), integration.KindAtlassian, ""},
 		"an agent naming none":  {&config.Role{}, integration.KindAtlassian, ""},
 		"a key nothing here is": {server("jira", "JIRA_URL", "${URL}"), integration.KindAtlassian, ""},

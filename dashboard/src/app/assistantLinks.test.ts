@@ -72,12 +72,11 @@ test("every link the engine renders opens the screen it names", () => {
  * The router's screen a link-table screen opens: the table names the map
  * opened on an entry, and lit along a trace, as screens of their own, and
  * both are the atlas to the router, told apart by their query; one
- * integration's page is the integrations screen with its kind, and the
- * Google page is an Integrations page; a node's page is the nodes screen with
- * its id, and one of its settings is the page of them all, searched.
+ * integration's page is the integrations screen with its kind; a node's page
+ * is the nodes screen with its id, and one of its settings is the page of them all, searched.
  */
 function routeScreenOf(screen: string): string {
-  if (screen.startsWith("integration-") || screen === "integration" || screen === "google") {
+  if (screen.startsWith("integration-") || screen === "integration") {
     return "integrations";
   }
   if (screen === "node") return "nodes";
@@ -92,7 +91,6 @@ test("an integration's links open that integration, at a tab or form its page ha
   const links = JSON.parse(readFileSync(FIXTURE, "utf8")) as EngineLink[];
   const ours = links.filter((link) => routeScreenOf(link.screen) === "integrations");
   expect(ours.map((link) => link.screen).sort()).toEqual([
-    "google",
     "integration",
     "integration-activity",
     "integration-agent",
@@ -103,19 +101,12 @@ test("an integration's links open that integration, at a tab or form its page ha
     "integration-setup",
     "integrations",
   ]);
-  const google = resolve(
-    ours
-      .find((l) => l.screen === "google")!
-      .href.replace(/^#\//, "")
-      .split("/"),
-  );
-  expect(google.resolved && google.screen === "integrations" && google.kind).toBe("google");
-  for (const link of ours.filter((l) => l.screen !== "integrations" && l.screen !== "google")) {
+  for (const link of ours.filter((l) => l.screen !== "integrations")) {
     const [path = "", query = ""] = link.href.replace(/^#\//, "").split("?");
     const route = resolve(path.split("/"));
     // ONE AGENT'S OWN FORM is a module's alone, so its link opens a connection to one.
     const agents = link.screen === "integration-agent-form";
-    const [kind, name] = agents ? ["stripe", "stripe"] : ["google_cloud", "Google Cloud"];
+    const [kind, name] = agents ? ["stripe", "stripe"] : ["ssh", "SSH"];
     expect(route.resolved && route.screen === "integrations" && route.kind).toBe(kind);
     expect(link.label).toContain(name);
     const asked = new URLSearchParams(query);
@@ -125,7 +116,7 @@ test("an integration's links open that integration, at a tab or form its page ha
     if (edit !== null && !agents) expect(INTEGRATION_FORMS).toContain(edit);
     expect(isAgentForm(edit), link.href).toBe(agents);
   }
-  expect(ours.find((l) => l.screen === "integration-setup")!.label).toBe("Google Cloud setup");
+  expect(ours.find((l) => l.screen === "integration-setup")!.label).toBe("SSH setup");
 });
 
 // A NODE'S LINKS OPEN THAT NODE, never the list, and one of its settings opens
@@ -163,7 +154,7 @@ test("an agent link's query is what the Agents tab reads on arrival", () => {
     expect(query.get("tab")).toBe("agents");
     const arrival = agentArrivalOf(query.get("seat"), query.get("do"));
     expect(arrival?.seat, `${link.href} names no agent the tab opens`).toBe("pm");
-    if (link.screen === "integration-agent-action") expect(arrival?.action).toBe("identity");
+    if (link.screen === "integration-agent-action") expect(arrival?.action).toBe("scope");
     else expect(query.has("do")).toBe(false);
     const reads = ["tab", "seat", link.screen === "integration-agent-form" ? "edit" : "do"];
     const stray = [...query.keys()].filter((key) => !reads.includes(key));

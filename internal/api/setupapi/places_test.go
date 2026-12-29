@@ -13,15 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
-// placesCompany connects Google Play with two developer accounts and
-// an Atlassian organization whose id is named by a reference.
+// placesCompany connects an Atlassian organization whose id is a reference.
 const placesCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
   "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}],
   "integrations": {
-    "google_play": {"developer_accounts": ["5678901234567890123", "1111"], "apps": ["com.example.app"],
-      "console_apps": {"com.example.app": "1111/4975123456789012345"}},
     "atlassian": {"org_id": "${ORG_ID}", "api_key": "${ORG_KEY}"}
   }
 }`
@@ -37,8 +34,8 @@ func placesOf(t *testing.T, s *surface, kind string) (int, []map[string]any) {
 	return res.Code, body.Places
 }
 
-// VENDOR PAGES ARE BUILT FROM THE COMPANY'S CONFIG, references resolved, one per
-// value, home first, each shortcut with its root, for a setup reader only. Mutation: skip the resolution,
+// VENDOR PAGES ARE BUILT FROM THE COMPANY'S CONFIG, references resolved,
+// home first, each shortcut with its root, for a setup reader only. Mutation: skip the resolution,
 // build a value the config lacks, or mount the route under a wider verb.
 func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	t.Parallel()
@@ -48,30 +45,24 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	s.vault.values = map[string]string{"ORG_ID": "0f3a6c1e-0000-4000-8000-00000000c0de"}
 	s.vault.mu.Unlock()
 
-	code, play := placesOf(t, s, "google_play")
-	if code != http.StatusOK || len(play) == 0 || play[0]["root"] != "home" || play[0]["place"] != nil {
-		t.Fatalf("google_play places = %d %v, want 200 with the home first", code, play)
+	code, admin := placesOf(t, s, "atlassian")
+	if code != http.StatusOK || len(admin) == 0 || admin[0]["root"] != "home" || admin[0]["place"] != nil {
+		t.Fatalf("atlassian places = %d %v, want 200 with the home first", code, admin)
 	}
-	var lists []string
-	for _, p := range play {
+	keys := 0
+	for _, p := range admin {
 		if _, addressed := p["url"]; addressed {
 			t.Errorf("a place answered its address %v; only a card carries one", p)
 		}
-		if p["place"] == "app_list" {
-			lists = append(lists, p["which"].(string))
+		if p["place"] == "api_keys" {
+			keys++
+			if p["root"] != "org" {
+				t.Errorf("the API keys shortcut answered %v, want it under its root", p)
+			}
 		}
 	}
-	if want := []string{"5678901234567890123", "1111"}; !slices.Equal(lists, want) {
-		t.Errorf("app lists = %v, want one per developer account %v", lists, want)
-	}
-	i := slices.IndexFunc(play, func(p map[string]any) bool { return p["place"] == "internal_testing" })
-	if i < 0 || play[i]["root"] != "app" || play[i]["which"] != "com.example.app" {
-		t.Errorf("google_play places = %v, want the console app's internal testing by its package", play)
-	}
-
-	code, admin := placesOf(t, s, "atlassian")
-	if code != http.StatusOK || !slices.ContainsFunc(admin, func(p map[string]any) bool { return p["place"] == "api_keys" }) {
-		t.Errorf("atlassian places = %v, want the organization's API keys", admin)
+	if keys != 1 {
+		t.Errorf("atlassian places = %v, want the organization's API keys once", admin)
 	}
 	var body struct {
 		Values map[string][]string `json:"values"`
@@ -89,7 +80,7 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	narrow := newSurface(t)
 	narrow.seedDocument(t, placesCompany)
 	narrow.grants = slices.Clone(iam.Apps)
-	if code, _ := placesOf(t, narrow, "google_play"); code != http.StatusForbidden {
+	if code, _ := placesOf(t, narrow, "atlassian"); code != http.StatusForbidden {
 		t.Errorf("a person holding every app and not admin = %d, want 403", code)
 	}
 }

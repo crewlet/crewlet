@@ -33,38 +33,34 @@ func TestABackendSwitchSaysItWaitsForARestart(t *testing.T) {
 	t.Parallel()
 	native := builtWith{tracker: config.TrackerWorklet, knowledge: config.KnowledgeDoclet,
 		chat: config.ChatChatlet, code: config.CodeNone}
-	jira := &config.Company{
-		Tracker:      config.Tracker{Backend: config.TrackerJira},
-		Integrations: config.Integrations{Jira: &config.Jira{}},
-	}
+	desk := &config.Company{Tracker: config.Tracker{Backend: "desk"}}
 	cases := []struct {
 		name      string
 		built     builtWith
 		activated *config.Company
 		want      []backendSwitch
 	}{{
-		name: "worklet to jira", built: native, activated: jira,
+		name: "worklet to a connected tracker", built: native, activated: desk,
 		want: []backendSwitch{{
 			Field: "tracker.backend", Half: "Worklet",
-			Running: "worklet", Activated: "jira", Holds: true,
+			Running: "worklet", Activated: "desk", Holds: true,
 		}},
 	}, {
 		// VENDOR TO VENDOR, which the runtime was never built around.
-		name: "jira to none",
-		built: builtWith{tracker: config.TrackerJira, knowledge: config.KnowledgeDoclet,
+		name: "a connected tracker to none",
+		built: builtWith{tracker: "desk", knowledge: config.KnowledgeDoclet,
 			chat: config.ChatChatlet},
 		activated: &config.Company{Tracker: config.Tracker{Backend: config.TrackerNone}},
 	}, {
-		// AN UNSET BACKEND IS ITS DERIVED ONE: no Confluence declared, so
-		// the knowledge base is Doclet, which a runtime built on Confluence
-		// does not hold.
-		name: "confluence to a derived doclet",
-		built: builtWith{tracker: config.TrackerWorklet, knowledge: config.KnowledgeConfluence,
+		// AN UNSET BACKEND IS ITS DERIVED ONE: Doclet, which a runtime built
+		// on a connected wiki does not hold.
+		name: "a connected wiki to a derived doclet",
+		built: builtWith{tracker: config.TrackerWorklet, knowledge: "shelf",
 			chat: config.ChatChatlet},
 		activated: &config.Company{},
 		want: []backendSwitch{{
 			Field: "knowledge.backend", Half: "Doclet",
-			Running: "confluence", Activated: "doclet", Holds: false,
+			Running: "shelf", Activated: "doclet", Holds: false,
 		}},
 	}, {
 		name: "three halves, tracker first",
@@ -106,13 +102,13 @@ func TestABackendSwitchSaysItWaitsForARestart(t *testing.T) {
 	}, {
 		name: "Gitlet turned off, after the other halves",
 		built: builtWith{
-			tracker: config.TrackerWorklet, knowledge: config.KnowledgeConfluence,
+			tracker: config.TrackerWorklet, knowledge: "shelf",
 			chat: config.ChatChatlet, code: config.CodeGitlet,
 		},
 		activated: &config.Company{},
 		want: []backendSwitch{{
 			Field: "knowledge.backend", Half: "Doclet",
-			Running: "confluence", Activated: "doclet", Holds: false,
+			Running: "shelf", Activated: "doclet", Holds: false,
 		}, {
 			Field: "code.backend", Half: "Gitlet",
 			Running: "gitlet", Activated: "none", Holds: true,
@@ -145,16 +141,16 @@ func TestABackendSwitchSaysItWaitsForARestart(t *testing.T) {
 func TestTheRestartLineSaysWhatTheNodeServesMeanwhile(t *testing.T) {
 	t.Parallel()
 	kept := backendSwitch{Field: "tracker.backend", Half: "Worklet",
-		Running: "worklet", Activated: "jira", Holds: true}.detail()
-	if !strings.Contains(kept, "keeps serving it") || !strings.Contains(kept, "tracker.backend: jira") ||
+		Running: "worklet", Activated: "desk", Holds: true}.detail()
+	if !strings.Contains(kept, "keeps serving it") || !strings.Contains(kept, "tracker.backend: desk") ||
 		!strings.Contains(kept, "built with Worklet (tracker.backend: worklet)") {
 		t.Errorf("a half turned off reads %q: it must say the node keeps serving "+
 			"it and name what the revision asked for", kept)
 	}
 	lacking := backendSwitch{Field: "knowledge.backend", Half: "Doclet",
-		Running: "confluence", Activated: "doclet", Holds: false}.detail()
+		Running: "shelf", Activated: "doclet", Holds: false}.detail()
 	if !strings.Contains(lacking, "cannot serve it") ||
-		!strings.Contains(lacking, "knowledge.backend: confluence") ||
+		!strings.Contains(lacking, "knowledge.backend: shelf") ||
 		!strings.Contains(lacking, "knowledge.backend: doclet") {
 		t.Errorf("a half turned on reads %q: it must say the node cannot serve it, "+
 			"what it was built with and what the revision asked for", lacking)
@@ -328,12 +324,12 @@ func TestTheApplyThatStartsTheRuntimeSaysNothing(t *testing.T) {
 // turned ON over a runtime built without them, as the org projection's
 // `services` names them, never one it turned off, which the node still serves.
 //
-// Mutation: report every direction and a Worklet moved to Jira is named as
+// Mutation: report every direction and a Worklet moved to a connected tracker is named as
 // waiting, so the dashboard hides a tracker the node still serves; name them
 // by half ("Chatlet") and the dashboard, which reads `chat`, matches none.
 func TestOnlyAServiceTurnedOnAwaitsARestart(t *testing.T) {
 	t.Parallel()
-	vendors := builtWith{tracker: config.TrackerJira, knowledge: config.KnowledgeConfluence,
+	vendors := builtWith{tracker: "desk", knowledge: "shelf",
 		chat: config.ChatVendor, code: config.CodeNone}
 	native := builtWith{tracker: config.TrackerWorklet, knowledge: config.KnowledgeDoclet,
 		chat: config.ChatChatlet, code: config.CodeGitlet}

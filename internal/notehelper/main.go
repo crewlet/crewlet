@@ -432,6 +432,7 @@ type flags struct {
 	// while a Stop is in flight; the nonces the beat and the hook are named by
 	// ([procMark]); and where the run's requests are counted ([hookLeft]),
 	// agy's PreInvocation firings among them ([agyFired]), home the box's own.
+	// log is grok-hook's, Grok's own, with stream and daemonStart ([grokNotices]).
 	holdFile                string
 	hookSeconds             int
 	beat, ended, report     string
@@ -439,7 +440,7 @@ type flags struct {
 	beatNonce, askingNonce  string
 	stream, children, fired string
 	daemonStart, daemonLogs string
-	home                    string
+	home, log               string
 }
 
 // run is the whole program: the exit status for args, the environment

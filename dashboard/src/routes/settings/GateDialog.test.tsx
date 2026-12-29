@@ -70,6 +70,17 @@ function confirmAndPress(node: string, verb: "Evict" | "Readmit") {
   fireEvent.click(screen.getByRole("button", { name: verb }));
 }
 
+// AN EVICTION IS ONE PART OF A NODE'S REMOVAL, and leaves whatever else counts the node as it was.
+// Mutation: say it of a readmission too, or lead to anywhere but the node's page.
+test("an eviction says where a node that won't come back is removed", () => {
+  const way = () => screen.queryByRole("link", { name: "remove it" })?.getAttribute("href");
+  render(<GateDialog node="node-4" evict onHeld={() => {}} onClose={() => {}} />);
+  expect(way()).toBe("#/settings/nodes/node-4");
+  cleanup();
+  render(<GateDialog node="node-4" evict={false} onHeld={() => {}} onClose={() => {}} />);
+  expect(way()).toBeUndefined();
+});
+
 // --- the outcome, per log -------------------------------------------------
 
 // APPLIED ON EVERY LOG IS THE CONFIRMATION — and it is what the old dialog

@@ -257,7 +257,6 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 		if issued := seataccess.IssuedCredential(q.Kind, lane, ref.Handle, d, observed); issued != nil {
 			observed.Credential = issued
 		}
-		now := time.Now()
 		tool, reason := seataccess.ToolOf(q.Company, lane, d, observed, lr.Settling, fleet)
 		sa.Lanes[lane] = seataccess.LaneAnswer{
 			Desired: d, Observed: observed, ObservedAt: lr.ObservedAt, Sync: lr.Sync,
@@ -265,7 +264,7 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			Tool: tool, ToolReason: reason,
 			Administers: seataccess.Administers(offers[lane], d),
 			Box:         seataccess.BoxOf(q.Company, q.Kind, ref.Handle),
-			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed, lr.Identity, now),
+			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed),
 		}
 	}
 	return sa, nil
@@ -324,10 +323,9 @@ func liveOffer(base, live seataccess.Options) seataccess.Options {
 	return live
 }
 
-// offerInput opens the session an offer is read from, with the engine's
-// issued tokens: a growth lane offers what the company's reader lists.
+// offerInput opens the session an offer is read from.
 func (e *Engine) offerInput(company *config.Company, roster *org.Organization) seataccess.OpenInput {
-	return seataccess.OpenInput{Config: company, Org: roster, Env: e.resolver(), Tokens: seatTokens{engine: e}}
+	return seataccess.OpenInput{Config: company, Org: roster, Env: e.resolver()}
 }
 
 // seatOffers is what each of kind's lanes offers now on company, read live and
@@ -566,6 +564,9 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 			"revision", req.Revision, "detail", err.Error())
 		return false
 	}
+	if req.Company {
+		return true
+	}
 	// NO SYNC HOLDS IT LONGER than a pass may run, so one still held then is
 	// held by others in turn, each of which reads the saved revision.
 	for waited := time.Duration(0); waited <= setup.PassDeadline; waited += heldRetry {
@@ -598,17 +599,19 @@ func (a *SeatAccessAPI) syncAfterApply(ctx context.Context, req setupapi.AccessS
 }
 
 // waitApplied waits until this node runs the fleet's setting for every seat of
-// kind, or [appliedWait] passes.
+// kind, and the company's own where kind is a connection to a module, or
+// [appliedWait] passes.
 func (a *SeatAccessAPI) waitApplied(ctx context.Context, kind integration.Kind) error {
 	fleet, _, err := a.fleet(ctx)
 	if err != nil {
 		return err
 	}
-	want := settingsOf(fleet, kind)
+	want, connected := settingsOf(fleet, kind), fleet.Integrations.Connections[string(kind)]
 	deadline := time.Now().Add(appliedWait)
 	for {
 		if running := a.engine.Company(); running != nil &&
-			equalSettings(settingsOf(running.Config, kind), want) {
+			equalSettings(settingsOf(running.Config, kind), want) &&
+			reflect.DeepEqual(running.Config.Integrations.Connections[string(kind)], connected) {
 			return nil
 		}
 		if time.Now().After(deadline) {

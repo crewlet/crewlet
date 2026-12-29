@@ -295,8 +295,8 @@ func (s *stateLog) ownLogs(ctx context.Context) (map[string]statelog.OwnLog, map
 		created[name] = stats.CreatedAt.UTC()
 		trimmed, err := floors.removed(name, stats.CreatedAt, stats.LastSeq)
 		if err != nil {
-			return nil, nil, stopped(err, "what was trimmed from %s can't be read, so whether this node's snapshot still "+
-				"follows it is unknown. This node's log says why", running.spec.Name)
+			return nil, nil, &statelog.Telling{Say: fmt.Sprintf("what was trimmed from %s can't be read, so whether this node's "+
+				"snapshot still follows it is unknown. This node's log says why", running.spec.Name), Err: err}
 		}
 		own := statelog.OwnLog{Log: running.log, Created: created[name], First: max(stats.FirstSeq, trimmed.Below), Last: stats.LastSeq,
 			Asks: running.runner.LostRead() != nil, EachOwn: !running.domain.ClaimsIdentity()}

@@ -4,8 +4,8 @@
  * off), its Harbor module (QA on, with permissions and a scope), its code
  * host's module (Dev a Developer, its projects unlisted), its robots module
  * (SRE able to build, the rest off), its cloud module (SRE operating the
- * production project, PM off) and its Google Cloud (SRE an Operator on
- * production, the rest off), built from the fields a case names.
+ * production project, PM off) and its SSH (SRE operating the web server, the
+ * rest off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
  * the same on every run.
@@ -14,11 +14,6 @@
 import type {
   AccessAnswer,
   AccessBox,
-  AccessIdentity,
-  AccessIdentityEntry,
-  AccessIdentityGuide,
-  AccessIdentityMode,
-  AccessIdentityStatus,
   AccessOptions,
   AccessSeat,
   AccessSeatLane,
@@ -178,33 +173,22 @@ const CLOUD_OPTIONS: AccessOptions = {
   scope_names: { [CLOUD_PROD]: "acme-prod", [CLOUD_STAGING]: "acme-staging" },
 };
 
-/** Google Cloud's three fixed levels, each a set of Google's predefined roles, over the projects set up for Crewlet. */
-const GOOGLE_CLOUD_OPTIONS: AccessOptions = {
-  lane: "google_cloud",
-  tool_server: "google-cloud-monitoring",
+/** SSH's two fixed levels, over the servers the company registered. */
+const SSH_OPTIONS: AccessOptions = {
+  lane: "ssh",
   live: false,
   levels: [
+    { id: "read", name: "Read", note: "Runs each server's allowlisted read commands." },
     {
-      id: "viewer",
-      name: "Viewer",
-      note: "Browser, Cloud SQL Viewer, Compute Viewer, Kubernetes Engine Viewer, DNS Reader, Logs Viewer, MCP Tool User, Monitoring Viewer, Cloud Run Viewer and Storage Bucket Viewer on each chosen project.",
-    },
-    {
-      id: "operator",
-      name: "Operator",
+      id: "operate",
+      name: "Operate",
       administers: true,
-      note: "Viewer's roles, plus Monitoring Editor, Cloud Run Jobs Executor, Storage Object User and Crewlet Operator (restart and scale only).",
-    },
-    {
-      id: "administer",
-      name: "Administer",
-      administers: true,
-      note: "Operator's roles, plus Cloud SQL Admin, Compute Instance Admin (v1), Compute Network Admin, Compute Security Admin, Kubernetes Engine Cluster Admin, DNS Administrator and Storage Admin. It can create access that outlives the agent's token: SSH keys or startup scripts on VMs, database users and certificates, and bucket or DNS zone policies.",
+      note: "Read, plus any one command a person approves, exactly as approved.",
     },
   ],
   scoped: true,
-  scope: ["acme-prod", "acme-staging"],
-  scope_names: { "acme-prod": "Acme Production", "acme-staging": "Acme Staging" },
+  scope: ["web-1", "db-1"],
+  scope_names: { "web-1": "web-1 (Storefront)" },
   scope_live: true,
   scope_required: true,
 };
@@ -268,7 +252,7 @@ export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const HARBOR_LANE = laneOf(HARBOR_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
-export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
+export const SSH_LANE = laneOf(SSH_OPTIONS);
 
 /** A lane that is on and in sync, holding what `over` says. */
 export function onLane(over: Partial<AccessSeatLane> & { variable: string }): AccessSeatLane {
@@ -403,8 +387,8 @@ export function depotAnswer(): AccessAnswer {
 
 /**
  * An installed module with Growth operating one app, whose program lists the
- * apps its connection reaches: each by name with its second identifier, and an
- * ID it does not list still typed.
+ * apps its connection reaches: each by name under its account with its second
+ * identifier, and an ID it does not list still typed.
  */
 export function storefrontAnswer(): AccessAnswer {
   return {
@@ -430,6 +414,7 @@ export function storefrontAnswer(): AccessAnswer {
         scope: ["6763222842", "1234567890"],
         scope_names: { "6763222842": "Field Notes", "1234567890": "Trail Maps" },
         scope_details: { "6763222842": "com.example.notes", "1234567890": "com.example.maps" },
+        scope_groups: { "6763222842": "Example Apps", "1234567890": "Trail Co" },
         scope_typed: "^[0-9]{1,20}$",
       },
     ],
@@ -451,25 +436,7 @@ export function storefrontAnswer(): AccessAnswer {
   };
 }
 
-const IDENTITY_LABEL: Record<AccessIdentityStatus, string> = {
-  company: "Company's",
-  none: "Not set up",
-  preparing: "Getting ready",
-  ready: "Ready",
-  unchecked: "Role not checked",
-  wrong_role: "Wrong role",
-  wrong_team: "Wrong team",
-  refused: "Refused",
-  replacing: "Replacing",
-};
-
-/** The box's actions, none offered: each identity below turns on its own. */
-const NO_ACTIONS = { set_up: false, replace: false, use_company: false };
-
-/** The setting a seat on its own identity holds, which the route writes before its check. */
-const OWN_MODE: AccessIdentityMode = "own";
-
-/** An app that offers no identity per agent: the company's is the finished state. */
+/** An app whose agents all work with the company's account. */
 export function kioskAnswer(): AccessAnswer {
   return {
     kind: "kiosk",
@@ -484,273 +451,10 @@ export function kioskAnswer(): AccessAnswer {
           desired: { enabled: true, level: "read" },
           observed: { exists: true, enabled: true, account: "crewlet/growth", level: "read" },
           identity: {
-            ...NO_ACTIONS,
-            offered: false,
             mode: "company",
             holds: "company",
-            status: "company",
-            status_label: "Company's",
-            said: "Kiosk sees the company's user for every agent.",
+            said: "Kiosk sees the company's account for every agent.",
           },
-        },
-      }),
-    ],
-  };
-}
-
-/** Meta's sheet for Growth's own system user at Operate, as the engine words it. */
-function metaGuide(canMake: boolean): AccessIdentityGuide {
-  const rule = "Lowercase letters, digits and hyphens, at most 30.";
-  return {
-    vendor: "Meta",
-    noun: "system user",
-    records: "its changes",
-    why: "Meta's activity history then names the agent, and its token can be cut off alone.",
-    company: "the company's system user",
-    name: "crewlet-growth",
-    name_rule: rule,
-    name_what: "System user name",
-    role: "Manage campaigns and View performance",
-    never: "Admin",
-    steps: [
-      {
-        text: [
-          { text: "Open " },
-          {
-            ui: ["Business settings", "Users", "System users"],
-            url: "https://business.facebook.com/settings/system-users",
-          },
-          { text: "." },
-        ],
-      },
-      { text: [{ text: "Press " }, { ui: ["Add"] }, { text: "." }] },
-      {
-        text: [{ text: "Name:" }],
-        copy: { label: "system user's name", value: "crewlet-growth", rule },
-      },
-      {
-        text: [
-          { ui: ["Role"] },
-          { text: ": " },
-          { ui: ["Employee"] },
-          { text: ". Press " },
-          { ui: ["Create system user"] },
-          { text: "." },
-        ],
-      },
-      {
-        text: [
-          { text: "Press " },
-          { ui: ["Assign assets"] },
-          { text: ', choose "act_111" and turn on ' },
-          { ui: ["Manage campaigns"] },
-          { text: " and " },
-          { ui: ["View performance"] },
-          { text: "." },
-        ],
-      },
-      {
-        text: [
-          { text: "Press " },
-          { ui: ["Generate token"] },
-          { text: ". App: 987654321012345. Expiry: 60 days. Tick " },
-          { ui: ["ads_management"] },
-          { text: " and " },
-          { ui: ["ads_read"] },
-          { text: "." },
-        ],
-      },
-      { text: [{ text: "Copy the token. Meta shows it once." }] },
-    ],
-    note: [
-      {
-        text: "Meta allows a business 10 system users at Full access and 1 at Limited, shared with every integration there.",
-      },
-    ],
-    back: {
-      kind: "token",
-      label: "Token",
-      hint: [{ text: "Crewlet checks it with Meta and seals it." }],
-    },
-    make: {
-      label: "Crewlet can make it for you",
-      does: [
-        { text: "With the business's admin system user, Crewlet makes crewlet-growth an " },
-        { ui: ["Employee"] },
-        { text: ' system user, gives it "act_111" at ' },
-        { ui: ["Manage campaigns"] },
-        { text: " and " },
-        { ui: ["View performance"] },
-        { text: ", and mints a 60-day token it renews." },
-      ],
-      ...(canMake
-        ? {}
-        : {
-            unavailable:
-              "Paste the Admin system user's token and the business portfolio ID on the Settings tab, and Crewlet makes it for you.",
-          }),
-      reads: [
-        { id: "make", label: "Make crewlet-growth, an Employee system user" },
-        { id: "assign", label: 'Give it "act_111": Manage campaigns and View performance' },
-        { id: "mint", label: 'Mint its token: "ads_management" and "ads_read"' },
-      ],
-    },
-    checks: [
-      { id: "token", label: "Read the token: the company's app, its permissions" },
-      { id: "user", label: "Read its system user: an Employee of the business" },
-      {
-        id: "accounts",
-        label: 'Read its ad accounts: Manage campaigns and View performance on "act_111"',
-      },
-    ],
-  };
-}
-
-/** Growth's own system user in a state the agent waits on, or its new one waiting on the old one's removal. */
-const OWN_AT_META: Record<
-  "wrong_role" | "wrong_team" | "replacing",
-  { title: string; body: string }
-> = {
-  wrong_role: {
-    title: "Wrong role",
-    body: 'crewlet-growth holds View performance on "act_111", and this agent\'s level needs Manage campaigns.',
-  },
-  wrong_team: {
-    title: "Wrong team",
-    body: "crewlet-growth is a system user of another business portfolio.",
-  },
-  replacing: {
-    title: "Remove the old system user at Meta",
-    body: "The system user crewlet-growth had before is no longer used. Remove it at Meta; Crewlet clears this once Meta refuses it.",
-  },
-};
-
-/**
- * Meta Ads with Growth at Operate on one ad account: on the company's system
- * user, past Meta's system user cap, on its own and refused (which offers the
- * company's for now), its own wrong or replaced, or on its own, ready.
- */
-export function metaAdsIdentityAnswer(
-  state: "company" | "blocked" | "refused" | "ready" | keyof typeof OWN_AT_META,
-  canMake = true,
-): AccessAnswer {
-  const guide = metaGuide(canMake);
-  const needsYou =
-    "Needs you: set up Growth's own system user so Meta records its changes. Until then Meta sees the company's system user.";
-  const identity: AccessIdentity =
-    state === "refused"
-      ? {
-          ...NO_ACTIONS,
-          offered: true,
-          mode: "own",
-          holds: "none",
-          status: "refused",
-          status_label: "Refused",
-          name: "crewlet-growth",
-          id: "100200300",
-          needs: guide.role,
-          said: "Refused: Meta no longer accepts Growth's own system user, so its calls stop until it has a working one.",
-          set_up: true,
-          use_company: true,
-          problem: { title: "Refused", body: "Meta refuses the token: it was revoked." },
-          guide,
-        }
-      : state === "ready"
-        ? {
-            ...NO_ACTIONS,
-            offered: true,
-            mode: "own",
-            holds: "own",
-            status: "ready",
-            status_label: "Ready",
-            name: "crewlet-growth",
-            id: "100200300",
-            role: "Manage campaigns and View performance",
-            needs: guide.role,
-            team: "business 5550001",
-            said: "Meta sees Growth's own system user, crewlet-growth.",
-            replace: true,
-            guide,
-          }
-        : state === "wrong_role" || state === "wrong_team" || state === "replacing"
-          ? {
-              ...NO_ACTIONS,
-              offered: true,
-              mode: "own",
-              holds: "own",
-              status: state,
-              status_label: IDENTITY_LABEL[state],
-              name: "crewlet-growth",
-              id: "100200300",
-              needs: guide.role,
-              ...(state === "replacing"
-                ? {
-                    said: "Meta sees Growth's own system user, crewlet-growth.",
-                    replace: true,
-                    retiring: [{ id: "100200299", name: "crewlet-growth" }],
-                  }
-                : { said: needsYou, set_up: true }),
-              problem: OWN_AT_META[state],
-              guide,
-            }
-          : {
-              ...NO_ACTIONS,
-              offered: true,
-              mode: state === "blocked" ? "own" : "company",
-              holds: "company",
-              status: state === "blocked" ? "none" : "company",
-              status_label: state === "blocked" ? "Not set up" : "Company's",
-              needs: guide.role,
-              said:
-                state === "blocked"
-                  ? "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user. Meta sees the company's system user."
-                  : needsYou,
-              ...(state === "blocked"
-                ? {
-                    blocked:
-                      "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user.",
-                  }
-                : { set_up: true }),
-              guide,
-            };
-  return {
-    kind: "meta_ads",
-    name: "Meta Ads Manager",
-    revision: "rev-7",
-    syncing: false,
-    options: [
-      {
-        lane: "meta_ads",
-        live: false,
-        levels: [
-          { id: "read", name: "Read" },
-          { id: "operate", name: "Operate", administers: true },
-          { id: "administer", name: "Administer", administers: true },
-        ],
-        scoped: true,
-        scope_required: true,
-        scope_open: true,
-        scope: ["act_111"],
-      },
-    ],
-    seats: [
-      seat("growth", "Growth", {
-        meta_ads: {
-          ...onLane({ variable: "" }),
-          desired: { enabled: true, level: "operate", scope: ["act_111"] },
-          observed: {
-            exists: true,
-            enabled: true,
-            account: state === "ready" ? "crewlet-growth" : "crewlet/growth",
-            level: "operate",
-            scope: ["act_111"],
-          },
-          ...(state === "ready" || state === "replacing"
-            ? {}
-            : state === "refused"
-              ? { status: "refused", status_label: "Refused" }
-              : { status: "needs_you", status_label: "Needs you" }),
-          identity,
         },
       }),
     ],
@@ -1068,230 +772,35 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   };
 }
 
-/** The lines Crewlet puts in a Google Cloud seat's box for gcloud, as the engine sends them. */
-const googleCloudBox = (handle: string): AccessBox => ({
-  env: [
-    {
-      name: "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
-      value: "~/.config/crewlet/gcloud-token",
-    },
-    { name: "CLOUDSDK_CORE_PROJECT", value: "acme-web" },
-  ],
-  files: [
-    {
-      path: ".config/crewlet/gcloud-token",
-      value: `\${GOOGLE_CLOUD_ACCESS_TOKEN_${handle}}`,
-      rewritten: true,
-    },
-  ],
-});
-
 /**
- * Google Cloud with SRE's service account an Operator on production, its token
- * issued at use and its MCP server bound, and PM off at the default level.
- * `options` replaces the lane's offer, for the cases about the project list.
+ * SSH with SRE operating the web server, its certificates signed for each
+ * session, and PM off at the default level. `options` replaces the lane's
+ * offer, for the cases about the server list.
  */
-export function googleCloudAnswer(
-  sre?: Partial<AccessSeatLane>,
-  options?: Partial<AccessOptions>,
-): AccessAnswer {
+export function sshAnswer(options?: Partial<AccessOptions>): AccessAnswer {
   return {
-    kind: "google_cloud",
-    name: "Google Cloud",
+    kind: "ssh",
+    name: "SSH",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [{ ...GOOGLE_CLOUD_OPTIONS, ...options }],
+    options: [{ ...SSH_OPTIONS, ...options }],
     seats: [
-      seat("pm", "PM", { google_cloud: offLane("viewer") }),
+      seat("pm", "PM", { ssh: offLane("read") }),
       seat("sre", "SRE", {
-        google_cloud: onLane({
-          variable: "GOOGLE_CLOUD_ACCESS_TOKEN_SRE",
-          desired: { enabled: true, level: "operator", scope: ["acme-prod"] },
+        ssh: onLane({
+          variable: "",
+          desired: { enabled: true, level: "operate", scope: ["web-1"] },
           observed: {
             exists: true,
             enabled: true,
-            account: "crewlet-sre-3f9a@acme-crewlet-id.iam.gserviceaccount.com",
-            account_id: "104829377165514428863",
-            level: "operator",
-            scope: ["acme-prod"],
-            credential: { variable: "GOOGLE_CLOUD_ACCESS_TOKEN_SRE", source: "issued" },
-            created_at: ago(DAY),
+            account: "crewlet/sre",
+            account_id: "crewlet/sre",
+            level: "operate",
+            scope: ["web-1"],
           },
-          box: googleCloudBox("SRE"),
-          ...sre,
         }),
       }),
     ],
   };
-}
-
-/** Google Play's package name shape, as the engine sends it (config.GooglePlayPackagePattern). */
-export const PLAY_APP_SHAPE = "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$";
-
-/** The apps Crewlet's company reader sees: two developer accounts' apps, by name. */
-export const PLAY_APPS: Record<string, { name: string; account: string }> = {
-  "com.example.notes": { name: "Field Notes", account: "Example Apps" },
-  "com.example.notes.lite": { name: "Field Notes Lite", account: "Example Apps" },
-  "com.example.trails": { name: "Trail Maps", account: "Trail Co" },
-};
-
-const PLAY_USERS = "https://play.google.com/console/developers/users-and-permissions";
-
-/** Google Play with the reader's listing, or none (`listed` empty), and Mobile Lead's seat. */
-export function googlePlayAnswer(
-  listed: string[] = Object.keys(PLAY_APPS),
-  unlisted?: string,
-): AccessAnswer {
-  const names: Record<string, string> = {};
-  const groups: Record<string, string> = {};
-  for (const id of listed) {
-    names[id] = PLAY_APPS[id]!.name;
-    groups[id] = PLAY_APPS[id]!.account;
-  }
-  return {
-    kind: "google_play",
-    name: "Google Play",
-    revision: "rev-3",
-    syncing: false,
-    options: [
-      {
-        lane: "google_play",
-        live: false,
-        levels: [
-          { id: "read", name: "Read" },
-          { id: "operate", name: "Operate", administers: true },
-          { id: "administer", name: "Administer", administers: true },
-        ],
-        scoped: true,
-        scope_required: true,
-        scope_live: unlisted === undefined,
-        scope_open: true,
-        scope_typed: PLAY_APP_SHAPE,
-        ...(listed.length > 0 ? { scope: listed, scope_names: names, scope_groups: groups } : {}),
-        ...(unlisted ? { scope_unlisted: unlisted } : {}),
-      },
-    ],
-    seats: [seat("mobile", "Mobile Lead", { google_play: offLane("read") })],
-  };
-}
-
-/** Google Play's sheet for Mobile Lead's identity, its entries as the last check found them. */
-export function playGuide(entries: AccessIdentityEntry[], readyAt?: string): AccessIdentityGuide {
-  return {
-    vendor: "Google Play",
-    noun: "Google identity",
-    records: "its changes under its own email in the activity log",
-    why: "Google Play lets Mobile Lead in as its own Google identity and records its changes under its own email in the activity log.",
-    name: PLAY_IDENTITY,
-    name_rule: "Crewlet made it; it cannot be renamed.",
-    name_what: "Google identity",
-    role: "Release to testing tracks",
-    steps: [
-      {
-        text: [
-          { text: "Open " },
-          { ui: ["Play Console", "Users and permissions"], url: PLAY_USERS },
-          { text: "." },
-        ],
-      },
-      { text: [{ text: "Press " }, { ui: ["Invite new users"] }, { text: "." }] },
-      {
-        text: [{ ui: ["Email address"] }, { text: ":" }],
-        copy: { label: "identity's email", value: PLAY_IDENTITY },
-      },
-      {
-        text: [
-          { text: "Under " },
-          { ui: ["App permissions"] },
-          { text: ", add each app below and tick " },
-          { ui: ["Release to testing tracks"] },
-          { text: "." },
-        ],
-      },
-    ],
-    entries,
-    ...(readyAt ? { ready_at: readyAt } : {}),
-    note: [{ text: "Only a Play Console " }, { ui: ["Admin"] }, { text: " can invite users." }],
-    back: {
-      kind: "nothing",
-      text: [{ text: "Nothing to bring back: Crewlet checks Google Play as the identity." }],
-    },
-    make: {
-      label: "Add it for me",
-      does: [{ text: "With a Play Console admin's sign-in, Crewlet adds it." }],
-      unavailable: "A Play Console admin signs in on the Settings tab first.",
-    },
-    checks: [
-      { id: "token", label: `Sign in as ${PLAY_IDENTITY}` },
-      { id: "reach", label: "Find each of the agent's apps" },
-      { id: "role", label: "Read its role on each app" },
-    ],
-  };
-}
-
-export const PLAY_IDENTITY = "crewlet-mobile-0a1b2c@example-crewlet-id.iam.gserviceaccount.com";
-
-/** One app's row as the engine lists it in the sheet. */
-export function playEntry(id: string, state: AccessIdentityEntry["state"]): AccessIdentityEntry {
-  const app = PLAY_APPS[id]!;
-  return { id, name: app.name, group: app.account, state };
-}
-
-/** Mobile Lead at operate on two apps, its identity in one state, its row folded in as the engine folds it. */
-export function googlePlayIdentityAnswer(
-  status: "preparing" | "none" | "unchecked" | "ready",
-  entries: AccessIdentityEntry[] = [
-    playEntry("com.example.notes", "missing"),
-    playEntry("com.example.notes.lite", "missing"),
-  ],
-): AccessAnswer {
-  const answer = googlePlayAnswer();
-  const readyAt = status === "preparing" ? new Date(Date.now() + 70_000).toISOString() : undefined;
-  const said: Record<typeof status, string> = {
-    preparing:
-      "Getting ready: Crewlet made Mobile Lead's Google identity a moment ago; Google Play can find it in about a minute, then add it there.",
-    none: "Needs you: add Mobile Lead's own Google identity in Google Play. Until then Google Play refuses its calls.",
-    unchecked:
-      "Mobile Lead reaches every one of its apps, but its role on Field Notes (com.example.notes) and Field Notes Lite (com.example.notes.lite) is not checked: Google Play shows it only to a Play Console admin. Make sure it holds Release to testing tracks there in Play Console. With a Play Console admin's sign-in on the Settings tab, Crewlet checks it on every pass.",
-    ready: `Google Play sees Mobile Lead's own Google identity, ${PLAY_IDENTITY}.`,
-  };
-  const row: Record<typeof status, [AccessSeatLane["status"], string]> = {
-    preparing: ["preparing", "Getting ready"],
-    none: ["needs_you", "Needs you"],
-    unchecked: ["role_unchecked", "Role not checked"],
-    ready: ["in_sync", "In sync"],
-  };
-  const works = status === "unchecked" || status === "ready";
-  answer.seats[0]!.lanes.google_play = {
-    ...onLane({ variable: "" }),
-    desired: {
-      enabled: true,
-      level: "operate",
-      scope: ["com.example.notes", "com.example.notes.lite"],
-    },
-    observed: {
-      exists: true,
-      enabled: true,
-      account: PLAY_IDENTITY,
-      level: "operate",
-      scope: ["com.example.notes", "com.example.notes.lite"],
-    },
-    status: row[status][0],
-    status_label: row[status][1],
-    identity: {
-      ...NO_ACTIONS,
-      offered: true,
-      mode: OWN_MODE,
-      holds: "own",
-      status,
-      status_label: IDENTITY_LABEL[status],
-      needs: "Release to testing tracks",
-      said: said[status],
-      set_up: !works,
-      ...(works ? { name: PLAY_IDENTITY, id: PLAY_IDENTITY } : {}),
-      guide: playGuide(entries, readyAt),
-    },
-  };
-  return answer;
 }

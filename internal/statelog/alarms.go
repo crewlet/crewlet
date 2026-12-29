@@ -423,8 +423,9 @@ const (
 	KindMCPToolsChanged      Kind = "mcp_tools_changed"
 
 	// The node kinds, each about ONE other node of the fleet ([PerEntryKinds]).
-	KindNodeGone    Kind = "node_gone"
-	KindNodeFailing Kind = "node_failing"
+	KindNodeGone         Kind = "node_gone"
+	KindNodeFailing      Kind = "node_failing"
+	KindNodeRemovalWaits Kind = "node_removal_waits"
 )
 
 // Reading is everything an alarm evaluation looks at, gathered once per tick.
@@ -1003,6 +1004,12 @@ type Reading struct {
 	// every data node.
 	Nodes   []NodeCondition
 	NodesAt time.Time
+
+	// NodeRemovals is each node that somebody removed, or took back, and that waits for somebody, and
+	// NodeRemovalsAt the instant they were gathered. A zero one could not tell, and evaluates no alarm of them. Read
+	// from the fleet's record of its removals, so that it too reads the same on every data node.
+	NodeRemovals   []NodeRemovalCondition
+	NodeRemovalsAt time.Time
 }
 
 // FeedDeadLetter is one dead letter as the alarm reads it: a record a log's wake
@@ -1496,8 +1503,8 @@ var table = []rule{
 			"advancing (`crewlet retention status` names the term holding it). " +
 			"A full log refuses writes; it does not drop records. On a log " +
 			"that claims identity the top of the ceiling is kept for gate " +
-			"records, so if the term is a node that is gone, `crewlet " +
-			"retention evict` still lands and unpins the trim.",
+			"records, so if the term is a node that is gone for good, removing " +
+			"it (`crewlet fleet remove`) still unpins the trim.",
 	},
 	{
 		// The forward-looking half of the headroom alarm, with a different
@@ -2470,7 +2477,7 @@ var table = []rule{
 			"step downloads from, a node a rolling upgrade has yet to reach, or the node that keeps the box or has yet " +
 			"to keep it. A node that went silent is waited for until host_grace_seconds are over, which the detail " +
 			"counts down. Where that node runs and doesn't answer, check the network between the two and restart it; where its engine doesn't " +
-			"start, its log says why. Stopped (`crewlet fleet stop`), or evicted (`crewlet retention evict`), it is " +
+			"start, its log says why. Stopped (`crewlet fleet stop`), or removed (`crewlet fleet remove`), it is " +
 			"waited for no longer and the turn starts in a new box. The node looks again every five " +
 			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
 			"wait ends once the box is almost seven days old. See docs/concepts/code-sandbox.md, A restore that fails " +
@@ -2604,8 +2611,9 @@ var table = []rule{
 		remedy: "Crewlet goes on trying by itself, and the streams work with what they have. Where the alarm names " +
 			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
 			"little room, give the volume under that server's stream.store_dir more, or raise its " +
-			"stream.store_max_bytes. To take the change back, set what the streams had before, " +
-			"such as `crewlet fleet set stream.replicas=1`. `crewlet fleet settings` shows how far each setting " +
+			"stream.store_max_bytes. Where the broker has fewer servers than each stream is to have copies, add one, " +
+			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. To take a " +
+			"change back, set what the streams had before. `crewlet fleet settings` shows how far each setting " +
 			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{
@@ -3317,9 +3325,8 @@ var table = []rule{
 		remedy: "Look at the node's machine: whether it is on and reaches the others, whether what " +
 			"runs the engine there has given up on starting it, and what the engine's own log " +
 			"there says last. Once it runs again it catches up by itself. If it isn't coming " +
-			"back, remove it for good: " +
-			"`crewlet fleet broker remove` where the message broker counts it as a member, then " +
-			"`crewlet retention evict`, which lets every log go of what it keeps for the node.",
+			"back, have the others do without it for good with `crewlet fleet remove`: the message " +
+			"broker counts it no more then, and every log lets go of what it keeps for the node.",
 	},
 	{
 		kind:  KindNodeFailing,
@@ -3336,6 +3343,23 @@ var table = []rule{
 			"`stream.tracker_retention.rejoin_window` if it takes that long. Once what is wrong " +
 			"is put right, `crewlet fleet start` has the engine started at once instead of at " +
 			"its next try.",
+	},
+	{
+		kind:  KindNodeRemovalWaits,
+		title: "A server can't leave or come back",
+		person: "The company works on, but a server that was removed, or taken back, gets no further until somebody helps. " +
+			"Its details say what to do.",
+		each: removals.each(func(n NodeRemovalCondition, _ time.Time) (AlarmEntry, bool) {
+			return AlarmEntry{Detail: n.said(), Since: n.Since}, n.waits()
+		}),
+		remedy: "Crewlet goes on by itself as soon as what the line names is there. A server that is away or " +
+			"stopped: start it, or remove that one first. The server itself, where it is down and it alone may have " +
+			"something: start it, so that the others can be given that. One that runs and asks about more than a log " +
+			"holds: re-anchor that log on it, or stop it to go without that. If it is lost for good, `crewlet fleet remove " +
+			"<node> -without-copies` says what was there alone, and goes on without that once `-confirm <node>` is " +
+			"added. A role that no other server has: give one that role, or go on without it in the same way with " +
+			"`-without-roles`. `crewlet fleet readmit <node>` takes the removal back, and `crewlet fleet removals` " +
+			"shows how far each has come. See docs/guides/fleet.md, Removing a node.",
 	},
 }
 

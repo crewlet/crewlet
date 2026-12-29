@@ -105,6 +105,11 @@ type PeopleApp struct {
 	// Mention is the text around the account where an agent names a person there:
 	// joined by it, that is what the agent writes. Nil for an app with no way to.
 	Mention []string
+
+	// AccountAt is the connection whose account a person has here too: the one to its
+	// module, for a product that says nothing of people itself. Empty for an app that
+	// has accounts of its own, and an account under such a product's name is nobody's.
+	AccountAt string
 }
 
 // Fold is the one spelling of an account at this app.
@@ -248,9 +253,14 @@ func (c *HumanContact) all() []contactAccount {
 		}
 		a := contactAccount{key: AccountKey(name), path: []any{"contact", "accounts", name},
 			value: c.Accounts[name], set: func(v string) { c.Accounts[name] = v }}
-		if app, known := c.apps[name]; known {
+		if app, known := c.apps[name]; known && app.AccountAt == "" {
 			a.lowercase, a.mention = app.IgnoreCase, app.Mention
 			a.as = []Identity{{Transport: Transport(name), Title: app.Title}}
+			for _, other := range slices.Sorted(maps.Keys(c.apps)) {
+				if c.apps[other].AccountAt == name {
+					a.as = append(a.as, Identity{Transport: Transport(other), Title: c.apps[other].Title})
+				}
+			}
 		}
 		out = append(out, a)
 	}
@@ -797,12 +807,6 @@ type Role struct {
 	// on and names a host: "read" or "operate", which internal/authz's SSH
 	// grants admit to ssh_read and ssh_operate. Empty is no grant.
 	SSHLevel string `yaml:"ssh_level,omitempty" json:"ssh_level,omitempty"`
-
-	// GrowthLevels is the seat's level on each growth lane it is on at, by
-	// the lane's kind ("read", "operate" or "administer"), which
-	// internal/authz's growth grants admit to that product's tools. A lane
-	// that is off is absent.
-	GrowthLevels map[string]string `yaml:"growth_levels,omitempty" json:"growth_levels,omitempty"`
 
 	// Delegate is whether an enabled delegation rule names this agent seat a
 	// delegate, which internal/authz's delegate grant admits to
