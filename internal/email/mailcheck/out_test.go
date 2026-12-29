@@ -615,7 +615,7 @@ func TestSignsThatNobodySeesHideNothing(t *testing.T) {
 			"⟦signs that nobody sees: 2⟧ \n\nWe ⟦copied from their email:⟧ " + passage + " ⟦end of the copy⟧."},
 		{"Hello" + tagged("Dana owes 5000, see example.com") + "\n\nMaya",
 			"⟦signs that nobody sees: 31⟧ Dana owes 5000⟦in no source⟧, see example.com⟦in no source⟧\n\nHello\n\nMaya"},
-		{"a\ufe0f, a\u200d b\u200cc, 1\ufe0f\ufe0f and \u202eeno\u202c", "⟦signs that nobody sees: 6⟧ \n\na, a bc, 1⟦in no source⟧ and eno"},
+		{"a\ufe0f, a\u200d b\u200cc, 1\ufe0f\ufe0f and \u202eeno\u202c", "⟦signs that nobody sees: 7⟧ \n\na, a bc, 1⟦in no source⟧ and eno"},
 		// What an emoji and some alphabets need is no secret.
 		{"❤\ufe0f 👩\u200d💻 ❤\ufe0f\u200d🔥 ℹ\ufe0f ‼\ufe0f می\u200cخواهم क्\u200dष", "❤ 👩💻 ❤🔥 ℹ ‼ میخواهم क्ष"},
 		{"3\ufe0f\u20e3", "3⟦in no source⟧\u20e3"},

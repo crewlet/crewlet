@@ -18,8 +18,7 @@
 // [MaxHeader] bytes, since checking a signature takes time that grows with them.
 // [SplitHeader] hands out the same lines byte for byte, which is what a signature is over.
 //
-// What the engine writes into a line of its own is [OneLine] of it. The subject of an agent's email
-// has that form from the start, so its check reads the line that leaves.
+// What the engine writes into a line of its own is [OneLine] of it.
 //
 // # Addresses
 //
@@ -50,9 +49,19 @@
 // # What a person sees
 //
 // An agent writes down what it read, and not the JSON or the page that it came in. So whoever
-// looks for its words in what a program answered reads that by [Shown]. [IsUnseen] are the signs
-// that no program shows, and [IsNeeded] the ones among them that stand there for a reason. What the
-// engine sends is [WithoutUnseen].
+// looks for its words in what a program answered reads that by [Shown].
+//
+// [IsUnseen] are the signs that no program shows. ONE THAT CHANGES NOTHING OF WHAT IS SHOWN DOES NOT
+// LEAVE ([WithoutUnseen]): it stands there or it does not, and only a program can tell, so enough of
+// them hold a whole letter that nobody sees. Pictures and the alphabets whose letters touch need a
+// few, at places that Unicode names, and there they stay. A choice of the writer's is in those too.
+// So [UnseenIn] counts both kinds, for whoever has to judge the text.
+//
+// # The words of an agent's email
+//
+// They have one form from the start, the subject that of [OneLine] and the text that of
+// [PlainText]. The rules for what must not leave, the check, the book and the finished email all have
+// them in it: two that each clean a text in a way of their own would read two texts.
 //
 // # Status codes
 //

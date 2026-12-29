@@ -3,6 +3,7 @@ package mailcheck
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
@@ -33,22 +34,16 @@ func plain(text string) string {
 	}, strings.ToValidUTF8(text, "\ufffd"))
 }
 
-// unseenIn is how many signs of a text nobody sees, and what those say that are letters: a
-// model reads Unicode's tag letters, and no program shows them. What an emoji needs, or an
-// alphabet whose letters change where they touch, is not counted.
+// unseenIn is how many signs in a text nobody sees and nothing needs, and what those say that are
+// letters: a model reads Unicode's tag letters, and no program shows them.
 func unseenIn(text string) (count int, said string) {
-	var letters strings.Builder
-	var before rune
-	for _, c := range text {
-		if mailtext.IsUnseen(c) && !mailtext.IsNeeded(before, c) {
-			count++
-			if letter := c - 0xe0000; ' ' <= letter && letter <= '~' {
-				letters.WriteRune(letter)
-			}
+	needless := mailtext.UnseenIn(text).Needless
+	return utf8.RuneCountInString(needless), strings.Map(func(c rune) rune {
+		if letter := c - 0xe0000; ' ' <= letter && letter <= '~' {
+			return letter
 		}
-		before = c
-	}
-	return count, letters.String()
+		return -1
+	}, needless)
 }
 
 // legible is what a tool answered as a question has it, and the links in the tags of a page.
