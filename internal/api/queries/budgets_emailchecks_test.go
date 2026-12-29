@@ -16,12 +16,12 @@ import (
 )
 
 // THE BUDGETS ANSWER STATES WHAT THE CHECKS OF EMAIL SPENT AGAINST THEIR OWN CEILING, and beside
-// it what writers nobody has answered yet had of it, against the half they may: that half is
-// what has a stranger's email wait while the whole has room. What no ceiling caps has no
-// `limit`, and a counter nobody can read has no window at all. Neither has a company with email
+// it what outsiders had of it, and writers nobody has answered yet, each against the part they may:
+// that part is what has a stranger's email wait while the whole has room. What no ceiling caps has
+// no `limit`, and a counter nobody can read has no window at all. Neither has a company with email
 // off, whatever it spent before.
 //
-// Mutation: read the company's counter for either, state the whole ceiling for the half, or leave
+// Mutation: read the company's counter for one of them, state the whole ceiling for a part, or leave
 // the switch unasked.
 func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 	t.Parallel()
@@ -33,13 +33,13 @@ func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 	clock := fleettime.New(func() time.Time { return budgetsAt }, nil)
 	windows := coord.WindowsAt(clock, time.UTC)
 	counter := coordmemory.NewFleet()
-	for scope, tokens := range map[string]int{coord.EmailChecksScope: 700, coord.EmailChecksNewScope: 501, "agent:somebody": 90} {
+	for scope, tokens := range map[string]int{"email_checks": 700, "email_checks_outsiders": 680, "email_checks_new": 501, "agent:somebody": 90} {
 		if _, err := counter.PostChargeSeat(t.Context(), scope, tokens, windows); err != nil {
 			t.Fatal(err)
 		}
 	}
 	on := true
-	asked := func(budget string, budgets queries.Sources) (all, newWriters []types.BudgetWindow) {
+	asked := func(budget string, budgets queries.Sources) (all, outsiders, newWriters []types.BudgetWindow) {
 		t.Helper()
 		company := parsed(t, doc(budget))
 		company.Email.Enabled = on
@@ -48,19 +48,33 @@ func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 		_, raw := askBudgets(t, registryOver(t, budgets))
 		var answer struct {
 			EmailChecks *struct {
-				Windows    []types.BudgetWindow `json:"windows"`
-				NewWriters []types.BudgetWindow `json:"new_writers"`
+				Windows []types.BudgetWindow `json:"windows"`
+				Shares  []struct {
+					Of      string               `json:"of"`
+					Windows []types.BudgetWindow `json:"windows"`
+				} `json:"shares"`
 			} `json:"email_checks"`
 		}
 		if err := json.Unmarshal(raw, &answer); err != nil || answer.EmailChecks == nil || answer.EmailChecks.Windows == nil ||
-			answer.EmailChecks.NewWriters == nil {
+			answer.EmailChecks.Shares == nil {
 			t.Fatalf("the answer states no checks of email (%v): %s", err, raw)
 		}
-		return answer.EmailChecks.Windows, answer.EmailChecks.NewWriters
+		switch shares := answer.EmailChecks.Shares; {
+		case len(shares) == 0:
+			return answer.EmailChecks.Windows, nil, nil
+		case len(shares) != 2 || shares[0].Of != "outsiders" || shares[1].Of != "new":
+			t.Fatalf("the shares are not those of outsiders and of new writers, in this order: %s", raw)
+			return nil, nil, nil
+		default:
+			return answer.EmailChecks.Windows, shares[0].Windows, shares[1].Windows
+		}
 	}
-	all, newWriters := asked("{day: 1001}", queries.Sources{Budget: counter})
+	all, outsiders, newWriters := asked("{day: 1001}", queries.Sources{Budget: counter})
 	if w := window(t, all, period.Day); w.Used != 700 || w.Limit == nil || *w.Limit != 1001 || w.State != types.BudgetOK {
 		t.Errorf("the checks' day = %+v, want 700 of 1001", w)
+	}
+	if w := window(t, outsiders, period.Day); w.Used != 680 || w.Limit == nil || *w.Limit != 751 || w.State != types.BudgetNear {
+		t.Errorf("the outsiders' day = %+v, want 680 of 751, nearly used up", w)
 	}
 	if w := window(t, newWriters, period.Day); w.Used != 501 || w.Limit == nil || *w.Limit != 501 || w.State != types.BudgetRefusing {
 		t.Errorf("the new writers' day = %+v, want 501 of 501, refusing", w)
@@ -70,11 +84,11 @@ func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 			t.Errorf("a month that nothing caps = %+v, want what was spent and no limit", w)
 		}
 	}
-	if all, newWriters := asked("{day: 1001}", queries.Sources{}); len(all) > 0 || len(newWriters) > 0 {
-		t.Errorf("off counters nobody can read the checks are said to have spent %+v and %+v", all, newWriters)
+	if all, outsiders, newWriters := asked("{day: 1001}", queries.Sources{}); len(all)+len(outsiders)+len(newWriters) > 0 {
+		t.Errorf("off counters nobody can read the checks are said to have spent %+v, %+v and %+v", all, outsiders, newWriters)
 	}
 	on = false
-	if all, newWriters := asked("{day: 1001}", queries.Sources{Budget: counter}); len(all) > 0 || len(newWriters) > 0 {
-		t.Errorf("with email off the checks are said to have spent %+v and %+v, want nothing of them", all, newWriters)
+	if all, outsiders, newWriters := asked("{day: 1001}", queries.Sources{Budget: counter}); len(all)+len(outsiders)+len(newWriters) > 0 {
+		t.Errorf("with email off the checks are said to have spent %+v, %+v and %+v, want nothing of them", all, outsiders, newWriters)
 	}
 }

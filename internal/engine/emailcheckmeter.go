@@ -3,64 +3,82 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email/book"
 )
 
 // WHAT THE CHECKS OF EMAIL SPEND. Two budgets hold a question to a checking model: the
 // company's own, and the one the company gives its checks (`email.checks.token_budget`). Both
-// are asked before the model is, and charged behind it. WRITERS NOBODY HAS ANSWERED YET HAVE
-// HALF OF THE SECOND, by a counter of their own: anybody can send an email, and with all of
-// it used up by strangers no agent could send one either.
+// are asked before the model is, and charged behind it. OF THE SECOND OUTSIDERS HAVE ONLY A PART,
+// and writers nobody has answered yet a smaller one, as of every limit on emails ([book.Share]),
+// each by a counter of its own: anybody can send an email, and with all of it used up by strangers
+// no agent could send one either.
 
-// EmailCheckCaps is what the company document cfg lets the checks of agents' email spend, and
-// how much of that new writers may: half, and one of a budget of one. Both are empty where it
-// sets nothing. THE ONE READING that the checks' meter and the budgets answer share.
-func EmailCheckCaps(cfg *config.Company) (all, newWriters coord.Caps) {
+// EmailCheckCaps is what the company document cfg lets the checks of agents' email spend on one of
+// the shares, the whole among them. It is empty where it sets nothing. THE ONE READING that the
+// checks' meter and the budgets answer have.
+func EmailCheckCaps(cfg *config.Company, of book.Share) coord.Caps {
 	if cfg == nil {
-		return nil, nil
+		return nil
 	}
-	all, newWriters = coord.Caps(cfg.Email.Checks.TokenBudget.Ceilings()), coord.Caps{}
-	for p, ceiling := range all {
-		newWriters[p] = (ceiling + 1) / 2
-	}
-	return all, newWriters
+	return of.Caps(coord.Caps(cfg.Email.Checks.TokenBudget.Ceilings()))
 }
+
+// checkFor is whom a check is for: where it stands in the line ([checkLine]), and the shares that its
+// email counts in, beside the whole. An answer that is owed counts in them and is held to the whole
+// alone, as it is in the book: whoever waits for it was let in.
+type checkFor struct {
+	rank   checkRank
+	shares []book.Share
+	isOwed bool
+}
+
+// checkFirstOfAll is a question of the engine's own, or one asked while nobody knows who writes.
+var checkFirstOfAll = checkFor{rank: checkFirst}
 
 // checkMeter charges one question and judges it before it is put. It is a [meter] whose
 // second scope is the checks' and not a seat's.
 type checkMeter struct {
 	*meter
-	// fleet is the counters whole, for the one that only a new writer's question moves.
+	// fleet is the counters whole, for those of the shares, which [meter] doesn't know.
 	fleet interface {
 		PostChargeSeat(ctx context.Context, seat string, tokens int, windows coord.Windows) (coord.Usage, error)
 	}
-	// new is whether it is a new writer's, and half what all of those may spend, empty for
-	// anybody else's.
-	new  bool
-	half coord.Caps
+	shares []checkShare
+}
+
+// checkShare is a share that a question counts in, by the scope of its counter, with what may be
+// spent of it: empty where the question isn't held to it.
+type checkShare struct {
+	scope string
+	caps  coord.Caps
 }
 
 var _ toolloop.BudgetMeter = checkMeter{}
 
-// The scopes a refusal of a [checkMeter] names, beside the company's "org": the checks' own as
-// [meter] calls its second one, and the half of it.
-const (
-	checksBudget    = "agent"
-	checksNewBudget = "new_writers"
-)
+// checksBudget is the scope that a refusal of a [checkMeter] names for the checks' own budget, as
+// [meter] calls its second one. That of a share it names by its counter.
+const checksBudget = "agent"
 
-// meter is the meter of one question of a check with rank, on the ceilings of company.
-func (c emailChecker) meter(company *Company, rank checkRank) checkMeter {
-	all, half := EmailCheckCaps(company.Config)
-	m := checkMeter{fleet: c.e.backends.Fleet, new: rank == checkNew,
+// meter is the meter of one question of a check, on the ceilings of company.
+func (c emailChecker) meter(company *Company, of checkFor) checkMeter {
+	m := checkMeter{fleet: c.e.backends.Fleet,
 		meter: &meter{budgets: c.e.budgets(), agentScope: coord.EmailChecksScope, basis: basisOf(company, nil),
 			clock: c.e.budgetClock}}
-	m.basis.seat = all
-	if m.new {
-		m.half = half
+	m.basis.seat = EmailCheckCaps(company.Config, book.ShareAll)
+	for _, share := range of.shares {
+		if share == book.ShareAll {
+			continue
+		}
+		its := checkShare{scope: share.Named(coord.EmailChecksScope)}
+		if !of.isOwed {
+			its.caps = EmailCheckCaps(company.Config, share)
+		}
+		m.shares = append(m.shares, its)
 	}
 	return m
 }
@@ -69,23 +87,24 @@ func (c emailChecker) meter(company *Company, rank checkRank) checkMeter {
 // since nobody spends on a ceiling nobody can read. One that is used up is refused by the
 // tool loop, which asks [checkMeter.Refused] right before the model.
 func (m checkMeter) read(ctx context.Context) error {
+	type budget struct {
+		name string // that a refusal has
+		checkShare
+	}
+	budgets := []budget{{"org", checkShare{coord.OrgScope, m.basis.org}}, {checksBudget, checkShare{coord.EmailChecksScope, m.basis.seat}}}
+	for _, s := range m.shares {
+		budgets = append(budgets, budget{s.scope, s})
+	}
 	windows := m.windows()
-	for _, scope := range []struct {
-		name, key string
-		caps      coord.Caps
-	}{
-		{"org", coord.OrgScope, m.basis.org},
-		{checksBudget, coord.EmailChecksScope, m.basis.seat},
-		{checksNewBudget, coord.EmailChecksNewScope, m.half},
-	} {
-		if len(scope.caps) == 0 {
+	for _, b := range budgets {
+		if len(b.caps) == 0 {
 			continue
 		}
-		usage, err := m.budgets.Used(ctx, scope.key, windows)
+		usage, err := m.budgets.Used(ctx, b.scope, windows)
 		if err != nil {
-			return &emailNoWord{Why: whyOver(ctx, noWordUncounted), Of: checkBudget(scope.name)}
+			return &emailNoWord{Why: whyOver(ctx, noWordUncounted), Of: checkBudget(b.name)}
 		}
-		m.keepFullIn(scope.name, usage, scope.caps)
+		m.keepFullIn(b.name, usage, b.caps)
 	}
 	return nil
 }
@@ -102,15 +121,16 @@ func (m checkMeter) room(ctx context.Context) error {
 	return nil
 }
 
-// Refused is [meter.Refused]. The refusal of a new writer past the half is recorded here, on
-// the counter of that half, which a [meter] doesn't know.
+// Refused is [meter.Refused]. A refusal past a share is recorded here, on the counter of that share,
+// which a [meter] doesn't know.
 func (m checkMeter) Refused(ctx context.Context) (toolloop.SpendOutcome, bool) {
 	full, found := m.standing()
-	if !found || full.Scope != checksNewBudget {
+	i := slices.IndexFunc(m.shares, func(s checkShare) bool { return s.scope == full.Scope })
+	if !found || i < 0 {
 		return m.meter.Refused(ctx)
 	}
 	if m.claim(full) {
-		m.stamp(ctx, coord.EmailChecksNewScope, m.half, full.Period, full.Window)
+		m.stamp(ctx, full.Scope, m.shares[i].caps, full.Period, full.Window)
 	}
 	return full, true
 }
@@ -123,9 +143,9 @@ func (m checkMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcom
 	windows := coord.WindowsAt(at, m.basis.zone)
 	kept := context.WithoutCancel(ctx) // it is spent, whoever has gone meanwhile
 	err := m.Record(kept, tokens, at)
-	if m.new {
-		_, half := m.fleet.PostChargeSeat(kept, coord.EmailChecksNewScope, tokens, windows)
-		err = errors.Join(err, half)
+	for _, s := range m.shares {
+		_, uncounted := m.fleet.PostChargeSeat(kept, s.scope, tokens, windows)
+		err = errors.Join(err, uncounted)
 	}
 	if err != nil {
 		log.WarnContext(ctx, "email_check_spend_uncounted", "error", err, "tokens", tokens,
@@ -136,11 +156,14 @@ func (m checkMeter) Spend(ctx context.Context, tokens int) (toolloop.SpendOutcom
 
 // checkBudget is the setting of the budget that a refusal of a [checkMeter] names by scope.
 func checkBudget(scope string) string {
-	switch scope {
-	case checksBudget:
-		return "email.checks.token_budget"
-	case checksNewBudget:
-		return "the half of email.checks.token_budget for writers nobody has answered yet"
+	const checks = "email.checks.token_budget"
+	if scope == checksBudget {
+		return checks
+	}
+	for _, s := range book.Shares() {
+		if s != book.ShareAll && s.Named(coord.EmailChecksScope) == scope {
+			return "the part of " + checks + " for " + s.Whose()
+		}
 	}
 	return "token_budget"
 }

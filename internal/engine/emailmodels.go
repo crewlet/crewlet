@@ -115,7 +115,7 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	if err != nil {
 		return m.told(err)
 	}
-	if err = c.meter(company, checkFirst).room(ctx); err != nil {
+	if err = c.meter(company, checkFirstOfAll).room(ctx); err != nil {
 		return m.told(err)
 	}
 	of, now, every := m.identity(), e.now(), emailTrialEvery
@@ -155,7 +155,7 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 func (c emailChecker) trial(ctx context.Context, company *Company, second bool) error {
 	ctx, cancel := context.WithTimeout(ctx, emailCheckTime)
 	defer cancel()
-	a := checkAsker{emailChecker: c, company: company, rank: checkFirst, trial: true}
+	a := checkAsker{emailChecker: c, company: company, checkFor: checkFirstOfAll, trial: true}
 	_, _, err := mailcheck.In(ctx, func(ctx context.Context, q mailcheck.Question) (mailcheck.Answer, error) {
 		if q.Second != second {
 			// The other one isn't asked, and an objection of its lets this one be.

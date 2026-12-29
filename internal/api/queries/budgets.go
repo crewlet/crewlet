@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -51,7 +52,7 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 		"org":           map[string]any{"windows": []types.BudgetWindow{}},
 		"seats":         []any{},
 		"assistant":     map[string]any{"counted": false, "windows": []types.BudgetWindow{}},
-		"email_checks":  map[string]any{"windows": []types.BudgetWindow{}, "new_writers": []types.BudgetWindow{}},
+		"email_checks":  map[string]any{"windows": []types.BudgetWindow{}, "shares": []emailChecksShare{}},
 	}
 	company, roster := s.Company()
 	if company == nil {
@@ -116,18 +117,29 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 		"windows": engine.BudgetWindows(caps, mine),
 	}
 
-	// WHAT THE CHECKS OF AGENTS' EMAIL SPENT, against their own ceiling, and the
-	// part of it spent on writers no agent has answered yet, against the half
-	// that has their emails wait ([engine.EmailCheckCaps]). WITH EMAIL OFF
-	// NOTHING IS CHECKED, and no window of it is there to look at.
+	// WHAT THE CHECKS OF AGENTS' EMAIL SPENT, against their own ceiling, and
+	// what of it on each share of those who write, against the part that has
+	// their emails wait ([engine.EmailCheckCaps]). WITH EMAIL OFF NOTHING IS
+	// CHECKED, and no window of it is there to look at.
 	if company.EmailOn() {
-		checks, newWriters := engine.EmailCheckCaps(company)
-		out["email_checks"] = map[string]any{
-			"windows":     engine.BudgetWindows(checks, read(coord.EmailChecksScope)),
-			"new_writers": engine.BudgetWindows(newWriters, read(coord.EmailChecksNewScope)),
+		spent := func(of book.Share) []types.BudgetWindow {
+			return engine.BudgetWindows(engine.EmailCheckCaps(company, of), read(of.Named(coord.EmailChecksScope)))
 		}
+		shares := []emailChecksShare{}
+		for _, of := range book.Shares() {
+			if of != book.ShareAll {
+				shares = append(shares, emailChecksShare{of, spent(of)})
+			}
+		}
+		out["email_checks"] = map[string]any{"windows": spent(book.ShareAll), "shares": shares}
 	}
 	return out, nil
+}
+
+// emailChecksShare is what the checks of email spent on one share of those who write.
+type emailChecksShare struct {
+	Of      book.Share           `json:"of"`
+	Windows []types.BudgetWindow `json:"windows"`
 }
 
 // spent is what each scope has spent in windows by the counters the engine

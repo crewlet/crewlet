@@ -219,7 +219,7 @@ func (e *Engine) emailChecksShut(ctx context.Context, _ []emailBegun) (email.Rip
 	company := e.Company()
 	m, err := c.model(ctx, company, false)
 	if err == nil {
-		err = c.meter(company, checkFirst).room(ctx)
+		err = c.meter(company, checkFirstOfAll).room(ctx)
 	}
 	if err != nil {
 		return email.Ripe{}, errors.New(m.told(err).Said)
@@ -229,7 +229,7 @@ func (e *Engine) emailChecksShut(ctx context.Context, _ []emailBegun) (email.Rip
 
 // letterOf is m as the check gets it.
 func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message) (email.Letter, error) {
-	l := email.Letter{To: m.Party}
+	l := email.Letter{Kind: m.Kind, To: m.Party}
 	if m.Kind != email.KindAnswer { // The subject of an answer is the other side's.
 		l.Subject = m.Subject
 	}

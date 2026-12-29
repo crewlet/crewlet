@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -74,7 +75,7 @@ func (c emailChecker) Ready(ctx context.Context) (with string, err error) {
 		with += " " + m.what()
 	}
 	// Nobody knows yet who writes, so this is what holds for everybody.
-	meter := c.meter(company, checkFirst)
+	meter := c.meter(company, checkFirstOfAll)
 	if err := meter.room(ctx); err != nil {
 		// The email is turned away here, so the full counter says that it refused one, ONCE A MINUTE: how
 		// many emails come is for strangers to say, and each stamp is a write that all nodes share.
@@ -99,15 +100,16 @@ func (c emailChecker) off() error {
 // asked, also beside an error: one that gave no word is among them, and one that broke off, whose
 // tokens are spent as well. One that nobody could ask is not.
 func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email.Look, error) {
-	rank := checkKnown
+	isNew := m.Writer.Who == email.WhoOutsider && m.New
+	of := checkFor{rank: checkKnown, shares: book.SharesOf(book.Row{Message: email.Message{Party: m.Writer}, New: isNew})}
 	switch {
 	case m.Writer.Who == email.WhoPerson:
-		rank = checkFirst
-	case m.Writer.Who == email.WhoOutsider && m.New:
-		rank = checkNew
+		of.rank = checkFirst
+	case isNew:
+		of.rank = checkNew
 	}
 	var looks []email.Look
-	word, err := c.check(ctx, "in", rank, func(ctx context.Context, a checkAsker) (word email.Word, err error) {
+	word, err := c.check(ctx, "in", of, func(ctx context.Context, a checkAsker) (word email.Word, err error) {
 		word, looks, err = mailcheck.In(ctx, a.ask, m)
 		return word, err
 	})
@@ -120,8 +122,9 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 // Out checks an email that an agent wrote ([mailcheck.Out]), also against what the company
 // says must never leave. Its first model alone reads it.
 func (c emailChecker) Out(ctx context.Context, l email.Letter) (email.Look, error) {
+	of := checkFor{rank: checkFirst, isOwed: true, shares: book.SharesOf(book.Row{Message: email.Message{Kind: l.Kind, Party: l.To}})}
 	var look email.Look
-	_, err := c.check(ctx, "out", checkFirst, func(ctx context.Context, a checkAsker) (_ email.Word, err error) {
+	_, err := c.check(ctx, "out", of, func(ctx context.Context, a checkAsker) (_ email.Word, err error) {
 		look, err = mailcheck.Out(ctx, a.ask, l, a.company.Config.Email.Checks.NeverSend)
 		return look.Word, err
 	})
@@ -130,14 +133,14 @@ func (c emailChecker) Out(ctx context.Context, l email.Letter) (email.Look, erro
 
 // check runs one check within its time, with all its questions on one revision of the
 // settings, and counts what it came to.
-func (c emailChecker) check(ctx context.Context, direction string, rank checkRank,
+func (c emailChecker) check(ctx context.Context, direction string, of checkFor,
 	run func(context.Context, checkAsker) (email.Word, error)) (word email.Word, err error) {
 
 	ctx, cancel := context.WithTimeout(ctx, emailCheckTime)
 	defer cancel()
 	began := c.e.now()
 	if err = c.off(); err == nil {
-		word, err = run(ctx, checkAsker{emailChecker: c, company: c.e.Company(), rank: rank})
+		word, err = run(ctx, checkAsker{emailChecker: c, company: c.e.Company(), checkFor: of})
 	}
 	came := string(word)
 	if err != nil {
@@ -148,12 +151,11 @@ func (c emailChecker) check(ctx context.Context, direction string, rank checkRan
 	return word, err
 }
 
-// checkAsker puts the questions of one check to the models of company, with rank in the line
-// in front of their slots.
+// checkAsker puts the questions of one check to the models of company, for whom it is.
 type checkAsker struct {
 	emailChecker
 	company *Company
-	rank    checkRank
+	checkFor
 	// trial is a question of the engine's own, about an invented email. So whoever has to
 	// mend the model may read what its program says of a failure.
 	trial bool
@@ -177,7 +179,7 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 	if off := a.off(); off != nil {
 		return none, off
 	}
-	meter := a.meter(a.company, a.rank)
+	meter := a.meter(a.company, a.checkFor)
 	if unread := meter.read(ctx); unread != nil {
 		return none, unread
 	}

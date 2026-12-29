@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/period"
@@ -427,33 +428,42 @@ func cappedEmailDoc(company, checks string) string {
 
 // A CHECK IS HELD TO THE COMPANY'S BUDGET AND TO THE CHECKS' OWN, in every window of either,
 // before a model is asked: one that is used up refuses it and says until when, as the figures
-// of the budgets do, and one that nobody can read refuses it too. New writers find the
-// checks' own used up at half of it, and nobody else does. The counter that refused says so,
-// for whoever asks why email waits.
+// of the budgets do, and one that nobody can read refuses it too. Outsiders find the checks' own
+// used up at three quarters of it, and new writers at half; nobody else does, nor an answer that
+// one of them waits for. The counter that refused says so, for whoever asks why email waits.
 //
-// Mutation: ask one of the two budgets alone, start on one that can't be read, have the half
-// hold everybody, or record no refusal of the half or in front of an email's text.
+// Mutation: ask one of the two budgets alone, start on one that can't be read, have a part of it
+// hold everybody or an answer to an outsider, or record no refusal of a part or in front of an
+// email's text.
 func TestACheckIsHeldToBothBudgets(t *testing.T) {
 	t.Parallel()
 	day, month := snapshotWindows[0].End, snapshotWindows[2].End
 	for name, tc := range map[string]struct {
 		company, checks string
 		spent           map[string]int
-		// refused is whom it refuses, "all" or "new", and of which budget.
+		// refused is whom it refuses, "all", "outsiders" or "new", and of which budget.
 		refused, of string
 		until       time.Time
 	}{
-		"room in both":                       {"{day: 1000}", "{day: 800}", map[string]int{"org": 999, "email_checks": 799, "email_checks_new": 399}, "", "", time.Time{}},
+		"room in both": {"{day: 1000}", "{day: 800}", map[string]int{"org": 999, "email_checks": 799, "email_checks_outsiders": 599,
+			"email_checks_new": 399}, "", "", time.Time{}},
 		"the company's day is used up":       {"{day: 1000}", "{day: 800}", map[string]int{"org": 1000}, "all", "token_budget", day},
 		"the checks' day is used up":         {"{day: 1000}", "{day: 800}", map[string]int{"email_checks": 800}, "all", "email.checks.token_budget", day},
 		"the checks' month is used up":       {"{day: 1000}", "{day: 800, month: 900}", map[string]int{"email_checks": 900}, "all", "email.checks.token_budget", month},
-		"new writers have used up half":      {"{day: 1000}", "{day: 800}", map[string]int{"email_checks": 400, "email_checks_new": 400}, "new", "writers nobody has answered yet", day},
-		"new writers have used up a month's": {"{day: 1000}", "{day: 800, month: 900}", map[string]int{"email_checks_new": 450}, "new", "writers nobody has answered yet", month},
-		"no budget of their own":             {"{day: 100000}", "{}", map[string]int{"email_checks": 90000, "email_checks_new": 90000}, "", "", time.Time{}},
+		"outsiders have used up their part":  {"{day: 1000}", "{day: 800}", map[string]int{"email_checks": 600, "email_checks_outsiders": 600}, "outsiders", "outsiders", day},
+		"outsiders have used up a month's":   {"{day: 1000}", "{day: 800, month: 900}", map[string]int{"email_checks_outsiders": 675}, "outsiders", "outsiders", month},
+		"new writers have used up half":      {"{day: 1000}", "{day: 800}", map[string]int{"email_checks": 400, "email_checks_new": 400}, "new", "writers no agent has answered yet", day},
+		"new writers have used up a month's": {"{day: 1000}", "{day: 800, month: 900}", map[string]int{"email_checks_new": 450}, "new", "writers no agent has answered yet", month},
+		"both have used up theirs": {"{day: 1000}", "{day: 800}", map[string]int{"email_checks": 600, "email_checks_outsiders": 600,
+			"email_checks_new": 400}, "outsiders", "outsiders", day},
+		"no budget of their own": {"{day: 100000}", "{}", map[string]int{"email_checks": 90000, "email_checks_outsiders": 90000,
+			"email_checks_new": 90000}, "", "", time.Time{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			big := plays(submits("fine"), submits("fine"), submits("send"))
+			// Of the four who ask below a share that is used up refuses the first ones.
+			refused := map[string]int{"": 0, "new": 1, "outsiders": 2, "all": 4}[tc.refused]
+			big := plays([]llmtest.Run{submits("fine"), submits("fine"), submits("fine"), submits("send")}[refused:]...)
 			r := newCheckRig(t, cappedEmailDoc(tc.company, tc.checks), map[string]llm.Provider{"big": big, "other": plays()})
 			for scope, tokens := range tc.spent {
 				r.spends(t, scope, tokens)
@@ -462,8 +472,8 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			switch {
 			case tc.of == "token_budget":
 				scope = coord.OrgScope
-			case tc.refused == "new":
-				scope = coord.EmailChecksNewScope
+			case refused > 0 && refused < 4:
+				scope += "_" + tc.refused
 			}
 			if tc.until.Equal(month) {
 				period = "month"
@@ -473,24 +483,33 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 					t.Errorf("%s the counter of %s says that it refused something: %t", what, scope, got)
 				}
 			}
-			_, ready := r.Ready(t.Context())
-			stamped("before the text", tc.refused == "all") // nobody knows yet who writes
-			_, _, stranger := r.In(t.Context(), letter(email.WhoOutsider, true))
-			asked := map[string]error{"before the text": ready, "a new writer": stranger}
-			if tc.refused != "" { // where there is room, the first question may use it up
-				_, _, asked["a writer answered before"] = r.In(t.Context(), letter(email.WhoOutsider, false))
-				_, asked["an answer"] = r.Out(t.Context(), ofAgent())
-			}
-			for what, err := range asked {
-				if refused := tc.refused == "all" || tc.refused == "new" && what == "a new writer"; !refused {
+			held := func(what string, err error, no bool) {
+				t.Helper()
+				if !no {
 					if err != nil {
 						t.Errorf("%s: %v", what, err)
 					}
-					continue
+					return
 				}
-				no := noWord(t, what, err, noWordSpent)
-				if !strings.HasSuffix(no.Of, tc.of) || !no.Until.Equal(tc.until) {
-					t.Errorf("%s is refused for %q until %v, want %q until %v", what, no.Of, no.Until, tc.of, tc.until)
+				if why := noWord(t, what, err, noWordSpent); !strings.HasSuffix(why.Of, tc.of) || !why.Until.Equal(tc.until) {
+					t.Errorf("%s is refused for %q until %v, want %q until %v", what, why.Of, why.Until, tc.of, tc.until)
+				}
+			}
+			_, err := r.Ready(t.Context())
+			held("before the text", err, tc.refused == "all") // nobody knows yet who writes
+			stamped("before the text", tc.refused == "all")
+			in := func(who email.Who, isNew bool) func() error {
+				return func() error { _, _, err := r.In(t.Context(), letter(who, isNew)); return err }
+			}
+			for i, one := range []struct {
+				who  string
+				asks func() error
+			}{
+				{"a new writer", in(email.WhoOutsider, true)}, {"a writer answered before", in(email.WhoOutsider, false)},
+				{"a colleague", in(email.WhoPerson, false)}, {"an answer", func() error { _, err := r.Out(t.Context(), ofAgent()); return err }},
+			} {
+				if i == 0 || tc.refused != "" { // where there is room, the first question may use it up
+					held(one.who, one.asks(), i < refused)
 				}
 			}
 			if tc.refused == "all" && len(big.Seen()) != 0 {
@@ -541,38 +560,41 @@ func TestAFloodOfEmailsStampsAFullBudgetOnceAMinute(t *testing.T) {
 	}
 }
 
-// NEW WRITERS HAVE HALF OF EVERY BUDGET OF THE CHECKS, AND ONE TOKEN OF A BUDGET OF ONE: with a
-// ceiling of nothing none of them could ever write to an agent.
+// OUTSIDERS HAVE THREE QUARTERS OF EVERY BUDGET OF THE CHECKS AND NEW WRITERS HALF, AND EITHER ONE
+// TOKEN OF A BUDGET OF ONE: with a ceiling of nothing none of them could ever write to an agent.
 //
-// Mutation: round the half down.
-func TestNewWritersHaveAShareOfTheSmallestBudgetToo(t *testing.T) {
+// Mutation: round a part down.
+func TestEachShareHasAPartOfTheSmallestBudgetToo(t *testing.T) {
 	t.Parallel()
 	c := emailCompany(t, cappedEmailDoc("{}", "{day: 1, week: 5, month: 800}"))
-	all, half := EmailCheckCaps(c.Config)
-	if want := (coord.Caps{"day": 1, "week": 5, "month": 800}); !maps.Equal(all, want) {
-		t.Errorf("the checks may spend %v, want %v", all, want)
-	}
-	if want := (coord.Caps{"day": 1, "week": 3, "month": 400}); !maps.Equal(half, want) {
-		t.Errorf("new writers may spend %v of that, want %v", half, want)
+	for share, want := range map[book.Share]coord.Caps{
+		book.ShareAll:       {"day": 1, "week": 5, "month": 800},
+		book.ShareOutsiders: {"day": 1, "week": 4, "month": 600},
+		book.ShareNew:       {"day": 1, "week": 3, "month": 400},
+	} {
+		if got := EmailCheckCaps(c.Config, share); !maps.Equal(got, want) {
+			t.Errorf("%s may spend %v on the checks, want %v", share.Whose(), got, want)
+		}
 	}
 }
 
 // WHAT A CHECK SPENDS IS BOOKED ONCE ON EACH COUNTER AND UNDER ITS PURPOSE, the second look's
-// too, and on the new writers' alone where it was one's. The question that passes a ceiling
-// still has its word, which is paid for and somebody waits for. The next one is refused.
+// too: on the outsiders' where one of them wrote or gets the answer, and on the new writers' alone
+// where it was one's. The question that passes a ceiling still has its word, which is paid for and
+// somebody waits for. The next one is refused.
 //
 // Mutation: charge it through a meter that refuses what it counts, count a new writer's twice
-// or not at all, or file both looks under one purpose.
+// or not at all, leave out an answer to an outsider, or file both looks under one purpose.
 func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 	t.Parallel()
-	big, other := plays(submits("attack"), submits("fine"), submits("send")), plays(submits("attack"))
-	r := newCheckRig(t, cappedEmailDoc("{day: 100000}", "{day: 300}"), map[string]llm.Provider{"big": big, "other": other})
+	big, other := plays(submits("attack"), submits("send"), submits("fine"), submits("send")), plays(submits("attack"))
+	r := newCheckRig(t, cappedEmailDoc("{day: 100000}", "{day: 400}"), map[string]llm.Provider{"big": big, "other": other})
 	published := &capturedEvents{}
 	r.e.auxSpend = auxspend.NewLedger(published, nil)
 	each := llmtest.DefaultUsage.Input + llmtest.DefaultUsage.Output
-	hold := func(what string, company, checks, fromNew int) {
+	hold := func(what string, all, ofOutsiders, ofNew int) {
 		t.Helper()
-		for scope, want := range map[string]int{coord.OrgScope: company, coord.EmailChecksScope: checks, coord.EmailChecksNewScope: fromNew} {
+		for scope, want := range map[string]int{"org": all, "email_checks": all, "email_checks_outsiders": ofOutsiders, "email_checks_new": ofNew} {
 			if got := spentIn(t, r.fleet, scope, snapshotWindows, period.Day); got != want*each {
 				t.Errorf("%s the counter %s holds %d tokens, want %d questions of %d", what, scope, got, want, each)
 			}
@@ -582,13 +604,17 @@ func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 		t.Fatalf("a new writer's email comes to %q (%v), though both models gave their word", word, err)
 	}
 	hold("after a new writer's attack", 2, 2, 2)
+	if look, err := r.Out(t.Context(), ofAgent()); look.Word != email.WordSend || err != nil {
+		t.Fatalf("an answer to an outsider comes to %q (%v)", look.Word, err)
+	}
+	hold("after an answer to an outsider", 3, 3, 2)
 	if word, _, err := r.In(t.Context(), letter(email.WhoPerson, false)); word != email.WordFine || err != nil {
 		t.Fatalf("the question that passes the ceiling comes to %q (%v), want its word", word, err)
 	}
-	hold("after a colleague's email", 3, 3, 2)
+	hold("after a colleague's email", 4, 3, 2)
 	_, err := r.Out(t.Context(), ofAgent())
 	noWord(t, "the next one", err, noWordSpent)
-	hold("after one that was refused", 3, 3, 2)
+	hold("after one that was refused", 4, 3, 2)
 
 	r.e.auxSpend.Flush(t.Context())
 	spent := map[string]string{}
@@ -597,7 +623,7 @@ func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 			record.Calls, record.TotalTokens, record.SpendDays[0].Day, record.ActorSeat+record.AgentHandle)
 	}
 	want := map[string]string{
-		"email_check":        fmt.Sprintf(`background big 2 calls %d tokens on 2026-06-14 for ""`, 2*each),
+		"email_check":        fmt.Sprintf(`background big 3 calls %d tokens on 2026-06-14 for ""`, 3*each),
 		"email_second_check": fmt.Sprintf(`background other 1 calls %d tokens on 2026-06-14 for ""`, each),
 	}
 	if fmt.Sprint(spent) != fmt.Sprint(want) {
@@ -657,7 +683,7 @@ func TestAPaidAnswerIsBookedAndHeard(t *testing.T) {
 			if !tc.leaves && (word != email.WordFine || err != nil) {
 				t.Errorf("the check comes to %q (%v), though the model gave its word", word, err)
 			}
-			for _, scope := range []string{coord.OrgScope, coord.EmailChecksScope, coord.EmailChecksNewScope} {
+			for _, scope := range []string{"org", "email_checks", "email_checks_outsiders", "email_checks_new"} {
 				if got := spentIn(t, r.fleet, scope, snapshotWindows, period.Day); got != tc.booked {
 					t.Errorf("the counter %s holds %d tokens, want %d", scope, got, tc.booked)
 				}
