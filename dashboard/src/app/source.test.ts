@@ -1634,22 +1634,31 @@ test("the confirmation reading sees each hand-built shape, and only in a module 
 
 /*
  * WHAT A DIALOG'S BUTTON CAME TO STANDS ON ITS FOOT, as `Modal`'s and `ConfirmModal`'s `outcome`: a body
- * scrolls, and nobody looks at its end for the reason that nothing was saved. A refusal, a write's own line
- * and an alert answer a press, so none is a dialog's child. Mutation: a `<RefusalNote>` or a
- * `<Callout role="alert">` between a dialog's tags.
+ * scrolls, and nobody looks at its end for the reason that nothing was saved. A refusal, an outcome, a
+ * write's own line and an alert answer a press, so none is a dialog's child. Mutation: a `<RefusalNote>` or
+ * a `<Callout role="alert">` between a dialog's tags.
  */
 
-/** Dialogs whose alert answers no press, and what it says: it stands where their content would. */
+/** The names a press's answer has in the tree. */
+const ANSWERS_A_PRESS = /Refus|Outcome|WriteStatus$|^(Keyed|Start)Note$/;
+
+/** What stands in a dialog's body under such a name or as an alert, and why it is no press's answer. */
 const NOT_A_PRESS: Record<string, string> = {
-  "routes/agents/ScheduleControls.tsx": "the schedule could not be read",
-  "routes/brand/ReviewAdopt.tsx": "the version could not be read",
-  "routes/org/builder/AfterSaveStrip.tsx": "the revision could not be read",
-  "routes/org/builder/DeleteDialog.tsx": "nothing can be deleted while the chart stands as it does",
-  "routes/settings/RemoveSecretDialog.tsx": "a dialog of its own, which holds nothing else",
-  "routes/worklet/NewProject.tsx": "the reader may not add a project, or the org could not be read",
+  "routes/agents/ScheduleControls.tsx <Callout>": "the schedule could not be read",
+  "routes/agents/seat/mail/EraseDialog.tsx <Outcome>": "what went, once nothing is left to press",
+  "routes/brand/ReviewAdopt.tsx <p>": "the version could not be read",
+  "routes/org/builder/AfterSaveStrip.tsx <Callout>": "the revision could not be read",
+  "routes/org/builder/DeleteDialog.tsx <Refusal>":
+    "nothing can be deleted while the chart stands as it does",
+  "routes/settings/GateDialog.tsx <GateOutcome>": "each log's answer, in place of the form",
+  "routes/settings/NodeSettingsReview.tsx <OrderRefusal>": "the changes could not be looked at",
+  "routes/settings/RemoveSecretDialog.tsx <Callout>":
+    "a dialog of its own, which holds nothing else",
+  "routes/worklet/NewProject.tsx <Text>":
+    "the reader may not add a project, or the org could not be read",
 };
 
-/** Each element between a dialog's tags that says what a press came to. */
+/** Each element between a dialog's tags that says what a press came to, as `path:line <Tag>`. */
 function saidInTheBody(path: string, text: string, lang: Lang): string[] {
   if (!/<(Confirm)?Modal\b/.test(text)) return [];
   const line = lineOf(text);
@@ -1668,7 +1677,7 @@ function saidInTheBody(path: string, text: string, lang: Lang): string[] {
             /^(role|live|aria-live)$/.test(String((a.name as Node).name)) &&
             /\b(alert|assertive)\b/.test(text.slice(a.start, a.end)),
         );
-        if (announced || /^Refus|WriteStatus$/.test(tag(node)))
+        if (announced || ANSWERS_A_PRESS.test(tag(node)))
           found.add(`${path}:${line(node.start)} <${tag(node)}>`);
       });
   });
@@ -1676,25 +1685,29 @@ function saidInTheBody(path: string, text: string, lang: Lang): string[] {
 }
 
 test("what a dialog's button came to is said on its foot, never in its body", () => {
-  const said = new Map(
-    modules().map(({ path, text, lang }) => [path, saidInTheBody(path, text, lang)]),
-  );
-  const offenders = [...said].filter(([path]) => !(path in NOT_A_PRESS)).flatMap(([, at]) => at);
+  const said = modules().flatMap(({ path, text, lang }) => saidInTheBody(path, text, lang));
+  const entry = (at: string) => at.replace(/:\d+ /, " ");
+  const offenders = said.filter((at) => !(entry(at) in NOT_A_PRESS));
   expect(offenders, "hand it to the dialog as its `outcome`").toEqual([]);
   // AN ENTRY WITH NOTHING LEFT TO EXCUSE would excuse the next one.
-  const stale = Object.keys(NOT_A_PRESS).filter((path) => !said.get(path)?.length);
+  const excused = new Set(said.map(entry));
+  const stale = Object.keys(NOT_A_PRESS).filter((one) => !excused.has(one));
   expect(stale, "remove these from NOT_A_PRESS").toEqual([]);
 });
 
 test("the reading of a dialog's body sees each way a press is answered, and only there", () => {
   const read = (jsx: string) => saidInTheBody("x.tsx", `const x = ${jsx};`, "tsx");
   expect(read(`<Modal><RefusalNote write={w} /></Modal>`)).toEqual(["x.tsx:1 <RefusalNote>"]);
+  expect(read(`<Modal>{bad && <OrderRefusal refused={bad} />}</Modal>`)).toHaveLength(1);
+  expect(read(`<Modal><IamOutcome answer={a} /></Modal>`)).toHaveLength(1);
+  expect(read(`<Modal><KeyedNote answer={a} /></Modal>`)).toHaveLength(1);
   expect(read(`<ConfirmModal><div><SettingWriteStatus /></div></ConfirmModal>`)).toHaveLength(1);
   expect(read(`<Modal>{bad && <Callout role="alert">No</Callout>}</Modal>`)).toHaveLength(1);
   expect(read(`<Modal><p role={bad ? "alert" : undefined}>No</p></Modal>`)).toHaveLength(1);
   expect(read(`<Modal><Callout live="assertive">No</Callout></Modal>`)).toHaveLength(1);
   expect(read(`<Modal outcome={<RefusalNote write={w} />}><p>Ask</p></Modal>`)).toEqual([]);
   expect(read(`<Modal><p role="status">Reading</p></Modal>`)).toEqual([]);
+  expect(read(`<Modal><ReadOnlyNote reason={held} /></Modal>`)).toEqual([]);
   expect(read(`<div role="alert"><RefusalNote write={w} /></div>`)).toEqual([]);
 });
 
