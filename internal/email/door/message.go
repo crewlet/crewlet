@@ -451,9 +451,7 @@ func (d *Door) look(ctx context.Context, c email.Case) (word email.Word, looks [
 			word, looks = "", nil
 		}
 	}()
-	asking, stop := context.WithTimeout(ctx, checkTime)
-	defer stop()
-	word, looks, err := d.asks.Checks.In(asking, c)
+	word, looks, err := d.asks.Checks.In(ctx, c)
 	if err != nil {
 		d.failed(ctx, LaterWord, err)
 		return "", looks

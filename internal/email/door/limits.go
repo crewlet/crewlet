@@ -67,9 +67,6 @@ const (
 	// wordTime is how long the door waits for the check. Two models, one after the other,
 	// need three to six seconds: measured on 27 December 2026.
 	wordTime = 15 * time.Second
-	// checkTime is how long a check may take, whether the door still waits for it or not:
-	// what one closed question to a model has everywhere in the engine.
-	checkTime = 90 * time.Second
 )
 
 // newPace is a limit of so many in a minute for each key, which may come all at once. A key

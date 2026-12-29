@@ -954,18 +954,6 @@ func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
 			t.Errorf("one failure, five emails and %d lines:\n%s", n, lines.String())
 		}
 	}
-
-	lines.Reset()
-	synctest.Test(t, func(t *testing.T) { // a check that took all of its time, when nobody waited any more
-		w := newWorld(t)
-		w.takes(time.Hour, email.WordFine)
-		brings(w.door(), letterTo("maya"))
-		time.Sleep(checkTime)
-		synctest.Wait()
-	})
-	if !strings.Contains(lines.String(), `"later_word"`) {
-		t.Errorf("a model that never answers leaves no line: %s", lines.String())
-	}
 }
 
 // TestWhatIsCountedIsAClosedSet: whatever a client does, it is counted once and under a name

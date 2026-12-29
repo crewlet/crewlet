@@ -329,11 +329,11 @@ func TestNobodyWaitsLongBeforeTheText(t *testing.T) {
 	}
 }
 
-// TestACheckHasAnEndOfItsOwn: a model that never answers keeps its place for 90 seconds.
-func TestACheckHasAnEndOfItsOwn(t *testing.T) {
+// TestACheckKeepsItsPlaceUntilItEnds: also when nobody waits for its word any more, and whatever that is.
+func TestACheckKeepsItsPlaceUntilItEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.takes(time.Hour, email.WordFine)
+		w.takes(90*time.Second, "")
 		d := w.door()
 		w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
 		time.Sleep((90 - 15 - 1) * time.Second)
