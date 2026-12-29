@@ -22,6 +22,7 @@ import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import { configRefusalWords } from "~/lib/configRefusal.ts";
 import type { SettingPlan, SettingWrite } from "~/lib/useSettingWrite.ts";
+import { unsettledSentence } from "~/protocol/configAnswer.ts";
 import { readConfig } from "~/protocol/configWrite.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import type { CompanyDocument, ConfigProblem } from "~/protocol/types.ts";
@@ -116,6 +117,12 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
     void (async () => {
       try {
         const read = await readConfig(controller.signal);
+        if (read.kind === "unsettled") {
+          // NO WRITE WAS OUT, so nothing may have landed, which is what a save's words say.
+          const message = `${words.unread}. ${unsettledSentence(read)}`;
+          setFilled({ kind: "refused", message, reload: true });
+          return;
+        }
         if (read.kind !== "document") {
           setFilled({ kind: "refused", ...configRefusalWords(read, words.reread) });
           return;

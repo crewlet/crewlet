@@ -97,7 +97,8 @@ test.each([
     () => {
       throw new TypeError("Failed to fetch");
     },
-    /The engine did not answer\./,
+    // NOTHING WAS WRITTEN, so nothing may have landed either.
+    /^The name could not be read\. The engine did not answer\.$/,
   ],
 ])("a sheet says why it has no fields where %s", async (_, name, why) => {
   open(name);
