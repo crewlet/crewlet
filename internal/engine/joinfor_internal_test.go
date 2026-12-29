@@ -14,6 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -223,6 +225,24 @@ func messagesJoinTheirOwn(t *testing.T) {
 	only := []sandbox.PendingRun{mustRow(t, r.store, "theirs")}
 	if about := r.e.relatedRuns(t.Context(), "swe", only, word, nil); len(about) != 0 {
 		t.Errorf("a lead's word about no run's work waits for %+v, want none", about)
+	}
+
+	// WHAT BECAME OF THE SEAT'S EMAIL TO BOB names nobody who caused it, as a vendor's notice can, and is still his
+	// work: the engine says so. Mutation: take any notice that names nobody for nobody's work ([namesNobody]).
+	thread, _ := bob.Outsider()
+	asked, err := emailwake.Encode(emailwake.Request{Agent: "swe", Email: uuid.New(), Thread: thread, State: email.StateUndelivered,
+		Answer: true, At: time.Now().UTC(), Who: email.WhoOutsider, Address: "bob@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery := events.New(asked, events.NewTrace())
+	delivery.Source = emailwake.Source
+	chart := r.e.Company().Org
+	ended := deliveredWith(t, chart, r.e.Registry(), "swe", emailwake.Parser{}, emailwake.Prompt{}, delivery)
+	for name, run := range runs {
+		if got, want := joins(ended, r.e.originOf("swe", ended), run), name == "bob's"; got != want {
+			t.Errorf("what became of an email to bob may join %s run: %v, want %v", name, got, want)
+		}
 	}
 }
 

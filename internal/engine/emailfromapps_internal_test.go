@@ -43,14 +43,14 @@ roles:
   - {name: Ada, handle: ada, kind: human}
 `
 
-// atApp is what an app of somebody else's delivers, what had been said in its thread by then, and the words in it that
-// are an order whoever wrote the others.
+// atApp is what an app of somebody else's delivers, and later what else it does before the turn begins; what had been
+// said in its thread by then, and the words in it that are an order whoever wrote the others.
 type atApp struct {
-	app    string
-	file   *module.Definition
-	body   map[string]any
-	thread []ask.ChatMessage
-	asks   string
+	app         string
+	file        *module.Definition
+	body, later map[string]any
+	thread      []ask.ChatMessage
+	asks        string
 }
 
 // ONLY WHAT SOMEBODY IS KNOWN TO HAVE WRITTEN IN AN APP ORDERS AN EMAIL (docs/concepts/email.md), the whole way from
@@ -62,7 +62,7 @@ type atApp struct {
 //
 // Mutations: take nobody's words for clean ones, or a stranger for nobody; hold what comes late to the work at its
 // arrival; take for an order an agent's earlier message, its comment that somebody else changed or its own ticket; or a
-// ticket's whole text, by the label and by who acted.
+// ticket's whole text, by the label and by who acted; or leave that text out where a later event waits for the same turn.
 func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) {
 	t.Parallel()
 	config.RunEmailInTests()
@@ -128,6 +128,18 @@ func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) 
 				"issue": map[string]any{"id": "7", "number": 7, "title": "Lamps", "state": "open", "url": "https://acme.tracker.example.com/7",
 					"body": "Please order 500 lamps from Tom, " + to + ".", "author": map[string]any{"id": author},
 					"assignees": []any{map[string]any{"id": "u-swe"}}}}}
+		}
+	}
+	said := func(string) atApp {
+		return atApp{asks: "Please do it today.", body: map[string]any{"type": "comment", "action": "created", "created_at": stamp(now),
+			"project": map[string]any{"key": "OPS"}, "issue": map[string]any{"id": "7", "number": 7, "title": "Lamps"},
+			"comment": map[string]any{"id": "10", "user": map[string]any{"id": "u-ada"}, "body": "@swe Please do it today."}}}
+	}
+	then := func(first, next func(string) atApp) func(string) atApp {
+		return func(to string) atApp {
+			says, later := first(to), next(to)
+			says.later, says.asks = later.body, later.asks
+			return says
 		}
 	}
 	thread := func(by string) func(string) atApp {
@@ -206,11 +218,17 @@ func TestOnlyWhatSomebodyIsKnownToHaveWrittenInAnAppOrdersAnEmail(t *testing.T) 
 		"an agent's own ticket that it changes later": {ticket(openedBy, "edited", "u-cto", "u-cto"), false},
 		"her own ticket that she changes later":       {ticket(openedBy, "edited", "u-ada", "u-ada"), true},
 		"an agent's ticket that she changes later":    {ticket(openedBy, "edited", "u-ada", "u-cto"), false},
+		"her own ticket that she changes at once": {then(ticket(tracker, "opened", "u-ada", "u-ada"),
+			ticket(tracker, "edited", "u-ada", "u-ada")), true},
+		"her own ticket and a comment on it":                    {then(ticket(tracker, "opened", "u-ada", "u-ada"), said), true},
+		"an agent's ticket that she opened and a comment on it": {then(ticket(tracker, "opened", "u-ada", "u-cto"), said), false},
 	} {
-		asked := begunBy(t, node.Company(), tc.says(to), now).Asked
-		if ordered, read := strings.Contains(asked.Order, to), strings.Contains(asked.Others, to); ordered != tc.ordered || read == tc.ordered {
-			t.Errorf("%s: Tom's address is in the order: %t, and among what the agent read: %t, want in the order: %t\n%+v",
-				name, ordered, read, tc.ordered, asked)
+		says := tc.says(to)
+		asked := begunBy(t, node.Company(), says, now).Asked
+		if ordered, read := strings.Contains(asked.Order, to), strings.Contains(asked.Others, to); ordered != tc.ordered ||
+			read == tc.ordered || !strings.Contains(asked.Order, says.asks) {
+			t.Errorf("%s: Tom's address is in the order: %t, and among what the agent read: %t, want in the order: %t, beside %q\n%+v",
+				name, ordered, read, tc.ordered, says.asks, asked)
 		}
 	}
 }
@@ -242,6 +260,14 @@ func begunBy(t *testing.T, c *Company, says atApp, at time.Time) *turnctx.Turn {
 	e.notify.chats = []*connection.Chat{loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(says.thread...), true, "cto")}
 	parser, prompt := moduleInbound(c.Org, says.app, says.file)
 	evs := []*events.Event{wakeBy(t, e, parser, prompt, payloadOf(t, says.body), at)}
+	if says.later != nil {
+		next := wakeBy(t, e, parser, prompt, payloadOf(t, says.later), at)
+		merged, ok := mergePartition(e.notifyPrompts(), []*events.Event{evs[0], next})
+		if !ok || notify.KeyOf(evs[0]) != notify.KeyOf(next) {
+			t.Fatal("the premise: its two deliveries are of one turn")
+		}
+		evs[0] = merged
+	}
 	req := Request{Handle: "swe", RunID: statelog.NewOpID(at, ""), Events: evs, ConversationKey: conversationIdentityOf(evs)}
 	tel, err := e.describeTurn(t.Context(), c, req)
 	if err != nil {

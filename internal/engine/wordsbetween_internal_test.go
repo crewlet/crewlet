@@ -183,9 +183,10 @@ func TestWhatAnAgentWritesInAVendorsAppSaysWhoseWordsItCameWith(t *testing.T) {
 }
 
 // WHAT AN AGENT'S OWN ACT CAME TO IS ASKED OF NO RUN THAT IS OVER: it doesn't say when the agent acted, so each one
-// it ever had would answer, and an agent that served somebody outside once would do nothing of its own for days.
+// it ever had would answer, and an agent that served somebody outside once would do nothing of its own for days. One
+// whose record is there answers for any time that it has gone on.
 //
-// Mutation: ask them from no instant too.
+// Mutations: ask those that are over from no instant too; or ask no run of a time from before those are kept.
 func TestAnAgentsOwnActIsAskedOfNoRunThatIsOver(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UTC()
@@ -201,6 +202,14 @@ func TestAnAgentsOwnActIsAskedOfNoRunThatIsOver(t *testing.T) {
 	}
 	if of, kept := e.wordsBetween(t.Context(), "cto", now.Add(-time.Hour), now); of != bob.Login || !kept {
 		t.Errorf("the premise: from an instant it answers %q and %v, want his words", of, kept)
+	}
+	long := now.Add(-coord.LedgerRetention - time.Minute)
+	if of, kept := e.wordsBetween(t.Context(), "cto", time.Time{}, long); of != "" || kept {
+		t.Errorf("by an instant long ago it answers %q and %v, want nobody's and that no run of then is known", of, kept)
+	}
+	store.runs = []sandbox.PendingRun{{TurnID: "t-2", AgentHandle: "cto", WorkingFor: bob, CreatedAt: long.Add(-time.Hour)}}
+	if of, kept := e.wordsBetween(t.Context(), "cto", time.Time{}, long); of != bob.Login || !kept {
+		t.Errorf("by an instant long ago, at a run that still goes on, it answers %q and %v, want his words", of, kept)
 	}
 }
 

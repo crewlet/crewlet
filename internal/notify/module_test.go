@@ -846,19 +846,24 @@ func TestWhatAStoreThatIsAwayCosts(t *testing.T) {
 }
 
 // A TICKET THAT SOMEBODY HAS JUST OPENED KEEPS ITS TEXT AND ITS WRITER IN A BURST, from the deliveries to what the turn is
-// asked: a comment after it has none of that text, and an assignment, which names no writer (`whole`), has it again.
+// asked: a comment after it has none of that text, and an assignment, which names no writer (`whole`), has it again. Once
+// it was changed it is read as it stands, and is nobody's.
 //
 // Mutations, each red: leave a `whole` text out of every burst; take the assignment's copy for the text; leave the mark
-// off, and each copy is shown.
+// off, and a text that was changed since is read in both its forms.
 func TestABurstKeepsATicketThatSomebodyHasJustOpened(t *testing.T) {
 	m := newModuleRig(t)
 	sent := func(action, text string) string {
 		return fmt.Sprintf(`{"type":"issue","action":%q,"project":{"key":"WEB"},"actor":{"id":"u-lee"},"issue":{"number":7,"title":"T","state":"open",
 			"body":%q,"author":{"id":"u-lee"},"assignees":[{"id":"u-ana"}]}}`, action, text)
 	}
-	for name, c := range map[string]struct{ then, last, line string }{
-		"and commented on": {comment(7, "u-lee", "@ana Soon."), "@ana Soon.", "Write to Tom."},
-		"and assigned":     {sent("edited", "Write to Tom."), "", "(the same as a later update)"},
+	for name, c := range map[string]struct {
+		then, line string
+		asked      []string
+	}{
+		"and commented on": {comment(7, "u-lee", "@ana Soon."), "Write to Tom.", []string{"theirs: Write to Tom.", "said: @ana Soon."}},
+		"and assigned":     {sent("edited", "Write to Tom."), "(the same as a later update)", []string{"theirs: Write to Tom."}},
+		"and changed":      {sent("edited", "Write to Tim."), "(a later update has the text as it is now)", []string{"nobody's: Write to Tim."}},
 	} {
 		burst := make([]types.ExternalNotification, 2)
 		for i, body := range []string{sent("opened", "Write to Tom."), c.then} {
@@ -872,15 +877,16 @@ func TestABurstKeepsATicketThatSomebodyHasJustOpened(t *testing.T) {
 		if digest, _, _ := strings.Cut(merged.Body, "\n---\n"); !strings.Contains(digest, c.line) {
 			t.Errorf("%s: the digest has no %q:\n%s", name, c.line, digest)
 		}
-		if n := strings.Count(merged.Body, "Write to Tom."); n != 1 {
+		if n := strings.Count(merged.Body, "Write to "); n != 1 {
 			t.Errorf("%s: the turn reads the ticket's text %d times, want once:\n%s", name, n, merged.Body)
 		}
-		said := notify.SalientMessages(m.svc.Prompts(), merged, m.reg, "backend-engineer")
-		if len(said) == 0 || said[0].Text != "Write to Tom." || !said[0].ByActor || said[0].Said {
-			t.Fatalf("%s: the turn is asked %+v, want the ticket first, by who opened it", name, said)
+		var asked []string
+		for _, said := range notify.SalientMessages(m.svc.Prompts(), merged, m.reg, "backend-engineer") {
+			asked = append(asked, map[[2]bool]string{{true, true}: "said", {true, false}: "theirs", {}: "nobody's"}[[2]bool{said.ByActor, said.Said}]+
+				": "+said.Text)
 		}
-		if last := said[len(said)-1].Text; c.last != "" && last != c.last || c.last == "" && len(said) != 1 {
-			t.Errorf("%s: the turn is asked %+v, want %q last", name, said, c.last)
+		if !slices.Equal(asked, c.asked) {
+			t.Errorf("%s: the turn is asked %q, want %q", name, asked, c.asked)
 		}
 	}
 }
