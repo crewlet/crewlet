@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -306,7 +307,7 @@ func (e *Engine) backupOptions() (backup.Options, error) {
 		// The resolved id, never the raw node.id field: it keys this node's
 		// trim hold and its announced backup point.
 		NodeID:  e.Node().ID(),
-		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject, Stream: e.objectsRide},
+		Objects: &backup.Objects{Open: e.OpenObject, Stat: e.StatObject, Stream: e.objectsRide, Bucket: natsobj.Stream},
 		Keyring: records,
 		Metrics: e.metrics,
 		Logs:    registeredLogs(),
