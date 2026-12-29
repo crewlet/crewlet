@@ -46,6 +46,7 @@ type writeRound struct {
 	t       *testing.T
 	db      store.ReplicatedHandle
 	log     *js.DomainLog
+	broker  *statelogtest.BrokerAnswers // the log as this node's writes append to it
 	store   *chatlet.Store
 	gate    *chatlet.GateWriter
 	applier *chatlet.Applier
@@ -144,8 +145,9 @@ func newWriteRound(t *testing.T, roster chatlet.Roster,
 		t.Fatalf("build the gate reserve: %v", err)
 	}
 	signer, verifier := testSigner(t), testVerifier(t)
+	broker := &statelogtest.BrokerAnswers{Appender: log}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
-		Domain: chatlet.Domain{}, Spec: spec, Log: log,
+		Domain: chatlet.Domain{}, Spec: spec, Log: broker,
 		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Rows: rows, Fence: fence, Signer: signer,
 		Gates: chatlet.NewGates(db.Reader()), Waiter: waiter,
@@ -178,7 +180,7 @@ func newWriteRound(t *testing.T, roster chatlet.Roster,
 		t.Fatalf("build the gate writer: %v", err)
 	}
 	return &writeRound{
-		t: t, db: db, log: log, store: rooms, gate: gate,
+		t: t, db: db, log: log, broker: broker, store: rooms, gate: gate,
 		applier: chatlet.NewApplier("node-a", nil), waiter: waiter,
 		signer: signer, verifier: verifier,
 	}
@@ -712,6 +714,60 @@ func TestARetryTheBrokerCollapsedIsNotAnsweredWithItsOwnDecision(t *testing.T) {
 		first.Message.ID); got != 0 {
 		t.Fatalf("the message holds %d mentions — the copy that landed named "+
 			"nobody, and the retry's decision was never stored", got)
+	}
+}
+
+// A GESTURE THAT LANDED AS ANOTHER COPY AND IS NOT APPLIED HERE YET SHOWS NOTHING OF WHAT IT CHANGES:
+// the row this node holds is what stood before. Beside the gesture's own revision it would read as what
+// the gesture left. A message's room, which the gesture doesn't write, is still shown.
+//
+// Mutations: read the row whatever the outcome; or for a room alone, or a message alone.
+func TestAPendingGestureOfAnotherCopyShowsNothingOfTheRowBefore(t *testing.T) {
+	t.Parallel()
+	topic := "what ships on friday"
+	for name, gesture := range map[string]func(ctx context.Context, s *chatlet.Store, room, message string) (chatlet.Written, error){
+		"a room's settings": func(ctx context.Context, s *chatlet.Store, room, _ string) (chatlet.Written, error) {
+			return s.PatchChannel(ctx, keyed(person("jane"), requested("topic")), room,
+				chatlet.ChannelPatch{Topic: &topic}, chatlet.ChannelAuthority{})
+		},
+		"a message's edit": func(ctx context.Context, s *chatlet.Store, room, message string) (chatlet.Written, error) {
+			return s.Edit(ctx, keyed(person("jane"), requested("edit")), room, message, chatlet.EditMessage{Body: "we ship on monday"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newWriteRound(t, agents().withPeople("jane"))
+			room := r.room(person("jane"), "launch", "eng").Channel
+			said, err := r.store.Post(t.Context(), person("jane"), room.ID, chatlet.NewMessage{Body: "we ship on friday"})
+			if err != nil {
+				t.Fatalf("post: %v", err)
+			}
+			r.drain()
+			ctx := statelog.WithResolveBudget(t.Context(), 100*time.Millisecond)
+			// THE OTHER COPY LANDS between this one's decision and its append.
+			r.broker.Replicated.Store(true)
+			r.broker.Before(func() {
+				if w, err := gesture(ctx, r.store, room.ID, said.Message.ID); err != nil || w.Outcome.Collapsed {
+					t.Errorf("the other copy: %+v, %v", w.Outcome, err)
+				}
+			})
+			got, err := gesture(ctx, r.store, room.ID, said.Message.ID)
+			if err != nil || !got.Outcome.Collapsed || got.Outcome.Outcome != statelog.OutcomePending {
+				t.Fatalf("the premise: it lands as another copy that isn't applied here yet, got %+v, %v", got.Outcome, err)
+			}
+			if name == "a room's settings" {
+				if want := (chatlet.Channel{ID: room.ID}); !reflect.DeepEqual(got.Channel, want) {
+					t.Errorf("it shows the room %+v, want its id alone", got.Channel)
+				}
+				return
+			}
+			if want := (chatlet.Message{ID: said.Message.ID, ChannelID: room.ID}); !reflect.DeepEqual(got.Message, want) {
+				t.Errorf("it shows the message %+v, want its id alone", got.Message)
+			}
+			if got.Channel.Name != "launch" {
+				t.Errorf("it names the room %q, which it doesn't write, want launch", got.Channel.Name)
+			}
+		})
 	}
 }
 

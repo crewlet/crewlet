@@ -56,10 +56,18 @@ type fakeKB struct {
 	// outcome, when set, is every write's outcome: how a case makes a write
 	// answer `unknown` without a broker.
 	outcome *statelog.Result
+
+	// elsewhere is that every write landed as another copy that isn't applied
+	// here yet, which the store answers with the page's id alone.
+	elsewhere bool
 }
 
 // written is a write's answer, carrying the pinned outcome where there is one.
 func (f *fakeKB) written(w doclet.Written) doclet.Written {
+	if f.elsewhere {
+		w.Page = doclet.Page{ID: w.Page.ID}
+		w.Outcome = statelog.Result{Outcome: statelog.OutcomePending, Collapsed: true}
+	}
 	if f.outcome != nil {
 		w.Outcome = *f.outcome
 	}
@@ -157,7 +165,7 @@ func (f *fakeKB) Comment(_ context.Context, actor doclet.Actor, _ string, in doc
 	f.comments = append(f.comments, in)
 	f.actors = append(f.actors, actor)
 	f.keys = append(f.keys, actor.OpKey)
-	return doclet.Comment{ID: "m1", Mentions: in.Mentions},
+	return doclet.Comment{ID: "m1", Author: actor.Handle, Mentions: in.Mentions},
 		f.written(doclet.Written{Page: doclet.Page{ID: "p1"}, Revision: 12}), nil
 }
 
@@ -190,10 +198,10 @@ func (f *fakeKB) renameResult(pageID, title string) doclet.Written {
 	if f.rename != nil {
 		return f.rename(pageID, title)
 	}
-	return doclet.Written{
+	return f.written(doclet.Written{
 		Page: doclet.Page{ID: pageID, Title: title, Version: 5}, Revision: 13,
 		Outcome: landedAt(13),
-	}
+	})
 }
 
 func (f *fakeKB) await(_ context.Context, at statelog.Position) error {
@@ -1041,6 +1049,33 @@ func TestAPageWriteReportsItsOutcomeAndPosition(t *testing.T) {
 		if !strings.Contains(out.Output, `"outcome": "pending"`) ||
 			!strings.Contains(out.Output, `"position": "CREWLET_PAGES_LOG`) {
 			t.Errorf("%s does not report its outcome and position: %s", name, out.Output)
+		}
+	}
+}
+
+// A SAVE THAT LANDED AS ANOTHER COPY, NOT APPLIED HERE YET, IS ANSWERED WITH THE PAGE'S ID AND NO
+// VERSION: the model would hand a zero back as the version it edited, and read an empty title or
+// status as the page's.
+//
+// Mutation: state them whatever the answer holds.
+func TestASaveOfAnotherCopyStatesNoVersion(t *testing.T) {
+	t.Parallel()
+	for name, args := range map[string]map[string]any{
+		"a save":   {"page": "p1", "body": "text", "base_version": 4},
+		"a rename": {"page": "p1", "body": "text", "base_version": 4, "title": "Deploy Guide"},
+	} {
+		for elsewhere, want := range map[bool]bool{true: false, false: true} {
+			kb := newFakeKB()
+			kb.elsewhere = elsewhere
+			out := callWork(t, kbRegistry(t, builtin.PageDeps{Reader: kb, Writer: kb}), builtin.SavePageTool, args)
+			if out.Failed || !strings.Contains(out.Output, `"id": "p1"`) {
+				t.Fatalf("%s answered %s", name, out.Output)
+			}
+			for _, field := range []string{`"version"`, `"title"`, `"status"`} {
+				if strings.Contains(out.Output, field) != want {
+					t.Errorf("%s, landed as another copy %v, has %s: %v, want %v: %s", name, elsewhere, field, !want, want, out.Output)
+				}
+			}
 		}
 	}
 }

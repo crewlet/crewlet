@@ -191,7 +191,9 @@ When a write's acknowledgement was lost and the ledger answers, unless the broke
 acknowledged this very attempt at the position the ledger names, the record there
 may be an earlier copy's, decided on another node against other rows. The write
 is answered as that copy and nothing the attempt computed is used; a key is read
-from the item's row or minted again on a fresh number.
+from the item's row or minted again on a fresh number. Until this node has
+applied that copy, a page, a remark, a room or a message is answered `pending`
+and by its id alone: the row here still holds what stood before the write.
 
 An operation id names **one** write, and a ledger row answers only for a write to
 the object it landed on. The same id sent with a write to a different object is
