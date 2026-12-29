@@ -2456,11 +2456,17 @@ func signs(e *Engine) {
 	e.email.signing.key = signingKey()
 }
 
-// mayLeave has what e's emails leave by count as found in order, as the tests of its server would.
+// mayLeave has what e's emails leave by count as found in order, and a DNS server as one that answers, as the
+// tests of its server would.
 func mayLeave(e *Engine) {
-	e.email.server.mu.Lock()
-	defer e.email.server.mu.Unlock()
-	e.email.server.proven = leavesBy(e.Company())
+	s := &e.email.server
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.proven = leavesBy(e.Company())
+	if s.found == nil {
+		s.found = map[string]emailFound{}
+	}
+	s.found[emailNamesTest] = emailFound{of: e.Company(), MailTest: coord.MailTest{Name: emailNamesTest, Answer: coord.MailYes}}
 }
 
 // THE SERVER THAT WAS SLOWER WITH A CHECK TAKES NO DELIVERY FOR IT. Two servers see one email

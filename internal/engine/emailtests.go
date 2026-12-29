@@ -15,9 +15,9 @@ import (
 
 // THE TESTS OF A MAIL SERVER, AND SO ITS DOOR. Each test is asked every minute until all of
 // them say yes, which opens the door, and then every hour; one marked so is asked every
-// minute all the same, and so is one as long as its no holds back sending. A no shuts an open
-// door only from a test that says so, and "can't tell" neither opens nor shuts. The answers go
-// onto the node's status record, for the other nodes and for whoever asks why email isn't
+// minute all the same, and so is one whose no holds back sending, as long as it says no yes. A no
+// shuts an open door only from a test that says so, and "can't tell" neither opens nor shuts. The
+// answers go onto the node's status record, for the other nodes and for whoever asks why email isn't
 // taken.
 //
 // THE TESTS OF THE WAY OUT HAVE NO SAY IN THE DOOR. They let agents' emails leave as the others let
@@ -57,6 +57,8 @@ type emailServer struct {
 	// proven is the way out for which every test that can hold back sending has said yes at one time,
 	// since email went on or the name led here again. The zero one is none.
 	proven emailLeavesBy
+	// silent is since when no DNS server has answered this one, zero while one does ([emailServer.heard]).
+	silent time.Time
 }
 
 // emailLeavesBy is what emails leave by: with another of these they need another entry, or reach
@@ -108,9 +110,9 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 		return false
 	}
 	last, every := s.found[t.name], emailEvery
-	// SENDING GOES ON within the minute after what held it back is seen to be mended.
-	holds := t.sends && (last.Answer == coord.MailNo || s.proven != leavesBy(e.Company()) && last.Answer != coord.MailYes)
-	if s.state == coord.MailOpen && !t.always && !holds {
+	// SENDING GOES ON within the minute after what held it back is seen to be mended, and what nobody could
+	// tell for want of a DNS server is known in the minute in which one answers again.
+	if s.state == coord.MailOpen && !t.always && (!t.sends || last.Answer == coord.MailYes) {
 		every = emailAgain
 	}
 	// LESS HALF A MINUTE, since the ticks that ask come a minute apart but never exactly.
@@ -136,8 +138,8 @@ func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 		was = s.found[t.name]
 		return e.noteEmailTest(ctx, s, t, emailFound{MailTest: got, of: c, asked: now})
 	})
-	if t.name == emailAddressTest && (was.of != c || was.Answer != got.Answer) {
-		e.kickEmail() // for the tests that waited for it
+	if (t.name == emailAddressTest || t.name == emailNamesTest) && (was.of != c || was.Answer != got.Answer) {
+		e.kickEmail() // for the tests and the emails that waited for it
 	}
 }
 
@@ -170,8 +172,8 @@ func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest,
 	// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
 	tests, c := e.emailTests(), e.Company()
 	s.leaveOut(tests, c)
-	if s.allYes(tests, c, func(t emailTest) bool { return t.sends }) {
-		s.proven = leavesBy(c)
+	if way := leavesBy(c); s.allYes(tests, c, func(t emailTest) bool { return t.holds(way) }) {
+		s.proven = way
 	}
 	if !e.mailServer() {
 		return coord.MailOff
@@ -206,7 +208,7 @@ func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
 	if s.found[emailAddressTest].Answer != coord.MailNo || s.chosen(tests, c) {
 		return
 	}
-	s.proven, s.works = emailLeavesBy{}, false
+	s.proven, s.works, s.silent = emailLeavesBy{}, false, time.Time{}
 	for _, t := range tests {
 		if t.where == emailWhereChosen {
 			delete(s.found, t.name)
@@ -229,7 +231,7 @@ func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTes
 func (e *Engine) forgetEmailTests(ctx context.Context) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
 		clear(s.found)
-		s.proven, s.works = emailLeavesBy{}, false
+		s.proven, s.works, s.silent = emailLeavesBy{}, false, time.Time{}
 		return coord.MailOff
 	})
 	e.kickEmail() // for a test that was asked already since email is on again
@@ -316,17 +318,23 @@ func emailUnanswered(name string) *coord.MailTest {
 	return &coord.MailTest{Name: name, Answer: coord.MailCantTell, Said: "This server's test `" + name + "` hasn't answered yet."}
 }
 
-// emailSendingHeld is the first test that holds back what agents send from this node, nil while none does.
-func (e *Engine) emailSendingHeld() *coord.MailTest {
+// emailSendingHeld is the first test but these that holds back what agents send from this node, nil while
+// none does.
+func (e *Engine) emailSendingHeld(but ...string) *coord.MailTest {
+	tests := slices.DeleteFunc(slices.Clone(e.emailTests()), func(t emailTest) bool { return slices.Contains(but, t.name) })
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.holding(e.emailTests(), leavesBy(e.Company()))
+	return s.holding(tests, leavesBy(e.Company()))
 }
+
+// holds is whether t can hold back what leaves by way.
+func (t emailTest) holds(way emailLeavesBy) bool { return t.sends && (!t.straight || !way.relay.On()) }
 
 // holding is the first of tests that holds back what leaves by way, as it was last asked: one that says
 // no, and until all of them have once said yes also one that can't tell or hasn't answered. After that
-// "can't tell" holds nothing back. WHAT WAS SAID OF ANOTHER WAY OUT counts for nothing.
+// "can't tell" holds nothing back, but for what each try asks itself ([emailTest.straight]). WHAT WAS SAID
+// OF ANOTHER WAY OUT counts for nothing.
 func (s *emailServer) holding(tests []emailTest, way emailLeavesBy) *coord.MailTest {
 	var unsaid *coord.MailTest
 	for _, t := range tests {
@@ -335,10 +343,10 @@ func (s *emailServer) holding(tests []emailTest, way emailLeavesBy) *coord.MailT
 			last, asked = emailFound{}, false
 		}
 		switch {
-		case !t.sends || last.Answer == coord.MailYes:
+		case !t.holds(way) || last.Answer == coord.MailYes:
 		case last.Answer == coord.MailNo:
 			return &last.MailTest
-		case s.proven == way || unsaid != nil:
+		case s.proven == way && !t.straight || unsaid != nil:
 		case asked:
 			unsaid = &last.MailTest
 		default:

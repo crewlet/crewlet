@@ -377,9 +377,12 @@ func emailSays(e *Engine, name string) coord.MailTest { return emailAnswer(e.mai
 
 // A SERVER THAT IS READY OPENS ITS DOOR, AND "CAN'T TELL" NEITHER OPENS NOR SHUTS IT, of each test
 // that looks outside: with the DNS away, the other mail servers down and no container to be had, an
-// open door stays open and sending goes on. Once it is shut the same answers open none.
+// open door stays open, and nothing but the silence of the DNS itself holds back sending. A minute after
+// that is over each test that asked it knows again, and sending goes on. Once the door is shut the same
+// answers open none.
 //
-// Mutation: read a silence as a no, or as a yes, in any of the tests.
+// Mutations, each red: read a silence as a no, or as a yes, in any of the tests; ask one that couldn't tell
+// again after an hour; hold back sending for one that can't.
 func TestCantTellNeitherOpensNorShuts(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -400,9 +403,23 @@ func TestCantTellNeitherOpensNorShuts(t *testing.T) {
 				t.Errorf("with nobody outside, %s is %+v", name, got)
 			}
 		}
-		if held := e.emailSendingHeld(); !e.emailDoorOpen() || held != nil {
-			t.Errorf("with nobody outside the door is %s, and sending is held back by %+v", e.mailStatus().State, held)
+		if held, beside := e.emailSendingHeld(), e.emailSendingHeld(emailNamesTest); !e.emailDoorOpen() ||
+			held == nil || held.Name != emailNamesTest || beside != nil {
+			t.Errorf("with nobody outside the door is %s, and sending is held back by %+v, and beside that by %+v",
+				e.mailStatus().State, held, beside)
 		}
+		o.is(func(o *mailWorld) { o.silent = false })
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		for _, name := range []string{emailNamesTest, emailAddressTest, "dns", "reverse_name"} {
+			if got := emailSays(e, name); got.Answer != coord.MailYes {
+				t.Errorf("a minute after the DNS is back %s is %+v", name, got)
+			}
+		}
+		if held := e.emailSendingHeld(); held != nil {
+			t.Errorf("a minute after the DNS is back sending is held back by %+v", held)
+		}
+		o.is(func(o *mailWorld) { o.silent = true })
 		stop := stopEmailOf(t, fleet)
 		liftEmailStop(t, fleet, stop)
 		time.Sleep(10 * time.Minute)

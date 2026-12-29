@@ -368,13 +368,15 @@ The agent is told once, and may write another email. A notice that is wrong or f
 
 **A server sends only while its address, its DNS entries and its way out are in order** ([its tests](#a-servers-tests)), since others take an email from any other address for a forgery. If its address changes it sends nothing, but behind an open door it still takes email, wakes agents and has emails checked. The company's other mail servers send meanwhile, and so does this one a few minutes after it is mended. With a relay it is the same once that takes no login, no email from your domain, or none for now. No email is given up for it, and all of them leave once it is mended, unless the relay says no only [when it has the whole email](#through-a-relay).
 
+**Nor does a server send while [no DNS server answers it](#a-servers-tests)**, but through a relay. It asks once more right before each try, so the 44 tries of an email are for what the other side says, however long your own DNS is away.
+
 **When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once, and is made anew as soon as email is on. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on.
 
 **An answer that a check has let leave is not given up after a day** in which nothing could. It leaves once something can, and is checked once more before, for which it has twelve hours. The fixed sentence goes only to whoever has no such answer, or one that [can't be read](#until-it-may-leave).
 
 **A shut door holds up nothing that was taken**, unless [the work itself isn't safe](#a-servers-tests) on that server.
 
-The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. Where no server works on emails, it says which test keeps them from it. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
+The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where the no of a test keeps a server from sending, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. Where no server works on emails, it says which test keeps them from it. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
 
 ## Email budgets
 
@@ -586,7 +588,7 @@ Some providers put the domain behind each name by themselves, and then you enter
 
 What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none. An SPF entry that lets everybody send, such as one with `+all`, counts as wrong.
 
-**A new entry can take an hour or longer to be seen.** DNS servers keep what they have heard, that there is no such entry too. Asked are the ones your server is set up with, and never its own `/etc/hosts`. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
+**A new entry can take an hour or longer to be seen.** DNS servers keep what they have heard, that there is no such entry too. Asked are the ones your server is set up with, and never its own `/etc/hosts`: Crewlet itself asks those in `/etc/resolv.conf` at port 53, or in `/run/systemd/resolve/resolv.conf` where that names systemd-resolved alone. So other programs there may find names while it finds none. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
 
 **The reverse name** of the address that your server sends from has to be `mx.agents.example.com` too, or `outgoing_name` where you have one. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
 
@@ -762,6 +764,7 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | `settings` | no other server runs newer settings that this one [couldn't take on](control-plane.md#posture-what-a-lagging-node-does) | every minute | stops all email here |
 | `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute | has each email that comes wait as it finds no word, and all that agents write |
 | `check_second_model` | the same of the second | the same | has each email that comes wait as it finds no word |
+| `dns_answers` | a DNS server of this machine says anything, also that there is no such name | every minute | has each email that comes wait, and holds back sending, but for [a relay](#through-a-relay) |
 | `address` | `server_name` points to this server. With an `outgoing_name`, that it points to an address on the internet, since only you know which one is the load balancer's | every minute, and every hour once the door is open | holds back sending, and behind a shut door stops all email here |
 | `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven. With a relay the SPF entry has to list others than your servers, unless the relay may send from an address of theirs | the same | holds back sending |
 | `reverse_name` | the address that this server sends from leads back to its name, or to `outgoing_name`, or you have a relay | the same | holds back sending |
@@ -779,9 +782,11 @@ A checking model is asked **one real question**, about an invented email, after 
 
 **While a checking model's test says no, or `room` because the disk or the files are full, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. Where others have filled the server `room` says so [too](#how-much-at-once), though what comes from a network that it knows may still find a place. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
 
+**It is the same while no DNS server answers a server**, which can't tell [who wrote](#who-wrote) then. Nor does it find the mail server of whoever an agent writes to, so nothing leaves there either, but through a relay, whose name the machine's own resolver looks up. `dns_answers` can't tell at first, and says no after five minutes, since a DNS server that starts anew is back sooner. Then the alarm [`email_not_sent`](../reference/alarms.md) says so as well. Both ways go on within a minute after one answers again.
+
 **Two of the tests don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
-A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email and works on none, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
+A test whose no holds back sending is asked every minute until it says yes, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email and works on none, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
 
 Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one or [had room for a stranger's](#how-much-at-once), that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
 

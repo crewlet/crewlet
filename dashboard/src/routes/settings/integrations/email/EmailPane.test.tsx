@@ -276,8 +276,23 @@ describe("while it waits, the top says whether email is taken and whether it lea
       [...ALL_THE_SAME, HELD],
     ],
     [
+      "no DNS server answers, without which nothing goes either way",
+      {
+        leaves: false,
+        nodes: [
+          server("node-a", {
+            takes: false,
+            sends: false,
+            tests: tests({ dns_answers: { answer: "cant_tell" } }),
+          }),
+        ],
+      },
+      ONE,
+      [NONE_TAKEN, HELD],
+    ],
+    [
       "nobody can say yet whether the way out is open",
-      { leaves: false, nodes: [server("node-a", { sends: false, tests: tests().slice(0, 5) })] },
+      { leaves: false, nodes: [server("node-a", { sends: false, tests: tests().slice(0, 6) })] },
       "Email is on, and nothing leaves yet",
       [...ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
     ],

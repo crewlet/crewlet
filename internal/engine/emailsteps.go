@@ -109,6 +109,9 @@ func (e *Engine) deliverEmail(ctx, work context.Context, emails allEmails, road 
 		if message, err = e.signedEmail(ctx, emails, m); err != nil {
 			return err
 		}
+		if err = e.emailNamesAsked(ctx); err != nil {
+			return err
+		}
 		return e.emailSendingShut() // LAST, since it took a while to read.
 	}, func(by string) (email.Outcome, error) {
 		return e.tryEmail(ctx, work, emails, road, m, message, by)
@@ -346,12 +349,12 @@ func (e *Engine) emailMayLeave() bool { return e.emailSendingShut() == nil }
 
 // emailForbidden is why no email may leave this server now, whatever its way out. ONE THAT ANOTHER
 // SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may be
-// turned away, as at a relay that takes so many logins at once and no more.
+// turned away, as at a relay that takes so many logins at once and no more, or finds no way.
 func (e *Engine) emailForbidden() error {
 	if err := e.emailOn(); err != nil {
 		return err
 	}
-	if held := e.emailSendingHeld(); held != nil && held.Name != emailOutTest {
+	if held := e.emailSendingHeld(emailNamesTest, emailOutTest); held != nil {
 		return errors.New(held.Said)
 	}
 	if e.emailKey() == nil {

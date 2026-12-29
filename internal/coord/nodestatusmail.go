@@ -27,7 +27,7 @@ type MailStatus struct {
 	// Works is whether it works on the emails that were taken, behind a shut door too: it hands them to
 	// their agents, and has what those write checked and sent. Sends is whether what they write leaves from
 	// here now. ONLY THE NODE ITSELF CAN SAY EITHER: a test that can't tell holds everything back until each
-	// has once said yes, and nothing after that.
+	// has once said yes, and nothing after that, but where no DNS server answers.
 	Works bool `json:"works,omitempty"`
 	Sends bool `json:"sends,omitempty"`
 
@@ -49,7 +49,8 @@ const (
 	MailOff MailState = "off"
 	// MailShut: its tests haven't all said yes, or one that must hold said no since.
 	MailShut MailState = "shut"
-	// MailOpen: its port is open. It takes email while it can check it and has room, as its tests say.
+	// MailOpen: its port is open. It takes email while it can tell who wrote it, can check it and has room,
+	// as its tests say.
 	MailOpen MailState = "open"
 )
 

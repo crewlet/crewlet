@@ -32,6 +32,7 @@ const TEST_TITLES: Record<EmailTestName, string> = {
   settings: "The settings on each server",
   check_model: "The model that reads every email",
   check_second_model: "The second model",
+  dns_answers: "The DNS servers",
   address: "The mail server’s name",
   dns: "The DNS entries",
   reverse_name: "The reverse name",

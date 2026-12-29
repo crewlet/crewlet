@@ -192,8 +192,8 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	for _, test := range s.mailStatus().Tests {
 		asked = append(asked, test.Name)
 	}
-	if want := []string{"builds", "settings", "check_model", "check_second_model", "address", "dns", "reverse_name", "out_25",
-		"boxes_25", "other_boxes_25", "port", "lock", "memory", "room"}; !slices.Equal(asked, want) {
+	if want := []string{"builds", "settings", "check_model", "check_second_model", "dns_answers", "address", "dns", "reverse_name",
+		"out_25", "boxes_25", "other_boxes_25", "port", "lock", "memory", "room"}; !slices.Equal(asked, want) {
 		t.Fatalf("the door is open, and these said yes: %q, want %q", asked, want)
 	}
 	if err := s.brings(t.Context(), ""); err != nil {
