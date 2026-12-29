@@ -286,7 +286,7 @@ func applyWithout(ctx context.Context, c Candidate, builder statelog.Builder, tx
 			out = append(out, lostOutcome{leftOut: true})
 			continue
 		}
-		if err := applyOne(ctx, c, tx, h.rec, opts); err != nil {
+		if err = applyOne(ctx, c, tx, h.rec, opts); err != nil {
 			return nil, fmt.Errorf("the log stops at %s at %d%s, and at each try again: %w", h.named, i+1, missing, err)
 		}
 		after, err := renderTables(ctx, tx, c.Domain.Tables())

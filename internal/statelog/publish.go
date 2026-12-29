@@ -1445,9 +1445,9 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 	if !gated && ours && p.voids.MayLeaveOut(gen) {
 		// PASSED, UNDER NO GATE, AND NO ROW IN THE LEDGER: it was left out for
 		// what it builds on. Without a ledger that can answer nobody knows.
-		vouched, err := p.vouches(ctx, req)
-		if err != nil {
-			return unread(err)
+		vouched, vouchErr := p.vouches(ctx, req)
+		if vouchErr != nil {
+			return unread(vouchErr)
 		}
 		if !vouched || p.domain.OpsTable() == "" {
 			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Unvouched: !vouched, Waited: true}, nil
