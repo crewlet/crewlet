@@ -291,7 +291,7 @@ type Child struct {
 	hooks      *Hooks
 	janitor    *Janitor
 	cancel     func(error)
-	// send signals the group at the end: procgroup.Kill.
+	// send kills the group: procgroup.Kill.
 	send func(pid int) error
 
 	cut    atomic.Pointer[Cut]
@@ -509,7 +509,7 @@ func (c *Child) Terminate(reason string) {
 
 // Kill ends the child and its group at once, as [Child.Terminate] asks them to.
 func (c *Child) Kill(reason string) {
-	if !c.signal(reason, "SIGKILL", procgroup.Kill) {
+	if !c.signal(reason, "SIGKILL", c.send) {
 		_ = c.cmd.Process.Kill()
 	}
 }
@@ -644,8 +644,8 @@ func (c *Child) watch() {
 }
 
 // endRun ends the run over its output: the call cancelled with the cut, and the
-// child killed AT ONCE, its group or (a foreground child) its process alone. A
-// grace would let a runaway writer write the grace times its rate more.
+// child killed AT ONCE ([Child.Kill]). A grace would let a runaway writer write the
+// grace times its rate more.
 //
 // THE CAUSE BEFORE THE KILL: a killed child can be gone before the next line runs,
 // and its run would then say that it exited by itself and that nothing ended it. The
@@ -663,12 +663,7 @@ func (c *Child) endRun(cut *Cut) {
 			c.hooks.cancelled()
 		}
 	}
-	reason := "its " + cut.Stream + " passed its bound"
-	if c.foreground {
-		_ = c.cmd.Process.Kill()
-	} else {
-		c.group.signal(c.logCtx, reason, "SIGKILL", c.send)
-	}
+	c.Kill("its " + cut.Stream + " passed its bound")
 	switch cut.Why {
 	case CutBehind:
 		log.WarnContext(c.logCtx, "harness_output_behind", "binary", c.binary, "stream", cut.Stream,

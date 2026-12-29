@@ -348,6 +348,44 @@ func TestARunThatPassesItsBoundInItsGraceIsKilledAtOnce(t *testing.T) {
 	}
 }
 
+// A CHILD THAT NO CALL ENDS IS KILLED AT ITS BOUND TOO, as a harness's server is: alone, where
+// its group cannot be read, since nothing else would end it.
+//
+// Mutation: signal the group and leave it at that.
+func TestAChildWithNoCallToCancelIsKilledAtItsBound(t *testing.T) {
+	t.Parallel()
+	for name, current := range map[string]func(procgroup.Leader) (bool, error){
+		"with its group": nil,
+		"alone": func(procgroup.Leader) (bool, error) {
+			return false, errors.New("the process table could not be read")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			spec := standInSpec(t, "stay")
+			spec.Hooks = &Hooks{Reserve: noRoom, Current: current}
+			child, err := Start(ctx, spec)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			select {
+			case <-child.Exited():
+			case <-time.After(30 * time.Second): //fixedwait:liveness
+				t.Error("it outlived its bound")
+				stop()
+				<-child.Exited()
+			}
+			res := child.End(time.Now().Add(spec.Grace))
+			child.Close()
+			if res.Cut == nil || res.ExitCode != -1 || strings.Contains(res.Stderr, "asked to stop") {
+				t.Errorf("cut %v, code %d, it said %q: want one that was killed", res.Cut, res.ExitCode, res.Stderr)
+			}
+		})
+	}
+}
+
 // A CHILD THAT STAYS IS READ AND STOPPED BY HAND, as a harness's server is.
 // What it has written on stderr is there while it runs; being asked to stop
 // reaches it, and does not end one that will not go; killing it does; and its
