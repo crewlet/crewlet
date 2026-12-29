@@ -108,7 +108,7 @@ rejoin the cluster as this node for one command), so it is refused and told to
 name a running member with `-api URL`, or to start its engine and re-run. Rotate on a live fleet through a running node: that write is stamped with
 the authenticating credential and logged on the node; a direct one records only
 the shell's user.
-`-secret-store` on a provisioner follows the same rule, and both take
+`-secret-store` on `crewlet llm export` follows the same rule, and both take
 `-api URL`. The process environment remains the fallback every node resolves
 from, so a platform secret projected as env still works.
 

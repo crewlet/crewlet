@@ -95,7 +95,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       const apps = new Set(
         DIRECTORY.flatMap((g) => g.lines)
           .filter((line) => line.kind !== "service")
-          .map((line) => (line.kind === "product" ? line.name : entryOf(line)!.name)),
+          .map((line) => entryOf(line)!.name),
       );
       expect(overflowing(host!)).toEqual([]);
       for (const label of host!.querySelectorAll<HTMLElement>(".crewlet-directory__label")) {

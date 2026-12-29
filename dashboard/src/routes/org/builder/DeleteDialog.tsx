@@ -12,10 +12,9 @@
  *   refusal. A list that can do without the name loses it with the removal,
  *   listed with the references above; any other, the dialog asks who takes over
  *   and writes the answer with the removal.
- * - What exists for the seat at the vendors (the Atlassian account it is
- *   enrolled for, an account a person made for an installed module) and the
- *   secret store entries it references stay until someone decommissions them,
- *   and the dialog lists them by name (`vendorIdentities`, `moduleAccounts`).
+ * - An account a person made for the seat at an installed module and the secret
+ *   store entries it references stay until someone decommissions them, and the
+ *   dialog lists them by name (`moduleAccounts`).
  *   An account a module's own program made is turned off with the seat, which
  *   it says apart.
  * - The seat's mailbox is retired 24 hours after the engine applies the
@@ -73,7 +72,7 @@ import { COMPANY_KEY, isMintedKey, type NodeKey } from "./model/keys.ts";
 import { kindOf, type Intent, type ReferenceEffect } from "./model/operations.ts";
 import { recordIntent, type BuilderState } from "./model/reducer.ts";
 import { lossesOf, NO_SEAT, settingSubject, type SeatNamed } from "./model/seatSettings.ts";
-import { isWorking, moduleAccounts, referenceNames, vendorIdentities } from "./nodeFacts.ts";
+import { isWorking, moduleAccounts, referenceNames } from "./nodeFacts.ts";
 import { massRemoval, newlyStranded, removedSeats, removedUnits, simulate } from "./preflight.ts";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import {
@@ -466,7 +465,7 @@ function OutsideTheChart({
     .map((seat, i) => ({
       key: seat.key,
       name: seat.data.name,
-      made: [...vendorIdentities(state, seat), ...atModules[i]!.left],
+      made: atModules[i]!.left,
       references: referenceNames(seat.data),
     }))
     .filter((entry) => entry.made.length > 0 || entry.references.length > 0);

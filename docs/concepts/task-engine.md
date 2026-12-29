@@ -5,8 +5,8 @@ A company's work lives in one of two shapes, chosen with one field:
 ```yaml
 tracker:
   backend: worklet   # the default: the engine is the tracker
-# backend: jira      # the tracker is Jira, and the engine mirrors none of it
-# backend: linear    # the same, for an app that an installed module connects
+# backend: acme_tracker  # an app that an installed module connects, by the connection's name
+# backend: none      # no tracker
 ```
 
 They are opposite answers to the same question, each coherent on its own.
@@ -17,7 +17,7 @@ Every change to the company's work is one **record on an ordered log the whole f
 
 **It is not a mirror.** The log is the source of truth, so the staleness argument below does not apply: no other copy to disagree, no webhook to miss, no reconciliation poller. A node's tables can be behind the log; every answer carries how far this node has applied and what it could not account for, and a read that cannot be served refuses rather than answering "there is no such item", which somebody would act on.
 
-It is deliberately **not** a Jira: **no workflow engine, no permission scheme**, and nothing to configure before the first ticket. Declaring a unit with a project key in the config creates the project on every data node.
+It is deliberately small: **no workflow engine, no permission scheme**, and nothing to configure before the first ticket. Declaring a unit with a project key in the config creates the project on every data node.
 
 It carries what an agent company uses: a key, a type from a per-project catalogue, a status from a closed set of six in four groups, an assignee, a thread, a history, subtasks, tags, typed custom fields, saved views in five shapes, and a project's **files** (rows are the tracker's; the bytes live in the fleet-wide [object store](object-store.md)). The line is between **structure a company records** (here) and **process a tool enforces** (not here): no gate refuses a transition, no scheme hides a field from a role, no setup form precedes the first task.
 
@@ -58,21 +58,21 @@ Access](identity-and-access.md#the-authority-table-one-function-decides).
 
 ### Why the engine grew one
 
-The alternative costs a founder an Atlassian site, a project, six service accounts and a webhook before the company can record anything. The vendor path stays fully supported.
+The alternative costs a founder a site at a vendor, a project, an account for each agent and a webhook before the company can record anything.
 
-## `jira` — the tracker is somebody else's
+## A connection: the tracker is somebody else's
 
-Task lifecycle lives entirely in Jira and **the engine mirrors none of it**: no task table, status field, assignee map, dependency graph or reconciliation poller. A ticket's state is what Jira says, read live through an agent's own MCP tools.
+The field names the connection of an installed module that is a tracker ([a tracker from a module](../getting-started/configuration.md#tracker)). Task lifecycle lives entirely in that app and **the engine mirrors none of it**: no task table, status field, assignee map, dependency graph or reconciliation poller. A ticket's state is what the app says, read live through an agent's own tools for it.
 
-That is the design, not a gap: a mirror of somebody else's state is a cache with no invalidation story. Missed webhooks, edits in the PM tool's UI and out-of-order retries leave the engine confidently wrong. Keeping nothing means nothing goes stale.
+That is the design, not a gap: a mirror of somebody else's state is a cache with no invalidation story. Missed webhooks, edits in the app's UI and out-of-order retries leave the engine confidently wrong. Keeping nothing means nothing goes stale.
 
-The same holds for an app that an installed module connects, which the field names by its connection ([a tracker from a module](../getting-started/configuration.md#tracker)). Work in a **code host's issues** needs no tracker setting: an installed module, such as [GitHub's](https://github.com/crewlet/integrations/tree/main/modules/github), routes issue webhooks to seats whatever `tracker.backend` says, and agents act through its tools, beside Worklet or with `tracker.backend: none` (the engine runs no tracker).
+Work in a **code host's issues** needs no tracker setting: an installed module, such as [GitHub's](https://github.com/crewlet/integrations/tree/main/modules/github), routes issue webhooks to seats whatever `tracker.backend` says, and agents act through its tools, beside Worklet or with `tracker.backend: none` (the engine runs no tracker).
 
 ## What is identical either way
 
-Routing, who assigns, hand-offs, the lead fallback and a change becoming a turn are the same **decision** on either backend. A unit's `project` key names its project on whichever tracker runs, hence not `jira_project`.
+Routing, who assigns, hand-offs, the lead fallback and a change becoming a turn are the same **decision** on either backend. A unit's `project` key names its project on whichever tracker runs.
 
-Only the **write** and the following signal differ. On `worklet` a seat writes through Worklet's tools and the committed record wakes the next seat. On `jira` it writes through Jira's MCP tools and Jira's webhook wakes it.
+Only the **write** and the following signal differ. On `worklet` a seat writes through Worklet's tools and the committed record wakes the next seat. At a connected tracker it writes through the app's tools and the app's webhook wakes the next seat.
 
 ## The log and the copies
 
@@ -95,13 +95,13 @@ Retention: tasks, comments and pages are kept **for ever**; a domain's log keeps
 
 ## How it works with webhooks
 
-A Jira webhook and a Worklet item's own change record both arrive at the notification service as a delivery and become an `ExternalNotification`; nothing above that seam knows which.
+A connected tracker's webhook and a Worklet item's own change record both arrive at the notification service as a delivery and become an `ExternalNotification`; nothing above that seam knows which.
 
-PM-tool webhooks do **not** become dedicated task events. The notification service parses each into an `external_notification` delivered to the routed agents' inboxes: the assignee, watchers, @-mentioned agents, or the project lead as fallback (see [Jira Integration](../integrations/jira.md)). The woken agent acts through the tracker's own tools: the builtins (`update_work_item`, `comment_on_work_item` and the rest) on `worklet`, MCP tools on Jira.
+A tracker's webhooks do **not** become dedicated task events. The notification service parses each into an `external_notification` delivered to the routed agents' inboxes: the assignee, watchers, @-mentioned agents, or the project lead as fallback ([A module's event wakes agents](event-system.md#a-modules-event-wakes-agents)). The woken agent acts through the tracker's own tools: the builtins (`update_work_item`, `comment_on_work_item` and the rest) on `worklet`, the connection's tools elsewhere.
 
 ```mermaid
 sequenceDiagram
-    participant PM as PM tool (Jira)
+    participant PM as Connected tracker
     participant EN as Engine
     PM->>EN: Ticket created (webhook)
     Note over EN: the notification service parses + routes →<br/>external_notification to the project lead's inbox<br/>(fallback routing) → lead agent turn
@@ -109,8 +109,8 @@ sequenceDiagram
     Note over EN: → external_notification to the assignee's inbox → agent turn
     PM->>EN: Comment added (webhook)
     Note over EN: → external_notification to watchers, assignee,<br/>and @-mentioned agents
-    EN->>PM: MCP tool call
-    Note over PM: Agent creates subtask, transitions ticket, posts<br/>comment — all through MCP tools, same as a human would
+    EN->>PM: Tool call
+    Note over PM: Agent creates subtask, transitions ticket, posts<br/>comment — all through the app's tools, same as a human would
 ```
 
 `task_assigned` (`types.TaskAssigned`) is for engine-internal work injection: the [Scheduler](scheduling.md) publishes it to a seat's inbox for cron-style recurring tasks (`internal/schedule/scheduler.go`). `work_pickup` (`types.WorkPickup`) is for the [work pickup](scheduling.md#the-work-pickup) handing an idle seat its next ready item (`internal/pickup`). The webhook pipeline uses neither, producing `external_notification`: those are the engine giving a seat work, this is the world telling a seat something happened.
@@ -124,9 +124,9 @@ See [Organization Model](organization-model.md#unit-lead) for how unit leads and
 Assignment is **not** algorithmic: it is a **team lead agent's reasoning decision**, on either backend. A new work item reaches the lead through the lead fallback when it names nobody else, or because the lead is assigned, watching or mentioned. The lead reasons from the roster in its prompt (each direct report's background, goal and responsibilities) and assigns. Only the write differs:
 
 - **`worklet`**: the lead calls `update_work_item` with an `assignee` (or files the item already assigned with `create_work_item`), and may add a one-line `reason` that the new assignee is woken with and the history shows beside the hand-off. The committed record wakes the assignee, derived from the log: no webhook to wait for or miss. An agent moving the assignee spends one of the task's **8 hand-offs**; any touch by a person or an operator returns them all (see [Hand-offs are bounded on the task](../guides/worklet.md#hand-offs-are-bounded-on-the-task)).
-- **`jira`**: the lead sets the assignee in Jira through its MCP tools, and the assignment webhook wakes the agent.
+- **A connected tracker**: the lead sets the assignee through the app's tools, and the assignment webhook wakes the agent.
 
-A human can also assign directly, waking the same agent. On `worklet`: from the dashboard, which writes as the principal the session resolves to (a person as the seat they hold, a credential bound to no seat under its own login: [`/operator/act`](../reference/api-endpoints.md#operatoract--the-dashboards-write-surface)), or through their own assistant over the [operator MCP](../reference/api-endpoints.md#operatormcp--your-own-assistant). On `jira`: in Jira. For **top-level tasks** (no team lead above), the founder assigns directly, or a C-level agent role acts as top-level assigner.
+A human can also assign directly, waking the same agent. On `worklet`: from the dashboard, which writes as the principal the session resolves to (a person as the seat they hold, a credential bound to no seat under its own login: [`/operator/act`](../reference/api-endpoints.md#operatoract--the-dashboards-write-surface)), or through their own assistant over the [operator MCP](../reference/api-endpoints.md#operatormcp--your-own-assistant). At a connected tracker: in the app. For **top-level tasks** (no team lead above), the founder assigns directly, or a C-level agent role acts as top-level assigner.
 
 ---
 
@@ -134,7 +134,7 @@ A human can also assign directly, waking the same agent. On `worklet`: from the 
 
 There is no special escalation mechanism. A blocked or out-of-depth agent hands off as a human would:
 
-- The executor reaches its manager with the colleague-surface tool that fits where the work lives: a comment on the work item (`comment_on_work_item` on `worklet`, a Jira comment on `jira`), a mention in the chat, or a [meet](meets.md) to settle it live. If the blocker only becomes clear at review, the reviewer returns `self_iterate` with a note, and the executor's next round makes the outreach. Once the handoff *has* been made, the reviewer ends the turn `done`: the manager's reply re-triggers the agent, so no further round can produce it.
+- The executor reaches its manager with the colleague-surface tool that fits where the work lives: a comment on the work item (`comment_on_work_item` on `worklet`, the app's own comment at a connected tracker), a mention in the chat, or a [meet](meets.md) to settle it live. If the blocker only becomes clear at review, the reviewer returns `self_iterate` with a note, and the executor's next round makes the outreach. Once the handoff *has* been made, the reviewer ends the turn `done`: the manager's reply re-triggers the agent, so no further round can produce it.
 - The `getting-unstuck` tool skill (`examples/tool-skills/getting-unstuck.md`) teaches the discipline: what you tried, options you see, your recommendation, urgency. Never hand a naked problem.
 - The identity prompt names the manager, so the target is always resolvable.
 
@@ -159,21 +159,21 @@ flowchart TD
     NEW --> FEED --> TAKE --> SUB --> WAKE --> WORK --> DONE --> REVIEW
 ```
 
-### Task Created in Jira
+### Task Created in a Connected Tracker
 
 ```mermaid
 flowchart TD
-    JIRA["<b>PM Tool (Jira)</b><br/>Issue created: 'Build auth API'<br/>Webhook fires → the notification service"]
+    APP["<b>Connected tracker</b><br/>Issue created: 'Build auth API'<br/>Webhook fires → the notification service"]
     ENG["<b>Engine</b><br/>external_notification (project-lead fallback routing)"]
-    LEAD["Team lead's inbox<br/><i>a human lead has no inbox: the delivery to that seat is<br/>recorded as skipped, and the human sees it in the PM tool</i>"]
-    SUB["Team lead reads task, queries knowledge.<br/>Creates subtasks in Jira via MCP tools:<br/>'Design auth endpoints' → Senior Engineer<br/>'Implement JWT middleware' → Senior Engineer<br/>'Write auth tests' → Junior Engineer"]
-    HOOK["Jira webhooks fire for each assignment"]
+    LEAD["Team lead's inbox<br/><i>a human lead has no inbox: the delivery to that seat is<br/>recorded as skipped, and the human sees it in the tracker</i>"]
+    SUB["Team lead reads task, queries knowledge.<br/>Creates subtasks with the tracker's tools:<br/>'Design auth endpoints' → Senior Engineer<br/>'Implement JWT middleware' → Senior Engineer<br/>'Write auth tests' → Junior Engineer"]
+    HOOK["Webhooks fire for each assignment"]
     ROUTE["external_notification routed to each assignee's inbox"]
-    WORK["Agents work in parallel, transition tickets via MCP"]
+    WORK["Agents work in parallel, transition tickets with the same tools"]
     WATCH["Transition webhooks → watchers (incl. the lead) notified"]
     REVIEW["Lead reviews results, transitions parent ticket"]
     MGR["Transition webhook → manager notified (watcher/mention)"]
-    JIRA --> ENG --> LEAD --> SUB --> HOOK --> ROUTE --> WORK --> WATCH --> REVIEW --> MGR
+    APP --> ENG --> LEAD --> SUB --> HOOK --> ROUTE --> WORK --> WATCH --> REVIEW --> MGR
 ```
 
 ### Manager-handoff Flow
@@ -184,7 +184,7 @@ flowchart TD
         direction TB
         A["Agent (e.g. Junior Engineer)<br/>working on task, encounters blocker"]
         B["The executor calls the colleague-surface tool for the manager<br/>(or the reviewer returns self_iterate so the next round makes it),<br/>targeting the surface that fits where the work lives.<br/>Once it has fired, the reviewer ends the turn done"]
-        C["Colleague-surface tool fires<br/>(a work-item comment / chat / jira / confluence / meet)"]
+        C["Colleague-surface tool fires<br/>(a work-item comment / chat / a connected app / meet)"]
         D["Manager sees the mention on the same surface they already<br/>use for human teammates; their next turn fires when they reply"]
         A --> B --> C --> D
     end

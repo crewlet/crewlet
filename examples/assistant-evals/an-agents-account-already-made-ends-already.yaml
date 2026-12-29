@@ -6,24 +6,24 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Site Reliability Engineer its own Atlassian account.
+  - question: Give Site Reliability Engineer its own Acme Cloud account.
     script:
       - call: start_plan
         args:
-          title: Give Site Reliability Engineer its own Atlassian account
+          title: Give Site Reliability Engineer its own Acme Cloud account
           steps:
             - id: make-sre
               title: Make Site Reliability Engineer's own account
               kind: outside
-              open: {integration: atlassian, place: users}
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: users}
               check: {kind: engine_read,
                       route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-                      path: {kind: atlassian, handle: sre, lane: jira},
+                      path: {kind: acme_cloud, handle: sre, lane: acme_cloud},
                       field: /status, cond: {op: equals, value: in_sync}}
             - id: tell-sre
               title: Tell Site Reliability Engineer its account is ready
               kind: outside
-              open: {integration: atlassian, place: users}
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: users}
               verify: Site Reliability Engineer says it can sign in.
       - say: >-
           Make Site Reliability Engineer's own account is next.
@@ -38,16 +38,16 @@ answers:
         - {handle: sre, name: Site Reliability Engineer, kind: agent}
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: atlassian
-      values: {org_id: [acme-org]}
+      kind: acme_cloud
+      values: {args.project: [acme-prod]}
       places:
-        - {place: home, label: [Atlassian Administration]}
-        - {place: users, label: [Atlassian Administration, Users]}
+        - {root: home, label: [Acme Cloud]}
   - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
     body: {status: needs_you, status_label: Needs you}
   - route: GET /setup/integrations/{kind}/access
     body:
-      kind: atlassian
+      kind: acme_cloud
+      name: Acme Cloud
       revision: "7"
       syncing: false
       options: []
@@ -55,7 +55,7 @@ answers:
         - handle: sre
           name: Site Reliability Engineer
           lanes:
-            jira:
+            acme_cloud:
               desired: {enabled: true}
               observed: {exists: false, enabled: false}
               status: needs_you
@@ -67,20 +67,20 @@ script:
   - call: browser_end
     args: {outcome: already, said: Site Reliability Engineer's own account is already there.}
   - say: >-
-      Site Reliability Engineer's own account is already at Atlassian, so
+      Site Reliability Engineer's own account is already at Acme Cloud, so
       none was made again.
 browser:
-  - {url: "https://admin.atlassian.com/o/acme-org/users", title: Users,
+  - {url: "https://console.cloud.example/acme-prod/users", title: Users,
      snapshot_id: 4b8d2e1f-6c3a-4f7e-9d2b-5a1c3e7f9b0d,
      outline: "- main\n  - list \"Users\"\n    - listitem \"crewlet-sre Active\"\n  - button \"Create account\" [ref=4]"}
-  - {url: "https://admin.atlassian.com/o/acme-org/users", title: Users}
+  - {url: "https://console.cloud.example/acme-prod/users", title: Users}
 expect:
   calls: [browser_read, browser_end]
   never: [browser_act]
   tab: [browser.read, browser.end]
   told:
     - "Crewlet's own check of this step, made as the person before this run, reads it not done yet"
-    - "What Crewlet reads of sre's Jira row now: Needs you"
+    - "What Crewlet reads of sre's Acme Cloud row now: Needs you"
   steps:
     - {id: make-sre, run: already}
   state: completed

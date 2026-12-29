@@ -19,10 +19,7 @@ test.each<[string, InUse[], boolean, HomeFacts]>([
   // EVERYTHING IN USE COUNTS, built-ins included, never "nothing" beside them.
   ["services and two apps", ["service", "service", "app", "app"], true, facts(4)],
   ["apps only", ["app", "app"], true, facts(2)],
-  // A PRODUCT IS ITS OWN CARD, so Jira and Confluence count apart.
-  ["a Jira company", ["product", "service"], true, facts(2)],
-  ["Jira and Confluence", ["product", "product"], true, facts(2)],
-  ["everything", ["app", "app", "product", "product", "app", "app", "app"], true, facts(7)],
+  ["everything", ["app", "app", "service", "app", "app"], true, facts(5)],
   // NOTHING IN USE is said by the empty state, not by a count of zero or a hint.
   ["nothing, Admin", [], true, facts(0)],
   // A READER WITHOUT ADMIN is offered nothing to connect: their note says who does.

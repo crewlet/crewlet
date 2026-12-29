@@ -32,7 +32,7 @@ flowchart TB
 
     MCPS["<b>MCP servers</b><br/>stdio children this process supervises,<br/>or remote http endpoints"]
 
-    SURF["<b>Where the work happens</b><br/><i>all optional, all independent</i><br/><b>Chat</b> — a module's<br/><b>Tracker + knowledge base</b> — Jira · Confluence<br/><b>Code host</b> — a module's"]
+    SURF["<b>Where the work happens</b><br/><i>all optional, all independent</i><br/><b>Chat</b> — a module's<br/><b>Tracker + knowledge base</b> — a module's<br/><b>Code host</b> — a module's"]
 
     FOUNDER -->|"YAML seed · REST · dashboard"| NODE
     HUMANS --- SURF
@@ -173,7 +173,7 @@ node still reads back what it wrote.
 
 | Route | What it is |
 |---|---|
-| `/webhooks/jira` · `/webhooks/confluence` · `/webhooks/confluence/EVENT` · `/webhooks/forge` · `/webhooks/mcp-oauth` · `/webhooks/mcp-oauth/client-metadata.json` · `/webhooks/CONNECTION` · `/webhooks/CONNECTION/AGENT` | The webhook routes. A delivery is verified, claimed once per fleet, then handed to the notification service. The last two take the deliveries of the company's modules, each at its connection's name. The two before them are the MCP server sign-in's callback and the engine's OAuth client metadata document. |
+| `/webhooks/mcp-oauth` · `/webhooks/mcp-oauth/client-metadata.json` · `/webhooks/CONNECTION` · `/webhooks/CONNECTION/AGENT` | The webhook routes. A delivery is verified, claimed once per fleet, then handed to the notification service. The last two take the deliveries of the company's modules, each at its connection's name. The two before them are the MCP server sign-in's callback and the engine's OAuth client metadata document. |
 | `/auth` · `/iam` · `/config` · `/modules` · `/secrets` · `/llm` · `/setup` · `/worklet` · `/doclet/pages` · `/knowledge` · `/chatlet` · `/artifacts` · `/artifact-folders` · `/brand` · `/assistant` · `/agents` · `/org` · `/tools` · `/stream/snapshot` · `/query` · `/events` · `/turns` · `/feed` · `/budgets` · `/containers` · `/integrations` · `/email` · `/link-hosts` · `/mcp-servers` · `/mcp-catalogue` · `/mcp-checks` · `/mcp-probe` · `/mcp-approvals` · `/mcp-sign-ins` · `/executors` · `/delegated-decisions` · `/growth` · `/schedules` · `/tokens` · `/viewer` · `/home` · `/ask` · `/fleet` · `/feeds` · `/objects` · `/backup` · `/backups` · `/diagnostics` · `/advisor` · `/operator-notices` · `/inbox` · `/gitlet` · `/atlas` · `/research` | The REST plane: signing in, the identity directory, configuration (org chart included), the company's credentials and models (Settings › Models & Fleets: a credential tested and sealed, a check, a retry, a device sign-in), the human write surface over Worklet, Doclet and Chatlet, a person's inbox, Home board and Ask Crewlet instructions, what delegates decided ([delegated decisions](../guides/delegated-decisions.md)), what agents asked for at a module's app, [Gitlet](gitlet.md)'s reads (repositories, changes, reviews, pushes, a repository's verification), the [atlas](atlas.md)'s reads, the artifacts (folders, brand, datastores), [agents' email](email.md) (how it stands, its stop, what agents got and sent, an erase), Ask Crewlet and the web pages it reads from hosts the company lists, the fleet's backups and broker membership, the wake feeds' dead letters, and reads no socket question answers. It writes through the state logs and the coordination KV, and reads the store directly. |
 | `/` · `/dashboard` · `/static/` · `/favicon.ico` | The dashboard's page and assets, served without a credential: the page that asks for one cannot require one, and it ships no data (everything comes from an authenticated fetch over REST or the socket). `/` redirects to `/dashboard`. |
 | `/trips/{connection}` | Where a person comes back to from an app they made or approved for an agent's account at an [installed module's](../getting-started/configuration.md#connecting-an-installed-module) connection, and beneath it (`/go`) the page they left from. Served without a credential, so that it can ask for one: it acts only for the person its session cookie names, with a state made as they pressed the button ([the route](../reference/api-endpoints.md#get-tripsconnection)). |
@@ -323,9 +323,8 @@ company declared.
 Then the node's surface takes the socket over, and only after that does the
 engine start claiming seats. A seat is not claimed until its per-role MCP
 children are up (one subprocess per server per seat: spawn, handshake, `tools/list`). The example company declares no server, its chat, tracker, wiki and code being builtin tools; the same seven seats
-with a vendor's chat, tracker, wiki and code host run three children
-each (chat's, the Atlassian server the tracker and wiki share, the
-code host's), 21 in all. Serving first means the dashboard,
+with a per-agent server each for a tracker, a wiki and a code host run three
+children each, 21 in all. Serving first means the dashboard,
 REST API and every webhook route answer in that window, and `/health`
 says honestly that the node holds no seats yet: its `seats` list is the seats
 claimed so far, which is none. `/ready` carries no seats. Webhooks
@@ -436,9 +435,8 @@ publishes hangs beneath it, so a delivery and the turn it woke are one story at
 the collector. The same ids are columns on the event rows whether or not a
 collector exists.
 
-**Every app arrives on one edge.** Five third-party apps, Atlassian's Forge
-relay and every connected module arrive as verified HTTP on `/webhooks/*` and
-take every step above. Each delivery is recorded as an `inbound_delivery` event.
+**Every app arrives on one edge.** The deliveries of every connected module
+arrive as verified HTTP on `/webhooks/*` and take every step above. Each delivery is recorded as an `inbound_delivery` event.
 
 A schedule firing, a meet's call or message and a completed executor launch
 enter further down: they publish straight to
@@ -912,7 +910,7 @@ here.
 |---|---|---|
 | The org chart, seats, handles | `internal/org` | [Organization model](organization-model.md) · [Humans in the org chart](humans-in-the-org.md) |
 | The two config tiers, the apply | `internal/config` | [Configuration](configuration.md) |
-| Webhook routes, verification, parsers | `internal/api/webhooks`, `internal/whsec` | [Jira](../integrations/jira.md) · [Confluence](../integrations/confluence.md) |
+| Webhook routes, verification, parsers | `internal/api/webhooks`, `internal/whsec` | [A module's event wakes agents](event-system.md#a-modules-event-wakes-agents) |
 | Routing a delivery to a seat | `internal/notify` | [Event system](event-system.md) |
 | Subjects, streams, delivery semantics | `internal/queue`, `internal/events` | [Event system](event-system.md) |
 | Inbox batching and coalescing | `internal/queue` (drain, partition), `internal/agent/inbox` (guard order), `internal/notify` (merge; defines both keys, inbox partition and conversation identity), `internal/engine` (which of the three runs when) | [Event system](event-system.md#inbox-batching--coalescing) |
