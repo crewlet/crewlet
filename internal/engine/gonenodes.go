@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -88,24 +89,40 @@ func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (m
 
 // readEvictions is whom each state log has evicted, as this node has it now.
 func (e *Engine) readEvictions(ctx context.Context) logEvictions {
-	return e.evictionsBut(ctx, func(string, statelog.Tombstone) bool { return false })
-}
-
-// standingEvictions is that without each eviction that its node's row spoke against: the node had gone on after it, so nobody
-// was told of what it read and wrote since ([statelog.SpokeAgainst]).
-func (e *Engine) standingEvictions(ctx context.Context, s *stateLog) logEvictions {
-	return e.evictionsBut(ctx, func(stream string, tomb statelog.Tombstone) bool { return !s.against.Stands(stream, tomb) })
-}
-
-// evictionsBut is whom each state log has evicted, leaving out those that out names, by the log's stream.
-func (e *Engine) evictionsBut(ctx context.Context, out func(stream string, tomb statelog.Tombstone) bool) logEvictions {
 	evicted := logEvictions{}
 	for _, domain := range registeredDomains() {
 		if tombs, read := logTombstones(ctx, e.backends.Store, domain, e.runningOf(domain), 0); read {
-			evicted.landed(domain.Name(), slices.DeleteFunc(tombs, func(tomb statelog.Tombstone) bool { return out(domain.Stream().Name, tomb) }))
+			evicted.landed(domain.Name(), tombs)
 		}
 	}
 	return evicted
+}
+
+// standingEvictions is that of the nodes called one of ids, but only where the eviction gives up what its node had: nobody was
+// told of what one read that went on after it ([statelog.Standings.Gone]). ASKED OF THE NODE'S ROW AS IT IS NOW, never by what a
+// beat found alone, since a removal may be asked for before this node's first. One that nobody can say it of isn't among them, so
+// what its node had read is held to the log and named.
+func (e *Engine) standingEvictions(ctx context.Context, s *stateLog, ids []string) logEvictions {
+	evicted, running := e.readEvictions(ctx), s.running()
+	gone := make([]map[string]bool, len(running))
+	var asks sync.WaitGroup
+	for i, on := range running {
+		nodes := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !evicted[on.domain.Name()][id] })
+		if len(nodes) == 0 {
+			continue
+		}
+		asks.Go(func() {
+			if out, err := s.goneOn(ctx, on.domain, on.spec, on.standing(), nodes, false); err == nil {
+				gone[i] = out
+			}
+		})
+	}
+	asks.Wait()
+	stand := make(logEvictions, len(running))
+	for i, on := range running {
+		stand[on.domain.Name()] = gone[i]
+	}
+	return stand
 }
 
 // on is how many of the logs have evicted the node.

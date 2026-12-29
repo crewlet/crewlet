@@ -791,7 +791,7 @@ func (p *besidePeer) removesX(ask NodeRemovalAsk) (NodeRemovalSaid, error) {
 // has that node evicted already, so no new eviction gives it up. Once the word is given and the removal is over beside a row that can't be
 // read, the refusal that rested on it ends. What a new eviction gave up is named to nobody again.
 //
-// Mutations: pass over each log that has the node evicted; name what an eviction gave up that stands.
+// Mutations: pass over each log that has the node evicted; name what an eviction gave up that stands; go by what a beat found alone.
 func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 	t.Parallel()
 	went := func(t *testing.T) *besidePeer {
@@ -824,6 +824,11 @@ func TestARemovalNamesWhatANodeThatWentOnHadRead(t *testing.T) {
 		t.Parallel()
 		p := went(t)
 		named(p, "while its row reads", true)
+		p.starts()
+		// A START KNOWS NOTHING of a row that reads until its first beat has judged the log, and a removal may be asked for before.
+		p.e.core.Load().log.against.Forget(worklet.Domain{}.Stream().Name, "node-x")
+		named(p, "started again, before a beat judged its row", true)
+		p.beats()
 		unreadRow(t, p.back, "node-x", true)
 		p.beats()
 		named(p, "once its row can't be read", true)
