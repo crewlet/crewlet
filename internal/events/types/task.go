@@ -573,7 +573,10 @@ func (p WorkPickup) waitLabel() provenance.Label {
 	return provenance.LabelForHosted("", provenance.SourceChangeNote, writers, p.WaitBy != nil)
 }
 
-// brief is the engine's own words of the brief.
+// Lead is the engine's own words of the brief, without the reason of a due item's wait.
+func (p WorkPickup) Lead() string { return p.brief() }
+
+// brief is [WorkPickup.Lead].
 func (p WorkPickup) brief() string {
 	var b strings.Builder
 	b.WriteString("Work pickup: your next ready item is " + p.Key + " (" + p.Status + ").")
