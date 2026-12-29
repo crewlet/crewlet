@@ -862,17 +862,8 @@ export const AgentsAccess = memo(function AgentsAccess({
             setRefusal(null);
           }}
           labels={UNSAVED_WORDS}
+          className="agent-access-bar"
         >
-          <Button
-            size="small"
-            variant="primary"
-            disabledReason={lead?.choice.words}
-            onClick={() => {
-              if (!lead) setReview(true);
-            }}
-          >
-            Review changes
-          </Button>
           {/* WHAT HOLDS THE REVIEW, SAID AND LED TO: the reason was in a tooltip alone. */}
           {lead && (
             <Button
@@ -884,6 +875,16 @@ export const AgentsAccess = memo(function AgentsAccess({
               {lead.choice.words}
             </Button>
           )}
+          <Button
+            size="small"
+            variant="primary"
+            disabledReason={lead?.choice.words}
+            onClick={() => {
+              if (!lead) setReview(true);
+            }}
+          >
+            Review changes
+          </Button>
         </SelectionBar>
       )}
 
