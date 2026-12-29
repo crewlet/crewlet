@@ -145,7 +145,8 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 // an agent that quotes a key from a file rarely has all of it.
 //
 // Mutation: read the secrets once, go on without them, count the contact, ask for no length, look
-// for a secret of many lines as a whole, or leave a subject out, of the email to a colleague alone too.
+// for a secret of many lines as a whole, leave a subject out, of the email to a colleague alone too, or
+// leave out the address of a first email.
 func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	t.Parallel()
 	_, cipher := testKeyring(t)
@@ -184,12 +185,32 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 		}
 	}
 
-	// Of an email that answers nobody the agent wrote the subject as well.
-	for _, kind := range []email.Kind{email.KindFirst, email.KindColleague} {
+	// Of an email that answers nobody the agent wrote the subject as well, and chose the address of one
+	// that goes to somebody outside. What only the agent says that it read makes an address no better.
+	keep("SHOP_LOGIN", "shop@parts.example")
+	for _, c := range []struct {
+		kind        email.Kind
+		to, subject string
+		read        email.Source
+		says        string // "" for one that may leave
+	}{
+		{email.KindFirst, "ann@parts.example", "Try correct horse battery", email.Source{Text: "ann@parts.example"}, "stands where the mark is"},
+		{email.KindColleague, "ann@parts.example", "Try correct horse battery", email.Source{}, "stands where the mark is"},
+		{email.KindFirst, "ann@parts.example", "An order", email.Source{Text: "ann@parts.example"}, ""},
+		{email.KindFirst, "ann@parts.example", "An order", email.Source{}, "stands in nothing that Crewlet has seen you read"},
+		{email.KindColleague, "ann@parts.example", "An order", email.Source{}, ""},
+		{email.KindFirst, "Swordfish-2026@evil.example", "An order", email.Source{Text: "Swordfish-2026@evil.example"}, "stands in the address"},
+		{email.KindFirst, "ann@swordfish-2026.evil.example", "An order", email.Source{Text: "ann@Swordfish-2026.evil.example"}, "stands in the address"},
+		{email.KindFirst, "shop@parts.example", "An order", email.Source{Text: "Orders: shop@parts.example"}, "stands in the address"},
+		{email.KindFirst, "shop@parts.example", "An order", email.Source{Text: "Orders: shop@parts.example", Seen: true}, ""},
+	} {
+		keep("OTHER_PASSWORD", "Swordfish-2026")
 		begins := answer
-		begins.Kind, begins.Subject = kind, "Try correct horse battery"
-		if finished, faults, err := e.finishEmail(t.Context(), begins, "It is on its way.", nil); err != nil || finished != nil || len(faults) != 1 {
-			t.Errorf("a subject with the password is made into %q in an email of the kind %q, with the faults %q, %v", finished, kind, faults, err)
+		begins.Kind, begins.Subject, begins.Party.Address = c.kind, c.subject, mailAddress(t, c.to)
+		finished, faults, err := e.finishEmail(t.Context(), begins, "It is on its way.", []email.Source{c.read})
+		if err != nil || (finished == nil) != (c.says != "") || !strings.Contains(strings.Join(faults, "\n"), c.says) || len(faults) > 1 ||
+			strings.Contains(strings.ToLower(strings.Join(faults, " ")), "swordfish") {
+			t.Errorf("a %s to %s about %q is made into %q, with the faults %q, %v; want %q", c.kind, c.to, c.subject, finished, faults, err, c.says)
 		}
 	}
 

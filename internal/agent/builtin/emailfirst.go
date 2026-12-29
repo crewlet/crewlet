@@ -38,7 +38,10 @@ type mailing struct {
 	in email.Message
 	// subject is the agent's, and empty for an answer, which has theirs.
 	subject string
-	ask     ordered
+	// before is the agent's own email that this one comes after, where nobody has answered that: it
+	// goes to the same address, which is no choice of the agent's any more.
+	before email.Message
+	ask    ordered
 	// drafts are the agent's own emails that this one may go on from ([mailing.goesOnFrom]).
 	drafts []email.Message
 }
@@ -85,9 +88,13 @@ func (m mailing) about() string {
 	return m.in.ID.String()
 }
 
-// said is all that the agent wrote of it, its subject on a line of its own.
+// said is all that the agent wrote of it: its subject on a line of its own, and whom it goes to where
+// the agent chose that.
 func (m mailing) said(text string) string {
-	if m.begins() {
+	switch m.kind() {
+	case email.KindFirst:
+		return m.to.Address.String() + "\n" + m.subject + "\n\n" + text
+	case email.KindColleague:
 		return m.subject + "\n\n" + text
 	}
 	return text
@@ -220,7 +227,7 @@ func (t *sendEmail) oncemore(ctx context.Context, talk mailTalk, ours email.Mess
 		no, _ := jsonResult(emailDeleted)
 		return mailing{}, &no
 	}
-	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), ask: orderedOf(body), drafts: talk.emails}
+	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), before: ours, ask: orderedOf(body), drafts: talk.emails}
 	if m.subject == "" {
 		m.subject = ours.Subject
 	}

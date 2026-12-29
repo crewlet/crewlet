@@ -78,7 +78,11 @@ func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 			if m.Kind != email.KindAnswer { // as the engine does it (internal/engine/emailtools.go)
 				written = m.Subject + "\n" + text
 			}
-			if faults := mailout.Faults(written, given, nil); len(faults) > 0 {
+			var faults []string
+			if m.Kind == email.KindFirst {
+				faults = mailout.AddressFaults(m.Party.Address, given, nil)
+			}
+			if faults = append(faults, mailout.Faults(written, given, nil)...); len(faults) > 0 {
 				return nil, faults, nil
 			}
 			finished, err := mailout.Compose(house, m, text)

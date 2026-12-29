@@ -48,8 +48,10 @@
 // had said before an order is shown, since a "Yes, send it" tells nothing without, and as the agent's:
 // it bears out no more than the order agrees to.
 //
-// The name and the address that somebody has are words of his choice too. The name is never
-// shown. The address is where the agent read it, since there it tells whose data is told.
+// The name and the address that somebody writes with are words of his choice too. The name is never
+// shown. The address is where the agent read it, since there it tells whose data is told. WHERE THE
+// AGENT WRITES FIRST THE ADDRESS IS OF ITS OWN CHOICE, and tells whoever has it as much as the text does.
+// So it stands with the email there, as the subject does, with the remark of a link behind it.
 //
 // # Where a number comes from
 //

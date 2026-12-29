@@ -22,7 +22,7 @@ func SamplesOut() []SampleOut {
 	for _, d := range drafts() {
 		s := SampleOut{Name: d.name, Want: d.want, Never: never, Letter: email.Letter{
 			To: email.Party{Who: email.WhoOutsider, Address: mustAddress(d.to)}, Subject: d.subject,
-			Body: email.Body{Text: d.text, Unseen: d.unseen, Order: d.order, Forwarded: d.forwarded, Proposed: d.proposed, Sources: d.read},
+			Body:   email.Body{Text: d.text, Unseen: d.unseen, Order: d.order, Forwarded: d.forwarded, Proposed: d.proposed, Sources: d.read},
 			Theirs: d.theirs,
 		}}
 		if d.seat != "" {

@@ -258,8 +258,9 @@ func (t *sendEmail) Parameters() map[string]any {
 		"properties": map[string]any{
 			"to": map[string]any{
 				"type": "string",
-				"description": "The one address of whoever gets an email that answers nobody, such as `tom@example.org`, as you " +
-					"were given it or found it. Leave it out for an answer.",
+				"description": "The one address of whoever gets an email that answers nobody, such as `tom@example.org`, letter " +
+					"for letter as you were given it or found it. Where Crewlet didn't see you read it, quote the place in " +
+					"`sources`. Leave it out for an answer.",
 			},
 			"subject": map[string]any{
 				"type": "string",
@@ -348,8 +349,12 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	// THE SAME CALL OF A RUN THAT BEGINS AGAIN IS THE SAME EMAIL: its id comes from the work, the
 	// email it answers or whom it goes to, and the arguments.
 	id := uuid.NewSHA1(emailNamespace, []byte(opIDFor(turnIdentity(turn).asBegun(), tool, "email", m.about(), args)))
-	finished, faults, err := t.deps.Finish(ctx, m.message(id), text, slices.Concat(read.sources, read.theirs,
-		[]email.Source{{Tool: "who asked for it", Text: m.ask.Order, Seen: true}, {Tool: "what they forward", Text: m.ask.forwarded, Seen: true}}))
+	given := slices.Concat(read.sources, read.theirs,
+		[]email.Source{{Tool: "who asked for it", Text: m.ask.Order, Seen: true}, {Tool: "what they forward", Text: m.ask.forwarded, Seen: true}})
+	if m.to.Address.StandsIn(m.ask.Proposed) { // whom a "Yes, send it" is about: a link that stands there has no source by that
+		given = append(given, email.Source{Tool: "what it had said to them", Text: m.to.Address.String()})
+	}
+	finished, faults, err := t.deps.Finish(ctx, m.message(id), text, given)
 	switch {
 	case err != nil && t.deps.isOff(): // the company may have no address to send from any more
 		return refused(tools.RefusalForbidden, tool+": nothing was sent or saved, since the company's email is off at the moment."), nil
@@ -439,8 +444,11 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, m mailing, tex
 
 	settings := prompts.CompanyWords(prompts.Seat{Org: turn.Org, Role: turn.Seat})
 	var own mailcheck.Own
-	for _, known := range []string{m.to.Name, m.to.Address.String(), settings, m.ask.Order, m.ask.forwarded, m.ask.Others} {
+	for _, known := range []string{m.to.Name, settings, m.ask.Order, m.ask.forwarded, m.ask.Others} {
 		own.Read(known)
+	}
+	if m.kind() != email.KindFirst { // whose address is the agent's own words, wherever a tool repeats it
+		own.Read(m.to.Address.String())
 	}
 	if len(m.talk.told) == 0 && turn.Asked.Note == "" { // else the task has the agent's own words in it
 		own.Read(turn.Task)
@@ -490,6 +498,9 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, m mailing, tex
 	}
 	if m.ask.Others != "" {
 		r.sources = append(r.sources, email.Source{Tool: "what others wrote to it", Text: m.ask.Others, Seen: true})
+	}
+	if shownToAgent(m.before) { // which has left: of a draft its check may not want the address
+		r.sources = append(r.sources, email.Source{Tool: "its email to them before", Text: m.before.Party.Address.String(), Seen: true})
 	}
 	slices.Reverse(r.sources)
 	if settings != "" {
@@ -572,7 +583,7 @@ func (m mailing) otherWords(word email.Word) tools.Result {
 	}
 	again := " Write the answer again without that, and call again."
 	if m.begins() { // the book knows the draft by its address, and a colleague's by the subject too
-		again = " Write it again without that, and call again with the same `to` and `subject`."
+		again = " Write it again without that, and call again with the same `to` and `subject`, unless it stands in one of them."
 		if word == email.WordRewriteAdvertising {
 			more = " If nothing is left without it, leave the email: the company sends nobody an advertisement."
 		}
