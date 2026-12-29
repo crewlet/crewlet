@@ -312,8 +312,9 @@ func (s *syncer) seat(
 	// cleared, then the record is closed, and a seat that is on is created
 	// afresh by the plan below. CLOSED ONLY ONCE CLEARED: a closed record is
 	// not visited for its credential again, so one closed first would leave
-	// a dead value sealed for good after a failed clear.
-	if rec.Held() && !anyExists(have) {
+	// a dead value sealed for good after a failed clear. So a dry run, which
+	// clears nothing, closes none.
+	if rec.Held() && !anyExists(have) && s.in.Sink != nil {
 		if err := s.forget(ctx, &rec, s.cat.Credentials); err != nil {
 			s.faultAll(&rec, lanes, VerbRevoke, err)
 			return s.put(ctx, rec)

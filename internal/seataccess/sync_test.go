@@ -550,6 +550,35 @@ func TestALookSeesWhatWasMendedAtTheVendor(t *testing.T) {
 	}
 }
 
+// A LOOK CLOSES NO RECORD, since it clears no sealed value: the next writing sync still
+// finds the dead key of an account that is gone, whether its agent is off or has left.
+//
+// Mutation: let a dry run close the record, and the key stays sealed for good.
+func TestALookLeavesADeadKeyToTheNextSync(t *testing.T) {
+	t.Parallel()
+	left := company(nil)
+	left.Roles = left.Roles[1:]
+	for name, c := range map[string]*config.Company{
+		"the agent is off":               company(&config.RoleConnection{Enabled: no(), Level: "a"}),
+		"the agent has left the company": left,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
+			h.v.Delete("sre")
+			h.look(t, c)
+			if rec := h.record(t); !rec.Held() || rec.Credential == nil {
+				t.Errorf("a look left the record as %+v, want its account held and its key named", rec)
+			}
+			h.sync(t, c, nil)
+			if !slices.Contains(h.sink.Forgotten, "ROBOTS_APP_KEY_SRE") {
+				t.Errorf("forgotten = %v, want the dead key cleared by the sync after the look", h.sink.Forgotten)
+			}
+		})
+	}
+}
+
 // WHAT A LOOK COMES UPON FIRST is said on the integration, since no record of the agent's
 // has it yet. The writing sync after it says it on the agent's row.
 //
