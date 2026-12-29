@@ -685,12 +685,12 @@ Six things don't stay:
 
 The first three are said too, naming the file and the entry, never its value: on the run's error stream, or in the engine's log (`executor_home_hold_said`) where the next launch does the put-back.
 
-**A file that no longer reads as settings**, or is only the beginning of a text that stood there before, as a save cut short leaves it, is given back whole. What stood there is kept beside it as `<file>.crewlet-kept-<8 hex digits>`, for you alone to read and without what was the run's, or only said where that can't be taken out for sure, or the copy can't be written there. Crewlet never deletes such a file: remove it once you have looked.
+**A file that no longer reads as settings**, or is only the beginning of what a run's launch wrote there, as a save cut short leaves it, is given back whole. One that was changed first and cut short after that counts as it stands. What stood there is kept beside it as `<file>.crewlet-kept-<8 hex digits>`, for you alone to read and without what was the run's, or only said where that can't be taken out for sure, or the copy can't be written there. Crewlet never deletes such a file: remove it once you have looked.
 
 - **The last lines taken out again while a run ends**, or after one that was killed: you may find them back, and your own text beside the file.
 - **The file left empty**: it is given back too, and only said, though the log may lack it where the launch or the end was killed. To have no settings, delete the file, or leave `{}` or a comment in it.
 - **The file saved, there or over a link to it, as a launch cut short was writing it**, or after a put-back was cut short as it wrote the file: it is given back too, with what you took out of it then, since that can't be told from what was not written yet. But where another run started on such a file saved over a link before that was found, it counts as it was saved, and the linked file as it was is kept beside it and named.
-- **The file saved where the path was a link leading nowhere**: it is kept beside the path and named, and the link is made again.
+- **The file saved where the home's own path was a link leading nowhere**: it is kept beside the path and named, and the link is made again. Where it was a link further on that led nowhere, the file saved there stays in that link's place.
 - **The file didn't read as settings even before the run**, and is changed during it: it stays as it is, with the run's entries in it, and the log names the record to move away.
 
 The box's note helper does the comparing: where it is missing or fails, your file comes back as it was before the run, and that is said. Where its answer can't be written, as on a full disk, the file stays as it stands, which is said too, and the next launch or run's end there tries again.
