@@ -2120,8 +2120,9 @@ var table = []rule{
 				r.EmailLateCount, step, spoken(r.EmailLateFor), why), r.EmailLateFor > EmailLateAlarm
 		},
 		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended. An " +
-			"answer that a check has let leave then goes, however long it had to wait, and whoever has " +
-			"none a day after they wrote gets a fixed sentence. A server whose address or DNS " +
+			"answer that a check has let leave is kept however long that takes, and after more than a day " +
+			"it is checked once more before it goes. Whoever has none a day after they wrote, or one that " +
+			"nobody can read, gets a fixed sentence. A server whose address or DNS " +
 			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
 			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
 			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
