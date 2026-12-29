@@ -34,8 +34,9 @@ type WorkingFor struct {
 	// an empty pin encodes as [], never as unpinned.
 	Grants *[]iam.Grant `json:"grants,omitzero"`
 	// WordsOf is, beside whom the work is for, the email thread of the outsider
-	// whose words it came with ([OutsiderOf]), or [WordsUntold], and "" for none.
-	// Read by [WorkingFor.OutsidersWords] alone, which says what it means.
+	// whose words it came with ([OutsiderOf]), or [WordsUntold], and "" for none. EMPTY
+	// FOR THE OUTSIDER'S OWN WORK, so whether an outsider's words came with any is
+	// [WorkingFor.OutsidersWords]' to answer.
 	WordsOf string `json:"words_of,omitempty"`
 }
 

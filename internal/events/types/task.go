@@ -555,7 +555,7 @@ func (p WorkPickup) FencedBrief(b provenance.Boundary) string {
 // Quoted is the brief as its parts: the engine's own words, a due item's
 // wait reason, and the label that reason is fenced under.
 func (p WorkPickup) Quoted() (lead, words string, label provenance.Label) {
-	lead = p.brief()
+	lead = p.Lead()
 	if p.WaitReason == "" {
 		return lead, "", label
 	}
@@ -574,10 +574,7 @@ func (p WorkPickup) waitLabel() provenance.Label {
 }
 
 // Lead is the engine's own words of the brief, without the reason of a due item's wait.
-func (p WorkPickup) Lead() string { return p.brief() }
-
-// brief is [WorkPickup.Lead].
-func (p WorkPickup) brief() string {
+func (p WorkPickup) Lead() string {
 	var b strings.Builder
 	b.WriteString("Work pickup: your next ready item is " + p.Key + " (" + p.Status + ").")
 	if why := p.Why.sentence(); why != "" {
