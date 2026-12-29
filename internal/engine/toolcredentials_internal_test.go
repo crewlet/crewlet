@@ -383,14 +383,7 @@ func TestOnlyAServersOwnSettingIsOfferedAsOptional(t *testing.T) {
 // integration issues under the same declared key is still left out.
 func TestAKeyAnIntegrationIssuesIsWaitedForWhateverItsDeclaration(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, issuedDoc+`
-mcp_servers:
-  - name: cloud
-    tools: {default: allow}
-    shared: false
-    command: "/nonexistent/definitely-not-a-cloud-server"
-    optional_keys: [CLOUD_TOKEN]
-`)
+	c := specCompany(t, strings.Replace(issuedDoc, "    shared: false\n", "    shared: false\n    optional_keys: [CLOUD_TOKEN]\n", 1))
 	seat := c.Org.AgentSeatByHandle("swe")
 	env, mint := waitingFor(t, c, "swe", config.MapSource{})
 
@@ -951,11 +944,7 @@ func TestAChildWhoseCredentialStopsResolvingIsRetiredSayingSo(t *testing.T) {
 // (TestARunWaitingForAnIssuedCredentialSaysWhatItWaitsFor).
 func TestABoxServerWithheldForAnIssuedCredentialIsSaidAtInfo(t *testing.T) {
 	logs := captureEngineLogs(t)
-	// The seat's tracker server, which the box is scoped to below: a name
-	// the company declares no server under is not withheld but unknown.
-	c := specCompany(t, strings.Replace(issuedDoc, "\nroles:\n",
-		"\nmcp_servers:\n  - name: cloud\n    shared: false\n    tools: {default: allow}\n"+
-			"    command: \"/nonexistent/definitely-not-a-cloud-server\"\nroles:\n", 1))
+	c := specCompany(t, issuedDoc)
 	seat := c.Org.AgentSeatByHandle("swe")
 	e := waitingOn()
 

@@ -16,7 +16,7 @@ import (
 // can't be read.
 func sshQuery(t *testing.T, on bool) setupapi.AccessQuery {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(strings.Replace(`
+	cfg, err := config.ParseCompany([]byte(strings.NewReplacer("ON", strconv.FormatBool(on), "HOSTKEY", sshHostKey(t)).Replace(`
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -25,10 +25,10 @@ integrations:
   ssh:
     enabled: ON
     provisioning: {certificate_authority: "${SSH_CERTIFICATE_AUTHORITY}"}
-    hosts: [{id: web-1, address: web-1.example.com}]
+    hosts: [{id: web-1, address: web-1.example.com, host_keys: ["HOSTKEY"]}]
 roles:
   - {name: CTO, handle: cto, llm: zulu}
-`, "ON", strconv.FormatBool(on), 1)))
+`)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}

@@ -114,6 +114,11 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
+mcp_servers:
+  - name: cloud
+    shared: false
+    tools: {default: allow}
+    command: "/nonexistent/definitely-not-a-cloud-server"
 roles:
   - name: CEO
     handle: ceo

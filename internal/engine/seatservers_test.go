@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -157,33 +156,9 @@ func launches(t *testing.T, dir string) int {
 	return len(entries)
 }
 
-// A SEAT CLAIMED BEFORE ITS CREDENTIAL WAS SEALED gets its child once the
-// credential is: the claim holds the child back as failed, and the
-// re-activation `crewlet secrets set` asks for must start it, not only rebuild
-// the seat's registry.
-func TestASeatChildWhoseCredentialIsSealedAfterTheClaimStartsOnceItIs(t *testing.T) {
-	t.Parallel()
-	doc := convergingCompany(nil)
-	e := newEngine(t, sealingOptions(t, doc))
-	claimed(t, e, 2)
-
-	if names := surfaceOf(t, e, "ceo"); slices.Contains(names, "tracker_probe") {
-		t.Fatalf("precondition: the seat's child started with no credential: %v", names)
-	}
-
-	seal(t, e, "CEO_TRACKER_TOKEN", "ceo-minted")
-	reactivateAndSettle(t, e, doc)
-
-	if got := describes(t, e, "ceo", "tracker_probe"); got != "SEAT_TOKEN=ceo-minted" {
-		t.Errorf("the seat's child reports %q, want the credential that was sealed", got)
-	}
-}
-
-// provisioningCompany is a company whose agents have their own tokens at a
-// connected desk: its pass finds each agent's account and seals the token into
-// the variable the seat's mcp_env names. The CEO's per-role server refuses to
-// start without its token and records every launch in starts.
-func provisioningCompany(starts string) string {
+// lateCredentialCompany is a company whose CEO has a tool server of its own that
+// refuses to start without its token, and records every launch in starts.
+func lateCredentialCompany(starts string) string {
 	return fmt.Sprintf(`
 name: Acme
 providers:
@@ -191,7 +166,6 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
-%sintegrations: {desk: {settings: {url: "https://desk.example.com", key: "${DESK_KEY_NOBODY_SET}"}}}
 mcp_servers:
   - name: tracker
     shared: false
@@ -207,53 +181,46 @@ roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    integrations: {desk: {enabled: true}}
     mcp_env:
       tracker:
-        SEAT_TOKEN: "${MODULE_DESK__TOKEN__CEO}"
-`, moduletest.Installed, os.Args[0],
+        SEAT_TOKEN: "${CEO_TRACKER_TOKEN}"
+`, os.Args[0],
 		toolServerModeEnv, toolServerEchoEnv, toolServerRequireEnv,
 		toolServerLaunchesEnv, starts,
 		procgrouptest.GORACE, procgrouptest.StandInRaceOptions())
 }
 
-// A SEAT'S CHILD IS NOT STARTED WHILE THE CREDENTIAL IT NEEDS IS STILL BEING
-// PROVISIONED, and starts once the seal reaches its node: a start with the
-// token empty refuses, or acts as nobody. The launch directory proves it (no
-// launch before the seal, exactly one after), and the heartbeat reports the
-// child held back for its credential, not a failed start.
-func TestASeatChildWaitsForItsProvisionedCredentialUnstarted(t *testing.T) {
+// A SEAT CLAIMED BEFORE ITS CREDENTIAL WAS SEALED gets its child once the
+// credential is: the claim holds the child back, naming the variable, and the
+// re-activation `crewlet secrets set` asks for must start it, not only rebuild
+// the seat's registry. IT IS NEVER STARTED WITHOUT: a start with the token empty
+// refuses, or acts as nobody. The launch directory proves it (no launch before
+// the seal, exactly one after).
+func TestASeatChildWhoseCredentialIsSealedAfterTheClaimStartsOnceItIs(t *testing.T) {
 	t.Parallel()
 	starts := t.TempDir()
-	doc := provisioningCompany(starts)
+	doc := lateCredentialCompany(starts)
 	e := newEngine(t, sealingOptions(t, doc))
 	claimed(t, e, 1)
 
 	// A claim returns once its seat's children converged, so any start it
 	// made is already counted.
 	if got := launches(t, starts); got != 0 {
-		t.Fatalf("the seat's server was launched %d time(s) before the credential "+
-			"provisioning mints for it was sealed: it ran with the token empty", got)
+		t.Fatalf("the seat's server was launched %d time(s) before its credential was "+
+			"sealed: it ran with the token empty", got)
 	}
-	// Waiting, or failed naming the pass (the company's key is unset here,
-	// so once it reports the wait has no end); which one is a race this case
-	// need not win. Never a start, launched or failed.
-	// TestAWaitingChildIsReportedFailedWhileItsIntegrationWaitsOnAPerson
-	// holds that judgement.
 	var row coord.MCPServerStatus
 	for _, r := range engine.MCPStatus(e) {
 		if r.Server == "tracker" {
 			row = r
 		}
 	}
-	heldBack := row.Waiting == 1 ||
-		(row.Failed == 1 && strings.Contains(row.Error, "desk integration will not"))
-	if row.Started != 0 || row.Waiting+row.Failed != 1 || !heldBack {
-		t.Fatalf("the tracker's row is %+v before the seal: want the CEO's child "+
-			"held back for its credential, waiting or failed naming the pass", row)
+	if row.Started != 0 || row.Failed != 1 || !strings.Contains(row.Error, "${CEO_TRACKER_TOKEN} is not set") {
+		t.Fatalf("the tracker's row is %+v before the seal: want the CEO's child held back "+
+			"for the variable", row)
 	}
 
-	seal(t, e, "MODULE_DESK__TOKEN__CEO", "ceo-minted")
+	seal(t, e, "CEO_TRACKER_TOKEN", "ceo-minted")
 	reactivateAndSettle(t, e, doc)
 
 	if got := describes(t, e, "ceo", "tracker_probe"); got != "SEAT_TOKEN=ceo-minted" {

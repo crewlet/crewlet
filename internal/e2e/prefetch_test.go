@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -234,7 +234,7 @@ func knowledgeReadVia(t *testing.T, n *node, via types.KnowledgeReadVia) *types.
 
 // storedKnowledgeRead decodes one stored knowledge_read, or answers nil where the
 // store does not have it to give.
-func storedKnowledgeRead(t *testing.T, n *node, id uuid.UUID) *types.KnowledgeRead {
+func storedKnowledgeRead(t *testing.T, n *node, id string) *types.KnowledgeRead {
 	t.Helper()
 	full, err := n.engine.Backends().Store.Events().ByID(t.Context(), id, time.Now())
 	if err != nil {

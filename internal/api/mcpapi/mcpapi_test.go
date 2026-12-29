@@ -295,8 +295,6 @@ func detailSurface(t *testing.T) *mcpapi.Service {
 				Resolved: &queries.MCPResolved{Auth: queries.MCPAuthHeaders, RunsOn: queries.MCPRunsOnEngineHost,
 					Timeouts: queries.MCPTimeouts{StartupSeconds: 120, RequestSeconds: 300, StartupDefault: true,
 						RequestDefault: true},
-					Binding: &queries.MCPBinding{Vendor: "github", By: queries.MCPBindingRecognised,
-						Keys: []queries.MCPBoundKey{{Field: "TOKEN", Key: "GITHUB_TOKEN"}}},
 					BoxSeats: []queries.MCPBoxSeat{{Seat: "backend-dev", Cell: "container"}},
 					Warnings: []queries.MCPPlacementWarning{{Seat: "backend-dev",
 						Message: "the image must provide npx"}}},
