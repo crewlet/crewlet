@@ -38,7 +38,7 @@ func TestAnExternalIDResolvesToItsSeat(t *testing.T) {
 func TestAHandleNamespaceAnswersByTheHandleItsIDIs(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil, "work")
+	r := notify.NewRegistry(o, "work")
 
 	p, ok := r.ByExternalID("work", "dana-founder")
 	if !ok || p.Handle != "dana-founder" || !p.Human {
@@ -358,7 +358,7 @@ func env(pairs map[string]string) org.EnvLookup {
 func TestHumanContactsRegisterFromTheOrg(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 
 	rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if rec.Registered != 2 {
@@ -380,7 +380,7 @@ func TestHumanContactsRegisterFromTheOrg(t *testing.T) {
 func TestAReconcileWithdrawsItsOwnStalePairs(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 
 	next := company()
@@ -408,7 +408,7 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 		Contact: &org.HumanContact{Accounts: map[string]string{"github": "shared"}},
 	})
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if p, _ := r.ByExternalID("github", "shared"); p.Handle != "sam-ops" {
 		t.Fatalf("the id started at %q", p.Handle)
@@ -436,7 +436,7 @@ func TestAReconcileNeverTakesAnAgentsIdentity(t *testing.T) {
 	o := company()
 	o.Roles[2].Contact.Accounts["github"] = "contested"
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	if err := r.Register("github", "contested", "backend-engineer"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestAnUnresolvedReferenceIsSkippedAndCounted(t *testing.T) {
 	o := company()
 	o.Roles[2].Contact.Accounts["lounge"] = "${FOUNDER_AT_LOUNGE}"
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 
 	rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if rec.Unresolved != 1 {
@@ -505,7 +505,7 @@ func TestAnIDTwoHumanSeatsResolveToIsRegisteredForNeither(t *testing.T) {
 	if err := o.Validate(); err != nil {
 		t.Fatalf("two references are a collision validation can see: %v", err)
 	}
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(map[string]string{
 		"FOUNDER_AT_LOUNGE": "U-Dana", "OPS_AT_LOUNGE": "U-Ops",
 	}), notify.Standing{})
@@ -540,7 +540,7 @@ func TestAnIDTwoHumanSeatsResolveToIsRegisteredForNeither(t *testing.T) {
 
 	// A SEAT THE DIRECTORY WITHHOLDS CONTENDS FOR NOTHING: it declares no
 	// identity this registry holds, so the other seat's is its own again.
-	suspended := notify.NewRegistry(o, nil)
+	suspended := notify.NewRegistry(o)
 	rec = suspended.ReconcileHumanContacts(o, shared, notify.StandingOf([]notify.Holder{
 		{Seat: "sam-ops", Stage: iam.StageSuspended},
 	}))
@@ -557,7 +557,7 @@ func TestAnIDTwoHumanSeatsResolveToIsRegisteredForNeither(t *testing.T) {
 func TestASeatThatStopsBeingHumanLosesItsContactIDs(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 
 	next := company()

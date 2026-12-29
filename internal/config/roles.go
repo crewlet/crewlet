@@ -70,7 +70,7 @@ type Role struct {
 	// under the old seat's id stays with the old handle.
 	Handle string `yaml:"handle,omitempty" json:"handle,omitempty" js:"pattern=^[a-z0-9][a-z0-9-]*$" desc:"Canonical slug, and how lead and manages name this seat. Never auto-join, org-chart or sessions, the names the engine writes its own lines in a room under. Immutable: it derives the seat's durable id, so changing it removes the seat and creates another."`
 
-	Email string `yaml:"email,omitempty" json:"email,omitempty" desc:"Seat email; plus-addressing derives from the handle."`
+	Email string `yaml:"email,omitempty" json:"email,omitempty" desc:"The address the seat's commits name as their author, and an agent's CREWLET_AGENT_EMAIL. Several seats may share one. Unset, or a ${VAR} reference, a commit names the seat's handle at code.identity_domain."`
 
 	// Unit is a home-unit reference for a ROOT-level seat, BY THE UNIT'S
 	// KEY (its `id`), resolved into that unit's members before anything else

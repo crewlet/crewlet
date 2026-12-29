@@ -212,7 +212,7 @@ func spendingEngine(t *testing.T) (*Engine, *servedWriter) {
 			MaxIterations: 1, DelegationDepthLimit: 1,
 		}},
 	})
-	e.notify.registry = notify.NewRegistry(organization, nil)
+	e.notify.registry = notify.NewRegistry(organization)
 	return e, served
 }
 

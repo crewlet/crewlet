@@ -83,7 +83,7 @@ func TestANodeYetToApplyAMoveWakesTheAgents(t *testing.T) {
 			// The one that is behind.
 			was := &Company{Org: o, Config: parseCompany(t, withoutOurs)}
 			behind := &Engine{backends: &Backends{Queue: client()}}
-			behind.notify.registry = partyRegistry(o, nil)
+			behind.notify.registry = partyRegistry(o)
 			behind.native.Store(ownRuntime(config.CodeNone))
 			svc, err := behind.inboundService(was, nil, nil)
 			if err != nil {

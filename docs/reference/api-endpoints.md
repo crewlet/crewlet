@@ -8261,7 +8261,7 @@ Each tool is listed once across the fleet, sorted, every one any node named. A n
   "reading": "admin",
   "nodes": [{"id": "node-1", "reported": true}, {"id": "node-2", "reported": true}],
   "servers": [
-    {"name": "github", "title": "GitHub", "catalogue": "github", "vendor": "github",
+    {"name": "github", "title": "github", "catalogue": "", "vendor": "",
      "configured": true, "shared": false, "transport": "http",
      "command": "", "args": [], "url": "https://api.githubcopilot.com/mcp/",
      "state": "partial", "started": 3, "failed": 1, "waiting": 0, "tools": 26,
@@ -8467,7 +8467,7 @@ Never a credential: no `env`, no `headers`, no seat's `mcp_env` value, and no ca
 ```json
 {
   "reading": "admin",
-  "server": {"name": "github", "title": "GitHub", "catalogue": "github", "vendor": "github",
+  "server": {"name": "github", "title": "github", "catalogue": "", "vendor": "",
              "configured": true, "shared": false, "enabled": true, "description": "",
              "transport": "stdio", "command": "github-mcp-server", "args": ["stdio"], "url": "",
              "state": "running", "started": 3, "failed": 0, "waiting": 0, "tools": 42,
@@ -8544,7 +8544,7 @@ It leaves out `instructions`, `dependants`, `calls`, `reaches` and `changes`: a 
 ```json
 {
   "reading": "member",
-  "server": {"name": "github", "title": "GitHub", "catalogue": "github", "vendor": "github",
+  "server": {"name": "github", "title": "github", "catalogue": "", "vendor": "",
              "configured": true, "shared": false, "enabled": true, "description": "",
              "transport": "stdio", "state": "running", "started": 3, "failed": 0, "waiting": 0,
              "tools": 42, "refused_tools": [], "refused_count": 0, "shadowed_tools": [],
