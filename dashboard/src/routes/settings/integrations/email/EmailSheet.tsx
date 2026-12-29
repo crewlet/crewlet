@@ -59,7 +59,7 @@ const TITLES: Record<EmailForm, { title: string; subtitle: string }> = {
   },
   budgets: {
     title: "Budgets",
-    subtitle: "How many emails may come and go before the rest has to wait.",
+    subtitle: "How many emails may come and go before the rest waits or is refused.",
   },
 };
 
