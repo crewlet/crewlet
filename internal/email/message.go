@@ -255,7 +255,8 @@ type Case struct {
 	// Joins is what the writer wrote before, as the book had it when it was asked about the email
 	// ([Standing.Joins]).
 	Joins Joined
-	// Earlier is what those emails say, the newest first. They were let in, and are there to read Copy by.
+	// Earlier is what those emails say, the newest first, each below the name that he gave in it. They
+	// were let in, and are there to read Copy by.
 	Earlier string `untrusted:"fence"`
 }
 

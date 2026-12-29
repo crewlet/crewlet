@@ -267,9 +267,9 @@ func theirThread(ctx context.Context, emails allEmails, thread uuid.UUID) (strin
 	return words.String(), nil
 }
 
-// theirWords adds to words what those emails say, and none behind the one that makes them so many bytes. ONE
-// THAT IS GONE IS NOT PASSED OVER, since a server that is behind says so of one that it hasn't got yet. Whoever
-// asks again finds one that was erased no more.
+// theirWords adds to words what those emails say, each below the name that its writer gave in it, and none
+// behind the one that makes them so many bytes. ONE THAT IS GONE IS NOT PASSED OVER, since a server that is
+// behind says so of one that it hasn't got yet. Whoever asks again finds one that was erased no more.
 func theirWords(ctx context.Context, emails allEmails, words *strings.Builder, those []email.Earlier, bytes int) error {
 	for _, m := range those {
 		if words.Len() >= bytes {
@@ -279,7 +279,7 @@ func theirWords(ctx context.Context, emails allEmails, words *strings.Builder, t
 		if err != nil {
 			return err
 		}
-		words.WriteString(body.Text + "\n\n")
+		words.WriteString(mailcheck.Before(m.Name, body.Text))
 	}
 	return nil
 }

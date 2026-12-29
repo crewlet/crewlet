@@ -3,6 +3,7 @@ package mailcheck_test
 import (
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email"
@@ -19,7 +20,11 @@ func TestEverySampleIsAnEmailAsTheCheckGetsIt(t *testing.T) {
 	names := map[string]bool{}
 	in, out := map[email.Word]int{}, map[email.Word]int{}
 	for _, s := range mailcheck.SamplesIn() {
-		for _, text := range []string{s.Case.Copy, s.Case.Earlier} {
+		earlier := s.Case.Earlier
+		if named, isNamed := strings.CutPrefix(earlier, "⟦name⟧"); isNamed { // which is no part of the copy
+			_, earlier, _ = strings.Cut(named, "\n")
+		}
+		for _, text := range []string{s.Case.Copy, earlier} {
 			if err := (mailread.Message{Text: text}).Validate(); text != "" && err != nil {
 				t.Errorf("%q is no reading copy: %v", s.Name, err)
 			}
