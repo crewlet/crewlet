@@ -293,9 +293,10 @@ func TestNothingThatNamesTheOtherSideStandsInTheClear(t *testing.T) {
 }
 
 // AN EMAIL WRITTEN WITHIN WHAT NO SEAT HOLDS IS KEPT AS WRITTEN FOR A STRANGER, on every node:
-// what becomes of it is told within that, and a grant said wrongly must never read as more.
+// what becomes of it is told within that, and a grant said wrongly must never read as more. And one
+// whose column says nobody whom this build can read is a stranger's, never one that names nobody.
 //
-// Mutation: write the carrier into its column as the record has it.
+// Mutation: write the carrier into its column as the record has it, or read a damaged one as none.
 func TestAnEmailWithinWhatNoSeatHoldsIsAStrangers(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -310,6 +311,17 @@ func TestAnEmailWithinWhatNoSeatHoldsIsAStrangers(t *testing.T) {
 		}
 		if got := n.found(t, book.ColumnID, row.ID.String()); len(got) != 1 || !reflect.DeepEqual(got[0].For, stranger) {
 			t.Errorf("%s: it came back for %+v, want a stranger", what, got[0].For)
+		}
+	}
+	for _, damaged := range []string{"{", "null", `"dana"`} {
+		if err := n.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `UPDATE email_messages SET working_for = ? WHERE id = ?`, damaged, row.ID.String())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := n.found(t, book.ColumnID, row.ID.String()); len(got) != 1 || !reflect.DeepEqual(got[0].For, stranger) {
+			t.Errorf("from the column %s it came back for %+v, want a stranger", damaged, got[0].For)
 		}
 	}
 	if err := n.move(t.Context(), row.ID, func(r *book.Row) { r.For = nil }); err != nil {
