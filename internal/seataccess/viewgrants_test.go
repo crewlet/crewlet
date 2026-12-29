@@ -222,7 +222,6 @@ func TestARequestIsKeptForAModulesConnectionToo(t *testing.T) {
 	}
 	for lane, kind := range map[seataccess.Lane]integration.Kind{
 		robots: robotsKind, "robots_eu": "robots_eu", seataccess.LaneSSH: integration.KindSSH,
-		seataccess.LaneJira: integration.KindAtlassian,
 	} {
 		if err := requests.Put(t.Context(), at(kind, lane)); err != nil {
 			t.Errorf("a request at %s was not kept: %v", lane, err)

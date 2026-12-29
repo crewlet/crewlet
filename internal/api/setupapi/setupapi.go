@@ -131,7 +131,6 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -234,11 +233,6 @@ type Options struct {
 	// module names one of for each. Nil where the atlas is not there to read.
 	OnAtlas func(ctx context.Context, c *connection.Connection) (connection.OnAtlas, error)
 
-	// Drawers redraw a live view from what a form holds, for the kinds whose
-	// requirements carry one: what answers POST
-	// /setup/integrations/{kind}/draw. Nil draws none.
-	Drawers map[integration.Kind]setup.Drawer
-
 	// Sink builds the recorder a pass writes minted credentials through, under
 	// the party the pass runs for.
 	Sink func(by iam.Actor) (provision.TokenSink, error)
@@ -323,7 +317,6 @@ type Service struct {
 	probes  map[integration.Kind]setup.Probe
 	means   connection.Means
 	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
-	drawers map[integration.Kind]setup.Drawer
 	sink    sinkFactory
 	status  Status
 	// sshTests is [Options.SSHTests].
@@ -398,7 +391,6 @@ func New(opts Options) (*Service, error) {
 		probes:         maps.Clone(opts.Probes),
 		means:          opts.Means,
 		onAtlas:        opts.OnAtlas,
-		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,
 		status:         opts.Status,
 		consents:       opts.Consents,
@@ -885,17 +877,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductAny, "Atlassian",
 			block != nil, s.passes.Serves(kind))
 		configured, enabled = block != nil, block != nil
-	case integration.KindGoogleCloud:
-		// No roster: the token is issued at use, never named
-		// in the document.
-		block := company.Integrations.GoogleCloud
-		guide = googlecloud.Guide()
-		reqs = googlecloud.Requirements(company.Name, block, s.resolve)
-		// THE KEY ALONE IS NOT A CONNECTION ANYBODY STARTED: the form makes it
-		// when it opens (MintFirst), and a form opened and closed is nothing
-		// to pause or finish.
-		configured = block.Started()
-		enabled = block != nil && block.Enabled
 	case integration.KindSSH:
 		// No roster; certificates are issued at use, never named in the
 		// document.
@@ -1780,7 +1761,7 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		// Named, not deleted (`crewlet secrets unset`).
 		"orphaned_secrets": orphaned,
 	}
-	// A consent grant given up with the block, and what Google was asked.
+	// A consent grant given up with the block, and what its vendor was asked.
 	if applied.Consent != nil {
 		answer["oauth"] = applied.Consent
 	}

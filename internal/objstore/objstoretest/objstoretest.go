@@ -984,6 +984,13 @@ func aRangeListsItsNamesInOrder(t *testing.T, b objstore.Backend, opts Options) 
 	}); !errors.Is(err, stop) || visits != 1 {
 		t.Fatalf("ListRange = %v after %d visits; want the visitor's error after one", err, visits)
 	}
+	visits = 0
+	if err := r.ListRange(t.Context(), "", "zz", func(objstore.Info) error {
+		visits++
+		return objstore.ErrEnough
+	}); err != nil || visits != 1 {
+		t.Fatalf("ListRange = %v after %d visits; want no error, and one visit, for a visitor that has enough", err, visits)
+	}
 }
 
 // defaultPageOf is more names than any backend's listing page in the suite

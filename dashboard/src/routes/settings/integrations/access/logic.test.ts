@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   CONFLUENCE_LANE,
   PAGER_LANE,
-  GOOGLE_CLOUD_LANE,
+  SSH_LANE,
   JIRA_LANE,
   HARBOR_LANE,
   NEUTRAL_LANE,
@@ -29,7 +29,6 @@ import {
   joinLevels,
   levelName,
   boxSettings,
-  boxSettingsFact,
   ceilingNote,
   changeSummary,
   clockValue,
@@ -500,28 +499,6 @@ test("the settings Crewlet puts in a box name its files after its variables", ()
   );
 });
 
-// A LANE WHOSE CLI MUST COME WITH THE BOX IMAGE says so beside what Crewlet
-// sets there, and a lane with nothing set says nothing at all.
-test("the settings Crewlet sets carry the lane's note on them, and nothing without settings", () => {
-  const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
-  const words = laneWords(NEUTRAL_LANE);
-  expect(boxSettingsFact(NEUTRAL_LANE, sre)).toEqual({
-    settings: "VENDOR_TOKEN_FILE and .config/crewlet/token",
-  });
-  expect(
-    boxSettingsFact(NEUTRAL_LANE, sre, { ...words, boxNote: "the CLI must be in the box image" }),
-  ).toEqual({
-    settings: "VENDOR_TOKEN_FILE and .config/crewlet/token",
-    note: "the CLI must be in the box image",
-  });
-  expect(
-    boxSettingsFact(NEUTRAL_LANE, offLane(), {
-      ...words,
-      boxNote: "the CLI must be in the box image",
-    }),
-  ).toBeNull();
-});
-
 // A CREDENTIAL CREWLET ISSUES AT USE has no time any node shares, so it reads
 // as how it is issued, for as long as its lane says one lasts; a minted one
 // keeps its time, and one provided from outside says so.
@@ -564,22 +541,22 @@ test("a tool waiting with the engine's reason says the reason", () => {
   expect(statusOf(NEUTRAL_LANE, waiting, false).label).toBe("In sync");
 });
 
-// A LANE WHOSE ENTRIES A PERSON PREPARES AT THE VENDOR points an empty list at
+// A LANE WHOSE ENTRIES A PERSON PREPARES points an empty list at
 // the docs section that says how, and only where the list was read: a list
 // that could not be read says nothing about what exists.
-test("an empty project list links to preparing one, only once the list was read", () => {
-  const none: Lane = { ...GOOGLE_CLOUD_LANE, scope: [], scope_names: {} };
+test("an empty server list links to adding one, only once the list was read", () => {
+  const none: Lane = { ...SSH_LANE, scope: [], scope_names: {} };
   expect(scopeUnavailable(none, [])).toEqual({
-    words: "No projects are set up for Crewlet yet",
+    words: "No servers are added yet",
     link: {
-      label: "Prepare a project",
-      href: "https://docs.crewlet.com/engine/latest/integrations/google-cloud/#prepare-a-project-for-crewlet",
+      label: "Add a server",
+      href: "https://docs.crewlet.com/engine/latest/integrations/ssh/#add-a-server",
     },
   });
   expect(scopeUnavailable({ ...none, scope_live: false }, [])).toEqual({
-    words: "Crewlet could not read your projects",
+    words: "Crewlet could not read your servers",
   });
-  expect(scopeUnavailable(GOOGLE_CLOUD_LANE, [])).toBeNull();
+  expect(scopeUnavailable(SSH_LANE, [])).toBeNull();
 });
 
 // THE CHANGE IN A WORD heads each agent's card in the review: what a reader

@@ -238,7 +238,6 @@ export interface IntegrationRow {
  */
 export const INTEGRATION_TOOLS = {
   atlassian: ["atlassian", "confluence", "jira", "forge"],
-  google_cloud: ["google_cloud"],
   ssh: ["ssh"],
 } as const;
 
@@ -249,7 +248,6 @@ export const INTEGRATION_TOOLS = {
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
   atlassian: "Atlassian",
-  google_cloud: "Google Cloud",
   ssh: "SSH",
 };
 

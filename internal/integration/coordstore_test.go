@@ -20,7 +20,7 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 
 	want := State{
-		Kind: KindConfluence,
+		Kind: "wiki",
 		Report: Report{
 			Phase: PhaseDegraded, Actor: ActorAdmin,
 			Detail: "ceo needs maintainer on api-gateway", ActionURL: "https://example.com/x",
@@ -28,7 +28,7 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 		Findings:      []Finding{{Kind: FindingGrantShort, Subject: "ceo", Detail: "needs maintainer"}},
 		Outcome:       OutcomeBlocked,
 		Attempts:      3,
-		LastError:     "confluence: 502 from the instance",
+		LastError:     "wiki: 502 from the instance",
 		LastAttemptAt: now,
 		SettledAt:     now.Add(-time.Hour),
 		NextAttemptAt: now.Add(time.Minute),
@@ -80,11 +80,11 @@ func TestCoordStoreRoundTrip(t *testing.T) {
 func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 	fleet := memory.NewFleet()
 	ctx := context.Background()
-	if err := fleet.PutIntegrationStatus(ctx, "confluence", []byte("{not json")); err != nil {
+	if err := fleet.PutIntegrationStatus(ctx, "wiki", []byte("{not json")); err != nil {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 	store := newCoordStore(t, fleet)
-	if err := store.SaveIntegration(ctx, State{Kind: KindJira, Report: Ready()}); err != nil {
+	if err := store.SaveIntegration(ctx, State{Kind: "desk", Report: Ready()}); err != nil {
 		t.Fatalf("SaveIntegration: %v", err)
 	}
 
@@ -92,8 +92,8 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadIntegrations: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Kind != KindJira {
-		t.Fatalf("read back %+v, want only the jira row", rows)
+	if len(rows) != 1 || rows[0].Kind != "desk" {
+		t.Fatalf("read back %+v, want only the desk's row", rows)
 	}
 }
 
@@ -103,7 +103,7 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 func TestCoordStoreTrustsTheKeyOverTheDocument(t *testing.T) {
 	fleet := memory.NewFleet()
 	ctx := context.Background()
-	if err := fleet.PutIntegrationStatus(ctx, "jira", []byte(`{"kind":"confluence"}`)); err != nil {
+	if err := fleet.PutIntegrationStatus(ctx, "desk", []byte(`{"kind":"wiki"}`)); err != nil {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 
@@ -111,7 +111,7 @@ func TestCoordStoreTrustsTheKeyOverTheDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadIntegrations: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Kind != KindJira {
+	if len(rows) != 1 || rows[0].Kind != "desk" {
 		t.Fatalf("read back %+v, want the row named by its key", rows)
 	}
 }

@@ -1,7 +1,6 @@
 /**
  * A seat's extra grants beside its level, on any lane whose catalogue offers
- * them (Google Cloud's roles): the row's list of what is granted,
- * each removable, and Add grant, which picks one permission from the
+ * them (a cloud's roles, say): the row's list of what is granted, each removable, and Add grant, which picks one permission from the
  * vendor's live catalogue, where it applies and for how long. Both change the
  * tab's one draft, so the review, the plan and the step-up a write grant asks
  * for are the save's own.

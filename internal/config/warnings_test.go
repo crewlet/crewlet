@@ -396,13 +396,11 @@ func TestAUnitWithNoIDIsRefusedAndWarnedAbout(t *testing.T) {
 	}
 }
 
-// founderSeat is a human seat somebody can be reached at: what a fixture
-// counting warnings declares, so the count is its subject's alone — a company
-// with no human seat is advised that nobody can join it, and on a vendor chat
-// surface a human seat with no account there that nobody can be mentioned at.
+// founderSeat is a human seat: what a fixture counting warnings declares, so the
+// count is its subject's alone, since a company with no human seat is advised that
+// nobody can join it.
 func founderSeat() config.Role {
-	return config.Role{Name: "Founder", Handle: "founder", Kind: org.KindHuman,
-		Contact: &org.HumanContact{AtlassianAccountID: "acc-founder"}}
+	return config.Role{Name: "Founder", Handle: "founder", Kind: org.KindHuman}
 }
 
 // AND A NESTED UNIT IS REPORTED WHERE IT WAS WRITTEN. The index is the half
@@ -603,14 +601,12 @@ func TestACompanyNobodyCanJoinIsAdvisedNotRefused(t *testing.T) {
 		},
 		"a human seat at the top": {
 			doc: agents + "roles:\n  - name: CEO\n    handle: ceo\n    llm: main\n" +
-				"  - name: Founder\n    handle: founder\n    kind: human\n" +
-				"    contact:\n      atlassian_account_id: acc-founder\n",
+				"  - name: Founder\n    handle: founder\n    kind: human\n",
 		},
 		"a human seat inside a unit": {
 			doc: agents + "roles:\n  - name: CEO\n    handle: ceo\n    llm: main\n" +
 				"units:\n  - name: Platform\n    id: platform\n    roles:\n" +
-				"      - name: Lead\n        handle: platform-lead\n        kind: human\n" +
-				"        contact:\n          atlassian_account_id: acc-lead\n",
+				"      - name: Lead\n        handle: platform-lead\n        kind: human\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -141,7 +141,7 @@ type MCPTimeouts struct {
 // MCPBinding is the integration a per-agent server reads each agent's
 // credential from.
 type MCPBinding struct {
-	// Vendor is the integration (`atlassian`, `google_cloud`, ...).
+	// Vendor is the integration (`atlassian`, ...).
 	Vendor string `json:"vendor"`
 	// By says how the engine knows: `declared` by the server's
 	// `seat_credentials`, or `recognised` from its address or command.

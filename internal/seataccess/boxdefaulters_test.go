@@ -13,15 +13,12 @@ import (
 // [seataccess.BoxDefaulter] supplies reaches the box of every seat with any of
 // its lanes on, its credentials over every layer a person writes, so which
 // vendors supply one is held here, each with why: a vendor that starts to
-// fails this test until it is named. Google Cloud alone
-// does in this build. Every vendor is registered here
+// fails this test until it is named. None does in this
+// build: a module's are its file's, which whoever installs it is shown. Every vendor is registered here
 // (scoperequired_test.go), so the list is checked against all of them.
 func TestAVendorGainsBoxDefaultsOnlyByAReviewedChange(t *testing.T) {
 	t.Parallel()
-	reviewed := map[integration.Kind]string{
-		integration.KindGoogleCloud: "gcloud reads the agent's own token from a file the poll keeps " +
-			"current, and its first project as the default; neither signs a harness in",
-	}
+	reviewed := map[integration.Kind]string{}
 	var supplying []integration.Kind
 	registered := seataccess.Registered()
 	for _, v := range registered {

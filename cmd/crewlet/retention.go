@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -190,6 +191,9 @@ type retentionNode struct {
 
 	// Away is what it does where it takes no work and isn't gone.
 	Away *awayNodeView `json:"away"`
+
+	// Removal is how far somebody's removal of it is, empty for one that nobody removed.
+	Removal coord.RemovalStep `json:"removal"`
 
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
@@ -499,9 +503,11 @@ func rowsStandingText(rows string) string {
 }
 
 // liveCell is n's LIVE cell: what it does where it takes no work, since an eviction is refused then
-// too unless it is stopped, and "?" where the node asked couldn't tell.
+// too unless it is stopped, that it was removed, and "?" where the node asked couldn't tell.
 func (r retentionReport) liveCell(n retentionNode) string {
 	switch {
+	case n.Removal == coord.RemovalOut:
+		return "removed"
 	case !r.PresenceReadable:
 		return "?"
 	case n.Away != nil:

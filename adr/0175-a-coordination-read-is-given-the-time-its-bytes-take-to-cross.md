@@ -139,7 +139,7 @@
   - `internal/coord/kv.TestContract`
   - `internal/coord/kv.TestNodeStatusRecordContract`
   - `internal/coord/kv.TestANodeStatusListingIsOnePassWhateverItsClasses`
-  - `internal/config.TestAnObjectStoresIdentityFitsTheFleetsRecordOfIt`
+  - `internal/config.TestAnObjectStoreFitsTheFleetsRecordOfIt`
   - `internal/coord.TestASessionClaimHoldsEverySessionIDABoxMayName`
   - `internal/notify.TestEveryFollowReasonFitsWhatAFollowHolds`
   - `internal/engine.TestTheWidestCollectionReportIsCutToItsRecordKeepingEveryCount`
@@ -236,9 +236,9 @@ floor and backup point, a node's admission to publish, a node's removal
 (`removed`), a node's capture stamp version (`capture_stamp`), the fields it
 reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
 email, a box reading, a conversation hold, a model retry, an MCP tool's
-acceptance and restart, an SSH test, an issue report, an insight record, a
-Google identity, the settings of the whole fleet and how far it has come to
-them. Each record's widest is its fields' widest as stored, every byte of free
+acceptance and restart, an SSH test, an issue report, an insight record, the
+settings of the whole fleet and how far it has come to them. Each record's
+widest is its fields' widest as stored, every byte of free
 text one JSON escapes six-fold: each field is bounded where its record is
 validated, an engine-written sentence cut to what it takes as stored
 (`coord.FitText`), a value a person or the configuration gives refused naming
@@ -256,7 +256,7 @@ takes no step and is told to narrow it, while a lane going off is never held.
 Every class a boot reads (a node's positions, a floor, an admission) is small,
 read at the term, so no boot window moves. Two readers that cannot wait a
 crossing read less: the atlas lists the MCP listings from the node's watched
-copy, never the store, and one seat's access record (a turn's, a Google Cloud
+copy, never the store, and one seat's access record (a turn's, an issued
 token's) is read by its key, never its integration's
 ledger. The MCP beat reads the definitions a moved catalogue names on its
 loop's context, each under its own read's crossing, since a few at their bound
@@ -387,7 +387,7 @@ of the sources (a person's question, the dashboard's poll, the
 `atlas_refresh` tool) listed every source's whole: at the floor a delivery
 past about 169 KiB outlasts a pass's quiet. Clause 3 splits it. The standing
 is what those readers need, the misses a count on it, and its read decides a
-person's ask for a read. Its widest plain form is 53,043 bytes, 200 scopes
+person's ask for a read. Its widest plain form is 53,037 bytes, 200 scopes
 (one per server a company may declare, each id a host's) beside 16 refused
 listings, and its writer cuts a vendor's text that escaping widens past the
 bound: each listing's detail, then the last fault, then each listing's name,
@@ -529,7 +529,7 @@ refused naming its field, a report's lists and errors cut to fit.
 | rate, counter and token windows | a count, or three slots each a label `period.At` cut, 356 bytes |
 | claims, fires, rebases, custody | one or two instants and a node id (`coord.MaxNodeIDBytes`); in fires also the mark, an instant and at most `coord.FireMarkSchedules` (4,096) schedules of 8 bytes, 43,770 bytes |
 | channels, follows, mailboxes | seat handles (`iam.MaxLogin`), a follow reason of `coord.MaxFollowReasonBytes` (64) |
-| objects | the agreed store, `store.objects.s3`'s endpoint, bucket and prefix held to 2,048, 255 and 1,024 characters, 13,292 bytes; the collector's report, naming its store by the identity's SHA-256, each sentence cut to 1 KiB and each file's name to 512 bytes as stored, its unreadable files the longest opening of their list that fits, every count whole; the trash reaper's, at most 16 sources each named in 64 bytes, each source's error cut to 512 |
+| objects | the collector's report, naming its store by the identity's SHA-256, each sentence cut to 1 KiB and each file's name to 512 bytes as stored, its unreadable files the longest opening of their list that fits, every count whole; the trash reaper's, at most 16 sources each named in 64 bytes, each source's error cut to 512 |
 
 Two gates hold every key to a declared class. The contract suites record
 every put as the broker carries it and fail a key falling to the rest of a

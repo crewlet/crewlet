@@ -4,37 +4,37 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Site Reliability Engineer its Google Maps key.
+  - question: Give Site Reliability Engineer its Acme Maps key.
     script:
       - call: start_plan
         args:
-          title: Give Site Reliability Engineer its Google Maps key
+          title: Give Site Reliability Engineer its Acme Maps key
           steps:
             - id: make-key
-              title: Generate a key at Google Cloud
+              title: Generate a key at Acme Cloud
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: The new key is listed under Credentials at Google Cloud.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The new key is listed under API keys at Acme Cloud.
             - id: hand-in-key
-              title: Hand in its Google Maps key
+              title: Hand in its Acme Maps key
               kind: crewlet
-              open: {screen: integration-agent-form, kind: google_maps, handle: Site Reliability Engineer}
+              open: {screen: integration-agent-form, kind: acme_maps, handle: Site Reliability Engineer}
             - id: set-up
-              title: It is set up at Google Maps
+              title: It is set up at Acme Maps
               kind: check
               check: {kind: engine_read, route: "GET /setup/integrations/{kind}",
-                      path: {kind: google_maps}, field: /seats/0/satisfied,
+                      path: {kind: acme_maps}, field: /seats/0/satisfied,
                       cond: {op: equals, value: "true"}}
       - say: >-
-          Generate a key at Google Cloud is next: the plan's first step opens its page.
+          Generate a key at Acme Cloud is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
     body:
-      kind: google_maps
-      lane: google_maps
-      integration: Google Maps
+      kind: acme_maps
+      lane: acme_maps
+      integration: Acme Maps
       handle: sre
       name: Site Reliability Engineer
       status: needs_you
@@ -47,10 +47,10 @@ answers:
         - {handle: sre, name: Site Reliability Engineer, kind: agent}
   - route: GET /setup/integrations/{kind}
     body:
-      key: google_maps
+      key: acme_maps
       configured: true
       satisfied: true
-      module: {name: google_maps, title: Google Maps}
+      module: {name: acme_maps, title: Acme Maps}
       requirements: []
       seats:
         - handle: sre
@@ -68,11 +68,11 @@ question: check the Site Reliability Engineer's access, then do the key step aga
 script:
   - call: read_api
     args: {route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-           path: {kind: google_maps, handle: sre, lane: google_maps}}
+           path: {kind: acme_maps, handle: sre, lane: acme_maps}}
   - call: plan_reopen
     args: {step: make-key}
   - say: >-
-      Its row is Needs you. To do Generate a key at Google Cloud again, press Do it
+      Its row is Needs you. To do Generate a key at Acme Cloud again, press Do it
       again on the step.
 expect:
   calls: [read_api, plan_reopen]

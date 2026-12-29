@@ -256,6 +256,77 @@ func TestAStoreMoveWalksTheRequiredAndDerivedTablesAlone(t *testing.T) {
 	}
 }
 
+// WHAT AN OBJECT HAS TO BE IS SAID BY THE REQUIRED TABLES' ROWS ALONE: the company is owed no object that another names.
+func TestARequiredRowSaysWhatItsObjectHasToBe(t *testing.T) {
+	t.Parallel()
+	h := newStandingHarness(t)
+	among := make([]objstore.Key, 0, 5)
+	var live objstore.Object
+	for _, table := range []objstore.ReferenceTable{liveRefs, retiredRefs, derivedRefs, expendableRefs} {
+		o := h.putObject("the bytes of " + table.Table)
+		h.name(table, o, table.Table+".md")
+		if among = append(among, o.Key); table.Standing == objstore.Required {
+			live = o
+		}
+	}
+	h.name(liveRefs, h.putObject("another file's bytes"), "another.md")
+	among = append(among, h.putObject("what no row names").Key)
+	want := map[objstore.Key]objstore.Reference{live.Key: {Object: live, NamedBy: "live_refs.md", Table: "live_refs",
+		Standing: objstore.Required}}
+	if got, whole, err := h.c.opts.References.Named(t.Context(), among, false); err != nil || !whole || !maps.Equal(got, want) {
+		t.Errorf("of all these the rows say %+v (all of them: %t), %v; want %+v", got, whole, err, want)
+	}
+	if got, whole, err := h.c.opts.References.Named(t.Context(), nil, false); err != nil || !whole || len(got) != 0 {
+		t.Errorf("of none the rows say %+v (all of them: %t), %v", got, whole, err)
+	}
+}
+
+// barred is a source whose log stands at one position, and which keeps what it was asked at.
+type barred struct {
+	*fakeSource
+	at    statelog.Position
+	asked []statelog.Position
+}
+
+func (b *barred) Barrier(context.Context) (statelog.Position, error) { return b.at, nil }
+
+func (b *barred) Named(ctx context.Context, among []objstore.Key, at statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	b.asked = append(b.asked, at)
+	return b.fakeSource.Named(ctx, among, at)
+}
+
+// EVERY SOURCE IS ASKED, each at its own log's newest position where the rows have to be current, and one that can't read
+// all of its rows is said.
+func TestEverySourcesRowsAreAsked(t *testing.T) {
+	t.Parallel()
+	source := func(seq uint64) *barred {
+		return &barred{fakeSource: &fakeSource{named: map[objstore.Key]objstore.Reference{}}, at: statelog.Position{Seq: seq}}
+	}
+	first, second := source(3), source(5)
+	one, other := objstore.Object{Key: objstore.KeyAt(time.Now()), Size: 1}, objstore.Object{Key: objstore.KeyAt(time.Now()), Size: 2}
+	first.name(one, "one.md")
+	second.name(other, "other.md")
+	for _, current := range []bool{false, true} {
+		for _, broken := range []*barred{nil, first, second} {
+			if broken != nil {
+				broken.incomplete = true
+			}
+			got, whole, err := References{first, second}.Named(t.Context(), []objstore.Key{one.Key, other.Key}, current)
+			if err != nil || whole != (broken == nil) || got[one.Key].NamedBy != "ENG/one.md" || got[other.Key].NamedBy != "ENG/other.md" {
+				t.Errorf("current %t: the rows say %+v (all of them: %t), %v", current, got, whole, err)
+			}
+			first.incomplete, second.incomplete = false, false
+		}
+		var at [2]statelog.Position
+		if current {
+			at = [2]statelog.Position{first.at, second.at}
+		}
+		if got := [2]statelog.Position{first.asked[len(first.asked)-1], second.asked[len(second.asked)-1]}; got != at {
+			t.Errorf("current %t: they were asked at %v, want %v", current, got, at)
+		}
+	}
+}
+
 // A DERIVED REFERENCE IS KEPT, AND NEVER AUDITED (ADR-0081). A derived row
 // names an object the engine can build again from what live rows name, so its
 // object is kept from collection for as long as the row stands, exactly as a

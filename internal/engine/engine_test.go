@@ -35,9 +35,13 @@ roles:
     llm: alpha
   - name: Founder
     kind: human
-    contact:
-      atlassian_account_id: acc-founder
 `
+
+// founderAtDesk is [companyDoc] whose founder has account at the made-up desk
+// ([moduletest.CompanyAtDesk]).
+func founderAtDesk(account string) string {
+	return companyDoc + "    contact: {accounts: {desk: \"" + account + "\"}}\n"
+}
 
 func company(t *testing.T, doc string) *engine.Company {
 	t.Helper()

@@ -67,7 +67,7 @@ func (f *sizedFleet) missReads() int {
 func widestStanding(text func(n int) string) collect.Status {
 	at := time.Date(2026, 11, 23, 12, 34, 56, 123456789, time.UTC)
 	most := math.MaxInt64
-	st := collect.Status{Kind: integration.KindGoogleCloud, LastAttemptAt: at, LastCompleteAt: at,
+	st := collect.Status{Kind: integration.KindConfluence, LastAttemptAt: at, LastCompleteAt: at,
 		Completed: true, Digest: strings.Repeat("f", 64), Entries: most, Calls: most, Withheld: most,
 		Recorded: most, Retired: most, Purged: most, LastError: text(collect.MaxErrorLength),
 		UnreadOverflow: most, Missed: most}
@@ -102,8 +102,8 @@ func TestTheWidestAtlasStandingFitsItsBound(t *testing.T) {
 		t.Fatalf("save the widest standing: %v", err)
 	}
 	// THE FIGURE coord.MaxAtlasSourceStandingBytes STATES.
-	if value := fleet.standing[want.Kind.String()]; len(value) != 53_039 {
-		t.Errorf("the widest plain standing is %d bytes, want the 53,039 its bound states", len(value))
+	if value := fleet.standing[want.Kind.String()]; len(value) != 53_037 {
+		t.Errorf("the widest plain standing is %d bytes, want the 53,037 its bound states", len(value))
 	}
 	got, err := store.Load(t.Context())
 	if err != nil {
@@ -206,7 +206,7 @@ func TestTheWidestAtlasMissesFitTheirBound(t *testing.T) {
 	}
 	// EVERY INSTANT KEEPS ITS NINE DIGITS: one nanosecond in each ten.
 	at := time.Date(2026, 11, 23, 12, 34, 56, 111111111, time.UTC)
-	st := collect.Status{Kind: integration.KindGoogleCloud, MissingOverflow: math.MaxInt64}
+	st := collect.Status{Kind: integration.KindSSH, MissingOverflow: math.MaxInt64}
 	for i := range collect.MaxMissing {
 		st.Missing = append(st.Missing, collect.Missing{Since: at.Add(time.Duration(10 * i)),
 			Entries: []string{uuid.NewString()}})
@@ -241,7 +241,7 @@ func TestOnlyAVisitReadsItsSourcesMissesByItsKey(t *testing.T) {
 	src := &fakeSource{}
 	src.set(world(t, t0, originA), nil)
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
+	company.Integrations.Connections = map[string]config.Connection{"tickets": {}}
 	clock := t0
 	w, err := collect.New(collect.Options{Sources: []collect.Source{src}, Store: store, Log: newFakeLog(),
 		Input:    func(context.Context) (collect.Input, bool) { return collect.Input{Config: company}, true },
@@ -259,7 +259,7 @@ func TestOnlyAVisitReadsItsSourcesMissesByItsKey(t *testing.T) {
 		t.Errorf("a tick with nothing due read the source %d times and the misses %d, want no read of either",
 			src.reads-1, n-1)
 	}
-	if _, recorded := fleet.misses["jira"]; !recorded {
+	if _, recorded := fleet.misses["tickets"]; !recorded {
 		t.Error("the visit recorded no misses beside its standing")
 	}
 }

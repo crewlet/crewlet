@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/confluence"
-	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
 )
@@ -29,8 +28,7 @@ func TestEveryVendorReportsARefusalStatus(t *testing.T) {
 		"confluence": confluence.Status,
 		// Atlassian is where an agent's account is CREATED: no
 		// tracker, and held to the rule all the same.
-		"atlassian":  atlassian.Status,
-		"googleauth": googleauth.Status,
+		"atlassian": atlassian.Status,
 	}
 	for name, status := range accessors {
 		// A non-API error is 0, which Reject leaves alone: a dial timeout
@@ -61,7 +59,6 @@ func TestEveryVendorReadsItsOwnRefusal(t *testing.T) {
 		"jira":       {jira.Status, &jira.APIError{Status: 401}},
 		"confluence": {confluence.Status, &confluence.APIError{Status: 401}},
 		"atlassian":  {atlassian.Status, &atlassian.APIError{Status: 401}},
-		"googleauth": {googleauth.Status, &googleauth.APIError{Status: 401}},
 	}
 	for name, tc := range refusals {
 		if got := tc.status(tc.err); got != 401 {

@@ -26,7 +26,7 @@ func resumeInvite(id string) evals.Round {
 func refutedRun(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name string) {
 	t.Helper()
 	runStep(t, f, card, name, "invite",
-		&wire.BrowserReport{URL: cloudKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: apiKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	f.Clock.Advance(wire.PlanCheckGap)
 	if _, err := f.MovePlan(t.Context(), name+"-check", assistant.PlanCheckStep, "invite", ""); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestAPlansOwnBrowserRunNeverMovesThePlan(t *testing.T) {
 		end("e0", wire.PlanRunNotDone, "The invite form did not open."), evals.Say("It did not open."))
 	at := len(f.Model.Requests())
 	runStep(t, f, card, "run", "invite",
-		&wire.BrowserReport{URL: cloudKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: apiKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	if offeredAt(f, at, catalog.PlanMoveTool) || offeredAt(f, at, catalog.PlanReopenTool) {
 		t.Error("the plan's own browser run was offered a move of the plan")
 	}
@@ -329,7 +329,7 @@ func TestAfterOutsideTextTheChatMovesOnlyThePlanThePersonStarted(t *testing.T) {
 func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second project",
-		"kind": "outside", "open": map[string]any{"integration": "google_cloud", "place": "credentials"},
+		"kind": "outside", "open": map[string]any{"integration": "atlassian", "place": "api_keys"},
 		"verify": "Only the new key is active in the second project."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -338,7 +338,7 @@ func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T
 		evals.Call("m1", catalog.PlanMoveTool, map[string]any{"move": catalog.MoveResume, "step": "revoke-second"}),
 		evals.Say("Press Continue on it."))
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: apiKeysURL, Title: "API keys", Outline: "- main"}, &wire.BrowserReport{})
 	if now := planNow(t, f, card, "held"); !slices.Equal(held(now), []string{"revoke-second"}) {
 		t.Fatalf("the plan holds %v, want the added step, so the refusal proves nothing", held(now))
 	}
@@ -376,7 +376,7 @@ func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T
 func TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second project",
-		"kind": "outside", "open": map[string]any{"integration": "google_cloud", "place": "credentials"},
+		"kind": "outside", "open": map[string]any{"integration": "atlassian", "place": "api_keys"},
 		"verify": "Only the new key is active in the second project."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -386,7 +386,7 @@ func TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress(t *testing.T) {
 		evals.Say("Press Continue on it."))
 	f.Store.FailMoves(func(w assistant.Write) bool { return slices.Contains(w.Steps, "revise") })
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: apiKeysURL, Title: "API keys", Outline: "- main"}, &wire.BrowserReport{})
 	f.Store.FailMoves(nil)
 	now := planNow(t, f, card, "held")
 	if cur, ok := plan.Current(now); !ok || cur.ID != "revoke-second" || len(held(now)) != 0 {

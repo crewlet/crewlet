@@ -552,6 +552,35 @@ func TestAProductIsAgreedToByItself(t *testing.T) {
 	}
 }
 
+// A PRODUCT SAYS ONLY WHAT ITS MODULE DOESN'T, since the module is connected before it.
+// Mutation: leave `beside` out of `Of` and this is red.
+func TestAProductDoesntRepeatItsModulesHosts(t *testing.T) {
+	t.Parallel()
+	got := suite(t, "hosts: [ads.suite.example.com]", "hosts: [api.suite.example.com, ads.suite.example.com]",
+		"https://ads.suite.example.com/v1/me", "https://api.suite.example.com/v1/me")
+	if ads := got.Products[1].Asks; !slices.Equal(got.Hosts, []string{"api.suite.example.com"}) ||
+		!slices.Equal(ads.Hosts, []string{"ads.suite.example.com"}) {
+		t.Errorf("the module talks to %q, and its product besides to %q", got.Hosts, ads.Hosts)
+	}
+	if more := got.Beyond(suite(t)); !more.None() {
+		t.Errorf("a product that talks to its module's host too asks for %+v more", more)
+	}
+}
+
+func TestATypedAddressIsNamedByItsField(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]string{
+		"<Site address>":          "the address you give as Site address",
+		"api.example.com":         "api.example.com",
+		"<Workspace>.example.com": "<Workspace>.example.com",
+		"<Region>.<Zone>":         "<Region>.<Zone>",
+	} {
+		if got := asks.HostSaid(host); got != want {
+			t.Errorf("%s is told as %q, want %q", host, got, want)
+		}
+	}
+}
+
 // WHAT AN AGENT CAN BE GIVEN THERE IS AGREED TO, and one more of it with an update is
 // asked about, by its name and not by its words.
 func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {

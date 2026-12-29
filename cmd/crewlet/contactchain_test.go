@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // A SEAT'S CONTACT ID RESOLVES THROUGH THE NODE'S OWN CHAIN on the surface
@@ -25,17 +26,17 @@ import (
 func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 	t.Parallel()
 	const variable = "CREWLET_CLI_TEST_FOUNDER_ACCOUNT_ID"
+	// No part of the founder's handle or name: those find them with no id read.
+	const account = "u-5b10ac8d"
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
-	company, err := config.ParseCompany([]byte(peopleCompanyYAML + `    contact:
-      atlassian_account_id: ${` + variable + `}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	company := moduletest.CompanyAtDesk(t, peopleCompanyYAML+`    contact:
+      accounts:
+        desk: ${`+variable+`}
+`)
 	e := testEngineWith(t, engine.Options{Company: company,
-		Environment: config.MapSource{variable: "acc-founder"}})
+		Environment: config.MapSource{variable: account}})
 
 	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
@@ -45,7 +46,7 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/query/colleague?q=acc-founder", nil)
+		"/query/colleague?q="+account, nil)
 	req.Header.Set("Authorization", "Bearer "+cliFixtureToken)
 	rec := httptest.NewRecorder()
 	surface.app.ServeHTTP(rec, req)
@@ -61,7 +62,7 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 		t.Fatalf("decode: %v (%s)", err, rec.Body)
 	}
 	if answer.Match == nil || answer.Match.Handle != "founder" {
-		t.Errorf("the founder's Atlassian account resolves to %s, want the founder the "+
+		t.Errorf("the founder's account at the desk resolves to %s, want the founder the "+
 			"handed environment names", rec.Body)
 	}
 }

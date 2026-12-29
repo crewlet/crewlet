@@ -45,7 +45,7 @@ func TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress(t *
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
 		end("e1", wire.PlanRunAlready, "Nothing to revoke."), evals.Say("Done."))
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: apiKeysURL, Title: "API keys", Outline: "- main"}, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j1"); answer.Failed || !strings.Contains(answer.Content, "goes on by itself") {
 		t.Fatalf("the drop was answered %q, want applied with nothing held", answer.Content)
 	}
@@ -81,7 +81,7 @@ func TestARunThatFindsALaterStepUnneededDropsItAndThePlanFinishesWithNoPress(t *
 func TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second project",
-		"kind": "outside", "open": map[string]any{"integration": "google_cloud", "place": "credentials"},
+		"kind": "outside", "open": map[string]any{"integration": "atlassian", "place": "api_keys"},
 		"verify": "Only the new key is active in the second project."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -91,7 +91,7 @@ func TestARunThatFindsANewStepNeededAddsItAndItWaitsForContinue(t *testing.T) {
 		adjust("j2", map[string]any{"drop": []any{"revoke-old"}, "reason": "finding it done"}),
 		end("e2", wire.PlanRunNotDone, "Not yet."), evals.Say("Not yet."))
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: apiKeysURL, Title: "API keys", Outline: "- main"}, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j0"); !answer.Failed || !strings.Contains(answer.Content, "own step") {
 		t.Errorf("an adjustment of the run's own step was answered %q, want refused", answer.Content)
 	}
@@ -188,7 +188,7 @@ func TestARunAdjustsItsPlanAtMostThreeTimesAcrossItsSegments(t *testing.T) {
 	f, card := goalBrowserRig(t, revokePlan,
 		adjust("j1", nope), read, adjust("j2", nope), read, adjust("j3", nope), read,
 		adjust("j4", nope), end("e1", wire.PlanRunNotDone, "Not yet."), evals.Say("Not yet."))
-	page := &wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}
+	page := &wire.BrowserReport{URL: apiKeysURL, Title: "API keys", Outline: "- main"}
 	runStep(t, f, card, "revoke", "revoke-old", page, page, page, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j3"); strings.Contains(answer.Content, "the most one run does") {
 		t.Errorf("the third adjustment was refused for the cap: %q", answer.Content)

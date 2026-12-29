@@ -163,13 +163,13 @@ func TestAPlanStepsRunsLeaveThePersonsExchangesInTheWindow(t *testing.T) {
 // run, or hand it the earlier run's words, and this fails.
 func TestARetryReadsTheLedgerAndNeverTheEarlierRunsWords(t *testing.T) {
 	t.Parallel()
-	const line = "Google Cloud showed the old key as compromised."
+	const line = "Atlassian showed the old key as compromised."
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r0", "browser_read", map[string]any{}),
 		end("e0", wire.PlanRunNotDone, line), evals.Say(guessed),
 		evals.Call("r1", "browser_read", map[string]any{}),
 		end("e1", wire.PlanRunDone, "Old key revoked."), evals.Say("Revoked."))
-	page := &wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}
+	page := &wire.BrowserReport{URL: apiKeysURL, Title: "API keys", Outline: "- main"}
 	runStep(t, f, card, "first", "revoke-old", page, &wire.BrowserReport{})
 	asked := len(f.Model.Requests())
 	runStep(t, f, card, "retry", "revoke-old", page, &wire.BrowserReport{})

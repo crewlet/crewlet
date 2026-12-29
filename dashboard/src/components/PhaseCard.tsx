@@ -562,7 +562,9 @@ function DeclinedNote({ fate, rescued }: { fate: Declined; rescued: boolean }) {
  * habits rather than a document's (`MODEL_WORDS`): every newline is the line
  * break it meant, and a "## Summary" is a styled line rather than an `h2` in
  * the turn page's outline — a transcript item is not a section of the page,
- * the rule a tool row's `headingLevel="none"` keeps one level up. `.prose`'s
+ * the rule a tool row's `headingLevel="none"` keeps one level up. A link it
+ * wrote is its words and its address, live only to a place of the company's:
+ * it may have it from anybody it read. `.prose`'s
  * measure and leading stay; `.md` hands line breaking to the renderer.
  *
  * Memoised on the text, because a live phase re-renders on every streamed

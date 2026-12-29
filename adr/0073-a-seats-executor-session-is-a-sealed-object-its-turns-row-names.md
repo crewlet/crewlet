@@ -2178,7 +2178,7 @@ one allowance on a node whose store had gone.
 
 The scrub's values were collected at the launch and the login read again at the
 capture. A token the engine issues the seat — an AWS session, renewed every ten
-minutes; a GitHub or Google Cloud token, about once an hour — is rewritten in
+minutes; a token an installed module issues, about once an hour — is rewritten in
 the box's files by the completion poll while the run works, and was in neither:
 read again at a capture it would be another issue, never the token the box
 holds, and the shapes do not name an AWS session's secret or its token printed
@@ -6970,8 +6970,7 @@ still being read (a GitHub, Slack or DigitalOcean token's run, an `sk-` key's,
 which base64url spells about four times a mebibyte and which reads to the
 run's end) counts it rather than holds it, so it may hand back nothing of a
 run of any length. The text written from a copy of what the value pass wrote
-is held to the most text a stream's stages hold (`redact.StreamTextBytes`,
-22.7 MiB); past it, every run held is cut where the shape pass had handed it:
+is held to the most text a stream's stages hold (`redact.StreamTextBytes`, 23.4 MiB); past it, every run held is cut where the shape pass had handed it:
 what was written stays, as it came, counted as a payload, and the rest is one
 `[REDACTED:undecided]`; a run of which nothing was written is that marker
 alone. Nothing the shape pass had not handed is written
@@ -6983,7 +6982,7 @@ take before this amendment kept it as one `api-key` marker from its first
 
 **Memory.** The copies are a unit kept as text's alone, and a token's class is
 held in the one room the JSON way holds a string's in, so the scrub counts
-both ways' holds as one term: the room and the copies, 23.7 MiB. Only a run
+both ways' holds as one term: the room and the copies, 24.5 MiB. Only a run
 that reached a payload's least is queued, never a text token, so what the runs
 keep is one term too, at most one a mebibyte of the unit: 148 KiB at the
 plaintext bound. A seats node's executor pools at the default
