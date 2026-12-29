@@ -447,7 +447,10 @@ needed. So:
   two of the three members that keep a stream are down, it has no leader, and
   the one left answers. Each has the settings from the cluster's metadata, not
   from its copy of the stream. So a node opens a stream that has no leader,
-  though nothing can be written there until one of the two is back. **To come up
+  though nothing can be written there until one of the two is back. A start
+  takes where a state log stands from such a member too. Its copy may lack the
+  newest records, or still hold some that were trimmed, which the node finds at
+  its first heartbeat with a leader. **To come up
   it still needs a leader** for what it reads and writes as it starts: the
   `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, and its
   mailbox's consumer. Where one of them has none, the node ends, or for the

@@ -1036,7 +1036,10 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 	// The creation instant ([statelog.StreamCreatedAt]) detects a recreated
 	// stream against the instant the checkpoint committed under, so it must
 	// be the live one, never the cursor row's own value.
-	stats, err := appendTo.Stats(ctx)
+	//
+	// BY ANY MEMBER'S WORD while the log has no leader: a copy tells it as the leader does, and
+	// the end beside it is read again at the first heartbeat.
+	stats, err := appendTo.AnyStats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read %s's identity: %w — a node cannot "+
 			"resume a domain on a stream it cannot identify, because a recreated "+
@@ -3015,7 +3018,14 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 		// One round trip for every stream term, so they describe one moment:
 		// the first sequence and the creation instant read separately can
 		// straddle a rebuild.
-		stats, err := appendTo.Stats(ctx)
+		//
+		// A START TAKES A MEMBER'S WORD while the log has no leader, and goes on. A copy that is
+		// behind may hold what a trim has removed: the heartbeat finds what this node lacks then.
+		read := appendTo.Stats
+		if s.Domain(name) == nil {
+			read = appendTo.AnyStats
+		}
+		stats, err := read(ctx)
 		if err != nil {
 			return joinNeed{}, err
 		}

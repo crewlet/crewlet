@@ -19,10 +19,12 @@ import (
 
 // A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its
 // row in the positions register is written within a beat or two, or the fleet takes it for silent,
-// and its alarms are judged as soon. A log that has a leader is read beside those that have none.
+// its alarms are judged as soon, and one that starts comes up by what a member says of its own copy.
+// A log that has a leader is read beside those that have none.
 //
 // Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its
-// gauge or its row in the alarms' report; give what a node says of itself its whole budget to read them.
+// gauge or its row in the alarms' report; give what a node says of itself its whole budget to read them;
+// have a start wait for a leader at any of the reads it makes of a log.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
@@ -53,9 +55,11 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	s := e.core.Load().log
 	logs := s.running()
 	last := len(logs) - 1
+	var held []*jsapitest.Held
 	unled := func(logs []*runningLog) {
 		for _, running := range logs {
-			jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(running.spec.Name), nats.Token(externaltest.Token))
+			held = append(held, jsapitest.UnledAll(t, srv.NATS(), jsapitest.StreamInfo(running.spec.Name),
+				nats.Token(externaltest.Token)))
 		}
 	}
 	unled(logs[:last])
@@ -85,4 +89,12 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	if judged.Err() != nil {
 		t.Errorf("what the alarms are judged by took two beats' time with %d logs that have no leader", len(logs))
 	}
+
+	e.Stop(context.WithoutCancel(t.Context()))
+	back.Close(context.WithoutCancel(t.Context()))
+	again, _ := bootNodeWith(t, &b, cfg, func(*Backends) {})
+	for _, log := range held {
+		log.Release()
+	}
+	waitUntil(t, 60*time.Second, "the node to admit seats once the logs have a leader", hydrated(t, again))
 }

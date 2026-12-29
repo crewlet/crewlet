@@ -257,7 +257,8 @@ func (s *stateLog) fleetGenerations(ctx context.Context, rows []coord.NodePositi
 				"the nodes ahead of this one on it are evicted cannot be read", name)
 			continue
 		}
-		stats, err := log.Stats(ctx)
+		// WHEN IT WAS MADE and nothing else, which every copy tells alike.
+		stats, err := log.AnyStats(ctx)
 		if err != nil {
 			unread[name] = fmt.Errorf("engine: read which stream of %s the nodes ahead of "+
 				"this one stand on: %w", name, err)
