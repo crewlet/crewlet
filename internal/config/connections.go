@@ -36,6 +36,7 @@ type Connection struct {
 // RoleConnection is one agent's part in a connected module.
 type RoleConnection struct {
 	Enabled     *bool                      `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent uses the integration."`
+	Identity    string                     `yaml:"identity,omitempty" json:"identity,omitempty" js:"enum=own|company" desc:"Who the agent works there as, where the module lets a company choose. own: an account of its own, which Crewlet makes. company: the company's account; one it had of its own is turned off and kept. Absent: what the module says of an agent that nobody chose for, which another version of it may say differently."`
 	Level       string                     `yaml:"level,omitempty" json:"level,omitempty" js:"maxlen=200" desc:"What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least."`
 	Permissions map[string]PermissionLevel `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"What the agent holds of each of the app's permissions, where the module gives them one by one in place of levels: read or write, each under the name the vendor's API has for it. One left out is No access."`
 	Scope       []string                   `yaml:"scope,omitempty" json:"scope,omitempty" desc:"What the agent is narrowed to, where the module has a scope, such as the zones it may work on. Absent: what the module says an agent without one reaches."`
@@ -43,9 +44,66 @@ type RoleConnection struct {
 	Settings    map[string]any             `yaml:"settings,omitempty" json:"settings,omitempty" desc:"The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings."`
 }
 
-// ConnectionOf is what the company's connection of that name is to.
+// ConnectionOf is what the company's connection of that name is to, or would be
+// ([Company.Connection]).
 func (c *Company) ConnectionOf(name string) module.Ref {
-	return c.Connects(name, c.Integrations.Connections[name])
+	conn, _ := c.Connection(name)
+	return c.Connects(name, conn)
+}
+
+// Connection is the company's connection of that name and that there is one, or the one that
+// would be made under it: to the installed module of that name, or to the product of that name.
+//
+// A PRODUCT IS FOUND BY ITS NAME WHERE ONE CONNECTION ALONE CAN BE WHAT IT RESTS ON. With two
+// to its module a person says which, and with none there is nothing to connect it to yet.
+func (c *Company) Connection(name string) (conn Connection, made bool) {
+	if conn, made = c.Integrations.Connections[name]; made {
+		return conn, true
+	}
+	if _, installed := c.Modules[name]; !installed && IsConnectionName(name) {
+		if of := c.Offering(name); len(of) == 1 {
+			return Connection{Base: of[0]}, false
+		}
+	}
+	return Connection{}, false
+}
+
+// Offering is the connections that a connection to the product of that name can rest on,
+// sorted: each to its module that has none to it yet.
+func (c *Company) Offering(product string) []string {
+	var out []string
+	for _, base := range c.Connections() {
+		if slices.ContainsFunc(c.unconnected(base), func(p *module.Definition) bool { return p.Name == product }) {
+			out = append(out, base)
+		}
+	}
+	return out
+}
+
+// Offered is each product that would be connected under its own name ([Company.Connection]).
+func (c *Company) Offered() []string {
+	var out []string
+	for _, base := range c.Connections() {
+		for _, p := range c.unconnected(base) {
+			if conn, made := c.Connection(p.Name); !made && conn.Base == base {
+				out = append(out, p.Name)
+			}
+		}
+	}
+	return out
+}
+
+// unconnected is the products of the module that the connection called base is to, which no
+// connection resting on it is to. One to a product itself has none.
+func (c *Company) unconnected(base string) []*module.Definition {
+	d, there := c.Connected(base)
+	if !there || len(d.Products) == 0 {
+		return nil
+	}
+	taken := c.RestOn(base)
+	return slices.DeleteFunc(slices.Clone(d.Products), func(p *module.Definition) bool {
+		return slices.ContainsFunc(taken, func(name string) bool { return c.ConnectionOf(name).Product == p.Name })
+	})
 }
 
 // Connects is what conn would be to under that name.
@@ -121,22 +179,27 @@ func (f form) judge(agent func(handle string) bool) []module.Fault {
 
 // unanswered is what is left to answer, as far as the document can say: whether
 // an agent's secret is there, the connection's status does.
+//
+// AN AGENT THAT WORKS AS THE COMPANY IS ASKED NOTHING: the answers are for an account of its own.
 func (f form) unanswered() []*module.Setting {
+	if f.agent != "" && f.part.WorksAsCompany(f.module) {
+		return nil
+	}
 	return slices.DeleteFunc(f.Unanswered(f.values), func(s *module.Setting) bool {
 		return f.agent != "" && s.Kind == module.SettingSecret
 	})
 }
 
 // keptReads is every value the engine keeps for f under a name of its own
-// making, at the connection it is kept for. One that is issued is kept nowhere,
-// so nobody has to be told not to clear it out.
+// making, at the connection it is kept for. One that is issued is kept nowhere, and a
+// person's sign-in under no such name, so nobody has to be told not to clear it out.
 func (f form) keptReads() []Reference {
 	var out []Reference
 	add := func(value string) {
 		out = append(out, Reference{Path: f.path.String(), Name: f.space.SecretName(value, f.agent)})
 	}
 	for _, k := range f.Keeps {
-		if k.Issued == nil {
+		if k.Stored() {
 			add(k.Name)
 		}
 	}
@@ -268,6 +331,7 @@ func (f form) judgeSpend(p *problems, limits *GrowthSpend) {
 // judgeAccess holds what an agent may do to what its module has. Which entries and
 // permissions there are is the vendor's to say, where they are chosen.
 func (f form) judgeAccess(p *problems) {
+	f.judgeIdentity(p)
 	if f.part.Level != "" {
 		f.judgeLevel(p)
 	}
@@ -297,6 +361,34 @@ func (f form) judgeAccess(p *problems) {
 		p.add(at(f.path, "grants"), ErrUnknownValue, "%s gives an agent nothing beside its level, so leave grants out", f.module.Title)
 	default:
 		checkSeatGrants(p, at(f.path, "grants"), f.part.Grants)
+	}
+}
+
+// judgeIdentity holds who an agent works as to a module that lets a company choose.
+func (f form) judgeIdentity(p *problems) {
+	here := at(f.path, "identity")
+	switch is := f.part.Identity; {
+	case is == "":
+	case is != SeatIdentityOwn && is != SeatIdentityCompany:
+		p.add(here, ErrUnknownValue, "%q is not an identity; give %s", is, words.Or([]string{SeatIdentityOwn, SeatIdentityCompany}))
+	case f.module.CompanyOr() != "":
+	case f.module.AsCompany():
+		p.add(here, ErrUnknownValue, "every agent works at %s as the company, so leave identity out", f.module.Title)
+	default:
+		p.add(here, ErrUnknownValue, "every agent has an account of its own at %s, so leave identity out", f.module.Title)
+	}
+}
+
+// WorksAsCompany reports whether an agent with this part in a connection to d works there as
+// the company, in place of the account of its own that the module's program would make.
+func (part RoleConnection) WorksAsCompany(d *module.Definition) bool {
+	switch use := d.CompanyOr(); {
+	case use == "":
+		return false
+	case part.Identity != "":
+		return part.Identity == SeatIdentityCompany
+	default:
+		return use == module.CompanyDefault
 	}
 }
 
@@ -372,12 +464,15 @@ func (f form) judgePermissions(p *problems) {
 // agent's handle, and an app's item as a task of Worklet's.
 var takenNames = func() map[string]string {
 	names := map[string]string{
-		"google": "google is the page that the engine's own Google integrations share",
-		"store":  "store is where the Integrations page lists what there is to install",
+		"store": "store is where the Integrations page lists what there is to install",
 	}
 	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "email",
 		"native", "page", "work"} {
 		names[own] = own + " is what the engine calls something of its own"
+	}
+	// A setting names a connection beside these words ([Company.TrackerConnection]).
+	for _, word := range []string{string(TrackerWorklet), string(KnowledgeDoclet), string(TrackerNone)} {
+		names[word] = word + " is what a company writes for a tracker or a knowledge base that is no connection"
 	}
 	return names
 }()

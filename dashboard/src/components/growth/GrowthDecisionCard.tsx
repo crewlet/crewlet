@@ -36,7 +36,7 @@ import type {
 } from "~/contract/growth.ts";
 import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";
 import { fmtBytes } from "~/lib/format.ts";
-import { overdelivery, spendCapsNote } from "./words.ts";
+import { spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
 export interface GrowthDecisionCardProps {
@@ -217,7 +217,7 @@ export function growthCardRows(card: GrowthCard): ChangeListRow[] {
     else rows.push(...changeRows(act, currency));
   });
   rows.push(...card.files.map(fileRow));
-  if (card.money && currency) rows.push(moneyRow(card.money, currency, card.product));
+  if (card.money && currency) rows.push(moneyRow(card.money, currency));
   if (card.reason.trim()) {
     rows.push({ kind: "fact", label: "The agent's reason", value: card.reason, block: true });
   }
@@ -255,6 +255,9 @@ function fileRow(file: GrowthCardFile): ChangeListRow {
   };
 }
 
+const UNDO_WORDS =
+  "Not part of the change: it throws away what was begun, if a request before the last one fails.";
+
 /** What Allow once sends, to the letter: folded, since the rows above say what the agent wants. */
 function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
   return {
@@ -273,6 +276,7 @@ function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
             <Stack key={index} gap={1}>
               <CodeBlock plain wrap code={requestText(sent)} />
               <Text as="p" variant="caption">
+                {sent.undo && `${UNDO_WORDS} `}
                 {sentWords(sent)}
               </Text>
             </Stack>
@@ -430,7 +434,7 @@ function publicRow(act: GrowthCardAct, place: string): ChangeListRow {
       };
 }
 
-function moneyRow(money: GrowthCardMoney, currency: string, product: string): ChangeListRow {
+function moneyRow(money: GrowthCardMoney, currency: string): ChangeListRow {
   const now = BigInt(money.daily_micros);
   const after = BigInt(money.daily_after_micros);
   const delta = BigInt(money.delta_micros);
@@ -467,6 +471,6 @@ function moneyRow(money: GrowthCardMoney, currency: string, product: string): Ch
       lowers
         ? `This change lowers the daily budgets by ${say(-delta)}.`
         : `This change adds ${say(delta)} of the ${say(BigInt(money.per_change_cap_micros))} one change may add.`
-    } ${spendCapsNote(money.overdelivery || overdelivery(product))}`,
+    } ${spendCapsNote(money.overdelivery ?? "")}`,
   };
 }

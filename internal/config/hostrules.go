@@ -46,9 +46,9 @@ func (c *Company) ValidateHost(euid int) error {
 // give an operator whose engine runs as root with an executor on harness in
 // cell, where the harness refuses for uid 0 the flag its runner starts it with
 // ([harnessprofile.Executor.RefusesRoot]); "" for a harness that refuses none.
-// Every launch would fail at a seat's first work, and neither a login nor a
-// smoke run catches it: the smoke run uses the deny-local-tools profile, not
-// the executor's mode.
+// WHATEVER ITS auto_mode: a run in that mode starts as root, and one that nothing
+// can review, which only its launch learns, does not. No login or smoke run
+// catches it: neither starts the harness in the executor's mode.
 //
 // EVERY CELL runs the harness as the engine's own user, so an engine running
 // as root runs it as root: a `direct` box is a process tree of the engine, and
@@ -61,8 +61,8 @@ func RootProblem(harness, key string, cell Placement) string {
 	}
 	return fmt.Sprintf("this engine runs as root, and providers.llm.%s runs a %s "+
 		"executor in the %s cell, where the harness runs as the engine's own user, "+
-		"as it does in every cell: %s refuses %s for root, so every executor launch "+
-		"on this entry would fail at its seat's first work. Run the engine as a "+
-		"non-root user",
+		"as it does in every cell: %s refuses %s for root, which an executor outside "+
+		"auto mode is started with, so its launch would fail at its seat's work. Run "+
+		"the engine as a non-root user",
 		key, harness, cell, harness, runner.RefusesRoot)
 }

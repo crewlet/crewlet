@@ -237,18 +237,9 @@ export interface IntegrationRow {
  * its own body cannot account for.
  */
 export const INTEGRATION_TOOLS = {
-  slack: ["slack"],
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
-  meta_ads: ["meta_ads"],
-  apple_ads: ["apple_ads"],
-  google_analytics: ["google_analytics"],
-  admob: ["admob"],
-  adsense: ["adsense"],
-  google_ads: ["google_ads"],
-  search_console: ["search_console"],
-  google_play: ["google_play"],
 } as const;
 
 /**
@@ -257,18 +248,9 @@ export const INTEGRATION_TOOLS = {
  * place named off its own page (an Ask Crewlet card) reads its name, not its key.
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
-  slack: "Slack",
   atlassian: "Atlassian",
   google_cloud: "Google Cloud",
   ssh: "SSH",
-  meta_ads: "Meta Ads Manager",
-  apple_ads: "Apple Ads",
-  google_analytics: "Google Analytics",
-  admob: "AdMob",
-  adsense: "AdSense",
-  google_ads: "Google Ads",
-  search_console: "Search Console",
-  google_play: "Google Play",
 };
 
 /**
@@ -333,7 +315,9 @@ export type LinkHostKind = "jira" | "confluence" | "module";
  * slashes, and `shown` is how the app's people write such a page, of the same
  * names: `{owner}` and `{name}` are one part of the path each, `{repository}`
  * two or more, or both of those where the address has them; `{number}` is an
- * issue's or a change's, and `{commit}` a commit's whole id.
+ * issue's or a change's, and `{commit}` a commit's whole id. An item of an app
+ * that keeps work is `{key}` in both, one part of the path, and a page of one
+ * that keeps pages is `{id}`, with `{space}` where its address has the space.
  */
 export interface LinkForm {
   address: string;

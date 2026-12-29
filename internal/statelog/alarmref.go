@@ -44,7 +44,8 @@ func AlarmReference() string {
 	}
 	if perNode := KindsAbout(AboutNode); len(perNode) > 0 {
 		fmt.Fprintf(&b, perNodeNote, saidKinds(perNode),
-			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries, spokenDays(coord.StoppedKept))
+			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries, spokenDays(coord.StoppedKept),
+			spoken(NodeRemovalGrace))
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
@@ -190,10 +191,6 @@ var alarmMeaning = map[Kind]string{
 		"record the group has not acknowledged, so the wakes are late rather " +
 		"than lost; on a single data node nobody in the company is woken until " +
 		"it does. One alarm names every feed that is down, with its cause.",
-	KindMaintenanceOpen: "A capacity window has been open for an hour. While " +
-		"it's open no node starts in service, and every node restarted for it " +
-		"publishes nothing. A window this node last read open and can't read " +
-		"now is judged as old as it was when it was read, and says so.",
 	KindVolumeLow: "A volume holding this node's databases has less free space " +
 		"than the next restore, vacuum or snapshot needs for a second copy and for " +
 		"the write-ahead log a copy holds back there while it runs, or could not " +
@@ -234,6 +231,27 @@ var alarmMeaning = map[Kind]string{
 	KindEmailSpaceNearLimit: "The files of agents' emails take four fifths of the room they " +
 		"have, or those of new writers four fifths of their half. Raised by the node that holds " +
 		"the object collector's duty, while the company's agents have email.",
+	KindEmailSystemStopped: "A rule or the check stopped an email of a system or a site that the " +
+		"company listed, within the last " + spoken(EmailSystemStoppedWindow) + ". Raised by the node " +
+		"that holds the object collector's duty, while the settings list a system or a site.",
+	KindEmailNotTaken: "The company's agents have email, and for " + spoken(EmailNotTakenAlarm) +
+		" none of its servers could take one, or everybody who connected to this mail server came " +
+		"from an address inside a network, as it is behind a load balancer that hides who comes. " +
+		"The detail says which tests say no. Raised by the mail servers that are meant to take email, " +
+		"by every one where none is, and by every data node where no live node has the role `mail`. A " +
+		"server whose lock is open raises `email_lock_open` instead.",
+	KindEmailLockOpen: "A process that opens emails on this mail server got past its lock, as it " +
+		"tried before it was given one: it could read a file, start a program or reach the network. " +
+		"The detail says which, and the Linux it runs on. The server takes no email while it stands. " +
+		"Raised by the mail server that it is about.",
+	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
+		"test of its address, its DNS entries or its way out says no, or an email has waited " +
+		spoken(EmailLateAlarm) + " for a step that the server could take: to be handed to its " +
+		"agent, to be checked, or to be sent. One whose step failed here waits until it goes well. " +
+		"What waits for a paused agent, for the next try after another mail server said \"later\", " +
+		"behind another email to the same domain or for a receiver whose mail server is slow does " +
+		"not count, and neither does the time in which email was off. Raised by the mail server " +
+		"that it is about.",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +
@@ -241,12 +259,6 @@ var alarmMeaning = map[Kind]string{
 		"waiting record cannot be read. Raised by the maintenance duty's holder, a data " +
 		"node, which reads it every quarter of an hour: with no data node running, nothing " +
 		"raises it.",
-	KindObjectsBucketRaiseRefused: "This node's `store.objects.nats_max_bytes` is larger " +
-		"than the reservation the fleet's object bucket holds, and the node has not raised " +
-		"the bucket to it, so uploads stay held to the smaller reservation. Either the broker " +
-		"refused at the node's boot, which is decided again at its next one, or the node has " +
-		"not been able to ask for " + spoken(ObjectsRaiseGrace) + ". It goes on asking then, " +
-		"and the alarm clears once it has raised the bucket.",
 	KindObjectiveBurn: "A service objective this node measures (publishing, serving a " +
 		"document, a frame becoming ready in a viewer's browser, a datastore verdict, " +
 		"a committed change reaching the sockets watching it, a wake leaving the " +
@@ -303,11 +315,21 @@ var alarmMeaning = map[Kind]string{
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
 		" It names how many of each kind and the newest one's seat, harness release and reason, and clears " +
 		spoken(SpendUnreadWindow) + " after the newest.",
+	KindFleetSettingWaits: "Some streams don't come to have what a setting of the whole fleet asks for, and no more " +
+		"of them have for " + spoken(FleetSettingAlarmAfter) + ". The node that brings those settings about raises it. " +
+		"It names the setting, how many of the streams have it, and what the next one waits for, and clears as soon " +
+		"as another stream has it.",
+	KindFleetSettingNotSet: "This node's settings file asks for something that the whole fleet has one value of, " +
+		"nobody has set it for the fleet, and the streams have another: fewer copies than `stream.replicas` gives, or " +
+		"another age than `stream.event_retention_hours`. It names the command that sets it, and clears once it is " +
+		"set for the fleet, whatever to, or the node starts with a file that no longer asks for it.",
 	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
-	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
-		"another member for a minute or longer. The member compares its count with the others' " +
+	KindStreamCopyShort: "This node's embedded broker holds fewer messages of a stream than " +
+		"another member. A copy whose alarm stood when the node stopped or crashed, or that lost files after a " +
+		"clean stop, is named at once, any other once it has been short for a minute, or for half a minute where the " +
+		"other member stops writing its own copy then. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
 		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
 		"and where the refill stands, and stands until this copy, or the new one made in its place, holds " +
@@ -471,6 +493,10 @@ var alarmMeaning = map[Kind]string{
 		"failed starts in a row since the first of them, or how long its starts have taken " +
 		"together against the rejoin window. The node takes no work meanwhile, and its copy " +
 		"of the company's data falls behind.",
+	KindNodeRemovalWaits: "A node that somebody removed can't leave, or one that was taken back can't come back, " +
+		"until somebody does what the detail names: another node is away that has to be asked, no other has the room " +
+		"for what this one keeps or a role of its that is needed, or this one is down and may have something that " +
+		"no other has. It clears as soon as the removal gets further.",
 }
 
 // perLogNote says which alarms are evaluated once per log, rendered from the
@@ -554,16 +580,19 @@ Each lists the nodes it stands on in ` + "`entries`" + `, a node's id as ` + "`k
 as each log line's ` + "`entry`" + `. A node that is down can't say so, so every other
 data node judges it, from what the company's stores keep of it: its row in the
 positions register, its presence, and what it last said of itself among the nodes
-away (` + "`GET /fleet`" + `'s ` + "`away`" + `). None goes by what it saw itself, so the two
-read the same on every data node, one that has just started included. A node
+away (` + "`GET /fleet`" + `'s ` + "`away`" + `). None goes by what it saw itself, so each
+reads the same on every data node, one that has just started included. A node
 should run while a log still counts it, and for %s after it was to be back from a
 restart. ` + "`node_gone`" + ` stands once nothing has come from it for %s in which
 another was heard, and ` + "`node_failing`" + ` where it goes on trying: once %d of its
 starts in a row have failed, or they have taken the rejoin window together. A
 drained node raises neither, nor does one in maintenance mode, one that starts for
-the first time, or one that every log has evicted. Nor does one that somebody
-stopped, unless nothing there has answered for %s, or a node without ` + "`data`" + `
-that stops at work without a word: nothing waits for it.
+the first time, one that somebody removed, or one that every log has evicted. Nor
+does one that somebody stopped, unless nothing there has answered for %s, or a node
+without ` + "`data`" + ` that stops at work without a word: nothing waits for it.
+` + "`node_removal_waits`" + ` stands once a removal, or a return after one, has waited for
+the same thing for %s, by the fleet's record of its removals. One that only waits for
+another node's removal to end raises none.
 `
 
 // localNote says which alarms a node without `data` judges, from the table's own

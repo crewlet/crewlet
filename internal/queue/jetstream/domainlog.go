@@ -59,7 +59,7 @@ type DomainLog struct {
 	copies *copyRead
 
 	// info reads the stream's info through A HANDLE OF ITS OWN EVERY TIME
-	// ([DomainLog.stateInfo]), for [DomainLog.Stats] and [DomainLog.SetMaxBytes].
+	// ([DomainLog.stateInfo]), for [DomainLog.Stats].
 	//
 	// The vendored handle is not safe for concurrent use: `Info` caches into
 	// `s.info` unlocked (stream.go:498) and `getMsg` (GetMsg,
@@ -120,8 +120,8 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 //
 // It is what a barrier that did not commit MEANS ([statelog.NewReadIndex]): on
 // several members, no majority agreed in time; on one, the member's own write
-// did not complete. Read from the stream's info, not Tier A's stream.replicas,
-// a floor the running stream may exceed ([Queue.observeStream]).
+// did not complete. Read from the stream's info: what a node's file says, a
+// running stream needn't have.
 func (l *DomainLog) Members() int { return int(max(l.members.Load(), 1)) }
 
 // noteMembers records the replication factor info states, where it states
@@ -295,12 +295,9 @@ func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, fou
 	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
 	// are spaced by what the largest takes to handle ([jsprovision.Timing.Easing]).
 	timing := l.q.provisioning().Easing(jsapi.Handling(l.largest))
-	msg, err := jsprovision.ReadWith(ctx, timing,
-		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
-			return l.stream.GetLastMsgForSubject(ctx, subject)
-		}, nil)
+	msg, err := l.leader.Read(ctx, server.JSApiMsgGetRequest{LastFor: subject}, timing)
 	switch {
-	case errors.Is(err, jetstream.ErrMsgNotFound):
+	case errors.Is(err, jsapi.ErrNoMessage):
 		return 0, false, nil
 	case err != nil:
 		return 0, false, err
@@ -399,16 +396,11 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	timing := l.leader.Timed(l.q.provisioning(), bytes, l.q.link.pace)
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
-	msg, err := jsprovision.ReadWith(ctx, timing,
-		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
-			return l.stream.GetMsg(ctx, seq)
-		}, nil)
-	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		held, heldErr := unfound(ctx)
-		if errors.Is(heldErr, jsapi.ErrNoMessage) {
+	msg, err := l.leader.Read(ctx, server.JSApiMsgGetRequest{Seq: seq}, timing)
+	if errors.Is(err, jsapi.ErrNoMessage) {
+		if msg, err = unfound(ctx); errors.Is(err, jsapi.ErrNoMessage) {
 			return "", nil, time.Time{}, false, nil
 		}
-		msg, err = &jetstream.RawStreamMsg{Subject: held.Subject, Data: held.Data, Time: held.Time}, heldErr
 	}
 	if err != nil {
 		return "", nil, time.Time{}, false,
@@ -654,44 +646,6 @@ func (l *DomainLog) Purge(ctx context.Context, upTo uint64) error {
 		return l.stream.Purge(ctx, jetstream.WithPurgeSequence(upTo))
 	}, nil); err != nil {
 		return fmt.Errorf("jetstream: purge %q below %d: %w", l.name, upTo, err)
-	}
-	return nil
-}
-
-// SetMaxBytes changes the log's byte ceiling.
-//
-// No other write of a running stream's configuration may meet it
-// ([TestOnlyOnePlaceWritesARunningStreamsConfiguration] names each): one could
-// raise a ceiling a capacity operation was lowering. Its one caller,
-// internal/engine/capacity.go, runs only once every node runs a mode that
-// starts no publisher, so the usage a resize is decided against cannot move;
-// nothing here checks it. The update carries the stream's CURRENT config with
-// one field changed, since an update replaces the whole configuration and one
-// built from this node's spec would reset what others had set.
-func (l *DomainLog) SetMaxBytes(ctx context.Context, maxBytes uint64) error {
-	info, err := l.stateInfo(ctx)
-	if err != nil {
-		return fmt.Errorf("jetstream: read %q's configuration before changing "+
-			"its ceiling: %w", l.name, err)
-	}
-	config := info.Config
-	config.MaxBytes = int64(maxBytes)
-	// ASKED AS A METADATA WRITE ([jsprovision.Timing.Write]): the same whole
-	// configuration applied twice is applied once.
-	err = l.q.provisioning().Write(ctx, func(ctx context.Context) error {
-		_, updateErr := l.js.UpdateStream(ctx, config)
-		return updateErr
-	}, nil)
-	if jsprovision.OutOfCapacity(err) {
-		// NAMED, as a refused create is: the broker answers a raise it
-		// cannot reserve with the same codes, and the refusal wrote nothing,
-		// so "outcome unknown" would send an operator to a needless seal.
-		return fmt.Errorf("jetstream: set %q's ceiling to %d: %w: %w",
-			l.name, maxBytes, ErrInsufficientStorage, err)
-	}
-	if err != nil {
-		return fmt.Errorf("jetstream: set %q's ceiling to %d: %w",
-			l.name, maxBytes, err)
 	}
 	return nil
 }

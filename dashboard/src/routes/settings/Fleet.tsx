@@ -29,7 +29,7 @@
  * single place it is read and the rule that keeps it honest.
  */
 
-import { Fragment, useMemo, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 import {
@@ -52,6 +52,7 @@ import {
   TableStatusCell,
   TableTagsCell,
   TableTextCell,
+  Tabs,
   Tag,
 } from "@crewlethq/ui";
 import { ServerGlyph, TriangleAlertGlyph, DatabaseGlyph } from "@crewlethq/icons/glyphs";
@@ -62,14 +63,17 @@ import { plainSeat } from "~/app/frame/cells.tsx";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
-import { PageActions } from "~/app/frame/PageActions.tsx";
+import { PageActions, PageLenses } from "~/app/frame/PageActions.tsx";
+import { useTab } from "~/app/frame/tabs.ts";
 import { href } from "~/app/router.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
-import { startsNow } from "~/lib/nodeAway.ts";
+import { startsNow, underWay } from "~/lib/nodeAway.ts";
+import { removalOf, staysDown } from "~/lib/nodeRemoval.ts";
 import { dutyName } from "~/lib/duties.ts";
 import { usePublishFleet } from "~/app/Shell.tsx";
 import { useEngineHealth } from "~/lib/store-hooks.ts";
 import { useSeatBadgeOf } from "~/lib/seats.ts";
+import { FLEET_SETTINGS_VIEW } from "~/lib/fleetSettingsLink.ts";
 import { fmtCount, fmtDuration, plural } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { configStanding, offRevision, type ConfigStanding } from "~/lib/configStanding.ts";
@@ -86,10 +90,18 @@ import { InUseCell, MachineCard, cpuInUse, diskInUse, memoryInUse, shareOf } fro
 import { MachineUseCard } from "./MachineUse.tsx";
 import { MachineHistoryCard } from "./MachineHistory.tsx";
 import { BoxPodsCard } from "./BoxPods.tsx";
-import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
+import { downTag, GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
+import { FleetSettingsView } from "./FleetSettings.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
 import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
+import {
+  RemovalNote,
+  RemovalTag,
+  RemovedNodes,
+  RemoveNode,
+  RemoveNodeDialog,
+} from "./NodeRemoval.tsx";
 import { NodeTabs } from "./NodeTabs.tsx";
 import { FLEET_POLL_MS, useFleet } from "./useFleet.ts";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
@@ -137,7 +149,34 @@ function leaseMs(seconds?: number | null): number | null {
 }
 
 export function Fleet({ node }: { node?: string }) {
-  return node ? <NodeScreen id={node} /> : <FleetScreen />;
+  return node ? <NodeScreen id={node} /> : <NodesScreen />;
+}
+
+/** The two views of the page, as `?view=` names them: the nodes, and what all of them have one value of. */
+const VIEWS = [
+  { value: "nodes", label: "Nodes" },
+  { value: FLEET_SETTINGS_VIEW, label: "Settings for all nodes" },
+] as const;
+
+function NodesScreen() {
+  const [view, setView] = useTab(
+    "view",
+    VIEWS.map((v) => v.value),
+  );
+  return (
+    <>
+      <PageLenses>
+        <Tabs
+          variant="chip"
+          ariaLabel="Nodes sections"
+          value={view}
+          onValueChange={(value) => setView(value as typeof view)}
+          items={[...VIEWS]}
+        />
+      </PageLenses>
+      {view === FLEET_SETTINGS_VIEW ? <FleetSettingsView /> : <FleetScreen />}
+    </>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -194,17 +233,22 @@ function PostureCell({ node }: { node: FleetNode }) {
 function FleetScreen() {
   const seatBadge = useSeatBadgeOf();
   const now = useNow();
-  const { data, loading, error, refusal } = useFleet();
+  const { data, loading, error, refusal, told } = useFleet();
   // THE BROKER'S MEMBERSHIP, polled beside the lease table on the same
   // cadence: a member that died is noticed on both at once.
   const broker = useQuery("fleet_broker", undefined, { pollMs: FLEET_POLL_MS });
+  /** The node whose removal is asked about, one that only the broker still counts among them. */
+  const [removing, setRemoving] = useState<string | null>(null);
   // THE COLUMN'S "n behind on config" IS THIS READING, not a second poll.
   usePublishFleet(data);
   const { open: openPeek } = usePeekControls();
 
   const nodes = useMemo(() => data?.nodes ?? [], [data]);
   const known = useMemo(
-    () => [...nodes, ...(data?.away ?? []).map((a) => ({ id: a.node }))],
+    () => [
+      ...nodes,
+      ...[...(data?.away ?? []), ...(data?.removals ?? [])].map(({ node }) => ({ id: node })),
+    ],
     [nodes, data],
   );
   // WHAT `[` AND `]` WALK. Published rather than handed to the rail, because
@@ -282,7 +326,7 @@ function FleetScreen() {
           }
         >
           <NodeAlarms answer={data} />
-          <AwayNodes away={data.away} now={now} />
+          <AwayNodes away={data.away.filter((a) => !removalOf(data, a.node))} now={now} />
 
           <Card padding="none">
             <Card.Header count={nodes.length}>
@@ -369,9 +413,8 @@ function FleetScreen() {
                   // HOW ITS BROKER TAKES PART, which the roles no longer say: a
                   // node's broker is what its stream block makes it. `unknown`
                   // is a value — a node advertising a kind this build does not
-                  // know (a newer build's), which a capacity seal counts as a
-                  // member — and it is marked, because it is the one reading
-                  // here that is a guess.
+                  // know (a newer build's) — and it is marked, because it is the
+                  // one reading here that is a guess.
                   cell: (n) => <BrokerCell broker={n.broker} />,
                 },
                 {
@@ -503,6 +546,7 @@ function FleetScreen() {
 
           {data.box_pods && <BoxPodsCard pods={data.box_pods} />}
 
+          <RemovedNodes answer={data} now={now} />
           <GoneNodes known={known} now={now} />
 
           {nodes.some((n) => n.config_error) && (
@@ -655,8 +699,17 @@ function FleetScreen() {
             answer={broker.data ?? undefined}
             error={broker.error}
             refusal={broker.refusal}
+            onRemove={setRemoving}
             onChanged={broker.refetch}
           />
+          {removing !== null && (
+            <RemoveNodeDialog
+              node={removing}
+              answer={data}
+              onTold={told}
+              onClose={() => setRemoving(null)}
+            />
+          )}
 
           {/* `> 0`, NOT the bare length. `0 || 0` is `0`, and React renders a
             zero as the text "0" — so a healthy fleet drew a stray digit under
@@ -765,14 +818,47 @@ export function HeldSince({ lease, now }: { lease: FleetSeatLease; now: number }
 function nodeFlags(node: FleetNode, answer: FleetAnswer): React.ReactNode {
   const here = node.id === answer.this_node;
   const away = answer.away.find((a) => a.node === node.id);
-  if (!here && !away && !node.draining) return undefined;
+  const removal = removalOf(answer, node.id);
+  if (!here && !away && !removal && !node.draining) return undefined;
   return (
     <span className="row gap-1">
       {/* The accent says WHERE THE READER IS, which is the one thing it is
           reserved for; what it is doing is a state and takes a state's tone. */}
       {here && <Tag variant="brand">this one</Tag>}
-      {away ? <AwayTag away={away} /> : node.draining && <Tag variant="warning">draining</Tag>}
+      {removal ? (
+        <RemovalTag removal={removal} />
+      ) : away ? (
+        <AwayTag away={away} />
+      ) : (
+        node.draining && <Tag variant="warning">draining</Tag>
+      )}
     </span>
+  );
+}
+
+/**
+ * What a node does that the fleet doesn't count on now, over the rest of its page: how far its
+ * removal is, and how far it has got where it goes or comes back. ONE THAT IS REMOVED AND DOWN WAITS
+ * FOR NOBODY'S START, which is what its record of being away would say of it.
+ */
+function NodeNotes({
+  id,
+  answer,
+  onTold,
+  now,
+}: {
+  id: string;
+  answer: FleetAnswer;
+  onTold: ReturnType<typeof useFleet>["told"];
+  now: number;
+}) {
+  const removal = removalOf(answer, id);
+  const away = answer.away.find((a) => a.node === id);
+  return (
+    <>
+      {removal && <RemovalNote removal={removal} answer={answer} now={now} onTold={onTold} />}
+      {away && (!staysDown(removal) || underWay(away)) && <AwayNote away={away} now={now} />}
+    </>
   );
 }
 
@@ -787,7 +873,6 @@ function nodeFlags(node: FleetNode, answer: FleetAnswer): React.ReactNode {
 export function NodeScreen({ id }: { id: string }) {
   const now = useNow();
   const { data, loading, error, refusal, told } = useFleet(id !== "");
-  const away = data?.away.find((a) => a.node === id);
   usePublishFleet(data);
   const node = data?.nodes.find((n) => n.id === id);
   const version = useNodeVersion(id, data?.this_node);
@@ -820,11 +905,12 @@ export function NodeScreen({ id }: { id: string }) {
                   <>
                     <NodeSettingsLink id={node.id} />
                     <NodeOrders node={node} answer={data} onTold={told} />
+                    <RemoveNode node={node.id} answer={data} onTold={told} />
                   </>
                 }
               />
               {/* OVER THE TABS: what is wrong with a node holds for each of them. */}
-              {away && <AwayNote away={away} now={now} />}
+              <NodeNotes id={id} answer={data} onTold={told} now={now} />
               <NodeAlarms answer={data} node={id} />
               <NodeTabs key={node.id} node={node.id} running>
                 <NodePanels
@@ -863,8 +949,8 @@ export function NodeScreen({ id }: { id: string }) {
               key={id}
               id={id}
               answer={data}
-              away={away}
-              actions={away && <DownNodeActions away={away} answer={data} onTold={told} />}
+              notes={<NodeNotes id={id} answer={data} onTold={told} now={now} />}
+              actions={<DownNodeActions id={id} answer={data} onTold={told} />}
               now={now}
               none={<NoSuchNode id={id} />}
             />
@@ -892,8 +978,8 @@ export function NodeScreen({ id }: { id: string }) {
 export function NodePeek({ id }: { id: string }) {
   const now = useNow();
   const { data, loading, error, refusal, told } = useFleet(id !== "");
-  const away = data?.away.find((a) => a.node === id);
   const node = data?.nodes.find((n) => n.id === id);
+  const down = data && !node && downTag(id, data);
   const version = useNodeVersion(id, data?.this_node);
 
   return (
@@ -914,26 +1000,27 @@ export function NodePeek({ id }: { id: string }) {
                   <>
                     <NodeSettingsLink id={node.id} />
                     <NodeOrders node={node} answer={data} onTold={told} />
+                    <RemoveNode node={node.id} answer={data} onTold={told} />
                   </>
                 }
               />
               <div className="col gap-3">
-                {away && <AwayNote away={away} now={now} />}
+                <NodeNotes id={id} answer={data} onTold={told} now={now} />
                 <NodeAlarms answer={data} node={id} />
                 <NodePanels node={node} answer={data} now={now} />
               </div>
             </>
-          ) : away ? (
+          ) : down ? (
             <>
               <ObjectHeader
                 size="peek"
                 kind="Node"
                 icon="server"
                 title={id}
-                status={<AwayTag away={away} />}
-                actions={<DownNodeActions away={away} answer={data} onTold={told} />}
+                status={down}
+                actions={<DownNodeActions id={id} answer={data} onTold={told} />}
               />
-              <AwayNote away={away} now={now} />
+              <NodeNotes id={id} answer={data} onTold={told} now={now} />
               <NodeAlarms answer={data} node={id} />
             </>
           ) : (
@@ -956,12 +1043,22 @@ function NodeSettingsLink({ id }: { id: string }) {
   );
 }
 
-/** What there is to do with a node whose engine is down: NOTHING WHERE NOTHING ANSWERS FOR IT. */
-function DownNodeActions(props: ComponentProps<typeof DownNodeOrders>) {
+/** What there is to do with a node whose engine is down: NOTHING IS ORDERED WHERE NOTHING ANSWERS FOR IT. */
+function DownNodeActions({
+  id,
+  answer,
+  onTold,
+}: {
+  id: string;
+  answer: FleetAnswer;
+  onTold: ReturnType<typeof useFleet>["told"];
+}) {
+  const away = answer.away.find((a) => a.node === id);
   return (
     <>
-      {startsNow(props.away) && <NodeSettingsLink id={props.away.node} />}
-      <DownNodeOrders {...props} />
+      {away && startsNow(away) && <NodeSettingsLink id={id} />}
+      {away && <DownNodeOrders away={away} answer={answer} onTold={onTold} />}
+      <RemoveNode node={id} answer={answer} onTold={onTold} />
     </>
   );
 }

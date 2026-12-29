@@ -39,7 +39,7 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), "growth", "machine", "box_pods", "errors", "alarms" and "mail".
+// their key files it), "machine", "box_pods", "errors", "alarms", "mail" and "clock".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
@@ -62,11 +62,8 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 		case coord.NodeStatusModel:
 			obj["key"] = row.Key.Name
 			models = append(models, obj)
-		case coord.NodeStatusGrowth:
-			delete(obj, "epoch")
-			out["growth"] = obj
 		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors, coord.NodeStatusAlarms,
-			coord.NodeStatusMail:
+			coord.NodeStatusMail, coord.NodeStatusRefusedClock:
 			delete(obj, "epoch")
 			maps.Copy(out, obj)
 		}
@@ -113,10 +110,6 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 					row(class, named, body)
 				}
 			}
-		case "growth":
-			if body, ok := value.(map[string]any); ok {
-				row(coord.NodeStatusGrowth, "", body)
-			}
 		case "machine":
 			row(coord.NodeStatusMachine, "", map[string]any{key: value})
 		case "box_pods":
@@ -127,6 +120,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			row(coord.NodeStatusAlarms, "", map[string]any{key: value})
 		case "mail":
 			row(coord.NodeStatusMail, "", map[string]any{key: value})
+		case "clock":
+			row(coord.NodeStatusRefusedClock, "", map[string]any{key: value})
 		default:
 			own[key] = value
 		}
@@ -709,54 +704,6 @@ func TestAnMCPRowCarriesItsOutageClassAndRestartsAcrossTheStore(t *testing.T) {
 		if _, sent := healthy[key]; sent {
 			t.Errorf("a healthy row sends %q", key)
 		}
-	}
-}
-
-// A NODE SAYS WHAT ITS GROWTH PRODUCTS MET AT THEIR VENDORS, so every node's
-// platform notices read the fleet's: each clock skew and deprecation read back
-// as written through the bytes a store keeps the record as, each list and name
-// bounded on the wire, nothing met nothing on the wire, and a row naming no
-// product, or a deprecation no version, dropped.
-//
-// Mutation: leave the signals off the wire, or carry a list past its bound,
-// and a case goes red.
-func TestAStatusRecordCarriesItsGrowthSignals(t *testing.T) {
-	t.Parallel()
-	since := time.Date(2026, 11, 20, 9, 0, 0, 7, time.UTC)
-	want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: since, Growth: &coord.GrowthSignals{
-		ClockSkews: []coord.GrowthClockSkew{{Product: "appleads", Vendor: "Apple", OffsetSeconds: 95,
-			Since: since}},
-		Deprecations: []coord.GrowthDeprecation{{Product: "metaads", Version: "v23.0",
-			Retires: time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC), Since: since},
-			{Product: "appleads", Version: "v5", Since: since}},
-	}}
-	if got := recorded(t, want); !reflect.DeepEqual(got, want) {
-		t.Errorf("read back %+v, want %+v", got.Growth, want.Growth)
-	}
-	many := coord.NodeStatusRecord{Node: "n1", Epoch: 2, Growth: &coord.GrowthSignals{}}
-	for range coord.MaxGrowthSignals + 5 {
-		many.Growth.ClockSkews = append(many.Growth.ClockSkews, coord.GrowthClockSkew{
-			Product: strings.Repeat("p", 4*coord.MaxGrowthSignalBytes), OffsetSeconds: -70, Since: since})
-		many.Growth.Deprecations = append(many.Growth.Deprecations, coord.GrowthDeprecation{
-			Product: "metaads", Version: strings.Repeat("v", 4*coord.MaxGrowthSignalBytes), Since: since})
-	}
-	g := recorded(t, many).Growth
-	if g == nil || len(g.ClockSkews) != coord.MaxGrowthSignals || len(g.Deprecations) != coord.MaxGrowthSignals ||
-		len(g.ClockSkews[0].Product) > coord.MaxGrowthSignalBytes ||
-		len(g.Deprecations[0].Version) > coord.MaxGrowthSignalBytes {
-		t.Errorf("%d signals of %d-byte names crossed unbounded", coord.MaxGrowthSignals+5,
-			4*coord.MaxGrowthSignalBytes)
-	}
-	if _, sent := wireOf(t, coord.NodeStatusRecord{Node: "n1", Epoch: 2,
-		Growth: &coord.GrowthSignals{}})["growth"]; sent {
-		t.Error("a node that met nothing wrote growth signals")
-	}
-	got := decoded(t, map[string]any{"epoch": 2, "growth": map[string]any{
-		"clock_skews":  []any{map[string]any{"vendor": "Apple", "offset_seconds": 90}, "x"},
-		"deprecations": []any{map[string]any{"product": "metaads"}},
-	}})
-	if got.Growth != nil {
-		t.Errorf("rows naming nothing read as %+v, want no signal", got.Growth)
 	}
 }
 

@@ -87,22 +87,13 @@ var ErrUnknownGrantFamily = errors.New("coord: an OAuth grant names a family thi
 // MaxGrantWords bounds each sentence a grant record carries: the vendor's
 // words for a renewal it refused, which a person reads beside the grant.
 // REASONED: an authorization server's error code and description, both cut
-// to 512 bytes where they are read (internal/mcp/oauth), and the sentence
-// around them.
+// to 512 bytes where they are read (internal/mcp/oauth), and what the engine
+// says of the likeliest reason.
 const MaxGrantWords = 1 << 10
 
 // MaxGrantScopes bounds the scopes a grant record names, as a sign-in asks
 // for at most this many (internal/config's MaxMCPOAuthScopes).
 const MaxGrantScopes = 50
-
-// MaxGrantAccounts bounds the vendor accounts a grant record names, and
-// MaxGrantAccount each one. REASONED: a person's consent reaches the few
-// publisher accounts they hold, an agency's a few dozen; a vendor's account
-// ID is a short token.
-const (
-	MaxGrantAccounts = 100
-	MaxGrantAccount  = 128
-)
 
 // OAuthGrant is the public half of one OAuth grant.
 type OAuthGrant struct {
@@ -133,10 +124,6 @@ type OAuthGrant struct {
 	// recorded before it was kept.
 	Redirect string `json:"redirect,omitempty"`
 
-	// Accounts are the vendor accounts the grant reached when its product
-	// last looked, nil before it has.
-	Accounts []string `json:"accounts,omitempty"`
-
 	// By, ByKind and OperatorID are who signed in on Crewlet, as
 	// [SeatPause] records them, and At when.
 	By         string        `json:"by"`
@@ -153,9 +140,18 @@ type OAuthGrant struct {
 	// as it is used, until somebody revokes it.
 	Expiry *time.Time `json:"expiry,omitempty"`
 
+	// Rolls is that a renewal moved Expiry on, as a server does that ends a grant only
+	// once nobody has used it for so long.
+	Rolls bool `json:"rolls,omitempty"`
+
+	// Fixed is that nothing renews it: its server issued no refresh token, so what it did
+	// issue is good until Expiry, or for as long as the server takes it.
+	Fixed bool `json:"fixed,omitempty"`
+
 	// Failure is the authorization server's words for the renewal it last
 	// refused for good, bounded and redacted, and FailedAt when: "" while
 	// the grant renews. A failed grant is one a person signs in to again.
+	// THE WORDS ALONE: whoever shows them says that it is a refusal.
 	Failure  string     `json:"failure,omitempty"`
 	FailedAt *time.Time `json:"failed_at,omitempty"`
 
@@ -184,11 +180,6 @@ func (g OAuthGrant) Validate(f GrantFamily) error {
 	case len(g.Scopes) > MaxGrantScopes:
 		return fmt.Errorf("coord: an OAuth grant names %d scopes, more than the %d a record holds",
 			len(g.Scopes), MaxGrantScopes)
-	case len(g.Accounts) > MaxGrantAccounts:
-		return fmt.Errorf("coord: an OAuth grant names %d accounts, more than the %d a record holds",
-			len(g.Accounts), MaxGrantAccounts)
-	case slices.ContainsFunc(g.Accounts, func(a string) bool { return a == "" || len(a) > MaxGrantAccount }):
-		return fmt.Errorf("coord: an OAuth grant names an empty account, or one over %d bytes", MaxGrantAccount)
 	case len(g.Failure) > MaxGrantWords:
 		return fmt.Errorf("coord: an OAuth grant's failure is over %d bytes", MaxGrantWords)
 	case (g.Failure == "") != (g.FailedAt == nil):
@@ -228,13 +219,29 @@ const MaxGrantScopeBytes = 256
 
 // MaxOAuthGrantBytes bounds a grant's record as stored: every field at its
 // bound and every byte JSON may escape six-fold (four addresses, fifty
-// scopes, a hundred accounts and a failure), about 205 KiB. Every read of it
-// decides a renewal or a sign-in a person waits on, so it crosses a leaf's
-// link at the slowest pace in 8.2 s (ADR-0175).
-const MaxOAuthGrantBytes = 208 << 10
+// scopes and a failure), about 130 KiB. Every read of it decides a renewal or
+// a sign-in a person waits on, so it crosses a leaf's link at the slowest pace
+// in 5.2 s (ADR-0175).
+const MaxOAuthGrantBytes = 132 << 10
 
 // Failed reports whether the grant's last renewal was refused for good.
 func (g OAuthGrant) Failed() bool { return g.Failure != "" }
+
+// Ends is when the grant runs out, whatever the engine does, as it reads at now. False is
+// that it does not as far as anybody knows: its server named no such time, or moves it on
+// with each renewal. One of those that nobody renewed in time has ended like any other.
+func (g OAuthGrant) Ends(now time.Time) (time.Time, bool) {
+	if g.Expiry == nil || g.Rolls && now.Before(*g.Expiry) {
+		return time.Time{}, false
+	}
+	return *g.Expiry, true
+}
+
+// Ended reports whether the grant has run out by now.
+func (g OAuthGrant) Ended(now time.Time) bool {
+	end, ends := g.Ends(now)
+	return ends && !now.Before(end)
+}
 
 // serverOf recovers the entry from a key of class, reporting false for a key
 // of another class or one this grammar did not write.

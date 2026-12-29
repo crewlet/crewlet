@@ -158,6 +158,8 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 		out.Grant = "On"
 	}
 	switch {
+	case la.Identity != nil && la.Identity.Choice && la.Identity.Mode == IdentityCompany && want.Enabled:
+		out.Holds = "The company's account"
 	case !have.Exists:
 		out.Holds = "No account yet"
 	case len(offer.Permissions) > 0:
@@ -189,13 +191,11 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 // own words: that the vendor refused the last sync, whose own words stay in
 // view.Refusal (a reader hands them to a model only fenced as the vendor's);
 // an entry its scope names that the company's connection does not list (an
-// app missing from the developer account); or what the seat's own identity's
-// last check found (not added to an entry, a role short of the level, a
-// sign-in the vendor refuses). "" for a lane in sync, off, or that a sync is
-// still taking.
+// account missing from the business); or that the seat's own account isn't
+// ready. "" for a lane in sync, off, or that a sync is still taking.
 func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 	switch view.Status {
-	case StatusRefused, StatusNeedsYou, StatusPreparing, StatusRoleUnchecked, StatusChangedAtVendor:
+	case StatusRefused, StatusNeedsYou, StatusChangedAtVendor:
 	default:
 		return ""
 	}
@@ -221,10 +221,7 @@ func reasonOf(la LaneAnswer, offer Options, view LaneView) string {
 				view.Integration + ", so " + view.Name + " cannot reach " + it + " there."
 		}
 	}
-	if id := la.Identity; id != nil && id.Offered {
-		if id.Problem != nil && id.Problem.Body != "" {
-			return id.Problem.Body
-		}
+	if id := la.Identity; id != nil && id.Holds == HoldsNone {
 		return id.Said
 	}
 	if view.Refusal != "" {

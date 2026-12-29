@@ -518,7 +518,7 @@ a roll:
   build admits a newer run's box by its colleague's ceiling and ignores the carrier until it
   upgrades ([ADR-0093](0093-a-box-reaches-git-with-its-runs-credential.md)'s amendment).
 
-**The edges.** A vendor's surface (Slack, Jira, GitHub, GitLab, Confluence) carries no requester:
+**The edges.** A vendor's surface (Jira, Confluence, an installed module's app) carries no requester:
 the agent writes through the vendor's MCP server and the wake comes back by webhook with no field of
 the engine's, so the turn it wakes works for the writing seat. A company that wants the bound to
 hold keeps agent-to-agent work on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and

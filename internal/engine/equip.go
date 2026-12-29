@@ -85,9 +85,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// AND THE SSH TOOLS, the same way: registered for every seat, offered
 	// only to a seat whose SSH access grants them ([Company.withheldFrom]).
 	deps.SSH = SSHToolDeps(e)
-	// AND THE GROWTH TOOLS, each product's catalog: registered for every
-	// seat, offered only to a seat whose growth lane allows each tool's class.
-	deps.Growth = GrowthToolDeps(e)
 	// AND THE ATLAS TOOLS, on the same deps the operator catalogue builds
 	// per call: a seat reads the atlas within whoever woke its turn.
 	deps.Atlas = AtlasToolDeps(e)
@@ -110,6 +107,8 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	deps.Sessions = e.sessionDeps(c)
 	// AND ITS OWN FOLLOW-UPS, on the company's clock (ADR-0212).
 	deps.FollowUps = FollowUpToolDeps(e)
+	// AND ITS OWN EMAIL, where this epoch has email on: see [Engine.emailToolDeps].
+	deps.Email = e.emailToolDeps(c)
 	if _, err := builtin.Register(c.Tools, deps); err != nil {
 		return err
 	}

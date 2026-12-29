@@ -435,12 +435,12 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			// PAST THE GATE RESERVE: a gate record is admitted into room
 			// kept above the ordinary writes' ceiling, so `log_full` here
 			// means even that is spent, which no retry refills.
-			return only(statelog.GateSetCapacity, fmt.Sprintf("%s is full to its "+
+			return only(statelog.GateMoreRoom, fmt.Sprintf("%s is full to its "+
 				"broker ceiling, past even the reserve kept there for gate records: "+
-				"raise its ceiling, which is the only thing that makes room for it. "+
-				"Then the same gesture under the same operation id finishes it, where "+
-				"a fresh one would write every log that already holds the record "+
-				"again", d.Stream))
+				"raise its ceiling, the whole fleet's `%s`, which is the only thing that "+
+				"makes room for it. Then the same gesture under the same operation id "+
+				"finishes it, where a fresh one would write every log that already holds "+
+				"the record again", d.Stream, ceilingSetting(d.Stream)))
 		case statelog.ReasonSuperseded:
 			return only(statelog.GateNewGesture, "a later gate record has undone "+
 				"this operation's since: start a new gesture, under a fresh operation "+
@@ -582,6 +582,10 @@ type NodeGate struct {
 	seen         func(ctx context.Context, nodeID string) (statelog.NodeSeen, error)
 	readmissible func(ctx context.Context, nodeID string) error
 
+	// staysOut is whether somebody removed a node ([Engine.staysOut]), which then takes having it back, and not only
+	// being counted again.
+	staysOut func(ctx context.Context, nodeID string) error
+
 	// publishing refuses a gesture on a node whose mode appends nothing
 	// ([ErrNotPublishing]) — asked FIRST, before anything is judged, since
 	// no judgement could make the write allowed.
@@ -680,11 +684,12 @@ func domainOpID(gesture string, readmit bool, domain, node string) string {
 // its [registration.NewGate]): an eviction would otherwise lift every pin but
 // that one. BUILT ONCE: a data node runs every log in the register from boot,
 // and none starts or stops while it runs.
-func newNodeGate(s *stateLog,
-	seen func(ctx context.Context, nodeID string) (statelog.NodeSeen, error)) (*NodeGate, error) {
+func newNodeGate(s *stateLog, seen func(ctx context.Context, nodeID string) (statelog.NodeSeen, error),
+	staysOut func(ctx context.Context, nodeID string) error) (*NodeGate, error) {
 
 	g := &NodeGate{
 		seen:         seen,
+		staysOut:     staysOut,
 		readmissible: s.Readmissible,
 		publishing:   s.appends,
 	}
@@ -786,6 +791,9 @@ func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, er
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
 	defer cancel()
+	if err := g.staysOut(judge, req.Node); err != nil {
+		return GateResult{}, fmt.Errorf("engine: readmit node %s: %w", req.Node, err)
+	}
 	if err := g.readmissible(judge, req.Node); err != nil {
 		return GateResult{}, fmt.Errorf("engine: readmit node %s: %w", req.Node, err)
 	}

@@ -12,10 +12,10 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
-// advisoryCompanyDoc applies cleanly and raises two advisories: one about a
-// seat (a human seat with no account on the declared Slack workspace) and one about no seat (a day ceiling the week ceiling makes
-// unable to refuse a turn). Its dangling `manages:` entry is a warning of
-// another kind and must not be logged as an advisory.
+// advisoryCompanyDoc applies cleanly and raises two advisories: one about no seat
+// (a day ceiling the week ceiling makes unable to refuse a turn) and one about a
+// seat (a schedule that fires every hour). Its dangling `manages:` entry is a
+// warning of another kind and must not be logged as an advisory.
 const advisoryCompanyDoc = `
 name: Acme
 providers:
@@ -26,8 +26,6 @@ providers:
 token_budget:
   day: 20000000
   week: 10000000
-integrations:
-  slack: {}
 roles:
   - name: Founder
     handle: founder
@@ -39,6 +37,8 @@ roles:
     # case is about.
     health_tools: true
     manages: [nobody]
+    schedules:
+      - {name: watch, cron: "0 * * * *", task: See whether anything is late}
 `
 
 // advisoryRefusedDoc is the same company naming its model through a variable
@@ -105,7 +105,7 @@ func wantAdvisories(warnings []config.Warning, revision string, epoch int64) []a
 // advisories: the dangling `manages:` entry is org_dangling_reference's.
 //
 // Mutation: log [config.Company.Warnings] instead and the dangling reference
-// joins the lines; drop the seat and the first line's key goes missing; move
+// joins the lines; drop the seat and the second line's key goes missing; move
 // the call off the success branch and the refused revision adds lines.
 func TestCompanyAdvisoriesAreLoggedOncePerAppliedEpoch(t *testing.T) {
 	t.Parallel()
@@ -117,7 +117,7 @@ func TestCompanyAdvisoriesAreLoggedOncePerAppliedEpoch(t *testing.T) {
 	})
 
 	// THE FIXTURE'S OWN SUBJECT, named so the case cannot pass on a
-	// document that raises nothing: an advisory about a seat, one about no
+	// document that raises nothing: an advisory about no seat, one about a
 	// seat, and a dangling reference that is not an advisory.
 	company := parsedCompany(t, advisoryCompanyDoc)
 	warnings := company.AdvisoryWarnings()
@@ -127,7 +127,7 @@ func TestCompanyAdvisoriesAreLoggedOncePerAppliedEpoch(t *testing.T) {
 			out = append(out, w.Path+"@"+w.Seat)
 		}
 		return out
-	}(); !slices.Equal(paths, []string{"roles[0].contact@founder", "token_budget.day@"}) {
+	}(); !slices.Equal(paths, []string{"token_budget.day@", "roles[1].schedules[0].cron@ceo"}) {
 		t.Fatalf("the fixture raises advisories %v, not the two this case is about", paths)
 	}
 	if len(company.ReferenceWarnings()) == 0 {

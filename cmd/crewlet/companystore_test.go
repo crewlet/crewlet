@@ -82,8 +82,8 @@ func companyAt(t *testing.T, doc, vendor string) string {
 }
 
 // readerCompanyDoc is a company every reader of the company has work in: a
-// seat with a Jira token and a Slack app, a Jira and a Confluence block, each
-// signing secret a whole ${VAR}, every vendor at VENDOR.
+// seat with a Jira token, a Jira and a Confluence block, each signing secret a
+// whole ${VAR}, every vendor at VENDOR.
 const readerCompanyDoc = `
 name: Nimbus
 providers:
@@ -109,11 +109,6 @@ roles:
     mcp_env:
       jira:
         JIRA_API_TOKEN: "${JIRA_TOKEN_CEO}"
-    integrations:
-      slack:
-        enabled: false
-        bot_token: "${SLACK_BOT_TOKEN_CEO}"
-        signing_secret: "${SLACK_SIGNING_SECRET_CEO}"
 `
 
 // harnessCompanyFile is a company whose one entry, "sub", names no credential
@@ -193,10 +188,8 @@ type readerRun struct {
 
 // readersOfTheCompany is every command that reads the company's stored values:
 // each vendor command that resolves the company, its -dry-run where that dry
-// run resolves values, the command's flag for a fresh value, a real `slack
-// provision` whatever its sink — `-secret-store` reads the seats' tokens back,
-// and `-print` asks which of its names the store holds, which it outranks —
-// and the four llm reports.
+// run resolves values, the command's flag for a fresh value, and the four llm
+// reports.
 func readersOfTheCompany() []readerRun {
 	vendorRun := func(name string, extra ...string) readerRun {
 		fields := strings.Fields(name)
@@ -204,17 +197,6 @@ func readersOfTheCompany() []readerRun {
 			args: func(t *testing.T, cfg, vendor string) ([]string, *harness.Provider) {
 				company := companyAt(t, readerCompanyDoc, vendor)
 				args := append(slices.Clone(fields), company)
-				switch fields[0] {
-				case "confluence":
-					if fields[1] == "import" {
-						dir := t.TempDir()
-						if err := os.WriteFile(filepath.Join(dir, "page.md"),
-							[]byte("# A page\n\nBody.\n"), 0o600); err != nil {
-							t.Fatal(err)
-						}
-						args = append(args, dir)
-					}
-				}
 				args = append(args, extra...)
 				return append(args, "-config", cfg), nil
 			}}
@@ -235,8 +217,6 @@ func readersOfTheCompany() []readerRun {
 		vendorRun("confluence provision", sink, public),
 		vendorRun("confluence provision", "-dry-run"),
 		vendorRun("confluence provision", sink, public, "-recreate-webhooks"),
-		vendorRun("confluence import"),
-		vendorRun("confluence resync"),
 		llmRun("list"),
 		llmRun("status"),
 		llmRun("export"),
@@ -287,38 +267,6 @@ func TestAClusterMemberWithItsEngineStoppedRefusesEveryReaderOfTheCompany(t *tes
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(cfg), "stream")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a broker was started on the member's store directory: %v", err)
-	}
-}
-
-// A RUN THAT READS NO STORED VALUE DECIDES NO ROUTE, and so runs where every
-// route is refused (a cluster member with its engine stopped): a dry run that
-// resolves nothing, and a plan with nothing in it. Refusing them would refuse
-// a question the store has no part in, and routing them on a solo node would
-// start its broker for a store nothing reads.
-//
-// Mutation: route before the empty-plan or dry-run return, and these go red.
-func TestARunThatReadsNoStoredValueDecidesNoRoute(t *testing.T) {
-	t.Parallel()
-	cfg := clusterMemberConfig(t)
-	vendor := untouchedVendor(t)
-	company := companyAt(t, readerCompanyDoc, vendor)
-	empty := companyAt(t, "name: Nimbus\nintegrations:\n"+
-		"  confluence:\n    url: VENDOR\n    email: ops@example.com\n"+
-		"    token: t\n    webhook_secret: \"${CONFLUENCE_WEBHOOK_SECRET}\"\nroles:\n"+
-		"  - name: CEO\n    handle: ceo\n", vendor)
-	for _, args := range [][]string{
-		{"confluence", "import", company, t.TempDir(), "-dry-run"},
-		{"confluence", "import", empty, t.TempDir()},
-	} {
-		t.Run(strings.Join(args[:2], " ")+" "+strings.Join(args[3:], " "), func(t *testing.T) {
-			out, errs, err := cli(t, append(args, "-config", cfg)...)
-			if err != nil {
-				t.Fatalf("a run that reads no stored value was refused: %v\n%s%s", err, out, errs)
-			}
-			if strings.Contains(out, "resolving ${VAR}") {
-				t.Errorf("a run that reads no stored value decided a route:\n%s", out)
-			}
-		})
 	}
 }
 

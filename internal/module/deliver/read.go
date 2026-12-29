@@ -3,6 +3,7 @@ package deliver
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/codehost"
@@ -35,10 +36,14 @@ type Reading struct {
 	Text   string
 	Writer string
 
+	// Comment is what a comment is on, and nil for an event that is none.
+	Comment *Comment
+
 	// Work is the item it is about, zero where the message names none.
 	Work WorkItem
 
 	Facts  []Fact
+	Commit string
 	Answer *Answer
 
 	doc module.Doc
@@ -100,6 +105,13 @@ type Fact struct {
 	Value string
 }
 
+// Comment is the part of its thing that a comment is on, empty for the whole, and whether it is
+// on one that the message doesn't name.
+type Comment struct {
+	Part    string
+	Unnamed bool
+}
+
 // Answer is the module's tool that answers here, and the arguments the message
 // has a value for.
 type Answer struct {
@@ -128,12 +140,15 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 	r := Reading{
 		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
 		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
-		doc: d,
+		Commit: says(e.Commit), doc: d,
 	}
 	if e.Chat != nil {
 		if r.Chat = placeOf(e.Chat, says); r.Chat != nil {
 			r.About = r.Chat.Conversation()
 		}
+	}
+	if c := e.Comment; c != nil {
+		r.Comment = &Comment{Part: says(c.Part), Unnamed: len(c.Unnamed) > 0 && c.Unnamed.Holds(d)}
 	}
 	// BY ITS ID OR NOT AT ALL: a move or a rename changes a key, and one item would
 	// be charged as two.
@@ -185,6 +200,31 @@ func (r Reading) Settled() (codehost.Settled, bool) {
 		at = r.At
 	}
 	return codehost.Settled{Address: address, State: codehost.State(s.State), At: at}, ok
+}
+
+// Page is the page of the company's wiki that the delivery says is another than it was, with
+// the key of its space where it says that, and false for one that says so of none.
+func (r Reading) Page() (id, space string, ok bool) {
+	w := r.Event.Tells.Page
+	if w == nil {
+		return "", "", false
+	}
+	id, ok = w.ID.Read(r.doc)
+	space, _ = w.Space.Read(r.doc)
+	return id, space, ok && id != ""
+}
+
+// In reports whether the event is about the space of that key: it says so of the page it
+// tells of, or wakes whoever has that space.
+func (r Reading) In(space string) bool {
+	if space == "" {
+		return false
+	}
+	is := func(key string) bool { return strings.EqualFold(strings.TrimSpace(key), space) }
+	if _, of, told := r.Page(); told && is(of) {
+		return true
+	}
+	return slices.ContainsFunc(r.Event.For, func(a module.Audience) bool { return slices.ContainsFunc(a.Space.All(r.doc), is) })
 }
 
 // ID is what tells d from a repeat of itself, and empty where it does not say.

@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
@@ -54,7 +53,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/gitlet/readaudit"
 	"github.com/crewlet/crewlet/internal/googleauth"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -119,10 +117,9 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// googleIssuer holds the access tokens issued to agents' Google
-	// accounts, the cloud identity's and the growth identity's, one per
-	// account and scope set, in memory only. See googlecloudtoken.go and
-	// googlegrowth.go.
+	// googleIssuer holds the access tokens issued to agents' Google Cloud
+	// accounts, one per account and scope set, in memory only. See
+	// googlecloudtoken.go.
 	googleIssuer googleauth.SeatIssuer
 	// issuers replaces the integrations that issue seat credentials, for a
 	// test of their shared contract; nil is the build's ([Engine.seatIssuers]).
@@ -228,7 +225,7 @@ type Engine struct {
 	searching atomic.Int64
 
 	// mode is what this node started for, and incarnation is this PROCESS's
-	// identity: the facts the capacity window's handshake and barrier use.
+	// identity: what its admission is written by (maintenance_mode.go).
 	mode        statelog.MaintenanceMode
 	incarnation string
 
@@ -448,10 +445,6 @@ type Engine struct {
 	// runner rows and infra summary, beside its presence (nodestatusrecord.go).
 	statusRecords statusRecords
 
-	// growthSignals is what this node's growth products met at their vendors,
-	// published on its status record ([Engine.GrowthSignals]).
-	growthSignals atomic.Pointer[growth.Signals]
-
 	// machine is this node's meter of the machine it runs on (machine.go),
 	// published on its status record.
 	machine machineMeter
@@ -572,17 +565,13 @@ type Engine struct {
 
 	// stopOnce makes the teardown [Engine.Stop] runs after the drain run once:
 	// every step runs against what the first closed, so a repeat warned that
-	// the admission could not be withdrawn (telling an operator to exclude a
-	// node already removed) and announced `engine_stopped` twice.
+	// the admission could not be withdrawn and announced `engine_stopped` twice.
 	stopOnce sync.Once
 
 	// sshRunner runs the SSH tools' commands, holding each turn's read
 	// certificate in memory until it ends ([Engine.sshRun]).
 	sshRunnerOnce sync.Once
-	// growthOnce makes the growth products once ([Engine.growthProducts]).
-	growthOnce sync.Once
-	growth     []builtin.GrowthProduct
-	sshRunner  *sshint.Runner
+	sshRunner     *sshint.Runner
 
 	// batch is the inbox coalescing window and cap, shared with every seat
 	// attachment here. ONE VALUE on the engine, mutated in place:
@@ -647,9 +636,10 @@ type Engine struct {
 	sizedByTheMachine string
 
 	// gitMemory is how nodememory.Declare, on the context New was given, has
-	// the git pool read the node's memory, kept likewise: its lanes and the
-	// code cache's background work are sized by it ([Engine.buildGitletHost]);
-	// nil reads the node's own, which a test binary refuses
+	// this node read its memory, kept likewise: its lines are sized by it
+	// ([Engine.readMemory]), and so are the git pool's lanes and the code
+	// cache's background work ([Engine.buildGitletHost]); nil reads the node's
+	// own, which a test binary refuses for Gitlet
 	// ([Engine.undeclaredCodeCache]).
 	gitMemory nodememory.Reader
 
@@ -1049,14 +1039,6 @@ type Engine struct {
 	mcpShared []mcpOutcome
 	mcpSeats  map[string][]mcpOutcome
 
-	// hooks caches the webhook verification material for the company it was
-	// assembled from; see [Engine.WebhookSecrets] for the keying and why lazy.
-	hooks struct {
-		mu       sync.Mutex
-		built    *Company
-		material webhooks.Secrets
-	}
-
 	// cloudIDs reads the cloud id of a Cloud site the company names by url,
 	// once per process, for the Forge route, the passes and setup. The
 	// integrations answer reads the passes' shared findings instead.
@@ -1204,6 +1186,16 @@ type Engine struct {
 	// machineHistory keeps what every node's machine did, where this node holds that
 	// duty ([Engine.startMachineHistory]): nil on a node that may not.
 	machineHistory *machineHistory
+
+	// fleetSettings has the streams come to what the whole fleet is to have, where this node
+	// holds that duty ([Engine.startFleetSettings]), and fleetSettingsRaised is what the
+	// alarms go by of it, there from the start.
+	fleetSettings       *fleetSettingsDuty
+	fleetSettingsRaised fleetSettingsRaises
+
+	// nodeRemovals sees to the nodes that somebody removes, or has back, where this node holds that
+	// duty ([Engine.startNodeRemovals]).
+	nodeRemovals *nodeRemovalsDuty
 
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
@@ -1473,8 +1465,8 @@ type Options struct {
 	// revision stamped NOW would ([Engine.applyChart]).
 	ActivatedAt time.Time
 
-	// Mode is what this node starts for: normal, or one of the two maintenance
-	// modes a capacity change restarts the fleet into. A run's property, never
+	// Mode is what this node starts for: normal, or maintenance, which moving the
+	// company's files restarts the fleet into. A run's property, never
 	// read from Tier A: a file carrying it would leave a node that came back
 	// after an unrelated restart still refusing to publish. Empty is normal.
 	Mode statelog.MaintenanceMode
@@ -1644,6 +1636,10 @@ type Options struct {
 	// turns ([collectorPoll]), nil for [sleep], so a case can see each turn end
 	// and ask for the next.
 	collectorWait func(context.Context, time.Duration)
+
+	// email has a case put stand-ins into the node's part in the company's email
+	// ([emailPart]), right before the first of it runs. Nil puts none there.
+	email func(*Engine)
 
 	// cacheDisk is what sizing the code cache reads of this node's disk in
 	// place of the disk itself ([Engine.cacheVolume]), nil for the disk, so a
@@ -1904,8 +1900,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 
 	// The mode and the incarnation, resolved once. An unset mode is normal. The
-	// incarnation is minted here, not at the lease, because the capacity
-	// barrier compares it and a second mint would be a second identity for one
+	// incarnation is minted here, not at the lease, because the node's
+	// admission carries it and a second mint would be a second identity for one
 	// process; it owns every lease this process holds for itself (the seat
 	// host's presence, seats and duties). The node id is resolved once too, so
 	// two copies cannot disagree about what this node is called.
@@ -2331,17 +2327,15 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		return nil, err
 	}
 
-	// The admission handshake, before any publisher; the earliest it can run,
-	// needing only the coordination backend. A node in a maintenance mode skips
-	// it and acknowledges instead: it is offering the evidence the capacity
-	// barrier is established from, and first retires the admission a previous
-	// process left (maintenance_mode.go).
+	// The node's admission, before any publisher; the earliest it can be
+	// written, needing only the coordination backend. A node in maintenance mode
+	// writes none and withdraws the one a previous process left (maintenance_mode.go).
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.handshake(ctx, maintenanceStreams()); err != nil {
+	if err := e.handshake(ctx); err != nil {
 		return nil, err
 	}
 
-	// Serving before any seat, in every mode: a node restarted into a
+	// Serving before any seat, in every mode: a node restarted into
 	// maintenance mode still answers reads; its writers are what
 	// [Engine.estateBackend] withholds.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
@@ -2356,7 +2350,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	}
 	// And the broker's membership, on a member, in every mode: any member may
 	// answer a leaf's read of the metadata group or carry an operator's removal
-	// of a gone member, and a fleet restarted into a maintenance mode is when an
+	// of a gone member, and a fleet restarted into maintenance mode is when an
 	// operator looks at who its broker still counts.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
 	if err := e.serveFleetBroker(ctx); err != nil {
@@ -2402,9 +2396,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	} else {
 		e.startRoutedDirectory(ctx)
 	}
-	// After the logs, so a raise of the bucket is weighed against every
-	// reservation they hold and never takes one a log being created needed.
-	e.raiseObjectsAtBoot(ctx, opts.Bootstrap, process)
 	// The boundary: above is what this node holds, recovered; below is what its
 	// company configures ([Options.Recovered]). Logged because a deployment
 	// sizes its startup probe by the time from the process's first line to this
@@ -2709,8 +2700,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 				"feed, no object repair or collection and no write routes")
 		// The engine is the caller's from here, so the guard stands down and
 		// [Engine.Stop] ends it. This return is a success: a maintenance node
-		// unwinding itself would take down the posture the capacity barrier
-		// waits to read.
+		// unwinding itself would take down what the files' move is made from.
 		booted = true
 		return e, nil
 	}
@@ -2745,6 +2735,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
 	// What this node does of the company's email, which is nothing while it has none.
+	if opts.email != nil {
+		opts.email(e)
+	}
 	e.startEmail(ctx)
 	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)
@@ -2803,10 +2796,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// are [Engine.Start]'s, after the host runs ([Engine.startBudgetReports]).
 	e.startNativeDuties(ctx)
 	// And the object store's collector, behind the same gate: each pass pins the
-	// estate with a barrier, which a capacity window refuses.
+	// estate with a barrier, and deletes files a move may be copying.
 	e.startNativeCollector(ctx)
 	// And the refill of a broker copy that lost messages, behind it too.
 	e.startCopyRefills(ctx)
+	// And what the whole fleet has one value of, whose holder writes its record.
+	e.startFleetSettings(ctx)
+	// And whoever is to go from the fleet for good, whose holder has the state logs count it no more.
+	e.startNodeRemovals(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -3559,6 +3556,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopWatchDuty()
 	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
 	e.stopMachineHistory()
+	e.stopFleetSettings()
+	e.stopNodeRemovals()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache
@@ -3646,19 +3645,19 @@ func (e *Engine) teardown(ctx context.Context) {
 	// A check this node runs ends saying the node stopped, likewise.
 	e.stopModelChecks()
 	// After the drain and every loop that publishes, which is what the admission
-	// says: the key means "this process may be publishing" and keeps a capacity
-	// coordinator from taking its exclusion while this node runs
-	// (statelog.AdmissionBlocks). Every loop above that appends to a log
+	// says: the key means "this process may be publishing" and keeps the files'
+	// move from its last pass while this node runs
+	// ([Engine.stillStoring]). Every loop above that appends to a log
 	// (usage, trim, identity duties, code retention, the code.repos reconcile,
 	// the collector's barriers, the trash reaper, Gitlet's syncs and proposals,
 	// the committer, routed writes) stops before it is withdrawn;
-	// withdrawing while a seat finished a turn or a duty published would tell a
-	// coordinator the opposite of the truth.
+	// withdrawing while a seat finished a turn or a duty published would tell the
+	// move the opposite of the truth.
 	e.stopSuperseding()
 	if err := e.withdraw(ctx); err != nil {
 		log.WarnContext(ctx, "admission_not_withdrawn", "err", err,
-			"detail", "a capacity operation will see this node as a possible "+
-				"publisher until it boots again or an operator excludes it")
+			"detail", "until a process of this node starts again, moving the company's files to another "+
+				"store takes it for one that may still write, and doesn't finish")
 	}
 	e.stopIntegrations()
 	e.mintFindings.stop()

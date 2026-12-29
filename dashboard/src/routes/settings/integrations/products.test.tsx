@@ -12,6 +12,7 @@ import {
   stubEngine,
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
+import type { SetupToolState } from "~/protocol/index.ts";
 import { Integrations } from "./Directory.tsx";
 import { DESK, SUITE, connectedAs, deskAccess, deskSetup, suiteSetup } from "./moduleFixtures.ts";
 
@@ -26,11 +27,26 @@ function Routed() {
   return <Integrations kind={path[2]} module={path[3]} />;
 }
 
+/** The product as the engine lists it before anybody connected it, `base` set up. */
+function offer(base: string): SetupToolState {
+  const first = {
+    id: "base",
+    title: "Set up Acme Suite first",
+    where: "Crewlet",
+    text: [{ text: "Acme Mail works with what Acme Suite is set up with." }],
+    needs: base,
+    needs_name: "Acme Suite",
+    connected: true,
+    done: true,
+  };
+  return { ...suiteSetup("suite_mail", base, false), prepare: [first] };
+}
+
 /** Opens `hash` with a connection under each key of `connected`, which says what it rests on. */
 async function open(
   hash: string,
   connected: Readonly<Record<string, string>>,
-  { unfinished = [] }: { unfinished?: readonly string[] } = {},
+  { unfinished = [], offered = false }: { unfinished?: readonly string[]; offered?: boolean } = {},
 ): Promise<EngineCall[]> {
   const keys = Object.keys(connected);
   const calls = stubEngine((call) => {
@@ -42,9 +58,10 @@ async function open(
     if (path === "/setup/integrations") {
       const tools = keys.map((key) => ({
         ...suiteSetup(key, connected[key]!, true),
-        ...(unfinished.includes(key) ? { satisfied: false, form_complete: false } : {}),
+        ...(unfinished.includes(key) ? { satisfied: false } : {}),
       }));
-      return engineAnswer({ tools: [...tools, deskSetup("desk", false)], external_url: null }, 200);
+      const others = [deskSetup("desk", false), ...(offered ? [offer(keys[0]!)] : [])];
+      return engineAnswer({ tools: [...tools, ...others], external_url: null }, 200);
     }
     if (path?.endsWith("/access")) return engineAnswer(deskAccess("suite", {}), 200);
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
@@ -107,6 +124,29 @@ test("a product is connected from the page of the connection it rests on", async
   await waitFor(() =>
     expect(location.hash).toBe(`${PAGE}suite_mail?base=suite&product=suite_mail&tab=settings`),
   );
+});
+
+// ASK CREWLET'S LINKS SAY ITS NAME ALONE, which is enough: the engine lists it with what it
+// rests on. Mutation: ask for another name because the list has this one.
+test("a product nobody connected has its form under its name alone", async () => {
+  const calls = await open(`${PAGE}suite_mail?edit=settings`, { suite: "" }, { offered: true });
+  expect(await screen.findByRole("heading", { name: "Acme Mail" })).toBeTruthy();
+  // WHAT IT RESTS ON IS SET UP, so nothing is left to say of it.
+  expect(screen.queryByText(/Set up Acme Suite first/)).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+  await waitFor(() =>
+    expect(calls.find((c) => c.path.includes("/inputs"))?.body).toMatchObject({
+      values: { "connection.base": "suite", "connection.product": "suite_mail" },
+    }),
+  );
+});
+
+test("one the engine lists is connected under its own name, and no other is asked for", async () => {
+  await open(PRODUCTS, { suite: "" }, { offered: true });
+  const line = within(await listed()).getByRole("listitem");
+  fireEvent.click(within(line).getByRole("button", { name: "Connect Acme Mail" }));
+  await waitFor(() => expect(location.hash).toContain(`${PAGE}suite_mail?base=suite`));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("a form that is put away leads back to the products", async () => {

@@ -206,14 +206,19 @@ type backend struct {
 	onStat   func(ctx context.Context, name string, nth int) error
 	onDelete func(ctx context.Context, name string) error
 	// clockErr is what a read of the store's clock answers, when set: a
-	// gateway whose answer carried no Date, a leader that did not answer.
+	// gateway whose answer carried no Date, a leader that did not answer; and
+	// onClock is called as it is read.
 	clockErr error
+	onClock  func()
 }
 
 func (b *backend) Clock(ctx context.Context) (time.Time, error) {
 	b.mu.Lock()
-	failure := b.clockErr
+	failure, hook := b.clockErr, b.onClock
 	b.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if failure != nil {
 		return time.Time{}, failure
 	}

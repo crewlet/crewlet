@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -87,10 +88,6 @@ type Deps struct {
 	// whose role carries the grant, as Health is. See ssh.go.
 	SSH SSHDeps
 
-	// Growth is the growth integrations' products (ADR-0170): each lists its
-	// tools in its catalog.
-	Growth GrowthDeps
-
 	// Atlas is the atlas tools': the company's atlas, read as the seat within
 	// whoever woke its turn (ADR-0109), a private address only within its own
 	// reach. The zero value omits them. See atlas.go.
@@ -120,14 +117,17 @@ type Deps struct {
 	// and cancelled by the seat itself. The zero value omits the three.
 	FollowUps FollowUpDeps
 
+	// Email is the seat's own email: answered, read and closed by the seat it was written to.
+	// The zero value omits the three.
+	Email EmailDeps
+
 	// Withdraw is withdraw_ask's resolver and run desk (ADR-0111); its tracker
 	// reads and writes are [Deps.Work]'s, set by [Register].
 	Withdraw WithdrawDeps
 
-	// Chat is Chatlet. Every half nil omits all nine tools, as a company on
-	// Slack has: there the vendor's own MCP server is the
-	// colleague surface, and `post_message` would answer into a room nobody
-	// reads.
+	// Chat is Chatlet. Every half nil omits all nine tools, as a company on a
+	// vendor's chat has: there the module's tools are the colleague surface,
+	// and `post_message` would answer into a room nobody reads.
 	Chat ChatDeps
 
 	// Authorize decides whether the party behind a call may make it.
@@ -283,7 +283,7 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		atlasCandidates(atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}),
 		atlasAgentCandidates(deps.AtlasRecord,
 			atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}),
-		releaseCandidates(release), delegatedCandidates(delegatedDeps), growthCandidates(deps.Growth))
+		releaseCandidates(release), delegatedCandidates(delegatedDeps), emailCandidates(deps.Email))
 
 	var names []string
 	for _, c := range candidates {
@@ -324,6 +324,10 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 			// AND A COMMENT OR A RESOLVE ANSWERS ON THE ARTIFACT, where the
 			// person whose comment woke the turn reads it.
 			opts = append(opts, tools.DeliversTo(artifactsdomain.Source))
+		case c.tool.Name() == SendEmailTool, c.tool.Name() == CloseEmailTool:
+			// WHOEVER WROTE IS ANSWERED BY EMAIL ALONE, and by a word that no answer is
+			// needed as well: it ends the promise that the engine gave them.
+			opts = append(opts, tools.DeliversTo(types.EmailSource))
 		}
 		// THE GATE WRAPS EVERY ONE, here rather than in each tool
 		// ([Deps.Authorize]), so a new tool cannot ship ungated.
@@ -357,9 +361,6 @@ type candidate struct {
 // and no read), so a write somebody else reads says `OpenWorld: mcp.Yes` and
 // a write to private state only (a seat's or a person's own) says No.
 func annotationsFor(name string) tools.Annotations {
-	if a, ok := growthAnnotations(name); ok {
-		return a
-	}
 	if a, ok := artifactAnnotations(name); ok {
 		return a
 	}
@@ -389,7 +390,7 @@ func annotationsFor(name string) tools.Annotations {
 	}
 	switch name {
 	case LookupColleagueTool, LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
-		AtlasTraceTool, ListFollowUpsTool:
+		AtlasTraceTool, ListFollowUpsTool, ReadEmailTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
@@ -611,6 +612,19 @@ func annotationsFor(name string) tools.Annotations {
 		// next launch, and nothing restores them. Idempotent: a second reset
 		// drops nothing more. Closed-world: only the seat's next launch reads it.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
+			Idempotent: mcp.Yes, OpenWorld: mcp.No}
+	case SendEmailTool:
+		// Somebody outside the company reads it. Not idempotent, since a call with other
+		// words is another answer.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
+	case SignUpEmailTool:
+		// Nothing leaves, and a second call waits for one more email: it takes what came, so it
+		// is no read, and not idempotent. Closed-world: only the agent sees it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
+	case CloseEmailTool:
+		// Nothing leaves, and a second call finds nothing to close. Closed-world: whoever
+		// wrote hears nothing of it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
 	case ScheduleFollowUpTool:
 		// It writes the seat's own later turn: not destructive, and

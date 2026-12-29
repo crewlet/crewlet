@@ -37,23 +37,22 @@ type moduleRig struct {
 	follows error // what reading who follows fails with
 	counter error // what counting fails with
 	claims  error // what claiming fails with
+	now     time.Time
+	joined  []string // whom each write of a follow was for, in order
 	sent    int
 }
 
-func (m *moduleRig) Follow(ctx context.Context, backend, seat, channel, thread string, at time.Time,
+func (m *moduleRig) Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
 	choose func(string, bool) string) (string, error) {
-	return m.coord.Follow(ctx, backend, seat, channel, thread, at, choose)
+	m.joined = append(m.joined, seat)
+	return m.coord.Follow(ctx, backend, seat, channel, thread, at, until, choose)
 }
 
-func (m *moduleRig) Following(ctx context.Context, backend, seat, channel, thread string) (string, bool, error) {
-	return m.coord.Following(ctx, backend, seat, channel, thread)
-}
-
-func (m *moduleRig) Followers(ctx context.Context, backend, channel, thread string) (map[string]string, error) {
+func (m *moduleRig) Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error) {
 	if m.follows != nil {
 		return nil, m.follows
 	}
-	return m.coord.Followers(ctx, backend, channel, thread)
+	return m.coord.Followers(ctx, backend, channel, thread, at)
 }
 
 func (m *moduleRig) Allow(ctx context.Context, bucket string, limit int, window time.Duration, now time.Time) (bool, error) {
@@ -103,13 +102,13 @@ func moduleRigOf(t *testing.T, o *org.Organization, name string, file []byte) *m
 	}
 	o.PeopleApps = map[string]org.PeopleApp{name: {Title: d.Title, IgnoreCase: d.People.IgnoreCase}}
 	o.Normalize()
-	m := &moduleRig{name: name, coord: coordmemory.NewFleet()}
+	m := &moduleRig{name: name, coord: coordmemory.NewFleet(), now: t0}
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
 		Connection: name, Definition: d, Follows: m, Counter: m, Claims: m, Org: o,
 		Setting: func(_ context.Context, place string) (string, bool, error) {
 			return "engineering-lead", place == "company.triage", m.setting
 		},
-		Now: func() time.Time { return t0 },
+		Now: func() time.Time { return m.now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -371,6 +370,56 @@ func TestAFileDecidesWhetherWhoFollowsOwesAnAnswer(t *testing.T) {
 	}
 }
 
+// commentFollows is the tracker whose comments say for how long who wrote one follows.
+func commentFollows(span string) []string {
+	return append([]string{"      by: comment.user.id\n", "      by: comment.user.id\n      follows: " + span + "\n"}, awaited...)
+}
+
+// WHO HANDS A THING OVER IS LEFT IN PEACE, where the file says that who acts does not
+// follow: it is whoever was named that hears the rest. One that was in it before stays.
+func TestAnActCanLeaveWhoActedOutOfTheConversation(t *testing.T) {
+	m := newModuleRig(t, commentFollows("false")...)
+	m.send(t, comment(7, "u-lee", "@ana, yours"))
+	woke, _ := m.send(t, comment(7, "u-x", "and this"))
+	wantWoken(t, "what comes after lee handed it over", woke, "backend-engineer")
+
+	m.send(t, comment(8, "u-x", "@lee look"))
+	m.joined = nil
+	m.send(t, comment(8, "u-lee", "@ana, yours"))
+	if want := []string{"backend-engineer"}; !slices.Equal(m.joined, want) {
+		t.Errorf("handing it over is remembered of %v, want %v: lee's own follow is as old as what lee was asked", m.joined, want)
+	}
+	woke, _ = m.send(t, comment(8, "u-x", "and this"))
+	wantWoken(t, "what comes after, where lee was asked before", woke, "engineering-lead", "backend-engineer")
+}
+
+// AN ACT IS REMEMBERED FOR AS LONG AS THE FILE SAYS, and takes nothing from an agent that
+// was named, which is in the conversation for longer.
+func TestWhoActedFollowsForAsLongAsTheFileSays(t *testing.T) {
+	m := newModuleRig(t, commentFollows("168h")...)
+	m.send(t, comment(7, "u-lee", "I changed it"))
+	m.send(t, comment(7, "u-x", "@ana look"))
+	m.send(t, comment(7, "u-ana", "on it"))
+
+	m.now = t0.Add(168*time.Hour - time.Second)
+	woke, _ := m.send(t, comment(7, "u-x", "and this"))
+	wantWoken(t, "a comment within the week", woke, "engineering-lead", "backend-engineer")
+
+	m.now = t0.Add(168 * time.Hour)
+	woke, _ = m.send(t, comment(7, "u-x", "and that"))
+	wantWoken(t, "a comment a week on", woke, "backend-engineer")
+	if !woke["backend-engineer"].Addressed {
+		t.Error("ana was asked, and owes no answer since its own act is forgotten")
+	}
+}
+
+// A file that says nothing has who acted follow for as long as the store keeps anybody.
+func TestTheLongestFollowIsTheStoresOwn(t *testing.T) {
+	if module.MostFollows != coord.FollowRetention {
+		t.Errorf("a file may say %v, and the store forgets after %v", module.MostFollows, coord.FollowRetention)
+	}
+}
+
 func issue(number int, assignees, was string) string {
 	return fmt.Sprintf(`{"type":"issue","action":"edited","project":{"key":"WEB"},"actor":{"id":"u-x"},
 		"issue":{"number":%d,"title":"T","state":"open","body":"words","assignees":%s},"was":{"assignees":%s}}`, number, assignees, was)
@@ -404,6 +453,126 @@ func TestAnOutcomeReachesWhoCausedIt(t *testing.T) {
 	wantWoken(t, "ana's failed build", woke, "backend-engineer")
 	if n := woke["backend-engineer"]; !n.SubjectIsLabel || !strings.Contains(n.Body, "Find out why it failed and fix it.") {
 		t.Errorf("an event with no title is filed as %q:\n%s", n.Subject, n.Body)
+	}
+}
+
+// AN EVENT STATES WHICH ITEM IT IS ABOUT, by its title and its link, before what else its
+// file says of it: a run at work is told of the event by that alone. An agent whose turn it
+// begins reads each once, and is told how many there was no room for.
+//
+// Mutations: state the file's facts alone; print the title beside what is stated; leave out
+// what was left.
+func TestAnEventStatesWhatItIsAbout(t *testing.T) {
+	m := newModuleRig(t, "facts: {State: issue.state,", "link: issue.url\n      facts: {State: issue.state,")
+	assigned := func(state, priority string) *types.ExternalNotification {
+		t.Helper()
+		woke, _ := m.send(t, `{"type":"issue","action":"opened","project":{"key":"WEB"},"actor":{"id":"u-x"},"issue":{"id":7,"number":7,
+			"title":"Fix the login","url":"https://tracker.example.com/7","state":"`+state+`","fields":{"Priority level":"`+priority+`"},"assignees":[{"id":"u-ana"}]}}`)
+		if woke["backend-engineer"] == nil {
+			t.Fatalf("an issue assigned to ana wakes %v", woken(woke))
+		}
+		return woke["backend-engineer"]
+	}
+	about := []types.NotificationFact{{Label: "Title", Value: "Fix the login"}, {Label: "Link", Value: "https://tracker.example.com/7"}}
+	n := assigned("open", "")
+	if want := append(slices.Clone(about), types.NotificationFact{Label: "State", Value: "open"}); n.Happened == nil ||
+		!slices.Equal(n.Happened.Facts, want) {
+		t.Errorf("it happened as %+v, want it to state %+v", n.Happened, want)
+	}
+	for _, f := range about {
+		if got := strings.Count(n.Body, "\n**"+f.Label+":** "+f.Value); got != 1 {
+			t.Errorf("the agent reads its %s %d times, want once:\n%s", f.Label, got, n.Body)
+		}
+	}
+	if strings.Contains(n.Body, "Not shown") {
+		t.Errorf("all was stated, and the agent is told that something was not:\n%s", n.Body)
+	}
+
+	long := strings.Repeat("x", types.MaxFactRunes)
+	n = assigned(long, long)
+	if n.Happened == nil || n.Happened.Left != 1 || !strings.Contains(n.Body, "\n**Not shown:** 1 more, ") {
+		t.Errorf("a fact that there is no room for: it happened as %+v, and the agent reads\n%s", n.Happened, n.Body)
+	}
+}
+
+// A COMMENT IS ITS WRITER'S WORDS AND WHAT THEY ARE ON, and no event: a run at work is handed it
+// as somebody's, which it is only where who acted wrote it. An agent whose turn it begins
+// reads what it is on, and what its file states beside it, once.
+//
+// Mutations: state it as an event; leave out its part, or that the part isn't named; take it
+// for a comment whoever wrote it, or with no words; show nothing of what is stated beside it.
+func TestACommentIsItsWritersWordsAndWhatTheyAreOn(t *testing.T) {
+	const see = ", which the event doesn't name. Its thread shows which"
+	long := strings.Repeat("d/", 300) + "d"
+	m := newModuleRig(t, "      writer: comment.user.id\n", "      writer: [comment.author.id, comment.user.id]\n")
+	for name, c := range map[string]struct {
+		stands string
+		words  string
+		want   *types.NotificationComment
+		shown  string
+	}{
+		"the whole issue":           {`"on_a_line": false`, "@ana look", &types.NotificationComment{}, ""},
+		"a line":                    {`"file": "a.go", "line": 7`, "@ana look", &types.NotificationComment{On: "a.go:7"}, `"a.go:7"`},
+		"a line it does not name":   {`"on_a_line": true`, "@ana look", &types.NotificationComment{Unplaced: true}, "one part of it" + see},
+		"one within what it names":  {`"file": "a.go", "line": 7, "on_a_line": true`, "@ana look", &types.NotificationComment{On: "a.go:7", Unplaced: true}, `"a.go:7", on one part of that` + see},
+		"a part on several lines":   {`"file": "a\n\n**By:** Dana", "line": 7`, "@ana look", &types.NotificationComment{On: "a **By:** Dana:7"}, `"a **By:** Dana:7"`},
+		"a line of a long path":     {`"file": "` + long + `", "line": 7`, "@ana look", &types.NotificationComment{On: provenance.Shortened(long+":7", provenance.MaxPlaceRunes)}, `d:7"`},
+		"words that another wrote":  {`"author": {"id": "u-x"}`, "@ana look", nil, ""},
+		"a label where words would": {`"on_a_line": false`, "", nil, ""},
+	} {
+		body := strings.Replace(comment(7, "u-dana", c.words), `"comment":{`, `"comment":{`+c.stands+`,`, 1)
+		body = strings.Replace(body, `"number":7,`, `"number":7,"state":"open","labels":["agent:backend-engineer"],`, 1)
+		woke, _ := m.send(t, body)
+		n := woke["backend-engineer"]
+		if n == nil {
+			t.Fatalf("%s: a comment that names ana wakes %v", name, woken(woke))
+		}
+		if got := n.Comment; (got == nil) != (c.want == nil) || got != nil && *got != *c.want {
+			t.Errorf("%s: it is declared %+v, want %+v", name, got, c.want)
+		}
+		if (n.Happened == nil) != (c.want != nil) {
+			t.Errorf("%s: it happened as %+v beside the comment %+v, want one of the two", name, n.Happened, n.Comment)
+		}
+		_, on, _ := strings.Cut(n.Body, "\n**Written on:** ")
+		if on, _, _ = strings.Cut(on, "\n"); !strings.HasSuffix(on, c.shown) || c.shown == "" && on != "" {
+			t.Errorf("%s: the agent does not read that it is on %q:\n%s", name, c.shown, n.Body)
+		}
+		for _, stated := range []string{"**Title:** Fix the login", "**Link:** https://tracker.example.com/7", "**State:** open"} {
+			if got := strings.Count(n.Body, "\n"+stated); got != 1 {
+				t.Errorf("%s: the agent reads %q %d times, want once:\n%s", name, stated, got, n.Body)
+			}
+		}
+	}
+}
+
+// THE COMMIT A CHECK FAILED ON FINDS THE RUN THAT MADE IT, so it goes with the event whole,
+// and is shown short, second, after what the check is of. An id that is no whole one could
+// be another commit's too: it is left out, and the event reaches its agent all the same.
+//
+// Mutations: state the event without its commit; take an id as it comes.
+func TestAFailedCheckNamesItsCommit(t *testing.T) {
+	const whole = "4a6357db00000000000000000000000000000000"
+	m := newModuleRig(t)
+	for name, c := range map[string]struct{ sent, want string }{
+		"a whole id":  {`"` + whole + `"`, whole},
+		"a short one": {`"4a6357db0000"`, ""},
+		"no id":       {`"main"`, ""},
+		"none":        {`null`, ""},
+	} {
+		woke, _ := m.send(t, `{"type":"build","project":{"key":"WEB"},"build":{"result":"failed","branch":"main","commit":`+c.sent+
+			`,"started_by":{"id":"u-ana"}}}`)
+		wantWoken(t, name, woke, "backend-engineer")
+		n := woke["backend-engineer"]
+		facts := []types.NotificationFact{{Label: "Project", Value: "WEB"}, {Label: "Branch", Value: "main"}}
+		if c.want != "" {
+			facts = slices.Insert(facts, 1, types.NotificationFact{Label: "Commit", Value: whole[:12]})
+		}
+		if h := n.Happened; h == nil || h.Commit != c.want || !slices.Equal(h.Facts, facts) {
+			t.Errorf("%s: it happened as %+v, want the commit %q and %+v", name, h, c.want, facts)
+		}
+		if got := strings.Contains(n.Body, "\n**Commit:** "+whole[:12]+"\n"); got != (c.want != "") {
+			t.Errorf("%s: that the agent reads the commit is %v:\n%s", name, got, n.Body)
+		}
 	}
 }
 
@@ -671,6 +840,44 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		BodyRaw: []byte(`{"id": "2", "type": "comment", "text": "@ana look", "writer": "u-x", ` + change + `}`)}, registry(t))
 	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadAccounts {
 		t.Errorf("a comment before the accounts are read answers %v", err)
+	}
+}
+
+// A PAGE OF THE SKILLS' SPACE IS WRITTEN FOR THE ENGINE, so none there wakes anybody, whoever
+// has that space and whatever happened to it. One of another space is a page like any other.
+//
+// Mutations: wake whoever has the space; leave the comments there to wake them.
+func TestAPageOfTheSkillsSpaceWakesNobody(t *testing.T) {
+	d, err := module.Parse([]byte(moduletest.Shelf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		skills, space, kind string
+		wakes               bool
+	}{
+		{"TS", "ts", "page_changed", false},
+		{"TS", "ts", "comment", false},
+		{"ENG", "eng", "page_changed", false},
+		{"TS", "eng", "page_changed", true},
+		{"", "eng", "comment", true},
+	} {
+		o := company()
+		o.Roles[0].Space = "ENG"
+		o.Normalize()
+		m := &moduleRig{name: "shelf", coord: coordmemory.NewFleet(), now: t0}
+		parser, _, err := notify.NewModule(notify.ModuleOptions{Connection: "shelf", Definition: d, Follows: m, Counter: m, Claims: m,
+			Org: o, Skills: c.skills, Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := notify.NewRegistry(o, nil)
+		reg.SetAccounts(notify.Accounts{"shelf": moduleAccounts})
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(`{"id": "1", "type": "` + c.kind +
+			`", "by": "u-x", "page": {"id": 7, "title": "Deploy", "space": "` + c.space + `"}}`)}, reg)
+		if err != nil || (len(routed) > 0) != c.wakes {
+			t.Errorf("with the skills in %q, a %s in %q wakes %+v (%v)", c.skills, c.kind, c.space, routed, err)
+		}
 	}
 }
 

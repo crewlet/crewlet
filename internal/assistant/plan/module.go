@@ -112,17 +112,24 @@ func filled(text vendortext.Text, form []setup.Requirement) vendortext.Text {
 
 // moduleGuide is the guide a plan takes a connection to a module through. The
 // module's file says what is done at the vendor and what the form asks, never
-// in what order: first what its boxes are filled with, then the boxes, then what
-// the vendor needs of Crewlet, which there is once the connection is made, and
-// the agents last.
+// in what order: first what its boxes are filled with, then the boxes, then the
+// sign-in, which goes out as the app that was saved, then what the vendor needs of
+// Crewlet, which there is once the connection is made, and the agents last.
 func moduleGuide(s Setup) []setup.Step {
-	guide := s.Module.atVendor(vendorStep, "Prepare the connection", s.Prepare)
-	if len(guide) > 0 {
-		guide[0].Yields = TakesFile(s.Requirements)
+	guide := first(s.Prepare)
+	for _, at := range s.Module.atVendor(vendorStep, "Prepare the connection", besides(s.Prepare)) {
+		at.Yields = TakesFile(s.Requirements)
+		guide = append(guide, at)
 	}
-	form := setup.Step{ID: "form"}
+	form, signIn := setup.Step{ID: "form"}, []setup.Step(nil)
 	for _, r := range s.Requirements {
-		if toFill(r, s.Requirements) {
+		switch {
+		case r.Kind == setup.KindRedirect:
+			guide = append(guide, setup.Step{ID: "redirect", Asks: []string{r.Field}})
+		case !toFill(r, s.Requirements):
+		case r.Kind == setup.KindConsent:
+			signIn = append(signIn, setup.Step{ID: "sign-in", Asks: []string{r.Field}})
+		default:
 			form.Asks = append(form.Asks, r.Field)
 		}
 	}
@@ -136,7 +143,7 @@ func moduleGuide(s Setup) []setup.Step {
 			}
 		}
 	}
-	guide = append(guide, form)
+	guide = append(append(guide, form), signIn...)
 	guide = append(guide, s.Module.atVendor(eventsStep, "Let its events reach Crewlet", s.Module.Announce)...)
 	return append(guide, setup.Step{ID: AgentsOnStep, Title: "Turn agents on", Where: setup.Here, PerAgent: true,
 		Text: vendortext.Plain("Choose on the Agents tab who uses it."), Optional: len(s.Seats) == 0})
@@ -154,6 +161,16 @@ const (
 	vendorStep = "setup"
 	eventsStep = "events"
 )
+
+// first are the steps of a form's guide that connect something else, which a product of a
+// module rests on, and besides the ones that the module's file has.
+func first(guide []setup.Step) []setup.Step {
+	return slices.DeleteFunc(slices.Clone(guide), func(g setup.Step) bool { return g.Needs == "" })
+}
+
+func besides(guide []setup.Step) []setup.Step {
+	return slices.DeleteFunc(slices.Clone(guide), func(g setup.Step) bool { return g.Needs != "" })
+}
 
 // atVendor is what a module's file has done at its vendor in one go, called title, or
 // none where the file has nothing done there. ONE STEP, HOWEVER MANY SENTENCES: they
@@ -173,7 +190,7 @@ func (s Setup) words(step string) []setup.Step {
 	case s.Module == nil:
 		return nil
 	case step == vendorStep:
-		return s.Prepare
+		return besides(s.Prepare)
 	case step == eventsStep:
 		return s.Module.Announce
 	}
@@ -255,7 +272,7 @@ func ownSteps(in Input) (before, after []step) {
 		if !toFill(r, own.Requirements) {
 			continue
 		}
-		s := fieldStep(in, r, in.Setup.Name())
+		s := fieldStep(in, r)
 		s.ID, s.Title, s.Open = ownStepID(*in.Seat, r.Field), r.Label+" for "+who, &form
 		before = append(before, s)
 	}

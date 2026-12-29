@@ -24,6 +24,10 @@ const MaxNodeIDBytes = 64
 // and a UUID (internal/incarnation's New), 101 bytes, rounded up.
 const MaxIncarnationBytes = 128
 
+// MaxNodeRolesBytes is the longest list of a node's roles, comma-separated, that a record holds: all
+// that there are take 38.
+const MaxNodeRolesBytes = 64
+
 // MaxActorBytes is the longest name a record's author fields (By, OperatorID)
 // hold: every name [iam.ActorFor] records is a login or seat handle of at most
 // [iam.MaxLogin] ASCII bytes, or a credential's name, a class and a UUID of at

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -18,7 +19,7 @@ import (
 // taken.
 //
 // A SERVER THAT NOBODY MADE A MAIL SERVER is asked for its address and hardly anything else
-// ([emailWhere]): in a fleet each that holds the company's data could be one.
+// ([emailWhere]): each with the role `mail` could be one, and a node that lists no roles has it.
 
 const (
 	// emailAgain is how often a test is asked again while the door is open, but for one that
@@ -63,7 +64,7 @@ func (e *Engine) emailAsker(t emailTest) emailWorker {
 			}
 			return nil
 		},
-		stop: func(ctx context.Context) { e.forgetEmailTest(ctx, t) }}
+		stop: e.forgetEmailTests}
 }
 
 // emailTestDue reports whether t is to be asked now: never asked under the settings this
@@ -75,7 +76,8 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if t.where == emailWhereChosen && !s.chosen(e.emailTests(), e.Company()) {
+	// WHERE NO PROCESS CAN BE LOCKED IN there is no email, whatever else is so: only that is said there.
+	if t.where == emailWhereChosen && (!s.chosen(e.emailTests(), e.Company()) || t.name != emailLockTest && e.emailOutside().locks() != nil) {
 		return false
 	}
 	last, every := s.found[t.name], emailEvery
@@ -103,25 +105,48 @@ func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 	}
 	var was emailFound
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
-		if was = s.found[t.name]; was.Answer != got.Answer {
-			log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was.Answer))
-		}
-		s.found[t.name] = emailFound{MailTest: got, of: c, asked: now}
-		s.leaveOut(e.emailTests(), e.Company())
-		switch {
-		case !e.mailServer():
-			return coord.MailOff
-		// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
-		case s.allYes(e.emailTests(), e.Company()):
-			return coord.MailOpen
-		case s.state == coord.MailOpen && (!t.shuts || got.Answer != coord.MailNo):
-			return coord.MailOpen
-		}
-		return coord.MailShut
+		was = s.found[t.name]
+		return e.noteEmailTest(ctx, s, t, emailFound{MailTest: got, of: c, asked: now})
 	})
 	if t.name == emailAddressTest && (was.of != c || was.Answer != got.Answer) {
 		e.kickEmail() // for the tests that waited for it
 	}
+}
+
+// foundEmailTest puts what came up at work in the place of the last answer of the test called name,
+// and has the door follow it at once. The test is asked again in its time. ONE THAT HAS NO ANSWER GETS
+// NONE: nobody asks it here any more, or it is just being asked.
+func (e *Engine) foundEmailTest(ctx context.Context, name string, got coord.MailTest) {
+	got.Name = name
+	tests := e.emailTests()
+	at := slices.IndexFunc(tests, func(t emailTest) bool { return t.name == name })
+	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
+		last, answered := s.found[name]
+		if at < 0 || !answered {
+			return s.state
+		}
+		last.MailTest = got
+		return e.noteEmailTest(ctx, s, tests[at], last)
+	})
+}
+
+// noteEmailTest keeps what t found, and is how the door stands with it.
+func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest, got emailFound) coord.MailState {
+	if was := s.found[t.name].Answer; was != got.Answer {
+		log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was))
+	}
+	s.found[t.name] = got
+	s.leaveOut(e.emailTests(), e.Company())
+	switch {
+	case !e.mailServer():
+		return coord.MailOff
+	// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
+	case s.allYes(e.emailTests(), e.Company()):
+		return coord.MailOpen
+	case s.state == coord.MailOpen && (!t.shuts || got.Answer != coord.MailNo):
+		return coord.MailOpen
+	}
+	return coord.MailShut
 }
 
 // chosen reports whether the tests of [emailWhereChosen] are asked here under the settings of
@@ -156,13 +181,16 @@ func (s *emailServer) allYes(tests []emailTest, c *Company) bool {
 	})
 }
 
-// forgetEmailTest drops what t found, once email is off: the door is shut from then on,
-// and email that is on again asks every test first.
-func (e *Engine) forgetEmailTest(ctx context.Context, t emailTest) {
+// forgetEmailTests drops what every test found, once email is off: the door is shut from then on,
+// and email that is on again asks every test first. WHOEVER HEARS OF IT FIRST DROPS THEM ALL, since
+// each worker hears of it in its own time: email that is on again by then would open the port on what
+// a test found before, shut it as that test's worker hears, and open it once more.
+func (e *Engine) forgetEmailTests(ctx context.Context) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
-		delete(s.found, t.name)
+		clear(s.found)
 		return coord.MailOff
 	})
+	e.kickEmail() // for a test that was asked already since email is on again
 }
 
 // judgeEmailDoor has judge take note of what was found and say how the door stands. Whoever
@@ -178,6 +206,7 @@ func (e *Engine) judgeEmailDoor(ctx context.Context, judge func(s *emailServer) 
 	moved := was != state && (was != "" || state != coord.MailOff)
 	if moved {
 		s.state, s.since = state, e.now().UTC()
+		e.gaugeEmailDoor(state)
 	}
 	s.mu.Unlock()
 	if !moved {
@@ -187,6 +216,18 @@ func (e *Engine) judgeEmailDoor(ctx context.Context, judge func(s *emailServer) 
 	e.statusRowsMoved()
 	if was == coord.MailOpen || state == coord.MailOpen {
 		e.kickEmail()
+	}
+}
+
+// gaugeEmailDoor has the metrics say how the door stands, and nothing of a node that has none.
+func (e *Engine) gaugeEmailDoor(state coord.MailState) {
+	switch state {
+	case coord.MailOpen:
+		e.metrics.Set(metrics.EmailDoorOpen, 1, nil)
+	case coord.MailShut:
+		e.metrics.Set(metrics.EmailDoorOpen, 0, nil)
+	case coord.MailOff:
+		e.metrics.Unset(metrics.EmailDoorOpen, nil)
 	}
 }
 
@@ -266,4 +307,15 @@ func (e *Engine) testEmailBuilds(ctx context.Context) coord.MailTest {
 	}
 	return coord.MailTest{Answer: coord.MailYes,
 		Said: "Every server runs a Crewlet that can take on the work an email starts."}
+}
+
+// testEmailSettings is the test `settings`: whether this server takes on work ([Engine.admits]). One that
+// couldn't take on the newest settings, while another one runs them, leaves its work to the others, and an
+// email that comes or goes by settings which the company has replaced can't be taken back.
+func (e *Engine) testEmailSettings(context.Context) coord.MailTest {
+	if !e.admits() {
+		return refuses("This server couldn't take on the company's newest settings, which another one runs, so it takes on no work. " +
+			"The dashboard says what kept it from them, under Settings, Nodes. Email goes on here once it runs them.")
+	}
+	return coord.MailTest{Answer: coord.MailYes, Said: "No other server runs newer settings that this one couldn't take on."}
 }

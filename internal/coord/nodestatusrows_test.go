@@ -75,13 +75,6 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 			State: long, Used: &used, ResetsAt: widestInstant, Seen: widestInstant, SeenAgo: math.MinInt64,
 			ResetsIn: &resetsIn, Read: true})
 	}
-	growth := &coord.GrowthSignals{}
-	for range 4 * coord.MaxGrowthSignals {
-		growth.ClockSkews = append(growth.ClockSkews, coord.GrowthClockSkew{Product: long, Vendor: long,
-			OffsetSeconds: math.MinInt, Since: widestInstant})
-		growth.Deprecations = append(growth.Deprecations, coord.GrowthDeprecation{Product: long, Version: long,
-			Retires: widestInstant, Since: widestInstant})
-	}
 	reads := &coord.HarnessReads{Version: math.MaxInt}
 	for i := range widestHarnessKeys {
 		reads.Keys = append(reads.Keys, fmt.Sprintf("%0*d", secrets.MaxStreamKeyIDBytes, i))
@@ -125,9 +118,9 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
 		Infra: coord.NodeInfra{Address: long, Cluster: long, BrokerServers: servers, ObjectsBackend: long,
-			Bucket: long, Region: long, Endpoint: long},
+			Bucket: long, Region: long, Endpoint: long, RestsOnCopies: math.MaxInt},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
-		Growth:         growth,
+		Clock:          &coord.RefusedClock{Connection: long, Ahead: math.MinInt64, Since: widestInstant},
 		Machine:        reading,
 		Errors:         errs,
 		Alarms:         alarms,
@@ -151,16 +144,15 @@ const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyI
 
 // EVERY ROW CLASS'S WIDEST RECORD FITS ITS BOUND, as the store encodes it: a node's
 // own row with every runner cell, infra text and server at what its writer keeps, an
-// MCP row with every count, text and note at its most, a model row likewise, a growth
-// row of two full lists, a machine row of every volume holding every thing and every
+// MCP row with every count, text and note at its most, a model row likewise, a machine row of every volume holding every thing and every
 // box it may name, a row of the boxes on Kubernetes under every bound a quota has, an
 // error row of every name it may hold and an alarm row of every run. Each text is at
 // exactly its bound AS STORED, so the whole row is held to the sum, under
 // coord.MaxNodeStatusRowBytes; an MCP row past it only by its unlisted keys, which are
 // cut by count.
 //
-// Mutation: raise MaxGrowthSignals to 35, and the growth row is refused
-// (16,652 bytes).
+// Mutation: raise MaxMCPErrorBytes to sixteen kibibytes, and the MCP row is
+// refused.
 func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 	t.Parallel()
 	rows, err := widestRecord(0).Rows()
@@ -187,7 +179,7 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 	for what, got := range map[string][2]int{
 		"an MCP error":        {len(read.MCP[0].Error), coord.MaxMCPErrorBytes},
 		"a sit-out's words":   {len(read.Models[0].SittingOut.Said), coord.MaxModelSaidBytes},
-		"a growth product":    {len(read.Growth.ClockSkews[0].Product), coord.MaxGrowthSignalBytes},
+		"a refused clock":     {len(read.Clock.Connection), coord.MaxClockConnectionBytes},
 		"an infra address":    {len(read.Infra.Address), coord.MaxInfraText},
 		"a runner cell's fix": {len(read.Runners.Container.Fix), coord.MaxModelSaidBytes},
 		"a volume's mount":    {len(read.Machine.Volumes[0].Mount), coord.MaxMachineNameBytes},
@@ -490,12 +482,12 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 	t.Parallel()
 	for _, k := range []coord.NodeStatusRowKey{
 		{Class: coord.NodeStatusOwn, Node: "n1"},
-		{Class: coord.NodeStatusGrowth, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMachine, Node: "pod.example.com"},
 		{Class: coord.NodeStatusBoxPods, Node: "pod.example.com"},
 		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
 		{Class: coord.NodeStatusAlarms, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMail, Node: "pod.example.com"},
+		{Class: coord.NodeStatusRefusedClock, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: coord.ConnectionServer("desk", "search")},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},

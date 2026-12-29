@@ -60,13 +60,17 @@ const PUBLIC_GITHUB: CodeHost = {
 /** The hosts anybody may read, which a company need not have connected. */
 export const PUBLIC_HOSTS: readonly CodeHost[] = [PUBLIC_GITHUB];
 
+/** Whether a form is a page of a repository's, as an item or a page of an app's is not (`lib/appRecords.ts`). */
+function ofRepository({ address }: LinkForm): boolean {
+  return address.includes("{repository}") || address.includes("{name}");
+}
+
 /** The code hosts among the company's apps, in the answer's order. */
 export function codeHosts(hosts: readonly LinkHost[]): CodeHost[] {
   return hosts.flatMap(({ kind, url, owners = [], app }) => {
-    if (kind !== "module" || app === undefined) return [];
-    return [
-      { app: { name: app.title, vendor: null, logo: app.logo }, url, forms: app.forms, owners },
-    ];
+    const forms = kind === "module" && app !== undefined ? app.forms.filter(ofRepository) : [];
+    if (app === undefined || forms.length === 0) return [];
+    return [{ app: { name: app.title, vendor: null, logo: app.logo }, url, forms, owners }];
   });
 }
 

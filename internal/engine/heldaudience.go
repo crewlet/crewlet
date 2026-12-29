@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/delegated"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -60,15 +59,10 @@ func heldAudience(company *Company, run sandbox.PendingRun, admins []string) san
 			}
 		}
 	case sandbox.HeldApproversAdmin:
-		// ROUTED ONLY: the people the product's block or the module's
-		// connection lists see it first, and only an administrator may answer
-		// it (ADR-0171).
+		// ROUTED ONLY: the people the module's connection lists see it
+		// first, and only an administrator may answer it (ADR-0171).
 		if company.Config != nil {
-			first := company.Config.Integrations.Connections[run.HeldCall.Server].Approvers
-			if kind, ok := growth.KindOfTool(run.HeldCall.Tool); ok {
-				first = company.Config.Integrations.GrowthApprovers(kind)
-			}
-			for _, handle := range first {
+			for _, handle := range company.Config.Integrations.Connections[run.HeldCall.Server].Approvers {
 				add(handle)
 			}
 		}
@@ -115,8 +109,8 @@ func (e *Engine) adminSeats() []string {
 	case reader != nil:
 		return adminSeatsOn(ctx, e.PeopleRows().People, reader.People)
 	case e.router == nil:
-		log.WarnContext(ctx, "held_call_audience_admins_unread", "error", "no data node to ask",
-			"detail", "a held call is put to its approvers alone")
+		log.WarnContext(ctx, "admin_seats_unread", "error", "no data node to ask",
+			"detail", "no administrator is told of a held call, nor named as one who may allow a run's step")
 		return nil
 	}
 	return adminSeatsOn(ctx, e.peopleElsewhere(e.peopleShown.through()), e.peopleElsewhere(iamdomain.Through{}))
@@ -151,13 +145,13 @@ func adminSeatsOn(ctx context.Context, shown, old peoplePages) []string {
 	if err == nil {
 		return out
 	}
-	log.WarnContext(ctx, "held_call_audience_on_old_rows", "error", err.Error(),
-		"detail", "the administrators a held call is put to are read off rows that may be old, "+
-			"so one made an administrator since may not be told")
+	log.WarnContext(ctx, "admin_seats_on_old_rows", "error", err.Error(),
+		"detail", "the administrators a held call is put to, and who may allow a run's step, are read off "+
+			"rows that may be old, so one made an administrator since may be left out")
 	more, err := administrators(ctx, old)
 	if err != nil {
-		log.WarnContext(ctx, "held_call_audience_admins_unread", "error", err.Error(),
-			"detail", "a held call is put to the administrators read so far and its approvers")
+		log.WarnContext(ctx, "admin_seats_unread", "error", err.Error(),
+			"detail", "of the administrators, only those read so far are told of a held call or may allow a run's step")
 	}
 	return append(out, more...)
 }

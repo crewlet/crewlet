@@ -272,6 +272,16 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		}
 	}
 	section(w, "Holds these secrets", secrets)
+	if s := now.SignIn; s != nil {
+		lines := []string{s.Label + ", which allows"}
+		for _, scope := range s.Scopes {
+			lines = append(lines, "  "+scope)
+		}
+		if len(s.Scopes) == 0 {
+			lines = []string{s.Label}
+		}
+		section(w, "Has one of you sign in for the company", append(lines, "What is done there with it is done as that person."))
+	}
 	if p := now.People; p != nil {
 		people := []string{p.Label}
 		if p.Mention != "" {
@@ -326,6 +336,15 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		section(w, "Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
 			"and the merge is made through it."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobTracker) {
+		section(w, "Can keep the company's work", []string{"You choose it as the work tracker with tracker.backend, in place of " +
+			"Worklet. Until you do, your agents have its tools and nothing else changes."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobKnowledge) {
+		section(w, "Can hold the company's pages", []string{"You choose it as the knowledge base with knowledge.backend, in place of " +
+			"Doclet. Your agents then search it, and are given the tool skills they find there: whoever can edit those pages tells " +
+			"them what to do. Until you do, your agents have its tools and nothing else changes."})
 	}
 	section(w, "Lets agents change things with", writes)
 	section(w, "Lets agents read with", reads)

@@ -1,27 +1,28 @@
 package engine
 
 import (
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // AN EPOCH IS NEVER CURRENT BEFORE ITS PARTIES ARE INDEXED.
 //
-// The integration reconcile loop is armed before boot finishes and runs a pass
-// at once, registering the seat identities a tracker or code host names people
-// by into [Engine.Registry]. An epoch published with a nil registry panics that
-// goroutine, which ends the process.
+// What reads [Engine.Registry] is armed before boot finishes and reads at once:
+// the reconcile loop, and the watch that registers who the agents are at the
+// connected apps. An epoch published with a nil registry panics that goroutine,
+// which ends the process.
 func TestAnEpochIsIndexedBeforeItIsPublished(t *testing.T) {
 	t.Parallel()
-	e, company := routingEngine(t, resolvingInstance(t))
-	// routingEngine publishes the company; take that back, so the node starts
-	// as boot does, with nothing current and nothing indexed.
-	e.epoch.current.Store(nil)
+	e, company := sealingEngine(t, "https://desk.example.com")
+	ledger, err := e.SeatAccessLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: "desk", Handle: "ceo",
+		Account: &seataccess.Account{ID: "U-ceo"}}); err != nil {
+		t.Fatal(err)
+	}
 
 	e.installEpoch(t.Context(), company)
 
@@ -34,13 +35,10 @@ func TestAnEpochIsIndexedBeforeItIsPublished(t *testing.T) {
 		t.Fatal("the registry published with the epoch does not index that epoch's seats")
 	}
 
-	// And the reader that panicked: a reconcile pass straight after boot.
-	if found := e.resolveRouting(t.Context(), integration.KindJira, nil); len(found) != 0 {
-		t.Fatalf("findings = %+v, want the seat resolved against the instance", found)
-	}
-	if _, ok := e.Registry().ByExternalID(jira.Backend, "agent-ceo"); !ok {
-		t.Fatal("the pass resolved the seat but it never reached the live registry")
-	}
+	// And a reader straight after boot.
+	e.startModuleAccounts(t.Context())
+	t.Cleanup(e.stopModuleAccounts)
+	waitFor(t, "the seat's account to reach the live registry", func() bool { return whoIs(e, "U-ceo") == "ceo" })
 }
 
 // AN APPLY'S EARLIER INDEX IS KEPT, AND ONLY FOR THE EPOCH IT WAS BUILT FROM.
@@ -51,12 +49,11 @@ func TestAnEpochIsIndexedBeforeItIsPublished(t *testing.T) {
 // of the one published, however alike their documents are.
 func TestPublishingKeepsTheIndexBuiltForThatEpoch(t *testing.T) {
 	t.Parallel()
-	e, company := routingEngine(t, "https://jira.example.com")
-	e.epoch.current.Store(nil)
+	e, company := sealingEngine(t, "https://desk.example.com")
 
 	e.refreshParties(t.Context(), company)
 	built := e.Registry()
-	if err := built.Register(jira.Backend, "agent-ceo", "ceo"); err != nil {
+	if err := built.Register("desk", "U-ceo", "ceo"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	e.installEpoch(t.Context(), company)
@@ -64,7 +61,7 @@ func TestPublishingKeepsTheIndexBuiltForThatEpoch(t *testing.T) {
 		t.Fatal("publishing rebuilt the registry the apply had already indexed, dropping " +
 			"the seat identities its vendor wiring registered in between")
 	}
-	if _, ok := e.Registry().ByExternalID(jira.Backend, "agent-ceo"); !ok {
+	if _, ok := e.Registry().ByExternalID("desk", "U-ceo"); !ok {
 		t.Fatal("an identity registered before publishing is gone after it")
 	}
 
@@ -76,19 +73,4 @@ func TestPublishingKeepsTheIndexBuiltForThatEpoch(t *testing.T) {
 	if e.Registry() == built || !e.indexes(next) {
 		t.Fatal("a new epoch was published over the previous epoch's registry")
 	}
-}
-
-// resolvingInstance is a tracker that names every credential's account.
-func resolvingInstance(t *testing.T) string {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/rest/api/2/myself" {
-			http.Error(w, "no such route", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"name":"agent-ceo"}`)
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
 }

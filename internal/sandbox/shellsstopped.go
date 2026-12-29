@@ -24,9 +24,9 @@ const (
 // [MaxShellNameRunes] (an ellipsis ending one cut), and how many more there
 // were: a command may hold a credential, and half of one cut first no longer
 // reads as one. A runner's collection sets [Result.ShellsStopped] with it, and
-// [Result.Scheduled], [Result.TimedOut], [Result.Folded], [Result.Dropped] and
-// [Result.NotesKept], whose names are a job's prompt, a sub-agent's description
-// or a hook's word, words from the box as a command is.
+// [Result.Scheduled], [Result.TimedOut], [Result.Folded], [Result.Dropped],
+// [Result.NotesKept] and [Result.Review], whose names are a job's prompt, a
+// sub-agent's description, a hook's word or a step, words from the box as a command is.
 func BoundShells(names []string) (kept []string, more int) {
 	for _, name := range names {
 		if len(kept) == MaxShellsNamed {
@@ -70,10 +70,24 @@ func shellsStoppedText(result Result) string {
 
 // harnessLeftText is a run's report lines for what its harness keeps, cut,
 // folded or kept from its agent past its answer ([Result.Scheduled],
-// [Result.TimedOut], [Result.Folded], [Result.Dropped], [Result.NotesKept]),
-// none for none of them.
+// [Result.TimedOut], [Result.Folded], [Result.Dropped], [Result.NotesKept]), and
+// for what it refused its agent or let it do unreviewed ([Result.Review]), none for
+// none of them.
 func harnessLeftText(result Result) []string {
 	var lines []string
+	review := result.Review
+	if review.Unreviewed != "" {
+		lines = append(lines, "Its entry has auto mode on, but not every step it took was reviewed first: "+
+			review.Unreviewed+".")
+	}
+	if len(review.Refused) > 0 {
+		lines = append(lines, "Its harness's review refused it steps that nobody had asked for or allowed: "+
+			quotedNames(review.Refused, review.RefusedMore)+".")
+	}
+	if len(review.Unjudged) > 0 {
+		lines = append(lines, "Its harness refused it steps that its review gave no verdict on: "+
+			quotedNames(review.Unjudged, review.UnjudgedMore)+".")
+	}
 	// A LINE EACH, AS SAID: an entry quotes the hook's own words itself
 	// (ADR-0040), which quoting the entry again would escape.
 	for _, by := range result.NotesKept {

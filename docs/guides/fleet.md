@@ -241,7 +241,7 @@ roles: in memory it loses all of them at its next restart.
 embedded fleet as a leaf; a node with `data` is a member (or a client of an
 external cluster). Three pairings are **refused**, each refusal naming both
 ways out: a data node on a leaf, a broker member that holds no data, and
-`ingress` or `workers` on a node without `data`. Every data node holds the
+`ingress`, `mail` or `workers` on a node without `data`. Every data node holds the
 whole estate as a broker member; a node without data reaches it through one.
 
 **The broker admits only the fleet's own nodes.** A member's route port and
@@ -253,12 +253,6 @@ A node on another keyring is refused, counted in
 the key it presented. Keyring rotation moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
-
-**A capacity seal counts every broker.** Changing a log's byte ceiling restarts
-the fleet into maintenance mode, and the seal proving no queued request
-survived needs every data node and every broker member to acknowledge, whatever
-its roles
-([who has to acknowledge](retention.md#who-has-to-acknowledge)).
 
 ### A member that is gone for good
 
@@ -278,28 +272,24 @@ back as a leaf or a client), a node advertising a member the group does not
 count, and a node that does not say. A node that is starting, or that
 [restarts or is drained](#restarting-or-draining-a-node), is none of them, and is
 listed as away; one that [somebody stopped](#stopping-a-node-and-starting-it-again) is a
-dead member until it is started. Once a dead member is not coming back:
-
-```
-crewlet fleet broker remove node-c -confirm node-c
-```
+dead member until it is started. Once a dead member is not coming back, [remove its node](#removing-a-node), which
+takes it out of the group too.
 
 The group counts a voter by its raft **peer id**, derived from its node id, and
 a member hears another's *name* only from that server itself. So once the
-survivors have restarted since the member died (a rolling upgrade does it, and
-so do the restarts a capacity seal takes), none can name it: `list` shows it as
-`(name unknown)` with its peer id. Removing by the node id you know still
-works, since the removal goes by the id the node id hashes to; if you no longer
-know which node it was, remove it by the peer id `list` shows:
+survivors have restarted since the member died (a rolling upgrade does it),
+none can name it: `list` shows it as `(name unknown)` with its peer id. Where
+you no longer know which node it was, take that one voter out, by the peer id
+`list` shows:
 
 ```
 crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw
 ```
 
 The node you ask forwards the removal to a live member, never the one being
-removed (a member cannot see itself dropped). It is refused while
-the voter's node still holds a live presence lease **as a member**, or is away (a
-running member removed from the group rejoins as a voter at its next restart);
+removed (a member cannot see itself dropped). It is refused while the voter's
+node still holds a live presence lease **as a member**, or is away: a running
+member taken out of the group stores and answers nothing until its next start.
 `-force` overrides that for a member wedged in a way that still renews its
 lease. A node that came back as a **leaf** or **client** under the voter's name
 is removed without `-force`: its broker never rejoins. The dead member is often
@@ -313,19 +303,22 @@ silent ends it as an outcome nobody knows, so read `list` before asking again.
 A member carries each signed removal once: it takes each request's id once,
 and the removal names the member as it runs now, so a copy replayed later
 removes nothing, even after that member restarts and the voter has rejoined.
-The **Broker members** panel on **Settings › Nodes** offers the same removal,
-by node id or peer id.
+A member that was taken out and starts again follows the group at once, and
+gets a vote and copies five minutes after it was taken out, at the earliest.
+On the dashboard the **Broker members** panel (**Settings › Nodes**) offers
+**Remove the node** for a dead member, and **Remove from the group** for one that
+no node can be named for.
 
 ## Node roles
 
-Every process declares what it is willing to do. The default is all five, the
+Every process declares what it is willing to do. The default is all six, the
 single-node deployment.
 
 ```yaml
 # Tier A, per node
 node:
   id: "${CREWLET_NODE_ID}"
-  roles: [data, gitlet, ingress, seats, workers]   # the default; omit the key
+  roles: [data, gitlet, ingress, mail, seats, workers]   # the default; omit the key
 ```
 
 | Role | What it does |
@@ -333,8 +326,9 @@ node:
 | `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
+| `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
-| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
+| `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the fleet settings duty, the node removal duty, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
 Roles decide what a node serves and which duties it holds. Only `data` decides
 **which state logs it applies**: a data node applies all fourteen (the
@@ -356,11 +350,10 @@ node that left for good has its runs judged gone. Nothing raises. So the engine 
 node presence and logs `fleet_role_unmanned` when a role has nobody doing it,
 and `fleet_role_manned` when it comes back.
 
-`gitlet` is the one role a company may not need: a company that does not set
-`code.backend: gitlet` hosts nothing to serve, so the role is reported unmanned
-only where the company hosts code. A role that stops being needed while nobody
-held it (code turned off) is logged once as `fleet_role_unneeded`, never as a
-Gitlet node coming back.
+`gitlet` and `mail` are the two roles a company may not need: `gitlet` is reported
+unmanned only where the company sets `code.backend: gitlet`, and `mail` only where
+it has [email](../concepts/email.md) on. A role that stops being needed while nobody
+held it is logged once as `fleet_role_unneeded`, never as a node coming back.
 
 **Which nodes to give `gitlet`.** Every ingress node a load balancer sends `/git/`
 to. A node that **lists** its roles serves git only if the list names it (a
@@ -387,10 +380,10 @@ members': no JetStream, no replica, no vote in any quorum. It suits a small,
 disposable agent host; [Running One Agent Somewhere Else](satellite-nodes.md)
 walks through one.
 
-It can run `seats` alone. `ingress` and `workers` read and write a node's own
-copy of the estate directly (the API's retention report, capacity, reanchor,
-eviction and backup surfaces, the scheduler, the trim), so Tier A refuses
-either without `data`, naming the field and why. The API's tracker,
+It can run `seats` alone. `ingress`, `mail` and `workers` read and write a node's
+own copy of the estate directly (the API's retention report, capacity, reanchor,
+eviction and backup surfaces, the emails a mail server takes, the scheduler, the
+trim), so Tier A refuses each without `data`, naming the field and why. The API's tracker,
 knowledge-base and chat routes and the operator's MCP do not need a local copy:
 they go through the router a seat's tools use, so a data node whose copy of
 those is out of service answers its operator from a peer's copy. A stateless
@@ -430,10 +423,7 @@ the broker:
   the stateless node.
 - **It is never counted as a copy.** The trim waits on data nodes' positions
   only, and the search fan-out divides its buckets between data nodes only (a
-  stateless node publishes to no state log). A capacity operation asks the data
-  nodes and every broker **member** to acknowledge, whatever their roles; a
-  leaf's broker queues nothing, so a stateless leaf is not asked
-  ([who has to acknowledge](retention.md#who-has-to-acknowledge)).
+  stateless node publishes to no state log).
 
 Seat admission on a stateless node asks a data node whether its copies of the
 tracker, the knowledge base and chat are level with their logs, so it claims no
@@ -692,9 +682,9 @@ crewlet fleet drain node-b
 - **`restart`**: the node drains, goes down and is started again, by
   [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
   [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
-  systemd). `-mode` has it come back in a
-  [maintenance mode](retention.md#the-three-modes), or out of one, for that start
-  alone.
+  systemd). `-mode` has it come back in
+  [maintenance mode](../concepts/object-store.md#maintenance-mode), or out of it, for that
+  start alone.
 - **`drain`**: the node drains and stays up, taking no work and serving its
   dashboard, until somebody restarts it. What its agents had running in boxes
   there goes on until it is done, and the node keeps the seat of each of them that
@@ -820,7 +810,7 @@ a day.
 ### Stopping a node, and starting it again
 
 To service a node's machine, to leave it off for the night, or before you
-[remove it](#removing-a-data-node-for-good), have the node go down and stay down: with
+[remove it](#removing-a-node), have the node go down and stay down: with
 **Stop** on its page, or through any node:
 
 ```sh
@@ -931,7 +921,7 @@ it. A node is under one of them at a time: what failed and then says nothing mor
 Both clear by themselves once the node's engine runs again.
 
 **A data node that its machine stops raises `node_gone`** until it is started again or
-[removed](#removing-a-data-node-for-good), since the state logs keep every change for it:
+[removed](#removing-a-node), since the state logs keep every change for it:
 [stop it through Crewlet](#stopping-a-node-and-starting-it-again) where it is meant to be
 down. A node without `data` raises it only where it went to start again, and for a day at most: one
 that goes down at its work, or that its machine stops, as an autoscaler does, is waited for by
@@ -941,27 +931,108 @@ nothing.
 when the first is back: a node is gone only beside another that was heard all that time. An
 alarm that stood before goes on standing.
 
-**Neither is raised** for a node somebody drained or stopped, for one in a
-[maintenance mode](retention.md#the-three-modes), for one that starts for the first time, or
-for one evicted from every log.
+**Neither is raised** for a node somebody drained or stopped, for one in
+[maintenance mode](../concepts/object-store.md#maintenance-mode), for one that starts for the
+first time, or for one evicted from every log.
 
-### Removing a data node for good
+### Removing a node
 
-There is nothing to drain for the files. [Stop the
-node](#stopping-a-node-and-starting-it-again), then end both things that go on
-counting it:
+One request takes a node out of the fleet for good. Ask first what it comes to,
+then confirm it:
 
-1. **The broker's membership**, where the node is a member: remove it as
-   [A member that is gone for good](#a-member-that-is-gone-for-good) describes,
-   and the broker re-places its copies of every stream (the files' included, on
-   `nats`) on the remaining members, where there are enough. On `s3` it held no
-   object. See
-   [Taking a data node away](../concepts/object-store.md#taking-a-data-node-away).
-2. **The state logs**, which keep every change it has not applied until it is
-   [evicted](retention.md#eviction).
+```sh
+crewlet fleet remove node-c
+crewlet fleet remove node-c -confirm node-c -wait
+```
 
-The second ends the node's `node_gone` alarm. The [Advisor](advisor.md) then lists it for as
-long as the first is left to do.
+Or press **Remove** on the node's page (**Settings › Nodes**), which says the same before
+you confirm.
+
+A node with [`workers`](#node-roles) sees to all of it while the company works, and the
+node's page and `crewlet fleet removals` say how far it is:
+
+1. **Others get its copies.** Each stream that the node's broker keeps a copy of moves
+   to another server, one after the other, the smallest first. A server takes one only
+   while a tenth of what it may store stays free, and none leaves the node that may be
+   the only whole one. Where every other server has a copy already, as with three servers and
+   three copies, the stream goes on with one less.
+2. **The node [goes down](#stopping-a-node-and-starting-it-again)** once its turns are
+   done, or at once with `-now`.
+3. **Nothing counts it any more.** It leaves the broker's group, is
+   [evicted](retention.md#eviction) from every state log, which would keep each change
+   for it, and nothing waits for what its last process left behind.
+
+A node that is down already goes on with the third step, and so does one whose
+[engine can't start](#a-node-whose-engine-cant-run). One without `data` needs only the
+second.
+
+**It is refused where the others could not go on:** fewer than two nodes that hold data
+would be left, too few of the broker's servers would run to decide anything, or no other
+node has `workers`, to see to it.
+
+**It is refused, too, where the company would lose something with it.** You say which loss
+you accept, and the check names each thing that is lost:
+
+| Only this node has | It goes all the same with |
+|---|---|
+| A role that the company needs | `-without-roles` |
+| A copy of a stream, or all of the company's data, and it is down | `-without-copies` |
+
+A role is given up by its name: another that only this node has later is asked for again.
+Copies are given up only for as long as the node is down. Of one that runs none is ever
+lost, since whatever only it has is given to others first. What can't be, such as a stream
+that no other server has room for, holds the removal up. To go without it,
+[stop the node](#stopping-a-node-and-starting-it-again) with `-force`, and then remove it
+`-without-copies`.
+
+An agent whose [placement](#placement) only this node meets stops with it. The check names
+up to twenty: give each another placement first.
+
+Several nodes that run are removed one after another, and one that is down waits for none
+of them. To have another go first, have the one whose turn it is back, and remove it again
+later.
+
+**It stays down.** Nobody can start it, and its engine asks the others before it joins
+and goes down again where they say that it was removed. One whose engine can't start is
+tried no more. Only where the others could decide nothing without it, as while the whole
+fleet starts, does it run until they can. What always starts an engine again (Kubernetes,
+systemd) has to be told to stop: its machine or pod is yours to take away.
+
+**To have it back:**
+
+```sh
+crewlet fleet readmit node-c -wait
+```
+
+or **Have it back** on its page, which **Settings › Nodes** lists under **Removed**.
+Where its `crewlet run` still runs, that starts its engine too, or restarts it if it was
+still finishing its work. Anywhere else start it on its machine. Nothing on its disk was
+deleted, so it catches up from there, or
+[takes a snapshot](#how-a-node-that-fell-behind-catches-up) where it was away for too
+long, and the others count on it again. The broker gives it a vote and copies five minutes
+after it was taken out, at the earliest, and deletes on its disk the streams that others
+keep now. Until then the disk holds them as they were when the node went down, so keep it
+until you are sure. Within a minute after it was taken out, the others may tell its broker
+so once more as it joins: it starts over by itself, for up to three minutes.
+
+**A removal that waits for something** says what, at each step: a server without room, a
+broker that couldn't spare the node because another went down since, or that no other node
+has all of the company's data yet, as in the middle of an upgrade that adds a state log
+([Who can donate to whom](#who-can-donate-to-whom)). After half an hour without a step forward,
+[`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
+copies away as long as its broker runs, and then has to be ended on its machine.
+
+**What only its own file holds goes with a data node.** Its event store holds the events
+that it published and those it keeps in custody for a node without `data`, and the
+dashboard's turns, traces and audit log are read from every live data node as you look.
+Once a data node is gone no screen shows its part any more; the spend, turn counts and
+page reads it recorded survive in the replicated `usage` domain. The runs of schedules and
+the revisions of the company's settings that it recorded go with it too. A
+[backup](backup.md#what-state-exists-and-where) made on it before keeps all of this, and
+an OTLP sink the turns. See
+[Reading the fleet's history](../concepts/event-system.md#reading-the-fleets-history).
+
+### Upgrading the nodes
 
 **Upgrade one node at a time, and let each one finish.** Leases carry a
 protocol version, and a node refuses to claim seats while any live presence or
@@ -994,15 +1065,6 @@ lease lapses or is released. A rolling deploy converges that way.
   other node's. **Settings › Nodes** counts it as behind on config and names the
   revision it runs, which [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
   gives as `config_serving_revision_id`.
-- **A node that leaves takes its turn-level history with it.** Every data node's
-  event store holds the events it published and those it keeps in custody for a
-  node without `data`, and the dashboard's turns, traces and event log are read
-  from every live data node at query time. After a data node is drained for good
-  or its volume discarded, its turns, phases and events (and those it kept for a
-  node without `data`) can no longer be shown on any screen; the spend, turn
-  counts and page reads it recorded survive in the replicated `usage` domain.
-  Export to an OTLP sink first if you need that detail. See
-  [Reading the fleet's history](../concepts/event-system.md#reading-the-fleets-history).
 - **Mid-rollout, a history read can name a node as speaking another
   protocol.** The history scatter carries a version, and a node on a build that
   reshaped it answers with its own version and nothing else, which the answer's
@@ -1121,8 +1183,9 @@ nodes.
 ## Watching a fleet
 
 - **`fleet_role_unmanned`**: a job nobody is doing. Fix the roles. For
-  `gitlet`, said only where the company sets `code.backend: gitlet`;
-  `fleet_role_unneeded` is the role no longer being needed.
+  `gitlet`, said only where the company sets `code.backend: gitlet`, and for
+  `mail` only where it has email on; `fleet_role_unneeded` is the role no longer
+  being needed.
 - **`seats_unplaceable`**: a seat nobody may run. Fix the selector, start a node
   that matches, or clear what made the only matching node withdraw
   (`seats_shed_unserviceable` on that node).

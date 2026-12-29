@@ -38,7 +38,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/api/setupapi": {
 		"SSHServer.containers", "SSHServer.inventory", "SeatState.enrolled",
-		"ToolState.seats_required",
 	},
 	"internal/api/stream": {
 		"ArtifactChange.head", "ArtifactData.gone", "ArtifactData.reread", "ArtifactData.resync",
@@ -109,7 +108,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/coord": {
 		"ChatReadState.revision", "InsightRecord.answer", "InsightRecord.attempts",
-		"MaintenanceOperation.observed_max_bytes",
 	},
 	"internal/doclet": {
 		"Container.chart_epoch", "PageChange.quiet", "Summary.children", "Summary.folder",
@@ -257,7 +255,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/statelog": {
 		"DomainReport.evictions_unreadable", "DomainReport.max_bytes", "DomainReport.reserve_bytes",
-		"MaintenanceReport.acks_unread", "MaintenanceReport.admissions_unread",
 		"NodeDomainReport.deferred", "NodeDomainReport.log_diverged", "SnapshotReport.bytes",
 	},
 	"internal/store": {

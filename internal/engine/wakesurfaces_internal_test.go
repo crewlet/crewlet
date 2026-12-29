@@ -36,7 +36,6 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -153,10 +152,6 @@ func wakeSurfaces() map[string]wakeSurface {
 			reg *notify.Registry, said string) *events.Event {
 			return deliveredTo(t, o, reg, "swe", chatMessageSaying(t, "ada", said))
 		}, provenance.SourceChatThread},
-		slack.Backend: {slack.Prompt(), func(t *testing.T, o *org.Organization,
-			reg *notify.Registry, said string) *events.Event {
-			return vendorChatWake(t, o, reg, said)
-		}, provenance.SourceChatThread},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{
 				jira.RoutedViaField: jira.ViaMention, "event_type": "comment_created",
@@ -210,6 +205,8 @@ func wakeSurfaces() map[string]wakeSurface {
 		// knows nothing of, so its words are a stranger's until one is.
 		moduleSource: {modulePrompt(), routedWake(moduleSource, modulePrompt(), "Somebody commented",
 			map[string]string{notify.BodyAuthorField: "mallory"}), provenance.SourceNotification},
+		// ONE THAT IS A CHAT says of a message that it was said in one.
+		lounge: {loungePrompt(), vendorChatWake, provenance.SourceChatThread},
 		promptlessSource: {notify.Generic{}, routedWake(promptlessSource, notify.Generic{},
 			"something_happened", nil), provenance.SourceNotification},
 	}
@@ -235,7 +232,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 	// a node's alarm transition names no sender (internal/alarmwake), so it
 	// is no namespace of handles, and is listed here by itself. So is an
 	// email's, whose senders are addresses out in the world.
-	want := map[string]bool{promptlessSource: true, moduleSource: true, alarmwake.Source: true,
+	want := map[string]bool{promptlessSource: true, moduleSource: true, lounge: true, alarmwake.Source: true,
 		accessreview.Source: true, atlaswake.Source: true, emailwake.Source: true}
 	for _, source := range firstPartySources {
 		want[source] = true
@@ -395,6 +392,12 @@ func TestEveryPromptBuilderIsAWakeSurface(t *testing.T) {
 			of = of.Elem()
 		}
 		driven[of.PkgPath()+"."+of.Name()] = true
+		// AND THE SHARED PROMPT IT BUILDS ON, which it hands its wake to.
+		for i := 0; of.Kind() == reflect.Struct && i < of.NumField(); i++ {
+			if f := of.Field(i); f.Anonymous {
+				driven[f.Type.PkgPath()+"."+f.Type.Name()] = true
+			}
+		}
 	}
 	builders := promptBuilders(t)
 	if len(builders) < len(driven) {

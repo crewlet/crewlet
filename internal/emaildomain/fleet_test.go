@@ -114,10 +114,11 @@ func TestOneServerWinsAClaim(t *testing.T) {
 		}
 		b.caughtUp(t)
 		before := len(a.payloads(t))
+		seen := email.Message{ID: s.ID, State: email.StateChecking}
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
 		for j, n := range []*node{a, b} {
-			wg.Go(func() { _, errs[j] = n.Claim(t.Context(), s.ID, fmt.Sprintf("server %d", j)) })
+			wg.Go(func() { _, errs[j] = n.Claim(t.Context(), seen, fmt.Sprintf("server %d", j)) })
 		}
 		wg.Wait()
 		if got := len(a.payloads(t)) - before; got != 1 {
@@ -187,7 +188,7 @@ func TestEachCommitHasEveryWaitLookAgain(t *testing.T) {
 // on one server and the check runs on another; and a wait ends with whoever waits, and for
 // an email that is gone.
 //
-// Mutation: look once in Book.Await, listen to nothing, or take a claim for a word.
+// Mutation: look once in Book.Await, listen to nothing, or take for a word a claim or a row that is not there.
 func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)
@@ -206,7 +207,7 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	}
 	waits := hears(t.Context(), first.ID)
 	b.caughtUp(t) // a claim is lost where the rows lack its email
-	if _, err := b.Claim(t.Context(), first.ID, "b"); err != nil {
+	if _, err := b.Claim(t.Context(), email.Message{ID: first.ID, State: email.StateChecking}, "b"); err != nil {
 		t.Fatalf("claim it on the other server: %v", err)
 	}
 	select {
@@ -238,6 +239,9 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	if h := <-erased; !errors.Is(h.err, email.ErrLost) {
 		t.Errorf("a wait for an erased email: %+v", h)
 	}
+	if s, said, err := a.rows.Said(t.Context(), second.ID); said || s != (email.Standing{}) || !errors.Is(err, email.ErrLost) {
+		t.Errorf("the word about it is %+v, %t, %v, want none", s, said, err)
+	}
 }
 
 // "NO SUCH EMAIL" IS SAID BY ROWS THAT HOLD THE WHOLE LOG, and so is "nothing to do". The
@@ -267,8 +271,8 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 			t.Fatalf("a step on the other server: %v", err)
 		}
 	}
-	claims := func(t *testing.T, id uuid.UUID, by string) error {
-		_, err := a.Claim(t.Context(), id, by)
+	claims := func(t *testing.T, id uuid.UUID, state email.State, by string) error {
+		_, err := a.Claim(t.Context(), email.Message{ID: id, State: state}, by)
 		return err
 	}
 	for name, ask := range map[string]func(t *testing.T, in uuid.UUID, behind func()) error{
@@ -291,7 +295,7 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 		"Await": func(t *testing.T, in uuid.UUID, behind func()) error {
 			behind()
 			id := written(t, in)
-			steps(t, claims(t, id, "check"), a.End(t.Context(), id, "check", sends))
+			steps(t, claims(t, id, email.StateChecking, "check"), a.End(t.Context(), id, "check", sends))
 			s, err := b.Await(t.Context(), id)
 			if err == nil && s.Word != email.WordSend {
 				err = fmt.Errorf("it heard %+v", s)
@@ -304,16 +308,16 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 		},
 		"Ahead": func(t *testing.T, in uuid.UUID, behind func()) error {
 			id := written(t, in)
-			steps(t, claims(t, id, "check"), a.End(t.Context(), id, "check", sends))
+			steps(t, claims(t, id, email.StateChecking, "check"), a.End(t.Context(), id, "check", sends))
 			behind()
-			steps(t, claims(t, id, "try"))
+			steps(t, claims(t, id, email.StateWaiting, "try"))
 			return b.Ahead(t.Context(), id, "try")
 		},
 		"End": func(t *testing.T, in uuid.UUID, behind func()) error {
 			id := written(t, in)
-			steps(t, claims(t, id, "check"), a.End(t.Context(), id, "check", sends))
+			steps(t, claims(t, id, email.StateChecking, "check"), a.End(t.Context(), id, "check", sends))
 			behind()
-			steps(t, claims(t, id, "try"), a.Ahead(t.Context(), id, "try"))
+			steps(t, claims(t, id, email.StateWaiting, "try"), a.Ahead(t.Context(), id, "try"))
 			return b.End(t.Context(), id, "try", email.Outcome{State: email.StateDelivered})
 		},
 		"Delete": func(t *testing.T, _ uuid.UUID, behind func()) error {
@@ -424,7 +428,10 @@ func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
 		"Said":     func() error { _, _, err := n.rows.Said(t.Context(), id); return err },
 		"Close":    func() error { return n.Close(t.Context(), id, false) },
 		"Due":      func() error { _, err := n.Due(t.Context(), email.Ripe{States: email.States, Most: 1}); return err },
-		"Claim":    func() error { _, err := n.Claim(t.Context(), id, "a"); return err },
+		"Claim": func() error {
+			_, err := n.Claim(t.Context(), email.Message{ID: id, State: email.StateChecking}, "a")
+			return err
+		},
 		"Ahead":    func() error { return n.Ahead(t.Context(), id, "a") },
 		"End":      func() error { return n.End(t.Context(), id, "a", email.Outcome{State: email.StateHanded}) },
 		"Body":     func() error { _, err := n.Body(t.Context(), id); return err },

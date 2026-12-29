@@ -89,9 +89,10 @@ var browserReads = map[string]browserRead{
 		if len(profiles) != 1 {
 			t.Fatalf("Kimi's agents hold %q, want the run's one profile", profiles)
 		}
-		// EVERY SERVER'S TOOLS, the browser's among them: Kimi names a server's
-		// tool mcp__<server>__<tool>.
-		if profile := readFile(t, box, profiles[0]); !strings.Contains(profile, `"mcp__*"`) {
+		// NO LIST OF WHAT MAY BE CALLED, which is every server's tools, the browser's
+		// among them, and none of them refused: Kimi names a server's tool
+		// mcp__<server>__<tool>.
+		if profile := readFile(t, box, profiles[0]); strings.Contains(profile, "\ntools:") || strings.Contains(profile, "mcp__") {
 			t.Errorf("Kimi's profile does not admit the browser's tools:\n%s", profile)
 		}
 		// The run's script has the home's file hold it, which a box that runs none does not.

@@ -582,7 +582,8 @@ func (s *Service) offerAsset(ctx context.Context, upload, p string, by int) erro
 // readBack reads one uploaded file's object through the store's verifying
 // reader and checks its content, answering its bytes for a text file and its
 // head for a binary one. A missing object is [*UploadMissing]; one whose bytes
-// are not the declared ones is [*UploadMismatch].
+// are not the declared ones is [*UploadMismatch]. One that a client put itself
+// is asked about as the engine's own put asks ([objstore.Store.Landed]).
 func (s *Service) readBack(ctx context.Context, f file) ([]byte, error) {
 	typ, err := typeOf(f.Path, f.ContentType)
 	if err != nil {
@@ -597,10 +598,13 @@ func (s *Service) readBack(ctx context.Context, f file) ([]byte, error) {
 	case err != nil:
 		return nil, fmt.Errorf("artifactupload: read back %q: %w", f.Path, err)
 	}
-	if err := checkContent(f.Path, typ, headOf(body, typ.Text), f.Size); err != nil {
+	if err = checkContent(f.Path, typ, headOf(body, typ.Text), f.Size); err != nil {
 		return nil, err
 	}
 	if f.Transport == transportDirect {
+		if err = s.objects.Landed(ctx, f.object()); err != nil {
+			return nil, fmt.Errorf("artifactupload: %q: %w", f.Path, err)
+		}
 		s.countBytes(f.Size, "direct")
 	}
 	return body, nil

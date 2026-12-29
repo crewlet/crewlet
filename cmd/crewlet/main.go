@@ -232,6 +232,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runConfig(environ, rest, stdout, stderr)
 	case "module":
 		return runModule(environ, rest, os.Stdin, stdout, stderr)
+	case "knowledge":
+		return runKnowledge(environ, rest, stdout, stderr)
 	case "iam":
 		return runIAM(environ, rest, os.Stdin, stdout, stderr)
 	case "migrate":
@@ -286,7 +288,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "jira", "slack", "confluence":
+	case "jira", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -299,7 +301,8 @@ func usage(w io.Writer) {
 
 Usage:
   crewlet run [flags]         Run the engine (API, agents and workers by default)
-                              -roles data|ingress|seats|workers narrows what this node does
+                              -roles narrows what this node does, to one or more of
+                              %s
   crewlet engine [flags]      The engine that "crewlet run" starts and stays beside. Run
                               it alone, with run's flags, only where something else
                               starts it again whenever it ends, as Kubernetes does
@@ -341,14 +344,23 @@ Usage:
                               it is started (-now not to wait, -wait to follow it)
   crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
                               that can't run it now, rather than at its next try
+  crewlet fleet remove <node>  Have the fleet do without a node for good: what only
+                              it has goes to others, it goes down, and nothing counts
+                              it any more. Says what that comes to, and does it once
+                              -confirm repeats the node (-wait to follow it)
+  crewlet fleet readmit <node>  Have a node back that was removed, or is being
+  crewlet fleet removals      Which nodes were removed, and how far each has come
   crewlet fleet settings <node>  What a node runs with, what gives each value, and
-                              whether something keeps its file from being changed
+                              whether something keeps its file from being changed;
+                              without a node, what the whole fleet has one value of
+                              and how far its streams have come to it
   crewlet fleet set <node> <setting>=<value> …
                               Change a node's settings file and restart it with that,
                               which it keeps once it is at work again (-check says
                               only what would change), or once somebody who got in
                               says so (-keep), where it moves who gets in and no
-                              other node takes requests
+                              other node takes requests; without a node, one that the
+                              whole fleet has one value of, which takes no restart
   crewlet fleet log <node>    What a node logged, the last hour unless -since says
                               otherwise, for whoever has no account on its machine
   crewlet fleet programs <node>  What runs on a node's machine and how much of it each
@@ -357,7 +369,7 @@ Usage:
                               for, by places in the code, watched for five seconds
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
-                              remove a member that is gone for good
+                              remove a voter that no node can be named for
   crewlet feeds <cmd>         The wake feeds' dead letters, records no node could
                               read: dead-letters lists them, and discard gives
                               one's wake up for good
@@ -379,6 +391,8 @@ Usage:
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
                               pack and publish your own
+  crewlet knowledge <cmd>     Publish a folder of Markdown into the company's
+                              knowledge base, and check its tool skills
   crewlet iam <cmd>           People, seats, invitations, permissions,
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
@@ -402,8 +416,7 @@ Usage:
   crewlet email-worker        Not for people: the walled-off process that takes emails in
                               for the engine, opens one, or takes one to another mail server
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
-  crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
-  crewlet confluence <cmd>    Register the inbound hooks; publish markdown and tool skills into spaces
+  crewlet confluence <cmd>    Register the inbound hooks
   crewlet version             Print the version
   crewlet help                Show this message
 
@@ -430,7 +443,7 @@ Environment:
             iam token" (whose -login form signs in instead and reads none).
             It's never a flag (flags end up in shell history) and never
             read from the config file.
-`, version.String(), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
+`, version.String(), roleNames(", "), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
 }
 
 // The tiers are separate files because they answer to separate people: the
@@ -1995,6 +2008,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	if err != nil {
 		return nil, err
 	}
+	knowledgeSurface, err := api.NewKnowledgeSurface(e)
+	if err != nil {
+		return nil, err
+	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
@@ -2026,22 +2043,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	announceUnclaimed(ctx, !boot.API.Auth.Founder.IsZero(), e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
 		e.IAM().SeatClaims, e.FleetTime())
 
-	// Slack install links, signed under the fleet keyring and spent on the
-	// fleet's claim registry, so any node finishes a link any node minted.
-	// Built before the setup surface that mints them and the webhook landing
-	// that finishes them.
-	material, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return nil, err
-	}
-	slackInstalls, err := e.SlackInstalls(material)
-	if err != nil {
-		return nil, err
-	}
-
 	// Connecting an integration from the dashboard, and each agent's access
 	// at each vendor: built by the one constructor the fleet suite calls too.
-	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher, slackInstalls)
+	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher)
 	if err != nil {
 		return nil, err
 	}
@@ -2305,17 +2309,16 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// later. Git routes mount where this node's roles name gitlet; the
 		// reads on every node, through the estate router.
 		Code: api.EngineCode(e),
-		// The capacity window. The engine refuses the verb when this node is
-		// publishing, so the route exists in every mode and answers "wrong
-		// mode" rather than 404, which would send an operator hunting a
-		// version mismatch.
-		Capacity: e,
+		// A log's reanchor.
+		StateLogs: e,
 		// The fleet broker's membership: what nodes advertise against what
 		// the metadata group counts, through a member, and removing one gone
 		// for good through a member's system account, reachable only from
 		// inside a member.
-		FleetBroker: e.FleetBroker(),
-		FleetNodes:  e.FleetNodes(),
+		FleetBroker:   e.FleetBroker(),
+		FleetNodes:    e.FleetNodes(),
+		NodeRemovals:  e.NodeRemovals(),
+		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim
 		// every node's expiry count reads, kept in the broker's dead-letter
@@ -2334,7 +2337,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,
 		Config:  configSurface,
-		Secrets: secretSurface, Modules: moduleSurface,
+		Secrets: secretSurface, Modules: moduleSurface, Knowledge: knowledgeSurface,
 		Setup: setupSurface,
 		// The operate surface's own reads and writes: the active document as
 		// /config masks it, the directory's people, the fleet's executor runs,
@@ -2371,10 +2374,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
 			CloudIDs:   e.AtlassianCloudIDs(),
-			// Each agent's Slack install, finished here when Slack returns the
-			// browser; the object the setup surface mints links with.
-			SlackInstalls: slackInstalls,
-			Modules:       e.WebhookModules(),
+			Modules:    e.WebhookModules(),
 		},
 	}
 	// How a person becomes a principal: the cookie's other end, the tokens

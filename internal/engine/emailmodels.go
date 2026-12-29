@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
@@ -42,6 +44,18 @@ func (c *emailChecks) of(second bool) *emailTrial {
 		return &c.second
 	}
 	return &c.first
+}
+
+// emailModels is what c runs each of the two checks on, an entry or a fleet, or why none
+// ([config.Company.HelperModel]). JUDGED ONCE FOR EACH EPOCH, at the first question: the loop of a
+// mail server asks before every step, and the answer has the whole profile of a harness read,
+// which takes milliseconds.
+func emailModels(c *config.Company) map[config.ProviderJob]func() (string, error) {
+	models := map[config.ProviderJob]func() (string, error){}
+	for _, job := range []config.ProviderJob{config.JobEmailCheck, config.JobEmailSecondCheck} {
+		models[job] = sync.OnceValues(func() (string, error) { return c.HelperModel(job) })
+	}
+	return models
 }
 
 // emailTrial is the last real question to one of the two models: what it was asked of, when,

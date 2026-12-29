@@ -28,11 +28,9 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {slack_user_id: U0OWNER}
   - name: Admin
     handle: admin
     kind: human
-    contact: {slack_user_id: U0ADMIN}
   - name: Dev
     handle: dev
     llm: p

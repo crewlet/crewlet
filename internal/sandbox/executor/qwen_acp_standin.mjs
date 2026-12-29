@@ -115,20 +115,27 @@
 //                     before its reply;
 //                     cancelQuiet, a task's cancel told of in no turn, the
 //                     session beaten at rest at once ("together", in the
-//                     answer's own write, so the helper reads both at once)
+//                     answer's own write, so the helper reads both at once);
+//                     cancelEnds, how the turn telling of a cancel ends
+//                     (end_turn where unset), and cancelDrains, a person's
+//                     note going into that turn, which answers it
 //   QWEN_FAKE_MEMORY  memory's own agents at work past the turn, as JSON: each
 //                     step, after ms from the one before it (the first from
 //                     the prompt's answer), a request of agent's started or
 //                     ended (phase) under its id, as a session/update's
 //                     executionLifecycle, as 0.28.4 sends its dream's and skill
-//                     review's, its end's outcome `success` unless given; each
+//                     review's, its end's outcome `success` unless given, its
+//                     model as below, none for "unnamed", and its promptId
+//                     prompt; each
 //                     logged as {memory, phase} when sent; a step naming a file
 //                     under the memory's directory writes content there
 //                     instead, as a rewrite of a note does, which Qwen Code
 //                     announces nothing of, or removes it, given none; one with
 //                     ended or failed adds that many to the requests
 //                     session/stats counts, 1 before any, as 0.32.0 counts an
-//                     extraction it announces nothing of; and one with a record
+//                     extraction it announces nothing of, under model ("stub-model"
+//                     unless given), each failed one with its status ("500" unless
+//                     given) and the agent it was of (source); and one with a record
 //                     writes extract-cursor.json as an extraction that ended well
 //                     leaves it: "this" turn's of the session, "equal" one begun
 //                     in the millisecond its last request did, "old" one in
@@ -149,7 +156,7 @@
 // for (acp-notice-refused.jsonl). A prompt after the brief's is a turn of its
 // own, its request started under the prompt's id and answered with one reply; a
 // task's cancel is answered as 0.28.4 answers one, and a turn telling of it
-// follows. A NOTICE'S TURN REFUSED is handled as 0.28.4 handled one on the
+// follows, its request answered with words of its own. A NOTICE'S TURN REFUSED is handled as 0.28.4 handled one on the
 // build VM (acp-notice-refused.jsonl): asked again under the same turn id
 // after the capture's gaps between its refused asks, then retained with the
 // capture's message, its hold beaten on, until a prompt's turn ends, when it
@@ -287,6 +294,12 @@ function hookRan(agentId) {
 // the turn open (QWEN_FAKE_TURN_MARK), asks until it is handed a note, records
 // it and tells of the block.
 async function drainKept() {
+  if (await drained()) return blockSay()
+}
+
+// drained is such a turn's ask for a note, and whether it was handed one: it marks
+// the turn open for the bridge (QWEN_FAKE_TURN_MARK), asks until then, and records it.
+async function drained() {
   if (env.QWEN_FAKE_TURN_MARK) fs.writeFileSync(env.QWEN_FAKE_TURN_MARK, "")
   for (let tries = 0; tries < 200; tries++) {
     const { m } = await ask("craft/drainMidTurnQueue", { sessionId: session, todoStopGuardWatchQueuedPrompt: true })
@@ -294,11 +307,13 @@ async function drainKept() {
     if (notes.length > 0) {
       log({ drain: notes })
       record(notes)
-      return blockSay()
+      return true
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
+  return false
 }
+
 // notices is the notification hold of each notice not yet told, busy whether a
 // cron turn holds the session.
 const notices = new Set()
@@ -330,7 +345,7 @@ function dated(m) {
   if (life.phase === "started") begun.set(life.executionId, Date.now())
   const startedAt = begun.get(life.executionId)
   if (life.phase === "started" && life.subagentId === undefined) lastAsked = startedAt
-  const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: startedAt + life.durationMs } : {}) }
+  const told = { ...life, startedAt, ...(life.phase === "ended" ? { endedAt: Date.now() } : {}) }
   const { update } = m.params
   return { ...m, params: { ...m.params, update: { ...update, _meta: { ...update._meta, executionLifecycle: told } } } }
 }
@@ -467,13 +482,18 @@ function seed(from) {
 // session/stats says of the session's; briefAsked is lastAsked as the brief's turn ended.
 let lastAsked = 0
 let briefAsked = 0
-const counted = { totalRequests: 1, totalErrors: 0 }
+const counted = { "stub-model": { api: { totalRequests: 1, totalErrors: 0 } } }
+// countTold resolves once the helper has been told the count.
+let toldCount = null
+const countTold = new Promise((resolve) => (toldCount = resolve))
 
 // memory sends the lifecycle of memory's own agents past the turn
-// (QWEN_FAKE_MEMORY).
+// (QWEN_FAKE_MEMORY), a plain request's end once the helper has the count it asks
+// for at the prompt's answer, which then never holds it, however slow the box.
 async function memory() {
   briefAsked = lastAsked
   for (const step of memorySteps()) {
+    if ((step.failed || step.ended) && !step.source && !step.record) await countTold
     await new Promise((resolve) => setTimeout(resolve, step.ms))
     memoryStep(step)
   }
@@ -511,8 +531,13 @@ function extracted(which) {
 // memoryStep takes one step.
 function memoryStep(step) {
   if (step.record || step.ended || step.failed) {
-    counted.totalRequests += (step.ended ?? 0) + (step.failed ?? 0)
-    counted.totalErrors += step.failed ?? 0
+    const model = (counted[step.model ?? "stub-model"] ??= { api: { totalRequests: 0, totalErrors: 0 } })
+    model.api.totalRequests += (step.ended ?? 0) + (step.failed ?? 0)
+    model.api.totalErrors += step.failed ?? 0
+    for (let n = 0; n < (step.failed ?? 0); n++) {
+      model.failures ??= { byKind: {}, recent: [] }
+      model.failures.recent.push({ at: Date.now(), kind: step.status ?? "500", ...(step.source ? { source: step.source } : {}) })
+    }
     if (step.record) extracted(step.record)
     log({ memory: step.record ?? "counted" })
     return
@@ -526,8 +551,8 @@ function memoryStep(step) {
   }
   log({ memory: step.id, phase: step.phase })
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
-    v: 1, kind: "request", executionId: step.id, subagentId: step.agent, phase: step.phase,
-    ...(step.phase === "ended" ? { outcome: step.outcome ?? "success" } : {}) } } })
+    v: 1, kind: "request", executionId: step.id, promptId: step.prompt, subagentId: step.agent || undefined,
+    model: step.model === "unnamed" ? undefined : step.model ?? "stub-model", phase: step.phase, ...(step.phase === "ended" ? { endedAt: Date.now(), outcome: step.outcome ?? "success" } : {}) } } })
 }
 
 // update sends one session/update of the main agent's.
@@ -552,9 +577,10 @@ function beat(before) {
 }
 
 // notify opens a notification turn telling of about, and runs it whole once
-// accepted; one refused is asked again, and then retained, as 0.28.4 does. A
-// task's end is shown first (shown), but for a notice retained, asked anew.
-async function notify(turnId, about, text, shown = true) {
+// accepted, by work where given (cancelTurn); one refused is asked again, and then
+// retained, as 0.28.4 does. A task's end is shown first (shown), but for a notice
+// retained, asked anew.
+async function notify(turnId, about, text, shown = true, work = undefined) {
   const hold = about.taskId ?? turnId
   notices.add(hold)
   beat()
@@ -565,16 +591,33 @@ async function notify(turnId, about, text, shown = true) {
     if (told.m.result?.accepted !== false) break
     if (tries === retryGaps.length) {
       update(retained)
-      deferred.push(() => notify(turnId + "-again", about, text, false))
+      deferred.push(() => notify(turnId + "-again", about, text, false, work))
       return
     }
     await new Promise((resolve) => setTimeout(resolve, retryGaps[tries]))
   }
   notice(about, text)
-  usage()
-  send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason: "end_turn", turnId } })
+  let reason = "end_turn"
+  if (work) reason = await work(turnId)
+  else usage()
+  send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason, turnId } })
   notices.delete(hold)
   beat()
+}
+
+// cancelTurn is the turn turnId, which tells of about's cancel, as the model answers
+// it: a request and its words, in the capture's order (acp-notice-refused.jsonl), and
+// once more where a person's note goes into it. It answers how the turn ends.
+async function cancelTurn(turnId, about) {
+  const says = (text) => {
+    request(turnId, "started")
+    request(turnId, "ended")
+    notice(about, text, "background_notification_response")
+    usage()
+  }
+  says("CANCEL-HEARD")
+  if (background?.cancelDrains && (await drained())) says("NOTE-HEARD")
+  return background?.cancelEnds ?? "end_turn"
 }
 
 // held answers a held run's prompt after the brief: its turn, with the fold
@@ -804,7 +847,8 @@ process.stdin.on("data", (chunk) => {
         break
       }
       case "qwen/status/session/stats":
-        send({ jsonrpc: "2.0", id: m.id, result: { v: 1, sessionId: session, models: { "stand-in": { api: counted } } } })
+        send({ jsonrpc: "2.0", id: m.id, result: { v: 1, sessionId: session, models: counted } })
+        toldCount()
         break
       case "qwen/status/session/tasks":
         tasks(m.id)
@@ -830,8 +874,9 @@ process.stdin.on("data", (chunk) => {
         }
         const agent = m.params?.taskKind === "agent"
         const call = agent ? String(m.params.taskId).replace(/^general-purpose-/, "") : undefined
-        notify(`${session}########cancel-${m.params?.taskId}`, { kind: m.params?.taskKind, toolUseId: call,
-          taskId: m.params?.taskId, status: "cancelled" }, agent ? "Background agent was cancelled." : "Shell command was cancelled.")
+        const about = { kind: m.params?.taskKind, toolUseId: call, taskId: m.params?.taskId, status: "cancelled" }
+        notify(`${session}########cancel-${m.params?.taskId}`, about,
+          agent ? "Background agent was cancelled." : "Shell command was cancelled.", true, (turnId) => cancelTurn(turnId, about))
         break
       }
       case "session/cancel":

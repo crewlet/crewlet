@@ -28,7 +28,7 @@ import {
   type FramePage,
 } from "~/app/assistant/context.ts";
 import { Router } from "~/app/router.tsx";
-import type { AccessAnswer, AccessSeatLane } from "~/contract/access.ts";
+import type { AccessAnswer } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pick } from "~/testing.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
@@ -41,9 +41,7 @@ import {
 import {
   NEUTRAL_LANE,
   ago,
-  metaAdsIdentityAnswer,
   storefrontAnswer,
-  appleAdsAnswer,
   hubAnswer,
   robotsAnswer,
   robotsGrantsAnswer,
@@ -55,33 +53,25 @@ import {
   harborAnswer,
   googleCloudAnswer,
   jiraAnswer,
+  kioskAnswer,
   neutralAnswer,
   offLane,
   onLane,
   CLOUD_PROD,
   cloudAnswer,
   seat,
-  GA_IDENTITY,
-  gaEntry,
-  googleAnalyticsAnswer,
-  googleAnalyticsIdentityAnswer,
 } from "./fixtures.ts";
 import { laneWords } from "./words.ts";
 import { OPERATOR_MANAGED } from "~/lib/seatAccess/api.ts";
 import { agentArrivalOf, type AgentArrival } from "../address.ts";
 
-const identityFails = { on: false };
 const calls = vi.hoisted(() => ({
   plan: [] as unknown[],
   save: [] as unknown[],
   act: [] as unknown[],
-  install: [] as unknown[],
   trip: [] as unknown[],
-  /** Where an install and a trip lead. */
-  installsAt: "",
+  /** Where a trip leads. */
   leavesFrom: "",
-  identity: [] as unknown[],
-  useCompany: [] as unknown[],
   stepUp: false,
   /** A save refused as stale, once. */
   stale: false,
@@ -144,34 +134,9 @@ vi.mock("~/lib/seatAccess/api.ts", async (actual) => {
         }
         return pagerAnswer();
       }),
-      install: vi.fn(async (kind: string, handle: string, lane: string) => {
-        calls.install.push({ kind, handle, lane });
-        return { url: calls.installsAt };
-      }),
       trip: vi.fn(async (kind: string, handle: string, lane: string, trip: string) => {
         calls.trip.push({ kind, handle, lane, trip });
         return { url: calls.leavesFrom };
-      }),
-      identity: vi.fn(async (kind: string, handle: string, lane: string, body: unknown) => {
-        calls.identity.push({ kind, handle, lane, body });
-        if (identityFails.on) throw new Error("the engine did not answer");
-        const { metaAdsIdentityAnswer } = await import("./fixtures.ts");
-        return {
-          verdict: {
-            outcome: "works",
-            summary: "crewlet-growth works at Manage campaigns and View performance.",
-            facts: [{ label: "Role", value: "Manage campaigns and View performance" }],
-          },
-          access: { ...metaAdsIdentityAnswer("ready"), revision: "rev-8" },
-        };
-      }),
-      useCompany: vi.fn(async (kind: string, handle: string, lane: string) => {
-        calls.useCompany.push({ kind, handle, lane });
-        const { metaAdsIdentityAnswer } = await import("./fixtures.ts");
-        return {
-          verdict: { outcome: "works", summary: "Calls go as the company's identity again." },
-          access: { ...metaAdsIdentityAnswer("company"), revision: "rev-8" },
-        };
       }),
       act: vi.fn(
         async (kind: string, handle: string, lane: string, action: string, revision?: string) => {
@@ -187,12 +152,8 @@ beforeEach(() => {
   calls.plan = [];
   calls.save = [];
   calls.act = [];
-  calls.install = [];
   calls.trip = [];
-  calls.installsAt = "https://slack.com/oauth/v2/authorize?state=one-use";
   calls.leavesFrom = "http://crewlet.example.com/trips/pager/go?state=one-use";
-  calls.identity = [];
-  calls.useCompany = [];
   calls.stepUp = false;
   calls.reviews = null;
   calls.stale = false;
@@ -255,9 +216,6 @@ function draw(
   const { rerender } = render(ui(data));
   return { reload, onAnswer, redraw: (next: AccessAnswer) => rerender(ui(next)) };
 }
-
-/** A lane before any sync ran: what the plan says is all there is. */
-const unsynced = ({ sync: _, ...lane }: AccessSeatLane): AccessSeatLane => lane;
 
 const details = (name: string, product = "Pager") =>
   fireEvent.click(screen.getByRole("button", { name: `Show ${name}'s ${product} details` }));
@@ -458,6 +416,45 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(word(sre)).toBe("Level changed");
   expect(sre.className).not.toContain("crewlet-card--rail-danger");
   expect(states(sre)).toEqual(["default", "default"]);
+});
+
+// WHOSE ACCOUNT AN AGENT WORKS WITH is chosen in its box where the company chooses, says what it
+// does before it is saved, and goes through the same review as its level.
+test("an agent is moved to the company's account in its box, and the review says what that does", async () => {
+  const answer = pagerAnswer();
+  answer.options = [{ ...answer.options[0]!, identity: "own" }];
+  answer.seats[2]!.lanes[PAGER]!.identity = {
+    choice: true,
+    mode: "own",
+    holds: "own",
+    said: "Pager sees SRE's own account.",
+  };
+  draw(answer);
+  fireEvent.click(screen.getByRole("button", { name: "Show SRE's Pager details" }));
+  const choice = screen.getByRole("radiogroup", { name: "Whose account SRE works with" });
+  expect(screen.getByText("Pager sees SRE's own account.")).toBeTruthy();
+  fireEvent.click(within(choice).getByRole("radio", { name: "The company's account" }));
+  expect(screen.getByText(/An account of its own is turned off and kept/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to Pager" });
+  expect(within(dialog).getByText("Account changed")).toBeTruthy();
+  expect(within(dialog).getByText(/An account of its own is turned off and kept/)).toBeTruthy();
+});
+
+// WHY AN ACCOUNT OF ITS OWN CAN'T BE MADE NOW is said where it would be chosen.
+test("an account that can't be made now is not offered, and says why", () => {
+  const answer = pagerAnswer();
+  answer.options = [
+    { ...answer.options[0]!, identity: "company", own_unavailable: "Pager has no seat left." },
+  ];
+  draw(answer);
+  fireEvent.click(screen.getByRole("button", { name: "Show SRE's Pager details" }));
+  const own = screen.getByRole("radio", { name: "Its own account" });
+  expect(own.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Pager has no seat left.")).toBeTruthy();
+  fireEvent.click(own);
+  expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+  expect(screen.getAllByText("The company's account").length).toBeGreaterThan(1);
 });
 
 // A VARIABLE A STEP NAMES IS CODE, the name a reader looks up on the Secrets
@@ -869,48 +866,6 @@ test("a lane managed outside Crewlet keeps its switch and says so in place of a 
   expect(within(list).getByText("Provided externally")).toBeTruthy();
 });
 
-test("Slack's waiting install opens a freshly minted link in a new tab", async () => {
-  const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
-  const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
-  draw({
-    kind: "slack",
-    name: "Slack",
-    revision: "rev-7",
-    syncing: false,
-    options: [{ lane: "slack", live: false }],
-    seats: [
-      seat("pm", "PM", {
-        slack: {
-          ...onLane({ variable: "SLACK_BOT_TOKEN_PM" }),
-          sync: {
-            at: new Date().toISOString(),
-            outcome: "waiting",
-            steps: [
-              {
-                op: "create",
-                verb: "approve",
-                by: "you",
-                text: "Approve the install in Slack",
-                done: false,
-              },
-            ],
-          },
-          plan: [
-            { op: "create", verb: "approve", by: "you", text: "Approve the install in Slack" },
-          ],
-        },
-      }),
-    ],
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Install in Slack" }));
-  await waitFor(() =>
-    expect(tab.location.href).toBe("https://slack.com/oauth/v2/authorize?state=one-use"),
-  );
-  expect(tab.opener).toBeNull();
-  expect(calls.install).toEqual([{ kind: "slack", handle: "pm", lane: "slack" }]);
-  open.mockRestore();
-});
-
 test("Confluence's permissions by operation are a set, summarised in the vendor's names", () => {
   draw(confluenceAnswer());
   expect(screen.getByText("View, Add pages")).toBeTruthy();
@@ -976,9 +931,9 @@ test("a wait says the one thing to do, and links where the engine says", () => {
       sync: {
         at: new Date().toISOString(),
         outcome: "waiting",
-        steps: [{ op: "create", verb: "approve", by: "you", text: "Approve it", done: false }],
+        steps: [{ op: "create", verb: "create", by: "you", text: "Approve it", done: false }],
         error: {
-          step: "approve",
+          step: "create",
           said: "The app is waiting for an owner to approve its install.",
           remedy: "An organization owner approves it under Installed apps.",
           actor: "you",
@@ -1055,33 +1010,6 @@ test("rotating a credential says what it does at the vendor before it runs", asy
   );
 });
 
-/** PM, whose app waits for somebody to install it in Slack. */
-const waitsForSlack = (): AccessAnswer => ({
-  kind: "slack",
-  name: "Slack",
-  revision: "rev-7",
-  syncing: false,
-  options: [{ lane: "slack", live: false }],
-  seats: [
-    seat("pm", "PM", {
-      slack: {
-        ...unsynced(onLane({ variable: "SLACK_BOT_TOKEN_PM" })),
-        plan: [{ op: "create", verb: "approve", by: "you", text: "Approve the install in Slack" }],
-      },
-    }),
-  ],
-});
-
-test("an install the browser would not open in a new tab is drawn as a link", async () => {
-  const open = vi.spyOn(window, "open").mockReturnValue(null);
-  draw(waitsForSlack());
-  fireEvent.click(screen.getByRole("button", { name: "Install in Slack" }));
-  const link = await screen.findByRole("link", { name: /Open the install page/ });
-  expect(link.getAttribute("href")).toBe(calls.installsAt);
-  expect(screen.getByText(/kept the install page from opening/)).toBeTruthy();
-  open.mockRestore();
-});
-
 /** SRE's last sync, waiting for somebody to go on the trip of that name. */
 const waitsFor = (name: string, label: string) =>
   pagerAnswer({
@@ -1115,22 +1043,16 @@ test("a wait for a trip has the button that begins it, and it opens the page the
   await waitFor(() => expect(tab.location.href).toBe(calls.leavesFrom));
   expect(tab.opener).toBeNull();
   expect(calls.trip).toEqual([{ kind: "pager", handle: "sre", lane: PAGER, trip: "create" }]);
-  expect(calls.install).toEqual([]);
   open.mockRestore();
 });
 
-// A VENDOR'S PAGE IS NEVER WITHOUT TLS, and the engine's own is at least a page.
-test.each([
-  ["a trip", () => waitsFor("create", "Create app at Pager"), "Create app at Pager"],
-  ["an install", waitsForSlack, "Install in Slack"],
-])("%s to an address that no page should open is not opened", async (_, answer, button) => {
+test("a trip to an address that no page should open is not opened", async () => {
   calls.leavesFrom = "javascript:alert(1)";
-  calls.installsAt = "http://slack.com/oauth/v2/authorize?state=one-use";
   const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
   const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
-  draw(answer());
-  fireEvent.click(screen.getByRole("button", { name: button }));
-  expect(await screen.findByText("The link was not secure.")).toBeTruthy();
+  draw(waitsFor("create", "Create app at Pager"));
+  fireEvent.click(screen.getByRole("button", { name: "Create app at Pager" }));
+  expect(await screen.findByText("The link was not a web address.")).toBeTruthy();
   expect(tab.location.href).toBe("");
   expect(tab.close).toHaveBeenCalled();
   open.mockRestore();
@@ -1457,7 +1379,7 @@ test("an off agent's access and apps read a dash until it is turned on", () => {
   expect(within(row).getAllByText("None while off")).toHaveLength(2);
   expect(within(row).queryByText("View")).toBeNull();
   expect(within(row).queryByText("Field Notes")).toBeNull();
-  // THE ROW'S DETAILS STILL OPEN (the agent's identity is there); nothing edits.
+  // THE ROW'S DETAILS STILL OPEN (whose account the agent works with is there); nothing edits.
   expect(
     within(row)
       .getAllByRole("button")
@@ -2160,185 +2082,34 @@ test("Add grant drafts one permission from the live catalogue with its projects,
   expect(hours).toBeLessThanOrEqual(24);
 });
 
-// ONE IDENTITY PATTERN FOR EVERY AGENT: the engine's identity heads the agent's
-// box with its chip, its line and its one action, and the row's status is the
-// engine's, never a second one worked out here. Mutation: drop the box, or draw
-// the company's identity In sync on a lane that offers one, and a case fails.
-test("each identity state heads the agent's box with the engine's chip, line and action", () => {
-  const states = [
-    ["company", "Company's", "Needs you", "Set up identity"],
-    ["wrong_role", "Wrong role", "Needs you", "Set up identity"],
-    ["wrong_team", "Wrong team", "Needs you", "Set up identity"],
-    ["refused", "Refused", "Refused", "Set up identity"],
-    ["replacing", "Replacing", "In sync", null],
-    ["ready", "Ready", "In sync", "Replace identity"],
-  ] as const;
-  for (const [state, chip, row, action] of states) {
-    draw(metaAdsIdentityAnswer(state));
-    expect(cellWith(row)).toBeTruthy();
-    details("Growth", "Meta Ads Manager");
-    const box = screen.getByRole("region", { name: "Identity at Meta" });
-    expect(within(box).getAllByText(chip).length).toBeGreaterThan(0);
-    // REPLACING WAITS ON THE OLD ONE'S REVOKE, which its callout asks for: no action.
-    if (action) expect(within(box).getByRole("button", { name: `${action}: Growth` })).toBeTruthy();
-    else expect(within(box).queryByRole("button", { name: /identity: Growth/ })).toBeNull();
-    // THE COMPANY'S, FOR NOW, is offered by a refused one alone.
-    expect(within(box).queryAllByRole("button", { name: /Use the company's/ })).toHaveLength(
-      state === "refused" ? 1 : 0,
-    );
-    cleanup();
-  }
-});
-
-// AN OWN-ONLY LANE NEVER NAMES THE COMPANY'S CREDENTIAL: at Google Analytics no
-// agent borrows the company's, so one with no identity kept has none, and one
-// with its own names it. Mutation: read every identity not its own as the
-// company's, and the first case reads "The company's, held by Crewlet".
-test("an own-only lane's credential is the agent's own or none, never the company's", () => {
-  for (const [state, credential] of [
-    ["none", "Not set up yet"],
-    ["ready", `${GA_IDENTITY}, held by Crewlet`],
-  ] as const) {
-    draw(googleAnalyticsIdentityAnswer(state));
-    details("Digital Marketer", "Google Analytics");
-    expect(screen.getByText(credential)).toBeTruthy();
-    expect(screen.queryByText("The company's, held by Crewlet")).toBeNull();
-    cleanup();
-  }
-});
-
-// A VENDOR WITH NO IDENTITY PER AGENT reads the company's as finished: In sync,
-// the company's chip, and nothing to set up.
-test("a company-only lane reads In sync on the company's identity with nothing to set up", () => {
-  draw(appleAdsAnswer());
+// AN APP WHERE EVERY AGENT WORKS AS THE COMPANY reads as finished: In sync, a line
+// saying whose account the app sees, and nothing to choose. Mutation: draw the
+// choice wherever there is an identity, or drop the line, and this fails.
+test("a company-only lane reads In sync and says whose account the app sees", () => {
+  draw(kioskAnswer());
   expect(cellWith("In sync")).toBeTruthy();
-  details("Growth", "Apple Ads");
-  expect(screen.getByText("Company's")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Set up identity/ })).toBeNull();
+  details("Growth", "Kiosk");
+  expect(screen.getByText("Kiosk sees the company's account for every agent.")).toBeTruthy();
+  expect(screen.getByText("The company's, held by Crewlet")).toBeTruthy();
+  expect(screen.queryByRole("radiogroup", { name: /Whose account/ })).toBeNull();
 });
 
-// NOTHING HERE WRITES WHILE THE TAB CANNOT: a read-only document and a running
-// sync disable the box's action as every other control is.
-test("the identity action is held on a read-only or syncing tab", () => {
-  draw(metaAdsIdentityAnswer("company"), { readOnly: OPERATOR_MANAGED });
-  details("Growth", "Meta Ads Manager");
-  const held = screen.queryByRole("button", { name: "Set up identity: Growth" });
-  expect(
-    held === null || held.hasAttribute("disabled") || held.getAttribute("aria-disabled") === "true",
-  ).toBe(true);
-  cleanup();
-  draw({ ...metaAdsIdentityAnswer("company"), syncing: true });
-  details("Growth", "Meta Ads Manager");
-  const syncing = screen.queryByRole("button", { name: "Set up identity: Growth" });
-  expect(
-    syncing === null ||
-      syncing.hasAttribute("disabled") ||
-      syncing.getAttribute("aria-disabled") === "true",
-  ).toBe(true);
-});
-
-// A STATUS THIS BUNDLE DOES NOT KNOW is drawn by its own word, never a crash.
-test("an identity status this bundle does not know is drawn by its label", () => {
-  const answer = metaAdsIdentityAnswer("company");
-  const lane = answer.seats[0]!.lanes.meta_ads!;
+// AN ACCOUNT OF THE AGENT'S OWN THAT ISN'T MADE YET holds no credential, and has no
+// name to say one by. Mutation: name the credential after the account whatever it
+// holds, and this fails.
+test("an agent whose own account isn't made yet has no credential", () => {
+  const answer = kioskAnswer();
+  const lane = answer.seats[0]!.lanes.kiosk!;
   lane.identity = {
-    ...lane.identity!,
-    status: "pending_review" as never,
-    status_label: "Pending review",
+    choice: true,
+    mode: "own",
+    holds: "none",
+    said: "Growth's own account isn't ready at Kiosk, so its calls are refused until it is.",
   };
   draw(answer);
-  details("Growth", "Meta Ads Manager");
-  expect(screen.getByText(/Pending review\./)).toBeTruthy();
-});
-
-// A CHECK THAT NEVER ANSWERED says why on the tab and reads the tab again,
-// rather than passing for a verdict.
-test("a check the engine never answered reloads the tab and says why", async () => {
-  identityFails.on = true;
-  try {
-    const { reload } = draw(metaAdsIdentityAnswer("company", false));
-    details("Growth", "Meta Ads Manager");
-    fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
-    const sheet = await screen.findByRole("dialog");
-    fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have/ }));
-    fireEvent.change(within(sheet).getByLabelText(/Token/), {
-      target: { value: "fake-meta-token" },
-    });
-    fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-    await waitFor(() => expect(reload).toHaveBeenCalled());
-  } finally {
-    identityFails.on = false;
-  }
-});
-
-// A REFUSED IDENTITY OFFERS THE COMPANY'S FOR NOW where the vendor keeps one
-// (Meta's system user), which gives the agent's up.
-test("use the company's for now gives the refused identity up", async () => {
-  const { onAnswer } = draw(metaAdsIdentityAnswer("refused"));
-  details("Growth", "Meta Ads Manager");
-  fireEvent.click(screen.getByRole("button", { name: /Use the company's for now/ }));
-  await waitFor(() => expect(calls.useCompany).toHaveLength(1));
-  expect(calls.useCompany[0]).toEqual({ kind: "meta_ads", handle: "growth", lane: "meta_ads" });
-  expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ revision: "rev-8" }));
-});
-
-// META'S SYSTEM USER IS MADE WITH ONE BUTTON: the sheet leads with Make it for
-// me, which posts `made` to the identity route, and lists what making it does
-// before the check's reads. Mutation: drop the make reads, or post a token, and
-// a case fails.
-test("Meta's Make it for me posts made to the identity route and lists what it does", async () => {
-  draw(metaAdsIdentityAnswer("company"));
-  expect(cellWith("Needs you")).toBeTruthy();
-  details("Growth", "Meta Ads Manager");
-  const box = screen.getByRole("region", { name: "Identity at Meta" });
-  expect(within(box).getByText(/so Meta records its changes/)).toBeTruthy();
-  fireEvent.click(within(box).getByRole("button", { name: "Set up identity: Growth" }));
-  const sheet = await screen.findByRole("dialog");
-  // "Employee" is Meta's own role name, drawn as a vendor UI name inside the sentence.
-  expect(sheet.textContent).toMatch(/Crewlet makes crewlet-growth an Employee system user/);
-  expect(within(sheet).getAllByText("Employee")[0]?.closest(".crewlet-vendor-ui")).toBeTruthy();
-  fireEvent.click(within(sheet).getByRole("button", { name: /Make it for me/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  expect(calls.identity[0]).toEqual({
-    kind: "meta_ads",
-    handle: "growth",
-    lane: "meta_ads",
-    body: { way: "made" },
-  });
-  expect(within(sheet).getByText("Make crewlet-growth, an Employee system user")).toBeTruthy();
-});
-
-// WITHOUT THE ADMIN SYSTEM USER TOKEN the button says why it cannot make one,
-// and the person's token from Business settings goes to the identity route.
-test("without the admin system user token Meta's sheet takes the person's token", async () => {
-  draw(metaAdsIdentityAnswer("company", false));
-  details("Growth", "Meta Ads Manager");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
-  const sheet = await screen.findByRole("dialog");
-  expect(within(sheet).getByText(/Paste the Admin system user's token/)).toBeTruthy();
-  const make = within(sheet).getByRole("button", { name: /Make it for me/ }) as HTMLButtonElement;
-  expect(make.disabled || make.getAttribute("aria-disabled") === "true").toBe(true);
-  fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have/ }));
-  fireEvent.change(within(sheet).getByLabelText(/Token/), { target: { value: "fake-meta-token" } });
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  expect(calls.identity[0]).toEqual({
-    kind: "meta_ads",
-    handle: "growth",
-    lane: "meta_ads",
-    body: { way: "handed_in", value: "fake-meta-token" },
-  });
-});
-
-// PAST META'S SYSTEM USER CAP the agent stays on the company's system user: the
-// box says why and offers nothing to set up until one is freed.
-test("past Meta's system user cap the box says the agent stays on the company's", () => {
-  draw(metaAdsIdentityAnswer("blocked"));
-  expect(cellWith("Needs you")).toBeTruthy();
-  details("Growth", "Meta Ads Manager");
-  const box = screen.getByRole("region", { name: "Identity at Meta" });
-  expect(within(box).getAllByText(/all 10 are used/).length).toBeGreaterThan(0);
-  expect(within(box).queryByRole("button", { name: /Set up identity/ })).toBeNull();
+  details("Growth", "Kiosk");
+  expect(screen.getByText("Not minted yet")).toBeTruthy();
+  expect(screen.queryByText(/held by Crewlet/)).toBeNull();
 });
 
 // THE LAST SETUP STEP NAMES ONLY WHAT THIS TAB DRAWS: Google Cloud's
@@ -2378,120 +2149,20 @@ test("the setup step that turns agents on names this tab's own controls", async 
   }
 });
 
-/** Opens Digital Marketer's Google Analytics chooser, turning the agent on first. */
-async function openPropertyChooser() {
-  fireEvent.click(screen.getByRole("switch", { name: "Digital Marketer on Google Analytics" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Choose Digital Marketer's Google Analytics properties" }),
-  );
-  return screen.findByRole("dialog", { name: "Digital Marketer's Google Analytics properties" });
-}
-
-// THE CHOOSER LISTS WHAT THE COMPANY READER SEES, each property by its name
-// under its account with its ID quiet, searched by name, account or ID, and
-// Choose all ticks every one listed. Mutation: drop scope_groups from the
-// rows, and two accounts' properties read as one list with no account.
-test("the Google Analytics chooser lists the reader's properties by account and name", async () => {
-  draw(googleAnalyticsAnswer());
-  const dialog = await openPropertyChooser();
-  for (const account of ["Example Apps", "Trail Co"]) {
-    expect(within(dialog).getByRole("group", { name: account })).toBeTruthy();
+// TWO ACCOUNTS' APPS ARE LISTED UNDER THEIR ACCOUNTS, each by its name.
+// Mutation: drop scope_groups from the rows, and they read as one list with no
+// account.
+test("a module's chooser lists its apps under the account that holds each", async () => {
+  draw(storefrontAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit Growth's Acme Storefront apps" }));
+  const dialog = await screen.findByRole("dialog", { name: "Growth's Acme Storefront apps" });
+  for (const [account, app] of [
+    ["Example Apps", "Field Notes"],
+    ["Trail Co", "Trail Maps"],
+  ] as const) {
+    const group = within(dialog).getByRole("group", { name: account });
+    expect(within(group).getByRole("checkbox", { name: app })).toBeTruthy();
   }
-  expect(
-    within(within(dialog).getByRole("group", { name: "Trail Co" })).getByRole("checkbox", {
-      name: "Trail Maps",
-    }),
-  ).toBeTruthy();
-  expect(within(dialog).getByText("398765432")).toBeTruthy();
-  expect(
-    within(dialog).getByText(laneWords({ key: "google_analytics" }).scope!.listed!),
-  ).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Choose all" }));
-  expect(within(dialog).getByText("3 of 3 chosen")).toBeTruthy();
-});
-
-// ONE PROPERTY LISTED IS CHOSEN AT TURN-ON, the only one there is, and the
-// chooser shows it ticked under its account.
-test("with one property listed, turning the agent on chooses it", async () => {
-  draw(googleAnalyticsAnswer(["398765432"]));
-  fireEvent.click(screen.getByRole("switch", { name: "Digital Marketer on Google Analytics" }));
-  fireEvent.click(
-    screen.getByRole("button", { name: "Edit Digital Marketer's Google Analytics properties" }),
-  );
-  const dialog = await screen.findByRole("dialog", {
-    name: "Digital Marketer's Google Analytics properties",
-  });
-  const only = within(dialog).getByRole("checkbox", { name: "Trail Maps" }) as HTMLInputElement;
-  expect(only.checked).toBe(true);
-  expect(within(dialog).getByText("1 of 1 chosen")).toBeTruthy();
-  expect(within(dialog).getByRole("group", { name: "Trail Co" })).toBeTruthy();
-});
-
-// WITH NOTHING LISTED, THE CHOOSER SAYS WHY, and takes a property only by its
-// ID's shape, the engine's: a name typed is never offered as an entry.
-// Mutation: drop scope_typed's check, and "Field Notes" is offered as "Add".
-test("with no property listed the chooser says why and takes only a property ID", async () => {
-  const why = "Connect Google Cloud so Crewlet's company reader can list your properties.";
-  draw(googleAnalyticsAnswer([], why));
-  const dialog = await openPropertyChooser();
-  expect(within(dialog).getByText(why)).toBeTruthy();
-  const add = within(dialog).getByRole("textbox", { name: "Add a property by its ID" });
-  const button = within(dialog).getByRole("button", { name: "Add" });
-  fireEvent.change(add, { target: { value: "Field Notes" } });
-  expect(button.getAttribute("aria-disabled")).toBe("true");
-  expect(dialog.textContent).toContain(laneWords({ key: "google_analytics" }).scope!.typedHint!);
-  fireEvent.change(add, { target: { value: "412345670" } });
-  fireEvent.click(button);
-  expect(
-    (within(dialog).getByRole("checkbox", { name: "412345670" }) as HTMLInputElement).checked,
-  ).toBe(true);
-});
-
-// A NEW IDENTITY IS GETTING READY, NOT THE PERSON'S YET: the row reads
-// Getting ready and the box offers nothing to do; once Google can find it the
-// row needs the person, and each missing property opens its own access page.
-// Mutation: map preparing to Needs you, and the row sends the person to add an
-// identity Google refuses for another minute.
-test("a new Google Analytics identity is getting ready, then added property by property", async () => {
-  draw(googleAnalyticsIdentityAnswer("preparing"));
-  expect(cellWith("Getting ready")).toBeTruthy();
-  expect(screen.queryByText("Needs you")).toBeNull();
-  details("Digital Marketer", "Google Analytics");
-  const box = screen.getByRole("region", { name: "Identity at Google Analytics" });
-  expect(box.textContent).toContain("in about a minute");
-  expect(within(box).queryByRole("button", { name: /Set up identity/ })).toBeNull();
-  cleanup();
-
-  draw(googleAnalyticsIdentityAnswer("none"));
-  expect(cellWith("Needs you")).toBeTruthy();
-  details("Digital Marketer", "Google Analytics");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Digital Marketer" }));
-  const sheet = await screen.findByRole("dialog");
-  expect(sheet.textContent).not.toContain("Ready to add in about a minute");
-  expect(sheet.textContent).toContain("Notify new users by email");
-  const links = within(sheet).getAllByRole("link", { name: /Open in Google Analytics/ });
-  expect(links.map((l) => l.getAttribute("href"))).toEqual([
-    gaEntry("412345678", "missing").add_url,
-    gaEntry("412345679", "missing").add_url,
-  ]);
-  expect(within(sheet).getByText("Add it once to the account instead")).toBeTruthy();
-});
-
-// A ROLE CREWLET COULD NOT READ IS NEVER IN SYNC: the row says Role not
-// checked and the box which role to set. Mutation: map role_unchecked to In
-// sync's words, and the row claims a role nobody read.
-test("an identity whose role is not checked reads Role not checked, never In sync", () => {
-  draw(
-    googleAnalyticsIdentityAnswer("unchecked", [
-      gaEntry("412345678", "unchecked"),
-      gaEntry("412345679", "unchecked"),
-    ]),
-  );
-  expect(cellWith("Role not checked")).toBeTruthy();
-  expect(screen.queryByText("In sync")).toBeNull();
-  details("Digital Marketer", "Google Analytics");
-  const box = screen.getByRole("region", { name: "Identity at Google Analytics" });
-  expect(box.textContent).toContain("Make sure it holds Editor");
 });
 
 // ONE AGENT ON THE TAB IS ADDRESSABLE: `seat=` opens that agent's row, marks it
@@ -2512,7 +2183,6 @@ test("an address naming an agent opens its row, marks it and focuses it", async 
 // action a link may carry, with the row open behind it. Mutation: open another
 // action's sheet, or skip the row, and a case fails.
 test.each([
-  ["identity", () => metaAdsIdentityAnswer("company"), "growth", "Growth", "Meta Ads Manager"],
   ["grant", robotsGrantsAnswer, "sre", "SRE", "Acme Robots"],
   ["permissions", harborAnswer, "qa", "QA", "Harbor"],
   ["scope", harborAnswer, "qa", "QA", "Harbor"],
@@ -2525,16 +2195,13 @@ test.each([
       await screen.findByRole("button", { name: `Hide ${name}'s ${product} details` }),
     ).toBeTruthy();
     const sheet = {
-      identity: () => screen.findByRole("dialog"),
       grant: () => screen.findByRole("dialog", { name: `Add a grant for ${name}` }),
       permissions: () => screen.findByRole("dialog", { name: `${name}'s ${product} permissions` }),
       scope: () => screen.findByRole("dialog", { name: `${name}'s ${product} repositories` }),
       rotate: () =>
         screen.findByRole("alertdialog", { name: `Rotate ${name}'s ${product} credential?` }),
     }[action];
-    const opened = await sheet();
-    if (action === "identity")
-      expect(within(opened).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
+    expect(await sheet()).toBeTruthy();
   },
 );
 
@@ -2548,9 +2215,9 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   offQa.seats[1]!.lanes[PAGER]!.observed.exists = true;
   for (const [answer, arrive, opened, over] of [
     [
-      metaAdsIdentityAnswer("company"),
-      agentArrivalOf("growth", "identity"),
-      "Growth's Meta Ads Manager",
+      storefrontAnswer(),
+      agentArrivalOf("growth", "scope"),
+      "Growth's Acme Storefront",
       { held: "Saving elsewhere" },
     ],
     [pagerAnswer(), agentArrivalOf("sre", "grant"), "SRE's Pager", {}],
@@ -2566,8 +2233,8 @@ test("an action the row does not offer, a removal and an unknown agent open no s
     cleanup();
   }
   expect(agentArrivalOf("qa", "remove")).toEqual({ seat: "qa", action: null });
-  expect(agentArrivalOf("SRE!", "identity")).toBeNull();
-  expect(agentArrivalOf("site_reliability", "identity")).toBeNull();
+  expect(agentArrivalOf("SRE!", "scope")).toBeNull();
+  expect(agentArrivalOf("site_reliability", "scope")).toBeNull();
   expect(agentArrivalOf("a".repeat(65), null)).toBeNull();
   draw(pagerAnswer(), { arrive: agentArrivalOf("nobody", "rotate") });
   await afterMicrotasks();

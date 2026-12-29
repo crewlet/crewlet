@@ -1237,7 +1237,8 @@ const changedBefore = () => screen.findByRole("region", { name: "What changed in
 // before the finding opened, not the day before now. The ages are under an hour, since a
 // longer one reads "yesterday" to whoever runs this after midnight.
 //
-// Mutations, each red: ask for the day before now; draw a node's change as the company's.
+// Mutations, each red: ask for the day before now; draw a node's change as the company's, or the
+// whole fleet's as a node's.
 test("a finding with no ready fix lists what changed before it", async () => {
   mountChanges([
     {
@@ -1255,6 +1256,15 @@ test("a finding with no ready fix lists what changed before it", async () => {
       revision: "rev-2",
       said: "Config revision activated: a bigger model for the writers",
     },
+    {
+      id: "e4",
+      at: ago(56.5),
+      kind: "fleet",
+      node: "",
+      author: "ada",
+      revision: "",
+      said: "ada changed for the whole fleet: stream.replicas from 1 to 3",
+    },
   ]);
   const listed = await changedBefore();
   const rows = await within(listed).findAllByRole("listitem");
@@ -1262,6 +1272,7 @@ test("a finding with no ready fix lists what changed before it", async () => {
     "node-b40m agobackup.dir went from /srv/a to /srv/b",
     "node-b41m agoStarted",
     "maya55m agoConfig revision activated: a bigger model for the writers",
+    "Every node56m agoada changed for the whole fleet: stream.replicas from 1 to 3",
   ]);
   expect(within(rows[0]!).getByText("backup.dir").tagName).toBe("CODE");
   expect(within(rows[0]!).getByRole("link").getAttribute("href")).toContain(
@@ -1269,6 +1280,9 @@ test("a finding with no ready fix lists what changed before it", async () => {
   );
   expect(within(rows[2]!).getByRole("link", { name: "maya" }).getAttribute("href")).toContain(
     "/settings/config/revisions/rev-2",
+  );
+  expect(within(rows[3]!).getByRole("link").getAttribute("href")).toMatch(
+    /\/settings\/nodes\?view=settings$/,
   );
   expect(askedWith["changes"]).toEqual({ until: engine.finding.opened_at });
 });

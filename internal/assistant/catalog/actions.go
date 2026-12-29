@@ -15,6 +15,9 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A GENERIC CHANGE IS NAMED FOR WHAT IT DOES TO WHAT THE PERSON CALLS IT: a card
@@ -54,7 +57,7 @@ type resource struct {
 	// Goes, where set, says what a change here takes away for good, the
 	// sentence its card leads with, or "" for one that takes nothing (a
 	// room's horizon set to keep everything): what the card's risk is
-	// decided by on a route whose verb nothing undoes.
+	// decided by, whatever the route's verb.
 	//
 	// A change is DESTRUCTIVE ([wire.RiskDestructive]) when it deletes, removes
 	// a member or fields of what it replaces, or NOTHING UNDOES it whatever its
@@ -201,8 +204,15 @@ var resources = []resource{
 			"does undone until it is started."),
 		Note: "What agents keep in boxes there, such as uncommitted changes, can't be reached while it " +
 			"is stopped. A node whose engine can't run is tried no more."},
+	{Path: "/fleet/remove/{node}", Says: nodeRemovalSays,
+		Note: "Nothing on its machine is deleted, so somebody can have it back later: ask for that here."},
+	{Path: "/fleet/readmit/{node}", Summary: "The other nodes count on it again once it has caught up with them. It starts by itself where " +
+		"a process stayed beside it. Anywhere else somebody has to start it on its machine."},
 	{Path: "/fleet/settings/{node}", Noun: "node settings", Title: nodeSettingsTitle("Change", "settings", "save"),
-		Says: nodeSettingsSay, Noted: nodeSettingsNote, Rows: nodeSettingsRows},
+		Says: nodeSettingsSay, Noted: nodeSettingsNote, Rows: settingRows("its default")},
+	{Path: "/fleet/settings", Title: func(subject) (string, string) { return "Change the whole fleet's settings", "save" },
+		Summary: "Nothing restarts, and every node goes on working while the streams come to it.",
+		Goes:    func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "deletes")) }, Rows: settingRows("not set")},
 	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
@@ -228,14 +238,6 @@ var resources = []resource{
 	{Path: "/worklet/projects/{key}/tags", Action: "change the tags of"},
 	{Path: "/worklet/retention/ack", Action: "acknowledge", Noun: "a backup of a log",
 		Singleton: true},
-	{Path: "/worklet/retention/capacity", Action: "set", Noun: "a log's capacity",
-		Singleton: true},
-	{Path: "/worklet/retention/maintenance/abandon", Action: "abandon",
-		Noun: "a log's maintenance", Singleton: true},
-	{Path: "/worklet/retention/maintenance/exclude", Action: "exclude a node from",
-		Noun: "a log's maintenance", Singleton: true},
-	{Path: "/worklet/retention/maintenance/retire", Action: "retire",
-		Noun: "a node id from every capacity window", Singleton: true},
 	{Path: "/worklet/retention/reanchor", Action: "re-anchor", Noun: "a log", Singleton: true},
 	{Path: "/artifacts/checks", Action: "check", Noun: "an artifact's files", Singleton: true},
 	{Path: "/artifacts/folder-moves", Action: "move", Noun: "artifacts into folders",
@@ -263,6 +265,45 @@ func nodeOrderSays(work, then, forced string) func(s subject) wire.Phrase {
 		}
 		return wire.Plain(words)
 	}
+}
+
+// removalLoses is what the company loses by each loss that a node's removal may be asked to go past, a sentence behind another.
+var removalLoses = map[coord.RemovalLoss]string{
+	coord.LosesRoles:  " The company does without what only this node does.",
+	coord.LosesCopies: " Whatever only this node has is lost for good.",
+}
+
+// nodeRemovalSays is what removing a node comes to, by what the engine answered as it was asked to check it. WHAT THE COMPANY LOSES WITH IT
+// is said only where the engine says that it does, whatever was asked for, and the warnings beside this name each thing.
+func nodeRemovalSays(s subject) wire.Phrase {
+	hurries, lost := s.query.Get("now") == "true", ""
+	for _, loss := range coord.RemovalLosses {
+		if s.query.Get(string(loss)) == "true" && cards.Lookup(s.checked, "removal."+string(loss)) == true {
+			lost += removalLoses[loss]
+		}
+	}
+	copies, _ := strconv.Atoi(value(s.checked, "removal.copies"))
+	says := "It finishes the turns it runs and what agents run in boxes there, and the other nodes take its agents over."
+	if hurries {
+		says = "It ends the turns it runs and what agents run in boxes there, and the other nodes take its agents over and run those turns again."
+	}
+	says += " Then it goes down, and the others do without it."
+	switch again := cards.Lookup(s.checked, "again") == true; {
+	case again && !hurries && lost == "":
+		says = "That is under way already, and this changes nothing about it."
+	case again && hurries:
+		says = "That is under way already. From now on it waits neither for the turns that the node runs nor for what agents run in boxes " +
+			"there, and the other nodes run those turns again."
+	case again:
+		says = "That is under way already, and goes on."
+	case cards.Lookup(s.checked, "runs") != true:
+		says = "It is down already. The others do without it, and nobody can start it until somebody has it back."
+	case copies > 0:
+		size, _ := strconv.ParseInt(value(s.checked, "bytes"), 10, 64)
+		says = "Other nodes are given " + words.Count(copies, "copy", "copies") + " of streams that it keeps first, " + objstore.SizeAbout(size) +
+			" in all. " + says
+	}
+	return wire.Plain(says + lost)
 }
 
 // chatRoom is the room a chat destruction is about, as its card says it: its
@@ -587,14 +628,14 @@ func describe(route Route, req string, creates bool, before, after any, s subjec
 	gone, gonePaths := removedMembers(res, before, after, l)
 	// WHAT NOTHING UNDOES IS DESTRUCTIVE, by what the route declares it does
 	// (a POST that destroys) or by its verb's own row (authz.IrreversibleOf:
-	// a purge, a room's horizon); a family the registry reads further says
-	// what such a change takes, and one that takes nothing is not.
+	// a purge, a room's horizon). A family the registry reads further says
+	// what a change takes instead, and one that takes nothing is not.
 	irreversible, _ := authz.IrreversibleOf(route.Action)
 	destroys := irreversible || (req == http.MethodPost && route.Effect == authz.EffectDestroys)
 	var goes wire.Phrase
 	if res.Goes != nil {
 		goes = res.Goes(s)
-		destroys = destroys && len(goes) > 0
+		destroys = len(goes) > 0
 	}
 	destructive := req == http.MethodDelete || destroys || len(gone) > 0 || len(removals) > 0
 	if !destructive {

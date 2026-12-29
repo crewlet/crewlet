@@ -230,15 +230,15 @@ func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
 func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
 	t.Parallel()
 	var c config.Integrations
-	if err := json.Unmarshal([]byte(`{"jira": {}, "Slack": {}, "stripe": {}}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"jira": {}, "Confluence": {}, "stripe": {}}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Connections) != 1 || c.Jira == nil || c.Slack == nil {
+	if len(c.Connections) != 1 || c.Jira == nil || c.Confluence == nil {
 		t.Errorf("it reads as %+v", c)
 	}
-	c.Connections["slack"] = config.Connection{}
-	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "slack") {
-		t.Errorf("a connection is written over Slack: %s (%v)", out, err)
+	c.Connections["confluence"] = config.Connection{}
+	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "confluence") {
+		t.Errorf("a connection is written over Confluence: %s (%v)", out, err)
 	}
 }
 
@@ -604,6 +604,66 @@ roles: [{name: Ada, integrations: {stripe: {enabled: true, level: read}}}]
 	}
 }
 
+// sharing is Stripe whose program makes each agent an account, or lets it work as the company
+// as use says, and Ada there with this identity.
+func sharing(t *testing.T, use module.CompanyUse, read bool, identity string) *config.Company {
+	t.Helper()
+	c := withModules(t, stripe+fmt.Sprintf(`integrations: {stripe: {settings: {account: a, secret_key: "${K}", live: true}}}
+roles: [{name: Ada, integrations: {stripe: {enabled: true, identity: %q}}}]
+`, identity))
+	if read {
+		d := stripeDefinition()
+		d.Agent.Access = &module.Access{By: module.ByProgram, Company: use}
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+// WHO AN AGENT WORKS AS IS SAID ONLY WHERE A COMPANY CHOOSES IT, and in one of two words.
+func TestAnAgentsIdentityIsItsModulesToOffer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		use      module.CompanyUse
+		identity string
+		want     string
+	}{
+		"unsaid":          {module.CompanyAllowed, "", ""},
+		"its own":         {module.CompanyDefault, "own", ""},
+		"the company's":   {module.CompanyAllowed, "company", ""},
+		"neither":         {module.CompanyAllowed, "mine", `"mine" is not an identity`},
+		"no choice there": {"", "company", "has an account of its own at Stripe"},
+	} {
+		err := sharing(t, c.use, true, c.identity).ValidateAdmission()
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: it is refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// ANOTHER IDENTITY IS ANOTHER'S REACH, whichever way it goes: the same one in words is none.
+func TestAnotherIdentityIsARaise(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		use     module.CompanyUse
+		read    bool
+		was, is string
+		raises  bool
+	}{
+		"to the company's":              {module.CompanyAllowed, true, "own", "company", true},
+		"to its own":                    {module.CompanyAllowed, true, "company", "own", true},
+		"unsaid, and what that is":      {module.CompanyDefault, true, "", "company", false},
+		"unsaid, and what that is not":  {module.CompanyDefault, true, "", "own", true},
+		"of a module nobody could read": {module.CompanyDefault, false, "", "company", true},
+	} {
+		was, is := sharing(t, c.use, c.read, c.was), sharing(t, c.use, c.read, c.is)
+		if got := config.RaisesSeatAccess(is, &was.Roles[0], &is.Roles[0], "stripe"); got != c.raises {
+			t.Errorf("%s: it is a raise: %v, want %v", name, got, c.raises)
+		}
+	}
+}
+
 // reaching is Stripe with a scope and permissions beside a level, and Ada there as
 // part says.
 func reaching(t *testing.T, scope *module.Scope, read bool, part string) *config.Company {
@@ -897,13 +957,12 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		{long[1:], "stripe", "", ""},
 		{"stripe", "stripe", "", ""},
 		{"stripe_eu", "stripe", "integrations.stripe_eu", "taken already"},
-		{"slack", "stripe", "integrations.slack", "taken already"},
+		{"jira", "stripe", "integrations.jira", "taken already"},
 		{"check_interval_seconds", "stripe", "integrations.check_interval_seconds", "taken already"},
 		{"linear", "stripe", "integrations.linear", "is an installed module"},
 		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
 		{long, "stripe", "integrations." + long, "at most 40 characters"},
 		{"store", "stripe", "integrations.store", "call this connection something else"},
-		{"google", "stripe", "integrations.google", "call this connection something else"},
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
@@ -921,9 +980,9 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
-	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
-		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
-		"work": false, "native": false, "email": false, "work_eu": true, "email_eu": true} {
+	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "jira": false, "google_cloud": false,
+		"check_interval_seconds": false, "google": true, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
+		"work": false, "native": false, "email": false, "worklet": false, "doclet": false, "none": false, "work_eu": true, "email_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
 		}

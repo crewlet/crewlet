@@ -74,6 +74,8 @@ const JANE: ViewerState = {
   assistantReadsImages: false,
   assistantCanAssign: false,
   chatVendor: null,
+  trackerVendor: null,
+  knowledgeVendor: null,
 };
 
 const ANONYMOUS: ViewerState = {

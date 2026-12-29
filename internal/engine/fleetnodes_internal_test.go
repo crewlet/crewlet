@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -33,8 +34,8 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 		f := newToldFleet()
 		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
 		for _, order := range []NodeOrder{drain,
-			{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}, stop,
-			{Op: NodeRestart, Mode: statelog.ModeSeal, Now: true, By: ada}} {
+			{Op: NodeRestart, Mode: statelog.ModeNormal, By: ada}, stop,
+			{Op: NodeRestart, Mode: statelog.ModeMaintenance, Now: true, By: ada}} {
 			entry, err := b.FleetNodes().Order(t.Context(), "node-a", order)
 			if err != nil {
 				t.Fatalf("%+v: %v", order, err)
@@ -54,6 +55,24 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 				a.orders.down.is(), a.orders.hurry.is(), b.ShuttingDown() || b.orders.down.is())
 		}
 	})
+}
+
+// IT CROSSES WHOLE, each word of it.
+//
+// Mutation: leave one out as it is sent, or as it is read.
+func TestAnOrderCrossesWhole(t *testing.T) {
+	t.Parallel()
+	for _, order := range []NodeOrder{{Op: NodeRestart, Mode: statelog.ModeMaintenance, Now: true, By: ada},
+		{Op: NodeStop, Force: true, By: ada}, {Op: NodeStop, Now: true, Removes: true, By: grace}} {
+		sent, err := json.Marshal(orderRequest(order))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read nodeRequest
+		if err := json.Unmarshal(sent, &read); err != nil || read.order() != order {
+			t.Errorf("%+v is read as %+v (%v)", order, read.order(), err)
+		}
+	}
 }
 
 // A NODE THAT CRASHED AND IS BACK AT ONCE IS THE PROCESS THAT IS BACK: that takes its orders, while
@@ -126,13 +145,13 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 			t.Fatal(landed, err)
 		}
 		b := f.started(t, "node-b", nil)
-		inSeal := NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}
+		inAMode := NodeOrder{Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}
 		for _, tc := range []struct {
 			node string
 			NodeOrder
 			says string
 		}{
-			{"node-a", restart, "node-a restarts, and is down now"}, {"node-a", inSeal, "node-a restarts, and is down now"},
+			{"node-a", restart, "node-a restarts, and is down now"}, {"node-a", inAMode, "node-a restarts, and is down now"},
 			{"node-c", restart, "the engine of node-c failed"}, {"node-c", start, "the engine of node-c failed"},
 			{"node-z", restart, "isn't running: node-z"}, {"node-z", start, "isn't running: node-z"},
 			{"node-z", stop, "isn't running: node-z"}, {"node-a", stop, "node-a restarts, and is down now"},
@@ -315,6 +334,10 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 	fails := &WouldNotStart{Node: "node-a", Reason: "no such key", Installed: "v9.9.9"}
 	if got, is := errors.AsType[*WouldNotStart](crossed(fails)); !is || *got != *fails {
 		t.Errorf("a start that would fail crossed as %+v, want %+v", got, fails)
+	}
+	fleets := &config.FleetSettingError{Moves: []config.SettingMove{{Path: "stream.replicas"}}}
+	if got, is := errors.AsType[*config.FleetSettingError](crossed(fleets)); !is || !reflect.DeepEqual(got, fleets) {
+		t.Errorf("a setting that the whole fleet has one value of crossed as %+v, want %+v", got, fleets)
 	}
 	if got := crossed(errStoreDown); got == nil || errors.Is(got, ErrNodeNotAsked) {
 		t.Errorf("a failure with no code of its own crossed as %v", got)

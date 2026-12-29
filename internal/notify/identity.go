@@ -199,6 +199,21 @@ func (r *Registry) AgentsOn(connection string) ([]deliver.Agent, bool) {
 	return out, true
 }
 
+// PeopleOn is the account of each person of the company's who wrote one down for that
+// connection, in order. Whoever may not be reached is a stranger there ([Standing]).
+func (r *Registry) PeopleOn(connection string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []string
+	for id, handle := range r.external[connection] {
+		if party, ok := r.ByHandle(handle); ok && party.Human {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // account is the one spelling an id has in this registry: two that differ in case
 // are one account where the app's module says so ([org.PeopleApp]).
 func (r *Registry) account(namespace, externalID string) string {
@@ -240,9 +255,9 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 // ExternalID is the id a seat is known by in a namespace: the reverse of
 // [Registry.ByExternalID], which is what a writer reads to withdraw the id it
 // registered for a seat. Empty when the seat has none there. It is the id an
-// event names the sender by, never an address: a Slack person's is a `U…`
-// user id, which no message spells out. On a namespace whose ids are seat
-// handles it is the handle, for a seat the registry holds.
+// event names the sender by, never an address, and no message need spell it
+// out. On a namespace whose ids are seat handles it is the handle, for a seat
+// the registry holds.
 func (r *Registry) ExternalID(namespace, handle string) string {
 	if r.handles[namespace] {
 		if _, ok := r.ByHandle(handle); ok {
@@ -380,8 +395,8 @@ func (r *Registry) ReconcileHumanContacts(o *org.Organization, lookup org.EnvLoo
 	seats := standing.Seats(o)
 	if o != nil {
 		for role := range o.AllRoles() {
-			if !role.IsHuman() || role.Contact == nil {
-				continue
+			if !role.IsHuman() {
+				continue // one with no contact has a standing all the same
 			}
 			handle := role.Handle()
 			if handle == "" {

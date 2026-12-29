@@ -179,11 +179,8 @@ type App struct {
 	// (internal/api/browserapi); nil where the engine built no followers.
 	browser *browserapi.Service
 
-	// capacity drives a stream's byte ceiling through the maintenance
-	// window. On a node that is publishing the verb refuses rather than
-	// the route being absent, because "you are in the wrong mode" is the
-	// answer an operator needs.
-	capacity capacityRunner
+	// stateLogs re-anchors a log. See retention.go.
+	stateLogs stateLogs
 
 	// fleetBroker reads and changes the fleet broker's membership. See
 	// fleetbroker.go.
@@ -192,6 +189,12 @@ type App struct {
 	// fleetNodes gives the fleet's nodes an administrator's orders. See
 	// fleetnodes.go.
 	fleetNodes FleetNodeControl
+
+	// nodeRemovals removes nodes for good and has them back. See fleetremovals.go.
+	nodeRemovals NodeRemovalControl
+
+	// fleetSettings is what the whole fleet has one value of. See fleetsettings.go.
+	fleetSettings FleetSettingsControl
 
 	// deadLetters lists and discards the wake feeds' dead letters. See
 	// feeddeadletters.go. Never nil: see [Options.DeadLetters].
@@ -330,9 +333,9 @@ type guardedMounter interface {
 //
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
-// Inbound edge's Publisher, Claims and Secrets, Config, Secrets,
-// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, DeadLetters, Backup,
-// Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// Inbound edge's Publisher, Claims and Secrets, Config, Secrets, Setup, Retention,
+// StateLogs, Code, FleetBroker, FleetNodes, NodeRemovals, FleetSettings, DeadLetters,
+// Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -626,6 +629,11 @@ type Options struct {
 	// integrations the company installed, and a look at one before it is.
 	Modules guardedMounter
 
+	// Knowledge serves /knowledge, normally a knowledgeapi.Service: an
+	// administrator's folder on its way into the company's knowledge base, a
+	// page a request.
+	Knowledge guardedMounter
+
 	// Secrets serves /secrets, normally a secretsapi.Service: the fleet's
 	// credential store.
 	Secrets guardedMounter
@@ -700,8 +708,8 @@ type Options struct {
 	// by the run. REQUIRED, for [Options]' reason.
 	Code CodeSurface
 
-	// Capacity drives a stream's byte ceiling.
-	Capacity capacityRunner
+	// StateLogs re-anchors a log.
+	StateLogs stateLogs
 
 	// FleetBroker reads and changes the fleet broker's membership — see
 	// [FleetBrokerControl].
@@ -710,6 +718,12 @@ type Options struct {
 	// FleetNodes gives the fleet's nodes an administrator's orders, and says which
 	// take no work — see [FleetNodeControl].
 	FleetNodes FleetNodeControl
+
+	// NodeRemovals removes nodes for good and has them back — see [NodeRemovalControl].
+	NodeRemovals NodeRemovalControl
+
+	// FleetSettings is what the whole fleet has one value of — see [FleetSettingsControl].
+	FleetSettings FleetSettingsControl
 
 	// DeadLetters lists and discards the wake feeds' dead letters — see
 	// [FeedDeadLetters].
@@ -924,9 +938,12 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
-	// WHO IS AWAY, likewise, through the seam a node is told to go through, and what goes on inside each.
+	// WHO IS AWAY, likewise, through the seam a node is told to go through, who was removed, and what goes on inside each.
 	if sources.FleetNodes == nil {
 		sources.FleetNodes = opts.FleetNodes
+	}
+	if sources.NodeRemovals == nil {
+		sources.NodeRemovals = opts.NodeRemovals
 	}
 	if sources.NodeLooks == nil && opts.FleetNodes != nil {
 		sources.NodeLooks = nodeLooks{opts.FleetNodes}
@@ -978,7 +995,7 @@ func New(opts Options) (*App, error) {
 	if l, ok := opts.Runtime.(linkRuntime); ok {
 		sources.ModuleLinks = l.ModuleLinks
 	}
-	// And what agents changed on the growth accounts (ADR-0171).
+	// And what agents asked for at a module's app (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {
 		sources.Growth = g.GrowthReads()
 	}
@@ -1212,9 +1229,11 @@ func New(opts Options) (*App, error) {
 	a.code = opts.Code
 	a.servesGit = servesGit(opts.Bootstrap)
 	a.listens = opts.OperatorListens
-	a.capacity = opts.Capacity
+	a.stateLogs = opts.StateLogs
 	a.fleetBroker = opts.FleetBroker
 	a.fleetNodes = opts.FleetNodes
+	a.nodeRemovals = opts.NodeRemovals
+	a.fleetSettings = opts.FleetSettings
 	a.deadLetters = opts.DeadLetters
 
 	// ONE TABLE, keeping every pattern it is handed: see [routeTable].
@@ -1226,9 +1245,9 @@ func New(opts Options) (*App, error) {
 	// registry the generic form above reaches; see rest.go.
 	a.mountReads(mux)
 	// THE DEPLOYMENT'S OWN CONTROLS — the backup, the retention gestures,
-	// the capacity window, the fleet broker's membership and the wake
-	// feeds' dead letters — each mounted with the grant it takes, and
-	// failing the boot where a policy is missing.
+	// the fleet broker's membership and the wake feeds' dead letters — each
+	// mounted with the grant it takes, and failing the boot where a policy
+	// is missing.
 	if err := a.mountDeployment(mux); err != nil {
 		return nil, fmt.Errorf("api: mount the deployment's controls: %w", err)
 	}
@@ -1348,6 +1367,9 @@ func New(opts Options) (*App, error) {
 		// WHAT AN INTEGRATION FROM OUTSIDE ASKS FOR, before `/config`
 		// installs it (internal/api/modulesapi).
 		{"modules", opts.Modules, logging.Get("api.modules")},
+		// THE COMPANY'S OWN PAGES, written with its own account in the app
+		// that they are in (internal/api/knowledgeapi).
+		{"knowledge", opts.Knowledge, logging.Get("api.knowledge")},
 		// SETTINGS › MCP & TOOLS' OWN ROUTES: its reads, and gestures
 		// that record every call of theirs, refused ones included, as an
 		// `mcp_server_acted`, so no refused write logs a line here.
@@ -1445,7 +1467,7 @@ func New(opts Options) (*App, error) {
 	// Each socket says whether it is HTTPS by its OWN address
 	// ([servedOverHTTPS]): the sides are published apart (private http beside
 	// public TLS), and the public side serves browser pages (a trip's
-	// return, Slack OAuth landing) that need Strict-Transport-Security.
+	// return, a sign-in's landing) that need Strict-Transport-Security.
 	if opts.Bootstrap == nil || !opts.Bootstrap.API.Public.Enabled() {
 		a.handler = servedOn(opts.Bootstrap, false, chain)
 	} else {
@@ -1601,11 +1623,14 @@ func (o Options) missing() error {
 		{"Setup", o.Setup == nil},
 		{"Models", o.Models == nil},
 		{"Modules", o.Modules == nil},
+		{"Knowledge", o.Knowledge == nil},
 		{"Retention", o.Retention == nil},
 		{"Code", o.Code == nil},
-		{"Capacity", o.Capacity == nil},
+		{"StateLogs", o.StateLogs == nil},
 		{"FleetBroker", o.FleetBroker == nil},
 		{"FleetNodes", o.FleetNodes == nil},
+		{"NodeRemovals", o.NodeRemovals == nil},
+		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
 		{"Objects", o.Objects == nil},
@@ -1667,15 +1692,15 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)
 	// The three retention gestures that write. See retention.go.
 	a.mountRetention(mount)
-	// The capacity window's control surface: the one thing a maintenance-mode
-	// node serves that lets the verb run on a topology whose broker binds no
-	// socket. See retention.go.
-	a.mountCapacity(mount)
+	// A log's reanchor. See retention.go.
+	a.mountStateLogs(mount)
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)
 	// A node told to restart, to drain or to start, and its settings. See fleetnodes.go.
 	a.mountFleetNodes(mount)
+	// A node removed for good, and one had back. See fleetremovals.go.
+	a.mountNodeRemovals(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See
 	// feeddeadletters.go.
@@ -1691,10 +1716,10 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 // is [authz.ActionFleetRead] and everything else [authz.ActionFleetOperate].
 // See [App.mountDeployment] for why the method is what picks it.
 func deploymentPolicy(pattern string) authz.Policy {
-	switch method, _, _ := strings.Cut(pattern, " "); method {
-	case http.MethodGet:
+	switch method, _, _ := strings.Cut(pattern, " "); {
+	case method == http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
-	case http.MethodPatch: // Each answers `dry_run=true` as a check.
+	case method == http.MethodPatch, pattern == removeNode: // Each answers `dry_run=true` as a check.
 		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}
@@ -1724,11 +1749,6 @@ type Inbound struct {
 	// asked for one again, for as long as it can. See [webhooks.Options.Deliveries].
 	Deliveries webhooks.DeliveryMemory
 
-	// SlackInstalls finishes an install a seat's Slack install link began,
-	// on the landing every agent's Slack app redirects to. Nil answers
-	// such an arrival 503. See [webhooks.Options.SlackInstalls].
-	SlackInstalls webhooks.SlackInstaller
-
 	// Keys verifies Forge invocation tokens. Nil uses Atlassian's
 	// published JWKS.
 	Keys webhooks.KeySource
@@ -1756,9 +1776,8 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		SettingsAt: in.SettingsAt,
 		Now:        now,
 
-		SlackInstalls: in.SlackInstalls,
-		OAuthSignIns:  signIns,
-		Modules:       in.Modules,
+		OAuthSignIns: signIns,
+		Modules:      in.Modules,
 	})
 	if err != nil {
 		return fmt.Errorf("api: %w", err)

@@ -17,8 +17,7 @@ type Card struct {
 	Product string `json:"product"`
 	App     string `json:"app"`
 	Tool    string `json:"tool"`
-	// Does is the whole call in one line, for a module's tool, whose acts may each do
-	// something else. A growth product has none: its acts are alike.
+	// Does is the whole call in one line, since its acts may each do something else.
 	Does string `json:"does"`
 	// Account is the vendor account the act changes.
 	Account Account `json:"account"`
@@ -38,8 +37,7 @@ type Card struct {
 	Moved bool `json:"moved"`
 	// OtherOpenAsks counts other open asks that change the same target.
 	OtherOpenAsks int `json:"other_open_asks"`
-	// Sends are the exact requests Allow once sends, for a module's tool. A
-	// growth product has none: its acts say what it sends.
+	// Sends are the exact requests Allow once sends.
 	Sends []CardRequest `json:"sends"`
 	// Files are those that the requests of a module's tool have in them.
 	Files []CardFile `json:"files"`
@@ -71,6 +69,9 @@ type CardRequest struct {
 	Where  map[string]string `json:"where"`
 	Header map[string]string `json:"header"`
 	Body   string            `json:"body"`
+	// Undo is that it is no part of what is done: it goes out only where the others stop
+	// before the last, and throws away what they began.
+	Undo bool `json:"undo"`
 }
 
 // CardAct is one change of a held act, shown whole: a person sees exactly

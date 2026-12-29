@@ -947,15 +947,14 @@ func (p *Publisher) brokerRefusal(req Request, payload []byte, f fault, detail s
 		// The blocking term is named by `crewlet retention status`, not
 		// fetched here: it is a property of the last tick, and a refusal
 		// path takes no coordination round trip.
-		remedy := "raise the stream's byte ceiling (`crewlet retention " +
-			"set-capacity`) or unblock the trim (`crewlet retention status` " +
-			"names the term holding it)"
+		remedy := "raise the log's byte ceiling (" + raiseCeiling + ") or unblock " +
+			"the trim (`crewlet retention status` names the term holding it)"
 		if req.NodeGate && p.admission != nil {
 			// A GATE RECORD found its reserve spent too, and its gesture is
 			// often what unblocks the trim: only a larger ceiling helps.
 			remedy = "this was a gate record, refused past even the reserve " +
-				"kept for it, so raise the stream's byte ceiling with " +
-				"`crewlet retention set-capacity`: no retry makes room"
+				"kept for it, so raise the log's byte ceiling (" + raiseCeiling +
+				"): no retry makes room"
 		}
 		return &Unavailable{
 			Reason: ReasonLogFull,

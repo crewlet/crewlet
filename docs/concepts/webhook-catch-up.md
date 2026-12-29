@@ -4,9 +4,8 @@ Webhooks reach the engine directly, and nothing in front of it stores them. A de
 
 | Vendor | Sends a failed delivery again on its own | Keeps a delivery it can send again | What the engine does |
 |---|---|---|---|
-| Slack | Yes, a few times within minutes | No | Reports an app whose events Slack may have switched off ([below](#slacks-switched-off-events)) |
 | Jira | Yes | No | Nothing more is needed |
-| The app of an [installed module](../getting-started/configuration.md#connecting-an-installed-module) | It depends on the app | As long as the module says (`webhook.missed`), a week at most | Where the module says so, has its program ask the app to send it again, once a node is ready |
+| The app of an [installed module](../getting-started/configuration.md#connecting-an-installed-module) | It depends on the app | As long as the module says (`webhook.missed`), a week at most | Where the module says so, has its program ask the app to send it again, once a node is ready, and reports an address the app may have stopped sending to ([below](#an-app-that-stops-sending-events)) |
 
 The decision and why the alternatives were rejected are in [ADR-0193](../../adr/0193-a-node-that-begins-to-serve-has-what-failed-sent-again.md).
 
@@ -62,16 +61,16 @@ A claim another request holds, for a delivery nobody remembers yet, is a deliver
 |---|---|---|
 | An installed module's app | What the module names (`webhook.id`), with the agent whose address it came to | The app sends each address its own copy of one event, all under the event's one id |
 
-## Slack's switched-off events
+## An app that stops sending events
 
-Slack switches off the events of an app whose deliveries failed for an hour, and only a person can switch them back on; no API reports it. So every serving node records each minute that the fleet's edge serves, and the first node to serve after an hour or more in which none did records the absence and logs `webhook_edge_was_away`. The hour, the absence's span and every delivery's time are the stamps the coordination store put on its records, judged against that store's clock, so a node whose own clock runs an hour ahead neither silences the record nor makes an absence up ([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)). The edge also remembers when each agent's Slack app last took an event.
+Some apps stop sending events once their deliveries fail for long enough, and only a person can have them start again. An installed module's file says how long its app bears it (`webhook.gives_up`, an hour at least and a week at most). No API reports it. So every serving node records each minute that the fleet's edge serves, and the first node to serve after an hour or more in which none did records the absence and logs `webhook_edge_was_away`. A longer absence stays recorded beside a shorter one that came after it, for an app that bears more than the shorter one. The hour, an absence's span and every delivery's time are the stamps the coordination store put on its records, judged against that store's clock, so a node whose own clock runs an hour ahead neither silences the record nor makes an absence up ([ADR-0210](../../adr/0210-every-instant-a-store-stamps-is-judged-on-its-own-buckets-clock.md)). The edge also remembers when each address of such an app last took an event, never which event.
 
-The Slack integration then reports `deliveries_missed` for every agent's app that took no event since the edge came back, worded as events Slack *may* have switched off: an app in a quiet workspace takes nothing either. The finding names the apps, and the remedy is to open each app's Event Subscriptions page and switch events back on where Slack shows them off. It goes once the app takes an event, and is not reported for an absence that ended more than eight days ago, when an app's last event has aged out of the memory and a quiet app cannot be told from an idle one.
+The integration then reports `deliveries_missed` for every address that took no event since the edge came back from an absence as long as its app bears: the company's address at a module's app, and each agent's that is on and can sign in. It is worded as events the app *may* have stopped sending: one that has nothing to tell sends nothing either. The finding names the agents, and says where at the app a person switches the events on again, in the words of the module's file. It goes once the address takes an event, and is not reported for an absence that ended more than eight days ago, when an address's last event has aged out of the memory and a quiet one cannot be told from an idle one.
 
 ## What it does not do
 
 - **It does not ask for a failure from before the memory began.** A person who wants one sent again resends it by hand.
 - **It does not replay a delivery the fleet took.** A person who redelivers a delivery by hand after it was taken gets `duplicate`. Asking again for one the engine never took still works.
-- **It does not switch Slack's events back on.** That is a person's action at Slack; the engine reports it.
+- **It does not switch an app's events back on where only a person can;** the engine reports it.
 - **It does not report an absence longer than eight days.** The record of when the edge last served ages out with the bucket.
 - **It does not read back what an app never sent.** A module's program can report the span instead.

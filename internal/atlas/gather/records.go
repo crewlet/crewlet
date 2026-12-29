@@ -356,8 +356,8 @@ func readRecords(ctx context.Context, reads *storeReads, src Sources, s derive.S
 		note(SourceSeatAccess, ErrNoSource)
 	} else {
 		r.Holders = []derive.AccountHolder{}
-		for _, kind := range integration.Kinds {
-			for _, rec := range ledger[kind] {
+		for kind, records := range ledger {
+			for _, rec := range records {
 				for lane, l := range rec.Lanes {
 					r.Holders = append(r.Holders, derive.AccountHolder{Kind: kind, Seat: rec.Handle, Lane: string(lane),
 						Level: l.Observed.Level, Exists: l.Observed.Exists, Enabled: l.Observed.Enabled,
@@ -383,9 +383,7 @@ func readRecords(ctx context.Context, reads *storeReads, src Sources, s derive.S
 		}
 		for _, g := range grants {
 			p := derive.ToolServerSignIn{Server: g.Name, Issuer: g.Issuer}
-			if g.Expiry != nil {
-				p.Expiry = *g.Expiry
-			}
+			p.Expiry, _ = g.Ends(req.Now)
 			if g.FailedAt != nil {
 				p.FailedAt = *g.FailedAt
 			}

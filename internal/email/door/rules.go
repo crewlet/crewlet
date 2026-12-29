@@ -54,9 +54,7 @@ func writer(p mailproof.Result, domain string, own []string) Outcome {
 
 // within is whether domain is one of list, or a name below one.
 func within(domain string, list []string) bool {
-	return slices.ContainsFunc(list, func(d string) bool {
-		return strings.HasSuffix("."+strings.ToLower(domain), "."+strings.ToLower(d))
-	})
+	return slices.ContainsFunc(list, func(of string) bool { return mailtext.IsWithin(domain, of) })
 }
 
 // files holds an email to what it carries. What a file is comes from its content, and from

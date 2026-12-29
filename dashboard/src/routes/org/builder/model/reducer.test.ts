@@ -656,8 +656,8 @@ describe("updating onto a newer revision", () => {
       { type: "updateConfirm" },
     );
     expect(adopted.base).toMatchObject({ revision: "rev-2" });
-    const out = toDocument(adopted.draft).document;
-    expect(out).toMatchObject({
+    const out = toDocument(adopted.draft);
+    expect(out.document).toMatchObject({
       mission: "Theirs.",
       vision: "Their vision.",
       policies: ["Their policy."],

@@ -81,7 +81,7 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 		stop()
 		// ON ctx: a slow lookup may have spent its own deadline, and
 		// observeBucket owns its own term.
-		return observeBucket(ctx, js, bucket, cfg)
+		return observeBucket(ctx, js, bucket)
 	case errors.Is(err, jetstream.ErrBucketNotFound):
 		// TOLD it is absent. Create it below.
 	case jsprovision.Unanswered(ctx, err):
@@ -91,7 +91,7 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 			"bucket", cfg.Bucket, "error", err.Error(),
 			"detail", "the broker did not say whether this bucket exists, so "+
 				"the create below decides it: absent and it is made, present "+
-				"and it comes back as a peer's win and its replicas are read")
+				"and it comes back as a peer's win")
 	default:
 		stop()
 		return nil, bucketFacts{}, err
@@ -110,7 +110,7 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 		// THIS NODE MADE IT, and it is still READ BACK: the create returns
 		// what was sent, not what is in force (a server clamp, a peer's
 		// resize since the lookup).
-		return observeBucket(ctx, js, bucket, cfg)
+		return observeBucket(ctx, js, bucket)
 	}
 	if jsprovision.NoApplicableLimit(createErr) {
 		// NO LIMIT APPLIES AT ALL: the account's tiered limits carry none
@@ -148,38 +148,21 @@ func openBucket(ctx context.Context, js jetstream.JetStream,
 		// The create's error is the cause; the read-back's only confirms it.
 		return nil, bucketFacts{}, fmt.Errorf("%w (and it is not there: %w)", createErr, err)
 	}
-	// A PEER MADE IT, so its replica count is in force and is checked.
-	return observeBucket(ctx, js, bucket, cfg)
+	// A PEER MADE IT, so what it was made with is in force.
+	return observeBucket(ctx, js, bucket)
 }
 
-// observeBucket reads back what is IN FORCE on a bucket: the replica count,
-// which it REFUSES to run short of, and the age, which the caller reports
-// ([reportRetention]).
-//
-// Refused rather than resized (observeStream's rule in
-// [internal/queue/jetstream]): nothing is applied to a bucket that exists.
-// Replication alone is refused over because a shortfall is invisible until a
-// node is lost — leases, epochs and SECRETS on one disk while every node
-// reports itself configured. Equal or higher passes. It reads at one replica
-// too, where the adopted age still needs checking, through [readBucket] on the
-// boot's ctx ([jsprovision.Settle]): the per-create deadline may be spent.
-func observeBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue,
-	cfg jetstream.KeyValueConfig) (jetstream.KeyValue, bucketFacts, error) {
+// observeBucket reads back what is IN FORCE on a bucket: its age, which the
+// caller reports ([reportRetention]), and in how many copies it is kept. NEITHER
+// REFUSES A BOOT: nothing is applied to a bucket that exists, and its copies are
+// the whole fleet's to say (coord.FleetSettings), which changes them while its
+// nodes run. On the boot's ctx ([readBucket]): the per-create deadline may be spent.
+func observeBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue) (
+	jetstream.KeyValue, bucketFacts, error) {
 
 	facts, err := readBucket(ctx, js, bucket)
 	if err != nil {
 		return nil, bucketFacts{}, err
-	}
-	if want := max(cfg.Replicas, 1); facts.replicas < want {
-		return nil, bucketFacts{}, fmt.Errorf(
-			"coord/kv: the running bucket %q is replicated %dx and this node is "+
-				"configured for %dx: it holds leases, fencing epochs and this "+
-				"company's secrets on fewer copies than stream.replicas promises, "+
-				"and losing one node loses them. Nothing is applied to a bucket "+
-				"that already exists, so this is an operator gesture: align "+
-				"stream.replicas across the fleet, or resize this bucket's stream "+
-				"deliberately (a bucket IS a stream: nats stream update --replicas)",
-			cfg.Bucket, facts.replicas, want)
 	}
 	return bucket, facts, nil
 }
@@ -379,7 +362,7 @@ type FleetConfig struct {
 	// the catchup ceiling like LedgerRetention, but not the same number.
 	FireRetention time.Duration
 
-	// FollowRetention is how long a chat thread-follow survives with no
+	// FollowRetention is how long a follow of a conversation survives with no
 	// activity; every re-assert rewrites the record, so the age is that stamp.
 	FollowRetention time.Duration
 
@@ -516,10 +499,9 @@ type FleetStore struct {
 	deliveries     jetstream.KeyValue
 
 	// positions is the register the ageless key classes share (log
-	// positions, trim holds, backup points, published floors, capacity
-	// operations, admissions, maintenance acks, seat pauses): none may ever
-	// expire, since each decides what somebody ELSE may delete, publish or
-	// run, and every listing over it filters by class. Chat read state stays
+	// positions, trim holds, backup points, published floors, admissions,
+	// seat pauses): none may ever expire, since each decides what somebody
+	// ELSE may delete, publish or run, and every listing over it filters by class. Chat read state stays
 	// out, in chatReads, so the busiest record never shares this register's
 	// raft group and leader with the trim (coord's chatread.go).
 	positions jetstream.KeyValue

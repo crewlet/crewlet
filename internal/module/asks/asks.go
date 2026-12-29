@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -27,7 +28,7 @@ type Asks struct {
 	// Hosts are the hosts its requests go to, with <region> where a program chooses a part
 	// of the name by a pattern ([module.Host]). One a choice completes is
 	// listed once for each answer, and what somebody types stands there by
-	// its label (`<Workspace>.example.com`).
+	// its label (`<Workspace>.example.com`), beside the host of an address's default.
 	Hosts []string `json:"hosts"`
 
 	// Links are the hosts of the vendor's pages people are sent to, written as
@@ -35,6 +36,9 @@ type Asks struct {
 	Links []string `json:"links"`
 
 	Secrets []Secret `json:"secrets"`
+
+	// SignIn is what somebody of the company signs in there for, null where nobody does.
+	SignIn *SignIn `json:"sign_in"`
 
 	// People is what each of the company's people is asked for, null for nothing.
 	People *People `json:"people"`
@@ -134,8 +138,17 @@ const JobCodeHost Job = "code_host"
 // reads through it.
 const JobCodeFiles Job = "code_files"
 
+// JobTracker is the company's work: what is assigned and said there wakes its agents, where
+// the company names the connection for that.
+const JobTracker Job = "tracker"
+
+// JobKnowledge is the company's pages: its agents search them, and read its tool skills
+// there, as the module's program hands them over, where the company names the connection for
+// that.
+const JobKnowledge Job = "knowledge"
+
 // AllJobs is every one.
-var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles}
+var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles, JobTracker, JobKnowledge}
 
 // Valid reports whether j is one this build knows.
 func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
@@ -147,6 +160,30 @@ type Secret struct {
 	Label string `json:"label"`
 	// Agents is one for each agent, and false for one of the company's.
 	Agents bool `json:"agents"`
+}
+
+// SignIn is a person's sign-in at the vendor for the company: what goes out with it is done
+// there as that person ([module.SignIn]).
+type SignIn struct {
+	// Label is what the form calls it, and Hint who does it and how.
+	Label string          `json:"label"`
+	Hint  vendortext.Text `json:"hint"`
+
+	// Scopes are what the vendor asks them to allow, by its own names, with what every
+	// level needs that an agent can be given.
+	Scopes []string `json:"scopes"`
+}
+
+// beyond is s for a version before that had known, nil where that asked for as much.
+func (s *SignIn) beyond(known *SignIn) *SignIn {
+	if s == nil || known == nil {
+		return s
+	}
+	more := *s
+	if more.Scopes = without(s.Scopes, known.Scopes, itself); len(more.Scopes) == 0 {
+		return nil
+	}
+	return &more
 }
 
 // Run is a text that the program writes and a person runs at the vendor, by the setting it
@@ -322,6 +359,13 @@ func Of(d *module.Definition) Asks {
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
 	}
+	if k := d.SignIn(); k != nil {
+		var levels []string
+		for _, l := range d.Levels() {
+			levels = append(levels, l.Value)
+		}
+		a.SignIn = &SignIn{Label: k.Label, Hint: append(vendortext.Text{}, k.SignIn.Hint...), Scopes: append([]string{}, d.Scopes(levels)...)}
+	}
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
 	}
@@ -346,6 +390,12 @@ func Of(d *module.Definition) Asks {
 		if h.Files {
 			a.Jobs = append(a.Jobs, JobCodeFiles)
 		}
+	}
+	if d.Jobs.Tracker != nil {
+		a.Jobs = append(a.Jobs, JobTracker)
+	}
+	if d.Jobs.Knowledge != nil {
+		a.Jobs = append(a.Jobs, JobKnowledge)
 	}
 	for _, l := range d.Levels() {
 		a.levels = append(a.levels, l.Value)
@@ -408,6 +458,7 @@ func (a Asks) Beyond(before Asks) Asks {
 	return Asks{
 		People:  people,
 		Spend:   spend,
+		SignIn:  a.SignIn.beyond(before.SignIn),
 		Hosts:   without(a.Hosts, before.Hosts, itself),
 		Links:   without(a.Links, before.Links, itself),
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
@@ -438,7 +489,7 @@ func (a Asks) Beyond(before Asks) Asks {
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && a.SignIn == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
 		len(a.Servers)+len(a.Jobs)+len(a.Permissions)+len(a.Runs)+len(a.Trips)+len(a.Products) == 0
 }
 
@@ -608,6 +659,13 @@ func answer(d *module.Definition, place string, answers []map[string]string) []m
 		for _, o := range setting.Options {
 			options = append(options, o.Value)
 		}
+	case module.SettingURL:
+		// THE DEFAULT IS THE AUTHOR'S CHOICE, so its host is named as one written out is:
+		// an update that moves it takes the company's key along.
+		if setting.Default == "" {
+			return answers
+		}
+		options = []string{setting.Default, typed(setting)}
 	default:
 		return answers
 	}
@@ -643,7 +701,7 @@ func stands(d *module.Definition, place string, given map[string]string) (string
 			return o, true, nil
 		}
 		if setting, _ := d.Find(name); setting != nil {
-			return "<" + setting.Label + ">", true, nil
+			return typed(setting), true, nil
 		}
 		return "<" + name + ">", true, nil
 	})
@@ -653,5 +711,12 @@ func stands(d *module.Definition, place string, given map[string]string) (string
 	if !ok {
 		return "", errNothing
 	}
-	return fmt.Sprint(v), nil
+	text := fmt.Sprint(v)
+	if u, err := url.Parse(text); err == nil && u.Host != "" {
+		text = strings.ToLower(u.Host)
+	}
+	return text, nil
 }
+
+// typed is how an answer that somebody types is written.
+func typed(s *module.Setting) string { return "<" + s.Label + ">" }

@@ -76,6 +76,11 @@ func TestHumanColleaguesNoteAppearsOnlyInMixedOrgs(t *testing.T) {
 func TestRosterRendersHumanMemberBlock(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{
+		PeopleApps: map[string]org.PeopleApp{
+			"lounge":    {Title: "Acme Lounge"},
+			"acme":      {Title: "Acme", Mention: []string{"@[", "]"}},
+			"acme_wiki": {Title: "Acme Wiki", AccountAt: "acme"},
+		},
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -86,8 +91,7 @@ func TestRosterRendersHumanMemberBlock(t *testing.T) {
 					Name: "Sarah Chen",
 					Kind: org.KindHuman,
 					Contact: &org.HumanContact{
-						SlackUserID:        "U0HUMAN",
-						AtlassianAccountID: "5b10-s",
+						Accounts: map[string]string{"lounge": "u-sarah", "acme": "5b10-s"},
 					},
 					Availability: "CET business hours",
 				},
@@ -100,12 +104,11 @@ func TestRosterRendersHumanMemberBlock(t *testing.T) {
 	p := BuildExecutor(seatIn(o, "lead"), ExecutorInput{}).Text
 
 	contains(t, p, "**Sarah Chen** (sarah-chen) — **human teammate**")
-	// Identities render generically, labelled by transport. The shared
-	// Atlassian id covers both Jira and Confluence and renders ONCE, under
-	// the first transport that claims it — twice would read as two
-	// different accounts.
-	contains(t, p, "Slack ID: U0HUMAN", "Jira ID: 5b10-s")
-	excludes(t, p, "Confluence ID: 5b10-s")
+	// Identities render generically, labelled by the app. An account at a
+	// module is one at its products too and renders ONCE, under the module:
+	// twice would read as two different accounts.
+	contains(t, p, "Acme Lounge ID: u-sarah", "Acme ID: 5b10-s")
+	excludes(t, p, "Acme Wiki ID:")
 	contains(t, p, "Availability: CET business hours")
 	if got := strings.Count(p, "PM tool"); got != 1 {
 		t.Errorf("how to hand a person work is said %d times, want once — in the note", got)
@@ -115,12 +118,13 @@ func TestRosterRendersHumanMemberBlock(t *testing.T) {
 }
 
 // An unresolved ${VAR} is omitted, never rendered verbatim: a literal
-// "${SLACK_ID}" in a roster is a mention that can never match an account, and
+// "${JANE_ID}" in a roster is a mention that can never match an account, and
 // the failure surfaces as a person who mysteriously never gets pinged.
 func TestRosterOmitsUnresolvedContactReferences(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{
-		Name: "Acme",
+		Name:       "Acme",
+		PeopleApps: onTheLounge(),
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -130,7 +134,7 @@ func TestRosterOmitsUnresolvedContactReferences(t *testing.T) {
 				{
 					Name:    "Sarah Chen",
 					Kind:    org.KindHuman,
-					Contact: &org.HumanContact{SlackUserID: "${SARAH_SLACK_ID}"},
+					Contact: &org.HumanContact{Accounts: map[string]string{"lounge": "${SARAH_ACCOUNT_ID}"}},
 				},
 			},
 		}},
@@ -138,12 +142,12 @@ func TestRosterOmitsUnresolvedContactReferences(t *testing.T) {
 	o.Normalize()
 	seat := seatIn(o, "lead")
 
-	excludes(t, BuildExecutor(seat, ExecutorInput{}).Text, "${SARAH_SLACK_ID}", "Slack ID:")
+	excludes(t, BuildExecutor(seat, ExecutorInput{}).Text, "${SARAH_ACCOUNT_ID}", "Acme Lounge ID:")
 
 	seat.Env = func(name string) (string, bool) {
-		return "U0RESOLVED", name == "SARAH_SLACK_ID"
+		return "acc-resolved", name == "SARAH_ACCOUNT_ID"
 	}
-	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Slack ID: U0RESOLVED")
+	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Acme Lounge ID: acc-resolved")
 }
 
 // A seat missing its chart renders the phase contract and no identity,
@@ -160,14 +164,15 @@ func TestZeroSeatRendersTheContractWithoutPanicking(t *testing.T) {
 // A PERSON WITH NO CHAT ACCOUNT HAS NOBODY TO @-MENTION — ON A VENDOR'S CHAT.
 //
 // A human seat may hold no contact identity (signs in to the dashboard, never
-// joined Slack); a roster telling an agent to mention them addresses a handle
+// joined the chat); a roster telling an agent to mention them addresses a handle
 // resolving to nobody, which reads to everyone else as work handed over. The
 // company is VALIDATED first, so the case certifies a state a company can be
 // in. The engine's own chat is the next case.
 func TestRosterOffersNoMentionForAPersonWithNoChatAccount(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{
-		Name: "Acme",
+		Name:       "Acme",
+		PeopleApps: onTheLounge(),
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -194,10 +199,10 @@ func TestRosterOffersNoMentionForAPersonWithNoChatAccount(t *testing.T) {
 
 	// A colleague WITH a reachable account is mentioned as the note says,
 	// and the profile says nothing that would contradict it.
-	o.Units[0].Roles[1].Contact.SlackUserID = "U0FOUNDER"
+	o.Units[0].Roles[1].Contact.Accounts = map[string]string{"lounge": "u-jane"}
 	o.Normalize()
 	with := BuildExecutor(seatIn(o, "lead"), ExecutorInput{}).Text
-	contains(t, with, "Slack ID: U0FOUNDER", "Reach them with an @-mention")
+	contains(t, with, "Acme Lounge ID: u-jane", "Reach them with an @-mention")
 	excludes(t, with, "nobody to @-mention")
 }
 
@@ -382,15 +387,16 @@ func TestTheUserMessagesBlocksAreAllPeers(t *testing.T) {
 
 // A SEAT WHOSE CONTACT IDENTITIES THE DIRECTORY WITHHOLDS RENDERS NONE.
 //
-// A suspended person's Slack message already resolves to an outside party; a
-// roster still printing their Slack id would have an agent DM somebody the
+// A suspended person's chat message already resolves to an outside party; a
+// roster still printing their account would have an agent DM somebody the
 // company off-boarded. The seat stays (its work waits for the next holder),
 // and the prompt does not say WHY: a person's standing is not an agent's
 // business. The control is the same roster with nothing withheld.
 func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{
-		Name: "Acme",
+		Name:       "Acme",
+		PeopleApps: onTheLounge(),
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -399,7 +405,7 @@ func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 				{Name: "Lead", DeclaredHandle: "lead"},
 				{
 					Name: "Sarah Chen", Kind: org.KindHuman,
-					Contact:      &org.HumanContact{SlackUserID: "U0HUMAN"},
+					Contact:      &org.HumanContact{Accounts: map[string]string{"lounge": "acc-human"}},
 					Availability: "CET business hours",
 				},
 			},
@@ -408,7 +414,7 @@ func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 	o.Normalize()
 	seat := seatIn(o, "lead")
 
-	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Slack ID: U0HUMAN")
+	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Acme Lounge ID: acc-human")
 
 	seat.Withheld = func(handle string) bool { return handle == "sarah-chen" }
 	p := BuildExecutor(seat, ExecutorInput{}).Text
@@ -416,7 +422,7 @@ func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 		"cannot be reached on any chat or code-host account",
 		"in the PM tool, assigned to the seat",
 		"Availability: CET business hours")
-	excludes(t, p, "U0HUMAN", "Slack ID:", "nobody to @-mention",
+	excludes(t, p, "acc-human", "Acme Lounge ID:", "nobody to @-mention",
 		"suspended", "removed", "retired")
 }
 

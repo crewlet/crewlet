@@ -46,7 +46,6 @@ function listing(key: string, over: Partial<SetupToolState> = {}): SetupToolStat
     configured: true,
     enabled: true,
     satisfied: true,
-    form_complete: true,
     agents_waiting: [],
     requirements: [],
     ...over,
@@ -68,7 +67,7 @@ function inputs(over: Partial<ToolInputs>): ToolInputs {
 
 // EVERY APP SAYS WHAT CONNECTING IT GIVES. A card with no story opens on an
 // empty "Your agents can" and an empty "Each agent", which reads as an app
-// that does nothing. Mutation: drop Google Cloud's story and this goes red.
+// that does nothing. Mutation: drop SSH's story and this goes red.
 test("every app in the catalogue says what agents do there and how each gets in", () => {
   for (const { key } of CATALOG) {
     const story = STORIES[key];
@@ -76,7 +75,7 @@ test("every app in the catalogue says what agents do there and how each gets in"
     expect(story!.does.length, key).toBeGreaterThan(0);
     expect(story!.identity, key).not.toBe("");
   }
-  expect(deriveTool(entry("google_cloud"), inputs({})).story).toBe(STORIES.google_cloud);
+  expect(deriveTool(entry("ssh"), inputs({})).story).toBe(STORIES.ssh);
 });
 
 // A WORKING TOOL RAISES NOTHING. Two surfaces at ready, the roll-up connected:
@@ -127,10 +126,10 @@ test("a surface's own fault is an issue naming the surface", () => {
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
 test("a fault the loop already raised is said once, in the loop's words", () => {
   const tool = deriveTool(
-    entry("slack"),
+    entry("atlassian"),
     inputs({
       rows: rowsOf({
-        key: "slack",
+        key: "jira",
         configured: true,
         secret_usable: false,
         reconcile: {
@@ -150,10 +149,10 @@ test("a fault the loop already raised is said once, in the loop's words", () => 
 // setting moves whether this engine routes an app's deliveries.
 test("a moved address says what to do, and a delivery that reaches nobody is said", () => {
   const tool = deriveTool(
-    entry("slack"),
+    entry("atlassian"),
     inputs({
       rows: rowsOf({
-        key: "slack",
+        key: "jira",
         configured: true,
         endpoint_current: false,
         routes: false,
@@ -163,11 +162,11 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
   );
   expect(tool.issues.map((i) => [i.problem, i.remedy, i.fix])).toEqual([
     [
-      "Slack delivers to an old address, so its deliveries are lost.",
-      "Set the address at Slack to the engine's, at the foot of the list.",
+      "Jira delivers to an old address, so its deliveries are lost.",
+      "Set the address at Jira to the engine's, at the foot of the list.",
       undefined,
     ],
-    ["Slack deliveries arrive but reach no agent.", undefined, undefined],
+    ["Jira deliveries arrive but reach no agent.", undefined, undefined],
   ]);
 });
 
@@ -175,17 +174,17 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
 // the next move is the loop's own retry.
 test("a failed pass is reported as a failed pass, owed by Crewlet", () => {
   const tool = deriveTool(
-    entry("slack"),
+    entry("atlassian"),
     inputs({
       rows: rowsOf({
-        key: "slack",
+        key: "jira",
         configured: true,
-        reconcile: { phase: "degraded", last_error: "the Slack API timed out" },
+        reconcile: { phase: "degraded", last_error: "the Jira API timed out" },
       }),
     }),
   );
   expect(tool.issues.map((i) => [i.problem, i.owner])).toEqual([
-    ["The last check of Slack failed: the Slack API timed out.", "crewlet"],
+    ["The last check of Jira failed: the Jira API timed out.", "crewlet"],
   ]);
 });
 
@@ -231,10 +230,10 @@ test("an advisory is a note, and a finding this build does not know un-readies i
   const seat: SetupSeatState = { handle: "cto", name: "CTO", requirements: [], satisfied: true };
   const at = (findings: ReconcileFinding[]) =>
     deriveTool(
-      entry("slack"),
+      entry("atlassian"),
       inputs({
-        rows: rowsOf({ key: "slack", configured: true, reconcile: { phase: "ready", findings } }),
-        setup: new Map([["slack", listing("slack", { seats: [seat] })]]),
+        rows: rowsOf({ key: "jira", configured: true, reconcile: { phase: "ready", findings } }),
+        setup: new Map([["jira", listing("jira", { seats: [seat] })]]),
         seatOf: (h) =>
           h === "cto" ? { name: "CTO", kind: "agent", avatar: undefined } : undefined,
       }),
@@ -291,10 +290,10 @@ test("a tool's deliveries sum its surfaces once each, and only where counted", (
 
 const issueTool = () =>
   deriveTool(
-    entry("slack"),
+    entry("atlassian"),
     inputs({
       rows: rowsOf({
-        key: "slack",
+        key: "jira",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -302,37 +301,37 @@ const issueTool = () =>
           findings: [
             {
               kind: "approval_required",
-              subject: "agents without an app",
-              detail: "4 agents have no Slack app of their own",
-              remedy: "Create one per agent, Slack offers no API for it.",
+              subject: "agents without an account",
+              detail: "4 agents have no Atlassian account of their own",
+              remedy: "Free a seat on the Jira licence for each.",
               subjects: ["sre-lead", "cs-lead", "swe", "pm"],
               phase: "awaiting_admin",
             },
           ],
         },
       }),
-      setup: new Map([["slack", listing("slack")]]),
+      setup: new Map([["jira", listing("jira")]]),
     }),
   );
 
 // THE PROBLEM, WHAT IT IS ABOUT AND THE REMEDY ARE SEPARATE PARTS, never one
 // paragraph: measured as one line, a problem, a name, an instruction and a
 // disclosure summary ran together at one weight. A WAIT ON A PERSON OFFERS NO
-// CONTROL HERE: "Create apps" was offered for every Slack wait and opened the
-// settings form.
+// CONTROL HERE: a button offered for every such wait only opened
+// the settings form.
 test("an issue lays out its problem, subjects and remedy apart", () => {
   const tool = issueTool();
   const onFix = vi.fn();
   const { container } = render(<IssueRow tool={tool} issue={tool.issues[0]!} onFix={onFix} />);
   const problem = container.querySelector(".int-issue-problem")!;
-  expect(problem.textContent).toBe("4 agents have no Slack app of their own.");
+  expect(problem.textContent).toBe("4 agents have no Atlassian account of their own.");
   const subjects = screen.getByRole("list", { name: "what this is about, 4" });
   expect(
     within(subjects)
       .getAllByRole("listitem")
       .map((li) => li.textContent),
   ).toEqual(["sre-lead", "cs-lead", "swe", "pm"]);
-  expect(screen.getByText("Create one per agent, Slack offers no API for it.")).toBeTruthy();
+  expect(screen.getByText("Free a seat on the Jira licence for each.")).toBeTruthy();
   expect(screen.getByText("Waiting on you")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -341,10 +340,10 @@ test("an issue lays out its problem, subjects and remedy apart", () => {
 // its reason, where the form behind it cannot open.
 test("an issue a control here answers offers it, and holds it where the form cannot open", () => {
   const tool = deriveTool(
-    entry("slack"),
+    entry("atlassian"),
     inputs({
       rows: rowsOf({
-        key: "slack",
+        key: "jira",
         configured: true,
         reconcile: {
           phase: "unconfigured",
@@ -352,14 +351,14 @@ test("an issue a control here answers offers it, and holds it where the form can
           findings: [
             {
               kind: "credential_rejected",
-              subject: "integrations.slack.config_token",
-              detail: "Slack refused the configuration token",
+              subject: "integrations.atlassian.api_key",
+              detail: "Atlassian refused the API key",
               phase: "unconfigured",
             },
           ],
         },
       }),
-      setup: new Map([["slack", listing("slack")]]),
+      setup: new Map([["jira", listing("jira")]]),
     }),
   );
   const onFix = vi.fn();
@@ -378,10 +377,10 @@ test("an issue a control here answers offers it, and holds it where the form can
 // its own, whatever the vendor.
 test("an agent's own wait is marked as its row's, with no control of its own", () => {
   const tool = deriveTool(
-    entry("slack"),
+    entry("atlassian"),
     inputs({
       rows: rowsOf({
-        key: "slack",
+        key: "jira",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -390,15 +389,15 @@ test("an agent's own wait is marked as its row's, with no control of its own", (
             {
               kind: "approval_required",
               subject: "sre",
-              detail: "Add Pull requests to SRE's app permissions",
-              action_url: "https://api.slack.com/apps/A0SRE",
+              detail: "Give SRE's account a seat on the Jira licence",
+              action_url: "https://admin.atlassian.com/acme",
               phase: "awaiting_admin",
               seat: true,
             },
           ],
         },
       }),
-      setup: new Map([["slack", listing("slack")]]),
+      setup: new Map([["jira", listing("jira")]]),
     }),
   );
   expect(tool.issues).toHaveLength(1);
@@ -413,20 +412,25 @@ test("an issue listed across apps names its app and links to its page", () => {
   const tool = issueTool();
   render(
     <Router>
-      <IssueRow tool={tool} issue={tool.issues[0]!} showTool go="#/company/integrations/slack" />
+      <IssueRow
+        tool={tool}
+        issue={tool.issues[0]!}
+        showTool
+        go="#/company/integrations/atlassian"
+      />
     </Router>,
   );
-  // THE APP ONCE, under the sentence and never in it: a lead of "Slack: "
-  // ahead of a finding that named its lane read "Slack: Slack: ...".
+  // THE APP ONCE, under the sentence and never in it: a lead of "Atlassian: "
+  // ahead of a finding that named it read "Atlassian: Atlassian: ...".
   expect(document.querySelector(".int-issue-meta")?.textContent?.trim()).toBe(
-    "Waiting on you·Slack",
+    "Waiting on you·Atlassian",
   );
   expect(document.querySelector(".int-issue-problem")?.textContent).toBe(
-    "4 agents have no Slack app of their own.",
+    "4 agents have no Atlassian account of their own.",
   );
   expect(document.querySelector(".int-issue-mark")).not.toBeNull();
-  expect(screen.getByRole("link", { name: "Open Slack" }).getAttribute("href")).toBe(
-    "#/company/integrations/slack",
+  expect(screen.getByRole("link", { name: "Open Atlassian" }).getAttribute("href")).toBe(
+    "#/company/integrations/atlassian",
   );
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -435,10 +439,10 @@ test("an issue listed across apps names its app and links to its page", () => {
 // chart does not have as the subject the engine named.
 test("an issue names its agents as the chart does, and keeps the rest as said", () => {
   const tool = deriveTool(
-    entry("slack"),
+    entry("atlassian"),
     inputs({
       rows: rowsOf({
-        key: "slack",
+        key: "jira",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -447,8 +451,8 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
             {
               kind: "approval_required",
               subjects: ["sre", "acme/infra"],
-              detail: "Add Pull requests to SRE's app permissions",
-              action_url: "https://api.slack.com/apps/A0SRE",
+              detail: "Give SRE's account a seat on the Jira licence",
+              action_url: "https://admin.atlassian.com/acme",
               phase: "awaiting_admin",
             },
           ],
@@ -466,7 +470,7 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
   ]);
   render(
     <Router>
-      <IssueRow tool={tool} issue={issue} showTool go="#/company/integrations/slack" />
+      <IssueRow tool={tool} issue={issue} showTool go="#/company/integrations/atlassian" />
     </Router>,
   );
   const agents = screen.getByRole("group", { name: "agents, 1" });
@@ -475,8 +479,8 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
   const rest = screen.getByRole("list", { name: "what this is about, 1" });
   expect(rest.textContent).toBe("acme/infra");
   // THE BUTTON SAYS THE FIX, at the vendor where only the vendor takes it.
-  expect(screen.getByRole("link", { name: /Fix on Slack/ }).getAttribute("href")).toBe(
-    "https://api.slack.com/apps/A0SRE",
+  expect(screen.getByRole("link", { name: /Fix on Atlassian/ }).getAttribute("href")).toBe(
+    "https://admin.atlassian.com/acme",
   );
 });
 

@@ -14,10 +14,10 @@ import (
 type NodeMemory struct {
 	// Memory is what the node had.
 	Memory int64
-	// Runtime, Answers, PageCache, ReadLane, Boxes, Rebuild, Parent, Programs and
-	// Assistant are the lines it keeps beside Gitlet's transfers, nodebudget.Lines'
+	// Runtime, Answers, PageCache, ReadLane, Boxes, Rebuild, Parent, Programs, Assistant
+	// and Email are the lines it keeps beside Gitlet's transfers, nodebudget.Lines'
 	// of the same names. Zero for one it does not keep.
-	Runtime, Answers, PageCache, ReadLane, Boxes, Rebuild, Parent, Programs, Assistant int64
+	Runtime, Answers, PageCache, ReadLane, Boxes, Rebuild, Parent, Programs, Assistant, Email int64
 	// Transfers is how many git transfers it admits at once, each keeping
 	// PerTransfer.
 	Transfers   int
@@ -35,7 +35,7 @@ func (m NodeMemory) said() string {
 	var kept []words.Said
 	keep := func(bytes int64, what string) {
 		if bytes > 0 {
-			kept = append(kept, words.Said(bytesHuman(bytes)+" for "+what))
+			kept = append(kept, words.Said(BytesSaid(bytes)+" for "+what))
 		}
 	}
 	keep(m.Runtime, "the Go runtime's pools and buffers")
@@ -47,11 +47,12 @@ func (m NodeMemory) said() string {
 	keep(m.Parent, "the engine's parent process")
 	keep(m.Programs, "its modules' programs")
 	keep(m.Assistant, "Ask Crewlet's box")
+	keep(m.Email, "the agents' email")
 	if m.Transfers > 0 {
 		keep(m.PerTransfer, fmt.Sprintf("each of its %d transfers", m.Transfers))
 	}
 	keep(m.Floor, "its background work's floor")
 	return fmt.Sprintf("When it started, this node had %s of memory and set aside %s; what was left serves git "+
-		"and adds to the background work. It needs at least %s to keep that floor.", bytesHuman(m.Memory),
-		words.And(kept), bytesHuman(m.Needed))
+		"and adds to the background work. It needs at least %s to keep that floor.", BytesSaid(m.Memory),
+		words.And(kept), BytesSaid(m.Needed))
 }

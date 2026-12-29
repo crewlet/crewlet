@@ -23,16 +23,19 @@
 // it are no part of what is wrong, and two servers down are two notices, each
 // with its own fix.
 //
-// # What the growth products meet
+// # What the nodes meet at the vendors
 //
-// Two notices are about the vendors the growth products call, each worded in
-// Title and Person: an API version this build calls that its vendor retires
-// within [RetiringWithin] (read off the build's own catalogs) or says is
-// deprecated, and a vendor refusing the tokens a node signs because the node's
-// clock is off. The vendor's word and the clock are met by one node's process,
-// so each node publishes them on its status record (internal/growth's
-// Signals) and every node reads the fleet's: a skew closes once a later signed
-// request is accepted, and a deprecation a day after the vendor last said it.
+// An app that refuses what a node signs with its time, because the node's clock is
+// off, is met by that node's process alone. So the node publishes it on its status
+// record (internal/module/call's Clock) and every node reads the fleet's: the notice
+// closes once the app takes what the node signs or the two agree.
+//
+// # What an installed module calls
+//
+// A module's file says what the module calls that its vendor takes away on a day.
+// [FromModules] reads one notice off it from [RetiringWithin] before that day, of the
+// same class as a version this build calls. An update of the MODULE ends it, so that
+// is what it says, and the file of the next version no longer names it.
 //
 // # The redirect a person registered
 //
@@ -48,6 +51,7 @@ package notice
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -55,7 +59,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -95,7 +98,7 @@ type Notice struct {
 	Alarm string `json:"alarm,omitempty"`
 	// Title and Person are the notice in words for a company owner: the raising
 	// alarm's ([statelog.Alarm.Title]), naming the model or the tool server it is
-	// about, or this package's for what a growth product met and a moved redirect.
+	// about, or this package's for what a connected app needs and a moved redirect.
 	// Empty on a finding's notice, which carries its own, a held conversation's,
 	// and an alarm of a kind this build does not raise.
 	Title  string `json:"title,omitempty"`
@@ -264,132 +267,98 @@ func FromConversationHolds(holds []coord.ConversationHold, handleOf func(uuid.UU
 	return Merge(out)
 }
 
-// ClassAPIVersionRetiring is a vendor API version this build calls that its
-// vendor retires within [RetiringWithin], or says is deprecated; its subject is
-// the integration, Name its kind and the version ("meta_ads/v23.0").
+// ClassAPIVersionRetiring is something an installed module calls that its vendor
+// takes away; its subject is the integration, Name the connection ([FromModules]).
 const ClassAPIVersionRetiring = "api_version_retiring"
 
-// ClassClockSkew is a vendor refusing the tokens a node signs because the
-// node's clock is more than [growth.ClockSkewTolerance] from the vendor's; its
-// subject is the integration, Name its kind, and Nodes the nodes it stands on.
-const ClassClockSkew = "clock_skew"
-
 // RetiringWithin is how far ahead of a vendor's retirement of an API version
-// its notice opens: 90 days, the span vendors announce a retirement over
-// (Meta's version deprecations, Apple's API versions) and room for an upgrade.
+// its notice opens: 90 days, the span vendors announce a retirement over and
+// room for an upgrade.
 const RetiringWithin = 90 * 24 * time.Hour
 
-// NodeGrowth is one live node's growth signals, as its status record carries
-// them.
-type NodeGrowth struct {
-	Node    string
-	Signals coord.GrowthSignals
+// ModuleRetirement is something an installed module calls that its vendor takes away.
+type ModuleRetirement struct {
+	// Connection is the company's connection whose page updates the module, and Module
+	// what the module is called.
+	Connection, Module string
+
+	// What goes, in the vendor's words, and Day when.
+	What string
+	Day  time.Time
 }
 
-// FromCatalogs is one notice per API version this build calls whose vendor
-// retires it within [RetiringWithin] of now, or a node heard the vendor call
-// deprecated, keyed by the catalog's kind and version.
-func FromCatalogs(catalogs []growth.Catalog, nodes []NodeGrowth, now time.Time) []Notice {
-	api := map[string]string{}
+// FromModules is one notice per retirement that is within [RetiringWithin] of now, or past.
+func FromModules(all []ModuleRetirement, now time.Time) []Notice {
 	var out []Notice
-	for _, c := range catalogs {
-		api[c.Kind] = c.API
-		if c.Retires.IsZero() || c.Retires.Sub(now) > RetiringWithin {
+	for _, r := range all {
+		if r.Day.Sub(now) > RetiringWithin {
 			continue
 		}
-		out = append(out, retiring(c.Kind, c.API, c.Version, c.Retires, c.Retires.Add(-RetiringWithin), "", now))
-	}
-	for _, n := range nodes {
-		for _, d := range n.Signals.Deprecations {
-			name := cmp.Or(api[d.Product], d.Product)
-			out = append(out, retiring(d.Product, name, d.Version, d.Retires, d.Since, n.Node, now))
+		title, ends, update := r.What+" is retiring", "ends", "before then"
+		if !r.Day.After(now) {
+			title, ends, update = r.What+" has retired", "ended", "now"
 		}
+		out = append(out, Notice{Class: ClassAPIVersionRetiring, Since: r.Day.Add(-RetiringWithin),
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: r.Connection},
+			Title:   title,
+			Person: fmt.Sprintf("The module %s calls %s, which %s on %s. Update the module %s.",
+				r.Module, r.What, ends, r.Day.UTC().Format("2 January 2006"), update)})
 	}
 	return Merge(out)
 }
 
-// retiring is one retirement's notice, in the words a company owner reads.
-func retiring(kind, api, version string, retires, since time.Time, node string, now time.Time) Notice {
-	n := Notice{Class: ClassAPIVersionRetiring, Since: since,
-		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: kind + "/" + version},
-		Title:   fmt.Sprintf("%s %s is retiring", api, version)}
-	if node != "" {
-		n.Nodes = []string{node}
-	}
-	switch {
-	case retires.IsZero():
-		n.Person = fmt.Sprintf("This Crewlet build calls %s %s, which the vendor has deprecated. Update "+
-			"Crewlet before the vendor retires it.", api, version)
-	case !retires.After(now):
-		n.Person = fmt.Sprintf("This Crewlet build calls %s %s, which the vendor retired on %s. Update "+
-			"Crewlet now.", api, version, retires.UTC().Format("2 January 2006"))
-	default:
-		n.Person = fmt.Sprintf("This Crewlet build calls %s %s, which the vendor retires on %s. Update "+
-			"Crewlet before then.", api, version, retires.UTC().Format("2 January 2006"))
-	}
-	return n
+// ClassClockSkew is an app refusing what a node signs with its time while the clocks of the
+// two stand more than a minute apart; its subject is the integration, Name the connection,
+// and Nodes the nodes whose clocks are off.
+const ClassClockSkew = "clock_skew"
+
+// RefusedClock is one live node's clock that an app refuses.
+type RefusedClock struct {
+	// Node is the node, and App what the app is called.
+	Node, App string
+	coord.RefusedClock
 }
 
-// FromClockSkews is one notice per product whose vendor refuses the tokens a
-// node signs for the node's clock, naming every such node and worded for the
-// one furthest off.
-func FromClockSkews(nodes []NodeGrowth) []Notice {
-	type worst struct {
-		notice Notice
-		skew   coord.GrowthClockSkew
+// FromClocks is one notice per connection whose app refuses what a node signs for that
+// node's clock, naming every such node, in the words of the one furthest off.
+func FromClocks(all []RefusedClock) []Notice {
+	by := map[string][]RefusedClock{}
+	for _, c := range all {
+		by[c.Connection] = append(by[c.Connection], c)
 	}
-	by := map[string]*worst{}
-	var order []string
-	for _, n := range nodes {
-		for _, c := range n.Signals.ClockSkews {
-			w, seen := by[c.Product]
-			if !seen {
-				w = &worst{notice: Notice{Class: ClassClockSkew, Since: c.Since,
-					Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: c.Product}}, skew: c}
-				by[c.Product] = w
-				order = append(order, c.Product)
+	var out []Notice
+	for _, connection := range slices.Sorted(maps.Keys(by)) {
+		off := by[connection]
+		n := Notice{Class: ClassClockSkew, Title: off[0].App + " refuses what Crewlet signs",
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: connection}}
+		most := off[0].Ahead
+		for _, c := range off {
+			n.Nodes = append(n.Nodes, c.Node)
+			if c.Ahead.Abs() > most.Abs() {
+				most = c.Ahead
 			}
-			w.notice.Nodes = append(w.notice.Nodes, n.Node)
-			if abs(c.OffsetSeconds) > abs(w.skew.OffsetSeconds) {
-				w.skew = c
-			}
-			if !c.Since.IsZero() && (w.notice.Since.IsZero() || c.Since.Before(w.notice.Since)) {
-				w.notice.Since = c.Since
+			if n.Since.IsZero() || !c.Since.IsZero() && c.Since.Before(n.Since) {
+				n.Since = c.Since
 			}
 		}
-	}
-	out := make([]Notice, 0, len(order))
-	for _, product := range order {
-		w := by[product]
-		vendor := cmp.Or(w.skew.Vendor, product)
 		way := "ahead of"
-		if w.skew.OffsetSeconds < 0 {
+		if most < 0 {
 			way = "behind"
 		}
-		who, fix := "This node's clock is", "Fix the node's time synchronisation."
-		if len(w.notice.Nodes) > 1 {
-			who = fmt.Sprintf("The clocks of %d nodes are up to", len(w.notice.Nodes))
-			fix = "Fix their time synchronisation."
+		who, set := "The clock of the server "+off[0].Node+" is about", "it"
+		if len(off) > 1 {
+			who, set = fmt.Sprintf("The clocks of %d servers are up to", len(off)), "their clocks"
 		}
-		w.notice.Title = fmt.Sprintf("%s refuses the tokens Crewlet signs", vendor)
-		w.notice.Person = fmt.Sprintf("%s %s %s %s's, so %s refuses the tokens Crewlet signs. %s",
-			who, statelog.Spoken(time.Duration(abs(w.skew.OffsetSeconds))*time.Second), way, vendor, vendor, fix)
-		out = append(out, w.notice)
+		n.Person = fmt.Sprintf("%s %s %s %s's, so it refuses what Crewlet signs there. Have %s set by a "+
+			"time server (NTP).", who, statelog.Spoken(most.Abs()), way, off[0].App, set)
+		out = append(out, n)
 	}
 	return Merge(out)
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }
 
 // Read is every notice the advisor's findings, the alarms that stand, the
-// engine's held conversations, what the growth products meet ([FromCatalogs],
-// [FromClockSkews]) and the OAuth clients a moved address left behind
-// ([FromRedirects]) raise at now.
+// engine's held conversations, the clocks that apps refuse ([FromClocks]) and the OAuth clients a moved address left
+// behind ([FromRedirects]) raise at now.
 func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects []Notice, now time.Time) []Notice {
 	return Merge(FromFindings(findings), FromAlarms(alarms, now), held, vendors, redirects)
 }

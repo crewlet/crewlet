@@ -57,9 +57,10 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
-		// And which rules of email it breaks, asked at the first question.
+		// And which rules of email it breaks and what checks its email, asked at the first
+		// question.
 		if c.Config != nil {
-			c.emailRules = e.emailRulesOf(ctx, c.Config.ValidateEmail)
+			c.emailRules, c.emailModels = e.emailRulesOf(ctx, c.Config.ValidateEmail), emailModels(c.Config)
 		}
 	}
 	if c != nil && !e.indexes(c) {
@@ -250,11 +251,8 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		e.reconcileConfluence(next)
 		e.reconcileJira(ctx, next)
 		e.reconcileModules(ctx, next)
-		// The chat surface too, or one connected after boot routes every
-		// delivery to nobody until a restart ([Engine.reconcileSlack]).
-		e.reconcileSlack(ctx, next)
-		// The engine's own chat's indicator: its mode is live founder policy
-		// and a revision can switch its surface ([Engine.applyChatStatus]).
+		// The chat's indicator: its mode is live founder policy and a revision
+		// can switch its surface ([Engine.applyChatStatus]).
 		e.applyChatStatus(ctx, next)
 	} else if err := e.startInbound(ctx, next); err != nil {
 		// A node that booted with no company has no edge for the reconcilers

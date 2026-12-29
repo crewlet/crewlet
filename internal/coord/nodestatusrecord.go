@@ -36,7 +36,7 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods, Errors, Alarms and Mail are nil
+// ([NodeStatusRead]): MCP, Models, Machine, BoxPods, Errors, Alarms, Mail and Clock are nil
 // where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
@@ -96,12 +96,11 @@ type NodeStatusRecord struct {
 	// not say.
 	Backups *BackupSchedule
 
-	// Growth is what this node's growth products met at their vendors that an
-	// administrator must act on (internal/growth's Signals), read by every
-	// node's platform notices (internal/notice). Nil is a node that met
-	// nothing, or one that does not say. ON THE RECORD because only the node
-	// whose process met the vendor knows, and its clock is its own.
-	Growth *GrowthSignals
+	// Clock is this node's clock where an app of the company's refuses what the node
+	// signs with its time ([RefusedClock]), read by every node's platform notices
+	// (internal/notice). Nil is a node none refuses. ON THE RECORD because each node
+	// signs by its own clock.
+	Clock *RefusedClock
 
 	// Machine is what this node's machine is doing, as its meter last read it
 	// (internal/machine): its processors, memory, volumes and network. Nil is a
@@ -230,36 +229,32 @@ func fitMachine(m machine.Reading) machine.Reading {
 	return m
 }
 
-// GrowthSignals is a node's growth signals as its record carries them, each
-// list at most [MaxGrowthSignals] rows.
-type GrowthSignals struct {
-	ClockSkews   []GrowthClockSkew
-	Deprecations []GrowthDeprecation
+// RefusedClock is a node's clock standing apart from an app's, which refuses for it what
+// the node signs with its time.
+type RefusedClock struct {
+	// Connection is the company's connection to the app, bounded to
+	// [MaxClockConnectionBytes].
+	Connection string
+	// Ahead is how far the node's clock is in front of the app's, below zero behind it,
+	// to the second.
+	Ahead time.Duration
+	// Since is when the app first refused, on the node's own clock.
+	Since time.Time
 }
 
-// GrowthClockSkew is a vendor refusing this node's freshly signed token while
-// its clock is OffsetSeconds behind the node's (negative where it is ahead).
-type GrowthClockSkew struct {
-	Product, Vendor string
-	OffsetSeconds   int
-	Since           time.Time
-}
+// MaxClockConnectionBytes bounds [RefusedClock.Connection] on the wire: 64, past the
+// longest name a connection may have (40, internal/config).
+const MaxClockConnectionBytes = 64
 
-// GrowthDeprecation is a vendor saying the API version a product calls is
-// deprecated, retiring on Retires (zero where it gave no date).
-type GrowthDeprecation struct {
-	Product, Version string
-	Retires, Since   time.Time
+func refusedClockFromMeta(v any) *RefusedClock {
+	row, ok := v.(map[string]any)
+	connection := textcut.Within(stringFromMeta(row["connection"]), MaxClockConnectionBytes)
+	if !ok || connection == "" {
+		return nil
+	}
+	return &RefusedClock{Connection: connection, Since: instant(row["since"]),
+		Ahead: time.Duration(intFromMeta(row["ahead_seconds"])) * time.Second}
 }
-
-// MaxGrowthSignals bounds each list of [GrowthSignals] on the wire, and
-// MaxGrowthSignalBytes each name in it: internal/growth's own bounds. Two
-// full lists store 15,230 bytes at their widest, inside the growth row's
-// [MaxNodeStatusRowBytes]; 35 of each would not fit.
-const (
-	MaxGrowthSignals     = 32
-	MaxGrowthSignalBytes = 64
-)
 
 // ResumesBlocked is what a node says of the runs of seats it holds whose
 // executor's job finished and whose last resume there failed on a condition
@@ -508,8 +503,8 @@ type NodeStatusRecords interface {
 
 	// RemoveNodeStatusRow removes one row where it was written at an epoch
 	// no later than through, for [NodeStatusRecords.DeleteNodeStatus]'s
-	// reason: a server or entry no longer configured, or growth signals
-	// gone. A row that is not there is no error.
+	// reason: a server or entry no longer configured, or a clock no
+	// app refuses any more. A row that is not there is no error.
 	RemoveNodeStatusRow(ctx context.Context, key NodeStatusRowKey, through int64) error
 
 	// NodeStatusRecords is every node's record the store still holds,
@@ -545,62 +540,6 @@ func (r NodeStatusRecord) Check() error {
 		return fmt.Errorf("%w (node %q, epoch %d)", ErrNoNodeStatus, r.Node, r.Epoch)
 	}
 	return nil
-}
-
-// meta is the signals' row, each list bounded and each name fitted to
-// [MaxGrowthSignalBytes] as stored, nil where they say nothing: absent reads
-// as none.
-func (g *GrowthSignals) meta() map[string]any {
-	if g == nil || (len(g.ClockSkews) == 0 && len(g.Deprecations) == 0) {
-		return nil
-	}
-	skews := make([]map[string]any, 0, min(len(g.ClockSkews), MaxGrowthSignals))
-	for _, c := range g.ClockSkews[:min(len(g.ClockSkews), MaxGrowthSignals)] {
-		skews = append(skews, map[string]any{"product": fitWithin(c.Product, MaxGrowthSignalBytes),
-			"vendor": fitWithin(c.Vendor, MaxGrowthSignalBytes), "offset_seconds": c.OffsetSeconds,
-			"since": stamp(c.Since)})
-	}
-	deprecations := make([]map[string]any, 0, min(len(g.Deprecations), MaxGrowthSignals))
-	for _, d := range g.Deprecations[:min(len(g.Deprecations), MaxGrowthSignals)] {
-		row := map[string]any{"product": fitWithin(d.Product, MaxGrowthSignalBytes),
-			"version": fitWithin(d.Version, MaxGrowthSignalBytes), "since": stamp(d.Since)}
-		if !d.Retires.IsZero() {
-			row["retires"] = stamp(d.Retires)
-		}
-		deprecations = append(deprecations, row)
-	}
-	return map[string]any{"clock_skews": skews, "deprecations": deprecations}
-}
-
-// growthFromMeta reads a node's growth row, nil where it carries none: a
-// signal naming no product, or a deprecation naming no version, is dropped,
-// and each list is read to its bound.
-func growthFromMeta(row map[string]any) *GrowthSignals {
-	g := &GrowthSignals{}
-	for _, item := range listFromMeta(row["clock_skews"]) {
-		m, ok := item.(map[string]any)
-		product := textcut.Within(stringFromMeta(m["product"]), MaxGrowthSignalBytes)
-		if !ok || product == "" || len(g.ClockSkews) == MaxGrowthSignals {
-			continue
-		}
-		g.ClockSkews = append(g.ClockSkews, GrowthClockSkew{Product: product,
-			Vendor:        textcut.Within(stringFromMeta(m["vendor"]), MaxGrowthSignalBytes),
-			OffsetSeconds: intFromMeta(m["offset_seconds"]), Since: instant(m["since"])})
-	}
-	for _, item := range listFromMeta(row["deprecations"]) {
-		m, ok := item.(map[string]any)
-		product := textcut.Within(stringFromMeta(m["product"]), MaxGrowthSignalBytes)
-		version := textcut.Within(stringFromMeta(m["version"]), MaxGrowthSignalBytes)
-		if !ok || product == "" || version == "" || len(g.Deprecations) == MaxGrowthSignals {
-			continue
-		}
-		g.Deprecations = append(g.Deprecations, GrowthDeprecation{Product: product, Version: version,
-			Retires: instant(m["retires"]), Since: instant(m["since"])})
-	}
-	if len(g.ClockSkews) == 0 && len(g.Deprecations) == 0 {
-		return nil
-	}
-	return g
 }
 
 // resumesBlockedFromMeta reads a record's runs waiting for an operator, nil

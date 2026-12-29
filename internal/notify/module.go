@@ -31,14 +31,25 @@ import (
 // what a built-in integration writes out in a package of its own, the module's
 // file says (internal/module), and internal/module/deliver has read.
 
-// ModuleFollows is where a connection's conversations are remembered: the
-// records chat's threads are kept in ([FollowStore]), with the connection as
-// the backend, and the one read a module needs beside them. A chat message
-// asks for one seat whether it follows; a module's event reaches the company
-// once and asks who does.
+// ModuleFollows is where a connection's conversations are remembered, with the
+// connection as the backend.
+//
+// Durable and the fleet's, because no app says which conversations a seat is in:
+// this IS that state, and in memory every restart would make every seat deaf to
+// its own. The seat is named by its immutable handle (ADR-0013).
 type ModuleFollows interface {
-	FollowStore
-	Followers(ctx context.Context, backend, channel, thread string) (map[string]string, error)
+	// Follow writes the reason choose answers, run against the record the write
+	// lands on, so no choice is made over a reason another node wrote a moment
+	// before: the STRONGER of two parsed at once stays ([keep]), and the store
+	// ranks nothing. Every call writes, an unchanged reason included: the write is
+	// the follow's activity stamp. A follow ends at until, or where that is zero
+	// when the conversation has been quiet for the store's own while.
+	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
+		choose func(held string, following bool) string) (string, error)
+
+	// Followers asks who follows, and not whether one seat does, since a module's
+	// event reaches the company once.
+	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 
 // moduleChannel stands where a chat backend names a channel. What a module's
@@ -107,6 +118,11 @@ type ModuleOptions struct {
 	// Org is the company, whose units have the projects and the page spaces that an
 	// event names.
 	Org *org.Organization
+
+	// Skills is the key of the space that the company's tool skills are in, where this is
+	// its wiki: NO PAGE THERE WAKES ANYBODY, since it is written for the engine. Empty for
+	// none.
+	Skills string
 
 	// Now is the clock, time.Now where it is nil.
 	Now func() time.Time
@@ -195,9 +211,13 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		}
 	}
 	reading, _ := deliver.Read(hook, doc)
+	if reading.In(p.Skills) {
+		return nil, nil
+	}
 	var unread error
 	company := deliver.Company{
 		Agents:      agents,
+		People:      r.PeopleOn(p.Connection),
 		Account:     func(id string) string { return r.account(p.Connection, id) },
 		ProjectLead: p.projects,
 		SpaceLead:   p.spaces,
@@ -218,7 +238,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		// woken would not be, and nobody would learn why.
 		return nil, &Deferral{Reason: DeferUnreadSetting, Err: unread}
 	}
-	if thread != "" && remembers(hook) {
+	if thread != "" && hook.WakesFollowers() {
 		p.remember(ctx, thread, reading, company, wakes)
 	}
 
@@ -411,11 +431,11 @@ func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address st
 
 // followers are the agents in a conversation already.
 //
-// AN UNREADABLE STORE IS NOBODY, as in chat ([ThreadTracker]): a missed reply
-// is quiet and the next one arrives, while waking everybody is a burst of
+// AN UNREADABLE STORE IS NOBODY: a missed reply is quiet and the next one
+// arrives, while waking everybody is a burst of
 // turns nothing takes back. Whom the event names is woken either way.
 func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.Follower {
-	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread)
+	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread, p.Now())
 	if err != nil {
 		log.WarnContext(ctx, "module_followers_unread", "source", p.Connection, "error", err,
 			"detail", "the agents already in this conversation are not woken by this event")
@@ -430,14 +450,9 @@ func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.F
 	return out
 }
 
-// remembers reports whether any of the module's events wakes those who are in
-// a conversation. For one with none, no record would ever be read.
-func remembers(hook *module.Webhook) bool {
-	return names(hook, func(a module.Audience) bool { return a.Followers })
-}
-
 // remember keeps who is in the conversation from here on: the agent that
-// acted, and each one an entry named.
+// acted, for as long as the event says ([module.Event.Follows]), and each one
+// an entry named.
 //
 // NAMED AND AWAITED IS THE STRONGER REASON ([keep]), and it alone makes a later
 // message one that waits for the agent. The one that acted has only spoken,
@@ -445,8 +460,9 @@ func remembers(hook *module.Webhook) bool {
 func (p *moduleParser) remember(ctx context.Context, thread string, reading deliver.Reading,
 	company deliver.Company, wakes []deliver.Wake) {
 
-	follow := func(handle string, reason FollowReason) {
-		_, err := p.Follows.Follow(ctx, p.Connection, handle, moduleChannel, thread, p.Now(),
+	now := p.Now()
+	follow := func(handle string, reason FollowReason, until time.Time) {
+		_, err := p.Follows.Follow(ctx, p.Connection, handle, moduleChannel, thread, now, until,
 			func(held string, following bool) string {
 				return string(keep(FollowReason(held), following, reason))
 			})
@@ -456,16 +472,16 @@ func (p *moduleParser) remember(ctx context.Context, thread string, reading deli
 		}
 	}
 	actor, acted := reading.Actor(company)
-	if acted {
-		follow(actor, FollowParticipated)
+	if span := reading.Event.Follows; acted && span > 0 {
+		follow(actor, FollowParticipated, now.Add(span))
 	}
 	for _, wake := range wakes {
 		switch {
 		case !wake.Joins || wake.Handle == actor:
 		case wake.Waits:
-			follow(wake.Handle, FollowMention)
+			follow(wake.Handle, FollowMention, time.Time{})
 		default:
-			follow(wake.Handle, FollowCollective)
+			follow(wake.Handle, FollowCollective, time.Time{})
 		}
 	}
 }
@@ -499,7 +515,6 @@ const (
 	moduleTellsField   = "module_tells_author"
 	moduleDoField      = "module_do"
 	moduleTitleField   = "module_title"
-	moduleLinkField    = "module_link"
 	moduleAboutField   = "module_about"
 	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
@@ -554,7 +569,6 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleTellsField:   strconv.FormatBool(r.Event.TellAuthor),
 		moduleDoField:      r.Event.Do,
 		moduleTitleField:   title,
-		moduleLinkField:    oneLine(r.Link, types.MaxFactRunes),
 		moduleAboutField:   r.About,
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
@@ -579,7 +593,15 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 			delete(meta, name)
 		}
 	}
-	facts := make([]types.NotificationFact, 0, len(r.Facts))
+	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
+	// event by what it states alone, and one that says "An issue was closed" and not which
+	// is no use to it.
+	facts := make([]types.NotificationFact, 0, len(r.Facts)+2)
+	for _, f := range []types.NotificationFact{{Label: "Title", Value: title}, {Label: "Link", Value: oneLine(r.Link, types.MaxFactRunes)}} {
+		if f.Value != "" {
+			facts = append(facts, f)
+		}
+	}
 	for _, f := range r.Facts {
 		facts = append(facts, types.NotificationFact{Label: f.Name, Value: oneLine(f.Value, types.MaxFactRunes)})
 	}
@@ -597,11 +619,20 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		Body:      r.Text,
 		Metadata:  meta,
 	}
-	if r.Chat != nil && !r.Event.Whole {
+	switch at := r.Comment; {
+	case at != nil:
+		// ITS MIDDLE LEFT OUT where it is long, since a file's line stands at its end.
+		on := provenance.Shortened(strings.Join(strings.Fields(at.Part), " "), provenance.MaxPlaceRunes)
+		if in.Comment = Commented(meta, r.Text, on); in.Comment != nil {
+			in.Comment.Unplaced = at.Unnamed
+		}
+	case r.Chat != nil && !r.Event.Whole:
 		in.Comment = Commented(meta, r.Text, "")
 	}
-	if in.Comment == nil {
-		in.Happened = Happening(r.Event.Did, facts...)
+	if stated := HappeningAt(r.Commit, r.Event.Did, facts...); in.Comment == nil {
+		in.Happened = stated
+	} else {
+		in.Beside = stated
 	}
 	return in
 }
@@ -698,15 +729,21 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 			line("By", party.Label())
 		}
 	}
-	line("Title", meta[moduleTitleField])
-	line("Link", meta[moduleLinkField])
 	// What the app's tools name a chat's message by, for one that reacts to it.
 	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
-	if n.Happened != nil {
-		for _, f := range n.Happened.Facts {
+	stated := n.Happened
+	if stated == nil {
+		stated = n.Beside
+	}
+	if stated != nil {
+		for _, f := range stated.Facts {
 			line(f.Label, f.Value)
 		}
+		if stated.Left > 0 {
+			line("Not shown", strconv.Itoa(stated.Left)+" more, too long to state here")
+		}
 	}
+	line("Written on", writtenOn(n))
 	if strings.TrimSpace(n.Body) != "" {
 		b.WriteString("\n\n" + n.Body)
 	}
@@ -720,6 +757,22 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 		b.WriteString("\nNobody waits for an answer from you here. If there is nothing for you to do, leave it.")
 	}
 	return b.String()
+}
+
+// writtenOn is the part of its thing that a comment is on, and what its source leaves
+// unsaid of it. Empty for one on the whole.
+func writtenOn(n Inbound) string {
+	if n.Comment == nil {
+		return ""
+	}
+	on := provenance.Place(n.Fence, n.Comment.On)
+	switch {
+	case !n.Comment.Unplaced:
+		return on
+	case on == "":
+		return "one part of it, which the event doesn't name. Its thread shows which"
+	}
+	return on + ", on one part of that, which the event doesn't name. Its thread shows which"
 }
 
 // sentence is a definition's words with their full stop, which the format

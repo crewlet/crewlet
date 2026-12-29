@@ -32,9 +32,9 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 		Name: "Eng", Type: org.UnitTypeTeam, Lead: "lead",
 		Roles: []*org.Role{{Name: "Lead", DeclaredHandle: "lead"}, {
 			Name: "Sarah Chen", DeclaredHandle: "sarah", Kind: org.KindHuman,
-			Contact: &org.HumanContact{SlackUserID: "U0SARAH"},
+			Contact: &org.HumanContact{Accounts: map[string]string{lounge: "u-sarah"}},
 		}},
-	}}}
+	}}, PeopleApps: map[string]org.PeopleApp{lounge: {Title: "Acme Lounge"}}}
 	o.Normalize()
 	nobody := func(string) (string, bool) { return "", false }
 	registry := func(holders ...notify.Holder) *notify.Registry {
@@ -46,7 +46,7 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 		return []*events.Event{events.New(n, events.TraceContext{})}
 	}
 	chat := func(actor, sender string) []*events.Event {
-		return notice(types.ExternalNotification{NotificationSource: "slack", Sender: sender,
+		return notice(types.ExternalNotification{NotificationSource: lounge, Sender: sender,
 			Metadata: map[string]string{notify.ActorField: actor}})
 	}
 	firstParty := func(w types.NotificationWriter) []*events.Event {
@@ -58,11 +58,11 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 		evs     []*events.Event
 		want    string
 	}{
-		"a person's chat":                   {active, chat("U0SARAH", "Sarah Chen"), "sarah"},
-		"a notice naming her as its sender": {active, chat("", "U0SARAH"), "sarah"},
-		"a stranger calling themselves her": {active, chat("U0NOBODY", "Sarah Chen"), ""},
+		"a person's chat":                   {active, chat("u-sarah", "Sarah Chen"), "sarah"},
+		"a notice naming her as its sender": {active, chat("", "u-sarah"), "sarah"},
+		"a stranger calling themselves her": {active, chat("u-nobody", "Sarah Chen"), ""},
 		"a suspended person's chat": {registry(notify.Holder{Seat: "sarah", Stage: iam.StageSuspended}),
-			chat("U0SARAH", "Sarah Chen"), ""},
+			chat("u-sarah", "Sarah Chen"), ""},
 		"a person's comment, as their seat": {active,
 			firstParty(types.NotificationWriter{Kind: iam.ActorHuman, Seat: "sarah"}), "sarah"},
 		"a colleague seat's comment": {active,
@@ -73,7 +73,7 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 			Kind: iam.ActorOperator, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}), ""},
 		"the engine itself": {active,
 			firstParty(types.NotificationWriter{Kind: iam.ActorSystem}), ""},
-		"no registry": {nil, chat("U0SARAH", "Sarah Chen"), ""},
+		"no registry": {nil, chat("u-sarah", "Sarah Chen"), ""},
 	} {
 		if got := replyWriter(tc.parties, tc.evs); got != tc.want {
 			t.Errorf("%s: the reply is written by %q, want %q", name, got, tc.want)
@@ -85,30 +85,34 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 // the reply arrives: an agent seat the chart holds, or a human seat a person
 // holds and may act in. A suspended or removed person, a human seat nobody
 // holds and a seat the chart lost answer nothing; a directory that cannot say
-// is unknown, never a refusal of somebody who may well act.
+// is unknown, never a refusal of somebody who may well act. An approval is no
+// agent's to give.
 //
-// Mutation: drop the stage from holderMayAnswer, and the suspended person's
-// reply answers the question.
+// Mutations, each red: drop the stage from holderMayAnswer, and the suspended
+// person's reply answers the question; drop the approval, and an agent's does.
 func TestASeatAnswersOnlyWhileItsHolderMayAct(t *testing.T) {
 	t.Parallel()
 	person := func(stage iam.Stage) iam.Principal {
 		return iam.Principal{Kind: iam.KindPerson, ID: uuid.New(), Seat: "sarah", Stage: stage}
 	}
 	for name, tc := range map[string]struct {
-		p       iam.Principal
-		err     error
-		may     bool
-		unknown bool
+		p        iam.Principal
+		err      error
+		approval bool
+		may      bool
+		unknown  bool
 	}{
 		"an agent seat":               {p: iam.Principal{Kind: iam.KindSeat, Seat: "lead", Stage: iam.StageActive}, may: true},
+		"an agent seat, an approval":  {p: iam.Principal{Kind: iam.KindSeat, Seat: "lead", Stage: iam.StageActive}, approval: true},
 		"an active person":            {p: person(iam.StageActive), may: true},
+		"a person, an approval":       {p: person(iam.StageActive), approval: true, may: true},
 		"a suspended person":          {p: person(iam.StageSuspended)},
 		"a removed person":            {p: person(iam.StageRetired)},
 		"a human seat nobody holds":   {p: iam.Principal{Kind: iam.KindPerson, Seat: "sarah", Stage: iam.StageActive}},
 		"a seat the chart lost":       {err: errNoSuchSeat},
 		"a directory that cannot say": {err: errors.New("the directory is behind"), unknown: true},
 	} {
-		may, err := holderMayAnswer(tc.p, tc.err)
+		may, err := holderMayAnswer(tc.p, tc.err, tc.approval)
 		if may != tc.may || (err != nil) != tc.unknown {
 			t.Errorf("%s: may answer = %v (%v), want %v, unknown %v", name, may, err, tc.may, tc.unknown)
 		}

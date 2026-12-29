@@ -21,10 +21,10 @@
   - `internal/redeliver.TestARoundAsksACredentialAtMostItsLimit`
   - `internal/api/webhooks.TestAModulesDeliverySentAgainDaysLaterIsADuplicate`
   - `internal/api/webhooks.TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503`
-  - `internal/api/webhooks.TestASlackAppsDeliveryIsRemembered`
+  - `internal/api/webhooks.TestThatAnAddressTookADeliveryIsRememberedWhereItsAppGivesUp`
   - `internal/api/webhooks.TestAnUnreadableMemoryTakesTheDelivery`
   - `internal/engine.TestTheWebhookEdgeStopsWhenToldAndADrainingNodeStartsNone`
-  - `internal/engine.TestASlackAppQuietSinceTheEdgeWasAwayIsReported`
+  - `internal/engine.TestAModulesQuietAddressIsReported`
   - `internal/api.TestReadyIsTheVerdictTheProbeAnswers`
   - `internal/engine.TestTheCatchUpStartsOnceTheNodeIsReady`
   - `internal/redeliver.TestOfAnAddressWithSeveralHooksOnlyTheFailingOneIsLetBe`
@@ -34,14 +34,19 @@
   - `internal/module/connection.TestWhichAddressesAreCaughtUpOn`
   - `internal/module/ask.TestAVendorThatAsksToWaitIsNotAskedOn`
   - `internal/api/webhooks.TestAModulesDeliverySentAgainDaysLaterIsADuplicate`
+  - `internal/coord.TestALongerAbsenceOutlivesAShorterOneAfterIt`
+  - `internal/redeliver.TestTheEdgeKeepsEveryAbsenceAModuleMayName`
+  - `internal/api/webhooks.TestThatAnAddressTookADeliveryIsRememberedWhereItsAppGivesUp`
+  - `internal/module/connection.TestWhoseEventsAnAppMayHaveStopped`
+  - `internal/engine.TestAModulesQuietAddressIsReported`
 - **Tag-status:** unreleased
 
 ## The decision
 
 Webhooks reach the engine directly, and nothing in front of it stores them. A
 delivery that arrives while a node drains or boots is answered 503 with a
-`Retry-After`, as before, and waits at its vendor. Slack and Jira send it
-again on their own; others do not, but keep what they sent and can be asked to
+`Retry-After`, as before, and waits at its vendor. Jira sends it
+again on its own; others do not, but keep what they sent and can be asked to
 send it again. So a node that begins to serve asks, once its own readiness
 verdict holds (the one `/ready` answers), the app of each installed module
 whose file says that it keeps what it sent, and for how long (`webhook.missed`,
@@ -74,9 +79,10 @@ resend a person made before the memory began would otherwise be asked for again.
 An app may stop calling a webhook that fails too often: a round stops at the
 first redelivery the fleet did not take, and switching such a webhook on again,
 and saying since when nothing was sent, is the module's program's, which knows
-what the app allows. Slack switches an app's events off after an hour of failures, and the Integrations page reports, as
-`deliveries_missed`, each Slack app that took nothing since an hour or more in
-which no node served.
+what the app allows. Where only a person can switch it on and no API tells, the
+Integrations page reports, as `deliveries_missed`, each address that took nothing
+since no node served for as long as the app bears it, which the module's file says
+(`webhook.gives_up`).
 
 ## Why the obvious alternative is wrong
 
@@ -100,12 +106,12 @@ How a failure that happens while a node serves (a broker outage answering
 503) is recovered: the next node to begin serving asks for it, since every
 start reads the whole of each vendor's window. A delivery a person
 redelivers by hand after it was taken is answered `duplicate`; asking again
-for one the engine never took still works. Slack's switched-off events can
-only be switched back on by a person; the engine reports, it does not act.
+for one the engine never took still works. Events that only a person can
+switch back on, the engine reports and does not act on.
 An absence longer than `coord.DeliveryRetention` leaves no record and is not
-reported. The Slack advisory measures an hour in which no node served, not an
-hour in which deliveries failed while a node served (a broker outage answering
-503): no API reports Slack's switch, and the edge records only its own
+reported. The advisory measures the time in which no node served, not that in
+which deliveries failed while a node served (a broker outage answering
+503): no API reports the switch, and the edge records only its own
 absence.
 
 Known limits, recorded rather than handled:
@@ -116,7 +122,8 @@ Known limits, recorded rather than handled:
 - The heartbeat says a node's listener is up, not that its deliveries succeed:
   a node answering 503 while unconfigured still beats, and a coordination
   outage of over an hour while nodes serve records an absence that did not
-  happen, so a Slack advisory that is not needed.
+  happen, so an advisory that is not needed. So does an address made since an
+  absence, until its first event.
 - The memory's start vouches only for what this release's nodes took. During
   a rolling upgrade a node of an earlier release takes a resend without
   remembering it; a success whose memory write failed (the edge fails open) is

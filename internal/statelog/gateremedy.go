@@ -42,10 +42,10 @@ const (
 	// Then the same gesture, under the same operation id, finishes it.
 	GateReanchor GateAction = "reanchor"
 
-	// GateSetCapacity — raise the log's ceiling: it is full past even the
+	// GateMoreRoom — give the log more room: it is full past even the
 	// reserve kept for gate records, which no retry refills. Then the same
 	// gesture, under the same operation id, finishes it.
-	GateSetCapacity GateAction = "set_capacity"
+	GateMoreRoom GateAction = "more_room"
 
 	// GateRestore — restore the store and the stream from one backup: they
 	// were restored out of step, which no retry clears.
@@ -62,7 +62,7 @@ const (
 func GateActions() []GateAction {
 	return []GateAction{
 		GateRetrySameOp, GateNewGesture, GateForce, GateOtherNode,
-		GateReanchor, GateSetCapacity, GateRestore, GateWait,
+		GateReanchor, GateMoreRoom, GateRestore, GateWait,
 	}
 }
 
@@ -81,7 +81,7 @@ func (a GateAction) Valid() bool { return slices.Contains(GateActions(), a) }
 // gesture's own answer says what next.
 func (a GateAction) KeepsOperation() bool {
 	switch a {
-	case GateRetrySameOp, GateOtherNode, GateReanchor, GateSetCapacity:
+	case GateRetrySameOp, GateOtherNode, GateReanchor, GateMoreRoom:
 		return true
 	}
 	return false

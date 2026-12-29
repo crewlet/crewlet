@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -62,10 +61,9 @@ type OrgRaise struct {
 func (r OrgRaise) Field() string { return "integrations." + r.Lane + "." + r.Name }
 
 // seatLevelFields is every field of a seat block that says its level. A lane's
-// are read together: Confluence holds a
-// space role or space permissions, Google Analytics narrows operate by `role`.
+// are read together: Confluence holds a space role or space permissions.
 var seatLevelFields = []string{
-	"level", "role", "project_role", "space_role", "operations",
+	"level", "project_role", "space_role", "operations",
 }
 
 // absence is what an empty list of a seat block reaches.
@@ -91,18 +89,6 @@ var seatListAbsence = map[string]absence{
 	"google_cloud.projects": reachesNothing,
 	"google_cloud.grants":   reachesNothing,
 	"ssh.hosts":             reachesNothing,
-
-	// A growth product's engine refuses a call outside the seat's list, so an
-	// empty one reaches nothing. The COMPANY's list of the same name is the one
-	// whose absence is everything, and no lead writes it.
-	"meta_ads.ad_accounts":        reachesNothing,
-	"apple_ads.ad_accounts":       reachesNothing,
-	"google_analytics.properties": reachesNothing,
-	"admob.accounts":              reachesNothing,
-	"adsense.accounts":            reachesNothing,
-	"google_ads.customers":        reachesNothing,
-	"search_console.sites":        reachesNothing,
-	"google_play.apps":            reachesNothing,
 }
 
 // raised is every raise turning before into after makes, by seat, then in the
@@ -206,10 +192,15 @@ func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
 	if on && !SeatAccessOn(was.Enabled) {
 		return []OrgRaise{{Kind: RaiseOn, Name: "enabled"}}
 	}
-	if !on && len(is.Settings) == 0 && is.Level == "" && len(is.Permissions) == 0 && len(is.Scope) == 0 && len(is.Grants) == 0 {
+	if !on && len(is.Settings) == 0 && is.Identity == "" && is.Level == "" && len(is.Permissions) == 0 && len(is.Scope) == 0 && len(is.Grants) == 0 {
 		return nil
 	}
 	var out []OrgRaise
+	// WHO IT WORKS AS is another's reach either way. Of a module that was not read nobody
+	// knows what an agent does that nobody chose for.
+	if d == nil && was.Identity != is.Identity || d != nil && was.WorksAsCompany(d) != is.WorksAsCompany(d) {
+		out = append(out, OrgRaise{Kind: RaiseSetting, Name: "identity"})
+	}
 	if was.Level != is.Level {
 		place := func(level string) int {
 			return slices.IndexFunc(levels, func(l module.Level) bool { return l.Value == level || level == "" })
@@ -364,28 +355,12 @@ func seatLevels(lane string) []string {
 	case "ssh":
 		return SSHLevels()
 	}
-	if !isGrowthSeat(lane) {
-		return nil
-	}
-	return []string{
-		string(growth.LevelRead),
-		// Operate narrowed to one product role ([GoogleAnalyticsMarketer]).
-		string(growth.LevelOperate) + ":" + GoogleAnalyticsMarketer,
-		string(growth.LevelOperate),
-		string(growth.LevelAdminister),
-	}
+	return nil
 }
 
 // seatLevel is the level r holds at a lane [seatLevels] orders: its block's
-// `level`, the lane's least where it names none, with the product role a growth
-// block narrows it to.
+// `level`, the lane's least where it names none.
 func (r *Role) seatLevel(lane string) string {
-	if a, ok := r.GrowthSeatAccess(lane); ok {
-		if role := strings.TrimSpace(a.Role); role != "" {
-			return a.Level + ":" + role
-		}
-		return a.Level
-	}
 	level := ""
 	if block := r.seatBlock(lane); block.IsValid() {
 		if field := block.FieldByName("Level"); field.IsValid() {

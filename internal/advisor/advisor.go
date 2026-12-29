@@ -436,10 +436,10 @@ func readEach(in Inputs) Answer {
 	}) {
 		unread = append(unread, UnreadIntegrations)
 	}
-	findings = append(findings, FromIntegrations(in.Integrations)...)
+	findings = append(findings, FromIntegrations(in.Company, in.Integrations)...)
 	sortFindings(findings)
 	answer := Answer{Revision: in.Revision, Findings: findings, Unread: unread}
-	cutIntegrations(&answer, in.Integrations)
+	cutIntegrations(&answer, in.Company, in.Integrations)
 	return answer
 }
 
@@ -482,7 +482,7 @@ func (c Cut) Holds(f Finding) bool {
 // dropped stays open, and the rest of it, like every other surface, concludes.
 // A person is told which, and how many, as [ClassIntegrationRecordCut]'s
 // silence.
-func cutIntegrations(answer *Answer, states []integration.State) {
+func cutIntegrations(answer *Answer, c *config.Company, states []integration.State) {
 	var said []string
 	for _, s := range states {
 		rec := s.FindingsRecord
@@ -496,7 +496,7 @@ func cutIntegrations(answer *Answer, states []integration.State) {
 			noun = "finding"
 		}
 		said = append(said, fmt.Sprintf("%s's last pass found %d more %s than its record keeps",
-			SurfaceName(s.Kind), rec.Omitted, noun))
+			SurfaceName(c, s.Kind), rec.Omitted, noun))
 	}
 	if len(said) == 0 {
 		return

@@ -43,7 +43,7 @@ type frontmatter struct {
 // one backend and a reader needs a label for it.
 type Source struct {
 	PageID  string
-	Version int
+	Version string
 
 	Backend   string
 	Container string
@@ -128,6 +128,30 @@ func parsePhases(names []string) ([]prompts.Phase, error) {
 		}
 	}
 	return out, nil
+}
+
+// FromMarkdown is the authored text of a page that a wiki hands over as Markdown: it
+// begins with the frontmatter, or with a code block that holds it, since a wiki
+// makes a line of its own out of a `---`. Any other page comes back as it is, and is
+// an ordinary one ([IsSkill]).
+func FromMarkdown(page string) string {
+	page = strings.TrimLeft(strings.ReplaceAll(page, "\r\n", "\n"), "\n \t\ufeff")
+	opens, rest, _ := strings.Cut(page, "\n")
+	fence := opens[:len(opens)-len(strings.TrimLeft(opens, opens[:min(1, len(opens))]))]
+	if len(fence) < 3 || fence[0] != '`' && fence[0] != '~' {
+		return page
+	}
+	var head strings.Builder
+	for line := range strings.Lines(rest) {
+		rest = rest[len(line):]
+		// CLOSED BY AS LONG A FENCE as opened it, as Markdown has it.
+		if end := strings.TrimSpace(line); len(end) >= len(fence) && strings.Trim(end, fence[:1]) == "" {
+			block := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(head.String()), "---"), "---"))
+			return "---\n" + block + "\n---\n" + rest
+		}
+		head.WriteString(line)
+	}
+	return page
 }
 
 // IsSkill reports whether text is a skill page at all.

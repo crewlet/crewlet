@@ -313,11 +313,12 @@ function isFieldChange(v: unknown): v is FieldChange {
 function isSeatSettingChange(v: unknown): boolean {
   return (
     isRecord(v) &&
-    exactKeys(v, ["holder", "path", "subject"], ["before", "after"]) &&
+    exactKeys(v, ["holder", "path", "subject", "before"], ["after"]) &&
     isNodeKey(v.holder) &&
-    isStringList(v.path) &&
+    Array.isArray(v.path) &&
+    v.path.every((step) => typeof step === "string" || typeof step === "number") &&
     typeof v.subject === "string" &&
-    isOptionalString(v.before) &&
+    typeof v.before === "string" &&
     isOptionalString(v.after)
   );
 }

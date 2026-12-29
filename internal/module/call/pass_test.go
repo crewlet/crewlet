@@ -310,6 +310,32 @@ func TestANoToAPlannedRequestIsAnError(t *testing.T) {
 	}
 }
 
+// WHAT A PLAN WRITES IS A WRITE, though the file lists its like under program.reads: a picture
+// that a plan uploads may be there after a 503, and would be published twice.
+//
+// Mutation: go by the definition's word for a planned request too.
+func TestAPlannedRequestIsSentOnceWhateverTheFileReads(t *testing.T) {
+	upload := Passed{Method: "POST", URL: bucket + "/a/search", As: "bucket"}
+	down := func(w http.ResponseWriter, _ seen, _ int) { w.WriteHeader(http.StatusServiceUnavailable) }
+	b := signing(t)
+	b.vendor.answer = down
+	if _, err := b.Make(t.Context(), upload); !failure(t, err).Unsure || len(b.vendor.requests()) != 1 {
+		t.Errorf("it went out %d times and says %v, and may have been done the first time", len(b.vendor.requests()), err)
+	}
+
+	b = signing(t)
+	b.goSilent(t)
+	if _, err := b.Make(t.Context(), upload); !failure(t, err).Unsure || len(b.clock.waits) != 0 {
+		t.Errorf("without an answer it says %v after the waits %v, and may have been done", err, b.clock.waits)
+	}
+
+	b = signing(t)
+	b.vendor.answer = down
+	if _, err := b.pass(t, upload); err != nil || len(b.vendor.requests()) != 3 {
+		t.Errorf("the program's own such request, which reads, went out %d times: %v", len(b.vendor.requests()), err)
+	}
+}
+
 // TestAnAddressIsLoggedAsItsAskerSays holds that what stands in an address and is as good
 // as a password is neither in the node's log nor in the words of a request that failed or
 // was held back here, whoever signs it, while the vendor gets all of it.

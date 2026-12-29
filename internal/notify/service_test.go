@@ -561,7 +561,7 @@ func TestADirectMessageThreadReplyRejoinsItsConversation(t *testing.T) {
 			// so they cannot hold three opinions about one message.
 			Address: notify.AddressRule{
 				DirectKinds: []string{"D"},
-				Follows:     notify.AddressingFollows(),
+				Follows:     []notify.FollowReason{notify.FollowMention},
 			},
 		})
 	})

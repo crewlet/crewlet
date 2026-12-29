@@ -59,7 +59,7 @@ func TestAStartThatFailsGivesEveryHarnesssPersonTheirOwnBack(t *testing.T) {
 				working.standIns = map[string]string{}
 				for name, script := range r.standIns {
 					working.standIns[name] = strings.Replace(script, waitGo, `saves() { printf %s "`+savesOver+`" > "$HOME/`+
-						r.entry+`"; : > "$HOME/.saved"; exit 1; }; trap saves HUP INT TERM; : > "$HOME/.up"`+"\n"+waitGo, 1)
+						r.entry+`"; : > "$HOME/.saved"; exit 1; }; trap saves HUP INT TERM`+"\n"+waitGo, 1)
 				}
 				target, runners, boxes := working.linked(t)
 				runner, box, pid := runners[0], boxes[0], ""

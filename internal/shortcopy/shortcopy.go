@@ -190,8 +190,8 @@
 // the stream drops messages by its limits: the server lowers it with the stream's and
 // doesn't raise it. The engine makes none.
 //
-// It writes a stream's configuration, as a capacity operation does. Only a node that
-// runs publishers refills, and none does while such an operation is open.
+// It writes a stream's configuration, as the fleet's settings do, which leave the copies
+// alone meanwhile. Only a node that runs publishers refills.
 //
 // # What a start does with a short copy
 //
@@ -384,6 +384,9 @@ type streamCopy struct {
 	// group is the stream's raft group: a stream made again under its name gets
 	// another, whose count says nothing about this one.
 	group string
+	// created is when the stream was made, by its server and not its creator's stamp: a stream restored
+	// in place of an old one keeps that, on new copies (ADR-0083, [streamCopy.remade]).
+	created time.Time
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []peerID
@@ -399,6 +402,8 @@ type streamCopy struct {
 
 	keepsFor    time.Duration
 	dropsOnAcks bool
+	// ceiling is the most bytes that its server lets it take, 0 for no limit, as of a regular look.
+	ceiling int64
 
 	// bytes is what its messages take, copies how many the stream keeps, lowered
 	// whether that is one fewer for a refill ([jsprovision.RefillCopies]), and
@@ -449,7 +454,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			if leader == member && s.Cluster.RaftGroup != "" && s.Cluster.LeaderSince == nil {
 				leader = "" // Its log closed while it led: it still names itself, but not since when.
 			}
-			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: leader == member, leader: leader,
+			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, created: s.Created, leads: leader == member, leader: leader,
 				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq, bytes: s.State.Bytes,
 				moving: s.Cluster.Desired != nil, members: []peerID{member}, stands: streamOf(s)}
 			if c.msgs > 0 {
@@ -469,7 +474,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			}
 			if s.Config != nil {
 				c.keepsFor, c.dropsOnAcks = s.Config.MaxAge, s.Config.Retention != server.LimitsPolicy
-				c.copies = s.Config.Replicas
+				c.copies, c.ceiling = s.Config.Replicas, max(s.Config.MaxBytes, 0)
 				_, c.lowered = s.Config.Metadata[jsprovision.RefillCopies]
 			}
 			out[s.Name] = c
@@ -703,6 +708,8 @@ type record struct {
 	// proofs is what was found whole of a copy whose server started after a crash, this member's own
 	// among them ([record.proves]).
 	proofs map[versus]proof
+	// untold is since when no look can tell of this member's own copies, beside each other one ([record.untolds]).
+	untold map[versus]time.Time
 	// closer is the looks at a mailbox's copy that aren't over ([record.looksCloser]), rest until when the
 	// next one waits, and closerAsked what was asked for them and isn't answered yet.
 	closer      map[versus]closeLook
@@ -717,13 +724,17 @@ type record struct {
 	moved map[consumer]time.Time
 	kept  map[consumer]int
 	// said is each other member's latest report, for what takes the whole group or
-	// asks who is there, and healths which copies its server writes; held why a short
+	// asks who is there, stores what each stores by its latest answer, and healths which
+	// copies its server writes; held why a short
 	// copy is not taken anew, and filling the ones that were and haven't been seen whole
 	// since.
 	said    map[peerID]report
+	stores  map[peerID]store
 	healths map[peerID]health
 	held    map[string]string
 	filling map[string]Short
+	// aside is the old blocks that are kept ([Watch.SetAside]).
+	aside []SetAside
 	// halted is the short streams that take no writes, with whom each lacks, and unled since
 	// when nobody has led one whose members are all there.
 	halted map[string]lacks
@@ -885,9 +896,9 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]proof{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]proof{}, untold: map[versus]time.Time{}, closer: map[versus]closeLook{}, rest: map[versus]time.Time{}, closerAsked: map[peerID]question{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
+		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, cut: map[pair]cut{}, still: map[string]time.Time{}, glimpsed: map[pair]bool{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, stores: map[peerID]store{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
@@ -909,6 +920,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 	defer func() {
 		r.weigh(others, r.before, now)
 		r.remains(others, now)
+		r.untolds(now)
 	}()
 	for stream, mine := range own {
 		r.groups[stream] = mine.members
@@ -1182,26 +1194,47 @@ func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
 	return true
 }
 
+// remade is whether c is of a stream made anew since one of its name in group was made at created. ONLY BOTH TELL THAT. The group
+// alone gets a new name where one of two copies is refilled, as the stream has a single one for a moment. The time alone
+// changes at the member that took a restore in: it tells the snapshot's until its next start. Where that snapshot is of
+// the very stream it had, it tells no other one until then, and a copy noted as short counts as that until it is compared.
+// So created decides nothing alone, and is told to nobody outside this package (ADR-0083).
+func (c streamCopy) remade(group string, created time.Time) bool {
+	return c.group != group && !c.created.Equal(created)
+}
+
 // forget drops what was found of a stream this member no longer holds, or
-// against a server its group no longer counts.
+// against a server its group no longer counts. A STREAM MADE ANEW UNDER ITS NAME KEEPS NOTHING of
+// the old one, nor what the last run noted of that: its whole copy would be called short by the old one's
+// difference, and the next passing one could have it let go. A refill of the old one doesn't stand in its way
+// either ([refusal], [mender.takeAnew]).
 func (r *record) forget(own map[string]streamCopy) {
-	r.drop(func(stream string) bool { _, held := own[stream]; return !held })
+	anew := func(stream string) bool {
+		is, held := own[stream]
+		was, before := r.own[stream]
+		k, noted := r.known[stream]
+		return held && (before && is.remade(was.group, was.created) || noted && is.remade(k.Group, k.Created))
+	}
+	gone := func(stream string) bool { _, held := own[stream]; return !held || anew(stream) }
+	r.drop(gone)
 	maps.DeleteFunc(r.full, func(stream string, _ map[peerID]fullness) bool {
 		is, held := own[stream]
 		was, before := r.own[stream]
 		_, short := r.fullest(stream)
-		return !held && !short || held && before && is.group != was.group // Gone, or made anew.
+		return !held && !short || anew(stream) || held && before && is.group != was.group // A new group has other copies of the same stream.
 	})
 	maps.DeleteFunc(r.lacked, func(p pair, _ lack) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.cut, func(p pair, _ cut) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.glimpsed, func(p pair, _ bool) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return r.full[of.stream] == nil })
-	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { _, held := own[of.stream]; return !held })
-	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { _, held := own[of.stream]; return !held })
+	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return gone(of.stream) })
+	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return gone(of.stream) })
+	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
 		members := own[p.stream].members
 		return len(members) > 0 && !slices.Contains(members, p.member)
 	})
+	maps.DeleteFunc(r.known, func(stream string, _ known) bool { return anew(stream) }) // Last: anew goes by it.
 }
 
 // drop forgets what was found of the copies gone names.

@@ -382,7 +382,7 @@ func TestTheWordsAreJudgedOnEachRowAnotherWalkLeads(t *testing.T) {
 	t.Parallel()
 	n, repo, ids := readinessWorld(t, gitlet.MergeByWriters, everyStanding()...)
 	c, _ := committerOn(t, n, n.pub)
-	item := types.WorkItem{Backend: types.WorkJira, ID: "10042", Key: "ENG-7", Project: "ENG"}
+	item := types.WorkItem{Backend: "desk", ID: "10042", Key: "ENG-7", Project: "ENG"}
 	version := func(id string) int64 {
 		return int64(n.count(`SELECT version FROM code_changes WHERE id = ?`, id))
 	}

@@ -201,6 +201,21 @@ type Config struct {
 	// EventRetention bounds the audit/event stream.
 	EventRetention time.Duration
 
+	// Making, where it is set, is asked for the two above once the broker answers and before this client
+	// makes a stream: what the whole fleet has set goes before this node's own.
+	Making func(ctx context.Context, js jetstream.JetStream) (Making, error)
+
+	// MayJoin, where it is set, is asked before a cluster member's server starts, over js as a guest of the others:
+	// an error keeps it from starting, and is what the start fails with. NOT ONCE IT HAS JOINED, when it is a voter
+	// of the metadata group already: one that goes down again right away leaves the group a voter more to wait for.
+	// Where none of the others answers it isn't asked, as in a fleet that starts as a whole ([askToJoin]).
+	MayJoin func(ctx context.Context, js jetstream.JetStream) error
+
+	// MayStay, where it is set, is asked over js once the broker answers, whatever this client's part in it, and before the client makes
+	// anything there: an error is what its start fails with. group is the metadata group as this member sees it, whose others may need it by
+	// now ([MetaGroup.DecidesWithout]), and empty where the broker isn't a member of one.
+	MayStay func(ctx context.Context, js jetstream.JetStream, group MetaGroup) error
+
 	// MaxDeliver overrides the delivery budget: the delivery at which the
 	// consume loop dead-letters a message a return spent. Zero uses the
 	// derived default; tests shrink it so a dead-letter assertion costs a
@@ -567,6 +582,18 @@ func newQueueOn(ctx context.Context, cfg Config, embedded *embeddedServer, owns 
 	return q, nil
 }
 
+// mayStay asks [Config.MayStay].
+func (q *Queue) mayStay(ctx context.Context) error {
+	if q.cfg.MayStay == nil {
+		return nil
+	}
+	group, err := q.embedded.group()
+	if err != nil && !errors.Is(err, ErrNoMetaGroup) {
+		return err
+	}
+	return q.cfg.MayStay(ctx, q.js, group)
+}
+
 // abandonOpen closes the connection of a queue whose open failed after the
 // dial, and answers err as that open says it: carrying the cause where NATS had
 // closed the connection for good under it ([connectionLoss.during]). The one
@@ -603,8 +630,16 @@ func (q *Queue) LinkMeter() *LinkMeter { return q.link.meter }
 // link.
 func (q *Queue) LinkWindow() *jsapi.Window { return q.link.window }
 
+// Making is what a client makes its streams with, where not every node has to have it alike
+// ([Config.Making]). One that is there stays as it is: what its copies and its age are is the fleet's to say
+// ([Queue.SetStreamCopies], [Queue.SetStreamAge]).
+type Making struct {
+	Replicas       int
+	EventRetention time.Duration
+}
+
 // ensureStreams provisions the engine's own streams, under ONE ceiling for
-// the whole sequence.
+// the whole sequence and what is asked before it.
 //
 // The per-create budget bounds one create and this bounds the run of them,
 // because without it the real worst case is the product rather than the term:
@@ -616,6 +651,16 @@ func (q *Queue) ensureStreams(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, q.provisioning().Sequence)
 	defer cancel()
 
+	if err := q.mayStay(ctx); err != nil {
+		return err
+	}
+	if q.cfg.Making != nil {
+		made, err := q.cfg.Making(ctx, q.js)
+		if err != nil {
+			return fmt.Errorf("what this node makes its streams with: %w", err)
+		}
+		q.cfg.Replicas, q.cfg.EventRetention = made.Replicas, made.EventRetention
+	}
 	for _, spec := range engineStreams(q.cfg.EventRetention) {
 		if err := q.ensureStream(ctx, spec); err != nil {
 			return err
@@ -995,11 +1040,19 @@ func (q *Queue) windowCause(spec streamSpec, err error) string {
 
 // observeStream compares a running stream against this node's spec and decides
 // per FIELD CLASS what the difference means. It writes nothing.
+//
+// WHAT THE WHOLE FLEET HAS ONE VALUE OF IS NOT COMPARED, how many copies the
+// stream is kept in and how long the company's events are: the fleet changes
+// both while its nodes run (coord.FleetSettings), and one that starts meanwhile,
+// or while the last copy waits for this very node, has nothing to refuse.
 func (q *Queue) observeStream(
 	spec streamSpec, want jetstream.StreamConfig, live jetstream.Stream,
 ) error {
 	q.nameHolder(spec.name, live.CachedInfo())
 	got := live.CachedInfo().Config
+	if agesWithEvents(spec.name) {
+		want.MaxAge = got.MaxAge
+	}
 	unsafe := safetyDifferences(want, got)
 	if len(unsafe) > 0 {
 		// REFUSES TO RUN. Every field here changes what a message on this
@@ -1015,21 +1068,6 @@ func (q *Queue) observeStream(
 				"operator gesture: align the Tier A of every node, or resize "+
 				"the stream deliberately",
 			spec.name, len(unsafe), strings.Join(unsafe, "; "))
-	}
-
-	// DURABILITY, which is the one answer with no field class behind it:
-	// the replication factor is Tier A's rather than the spec's, so it is
-	// compared here directly. Below the configured factor REFUSES ADMISSION
-	// TO NORMAL SERVICE — an R3-configured node against an R1 stream is
-	// proving one copy while reporting healthy — and equal or higher is
-	// fine, so an R1 development node against an R3 stream starts. A stream
-	// lowered while a short copy is refilled keeps its promise.
-	if copies := jsprovision.Copies(got.Replicas, got.Metadata); copies < want.Replicas {
-		return fmt.Errorf(
-			"jetstream: the running stream %q is replicated %dx and this node "+
-				"is configured for %dx: an acknowledged publish would be "+
-				"proving fewer copies than stream.replicas promises",
-			spec.name, copies, want.Replicas)
 	}
 
 	// CAPACITY: reported, never applied.

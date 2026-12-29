@@ -30,12 +30,32 @@ type moduleTools struct{ engine *Engine }
 var _ builtin.ModuleConnections = moduleTools{}
 
 // Uses says what connection is to, and what agent has of it.
-func (m moduleTools) Uses(name, agent string) (builtin.ModuleUse, error) {
+func (m moduleTools) Uses(ctx context.Context, name, agent string) (builtin.ModuleUse, error) {
 	c, err := m.engine.connection(name)
 	if err != nil {
 		return builtin.ModuleUse{}, err
 	}
-	return builtin.ModuleUse{Of: c.Module, On: c.On(agent), Level: c.Level(agent)}, nil
+	use := builtin.ModuleUse{Of: c.Module, On: c.On(agent), Level: c.Level(agent), AsCompany: c.WorksAsCompany(agent)}
+	use.NotReady, use.Waits, err = m.engine.moduleWaits(ctx, c, agent)
+	if err != nil {
+		return builtin.ModuleUse{}, err
+	}
+	return use, nil
+}
+
+// moduleWaits reports whether an agent that is to work at c with an account of its own waits
+// for that, and for what. ONLY WHERE A COMPANY CHOOSES: elsewhere what the company signs is
+// nobody's in place of the agent, and what the agent signs says itself what is missing.
+func (e *Engine) moduleWaits(ctx context.Context, c *connection.Connection, agent string) (missing bool, waits string, err error) {
+	if c.Module.CompanyOr() == "" || !c.HasOwn(agent) {
+		return false, "", nil
+	}
+	rec, err := e.moduleRecord(ctx, c.Name, agent)
+	if err != nil {
+		return false, "", err
+	}
+	missing, waits = connection.NotReady(rec, c.Name)
+	return missing, waits, nil
 }
 
 // through is the connection of that name, and the one caller it has.
@@ -71,7 +91,9 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 		}
 		p.Account.Name = c.AtlasAccount().Name
 		p.Sends = []plan.Send{{Drawn: *drawn, Reads: t.Answer, Whole: len(t.Answer) == 0,
-			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Send(ctx, &t.Request, to) }}}
+			Now: func(ctx context.Context, _ map[string]string) (*call.Answer, error) {
+				return by.caller.Send(ctx, &t.Request, to)
+			}}}
 		return nil
 	}
 	if by.asker == nil {
@@ -86,19 +108,35 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 		p.Account.Name = c.AtlasAccount().Name
 	}
 	sends := make([]plan.Send, len(said.Writes))
-	for i, w := range said.Writes {
-		drawn, err := by.caller.Show(ctx, w.Sends)
+	for i := range said.Writes {
+		if sends[i], err = by.sends(ctx, &said.Writes[i]); err != nil {
+			return err
+		}
+	}
+	p.Sends = sends
+	if said.Undo != nil {
+		undoes, err := by.sends(ctx, said.Undo)
 		if err != nil {
 			return err
 		}
-		sends[i] = plan.Send{Drawn: *drawn, Does: w.To, Reads: w.Reads,
-			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Make(ctx, w.Sends) }}
+		p.Undoes = &undoes
 	}
-	p.Sends = sends
 	// WHAT IT SPENDS IS HELD TO THE CAPS OF THIS MOMENT, whoever has it planned and why: before
 	// the question, for its answer, and under the account's lease.
 	caps, _ := m.engine.Company().Config.Integrations.GrowthCaps(p.Connection, p.Account.ID)
 	return p.Within(ctx, caps)
+}
+
+// sends is a request that a program planned, as it is shown and once it is made.
+func (s sender) sends(ctx context.Context, w *ask.PlanWrite) (plan.Send, error) {
+	drawn, err := s.caller.Show(ctx, w.Sends)
+	if err != nil {
+		return plan.Send{}, err
+	}
+	return plan.Send{Drawn: *drawn, Does: w.To, Name: w.Name, Wants: w.Sends.Wants(), Reads: w.Reads,
+		Now: func(ctx context.Context, ids map[string]string) (*call.Answer, error) {
+			return s.caller.Make(ctx, w.Sends.Filled(func(of string) string { return ids[of] }))
+		}}, nil
 }
 
 // Hold takes the lease on p's account, by the vendor's id for it where the program named

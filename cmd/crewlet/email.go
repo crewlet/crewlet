@@ -32,8 +32,8 @@ import (
 const emailUsage = `crewlet email: your agents' email
 
 Usage:
-  crewlet email status     Whether there is any, why not, what to enter in the DNS, and how
-                           each server stands
+  crewlet email status     Whether there is any, why not, what to enter in the DNS, the address
+                           of each system you listed, and how each server stands
   crewlet email stop       Stop it on every server at once, whatever the settings say
   crewlet email resume     Lift the stop, which turns nothing on
   crewlet email list       What your agents got and sent, the newest first
@@ -104,7 +104,9 @@ type emailStanding struct {
 		Do   string `json:"do"`
 	} `json:"off"`
 	Stop    *stoppedEmail `json:"stop"`
+	Domain  string        `json:"domain"`
 	Entries []emailEntry  `json:"entries"`
+	Systems []emailSystem `json:"systems"`
 	Nodes   []struct {
 		Node    string    `json:"node"`
 		Said    bool      `json:"said"`
@@ -117,6 +119,14 @@ type emailStanding struct {
 			Said   string `json:"said"`
 		} `json:"tests"`
 	} `json:"nodes"`
+}
+
+// emailSystem is a system of the company's settings, with the address it is to write to.
+type emailSystem struct {
+	Name    string `json:"name"`
+	From    string `json:"from"`
+	Agent   string `json:"agent"`
+	Address string `json:"address"`
 }
 
 // emailEntry is an entry for the DNS as the node answers it.
@@ -199,8 +209,8 @@ func emailStatus(environ config.Source, args []string, stdout, stderr io.Writer)
 	return nil
 }
 
-// renderEmail prints whether there is email and why not, the stop, what belongs into the DNS, and
-// each server with what its tests found.
+// renderEmail prints whether there is email and why not, the stop, what belongs into the DNS, the
+// address of each listed system, and each server with what its tests found.
 func renderEmail(w io.Writer, s emailStanding) {
 	taking := 0
 	for _, n := range s.Nodes {
@@ -223,6 +233,7 @@ func renderEmail(w io.Writer, s emailStanding) {
 		fmt.Fprintf(w, "\n%s\n", s.Stop.says())
 	}
 	renderEntries(w, s.Entries)
+	renderSystems(w, s)
 	if len(s.Nodes) == 0 {
 		return
 	}
@@ -282,6 +293,24 @@ func renderEntries(w io.Writer, entries []emailEntry) {
 		if i+1 == len(entries) || entries[i+1].Test != e.Test {
 			fmt.Fprintf(w, "%s%s: %s\n", in, cmp.Or(emailAnswers[e.Answer], printed(e.Answer)), printed(e.Said))
 		}
+	}
+}
+
+// renderSystems prints the address of each listed system, alone on a line to copy, or when there
+// is one.
+func renderSystems(w io.Writer, s emailStanding) {
+	if len(s.Systems) == 0 {
+		return
+	}
+	none := "(the server that answered can't say it now: ask again in a minute)"
+	if s.Domain == "" {
+		none = "(it has one as soon as the settings have an email.domain)"
+	}
+	fmt.Fprintln(w, "\nAT EACH SYSTEM THAT YOU LISTED, as the address its emails go to. Nobody else is to know it: the "+
+		"address starts the system's job.")
+	for _, system := range s.Systems {
+		fmt.Fprintf(w, "\n  %s, which writes from %s, for %s\n        %s\n", printed(system.Name), printed(system.From),
+			printed(system.Agent), cmp.Or(printed(system.Address), none))
 	}
 }
 

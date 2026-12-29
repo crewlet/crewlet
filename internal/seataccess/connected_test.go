@@ -53,7 +53,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	if got, want := seataccess.LanesIn(c), append(seataccess.Lanes(), desk, deskEU); !slices.Equal(got, want) {
 		t.Errorf("its agents have the lanes %q, want %q", got, want)
 	}
-	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneSlack: "Slack"} {
+	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneJira: "Jira"} {
 		if got := seataccess.LaneNameIn(c, lane); got != want {
 			t.Errorf("%s is called %q, want %q", lane, got, want)
 		}
@@ -72,7 +72,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	}
 	for kind, want := range map[integration.Kind]string{
 		"desk": "MODULE_DESK__TOKEN__SRE", "desk_eu": "CONNECTION_DESK_EU__DESK__TOKEN__SRE",
-		integration.KindSlack: "SLACK_BOT_TOKEN_SRE",
+		integration.KindAtlassian: "ATLASSIAN_TOKEN_SRE",
 	} {
 		v, _ := seataccess.VendorOf(c, kind)
 		if got := v.Catalog(); got.SinkName(got.Credentials[0], "sre") != want {

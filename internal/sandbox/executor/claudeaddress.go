@@ -197,14 +197,14 @@ for ck in AWS_USE_FIPS_ENDPOINT AWS_USE_DUALSTACK_ENDPOINT; do caval "$ck"; [ "$
 }
 
 // claudeAddressPin is the script's step, before Claude Code starts, that writes
-// the addresses ([claudeAddresses]) over [claudeAddressHolder]'s line in the
-// chosen settings ($cs). Where it writes none and the block holds nothing else, the
+// the addresses (`claddr`, [claudeAddresses]) over [claudeAddressHolder]'s line in
+// the chosen settings ($cs). Where it writes none and the block holds nothing else, the
 // block goes too, so such a run is handed no `env`. [claudeSettings] puts the block
 // before another field, so its last line ends in a comma. A copy that cannot be
 // written refuses the run.
-func claudeAddressPin(configDir string, seeded bool) string {
+func claudeAddressPin() string {
 	h := shellword.Quote(claudeAddressHolder)
-	return claudeAddresses(configDir, seeded) + `if grep -qF ` + h + ` "$cs"; then case $(grep -F ` + h + ` "$cs") in *,) ca=, ;; *) ca= ;; esac
+	return `if grep -qF ` + h + ` "$cs"; then case $(grep -F ` + h + ` "$cs") in *,) ca=, ;; *) ca= ;; esac
 ( umask 077; { sed '/` + claudeAddressHolder + `/,$d' "$cs" && claddr "$ca" && sed '1,/` + claudeAddressHolder + `/d' "$cs"; } > "$cs.ad" && sed -e '/^  "env": {$/{' -e N -e '/\n  },$/d' -e '}' "$cs.ad" > "$cs.ae" && mv -f "$cs.ae" "$cs" && rm -f "$cs.ad" ) || { echo 'crewlet: the run'"'"'s Claude Code settings could not be given its entry'"'"'s address, so the run does not start' >&2; exit 1; }
 fi
 `

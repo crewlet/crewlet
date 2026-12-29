@@ -118,7 +118,7 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 	fs = append(fs, inboundSilent(ev, nil)...)
 	fs = append(fs, pausedSeats(ev)...)
 	fs = append(fs, scheduleOverdue(c, ev)...)
-	fs = append(fs, outsideUnlinked(ev, nil)...)
+	fs = append(fs, outsideUnlinked(c, ev)...)
 	fs = append(fs, scheduleEvidence(c, ev, nil)...)
 
 	checked := map[Class]bool{}

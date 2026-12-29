@@ -50,7 +50,7 @@ applier keeps applying while the backup waits and commits records in runs, so
 the read lands at some R ≥ L that nothing can pin at L: a file written during
 the copy and rewritten between L and R is named by the restore and by neither
 read — the hole moved rather than closed. It also needs an applier, which a
-node in maintenance or seal mode does not run, so a backup there would wait
+node in maintenance mode does not run, so a backup there would wait
 out its budget.
 
 **The copy's set alone** — the Cost line.

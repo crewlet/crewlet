@@ -1,0 +1,131 @@
+package shortcopy
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"time"
+)
+
+// unclearFor is how long a copy goes without a comparison that tells before that is said ([Watch.Uncompared]). FIVE TIMES as long as a
+// member that just crashed is waited for (settledFor): a mailbox read fifty times a second is told within a minute (measured with
+// 20 ms between the members), and what can't be told after ten seldom passes by itself.
+const unclearFor = 5 * settledFor
+
+// SetAside is the old blocks of a copy that this member took anew.
+type SetAside struct {
+	Stream, Dir string
+	// Goes is the earliest they are removed ([keepFor]).
+	Goes time.Time
+}
+
+// Uncompared is this member's own copy of a stream where nobody could tell for [unclearFor] whether it is whole.
+type Uncompared struct {
+	Stream string
+	// Beside is whose copy it was to be held against, and Why what kept them from it.
+	Beside, Why string
+	// Since is the first look that couldn't tell, since when none could.
+	Since time.Time
+}
+
+// SetAside is what this member keeps of its old copies, by directory. A nil watch keeps none.
+func (w *Watch) SetAside() []SetAside {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.record.aside)
+}
+
+// keeps notes what is set aside, by one look at the directory: unread where it couldn't read all of it, and what was known of the
+// rest stands then.
+func (r *record) keeps(kept map[string][]*aside, unread bool, now time.Time) {
+	var out []SetAside
+	for stream, all := range kept {
+		for _, a := range all {
+			if !a.used {
+				out = append(out, SetAside{Stream: stream, Dir: a.dir, Goes: a.goes(now)})
+			}
+		}
+	}
+	if unread {
+		for _, was := range r.aside {
+			if !slices.ContainsFunc(out, func(s SetAside) bool { return s.Dir == was.Dir }) {
+				out = append(out, was)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b SetAside) int { return cmp.Compare(a.Dir, b.Dir) })
+	r.aside = out
+}
+
+// Uncompared is the copies that couldn't be compared for so long, by stream. A nil watch has none.
+func (w *Watch) Uncompared() []Uncompared {
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.record.uncomparedSince(time.Now())
+}
+
+// untolds notes at a look of which of this member's copies nobody can tell, and keeps since when. ONLY WHERE ITS SERVER CRASHED is a
+// copy held against each other one until it is proven ([record.doubts]).
+//
+// EACH COUNTS FROM ITS OWN FIRST LOOK, never from the crash: long after that, a stream just made, a copy just refilled and one beside a
+// new member have no proof either, for about a minute, and nothing is wrong with them. IT STARTS OVER ONLY for a proof, another member, a
+// stream made anew or gone ([record.forget]) and a copy the alarm calls short, whose end is another copy or a whole one. Not for a passing
+// difference, another leader or a new name of the group, nor where the server names itself alone, its raft node not started yet.
+func (r *record) untolds(now time.Time) {
+	reported := r.lacking()
+	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool {
+		_, short := reported[of.stream]
+		mine := r.own[of.stream]
+		unnamed := len(mine.members) == 1 && mine.copies > 1
+		return short || r.proofs[of].stands() || !unnamed && !slices.Contains(mine.members, of.against)
+	})
+	if !r.runs[r.self].crashed {
+		return
+	}
+	for stream, mine := range r.own {
+		if _, short := reported[stream]; short {
+			continue
+		}
+		for _, member := range mine.members {
+			of := versus{pair{stream, r.self}, member}
+			if _, seen := r.untold[of]; !seen && member != r.self && !r.proofs[of].stands() {
+				r.untold[of] = now
+			}
+		}
+	}
+}
+
+// uncomparedSince is what [Watch.Uncompared] says at now, but of no copy that a closer look has proven whole since the last look, and of
+// none that is no longer written, which stream_writes_stopped tells of.
+func (r *record) uncomparedSince(now time.Time) (out []Uncompared) {
+	for of, since := range r.untold {
+		if now.Sub(since) >= unclearFor && !r.proofs[of].stands() && r.own[of.stream].writes != writingStopped {
+			out = append(out, Uncompared{Stream: of.stream, Beside: r.names.of(of.against), Since: since, Why: r.whyUnclear(of.stream, of.against, now)})
+		}
+	}
+	slices.SortFunc(out, func(a, b Uncompared) int {
+		return cmp.Or(cmp.Compare(a.Stream, b.Stream), cmp.Compare(a.Beside, b.Beside))
+	})
+	return out
+}
+
+// whyUnclear is what keeps this member's copy of stream from being held against member's.
+func (r *record) whyUnclear(stream string, member peerID, now time.Time) string {
+	switch said := r.said[member]; {
+	case r.away(member, now) && now.Sub(said.at) > 2*lookEvery:
+		return r.names.member(member) + " is stopped or can't be reached"
+	case said.off:
+		return r.names.member(member) + "'s broker switched its streams off"
+	case said.copies[stream].writes == writingStopped:
+		return r.names.member(member) + "'s broker no longer writes its copy"
+	case r.own[stream].dropsOnAcks:
+		return "mail is read there too fast for the looks to tell, or a disk or the network between the nodes is slow"
+	}
+	return "no look could tell yet"
+}

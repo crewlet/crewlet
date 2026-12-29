@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
@@ -87,6 +88,8 @@ var thisLaunch int
 func TestMain(m *testing.M) {
 	// A direct box's job runs under this binary as its supervisor.
 	jobsupervisor.DispatchIfSupervisor()
+	// And an email is taken and opened in processes of this binary.
+	mailserver.DispatchIfWorker()
 	// GITLET'S HOOK FIRST: an engine test that pushes for real names this
 	// binary as its proc-receive hook (gitlettest.HookCommand).
 	if status, ok := gitlettest.RunHookIfAsked(); ok {

@@ -33,11 +33,13 @@ type oneConnection struct {
 	err    error
 	sent   int
 
-	off      bool             // whether the agent is off there
-	level    string           // the agent's
-	drawn    modulecall.Drawn // what a call would send now
-	undrawn  error            // why it can't be planned
-	unusable error            // why the connection can't be used
+	off       bool             // whether the agent is off there
+	level     string           // the agent's
+	asCompany bool             // whether it works there as the company
+	waits     string           // what its own account waits for, empty where it is there
+	drawn     modulecall.Drawn // what a call would send now
+	undrawn   error            // why it can't be planned
+	unusable  error            // why the connection can't be used
 
 	planning func(context.Context) // where a call is planned
 
@@ -59,8 +61,8 @@ func (o *oneConnection) Ask(_ context.Context, _, agent string, t *module.Tool, 
 	return &o.said, nil
 }
 
-func (o *oneConnection) Uses(string, string) (builtin.ModuleUse, error) {
-	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level}, o.unusable
+func (o *oneConnection) Uses(context.Context, string, string) (builtin.ModuleUse, error) {
+	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level, AsCompany: o.asCompany, NotReady: o.waits != "", Waits: o.waits}, o.unusable
 }
 
 func (o *oneConnection) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to modulecall.For) error {
@@ -87,14 +89,14 @@ func (o *oneConnection) Hold(_ context.Context, p *plan.Plan) (func(), error) {
 	return func() { o.leases = append(o.leases, "release") }, nil
 }
 
-func (o *oneConnection) make(context.Context) (*modulecall.Answer, error) {
+func (o *oneConnection) make(context.Context, map[string]string) (*modulecall.Answer, error) {
 	o.sent++
 	return o.answer, o.err
 }
 
 func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, to modulecall.For) (*modulecall.Answer, error) {
 	o.given = to.Args
-	return o.make(ctx)
+	return o.make(ctx, nil)
 }
 
 // toolsOf is a connection to the module this file defines, and its tools by name.
@@ -380,6 +382,87 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 		if err != nil || !res.Failed || tools.RefusalOf(res) != tc.class || tools.UnknownOf(res) != tc.unknown ||
 			!strings.Contains(res.Output, tc.says) {
 			t.Errorf("%s: %v, %q, unknown %v: %s\nwant %q saying %q", name, err, tools.RefusalOf(res), tools.UnknownOf(res), res.Output, tc.class, tc.says)
+		}
+	}
+}
+
+// AN AGENT IS NEVER TAKEN FOR THE COMPANY because its own account is not there: its calls are
+// refused with what that waits for. One that works as the company has every tool but those that
+// sign with what an agent alone has.
+func TestAnAgentIsRefusedWhatItsAccountIsNeededFor(t *testing.T) {
+	t.Parallel()
+	own := strings.Replace(moduletest.Desk, "    as: company\n    post:", "    as: agent\n    post:", 1)
+	for name, tc := range map[string]struct {
+		file      string
+		asCompany bool
+		waits     string
+		class     tools.Refusal
+		says      []string
+	}{
+		"its own is there":                {file: own},
+		"its own is not":                  {own, false, "Approve ada\nthere", tools.RefusalUnavailable, []string{"it isn't ready", `"Approve ada there"`, "Agents tab"}},
+		"nor for what the company signs":  {moduletest.Desk, false, "Approve ada", tools.RefusalUnavailable, []string{"it isn't ready"}},
+		"the company's":                   {file: moduletest.Desk, asCompany: true},
+		"the company's, for its own tool": {own, true, "", tools.RefusalForbidden, []string{"an account of your own", "work there as the company"}},
+	} {
+		o, all := toolsOf(t, tc.file)
+		o.answer, o.asCompany, o.waits = &modulecall.Answer{}, tc.asCompany, tc.waits
+		res, err := all["desk_eu_report"].CallForTurn(t.Context(), asked(t), map[string]any{})
+		if err != nil || res.Failed != (tc.class != "") || res.Failed == (o.sent > 0) || tc.class != "" && tools.RefusalOf(res) != tc.class {
+			t.Errorf("%s: %v, sent %d times, %q: %s", name, err, o.sent, tools.RefusalOf(res), res.Output)
+		}
+		for _, says := range tc.says {
+			if !strings.Contains(res.Output, says) {
+				t.Errorf("%s: it reads %q, want %q in it", name, res.Output, says)
+			}
+		}
+	}
+}
+
+// WHAT IS WRONG AT A PRODUCT'S MODULE IS PUT RIGHT THERE, so an agent sends a person to that
+// connection, and to the product's own for what is asked there.
+func TestAProductsFailureNamesTheConnectionToRepair(t *testing.T) {
+	t.Parallel()
+	d, err := module.ParseAll(moduletest.Unbundled(moduletest.Suite()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads := d.Product("suite_ads")
+	o := &oneConnection{desk: ads}
+	spent := builtin.ModuleTools(o, nil, nil, "ads_eu", "suite", ads)[0]
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"the module has no key":   {&module.Missing{Place: "base.key"}, "the company's Key at Acme Suite is not there yet. A person fills it in under Settings, Integrations, suite."},
+		"the module's key is no":  {&modulecall.Error{Method: "GET", Outcome: module.Refused, OfBase: true}, "A person has to replace it under Settings, Integrations, suite."},
+		"the agent has no token":  {&module.Missing{Place: "agent.token"}, "your own Token at Acme Ads is not there yet. A person fills it in under Settings, Integrations, ads_eu."},
+		"the agent's token is no": {&modulecall.Error{Method: "GET", Outcome: module.Refused}, "A person has to replace it under Settings, Integrations, ads_eu."},
+	} {
+		o.err = tc.err
+		res, err := spent.CallForTurn(t.Context(), asked(t), map[string]any{"month": "2026-11"})
+		if err != nil || !res.Failed || !strings.Contains(res.Output, tc.says) {
+			t.Errorf("%s: %v: %s\nwant %q", name, err, res.Output, tc.says)
+		}
+	}
+}
+
+// WHERE A PERSON SIGNS IN AT THE APP, nobody has a key to replace or a field to fill in.
+func TestAModulesFailureNamesTheSignIn(t *testing.T) {
+	t.Parallel()
+	o, all := toolsOf(t, moduletest.Club)
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"ended":     {&modulecall.Error{Method: "GET", Outcome: module.Refused, SignIn: true}, "A person has to sign in again under Settings, Integrations, desk_eu"},
+		"never was": {&module.Missing{Place: "company.token"}, "nobody has signed in to Acme Club for the company yet"},
+	} {
+		o.err = tc.err
+		res, err := all["desk_eu_members"].CallForTurn(t.Context(), asked(t), map[string]any{})
+		if err != nil || !res.Failed || tools.RefusalOf(res) != tools.RefusalConflict || !strings.Contains(res.Output, tc.says) ||
+			strings.Contains(res.Output, "replace") || strings.Contains(res.Output, "fills it in") {
+			t.Errorf("%s: %v, %q: %s", name, err, tools.RefusalOf(res), res.Output)
 		}
 	}
 }

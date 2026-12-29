@@ -51,6 +51,9 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 			Setting: func(ctx context.Context, place string) (string, bool, error) {
 				return e.ConnectionValue(ctx, conn.Name, "", place)
 			}}
+		if wiki, on := c.Config.KnowledgeConnection(); on && wiki == conn.Name {
+			o.Skills = e.SkillsContainer(c)
+		}
 		// Assigned only where there is one: a nil store inside an interface is
 		// not nil, and would be refused by nobody.
 		if fleet := e.backends.Fleet; fleet != nil {
@@ -110,6 +113,7 @@ func (e *Engine) reconcileModules(ctx context.Context, c *Company) {
 		return
 	}
 	e.wireModuleCode(ctx, c)
+	e.wireModuleWiki(ctx, c)
 	parsers, prompts := e.moduleParsers(ctx, c)
 	for i, parser := range parsers {
 		if err := svc.Replace(parser, prompts[i]); err != nil {
@@ -142,7 +146,7 @@ func (e *Engine) routeModules(parsers []notify.Parser) []string {
 
 // verifiableConnections are c's connections a delivery could be proven for on
 // this node right now, sorted. One with an address per agent is among them once
-// a single agent's secret is there, as Slack is.
+// a single agent's secret is there.
 func (e *Engine) verifiableConnections(c *Company) []string {
 	var out []string
 	for _, conn := range eventConnections(c.Config) {

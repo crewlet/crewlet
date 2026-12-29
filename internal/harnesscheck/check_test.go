@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
@@ -185,18 +186,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		c.fact(t, "resumes", func(f *fact) { f.resumesSessions(t) })
 	}
 	taken := c.take(t, first, run)
-	c.fact(t, "session", func(f *fact) {
-		var refused *sandbox.UnrestorableError
-		switch {
-		case errors.As(taken.err, &refused):
-			f.declined("%s", refused.Why)
-		case taken.err != nil:
-			f.broke("the run's session could not be taken: %v", taken.err)
-		case taken.unknownForm != "":
-			f.broke("the run's session holds what the model of its resume does not know: %s (to add it: internal/sandbox/executor/claudeform.go)",
-				taken.unknownForm)
-		}
-	})
+	c.fact(t, "session", func(f *fact) { f.knowsAllOf(taken, "the run") })
 	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was taken"}
 	if taken.err == nil {
 		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
@@ -221,7 +211,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			return
 		}
 		box := c.box(t)
-		told = c.run(t, box, "note", sandbox.RunRequest{Brief: noteBrief}, withNote)
+		told = c.run(t, box, "note", sandbox.RunRequest{Brief: noteBrief}, beside{told: withNote})
 		f.ended(told, noteAnswer)
 		switch take, read := told.bridge.inbox.handed(); {
 		case take == nil:
@@ -266,8 +256,13 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 
-	if c.rig.waitsForShells {
+	if c.runner.AsksHold() {
 		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
+		c.fact(t, "woken", func(f *fact) { f.wakesOnceItEnds(t) })
+	}
+
+	if c.rig.asPerson != "" {
+		c.fact(t, "own-tools", func(f *fact) { f.offersEveryOther(t, run) })
 	}
 
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
@@ -329,6 +324,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	if c.rig.unreviewed != nil {
+		c.fact(t, "auto-mode", func(f *fact) { f.reviewsItsSteps(t) })
 	}
 
 	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
@@ -396,6 +395,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 					"once is over, and a run need not wait for another")
 			}
 		})
+		c.fact(t, "memory-refused", func(f *fact) { c.saysWhoRefusedItsMemory(t, f) })
 	}
 
 	// LAST, since a call that meets a limit sits the entry out.
@@ -485,6 +485,9 @@ type check struct {
 	server   *wiretest.Server
 	model    *script
 	home     string // every box's, for a rig that stays put
+	// reviewed is the auto mode each run works in, as the engine starts one of an entry that
+	// says nothing of it; nil for a harness it turns none on for.
+	reviewed *sandbox.AutoMode
 
 	// last is the newest box: for a rig that stays put, any before it is gone from its place.
 	last sandbox.Sandbox
@@ -525,6 +528,9 @@ func newCheck(t *testing.T, name string) *check {
 		Timeout: 2 * time.Minute, MaxConcurrent: 1})
 	if err != nil {
 		t.Fatalf("harness.New: %v", err)
+	}
+	if entry := (config.LLMProvider{Harness: config.Harness(name)}); entry.AutoModeOn() {
+		c.reviewed = &sandbox.AutoMode{People: []string{"ana"}}
 	}
 	return c
 }
@@ -789,10 +795,10 @@ func (c *check) ownListing(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := t.TempDir()
-	writeFile(t, filepath.Join(config, ".claude.json"), `{"projects":{"`+at+`":{"hasTrustDialogAccepted":true}}}`)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".claude.json"), `{"projects":{"`+at+`":{"hasTrustDialogAccepted":true}}}`)
 	env := c.env(c.last)
-	env["CLAUDE_CONFIG_DIR"] = config
+	env["CLAUDE_CONFIG_DIR"] = dir
 	ctx, stop := context.WithTimeout(t.Context(), runWait)
 	defer stop()
 	made, err := c.last.Exec(ctx, "cd "+shellword.Quote(at)+" && claude -p --model "+shellword.Quote(c.rig.model)+" "+
@@ -800,7 +806,7 @@ func (c *check) ownListing(t *testing.T) map[string]string {
 	if err != nil || made.ExitCode != 0 {
 		t.Fatalf("the harness on its own: %v (%d, %s%s)", err, made.ExitCode, made.Stdout, made.Stderr)
 	}
-	return listing(t, filepath.Join(config, "plugins", "known_marketplaces.json"))
+	return listing(t, filepath.Join(dir, "plugins", "known_marketplaces.json"))
 }
 
 // listing is the fields of the marketplace team in a harness's list, each with its
@@ -894,22 +900,22 @@ const withNote = 1
 // run launches req in box as the engine would, waits for it and collects it. One
 // still going when its time is up is killed: it would ask the stand-in beside the
 // next run, and never let it close.
-func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...int) ran {
+func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, given ...beside) ran {
 	t.Helper()
-	out, errs := c.runUnsaid(t, box, req, told...)
+	out, errs := c.runUnsaid(t, box, req, given...)
 	c.log(t, what, out, errs)
 	return out
 }
 
 // runUnsaid is [check.run] with nothing printed of it, and the run's error stream.
-func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, told ...int) (ran, []byte) {
+func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, given ...beside) (ran, []byte) {
 	t.Helper()
 	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, cmp.Or(told...))}
+	out := ran{bridge: serveBridge(t, c.name, append(given, beside{})[0])}
 	req = out.bridge.wire(req)
 	env := c.env(box)
 	maps.Copy(env, req.Env)
-	req.Env, req.Model, req.Placement = env, cmp.Or(req.Model, c.rig.model), sandbox.Direct
+	req.Env, req.Model, req.Placement, req.AutoMode = env, cmp.Or(req.Model, c.rig.model), sandbox.Direct, c.reviewed
 	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
 	// says they could not be read, which is a store that did not answer.
 	if h := repoconfig.Harness(c.name); h.Valid() && req.RepoConfig == nil {
@@ -992,9 +998,10 @@ func (c *check) log(t *testing.T, what string, r ran, errs []byte) {
 // tail is the last most bytes of raw.
 func tail(raw []byte, most int) []byte { return raw[max(0, len(raw)-most):] }
 
-// held reports whether any request of the run held words.
+// held reports whether any request of the run held words, one for a review of a step left
+// out: it holds what the agent did and was told, for a model that is not the agent's.
 func (r ran) held(words string) bool {
-	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool { return a.Request.Holds(words) })
+	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool { return !asksReview(a.Request) && a.Request.Holds(words) })
 }
 
 // heldChanged reports whether any request held the standing instructions in
@@ -1018,15 +1025,22 @@ func (r ran) printed(words string) string {
 }
 
 // agentRequests is how many requests the run's agent made, a title's, a summary's or
-// its memory's left out: those offered a tool.
+// its memory's left out ([ofItsAgent]).
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if len(a.Request.Tools) > 0 && !extracts(a.Request) {
+		if ofItsAgent(a.Request) {
 			n++
 		}
 	}
 	return n
+}
+
+// ofItsAgent reports whether r is an agent's at its work: one offered a shell. ANY TOOL
+// ISN'T ENOUGH, since a harness asks for a title through one of its own (Grok Build 2.0.30).
+func ofItsAgent(r wiretest.Request) bool {
+	_, ok := r.Shell()
+	return ok && !extracts(r)
 }
 
 // takenSession is a run's session as a capture keeps it.
@@ -1043,6 +1057,21 @@ type takenSession struct {
 	// unknownForm is the first name of the session outside the form the resume's
 	// model reads ([sandbox.SessionLeft.UnknownForm]).
 	unknownForm string
+}
+
+// knowsAllOf holds taken, the session of what, to one this build takes and whose every name
+// the model of its resume knows.
+func (f *fact) knowsAllOf(taken takenSession, what string) {
+	var refused *sandbox.UnrestorableError
+	switch {
+	case errors.As(taken.err, &refused):
+		f.declined("%s", refused.Why)
+	case taken.err != nil:
+		f.broke("the session of %s could not be taken: %v", what, taken.err)
+	case taken.unknownForm != "":
+		f.broke("the session of %s holds what the model of its resume does not know: %s (to add it: "+
+			"internal/sandbox/executor/claudeform.go)", what, taken.unknownForm)
+	}
 }
 
 // take takes the session of r, box's last run, as the engine's capture does.

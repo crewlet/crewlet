@@ -88,19 +88,19 @@ type OrgProjection struct {
 // OrgServices is which tracker, knowledge base, chat and git host the company
 // runs, as [config.Company.TrackerBackendFor],
 // [config.Company.KnowledgeBackendFor], [config.Company.ChatBackendFor] and
-// [config.Company.CodeBackendFor] resolve it: the named backend, else the connected vendor, else the engine's own. The
-// git host is `none` unless the document names `gitlet` (a connected
-// code host is an integration, never a host drawn in Gitlet's place).
+// [config.Company.CodeBackendFor] resolve it: the named backend, else the connected
+// vendor, else the engine's own. The git host is `none` unless the document names `gitlet`
+// (a connected code host is an integration, never a host drawn in Gitlet's place).
 //
 // AN OVERVIEW FIELD, the one narrow exception to the guarded `tracker:`,
 // `knowledge:`, `chat:` and `code:` blocks: which surfaces exist depends on it.
-// NOTHING ELSE of any block reaches this audience (see the classification
-// test). CHAT NAMES A POSTURE, NOT A PRODUCT: `vendor` is a vendor's chat, which
-// a Chat holder is told on the `viewer` answer (`chat_vendor`).
+// NOTHING ELSE of any block reaches this audience (see the classification test). `vendor`
+// NAMES A POSTURE, NOT A PRODUCT: which app it is, the `viewer` answer tells a holder of
+// the service whose place it has (`chat_vendor`, `tracker_vendor`, `knowledge_vendor`).
 type OrgServices struct {
-	// Tracker is `worklet`, `jira` or `none`.
+	// Tracker is `worklet`, `jira`, `none`, or `vendor` for a connection to a module.
 	Tracker string `json:"tracker"`
-	// Knowledge is `doclet`, `confluence` or `none`.
+	// Knowledge is `doclet`, `confluence`, `none`, or `vendor` for a connection to a module.
 	Knowledge string `json:"knowledge"`
 	// Chat is `chatlet`, `vendor` or `none`.
 	Chat string `json:"chat"`
@@ -122,13 +122,25 @@ type OrgServices struct {
 	Restart []string `json:"restart,omitempty"`
 }
 
+// VendorService is a service of [OrgServices] whose place an app of somebody else's has.
+// The company document names that app where it is a connection, and this answer does not.
+const VendorService = "vendor"
+
 // servicesOf is the company's resolved backends, and which of them this node
 // serves only once restarted, as awaiting reads them off the same company; a
 // nil awaiting names none.
 func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *OrgServices {
+	tracker := string(c.TrackerBackendFor())
+	if _, connected := c.TrackerConnection(); connected {
+		tracker = VendorService
+	}
+	wiki := string(c.KnowledgeBackendFor())
+	if _, connected := c.KnowledgeConnection(); connected {
+		wiki = VendorService
+	}
 	services := &OrgServices{
-		Tracker:   string(c.TrackerBackendFor()),
-		Knowledge: string(c.KnowledgeBackendFor()),
+		Tracker:   tracker,
+		Knowledge: wiki,
 		Chat:      string(c.ChatBackendFor()),
 		Code:      string(c.CodeBackendFor()),
 	}

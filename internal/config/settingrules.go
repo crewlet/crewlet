@@ -28,11 +28,16 @@ const (
 	// it, other nodes have to change at once, or it was settled when a stream or a bucket was made. The
 	// engine doesn't change it, and says where the steps are ([SettingRule.How]).
 	SettingProcedure SettingClass = "procedure"
+
+	// SettingFleet has one value for the whole fleet, which an administrator changes once while every
+	// node works ([FleetSettings]). What a node's own file gives is what its streams are made with, before
+	// anybody has set it, so a change of one node's file is no way to change it.
+	SettingFleet SettingClass = "fleet"
 )
 
 // SettingClasses is every class there is.
 func SettingClasses() []SettingClass {
-	return []SettingClass{SettingOpen, SettingPerson, SettingProcedure}
+	return []SettingClass{SettingOpen, SettingPerson, SettingProcedure, SettingFleet}
 }
 
 // Valid reports whether c is one of this build's classes.
@@ -41,8 +46,8 @@ func (c SettingClass) Valid() bool { return slices.Contains(SettingClasses(), c)
 // SettingRule is what a change of one setting is held to.
 type SettingRule struct {
 	Class SettingClass `json:"class"`
-	// How is where a [SettingProcedure]'s steps are, a page and its heading's anchor:
-	// "docs/guides/retention.md#changing-a-logs-ceiling". Empty for the other classes.
+	// How is where a [SettingProcedure]'s steps are, or how a [SettingFleet] is changed, a page and its
+	// heading's anchor: "docs/guides/node-settings.md#moving-a-nodes-files". Empty for the other classes.
 	How string `json:"how,omitempty"`
 }
 
@@ -66,9 +71,10 @@ var openSettings = []string{
 	"gitlet.max_checks", "gitlet.max_processes", "gitlet.max_transfers",
 	"logging.level", "logging.format", "logging.stderr",
 	"logging.file.level", "logging.file.format", "logging.file.max_size_mb", "logging.file.max_backups",
+	"mail.port",
 	"node.roles", "node.labels", "node.max_concurrent", "node.boxes.max_cores", "node.boxes.max_memory_mib",
 	"retention.backup_owner",
-	"store.max_open_conns", "store.busy_timeout_seconds", "store.snapshot_dir", "store.objects.nats_max_bytes",
+	"store.max_open_conns", "store.busy_timeout_seconds", "store.snapshot_dir",
 	"stream.debug", "stream.sync", "stream.store_max_bytes",
 	"stream.tracker_retention.min_age", "stream.tracker_retention.backup_max_age",
 	"stream.tracker_retention.backup_floor", "stream.tracker_retention.snapshot_interval",
@@ -79,7 +85,7 @@ var openSettings = []string{
 var personSettings = []string{
 	// Who gets in, and at what address.
 	"api.auth", "operate", "api.trusted_proxies",
-	"api.host", "api.public.host", "api.artifacts.host",
+	"api.host", "api.public.host", "api.artifacts.host", "mail.host",
 	"api.external_url", "api.public.external_url", "api.artifacts.external_url",
 	// Where a credential or the company's data goes on another machine.
 	"stream.credentials", "stream.token", "stream.tls",
@@ -92,6 +98,17 @@ var personSettings = []string{
 	"modules.store",
 	// Whether the engine leaves the file to a tool.
 	"node.managed_by",
+}
+
+// fleetSettings are the settings of [FleetSettings], each with what carries it out in the engine's duty for it
+// (internal/engine/fleetsettings.go).
+var fleetSettings = []string{
+	"store.objects.nats_max_bytes", "stream.event_retention_hours", "stream.replicas",
+	"stream.access_log_max_bytes", "stream.advisor_log_max_bytes", "stream.artifact_data_log_max_bytes",
+	"stream.artifacts_log_max_bytes", "stream.assistant_log_max_bytes", "stream.atlas_log_max_bytes",
+	"stream.chat_log_max_bytes", "stream.code_log_max_bytes", "stream.email_log_max_bytes",
+	"stream.executor_log_max_bytes", "stream.iam_log_max_bytes", "stream.pages_log_max_bytes",
+	"stream.tracker_log_max_bytes", "stream.usage_log_max_bytes",
 }
 
 // dataRole is `node.roles` where a change gives the node the data role or takes it away, the one role that
@@ -107,19 +124,11 @@ var procedureSettings = map[string][]string{
 	"docs/concepts/secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost": {"secrets"},
 	"docs/guides/deployment.md#an-external-nats-server":                              {"stream.type", "stream.url"},
 	"docs/guides/deployment.md#every-node-embeds-a-member-of-one-cluster":            {"stream.cluster"},
-	"docs/guides/deployment.md#replica-count":                                        {"stream.replicas"},
 	"docs/guides/fleet.md#nodes-that-hold-no-data":                                   {"store.scratch", dataRole},
 	"docs/guides/fleet.md#the-broker-members-and-leaves":                             {"stream.leaf"},
 	"docs/guides/fleet.md#what-a-fleet-needs":                                        {"coordination.type"},
 	"docs/guides/node-settings.md#moving-a-nodes-files":                              {"store.path", "store.replicated_path", "stream.store_dir"},
 	"docs/guides/node-settings.md#giving-a-node-another-id":                          {"node.id"},
-	"docs/guides/node-settings.md#how-long-events-are-kept":                          {"stream.event_retention_hours"},
-	"docs/guides/retention.md#changing-a-logs-ceiling": {
-		"stream.access_log_max_bytes", "stream.advisor_log_max_bytes", "stream.artifact_data_log_max_bytes",
-		"stream.artifacts_log_max_bytes", "stream.assistant_log_max_bytes", "stream.atlas_log_max_bytes",
-		"stream.chat_log_max_bytes", "stream.code_log_max_bytes", "stream.email_log_max_bytes",
-		"stream.executor_log_max_bytes", "stream.iam_log_max_bytes", "stream.pages_log_max_bytes",
-		"stream.tracker_log_max_bytes", "stream.usage_log_max_bytes"},
 }
 
 // settingRules is every rule, by the setting or the block it is for.
@@ -131,6 +140,9 @@ var settingRules = func() map[string]SettingRule {
 	for _, path := range personSettings {
 		out[path] = SettingRule{Class: SettingPerson}
 	}
+	for _, path := range fleetSettings {
+		out[path] = SettingRule{Class: SettingFleet, How: "docs/guides/node-settings.md#settings-of-the-whole-fleet"}
+	}
 	for how, paths := range procedureSettings {
 		for _, path := range paths {
 			out[path] = SettingRule{Class: SettingProcedure, How: how}
@@ -141,7 +153,7 @@ var settingRules = func() map[string]SettingRule {
 
 // fleetWide are the settings and blocks that every node is to have alike: what they say holds for the company, and whichever
 // node a request or a duty of the fleet falls to goes by its own. What a procedure is for isn't among them: its steps say
-// what else of the fleet changes.
+// what else of the fleet changes. Nor is what the fleet has one value of ([SettingFleet]), which no node goes by its own of.
 var fleetWide = func() map[string]bool {
 	out := map[string]bool{}
 	for _, path := range []string{

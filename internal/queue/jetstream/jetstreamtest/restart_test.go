@@ -104,17 +104,18 @@ func TestARestartedMemberRejoinsAsItself(t *testing.T) {
 	}
 }
 
-// A SURVIVOR RESTARTS WHILE ANOTHER MEMBER IS LOST: the two that are left of three start
-// on each other, one after the other as a rolling upgrade restarts them. Held up for the
-// lost one, the first restart after a machine died would have stopped the whole fleet.
+// A SURVIVOR RESTARTS WHILE ANOTHER MEMBER IS LOST: the two that are left of three start on
+// each other, one after the other as a rolling upgrade restarts them, though their files count
+// five copies. Held up for the lost one, or for one that never was, the first restart after a
+// machine died would have stopped the whole fleet.
 //
 // WITH EVERY COPY IT HOLDS LED: the one still up had no majority without it, so what the
 // stopped one led is elected again, four to nine seconds on, and a boot reads at once.
 //
 // NOT PARALLEL, as TestARestartedMemberRejoinsAsItself is not: this reads the process's log.
 //
-// Mutations: have a start wait for every member ([js] startNeeds); have it look for no
-// leader; have it go on without a member and say nothing.
+// Mutations: have a start wait for every member ([js] startNeeds), or for a majority of its
+// file's; have it look for no leader; have it go on without a member and say nothing.
 func TestASurvivorRestartsBesideALostMember(t *testing.T) {
 	var said unreachedLines
 	logging.SetFile(logging.FileSink{Writer: &said})
@@ -143,7 +144,11 @@ func TestASurvivorRestartsBesideALostMember(t *testing.T) {
 			c.StopMember(lost)
 		}
 		c.StopMember(i)
-		back := c.RestartMember(t, i)
+		back := c.RestartMemberWith(t, i, func(cfg *js.Config) {
+			if n > 0 {
+				cfg.Replicas = 5
+			}
+		})
 		if led, unled, err := c.Servers[i].Held(); err != nil || len(unled) > 0 || len(led) < len(specs) {
 			t.Errorf("start %d: member %d is ready with %d of %d logs led, and %v without a leader (%v)",
 				n, i, len(led), len(specs), unled, err)

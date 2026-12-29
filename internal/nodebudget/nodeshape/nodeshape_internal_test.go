@@ -1,6 +1,9 @@
 package nodeshape
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -141,6 +144,33 @@ func TestANodesConnectionsFollowItsRolesAndCores(t *testing.T) {
 		if got := Node(boot.Profile("node-a"), boot, tc.cores).Conns; got != want {
 			t.Errorf("roles %v on %d cores, store.max_open_conns %d: %d connections, want %d", tc.roles, tc.cores,
 				tc.set, got, want)
+		}
+	}
+}
+
+// A MAIL SERVER WITH THE MEMORY THAT THE REFERENCE GIVES IT HAS ROOM FOR ITS EMAIL, AND ONE WITH A
+// MEBIBYTE LESS HAS NOT, by the line that such a node keeps for two models with so many checks at once.
+//
+// Mutations, each red: count one of the two models; leave out the processes that open the emails.
+func TestTheReferencesMailServersHaveRoomForTheirEmail(t *testing.T) {
+	t.Parallel()
+	_, row, _ := strings.Cut(MemoryReference(), "| `data` and `mail` | ")
+	row, _, _ = strings.Cut(row, " |\n")
+	figures := strings.Split(row, " | ")
+	if len(figures) != 3 {
+		t.Fatalf("the reference says of a mail server alone %q, want what it needs at one, two and four checks at once", row)
+	}
+	for i, atOnce := range []int{1, 2, 4} {
+		least, err := strconv.ParseInt(strings.NewReplacer(" ", "", "MiB", "").Replace(figures[i]), 10, 64)
+		if err != nil {
+			t.Fatalf("%q is no figure: %v", figures[i], err)
+		}
+		c := &config.Company{Email: config.Email{Checks: config.EmailChecks{Model: "one", SecondModel: "two"}}}
+		c.Providers.LLM = map[string]config.LLMProvider{"one": {MaxConcurrent: atOnce}, "two": {MaxConcurrent: atOnce}}
+		n := shape{roles: []string{"data", "mail"}}.budget()
+		n.Email = nodebudget.EmailLine(c)
+		if got := fmt.Sprint(n.Holds(least*mebi), n.Holds((least-1)*mebi)); got != "true false" {
+			t.Errorf("%d checks at once, %d MiB and one less: it has room %s, want true false", atOnce, least, got)
 		}
 	}
 }

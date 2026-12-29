@@ -70,12 +70,15 @@ type heldWork struct {
 	Kind       string   `json:"kind"`
 	Name       string   `json:"name"`
 	TurnOpened openedMS `json:"turn_opened_ms,omitzero"`
+	// untold is a piece a hook's look found ended with its harness telling the
+	// agent nothing: reported by its id alone ([holdReport.Untold]).
+	untold bool
 }
 
 // holdReport is a report as it is posted, its work as [sentWork] has it, and holdWord its answer. Tells and
 // Deaf are the runner's ([holdConfig]), set as each is sent. Untold is the ids
-// of what ended before the agent rested, where the runner keeps its harness from
-// telling it: the engine's next note names them.
+// of what ended and the harness tells the agent nothing of, kept from it by the
+// runner or by itself: the engine's next note names them.
 type holdReport struct {
 	Work      []heldWork `json:"work"`
 	Said      int        `json:"said"`

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -126,6 +127,22 @@ func TestAnAgentsBoxHoldsItsOwnAnswers(t *testing.T) {
 	}
 	if set, _, _ = inBox(c, "cleo", sealed.read); len(set) > 0 {
 		t.Errorf("an agent that is off gets %v", set)
+	}
+}
+
+// A TOOL THAT TAKES ONE PROJECT IS GIVEN THE ONE A PERSON NAMED FIRST, and not the first of
+// the alphabet.
+func TestABoxNamesTheFirstOfAnAgentsScope(t *testing.T) {
+	t.Parallel()
+	c := company(t, strings.NewReplacer("empty: every project", "required: true",
+		"  access:\n", "  box: {env: {DESK_PROJECT: \"{agent.scope.first}\"}}\n  access:\n").Replace(moduletest.Robots),
+		`integrations: {desk: {settings: {key: "${KEY}"}}}
+roles:
+  - {name: Ada, integrations: {desk: {enabled: true, level: view, scope: [web, app]}}}
+`)
+	set, left, missing := inBox(c, "ada", variables{"KEY": "k", robotToken: "t"}.read)
+	if set["DESK_PROJECT"] != "web" || len(left)+len(missing) > 0 {
+		t.Errorf("the box holds %v, is left without %v and misses %v, want the project web", set, left, missing)
 	}
 }
 
@@ -358,5 +375,35 @@ roles:
 	}
 	if !slices.Equal(told, []string{"bbb after aaa"}) {
 		t.Errorf("told %v", told)
+	}
+}
+
+// ONE THAT WORKS AS THE COMPANY HAS NOTHING OF AN ACCOUNT IN ITS BOX, whatever is still sealed for
+// it, a secret or an id. What the engine knows of every agent stays.
+func TestABoxOfWhoWorksAsTheCompanyHoldsNothingOfItsOwn(t *testing.T) {
+	t.Parallel()
+	definition := strings.NewReplacer("  keeps:\n", "  keeps:\n    account_id: {label: Account, by: program}\n", "\nauth:\n", `
+  box:
+    env: {ROBOT_TOKEN: "{agent.token}", ROBOT_ID: "{agent.account_id}", ROBOT_NAME: "{agent.name}", ROBOT_FILES: "{box.folder}"}
+    files:
+      token: "{agent.token}"
+      id: "{agent.account_id}"
+      name: "{agent.name}"
+    git: {host: api.robots.example.com, user: robot, password: "{agent.token}"}
+
+auth:
+`).Replace(moduletest.Shared("allowed"))
+	for identity, want := range map[string][]string{
+		"own": {".crewlet/apps/desk/id", ".crewlet/apps/desk/name", ".crewlet/apps/desk/token", ".crewlet/apps/git-sign-in/desk",
+			"ROBOT_FILES", "ROBOT_ID", "ROBOT_NAME", "ROBOT_TOKEN"},
+		"company": {".crewlet/apps/desk/name", "ROBOT_FILES", "ROBOT_NAME"},
+	} {
+		c := company(t, definition, `integrations: {desk: {settings: {key: "${KEY}"}}}
+roles: [{name: Ada, handle: ada, integrations: {desk: {enabled: true, identity: `+identity+`}}}]
+`)
+		set, _, missing := inBox(c, "ada", variables{robotToken: "tok", "MODULE_DESK__ACCOUNT_ID__ADA": "rob-1"}.read)
+		if got := slices.Sorted(maps.Keys(set)); !slices.Equal(got, want) || len(missing) > 0 {
+			t.Errorf("as %s its box holds %q, missing %q, want %q", identity, got, missing, want)
+		}
 	}
 }

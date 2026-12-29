@@ -66,19 +66,22 @@ type Connection struct {
 type part struct {
 	name    string
 	on      bool
+	company bool // it works there as the company, with no account of its own
 	answers map[string]any
 	want    seataccess.Desired
+	named   []string // its scope as the company wrote it, in that order, which want's is not
 }
 
-// Of is the company's connection of that name, or the one its installed module
-// of that name would get. It fails with [ErrNone] where there is neither, and
-// with [config.ErrModuleUnavailable] where this node has not read the module.
+// Of is the company's connection of that name, or the one that its installed module of
+// that name, or a module's product, would get ([config.Company.Connection]). It fails with
+// [ErrNone] where there is neither, and with [config.ErrModuleUnavailable] where this node
+// has not read the module.
 func Of(c *config.Company, name string) (*Connection, error) {
 	if c == nil {
 		return nil, ErrNone
 	}
-	held, made := c.Integrations.Connections[name]
-	return build(c, name, held, made)
+	conn, made := c.Connection(name)
+	return build(c, name, conn, made)
 }
 
 // New is what makes conn under a name of the caller's choice, which a second account at
@@ -121,7 +124,7 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), company: own.WorksAsCompany(d), answers: own.Settings, want: want, named: own.Scope,
 					}
 				}
 			}
@@ -131,10 +134,10 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 	}, nil
 }
 
-// Names is every connection of the company's, and every installed module that
+// Names is every connection of the company's, and every installed module and product that
 // would get one of its own name.
 func Names(c *config.Company) []string {
-	names := slices.Collect(maps.Keys(c.Modules))
+	names := slices.AppendSeq(c.Offered(), maps.Keys(c.Modules))
 	for name := range c.Integrations.Connections {
 		if _, installed := c.Modules[c.ConnectionOf(name).Installed]; installed {
 			names = append(names, name)
@@ -201,8 +204,8 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 		agent = ""
 	}
 	if c.Module.IsGiven(place) {
-		want := c.agents()[agent].want
-		return c.Module.Given(place, want.Permissions, want.Scope)
+		own := c.agents()[agent]
+		return c.Module.Given(place, own.want.Permissions, own.want.Scope, own.named)
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
@@ -217,10 +220,14 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 
 // caller sends c's requests by stored and shares nothing it fetches, for a look at what is
 // typed or not saved yet. Whoever has the engine's own asks by that ([Reads.Sender]).
-func (c *Connection) caller(read Lookup, stored Stored) (*call.Caller, error) {
+// signedIn is as [Means] has it, and nil for nobody anywhere.
+func (c *Connection) caller(read Lookup, stored Stored, signedIn SignedIn) (*call.Caller, error) {
 	o := call.Options{Definition: c.Module, Connection: c.Name, Stored: stored}
+	if signedIn != nil {
+		o.SignIn = func(ctx context.Context) (*call.SignIn, error) { return signedIn(ctx, c.Name) }
+	}
 	if c.Base != nil {
-		base, err := c.Base.caller(read, c.Base.Stored(read))
+		base, err := c.Base.caller(read, c.Base.Stored(read), signedIn)
 		if err != nil {
 			return nil, err
 		}
@@ -322,12 +329,20 @@ func (c *Connection) HasAgent(handle string) bool {
 // On reports whether the agent with this handle is turned on at the connection.
 func (c *Connection) On(handle string) bool { return c.agents()[handle].on }
 
+// WorksAsCompany reports an agent that works there as the company, where the module lets a
+// company choose ([module.Definition.CompanyOr]).
+func (c *Connection) WorksAsCompany(handle string) bool { return c.agents()[handle].company }
+
+// HasOwn reports whether the agent with this handle is to have an account of its own there:
+// it is on, and does not work as the company.
+func (c *Connection) HasOwn(handle string) bool { return c.On(handle) && !c.WorksAsCompany(handle) }
+
 // Level is what the agent with this handle may do there, empty for the module's first
 // level.
 func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
 
-// Offers reports whether the level of the agent with this handle has the module's tool t.
-// Whether the agent has any there is for [Connection.On] to say.
+// Offers reports whether the level of the agent with this handle has the module's tool t, and
+// the agent what t needs of its own. Whether the agent has any there is for [Connection.On] to say.
 func (c *Connection) Offers(handle string, t *module.Tool) bool {
-	return c.Module.AtLeast(c.Level(handle), t.From)
+	return c.Module.AtLeast(c.Level(handle), t.From) && (!c.WorksAsCompany(handle) || !c.Module.NeedsOwn(t))
 }

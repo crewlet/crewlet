@@ -161,10 +161,13 @@ func (s *engineStart) goesDown(stays *engineparent.Stopped) {
 
 // over says of an engine that ends with err that it failed: to its parent process, or to the
 // rest of the fleet where it has none, since what starts the next engine then says nothing to
-// anybody. Not of one that was told to stop, whoever told it, nor of one whose node is another
-// process's already; nor to the parent process of one that tried changed settings, which has
-// the next one started at once, with those from before.
+// anybody. Not of one that was told to stop, whoever told it, or whose node somebody removed, nor
+// of one whose node is another process's already; nor to the parent process of one that tried
+// changed settings, which has the next one started at once, with those from before.
 func (s *engineStart) over(err error, log *slog.Logger) {
+	if refused, is := errors.AsType[*engine.NodeRemoved](err); is {
+		s.staysOut(refused.Removal, log)
+	}
 	told := s.signals.toldToStop() || s.staysDown.Load()
 	tried := s.file.failed(err, told)
 	if err == nil || errors.Is(err, flag.ErrHelp) || told || s.anothers() || tried && s.parent.Beside() {
@@ -187,15 +190,32 @@ func (s *engineStart) over(err error, log *slog.Logger) {
 		}
 		return
 	}
-	var next []string
-	if s.flags != nil {
-		next = s.flags.startedAgain(s.imported)
-	}
-	if err := s.tell(func() error { return s.parent.Failed(failure, next...) }); err != nil {
+	if err := s.tell(func() error { return s.parent.Failed(failure, s.next()...) }); err != nil {
 		log.Error("engine_failure_not_told", "error", err.Error(),
 			"detail", "the process that starts the engine again couldn't be told why this one failed, so "+
 				"this node stops and doesn't come back by itself")
 	}
+}
+
+// staysOut has the parent process start no other engine until somebody has the node started, as goesDown does for a node that is
+// stopped: somebody removed this one, so any other would end as it starts, as this one did.
+func (s *engineStart) staysOut(removed coord.NodeRemoval, log *slog.Logger) {
+	by := engineparent.Stopped{By: removed.By, ByKind: removed.ByKind, OperatorID: removed.OperatorID, Since: removed.At,
+		Process: s.process}
+	s.staysDown.Store(true)
+	if err := s.tell(func() error { return s.parent.StayDown(by, s.next()...) }); err != nil {
+		log.Error("parent_not_told", "error", err.Error(),
+			"detail", "the process beside the engine couldn't be told that somebody removed this node, so the node ends with "+
+				"its engine, and comes back only where what runs it starts it once somebody has it back")
+	}
+}
+
+// next is what the next engine is started with, nothing where this one never read what it was.
+func (s *engineStart) next() []string {
+	if s.flags == nil {
+		return nil
+	}
+	return s.flags.startedAgain(s.imported)
 }
 
 // tellFleet has the rest of the fleet know that this node's engine failed, once.

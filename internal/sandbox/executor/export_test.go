@@ -26,6 +26,9 @@ import (
 // MaxCodexSocketPath is the longest socket path a Codex run is started with.
 const MaxCodexSocketPath = maxCodexSocketPath
 
+// ClaudeAutoPolls is how often a run's script polls the question of its harness's mode, at most.
+const ClaudeAutoPolls = claudeAutoPolls
+
 // ClearOf is the script box's clear wrote for its shell to source
 // ([Paths.ClearScript]), failing t where none was written and sourced.
 func ClearOf(t testing.TB, box *sandbox.FakeSandbox) string {
@@ -847,6 +850,14 @@ func OverScript(p Paths, harness, over string) string {
 		`echo "code $code over ${over:-no}"` + "\n"
 }
 
+// AgyOverAnswer is what a request past an Antigravity CLI run's end gets, AgyOverWords
+// its words, and AgyHookTimeout the seconds agy waits on the hook that gives it.
+const (
+	AgyOverAnswer  = agyOverAnswer
+	AgyOverWords   = agyOverWords
+	AgyHookTimeout = agyHookTimeout
+)
+
 // AgyOver is the parts of an Antigravity CLI run's script that end it over its
 // shells alone: the condition as its second look has it, the commands its agent's
 // rest and its next request run around take, the answer a request past the end
@@ -946,9 +957,11 @@ func MuseThreads(p Paths, session string) string {
 	return "s=" + session + " k=yes\n" + before + museChildrenNamed(p)
 }
 
-// ClaudeAddressPin is the step of a Claude Code run's script that writes its
-// addresses into the settings named by $cs.
-var ClaudeAddressPin = claudeAddressPin
+// ClaudeAddressPin is what a Claude Code run's script writes its addresses into the settings
+// named by $cs with.
+func ClaudeAddressPin(configDir string, seeded bool) string {
+	return claudeAddresses(configDir, seeded) + claudeAddressPin()
+}
 
 // ClaudeAWSPins is what that step writes of AWS's endpoints for routes.
 var ClaudeAWSPins = claudeAWSPins

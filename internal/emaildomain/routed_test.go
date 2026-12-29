@@ -224,16 +224,17 @@ func TestAQuestionBehindADecisionKnowsOfIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	says := func(claim string, word email.Word) {
+	says := func(claim string, rewrites int, word email.Word) {
 		t.Helper()
-		if _, err := from.Claim(t.Context(), first.ID, claim); err != nil {
+		seen := email.Message{ID: first.ID, State: email.StateChecking, Rewrites: rewrites}
+		if _, err := from.Claim(t.Context(), seen, claim); err != nil {
 			t.Fatal(err)
 		}
 		if err := from.End(t.Context(), first.ID, claim, email.Outcome{Word: word}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	says("check 1", email.WordRewriteSecret)
+	says("check 1", 0, email.WordRewriteSecret)
 	if s, err := from.Await(t.Context(), first.ID); err != nil || s.State != email.StateRewrite {
 		t.Fatalf("the premise: the first words stand %+v, %v", s, err)
 	}
@@ -259,7 +260,7 @@ func TestAQuestionBehindADecisionKnowsOfIt(t *testing.T) {
 		t.Fatalf("rows that lack the other words say of them %+v", s)
 	}
 	open()
-	says("check 2", email.WordSend)
+	says("check 2", 1, email.WordSend)
 	if s := <-waits; s.Word != email.WordSend {
 		t.Errorf("about its other words the agent hears %+v", s)
 	}
@@ -337,7 +338,8 @@ func (s said) Said(context.Context, uuid.UUID) (email.Standing, bool, error) { r
 // gone, where no second question helps, and when whoever waits has waited enough, who then hears
 // what stood in the way too.
 //
-// Mutation: end Book.Await at any error, or at none, or lose the last one at its end.
+// Mutation: end Book.Await at any error, or at none, or lose the last one at its end; or take the word of
+// an answer that failed.
 func TestAWaitOutlivesAQuestionNobodyAnswers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -365,18 +367,20 @@ func TestAWaitOutlivesAQuestionNobodyAnswers(t *testing.T) {
 			"one that nobody can read":   {emaildomain.ErrUnreadable, []error{emaildomain.ErrUnreadable}, 0},
 			"a node that never answered": {broken, []error{context.DeadlineExceeded, broken}, time.Minute},
 		} {
-			b, err := emaildomain.NewBook(said{fn: func() (email.Standing, bool, error) { return email.Standing{}, false, c.err }},
-				&memFiles{}, &emaildomain.Moves{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			began := time.Now()
-			ctx, stop := context.WithTimeout(t.Context(), time.Minute)
-			_, err = b.Await(ctx, uuid.New())
-			stop()
-			for _, want := range c.want {
-				if !errors.Is(err, want) || time.Since(began) != c.most {
-					t.Errorf("%s: after %s the wait ended with %v, want %v after %s", name, time.Since(began), err, want, c.most)
+			for _, word := range []bool{false, true} { // whatever stands beside an error is no word
+				b, err := emaildomain.NewBook(said{fn: func() (email.Standing, bool, error) { return email.Standing{}, word, c.err }},
+					&memFiles{}, &emaildomain.Moves{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				began := time.Now()
+				ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+				_, err = b.Await(ctx, uuid.New())
+				stop()
+				for _, want := range c.want {
+					if !errors.Is(err, want) || time.Since(began) != c.most {
+						t.Errorf("%s: after %s the wait ended with %v, want %v after %s", name, time.Since(began), err, want, c.most)
+					}
 				}
 			}
 		}

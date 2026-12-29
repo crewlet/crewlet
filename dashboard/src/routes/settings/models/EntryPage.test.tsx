@@ -11,7 +11,7 @@ import { Router } from "~/app/router.tsx";
 import { fmtDateTime } from "~/lib/format.ts";
 import type { ModelEntry, ModelUse } from "~/protocol/models.ts";
 import { EntryPage, whoRuns } from "./EntryPage.tsx";
-import { apiKeyEntry, modelsData, seat } from "~/routes/settings/models/fixtures.ts";
+import { apiKeyEntry, modelsData, modelsDoc, seat } from "~/routes/settings/models/fixtures.ts";
 
 vi.mock("./api.ts", () => ({ checkHostLogin: vi.fn() }));
 
@@ -235,6 +235,28 @@ test("a seat running every job on the model is named once, under Everything", ()
   const list = screen.getByRole("list", { name: "Who runs on sonnet" });
   expect(within(list).getAllByRole("link", { name: /QA/ })).toHaveLength(1);
   expect(list.textContent).toContain("Everything");
+});
+
+// ONLY A HARNESS WITH AN AUTO MODE SAYS WHETHER IT IS ON, as the wizard offers it.
+test("the limits say auto mode as the model's entry sets it, and nothing of it on another harness", () => {
+  const said = (harness: string, entry: Record<string, unknown>) => {
+    cleanup();
+    const data = modelsData({
+      entries: [apiKeyEntry({ key: "m", harness })],
+      doc: modelsDoc({ m: { harness, ...entry } }),
+      seats: SEATS,
+    });
+    render(
+      <Router>
+        <EntryPage model={data.models[0]!} data={data} onFlow={() => {}} />
+      </Router>,
+    );
+    return screen.queryByText("Auto mode", { selector: "dt" })?.nextElementSibling?.textContent;
+  };
+  expect(said("claude-code", { auto_mode: true })).toBe("On");
+  expect(said("claude-code", {})).toBe("On");
+  expect(said("claude-code", { auto_mode: false })).toBe("Off");
+  expect(said("codex", {})).toBeUndefined();
 });
 
 // WHICH CALLS ARE COUNTED, where they spent nothing: every call made is

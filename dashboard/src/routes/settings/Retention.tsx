@@ -49,6 +49,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 import {
   Button,
+  ButtonLink,
   Callout,
   Card,
   DescriptionList,
@@ -80,12 +81,10 @@ import {
   drawnOnBackups,
   type AlarmLogLine,
 } from "~/lib/alarms.ts";
-import { authorLabel } from "~/lib/attribution.ts";
 import { TAKE_BACKUP } from "~/lib/backups.ts";
 import { isStopped } from "~/lib/nodeAway.ts";
 import { bindingTerm, TERM_WORDS } from "~/lib/retention.ts";
 import { SNAPSHOT_DONORS_REQUIRED } from "~/contract/retention.ts";
-import { andList } from "~/lib/words.ts";
 import { reveal } from "~/lib/scroller.ts";
 import type { QueryResult } from "~/lib/useQuery.ts";
 import { asSentence, fmtBytes, fmtDateTime, fmtDuration, fmtExact, plural } from "~/lib/format.ts";
@@ -95,7 +94,6 @@ import type {
   RetentionAlarm,
   RetentionDomain,
   RetentionEviction,
-  RetentionMaintenance,
   RetentionNode,
   RetentionNodeDomain,
   RetentionReplica,
@@ -106,7 +104,7 @@ import type {
 import { AwayTag } from "./AwayTag.tsx";
 import { finishable, GateDialog } from "./GateDialog.tsx";
 import type { GateGesture } from "./GateDialog.tsx";
-import { ago } from "~/lib/ago.ts";
+import { RemovalTag } from "./NodeRemoval.tsx";
 
 /** The alarm list's element, which `at=alarms` brings into view. */
 const ALARMS_ID = "retention-alarms";
@@ -148,8 +146,6 @@ export function RetentionStatus({ retention }: { retention: QueryResult<Retentio
           Refresh failed ({error}). Showing the last good reading.
         </Callout>
       )}
-      <MaintenanceBanners windows={data?.maintenance} now={now} />
-      <UnreadWindowsBanner streams={data?.maintenance_unread} />
       <ServedLevelBanner level={data?.read_level} />
       {data && standing > 0 && <AlarmList alarms={data.alarms} now={now} />}
     </>
@@ -191,7 +187,7 @@ export function AlarmList({ alarms, now }: { alarms: RetentionAlarm[]; now: numb
                   <Fragment key={alarm.kind}>
                     {i === 0 ? null : i === elsewhere.length - 1 ? " and " : ", "}
                     {alarmTitle(alarm)} on{" "}
-                    <a className="t-link prose-link" href={href(home.path)}>
+                    <a className="t-link prose-link" href={href(home.path, home.query)}>
                       {home.label}
                     </a>
                   </Fragment>
@@ -526,15 +522,18 @@ export function RetentionPanels({
                       agrees about. */}
                   <TableKeyCell value={n.node_id} href={href(["settings", "nodes", n.node_id])} />
                   {n.node_id === thisNode && <Tag variant="brand">this one</Tag>}
-                  {n.counted && !n.live && !n.away && data.presence_readable && (
+                  {n.counted && !n.live && !n.away && !n.removal && data.presence_readable && (
                     <Tag variant="warning">counted · not live</Tag>
                   )}
                   {/* THE EVICTION OF ONE THAT IS LIVE, OR AWAY AND NOT STOPPED, IS
                       REFUSED unless forced, and the button alone read as though
                       it would simply work. Said with the node's other states,
                       under the Node head: in the action column it was a fact
-                      under no header. */}
-                  {n.away ? (
+                      under no header. ONE THAT SOMEBODY REMOVED says that alone:
+                      it is stopped and evicted for it. */}
+                  {n.removal ? (
+                    <RemovalTag removal={{ step: n.removal }} />
+                  ) : n.away ? (
                     <AwayTag
                       away={n.away}
                       title={
@@ -551,7 +550,7 @@ export function RetentionPanels({
                       </Tag>
                     )
                   )}
-                  {n.evicted && <Tombstone evicted={n.evicted} now={now} />}
+                  {n.evicted && !n.removal && <Tombstone evicted={n.evicted} now={now} />}
                 </span>
               ),
             },
@@ -610,6 +609,19 @@ export function RetentionPanels({
               action: true,
               shrink: true,
               cell: (n) => {
+                // HAD BACK, OR HURRIED, ON ITS OWN PAGE: its gate goes with the rest of it.
+                if (n.removal) {
+                  return (
+                    <ButtonLink
+                      variant="ghost"
+                      size="small"
+                      href={href(["settings", "nodes", n.node_id])}
+                      aria-label={`Open ${n.node_id}`}
+                    >
+                      Open
+                    </ButtonLink>
+                  );
+                }
                 const action = gateAction(n, gestures);
                 // A FRESH EVICTION ONLY: one already sent is finished or
                 // reopened as itself, wherever it was started.
@@ -832,120 +844,6 @@ export function ServedLevelBanner({ level }: { level?: string }) {
   if (!level || level === "stale") return null;
   return (
     <Callout variant="warning">How current these figures are can’t be measured right now.</Callout>
-  );
-}
-
-/**
- * MaintenanceBanners draws a banner per open capacity window, the oldest first
- * as the engine orders them. A window is per log and two can be open at once,
- * each waiting on its own nodes, so one banner for the oldest hid what the other
- * was waiting on until the first had closed.
- */
-export function MaintenanceBanners({
-  windows,
-  now,
-}: {
-  windows?: RetentionMaintenance[];
-  now: number;
-}) {
-  return (
-    <>
-      {(windows ?? []).map((op) => (
-        <MaintenanceBanner key={op.stream} op={op} now={now} />
-      ))}
-    </>
-  );
-}
-
-/**
- * UnreadWindowsBanner names every log whose capacity window the node couldn't
- * read. It isn't a log with no window: the read that fails is the coordination
- * read, and leaving the log out of the banners above said there was no window
- * during exactly the outage this screen is opened in. What it says is what the
- * answering node knows: it is in service itself (only a node in service answers
- * this screen), and a data node restarted now won't start in service until its
- * own read of the window works.
- */
-export function UnreadWindowsBanner({ streams }: { streams?: string[] }) {
-  if (!streams?.length) return null;
-  return (
-    <Callout variant="warning">
-      Couldn’t read whether a capacity window is open on {andList(streams)}. A data node restarted
-      now won’t start in service until it can read it.
-    </Callout>
-  );
-}
-
-/**
- * MaintenanceBanner is the one thing on this screen that describes an outage
- * in progress rather than a property of the fleet.
- *
- * A capacity window holds the whole fleet: no node starts in service while it
- * is open, and every node restarted for it runs no seats, duties, scheduler or
- * write routes. It was visible on NO screen: an operator watching a company go
- * quiet had nothing to look at that said why, and the alarm that names it only
- * fires after an hour of it. Only a node in service answers this screen, so
- * the banner says what holds the fleet rather than that publishing has stopped,
- * which was false of the node drawing it.
- *
- * So it is a banner rather than a panel, above everything, and it carries the
- * three things somebody finding it at an inconvenient hour needs first: how
- * long it has been open, who opened it, and WHO IS STILL OUTSTANDING — because
- * an operation with nobody outstanding is one waiting on its operator, and
- * that is the state that otherwise looks identical to one waiting on a node.
- */
-export function MaintenanceBanner({ op, now }: { op: RetentionMaintenance; now: number }) {
-  const missing = op.participants_missing ?? [];
-  // AN ADMISSION FIRST. It holds a window at `opened` whoever has restarted,
-  // and no participant owes it, so a banner that named only who it waits on
-  // read as every node owing something while one node's claim held the window.
-  const held = op.admissions_blocking ?? [];
-  return (
-    <Callout variant="danger" role="alert">
-      <span className="col" style={{ gap: 6 }}>
-        <span>
-          <strong>Maintenance on {op.stream}</strong>: no node starts in service until it closes.
-          Phase <InlineCode close=",">{op.phase}</InlineCode> attempt {op.attempt}, since{" "}
-          {ago(op.since, now, { since: true, clock: true })}
-          {/* NOT IN PARENTHESES: the author's credential is in its own. */}
-          {op.by && <>, run by {authorLabel(op.by, op.operator_id)}</>}. Resizing{" "}
-          {fmtBytes(op.original_max_bytes)} to {fmtBytes(op.target_max_bytes)}.
-        </span>
-        {op.blocked && (
-          // THE NODE'S WORDS, NEVER THE CODE: `blocked` is for scripts, and
-          // `capacity_operation_unsealed` told a person nothing they could do.
-          // Every node's answer carries the sentence beside the code, and it
-          // never names who abandoned the window, which the line below does.
-          <span>
-            <strong>Needs a person.</strong> {op.blocked_detail}
-          </span>
-        )}
-        {op.abandoned_by?.by && (
-          <span>Abandoned by {authorLabel(op.abandoned_by.by, op.abandoned_by.operator_id)}.</span>
-        )}
-        <span className="t-caption">
-          {/* WHAT COULDN'T BE READ IS SAID AS THAT: drawn as an empty list,
-              an unread register read as nothing holding the window. */}
-          {op.admissions_unread ? (
-            <>Couldn’t read whether an admission is holding it. </>
-          ) : (
-            held.length > 0 && (
-              <>Held by an admission from {andList(held)}: nothing is sent while it stands. </>
-            )
-          )}
-          {op.acks_unread ? (
-            <>Couldn’t read which nodes have restarted for it, so who it’s waiting on is unknown.</>
-          ) : missing.length > 0 ? (
-            <>Waiting on {andList(missing)}.</>
-          ) : held.length > 0 || op.admissions_unread ? null : (
-            // NOBODY OUTSTANDING IS NOT PROGRESS. It is the operation
-            // waiting on whoever ran the verb, and rendering it as an
-            // empty list would read as "nearly done".
-            <>Waiting on its operator.</>
-          )}
-        </span>
-      </span>
-    </Callout>
   );
 }
 

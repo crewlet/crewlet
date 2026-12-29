@@ -925,6 +925,11 @@
 .alarm-title {
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+/* A name in it may be wider than a phone, and a link is kept on one line. */
+.alarm-title .t-link {
+  white-space: normal;
 }
 
 /* An alarm's measurement, the logs it stands on and its remedy, spaced by the
@@ -2327,32 +2332,7 @@ a.prof-row:hover {
   font-size: var(--font-size-xs);
   color: var(--color-text-secondary);
 }
-/* A connected tool: its real mark, its name and its status in the head, and
-   the seat's own settings for it below. One bordered box per tool, so tools
-   never run together. */
-.node-editor-card {
-  display: grid;
-  gap: var(--spacing-3);
-  padding: var(--spacing-3);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-elevated);
-  min-width: 0;
-}
-.node-editor-card-head {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  min-height: var(--spacing-6);
-}
-.node-editor-card-name {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-}
-/* The integrations an agent is on at, as a unit's lead reads them: each its
-   mark and its name, wrapping where the editor is narrow. */
+/* The integrations an agent is on at: each its mark and its name, wrapping where the editor is narrow. */
 .node-editor-held {
   display: flex;
   flex-wrap: wrap;
@@ -2366,24 +2346,6 @@ a.prof-row:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-2);
-}
-/* Every tool the company does not use, as one dashed line rather than a box
-   each: muted marks, their names and the way to connect them. */
-.node-editor-unused {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--spacing-2);
-  margin: 0;
-  padding: var(--spacing-2) var(--spacing-3);
-  border: 1px dashed var(--color-border-default);
-  border-radius: var(--radius-md);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-}
-.node-editor-unused-marks {
-  display: inline-flex;
-  gap: var(--spacing-1);
 }
 /* Delete: what it does on the left, the danger button on the right. */
 .node-editor-delete {
@@ -8992,6 +8954,10 @@ a.decision-key:hover,
 .setting-value-refused {
   font-weight: var(--font-weight-regular);
   color: var(--color-text-tertiary);
+}
+/* What keeps the whole fleet from a value that somebody set for it. */
+.setting-value-stuck {
+  color: var(--color-feedback-warning-ink);
 }
 /* A NODE'S CHANGES NOT MADE YET: their bar stands at the window's foot on a wide
    screen too, after the last card once that is in view. The list is longer than

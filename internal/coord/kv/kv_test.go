@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -549,7 +548,7 @@ func TestFleetContract(t *testing.T) {
 // buckets on one broker, as a node opens both.
 //
 // EVERY KEY IT WRITES IS DECLARED, within its class's bound, and every class of
-// the node status bucket is written ([keyWrites]). Mutation: leave the growth
+// the node status bucket is written ([keyWrites]). Mutation: leave the clock
 // rows' class out of nodeStatusKeys, and their keys fall to its rest.
 func TestNodeStatusRecordContract(t *testing.T) {
 	t.Parallel()
@@ -976,65 +975,47 @@ func TestASecondOpenAdoptsTheLeaseTTLInForce(t *testing.T) {
 	}
 }
 
-// A BUCKET REPLICATED BELOW WHAT THIS NODE IS CONFIGURED FOR IS REFUSED.
+// A BUCKET THAT IS THERE KEEPS ITS COPIES WHATEVER A NODE'S FILE SAYS, and no node refuses to start over them: the
+// whole fleet has one number, which it changes while its nodes run. One that started in the middle of that, or whose own
+// copy is the one still missing, could never start.
 //
-// Fatal where a TTL difference is only reported, because it has no symptom
-// until a node is lost, when the leases, fencing epochs and secrets turn out
-// to have been on one disk. Raising stream.replicas on a running fleet adopts
-// the old buckets, and nothing rewrites a bucket that exists ([openBucket]),
-// so the only honest move is to refuse.
-func TestABucketReplicatedBelowThisNodesConfigIsRefused(t *testing.T) {
+// Mutations: refuse a bucket kept in fewer copies than this node would make it with; write this node's own number where
+// it gives one a longer age.
+func TestABucketKeepsItsCopiesWhateverANodesFileSays(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
+	js := jsOf(nc)
 	prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
-
-	// THE FLEET STARTED AT ONE REPLICA, as a single node or early cluster does.
-	if _, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: 45 * time.Second, BucketPrefix: prefix, Replicas: 1, Reach: InProcess}); err != nil {
-		t.Fatalf("the first Open: %v", err)
-	}
-
-	// AND THE OPERATOR RAISED IT; the buckets are still single-replica.
-	_, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: 45 * time.Second, BucketPrefix: prefix, Replicas: 3, Reach: InProcess})
-	if err == nil {
-		t.Fatal("a node configured for 3 replicas adopted single-replica " +
-			"coordination and reported itself healthy — the leases, the " +
-			"fencing epochs and the company's secrets are on one disk and " +
-			"nothing says so")
-	}
-	// THE COUNTS ARE IN THE MESSAGE, so an operator knows which side to
-	// change, and THE FIELD IS stream.replicas: the coordination buckets
-	// take their count from it, and there is no coordination.replicas.
-	for _, want := range []string{"1x", "3x", "stream.replicas"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the refusal does not mention %q: %v", want, err)
+	for _, own := range []int{1, 3, 5} {
+		s, err := Open(t.Context(), js, js, Config{TTL: 45 * time.Second, BucketPrefix: prefix, Replicas: own, Reach: InProcess})
+		if err != nil {
+			t.Fatalf("a node whose file says %d doesn't start on buckets of one copy: %v", own, err)
+		}
+		// As a build whose duties are shorter would have made it, for the next one to raise.
+		duties, err := js.Stream(t.Context(), "KV_"+s.duties.kv.Bucket())
+		if err != nil {
+			t.Fatalf("read the duties' bucket: %v", err)
+		}
+		younger := duties.CachedInfo().Config
+		younger.MaxAge = time.Hour
+		if _, err := js.UpdateStream(t.Context(), younger); err != nil {
+			t.Fatalf("shorten the duties' age: %v", err)
 		}
 	}
-
-	// ONE LOWERED FOR A REFILL OPENS: it goes back to the count its stream names.
-	names := jsOf(nc).StreamNames(t.Context())
+	buckets := 0
+	names := js.StreamNames(t.Context())
 	for name := range names.Name() {
-		s, err := jsOf(nc).Stream(t.Context(), name)
+		info, err := js.Stream(t.Context(), name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
-		cfg := s.CachedInfo().Config
-		cfg.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
-		if _, err := jsOf(nc).UpdateStream(t.Context(), cfg); err != nil {
-			t.Fatalf("mark %s: %v", name, err)
+		if got := info.CachedInfo().Config.Replicas; got != 1 {
+			t.Errorf("%s came to be kept in %d copies", name, got)
 		}
+		buckets++
 	}
-	if err := names.Err(); err != nil {
-		t.Fatalf("list the buckets: %v", err)
-	}
-	if _, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: 45 * time.Second, BucketPrefix: prefix, Replicas: 3, Reach: InProcess}); err != nil {
-		t.Errorf("buckets that go back to 3 replicas were refused: %v", err)
-	}
-
-	// AND A BUCKET AT OR ABOVE THE CONFIG STILL OPENS, so a single-replica
-	// development node is not locked out of a replicated fleet.
-	if _, err := Open(context.Background(), jsOf(nc), jsOf(nc), Config{TTL: 45 * time.Second, BucketPrefix: prefix, Replicas: 1, Reach: InProcess}); err != nil {
-		t.Errorf("a node configured for fewer replicas than the bucket has "+
-			"was refused: %v", err)
+	if err := names.Err(); err != nil || buckets == 0 {
+		t.Fatalf("control: %d buckets listed: %v", buckets, err)
 	}
 }
 

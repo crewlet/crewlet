@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -78,11 +80,44 @@ func TestTheAlarmOfACopyThatLostFilesNamesItAndSaysWhyItStays(t *testing.T) {
 	}
 }
 
+// saysOfCopies is a queue whose broker keeps old blocks of one copy and couldn't compare another.
+type saysOfCopies struct {
+	queue.EventQueue
+	at time.Time
+}
+
+func (saysOfCopies) ShortCopies() []shortcopy.Short    { return nil }
+func (saysOfCopies) RefillShortCopies(context.Context) {}
+func (s saysOfCopies) CopiesSetAside() []shortcopy.SetAside {
+	return []shortcopy.SetAside{{Stream: "S", Dir: "/x", Goes: s.at}}
+}
+func (s saysOfCopies) UncomparedCopies() []shortcopy.Uncompared {
+	return []shortcopy.Uncompared{{Stream: "T", Beside: "node-b", Since: s.at, Why: "why"}}
+}
+
+// THE REPORT SAYS WHAT THE BROKER KEEPS AND COULDN'T COMPARE, and nothing on a node whose queue is another's.
+//
+// Mutation: leave either out, or say another node than the one it is held beside.
+func TestTheReportSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	kept, uncompared := (&Engine{backends: &Backends{Queue: saysOfCopies{at: at}}}).brokerCopiesReport()
+	if want := []statelog.SetAsideReport{{Stream: "S", Dir: "/x", KeptUntil: at}}; !slices.Equal(kept, want) {
+		t.Errorf("kept are %+v, want %+v", kept, want)
+	}
+	if want := []statelog.UncomparedReport{{Stream: "T", Beside: "node-b", Since: at, Why: "why"}}; !slices.Equal(uncompared, want) {
+		t.Errorf("uncompared are %+v, want %+v", uncompared, want)
+	}
+	if kept, uncompared := (&Engine{backends: &Backends{}}).brokerCopiesReport(); len(kept)+len(uncompared) > 0 {
+		t.Errorf("a node without a broker of its own says %+v and %+v", kept, uncompared)
+	}
+}
+
 // The queue is asked through an interface it might stop satisfying, unnoticed.
 var _ brokerCopies = (*jetstream.Queue)(nil)
 
-// A node refills its short copies, and only past the gate a maintenance node stops at: a
-// refill changes a stream's configuration, which a capacity operation is changing then.
+// A node refills its short copies, and only past the gate a maintenance node stops at, which adds
+// nothing of its own to the broker.
 func TestShortCopiesAreRefilledPastThePublishGateAlone(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("run.go")

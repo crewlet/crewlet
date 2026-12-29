@@ -763,9 +763,9 @@ const (
 	// `image/jpeg`. 415.
 	CodeUnsupportedMediaType Code = "unsupported_media_type"
 
-	// THE DEPLOYMENT'S OWN CONTROLS: a backup, the retention gestures and the
-	// capacity window. The wire values are those `crewlet backup` and `crewlet
-	// retention` already branch on.
+	// THE DEPLOYMENT'S OWN CONTROLS: a backup and the retention gestures. The
+	// wire values are those `crewlet backup` and `crewlet retention` already
+	// branch on.
 
 	// CodeNoDestination is a backup asked for with no directory to write: an
 	// empty one, or none of a node that runs no schedule to put it beside.
@@ -856,8 +856,8 @@ const (
 	// read it is decided on failed. 503: this node's condition; the body names the
 	// log being read.
 	CodeReadmissionUnjudged Code = "readmission_unjudged"
-	// CodeNotPublishing is an eviction or readmission sent to a node in a capacity
-	// window, which appends nothing to any log. 409, nothing judged or written: the
+	// CodeNotPublishing is an eviction or readmission sent to a node in maintenance
+	// mode, which appends nothing to any log. 409, nothing judged or written: the
 	// remedy is the fleet's return to normal mode.
 	CodeNotPublishing Code = "not_publishing"
 	// CodeReadmissionRefused is a readmission of a node below a trim floor it would
@@ -877,30 +877,16 @@ const (
 	// CodeReanchorFailed is a reanchor that stopped on a fault nothing in the
 	// transition told: 500, the detail saying how to learn where it stands.
 	CodeReanchorFailed Code = "reanchor_failed"
-	// CodeTargetRequired is a capacity change naming no stream or byte ceiling.
-	CodeTargetRequired Code = "target_required"
-	// CodeCapacityRefused is a capacity change the window refused. The detail
-	// carries the operation already open: "never opened" and "open and stuck" have
-	// opposite next steps.
-	CodeCapacityRefused Code = "capacity_refused"
-	// CodeCapacityFailed is a capacity gesture that stopped on a fault nothing in
-	// the operation told: 500, the detail saying how to learn where it stands.
-	CodeCapacityFailed Code = "capacity_failed"
-	// CodeMaintenanceUnreadable is a capacity window whose state could not be read.
-	// 503 with a Retry-After.
-	CodeMaintenanceUnreadable Code = "maintenance_unreadable"
 
 	// THE FLEET BROKER'S MEMBERSHIP: removing a voter the metadata group still
 	// counts. Each refusal sends an operator somewhere of its own and carries
-	// `detail` and `hint`; `crewlet fleet broker remove` and the dashboard's Nodes
-	// screen branch on them.
+	// `detail` and `hint`; the dashboard's Nodes screen branches on them.
 
-	// CodeVoterInvalid is a removal naming a voter by a spelling no node id or peer
-	// id has. 400.
+	// CodeVoterInvalid is a removal naming a voter by a spelling no peer id has. 400.
 	CodeVoterInvalid Code = "voter_invalid"
 	// CodeMemberLive is a removal of a member whose node holds a live presence lease
-	// as a member, or does not say what its broker is. 409: a running member removed
-	// rejoins as a voter at its next restart, so stop it first or force the removal.
+	// as a member, or does not say what its broker is. 409: a running member taken out
+	// stores and answers nothing until its next start, so stop it first or force this.
 	CodeMemberLive Code = "member_live"
 	// CodeRemovalOutcomeUnknown is a removal whose carrying member may have
 	// proposed it and gave no answer that settles it: silent, unbelievable, or
@@ -932,6 +918,12 @@ const (
 
 	// CodeNodeOrderInvalid is an order naming no node id, or a mode no node runs in. 400.
 	CodeNodeOrderInvalid Code = "node_order_invalid"
+	// CodeNodeUnknown is the removal of a node that the fleet never had. 404.
+	CodeNodeUnknown Code = "node_unknown"
+	// CodeNodeNotRemoved is a node to have back that nobody removed. 404.
+	CodeNodeNotRemoved Code = "node_not_removed"
+	// CodeNodeRemoved is a start or a restart of a node that somebody removed. 409: have it back first.
+	CodeNodeRemoved Code = "node_removed"
 	// CodeNodeNotRunning is an order for a node no process answers for. 404.
 	CodeNodeNotRunning Code = "node_not_running"
 	// CodeNodeStarting is an order for a node that hasn't started yet. 409.
@@ -958,9 +950,9 @@ const (
 	// CodeNodesAway is an order refused because another node takes no work now, one
 	// going at a time. 409: do what the hint says ends that, or force the node to go.
 	CodeNodesAway Code = "nodes_away"
-	// CodeNodeNeeded is a restart or a stop refused because the fleet's broker would lose
-	// its majority with the node, or messages that another copy lacks, and a stop because
-	// no other node has a role the company needs. 409: put right what the detail names, or
+	// CodeNodeNeeded is a restart, a stop or a removal refused because the fleet's broker would lose
+	// its majority with the node, or messages that another copy lacks, and a stop or a removal
+	// because no other node has a role the company needs. 409: put right what the detail names, or
 	// force the node to go where the body's `actions` offer that.
 	CodeNodeNeeded Code = "node_needed"
 	// CodeNodeLastCopies is a restart, or a change of a node's settings, refused because its broker no longer
@@ -1010,6 +1002,17 @@ const (
 	CodeNodeSettingsProcedure Code = "node_settings_procedure"
 	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
 	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
+	// CodeNodeSettingsFleet is a change for one node of what the whole fleet has one value of. 409.
+	CodeNodeSettingsFleet Code = "node_settings_fleet"
+
+	// WHAT THE WHOLE FLEET HAS ONE VALUE OF (PATCH /fleet/settings), refused with `detail` and `hint`.
+
+	// CodeFleetSettingsNode is a change for the whole fleet of what each node has one of its own of. 409.
+	CodeFleetSettingsNode Code = "fleet_settings_node"
+	// CodeFleetSettingsNeeded is a change that takes what a node that runs goes by: `nodes` says which. 409.
+	CodeFleetSettingsNeeded Code = "fleet_settings_needed"
+	// CodeFleetSettingsFailed is a change that failed otherwise. 500.
+	CodeFleetSettingsFailed Code = "fleet_settings_failed"
 
 	// CodeNodeUnread is a node that couldn't read what it was asked of itself, as its log. 503.
 	CodeNodeUnread Code = "node_unread"
@@ -1231,9 +1234,9 @@ const (
 	// one per keystroke is held to a few a second. 429 with a Retry-After; never a
 	// lockout.
 	CodeCheckBudget Code = "check_budget"
-	// CodeStepCheckBudget is a setup step's check (`POST
-	// /setup/integrations/{kind}/requirements/{field}/check`) refused by this
-	// node's budget, each one a call at the vendor. 429 with a Retry-After.
+	// CodeStepCheckBudget is a plan step's check asked again before its gap
+	// has passed (`POST /assistant/cards/{id}/plan/check`), each one a call at
+	// the vendor. 429 with a Retry-After.
 	CodeStepCheckBudget Code = "step_check_budget"
 	// CodeRateLimited is a comment on an artifact refused by this node's comment
 	// budget, the writer's own on the artifact or the artifact's. 429 with a
@@ -1338,6 +1341,13 @@ const (
 	// installed: its registry has none or didn't answer, or the package is no
 	// module this engine reads. The detail says which. 422.
 	CodeModuleUnusable Code = "module_unusable"
+	// CodeKnowledgeClosed is a page for a knowledge base that takes none from a folder: there
+	// is none, it is Doclet, or its connection isn't finished. The detail says which. 409.
+	CodeKnowledgeClosed Code = "knowledge_closed"
+	// CodeKnowledgeFailed is a step of an import that the app of the knowledge base, or its
+	// module, did not do. The detail has its words. 502, and 409 where the page itself stands
+	// in the way.
+	CodeKnowledgeFailed Code = "knowledge_failed"
 	// CodeNoHostLogin is a host login check of a model that signs in with no
 	// harness login. 422.
 	CodeNoHostLogin Code = "no_host_login"
@@ -1614,9 +1624,9 @@ var codes = map[Code]string{
 		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
-	CodeNotPublishing: "This node is in a capacity window and writes nothing " +
-		"to the logs, so nothing was judged or written. Run it again once the " +
-		"fleet is back in normal mode.",
+	CodeNotPublishing: "This node is in maintenance mode and writes nothing " +
+		"to the logs, so nothing was judged or written. Run it again once it " +
+		"is back in normal mode.",
 	CodeReadmissionRefused: "That node is too far behind to be counted again " +
 		"yet, so nothing was written. The detail gives the positions.",
 	CodeGateFailed: "The eviction or readmission was not judged, so nothing was " +
@@ -1628,18 +1638,9 @@ var codes = map[Code]string{
 		"why, what was committed and what to do.",
 	CodeReanchorFailed: "The reanchor stopped on an error, and this node's log " +
 		"says which. Read where the reanchor stands before running it again.",
-	CodeTargetRequired: "Name the stream and the byte ceiling to move it to. A " +
-		"target is fixed for the life of the operation, so neither has a default.",
-	CodeCapacityRefused: "The capacity change was refused. The detail says why, " +
-		"and names the operation already open when there is one.",
-	CodeCapacityFailed: "The capacity change stopped on an error, and this " +
-		"node's log says which. Read the maintenance status before going on.",
-	CodeMaintenanceUnreadable: "Couldn't read whether a capacity window is " +
-		"open just now. Ask again in a moment, and if it keeps failing, this " +
-		"node's log says why.",
 
 	CodeVoterInvalid: "That names no voter a removal could reach, so nothing " +
-		"changed. Name it by the node id or the peer id the broker listing shows.",
+		"changed. Name it by the peer id the broker listing shows.",
 	CodeMemberLive: "That member is still running, so it was not removed. The " +
 		"hint says what to do first.",
 	CodeRemovalOutcomeUnknown: "The member carrying the removal may have " +
@@ -1660,6 +1661,11 @@ var codes = map[Code]string{
 
 	CodeNodeOrderInvalid: "That order names no node, or a mode no node runs in, " +
 		"so nothing was asked of anything. The detail says which.",
+	CodeNodeUnknown: "The fleet has no node of that id, and knows of none that it had, so " +
+		"nothing was removed.",
+	CodeNodeNotRemoved: "Nobody removed that node, so there is nothing to have back.",
+	CodeNodeRemoved: "Somebody removed that node from the fleet, so it stays down until " +
+		"somebody has it back.",
 	CodeNodeNotRunning: "No process answers for that node, so there was nothing " +
 		"to tell. Read who is live from the fleet view.",
 	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
@@ -1713,6 +1719,14 @@ var codes = map[Code]string{
 		"nothing was changed. The detail says where its steps are.",
 	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
 		"its settings.",
+	CodeNodeSettingsFleet: "The whole fleet has one value of that, so it isn't changed on " +
+		"one node. Nothing was changed.",
+	CodeFleetSettingsNode: "Each node has its own value of that, so it isn't changed for " +
+		"the whole fleet. Nothing was changed.",
+	CodeFleetSettingsNeeded: "A node that runs relies on what this would take away, so " +
+		"nothing was changed. The detail says which.",
+	CodeFleetSettingsFailed: "The change failed, and this node's log says why. Read the " +
+		"fleet's settings before asking again.",
 
 	CodeNodeUnread: "That node couldn't read what it was asked of itself. The detail says why.",
 
@@ -1981,6 +1995,8 @@ var codes = map[Code]string{
 	CodeNoDeviceSignIn:          "This model can't sign in with a device code.",
 	CodeDeviceSignInUnavailable: "The harness didn't print a sign-in code in time. Try again.",
 	CodeModuleUnusable:          "This module can't be installed. The detail says why.",
+	CodeKnowledgeClosed:         "Nothing can be published to this company's knowledge base. The detail says why.",
+	CodeKnowledgeFailed:         "The company's knowledge base didn't do this. The detail says why.",
 	CodeNoHostLogin:             "This model signs in without a harness login, so there is none to check.",
 	CodeUnknownProvider:         "The model catalogue lists no provider by that name.",
 }

@@ -71,12 +71,13 @@
  */
 
 import { useState } from "react";
-import { Button, Callout, ConsequenceList, InlineCode, Input, Tag } from "@crewlethq/ui";
+import { Button, Callout, ConsequenceList, InlineCode, Input, Link, Tag } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { ServerGlyph } from "@crewlethq/icons/glyphs";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
 import { keepsOperation, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { RetentionGateDomain, RetentionGateResult } from "~/protocol/index.ts";
+import { href } from "~/app/router.tsx";
 import { engineWords } from "~/lib/refusal.ts";
 
 /**
@@ -377,7 +378,11 @@ export function GateDialog({
               <>
                 The trim stops waiting for <InlineCode close=",">{node}</InlineCode> so records it
                 never applied may be deleted. Evict a node once it has stopped: the engine refuses a
-                running one unless you force it.
+                running one unless you force it. If it won’t come back,{" "}
+                <Link href={href(["settings", "nodes", node])} size="inherit">
+                  remove it
+                </Link>{" "}
+                instead, which does this too.
               </>
             ) : (
               <>
@@ -710,15 +715,15 @@ function actionWords(
       }.`;
     case "reanchor":
       return `Run \`crewlet retention reanchor -stream ${stream}\`, then finish this.`;
-    case "set_capacity":
-      return `Run \`crewlet retention set-capacity\` for ${stream}, then finish this.`;
+    case "more_room":
+      return `Give ${stream} more room with \`crewlet fleet set\`, then finish this.`;
     case "restore":
       return "Restore the store and the stream from one backup.";
     case "wait":
       // KEYED ON THE REFUSAL, NEVER THE GESTURE: three refusals send `wait`
       // and each waits on something else. Either gesture refused
-      // `not_publishing` waits on the fleet's capacity window, which neither
-      // a lease nor a position says anything about.
+      // `not_publishing` waits for the node to run in normal mode, which
+      // neither a lease nor a position says anything about.
       switch (code) {
         case "eviction_refused":
           return "Wait until it shows as not live, then evict again.";

@@ -16,6 +16,7 @@ program:
   reads:
     - {post: https://api.meter.example.com/graphql, when: {json.operationName: [Usage, Members]}}
     - {post: "https://{company.region.host}.meter.example.com/v1/*/search"}
+    - {post: "https://{company.region.host}.meter.example.com/v1/meters/*:query"}
     - {put: https://api.meter.example.com/v1/preview, when: {query.dry_run: "true", form.mode: plan}}
     - {delete: https://api.meter.example.com/v1/projects/0, body: "{}"}
 
@@ -71,6 +72,7 @@ webhook:
       title: [fetched.note.title, note.id]
       text: fetched.note.text
       facts: {From: header.X-Meter-Region, Lines: "fetched.note.lines[0].count"}
+      commit: fetched.note.commit
 
 tools:
   usage:

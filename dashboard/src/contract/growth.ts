@@ -1,9 +1,8 @@
 /**
- * The marketing and growth integrations (Google Analytics, Search Console,
- * Google Ads, AdSense, AdMob, Google Play, Apple Ads and Meta Ads): the classes their tools are filed in, the vendor accounts and
- * connections a product reaches, the roles a vendor offers, a spending
- * product's caps, and the card a held spend, public or admin call carries
- * for the person who answers it (`internal/growth`, `internal/config`).
+ * What an app's agents spend, publish and administer: the classes their tools
+ * are filed in, the app's spending caps, and the card a held spend, public or
+ * admin call carries for the person who answers it (`internal/growth`,
+ * `internal/config`).
  *
  * MONEY IS INTEGER MICROS, as a decimal-integer string on the wire (one unit
  * of the account's currency is 1,000,000 micros; a string keeps an int64
@@ -16,11 +15,11 @@
  */
 
 /**
- * The class every growth tool is filed in (`growth.Class`): `read` and
+ * The class of what a tool does at an app (`growth.Class`): `read` and
  * `operate` run on the seat's level, `public`, `spend` and `admin` are held
  * for a person holding admin at a fresh step-up, and `never` is not offered.
  */
-export type GrowthClass = "read" | "operate" | "public" | "spend" | "admin" | "never";
+type GrowthClass = "read" | "operate" | "public" | "spend" | "admin" | "never";
 
 /**
  * What a held growth call asks a person to allow (`growth.Class.Act()`):
@@ -29,16 +28,9 @@ export type GrowthClass = "read" | "operate" | "public" | "spend" | "admin" | "n
  */
 export type GrowthAct = "spend" | "public_post" | "account_admin";
 
-/** A seat's level on a growth lane (`growth.Level`): absent reads `read`. */
-export type GrowthLevel = "read" | "operate" | "administer";
-
-/** Whether a vendor serves an account (`growth.AccountState`); spend tools refuse one that does not. */
-export type GrowthAccountState =
-  "serving" | "paused" | "suspended" | "closed" | "unapproved" | "unknown";
-
-/** One vendor account a connection reaches (`growth.Account`). */
-export interface GrowthAccount {
-  /** The integration's kind: `google_ads`, `meta_ads`. */
+/** The vendor account a held call acts on (`growth.Account`). */
+interface GrowthAccount {
+  /** The connection to the app. */
   product: string;
   /** The block's connection that reaches it, by its id; absent for a product with one connection. */
   connection?: string;
@@ -50,12 +42,6 @@ export interface GrowthAccount {
   currency?: string;
   /** The account's own IANA zone, in which its "today" is cut. */
   time_zone?: string;
-  /** The second identifier the vendor gives it beside its ID (an app's bundle ID). */
-  detail?: string;
-  /** Whether the vendor serves it; absent for an account the vendor gives no such state (an app). */
-  state?: GrowthAccountState;
-  /** The vendor roles the connection holds on it. */
-  roles?: string[];
 }
 
 /** An account an installed app bills for what agents spend, as the app lists it (`seataccess.SpendAccount`). */
@@ -65,40 +51,6 @@ export interface GrowthBilledAccount {
   name?: string;
   /** The account's ISO 4217 currency; absent where the app did not say. */
   currency?: string;
-}
-
-/** One company connection of a product (`growth.Connection`): an API user of an organization. */
-export interface GrowthConnection {
-  /** The connection's id in the document. */
-  id: string;
-  /** What the connection is, as the vendor names it: somebody's words. */
-  name: string;
-  /** Who Crewlet is at the vendor through it, public only: an email, a key's ID, a system user's name. */
-  identity: string;
-  /** Where the connection stands, in the engine's words. */
-  state: string;
-  /** The roles Crewlet holds through it, by id, read from the vendor; none where they are read at each call. */
-  roles_held: string[];
-  accounts: GrowthAccount[];
-  /** Whether the company narrows it to no named accounts, so it reaches whatever its credentials reach. */
-  open: boolean;
-}
-
-/**
- * A vendor role or permission level (`growth.RoleOffer`), in the vendor's own
- * name, with what it allows there and what Crewlet offers a seat through it.
- */
-export interface GrowthRoleOffer {
-  /** The vendor's own identifier for the role. */
-  id: string;
-  /** The role as the vendor's console names it: "Marketer", "Standard". */
-  name: string;
-  /** What the role allows at the vendor, in a sentence. */
-  note: string;
-  /** The classes of tool the role lets Crewlet call. */
-  classes: GrowthClass[];
-  /** The seat levels the role serves: none for a role Crewlet does not use. */
-  levels: GrowthLevel[];
 }
 
 /**
@@ -168,13 +120,13 @@ export interface GrowthCardMoney {
  */
 export interface GrowthCard {
   act: GrowthAct;
-  /** The integration's kind (`google_ads`, `meta_ads`), or the module a company installed. */
+  /** The connection to the app. */
   product: string;
-  /** What a person calls it: "Google Ads". */
+  /** What a person calls it: "Google Play". */
   app: string;
   /** The tool the agent called. */
   tool: string;
-  /** The whole call in one line, for a module's tool; empty for a growth product, whose acts are alike. */
+  /** The whole call in one line. */
   does: string;
   account: GrowthAccount;
   /** The acts, each shown whole: one for spend and admin, one to ten for public and for a module's tool. */
@@ -191,7 +143,7 @@ export interface GrowthCard {
   moved: boolean;
   /** How many other open asks change the same thing: allowing one voids the others. */
   other_open_asks: number;
-  /** The exact requests Allow once sends, for a module's tool; empty for a growth product, whose acts say it. */
+  /** The exact requests Allow once sends. */
   sends: GrowthCardRequest[];
   /** The files those requests have in them. */
   files: GrowthCardFile[];
@@ -226,6 +178,8 @@ export interface GrowthCardRequest {
   /** The headers the module writes itself, by name. */
   header: Record<string, string>;
   body: string;
+  /** Whether it is sent only where the others stop early, to throw away what they began. */
+  undo: boolean;
 }
 
 /**

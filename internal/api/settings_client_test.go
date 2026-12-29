@@ -16,7 +16,8 @@ import (
 func TestTheDashboardReadsExactlyTheSettingsTheEngineSends(t *testing.T) {
 	t.Parallel()
 	heldBothWays(t, "SettingsAnswer", reflect.TypeFor[queries.SettingsAnswer](), 1)
-	heldBothWays(t, "SettingRow", reflect.TypeFor[queries.SettingRow](), 8)
+	heldBothWays(t, "SettingRow", reflect.TypeFor[queries.SettingRow](), 9)
+	heldBothWays(t, "ChoiceOption", reflect.TypeFor[queries.ChoiceOption](), 2)
 	for _, tc := range []struct {
 		union  string
 		engine []string

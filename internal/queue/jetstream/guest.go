@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,13 +14,14 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // A GUEST is a server of this process that joins the fleet's cluster with this node's keys
 // and peers while the node's own member doesn't run: how a member that is about to start asks
-// what the others' copies hold ([JoinToAsk]), and how a node whose engine can't start reaches
-// what the fleet shares ([OpenGuest]). It runs no JetStream and holds nothing, so it can come
-// and go without the others noticing.
+// whether it may ([askToJoin]) and what the others' copies hold ([joinToAsk]), and how a node
+// whose engine can't start reaches what the fleet shares ([OpenGuest]). It runs no JetStream and
+// holds nothing, so it can come and go without the others noticing.
 
 // guestMark follows the node's own name in a guest's, and what the guest is there for follows
 // the mark. No node id has it (config.ValidNodeID), and none counts such a server as a peer
@@ -135,22 +137,86 @@ func byAddress(ctx context.Context, lookup func(context.Context, string) ([]stri
 	return out
 }
 
-// JoinToAsk joins the fleet's cluster as a guest of the member about to start, and connects to
-// its system account: the other members answer that account alone, and only over a route. What
-// it returns beside the connection leaves again.
-func JoinToAsk(ctx context.Context, cfg Config) (*nats.Conn, func(), error) {
-	guest, err := joinAsGuest(ctx, cfg, guestToAsk)
-	if err != nil {
-		return nil, nil, err
+const (
+	// joinAskFor bounds what a member asks before its server starts, the guest's start included, as long as it may ask
+	// about its short copies (internal/shortcopy). A fleet that runs answers within a fraction of a second. One that
+	// starts as a whole can't until most of it runs, so its later members wait this out once.
+	joinAskFor = 4 * time.Second
+
+	// listenWait bounds the look for a member that listens at all: a dial to one takes a round trip, and one to a
+	// machine that is off gets no answer.
+	listenWait = time.Second
+)
+
+// askToJoin asks the other members, as a guest of theirs, whether this one may join ([Config.MayJoin]), and answers the
+// guest for what else is to be asked: nil where nobody was asked, or none of them answered.
+func askToJoin(ctx context.Context, cfg Config) (*Coordination, error) {
+	if cfg.MayJoin == nil || !anyListens(ctx, cfg.ClusterURLs) {
+		return nil, nil
 	}
-	system, err := guest.auth.system.connect(guest.ns)
+	ctx, cancel := context.WithTimeout(ctx, joinAskFor)
+	defer cancel()
+	guest, err := guestOfMembers(ctx, cfg, guestToAsk)
 	if err != nil {
-		guest.shutdown()
+		logging.Get("queue.jetstream").Info("join_unasked", "server", cfg.ServerName, "error", err,
+			"detail", "no other member answered in time, as none can while too few of them run, so this one joins without having "+
+				"asked whether it may")
+		return nil, nil
+	}
+	if err = cfg.MayJoin(ctx, guest.js); err != nil {
+		guest.Close()
+		return nil, err
+	}
+	return guest, nil
+}
+
+// anyListens is whether any of peers takes a connection within listenWait.
+func anyListens(ctx context.Context, peers []string) bool {
+	ctx, cancel := context.WithTimeout(ctx, listenWait)
+	defer cancel()
+	takes := make(chan bool, len(peers))
+	for _, peer := range peers {
+		go func() {
+			at, err := url.Parse(strings.TrimSpace(peer))
+			if err != nil {
+				takes <- false // Which the member's own start refuses.
+				return
+			}
+			conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", at.Host)
+			if err == nil {
+				_ = conn.Close()
+			}
+			takes <- err == nil
+		}()
+	}
+	for range peers {
+		if <-takes {
+			return true
+		}
+	}
+	return false
+}
+
+// joinToAsk connects to a guest's system account: the other members answer that account alone, and only over a route. It
+// is guest's, or that of a new one where that is nil, which leaves again with what this returns beside the connection.
+func joinToAsk(ctx context.Context, cfg Config, guest *Coordination) (*nats.Conn, func(), error) {
+	leave := func() {}
+	if guest == nil {
+		own, err := joinAsGuest(ctx, cfg, guestToAsk)
+		if err != nil {
+			return nil, nil, err
+		}
+		guest = &Coordination{owned: own}
+		leave = guest.Close
+	}
+	system, err := guest.owned.auth.system.connect(guest.owned.ns)
+	if err != nil {
+		leave()
 		return nil, nil, err
 	}
 	return system, func() {
 		system.Close()
-		guest.shutdown()
+		leave()
 	}, nil
 }
 
@@ -174,7 +240,12 @@ func OpenGuest(ctx context.Context, cfg Config) (*Coordination, error) {
 	if len(cfg.ClusterURLs) == 0 {
 		return nil, ErrNoFleet
 	}
-	guest, err := joinAsGuest(ctx, cfg, guestToReach)
+	return guestOfMembers(ctx, cfg, guestToReach)
+}
+
+// guestOfMembers is a guest in the cluster, there for purpose, once a member answers it.
+func guestOfMembers(ctx context.Context, cfg Config, purpose string) (*Coordination, error) {
+	guest, err := joinAsGuest(ctx, cfg, purpose)
 	if err != nil {
 		return nil, fmt.Errorf("join the fleet's broker: %w", err)
 	}

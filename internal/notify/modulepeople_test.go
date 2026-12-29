@@ -2,6 +2,7 @@ package notify_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,6 +165,21 @@ func TestAnEventReachesWhoLeadsWhereItHappened(t *testing.T) {
 	}
 }
 
+// A LEAD IS TOLD OF WHAT NOBODY NEARER HAS, AND NOT DRAWN INTO IT: once it hands the thing
+// on, all that is done to it is another's to hear.
+func TestALeadDoesNotFollowWhatItIsToldOf(t *testing.T) {
+	t.Parallel()
+	o := company()
+	o.Units = []*org.Unit{{Name: "Web", Lead: "backend-engineer", Project: "web"}}
+	m := newModuleRigIn(t, o, append(commentFollows("false"),
+		"        - {agent: \"{company.triage}\", because: Nobody owns it, otherwise: true}\n", "")...)
+	woke, _ := m.send(t, issue(7, `[]`, `[]`))
+	wantWoken(t, "an issue nobody has", woke, "backend-engineer")
+	m.send(t, comment(7, "u-ana", "@lee, yours"))
+	woke, _ = m.send(t, comment(7, "u-x", "and this"))
+	wantWoken(t, "what comes after the lead handed it on", woke, "engineering-lead")
+}
+
 // A WAKE NAMES THE ITEM ITS EVENT IS ABOUT BY THE CONNECTION AND THE ID WHOLE: one cut
 // short, or that the end of a turn can't record, would be another item's or lost on the
 // way, so it is on none. Its key follows the connection's name, since Worklet may have a
@@ -227,4 +243,31 @@ func TestTheWidestItemOfAnAppFitsEveryRecord(t *testing.T) {
 	if !executorkeep.WorkItemWithin(widest.Ref()) {
 		t.Errorf("an end records no reference of %d bytes", len(widest.Ref()))
 	}
+}
+
+// A PERSON'S ISSUE IS NOBODY'S FOR THE LEAD TO PICK UP: whoever the company chose for what
+// nobody owns isn't woken for it, and is for that of a stranger, or of a person who may not
+// be reached.
+func TestAPersonsIssueIsNoOrphan(t *testing.T) {
+	t.Parallel()
+	o := knownAt("u-Dana")
+	m := newModuleRigIn(t, o)
+	const danas = `[{"id":"U-dana"}]`
+	woke, _ := m.send(t, issue(1, danas, `[]`))
+	wantWoken(t, "Dana's issue", woke)
+	woke, _ = m.send(t, issue(2, `[{"id":"u-outsider"}]`, `[]`))
+	wantWoken(t, "an outsider's issue", woke, "engineering-lead")
+
+	// An agent's id that no sync has signed in with is no person's.
+	if err := m.reg.Register("tracker", "u-old", "engineering-lead"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.reg.PeopleOn("tracker"); !slices.Equal(got, []string{"u-dana"}) {
+		t.Errorf("the people there are %q", got)
+	}
+
+	m.reg.ReconcileHumanContacts(o, env(nil), notify.StandingOf([]notify.Holder{
+		{Seat: "dana-founder", Stage: iam.StageSuspended}}))
+	woke, _ = m.send(t, issue(3, danas, `[]`))
+	wantWoken(t, "a suspended person's issue", woke, "engineering-lead")
 }

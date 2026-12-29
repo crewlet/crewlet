@@ -28,13 +28,13 @@ var (
 	formKeys = formNames(`
 		acceptedSuggestion advisorModel agentId answeredWithoutRequest apiBlockIndex apiError apiErrorCode
 		apiErrorParams apiErrorStatus apiErrorType attachment attributionAgent attributionMcpServer attributionMcpTool
-		attributionPlugin attributionSkill batchToolUses brief commandRun compactMetadata content cron cronKind cwd
-		dataFlowOn durationMs earlierMessages earlierMessagesSawNoMemory effort entrypoint error
+		attributionPlugin attributionSkill batchToolUses brief classifierBoundary commandRun compactMetadata content
+		cron cronKind cwd dataFlowOn durationMs earlierMessages earlierMessagesSawNoMemory effort entrypoint error
 		failedHookErrorIndexes failedResponseHadNoToolCall foldedUuids forkedFrom gitBranch hasOutput
 		hookAdditionalContext hookCount hookErrors hookInfos interruptedByShutdown interruptedBySystem
 		interruptedMessageId invokedSkill isApiErrorMessage isCompactSummary isMeta isSidechain isUnmetered isVirtual
 		isVisibleInTranscriptOnly joinedNoticeLengths joinedNoticeOwn joinedNoticeRunIds level logicalParentUuid
-		madeBy mcpCallNotReadOnly mcpMeta message messageCount noOpStreak origin parentUuid
+		madeBy mcpCallNotReadOnly mcpMeta message messageCount noOpStreak origin ownNote ownNoteText parentUuid
 		pendingBackgroundAgentCount perTurnEffort permissionDecision permissionMode preventedContinuation prompt
 		promptCacheRequested promptId promptSource queueOrigin queuePriority queueSkipAttachments
 		queueSkipSlashCommands queueTranscriptOnly quotaLimits refusedMessageId rendered renderedBesideToolResult

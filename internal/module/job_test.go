@@ -331,7 +331,7 @@ func TestAnEventTellsOfAChangeThatEnded(t *testing.T) {
 	for name, c := range map[string]struct {
 		job, was, is, want string
 	}{
-		"of nothing":               {owned, "tells: {change: {address: change.url, state: merged, at: change.merged_at}}", "tells: {}", `needs "change"`},
+		"of nothing":               {owned, "tells: {change: {address: change.url, state: merged, at: change.merged_at}}", "tells: {}", "tells nothing: write change or page"},
 		"without an address":       {owned, "address: change.url, ", "", `needs "address"`},
 		"without how it ended":     {owned, "state: merged, ", "", `needs "state"`},
 		"of a change that is open": {owned, "state: merged", "state: open", `choose "merged" or "closed"`},
@@ -339,6 +339,7 @@ func TestAnEventTellsOfAChangeThatEnded(t *testing.T) {
 		"of another app's code":    {"", merged, merged, "the module hosts no code: add jobs.code_host"},
 		"to somebody, without who acted": {owned, "tells: {change:", "for: {account: user}, about: change.id, tells: {change:",
 			`needs "by"`},
+		"of a commit, to nobody":   {owned, "tells: {change:", "commit: change.head, tells: {change:", "commit goes with for"},
 		"without telling anything": {owned, ", tells: {change: {address: change.url, state: merged, at: change.merged_at}}", "", `needs "for"`},
 	} {
 		t.Run(name, func(t *testing.T) {

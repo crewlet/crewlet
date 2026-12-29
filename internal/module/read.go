@@ -61,12 +61,14 @@ type reader struct {
 	problems []Problem
 
 	// file is the product's it reads, whose module's own reader is base. products are
-	// the names of its products that a module's own file has, and askedToo is that one of
-	// them has the program asked something.
-	file     string
-	base     *reader
-	products []named
-	askedToo bool
+	// the names of its products that a module's own file has, askedToo is that one of them
+	// has the program asked something, and peopleToo that one's events name the people whom
+	// the module knows.
+	file      string
+	base      *reader
+	products  []named
+	askedToo  bool
+	peopleToo bool
 
 	// values is every value a place can name, by whose it is ([reader.declareAll]).
 	values map[half]map[string]*held
@@ -106,6 +108,9 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// following are the events that say for how long whoever acted follows.
+	following []at
+
 	// headers are those of a message that the file reads, and fetched the places that read
 	// what the program looked up for one.
 	headers []string
@@ -116,16 +121,19 @@ type reader struct {
 	people at
 	spend  at
 
-	// jobs are the engine's that the app does, and chat and codeHost two of them. messages
+	// jobs are the engine's that the app does, and the three below are each one's. messages
 	// are where the events say where in the chat they stand, and threads what the chat does
 	// in a thread. told are the events that say something to the code host, and timeless
 	// those of them that don't say when.
-	jobs           []at
-	chat, codeHost at
-	messages       []at
-	threads        []at
-	told           []at
-	timeless       []at
+	jobs     []at
+	chat     at
+	codeHost at
+	tracker  at
+	messages []at
+	threads  []at
+	told     []at
+	timeless []at
+	written  []at
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
@@ -148,6 +156,10 @@ type reader struct {
 
 	// services are the labels that name the service a request is signed for.
 	services []service
+
+	// signings are where a person signs in, and levelScopes where a level needs more of it.
+	signings    []signing
+	levelScopes []at
 
 	// program is where the file has one, looksAs where it says whose accounts that sees
 	// with, asked each place that asks it something, and brought each value it brings.

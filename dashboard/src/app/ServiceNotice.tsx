@@ -44,12 +44,14 @@ import {
 import {
   awaitsRestart,
   chatVendorName,
+  knowledgeVendorName,
+  trackerVendorName,
   SERVICE_NAMES,
   useBackends,
   type OrgServices,
 } from "~/lib/services.ts";
 import { useHeldReading, useViewer } from "~/lib/viewer.ts";
-import type { ChatVendor } from "~/protocol/types.ts";
+import type { ServiceVendor } from "~/protocol/types.ts";
 import { closedBy, sectionOf, workspaceOf, workspaceRow, type Service } from "./nav.ts";
 import { href } from "./router.tsx";
 
@@ -80,23 +82,25 @@ const GLYPHS = {
 
 /**
  * The notice's heading: what the company runs in the service's place. A
- * vendor's chat is named from `vendor` (the `viewer` answer's, told to a reader
- * holding Chatlet), and called a vendor's to anybody else.
+ * vendor's app is named from `vendor` (the `viewer` answer's, told to a reader
+ * holding the service it stands in for), and called a vendor's to anybody else.
  */
 export function noticeTitle(
   service: Service,
   backends: OrgServices,
-  vendor: ChatVendor | null = null,
+  vendor: ServiceVendor | null = null,
 ): string {
   switch (service) {
     case "tracker":
-      return backends.tracker === "jira"
-        ? "Jira handles this company's work"
-        : "This company runs no work tracker";
+      if (backends.tracker === "none") return "This company runs no work tracker";
+      return `This company keeps its work in ${
+        backends.tracker === "jira" ? "Jira" : trackerVendorName(vendor)
+      }`;
     case "knowledge":
-      return backends.knowledge === "confluence"
-        ? "Confluence holds this company's knowledge"
-        : "This company runs no knowledge base";
+      if (backends.knowledge === "none") return "This company runs no knowledge base";
+      return `This company keeps its pages in ${
+        backends.knowledge === "confluence" ? "Confluence" : knowledgeVendorName(vendor)
+      }`;
     case "chat":
       return backends.chat === "vendor"
         ? `This company talks on ${chatVendorName(vendor)}`
@@ -140,7 +144,13 @@ export function noticeText(service: Service, path: readonly string[]): string {
 export function ServiceNotice({ service, path }: { service: Service; path: readonly string[] }) {
   const backends = useBackends();
   const held = useHeldReading();
-  const vendor = useViewer().chatVendor;
+  const viewer = useViewer();
+  const vendor = {
+    tracker: viewer.trackerVendor,
+    knowledge: viewer.knowledgeVendor,
+    chat: viewer.chatVendor,
+    code: null,
+  }[service];
   // THE ENGINE HAS SAID, or this would not be drawn (`App.tsx` gates on it);
   // a reading still missing draws nothing rather than a guess.
   if (!backends) return null;

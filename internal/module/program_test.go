@@ -21,7 +21,7 @@ func meter(t *testing.T, replace ...string) []byte {
 // engine, and that a program takes nothing else off the file.
 func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	d := mustParse(t, meter(t))
-	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 4 {
+	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 5 {
 		t.Fatalf("the program is %+v", d.Program)
 	}
 	usage, _ := d.Tool("usage")
@@ -63,9 +63,32 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if d.Program.AsAgents || !mustParse(t, meter(t, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n")).Program.AsAgents {
 		t.Error("a program looks as the agents where the file does not say so, or not where it does")
 	}
-	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil {
+	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil || d.Webhook.GivesUp != nil {
 		t.Errorf("a file without a program has %+v, and %q registers its webhook, whose vendor keeps %+v",
 			d.Program, d.Webhook.Register, d.Webhook.Missed)
+	}
+}
+
+// AN APP THAT STOPS SENDING IS ONE THE FILE TELLS OF, with how long it bears failures and
+// what a person does then, and it takes no program: nothing is asked of the app.
+func TestAWebhookSaysWhenItsAppGivesUp(t *testing.T) {
+	const steps = "    - Under **Webhooks**, add the address with this secret.\n"
+	with := func(says string) []byte { return tracker(t, steps, steps+"  gives_up: "+says+"\n") }
+	d := mustParse(t, with("{after: 36h, remedy: Open the webhook and press Enable.}"))
+	if g := d.Webhook.GivesUp; g == nil || *g != (GivesUp{After: 36 * time.Hour, Remedy: "Open the webhook and press Enable."}) {
+		t.Errorf("the app gives up %+v", g)
+	}
+	for says, want := range map[string]string{
+		"{remedy: Switch it on.}":                         `webhook.gives_up needs "after"`,
+		"{after: 1h}":                                     `webhook.gives_up needs "remedy"`,
+		"{after: 59m, remedy: Switch it on.}":             "webhook.gives_up.after must be between 1h0m0s and 168h0m0s",
+		"{after: 169h, remedy: Switch it on.}":            "webhook.gives_up.after must be between 1h0m0s and 168h0m0s",
+		"{after: 1h, remedy: \"Switch it on\\nagain.\"}":  "webhook.gives_up.remedy must be one line",
+		"{after: 1h, remedy: Switch it on., by: program}": "webhook.gives_up.by is not a key of the format here",
+	} {
+		if _, err := Parse(with(says)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("gives_up: %s is refused with %v, want %q", says, err, want)
+		}
 	}
 }
 
@@ -179,13 +202,16 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a word for a protocol": {[]string{"protocol: 1", "protocol: one"}, "program.protocol must be the protocol's number, 1"},
 		"no protocol at all":    {[]string{"protocol: 1", "protocol: 0"}, "program.protocol must be the protocol's number, 1"},
 		"an unknown key":        {[]string{"protocol: 1", "protocol: 1\n  hosts: []"}, "hosts is not a key of the format here"},
-		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 32 is the most"},
+		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 64 is the most"},
 
 		"no address":                 {[]string{first, "    - {when: {json.operationName: Usage}}\n"}, "needs an address under its method"},
 		"two addresses":              {[]string{"{post: https://api.meter.example.com/graphql,", "{post: https://api.meter.example.com/graphql, put: https://api.meter.example.com/graphql,"}, "is a second address"},
 		"a get":                      {[]string{"{post: https://api.meter.example.com/graphql", "{get: https://api.meter.example.com/graphql"}, "only reads already"},
 		"a query in the address":     {[]string{"https://api.meter.example.com/graphql, when", `"https://api.meter.example.com/graphql?a=1", when`}, "has a query"},
 		"half a part of the path":    {[]string{"/v1/*/search", "/v1/a*/search"}, "has a * beside other characters"},
+		"a verb before the *":        {[]string{"/v1/*/search", "/v1/search:*"}, "has a * beside other characters"},
+		"half a verb":                {[]string{"/v1/*/search", "/v1/*:se*"}, "has a * beside other characters"},
+		"a * with an empty verb":     {[]string{"/v1/*/search", "/v1/*:"}, "has a * beside other characters"},
 		"a host nobody listed":       {[]string{"https://api.meter.example.com/graphql", "https://elsewhere.example.com/graphql"}, "goes to elsewhere.example.com, which hosts does not list"},
 		"an agent's own answer":      {[]string{"https://api.meter.example.com/v1/preview, when", `"https://api.meter.example.com/v1/{agent.handle}", when`}, "{agent.handle}"},
 		"a test of a header":         {[]string{"query.dry_run", "header.X-Dry-Run"}, "header.X-Dry-Run, which is no place in a request"},
@@ -260,7 +286,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 
 		"looking as nobody known":     {[]string{"  protocol: 1\n", "  protocol: 1\n  looks_as: company\n"}, "program.looks_as is \"company\": choose"},
 		"looking as agents of nobody": {[]string{"  protocol: 1\n", looks, "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n", "", ownAuth, ""}, "program.looks_as is with accounts that nobody has"},
-		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check, for what an agent can be given and for the accounts to spend in, and it does none of these"},
+		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check, for what an agent can be given, for the accounts to spend in, for a tracker's projects and for the company's pages, and it does none of these"},
 		"looking for the levels too":  {[]string{"  protocol: 1\n", looks, token, token + "  access: {levels: program}\n"}, "program.looks_as can't be agents where the program lists the levels"},
 		"a yes of the company's":      {[]string{"  protocol: 1\n", looks, "    holds: {by: program}\n", ""}, "checks.project is made by the program or has its holds by it, and the other is a request of the company's"},
 		"a yes to the company's":      {[]string{"  protocol: 1\n", looks, byProgram, "    get: https://api.meter.example.com/v1/projects/{args.project}\n    fields: {state: state, used: used}\n"}, "checks.project is made by the program or has its holds by it"},
@@ -336,6 +362,12 @@ func TestARequestNobodyListedMayChangeSomething(t *testing.T) {
 		"two parts for the one":         {"POST", eu + "/v1/projects/7/search", "", true},
 		"no part for the one":           {"POST", eu + "/v1//search", "", true},
 		"a longer address":              {"POST", eu + "/v1/projects/search/7", "", true},
+		"any one with the verb":         {"POST", eu + "/v1/meters/7:query", "", false},
+		"another verb":                  {"POST", eu + "/v1/meters/7:delete", "", true},
+		"a verb behind another":         {"POST", eu + "/v1/meters/7:delete:query", "", true},
+		"no name before the verb":       {"POST", eu + "/v1/meters/:query", "", true},
+		"more behind the verb":          {"POST", eu + "/v1/meters/7:query/all", "", true},
+		"no verb":                       {"POST", eu + "/v1/meters/7", "", true},
 		"the other region":              {"POST", "https://us.meter.example.com/v1/projects/search", "", true},
 		"a listed query and form":       {"PUT", api + "/v1/preview?dry_run=true", "mode=plan", false},
 		"without the query":             {"PUT", api + "/v1/preview", "mode=plan", true},
@@ -410,6 +442,36 @@ func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
 	u, _ := url.Parse("https://meter.internal:8443/api")
 	if _, _, err := d.Reaches(u, func(string) (any, bool, error) { return nil, false, away }); !errors.Is(err, away) {
 		t.Errorf("a store that gives no answer reads as %v", err)
+	}
+}
+
+// TestADefaultIsTheAuthorsAddress holds that a setting's default is no address a person
+// of the company gave, however it is written there, and that any other answer is.
+func TestADefaultIsTheAuthorsAddress(t *testing.T) {
+	d := mustParse(t, meter(t, "own server, optional: true}", "own server, default: \"https://site.example.com/meter\"}"))
+	own := d.Hosts[slices.IndexFunc(d.Hosts, func(h Host) bool { return h.String() == "{company.own}" })]
+	for answer, theirs := range map[string]bool{
+		"": false, "https://site.example.com/meter": false, "https://Site.example.com/meter/": false,
+		"https://site.internal/meter": true, "http://site.example.com/meter": true, "https://site.example.com:8443/meter": true,
+	} {
+		values := company(d, map[string]any{"company.own": answer})
+		if got, err := d.Theirs(own.Template, values); err != nil || got != theirs {
+			t.Errorf("the answer %q is theirs: %v, %v; want %v", answer, got, err, theirs)
+		}
+		address, err := own.Base(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(address + "/api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reaches, given, err := d.Reaches(u, values); err != nil || !reaches || given != theirs {
+			t.Errorf("%s: reaches %v, given %v, %v; want given %v", u, reaches, given, err, theirs)
+		}
+	}
+	if _, err := d.Theirs(own.Template, company(d, map[string]any{"company.own": "site"})); err == nil {
+		t.Error("an answer that is no address is somebody's")
 	}
 }
 

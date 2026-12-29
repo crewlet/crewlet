@@ -140,7 +140,7 @@ func (f *fact) offered(what string, asked []wiretest.Asked, stated []string, web
 			look = "the profile's own list of the tools a call has"
 		}
 		f.broke("%s, was offered %s, which its profile's host_tools does not name: switch it off (look in %s), or where "+
-			"nothing removes it and it reaches nothing of the engine host's, name it there as a leftover",
+			"it reaches nothing of the engine host's, name it there as a leftover",
 			what, strings.Join(slices.Compact(more), ", "), look)
 	}
 	if web == harnessprofile.WebToolsAllowed && len(webTools) > 0 &&

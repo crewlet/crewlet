@@ -2,7 +2,6 @@ package webhooks_test
 
 import (
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,35 +93,5 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		if !strings.Contains(err.Error(), "Options."+field) {
 			t.Errorf("the refusal does not name Options.%s: %v", field, err)
 		}
-	}
-}
-
-func TestTheOAuthLandingIsReachableBeforeAnythingIsConfigured(t *testing.T) {
-	t.Parallel()
-	// It holds no secret and touches no dependency, so it is the one route
-	// that must work on a node with no active revision and no secret set:
-	// an operator reaches it mid-install, before anything else is
-	// configured.
-	e := newEdge(t, func(o *webhooks.Options) {
-		o.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
-		o.Configured = func() bool { return false }
-	})
-	mux := e.mux
-
-	// A PERSON'S ARRIVAL carries no state, because they pressed Install to
-	// Workspace on the app's own settings page: the manual path the setup
-	// dialog walks them through. The thing they need is the bot token on
-	// the page they just left.
-	req := httptest.NewRequest(http.MethodGet, "/webhooks/slack-oauth?code=abc", nil)
-	res := httptest.NewRecorder()
-	mux.ServeHTTP(res, req)
-	if res.Code != http.StatusOK {
-		t.Fatalf("a manual install landed on %d", res.Code)
-	}
-	body, _ := io.ReadAll(res.Body)
-	page := string(body)
-	if !strings.Contains(page, "Bot User OAuth Token") ||
-		!strings.Contains(page, "OAuth &amp; Permissions") {
-		t.Errorf("the page does not say where the token is:\n%s", page)
 	}
 }

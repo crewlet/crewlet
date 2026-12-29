@@ -39,7 +39,7 @@ func (p *countingPass) Run(context.Context, setup.PassInput) ([]integration.Find
 // pass never runs, having no document to converge.
 func TestTheLoopConvergesNothingWithoutACompany(t *testing.T) {
 	t.Parallel()
-	pass := &countingPass{kind: integration.KindJira}
+	pass := &countingPass{kind: "desk"}
 	c := &passConverger{pass: pass, engine: &Engine{}}
 
 	findings, err := c.Reconcile(t.Context())
@@ -61,7 +61,7 @@ func TestTheLoopConvergesNothingWithoutACompany(t *testing.T) {
 // in with nothing sealed.
 func TestAPassWithNoSinkToSealIntoIsAFault(t *testing.T) {
 	t.Parallel()
-	pass := &countingPass{kind: integration.KindJira}
+	pass := &countingPass{kind: "desk"}
 	e := &Engine{}
 	e.epoch.current.Store(&Company{})
 	c := &passConverger{pass: pass, engine: e}
@@ -97,7 +97,7 @@ func (p *capturingPass) Run(_ context.Context, in setup.PassInput) ([]integratio
 // which only the engine knows.
 func TestTheLoopHandsAPassTheVendorsAddressAndItsKey(t *testing.T) {
 	t.Parallel()
-	pass := &capturingPass{kind: integration.KindJira}
+	pass := &capturingPass{kind: "desk"}
 	e := sealingNode(t)
 	e.epoch.current.Store(&Company{Config: &config.Company{}})
 	e.webhookBase, e.webhookBaseKey = "https://hooks.example.com", "api.public.external_url"
@@ -118,16 +118,19 @@ func TestTheLoopHandsAPassTheVendorsAddressAndItsKey(t *testing.T) {
 // row the loop writes.
 func TestTheConvergerReportsThePassesKind(t *testing.T) {
 	t.Parallel()
-	c := &passConverger{pass: &countingPass{kind: integration.KindJira}, engine: &Engine{}}
-	if got := c.Kind(); got != integration.KindJira {
-		t.Errorf("Kind() = %q, want %q", got, integration.KindJira)
+	c := &passConverger{pass: &countingPass{kind: "desk"}, engine: &Engine{}}
+	if got := c.Kind(); got != "desk" {
+		t.Errorf("Kind() = %q, want %q", got, "desk")
 	}
 }
 
 // WHICH SURFACES A PASS CONVERGES IS A PROPERTY OF THE BUILD, answered on a
 // node with no coordination store as on any other: the roll-up reads it to
-// tell a surface awaiting its first report from one that will never get one.
-// Every surface has a pass.
+// tell a surface awaiting its first report from the Forge relay, which never
+// gets one.
+//
+// EVERY SURFACE HAS A PASS, and has to: the loop knows a surface by its pass,
+// so a disconnect asked for one without would never be carried out.
 func TestConvergesIsTheBuildsPassList(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}

@@ -203,9 +203,9 @@ func TestARefusedReservationIsNotReadBack(t *testing.T) {
 
 // A LONE BROKER'S GROWTH BUDGET IS EXACTLY THE ROOM IT HOLDS AN UPDATE TO.
 //
-// The capacity verb refuses a raise past it before a window opens, so a figure
-// that understated the room would refuse raises the broker grants, and one that
-// overstated it would let through the refusal the check exists to catch. Both
+// Whoever asks for a larger log is told where it goes past this, so a figure
+// that understated the room would warn of a raise the broker grants, and one
+// that overstated it would keep the refusal that comes to itself. Both
 // directions are the broker's own answer here, one byte apart.
 func TestAGrowthBudgetIsTheRoomAnUpdateIsHeldTo(t *testing.T) {
 	t.Parallel()
@@ -214,23 +214,19 @@ func TestAGrowthBudgetIsTheRoomAnUpdateIsHeldTo(t *testing.T) {
 	if err := q.EnsureDomainStream(t.Context(), budgetLog("GROW", ceiling)); err != nil {
 		t.Fatalf("EnsureDomainStream: %v", err)
 	}
-	room, err := q.GrowthBudget(t.Context())
+	room, err := q.GrowthBudget(t.Context(), 1)
 	if err != nil {
 		t.Fatalf("GrowthBudget: %v", err)
 	}
 	if room.Source != BudgetServerStore || room.Available() <= 0 {
 		t.Fatalf("a lone file-store broker's growth budget = %+v, want its own stated room", room)
 	}
-	grow, err := q.DomainLog(t.Context(), "GROW")
-	if err != nil {
-		t.Fatalf("DomainLog: %v", err)
-	}
-	err = grow.SetMaxBytes(t.Context(), uint64(ceiling+room.Available()+1))
-	if !jsprovision.OutOfCapacity(err) {
+	err = q.SetStreamSize(t.Context(), "GROW", uint64(ceiling+room.Available()+1), false)
+	if !errors.Is(err, ErrInsufficientStorage) || !jsprovision.OutOfCapacity(err) {
 		t.Fatalf("a raise one byte past the stated room returned %v, want the "+
 			"broker's refusal: the budget understates what it grants", err)
 	}
-	if err := grow.SetMaxBytes(t.Context(), uint64(ceiling+room.Available())); err != nil {
+	if err := q.SetStreamSize(t.Context(), "GROW", uint64(ceiling+room.Available()), false); err != nil {
 		t.Fatalf("a raise of exactly the stated room was refused, so the budget "+
 			"overstates it: %v", err)
 	}

@@ -55,6 +55,14 @@ type prepared struct {
 	account string
 	spends  string // [For.spends]
 
+	// timed says that what signs it holds this server's time, which its vendor compares
+	// with its own ([Caller.compare]).
+	timed bool
+
+	// ofBase says that all of what proves who asks is the credential of the connection
+	// that this one rests on, so a no to that is one to theirs ([Error.OfBase]).
+	ofBase bool
+
 	// passed says that a program reads the answer itself, and room is asked for that
 	// as it comes in ([Passed.Room]).
 	passed bool
@@ -65,6 +73,9 @@ type prepared struct {
 	// caller whose place that is: a product's request may carry its base's.
 	secrets []string
 	fetched map[fetchedAt]fetch
+
+	// tokens are those of a person's sign-in in it, by whose that is.
+	tokens map[*Caller]signed
 }
 
 type fetchedAt struct {
@@ -72,11 +83,20 @@ type fetchedAt struct {
 	place string
 }
 
-// forget drops what was fetched for p, which its vendor refused, where that is still held.
-func (p *prepared) forget() {
+// forget drops what p went out with and its vendor refused, where that is still held, and
+// reports whether there may be another for the next try.
+func (p *prepared) forget(ctx context.Context) bool {
+	another := len(p.fetched) > 0
 	for at, f := range p.fetched {
 		at.by.fetches.drop(f)
 	}
+	for _, t := range p.tokens {
+		if t.refused != nil {
+			t.refused(ctx, t.text)
+			another = true
+		}
+	}
+	return another
 }
 
 // secret marks v, and the form a query gives it, as not to come back.
@@ -123,6 +143,10 @@ type Drawn struct {
 	// and not only words like those, is for Files to say.
 	Body  string
 	Files []Placed `json:",omitempty"`
+
+	// Blanks are the ids in it that an earlier request brings, which stand in the address and
+	// the body as their names in braces.
+	Blanks []Blank `json:",omitempty"`
 }
 
 // Draw fills r as [Caller.Send] does, and sends nothing.
@@ -155,7 +179,6 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module.Auth) (*prepared, error) {
 	p := &prepared{
 		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), spends: to.spends, header: http.Header{},
-		given: !strings.HasPrefix(r.URL.String(), "https://"),
 	}
 	values := c.values(ctx, p, to)
 	address, err := r.URL.Address(values)
@@ -164,6 +187,9 @@ func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module
 	}
 	if p.to, err = url.Parse(address); err != nil {
 		return nil, fmt.Errorf("the address: %w", bare(err))
+	}
+	if p.given, err = c.def.Theirs(r.URL, values); err != nil {
+		return nil, fmt.Errorf("the address: %w", err)
 	}
 
 	query, form := url.Values{}, url.Values{}
@@ -290,6 +316,10 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	if p == nil {
 		p = &prepared{}
 	}
+	if c.signsIn(place) {
+		token, ok, err := c.signedIn(ctx, p, place)
+		return token, ok, err
+	}
 	if i, all, part := c.def.Issued(place); i != nil {
 		text, err := c.credential(ctx, p, For{Agent: agent, brought: to.brought}, all, i)
 		if err != nil {
@@ -334,6 +364,22 @@ func ofBase(err error) error {
 	return err
 }
 
+// signsAsBase reports whether every secret in a is the base's. A name or an address of this
+// connection's own beside them proves nothing.
+func (c *Caller) signsAsBase(a *module.Auth) bool {
+	of := false
+	for _, place := range a.Places() {
+		switch {
+		case !c.def.Secret(place):
+		case !strings.HasPrefix(place, "base."):
+			return false
+		default:
+			of = true
+		}
+	}
+	return of
+}
+
 // credential is all of what i brings for a place of p's request, AND THE SAME FOR
 // EVERY PLACE THAT NAMES ITS PARTS: another fetch may be done between two of them.
 func (c *Caller) credential(ctx context.Context, p *prepared, to For, place string, i *module.Issued) (string, error) {
@@ -355,6 +401,7 @@ func (c *Caller) credential(ctx context.Context, p *prepared, to For, place stri
 // sign adds what a says to the request, and query to its address, and answers its JSON
 // body. A signature over the whole comes after everything else ([Caller.finish]).
 func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, form url.Values, body any) (any, error) {
+	p.ofBase = c.signsAsBase(a)
 	made := map[string]string{}
 	signed := module.Values(func(place string) (any, bool, error) {
 		if made[place] == "" {
@@ -500,6 +547,7 @@ func (c *Caller) hash(h *module.HMAC, p *prepared, values module.Values) (string
 
 // token signs one request's own token.
 func (c *Caller) token(j *module.JWT, p *prepared, values module.Values) (string, error) {
+	p.timed = true
 	from := c.now().Add(-min(backdate, j.Lasts/4))
 	claims := jwt.MapClaims{"iat": from.Unix(), "exp": from.Add(j.Lasts).Unix()}
 	kid := ""

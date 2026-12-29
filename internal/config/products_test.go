@@ -124,6 +124,55 @@ func TestAProductIsHeldToWhatItRestsOn(t *testing.T) {
 	}
 }
 
+// A PRODUCT NOBODY CONNECTED IS FOUND BY ITS NAME, on the one connection it can rest on. Where
+// there are several a person says which, and a name that means something else keeps its own.
+//
+// Mutations: take the first of several; offer one that is connected under another name; let a
+// product have an installed module's name.
+func TestAProductIsFoundByItsName(t *testing.T) {
+	t.Parallel()
+	const suite, eu = "  suite: {settings: {account: acme}}\n", "  suite_eu: {module: suite, settings: {account: acme-eu}}\n"
+	for name, tc := range map[string]struct {
+		rest    string
+		offered []string
+		at      []string // what suite_ads can rest on
+	}{
+		"its module isn't connected":    {"", nil, nil},
+		"at its module":                 {suite, []string{"suite_mail", "suite_ads"}, []string{"suite"}},
+		"under the module's other name": {eu, []string{"suite_mail", "suite_ads"}, []string{"suite_eu"}},
+		"at either of two":              {suite + eu, nil, []string{"suite", "suite_eu"}},
+		"at the one that has none yet":  {suite + eu + "  ads: {base: suite, product: suite_ads}\n", []string{"suite_ads"}, []string{"suite_eu"}},
+		"connected":                     {suite + "  suite_ads: {base: suite}\n", []string{"suite_mail"}, nil},
+		"connected as something else":   {suite + "  ads: {base: suite, product: suite_ads}\n", []string{"suite_mail"}, nil},
+	} {
+		rest := ""
+		if tc.rest != "" {
+			rest = "integrations:\n" + tc.rest
+		}
+		c := acmeSuite(t, rest)
+		if got := c.Offered(); !slices.Equal(got, tc.offered) {
+			t.Errorf("%s: it offers %q, want %q", name, got, tc.offered)
+		}
+		if got := c.Offering("suite_ads"); !slices.Equal(got, tc.at) {
+			t.Errorf("%s: suite_ads can rest on %q, want %q", name, got, tc.at)
+		}
+		for _, product := range tc.offered {
+			conn, made := c.Connection(product)
+			if of := c.ConnectionOf(product); made || !slices.Equal(c.Offering(product), []string{conn.Base}) || of != (module.Ref{Installed: "suite", Product: product}) {
+				t.Errorf("%s: %s would be %+v, to %+v (made: %v)", name, product, conn, of, made)
+			}
+			if err := c.CanConnect(product, conn); err != nil {
+				t.Errorf("%s: %s is offered and can't be made: %v", name, product, err)
+			}
+		}
+	}
+	taken := acmeSuite(t, "integrations:\n"+suite)
+	taken.Modules["suite_ads"] = taken.Modules["desk"]
+	if conn, _ := taken.Connection("suite_ads"); conn.Base != "" || !slices.Equal(taken.Offered(), []string{"suite_mail"}) {
+		t.Errorf("under an installed module's name it is %+v, of %q", conn, taken.Offered())
+	}
+}
+
 // A NEW VERSION IS FITTED TO THE PRODUCTS TOO: what it asks at one of them is asked for,
 // and an answer it no longer takes there goes.
 func TestAnUpdateIsFittedToTheProducts(t *testing.T) {
@@ -145,5 +194,83 @@ func TestAnUpdateIsFittedToTheProducts(t *testing.T) {
 	}
 	if got := at(needed); !slices.Equal(got, []string{"integrations.suite_mail.settings.host"}) {
 		t.Errorf("answers it asks for: %q", got)
+	}
+}
+
+// A PERSON HAS ONE ACCOUNT AT A MODULE AND ITS PRODUCTS, written at the connection to the
+// module, for each product that says nothing of people itself: a product is no place for
+// it.
+//
+// Mutation: take the product's own account.
+func TestAPersonsAccountAtAModuleIsItsProductsToo(t *testing.T) {
+	t.Parallel()
+	const people = "program:\n  protocol: 1\npeople:\n  label: Acme ID\n  shape: {pattern: \"u-[a-z]+\", says: begins with u-}\n  mention: \"@{id}\"\n"
+	file := strings.Replace(moduletest.Suite(), "program:\n  protocol: 1\n", people, 1)
+	of := func(contact string) *config.Company {
+		t.Helper()
+		c := withModules(t, "  suite: {source: ghcr.io/acme/crewlet-suite, version: 1.0.0, digest: \""+moduletest.Digest+"\"}\n"+
+			suiteAndProducts+"  - {name: Jane, handle: jane, kind: human, contact: "+contact+"}\n")
+		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	nobody := of("{}")
+	for name, tc := range map[string]struct {
+		contact string
+		at      []string
+		says    string
+		known   []string
+	}{
+		"at the module":                       {"{accounts: {suite: u-jane}}", nil, "", []string{"suite=u-jane", "suite_ads=u-jane", "suite_mail=u-jane"}},
+		"at another connection to the module": {"{accounts: {suite_eu: u-jane}}", nil, "", []string{"suite_eu=u-jane", "ads_eu=u-jane"}},
+		"at a product": {"{accounts: {ads_eu: u-jane}}", []string{"roles[1].contact.accounts.ads_eu"},
+			"Acme Ads knows people by their account at suite_eu. Write it there", nil},
+		"no account of the module's": {"{accounts: {suite: jane}}", []string{"roles[1].contact.accounts.suite"}, `"jane" is no Acme ID: begins with u-`,
+			[]string{"suite=jane", "suite_ads=jane", "suite_mail=jane"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := of(tc.contact)
+			err := c.ValidateChange(nobody)
+			if got := moduleFaults(err); !slices.Equal(got, tc.at) || tc.says != "" && !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("refused at %q (%v), want %q and %q", got, err, tc.at, tc.says)
+			}
+			o, err := c.Organization()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var known []string
+			for _, id := range o.Roles[1].Contact.Identities() {
+				known = append(known, string(id.Transport)+"="+id.ExternalID)
+			}
+			if !slices.Equal(known, tc.known) {
+				t.Errorf("Jane is known as %q, want %q", known, tc.known)
+			}
+		})
+	}
+}
+
+// WHO CAN'T BE REACHED ON A CHAT THAT IS A PRODUCT is judged, and told, by the account at
+// its module.
+//
+// Mutation: ask for an account under the chat's own name.
+func TestAProductThatIsTheChatReachesPeopleByTheirAccountAtItsModule(t *testing.T) {
+	t.Parallel()
+	for contact, want := range map[string]string{"{}": "Add a `accounts.acme` to its `contact`", "{accounts: {acme: u-jane}}": ""} {
+		c := withModules(t, "  acme: {source: ghcr.io/acme/crewlet-acme, version: 1.0.0, digest: \""+moduletest.Digest+"\"}\n"+
+			"integrations: {acme: {}, lounge: {base: acme}}\nroles: [{name: Jane, handle: jane, kind: human, contact: "+contact+"}]\n")
+		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.LoungeOfAcme()}); err != nil {
+			t.Fatal(err)
+		}
+		var told []string
+		for _, w := range c.AdvisoryWarnings() {
+			if w.Seat == "jane" {
+				told = append(told, w.Message)
+			}
+		}
+		if want == "" && len(told) > 0 || want != "" && (len(told) != 1 || !strings.Contains(told[0], want)) {
+			t.Errorf("with the contact %s Jane is told of %q, want %q", contact, told, want)
+		}
 	}
 }

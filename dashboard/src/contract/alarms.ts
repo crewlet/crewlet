@@ -11,8 +11,8 @@ export const NOTICE_AFTER_MINUTES = 30;
 export const CLOSES_AFTER_MINUTES = 30;
 
 /**
- * The kind of the alarm over a node that nothing comes from, which may never come back.
+ * The kind of the alarm over a node's file that gives what the whole fleet has one value of.
  *
- * HELD AGAINST `internal/statelog` by `TestTheDashboardKnowsTheAlarmOfANodeThatIsGone`.
+ * HELD AGAINST `internal/statelog` by `TestTheDashboardKnowsTheAlarmItActsOn`.
  */
-export const NODE_GONE_ALARM = "node_gone";
+export const FLEET_SETTING_NOT_SET_ALARM = "fleet_setting_not_set";

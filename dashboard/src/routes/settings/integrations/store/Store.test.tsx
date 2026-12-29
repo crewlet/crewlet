@@ -52,6 +52,7 @@ const NOTHING: ModuleAsks = {
   ends: false,
   runs: [],
   trips: [],
+  sign_in: null,
   spend: null,
   jobs: [],
   products: [],
@@ -85,13 +86,14 @@ const ASKS: ModuleAsks = {
   ends: true,
   runs: [{ name: "anchor", label: "Setup script" }],
   trips: [{ name: "install", label: "Install at Stripe" }],
+  sign_in: { label: "Sign in with Stripe", hint: [], scopes: ["read_only", "refunds.write"] },
   spend: {
     label: "Balance",
     hint: [],
     example: "",
     note: "Stripe may pay out more on a Monday.",
   },
-  jobs: ["chat", "chat_thread", "code_host", "code_files"],
+  jobs: ["chat", "chat_thread", "code_host", "code_files", "tracker", "knowledge"],
   products: [
     {
       name: "stripe_tax",
@@ -236,11 +238,11 @@ test("the store lists the engine's own and other people's, who made them named",
   await open(STORE);
   const stripe = (await screen.findByRole("link", { name: "Stripe" })).closest("li")!;
   expect(stripe.textContent).toContain("by acme");
-  expect(screen.getByRole("link", { name: "Slack" }).getAttribute("href")).toBe(
-    "#/company/integrations/slack",
+  expect(screen.getByRole("link", { name: "Jira" }).getAttribute("href")).toBe(
+    "#/company/integrations/jira",
   );
   fireEvent.click(screen.getByRole("radio", { name: "Payments" }));
-  expect(screen.queryByRole("link", { name: "Slack" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Jira" })).toBeNull();
   expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
 });
 
@@ -304,6 +306,9 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Ask Crewlet may work on these sites in your browser, once you start it.",
     "stripe-docs",
     "Stripe key, one for the company",
+    "Has one of you sign in for the company",
+    "Sign in with Stripe",
+    "It allows read_only, refunds.write",
     "Stripe user ID",
     "Your agents name them there as @{id}",
     "STRIPE_KEY",
@@ -325,6 +330,8 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "within the two caps you set for each account",
     "Stripe may pay out more on a Monday.",
     "Answers for your company's code",
+    "Can keep your company's work",
+    "Can hold your company's pages",
     "Once you connect Stripe Tax",
     "tax.stripe.example.com",
     "Look a rate up.",
@@ -378,7 +385,7 @@ test("an update asks only for what the installed version didn't", async () => {
           { name: "contents", label: "Contents" },
           { name: "issues", label: "Issues" },
         ],
-        jobs: ["chat", "chat_thread", "code_host", "code_files"],
+        jobs: ["chat", "chat_thread", "code_host", "code_files", "tracker", "knowledge"],
         products: ASKS.products,
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
@@ -396,6 +403,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also becomes your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
+  expect(asked.textContent).toContain("Also can keep your company's work");
   expect(asked.textContent).toContain(
     "Also adds to your atlasWhat your repositories' deploy and dependency files say",
   );
@@ -548,7 +556,7 @@ test("without the store, what is installed and what comes with Crewlet stand", a
   });
   expect(await screen.findByText("The store can't be reached")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Slack" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Jira" })).toBeTruthy();
   const list = screen.getByRole("navigation", { name: "Integrations" });
   expect(
     within(list)

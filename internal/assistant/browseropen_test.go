@@ -101,7 +101,7 @@ func TestBrowserOpenIsOfferedOnlyFromTheDesktopAppAndNeverOnABoundTurn(t *testin
 	if offeredAt(b, before, catalog.BrowserOpenTool) {
 		t.Error("a turn a plan step's press bound was offered browser_open from the desktop app")
 	}
-	resumeBrowser(t, b, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: metaUsersURL}, nil)
+	resumeBrowser(t, b, accepted.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: cloudKeysURL}, nil)
 	if offeredAt(b, len(b.Model.Requests())-1, catalog.BrowserOpenTool) {
 		t.Error("a resumed turn a plan step's press bound was offered browser_open")
 	}

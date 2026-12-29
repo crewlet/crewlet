@@ -283,7 +283,7 @@ func rosterHead(report *org.Role) string {
 // rosterProfile is the ladder's first rung: the head line plus what a lead
 // reasons over when choosing who gets work. Contact identities render
 // generically from the seat's resolved identities, unresolved ${VAR}s omitted
-// (a literal "${SLACK_ID}" is a mention that never matches an account). A seat
+// (a literal "${JANE_ID}" is a mention that never matches an account). A seat
 // whose identities the directory withholds renders none ([Seat.Withheld]); on
 // the engine's own chat a person is also reachable by handle ([Seat.Chatlet]).
 func rosterProfile(s Seat, report *org.Role) []string {
@@ -454,6 +454,18 @@ func BuildPoliciesSection(s Seat) []string {
 		parts = append(parts, "- "+inline(policy))
 	}
 	return parts
+}
+
+// CompanyWords is what the company's settings tell a seat in its prompt, its
+// colleagues left out: what it is there for, and by which rules. An email that it
+// writes may rest on them, and no tool's answer holds them (internal/agent/builtin).
+func CompanyWords(s Seat) string {
+	if !s.ok() {
+		return ""
+	}
+	return strings.TrimSpace(strings.Join(slices.Concat([]string{s.Role.Goal}, BuildOrgMissionVisionSection(s),
+		buildBackgroundSection(s), buildResponsibilitiesSection(s), buildGuidelinesSection(s),
+		BuildUnitContextSection(s), BuildPoliciesSection(s)), "\n"))
 }
 
 // isLineBreak reports whether r ends a line: a line feed, a carriage return,

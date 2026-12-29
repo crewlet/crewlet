@@ -21,7 +21,7 @@ import (
 // record, and an answer short of one node, or of all of one class, would let a
 // writer past a node that can't read it.
 //
-// Mutation: skip a record of any of the three classes that does not decode.
+// Mutation: skip a record of any of the classes that does not decode.
 func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -30,19 +30,20 @@ func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 		Domains: map[string]coord.DomainPosition{}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{coord.PositionKey("node-2"), coord.CaptureStampKey("node-2"),
-		coord.RetirementKey("node-2")} {
+	every := coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Admissions: true, Removals: true}
+	for _, key := range []string{coord.PositionKey("node-2"), coord.ClockKey("node-2"), coord.CaptureStampKey("node-2"),
+		coord.AdmissionKey("node-2"), coord.NodeRemovalKey("node-2")} {
 		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
 			t.Fatal(err)
 		}
-		if nodes, err := store.NodeRecords(ctx); err == nil || !strings.Contains(err.Error(), key) {
+		if nodes, err := store.NodeRecords(ctx, every); err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("with %s unreadable the listing answers %+v, %v, want an error that names the key", key, nodes, err)
 		}
 		if err := store.positions.Delete(ctx, key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if nodes, err := store.NodeRecords(ctx); err != nil || len(nodes.Positions) != 1 {
+	if nodes, err := store.NodeRecords(ctx, every); err != nil || len(nodes.Positions) != 1 {
 		t.Errorf("with every record readable the listing answers %+v, %v, want node-1's row", nodes, err)
 	}
 }
@@ -61,7 +62,7 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 	store := openFleet(t, embeddedNATS(t))
 	later := coord.RecordReads{Log: "tracker", NodeID: "node-1",
 		Fields: []string{"z", strings.Repeat("a", coord.MaxReadFieldBytes+1)}}
-	for i := range coord.MaxReadFields {
+	for i := 0; coord.ReadFieldsBytes(later.Fields) <= coord.MaxReadFieldsBytes; i++ {
 		later.Fields = append(later.Fields, fmt.Sprintf("Later.Field%d", i))
 	}
 	if err := store.PutRecordReads(ctx, later); err == nil {
@@ -98,7 +99,7 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 // node stamped it then, with no acknowledgement to measure a clock by, one that can't be read is replaced, and a node
 // that wrote its first since has none. Of the rows that the backup couldn't read, one written again since goes too, and
 // one that still can't be read stays, for its node. A ROW NOBODY WROTE SINCE KEEPS THE STORE'S INSTANT: a new one would say that a
-// retired node had come back.
+// removed node had come back.
 //
 // Mutations: write every row; keep the acknowledgement; drop the stamp; leave the newcomer's row, or the one written again; remove the unread.
 func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
@@ -115,10 +116,10 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 		return row
 	}
 	rows := map[string]coord.NodePositions{}
-	for _, node := range []string{"retired", "busy", "damaged"} {
+	for _, node := range []string{"removed", "busy", "damaged"} {
 		rows[coord.PositionKey(node)] = put(node, at, 3)
 	}
-	retired, _, err := store.PositionsOf(ctx, "retired")
+	removed, _, err := store.PositionsOf(ctx, "removed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,9 +153,9 @@ func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
 		if !row.At.Equal(at) {
 			t.Errorf("%s's row says that its node stamped it at %v, want %v", row.NodeID, row.At, at)
 		}
-		if row.NodeID == "retired" {
-			if row.StoredAt != retired.StoredAt {
-				t.Errorf("the retired node's row is from %v, want it as it was at %v", row.StoredAt, retired.StoredAt)
+		if row.NodeID == "removed" {
+			if row.StoredAt != removed.StoredAt {
+				t.Errorf("the removed node's row is from %v, want it as it was at %v", row.StoredAt, removed.StoredAt)
 			}
 		} else if row.AckWithin != 0 {
 			t.Errorf("%s's row measures a clock: acknowledged within %v", row.NodeID, row.AckWithin)
@@ -274,15 +275,15 @@ func TestAPositionClassWalkSeesOnlyItsOwnClass(t *testing.T) {
 	store := openFleetForTest(t, nc, prefix)
 	ctx := context.Background()
 
-	// One key per class, all in the one register. All TEN of them, and
-	// `maintenance` beside `maintenance-ack` is the adversarial pair: one
-	// class name is a STRING PREFIX of the other, so a filter built by
-	// concatenation rather than by the grammar would hand every
-	// acknowledgement to the capacity walk. A subject wildcard matches per
-	// TOKEN, so it does not — and that is the property this pair pins.
+	// One key per class, all in the one register, and `fleet_settings` beside
+	// `fleet_settings_state` is the adversarial pair: one class name is a
+	// STRING PREFIX of the other, so a filter built by concatenation rather
+	// than by the grammar would hand the state to a walk of the settings. A
+	// subject wildcard matches per TOKEN, so it does not — and that is the
+	// property this pair pins.
 	classes := []string{
 		coord.PositionClass, coord.FloorClass, coord.HoldClass, coord.BackupPointClass,
-		coord.MaintenanceClass, coord.AdmissionClass, coord.MaintenanceAckClass, coord.SeatPauseClass,
+		coord.FleetSettingsClass, coord.AdmissionClass, coord.FleetSettingsStateClass, coord.SeatPauseClass,
 		coord.ConversationHoldClass, coord.AtlasWakeClass,
 	}
 	for _, class := range classes {
@@ -327,9 +328,8 @@ func TestAPositionClassWalkSeesOnlyItsOwnClass(t *testing.T) {
 //
 // Most key classes in this register are two segments deep, and a class
 // filtered with `*` would match those and silently return nothing for the
-// classes that compose a third segment: the operator's backup
-// acknowledgements, filed under their log, and a log's maintenance
-// acknowledgements.
+// one that composes a third segment: the operator's backup
+// acknowledgements, filed under their log.
 // A walk that finds no rows and a class that has no rows are the same answer
 // at every caller, so the day that happens there is no symptom to notice.
 func TestAClassFilterMatchesAKeyOfAnyDepth(t *testing.T) {
@@ -367,51 +367,6 @@ func TestAClassFilterMatchesAKeyOfAnyDepth(t *testing.T) {
 			t.Errorf("the class filter did not match %q; a filter that matches only "+
 				"one depth stops selecting a class the day it grows a segment, and "+
 				"an empty listing is indistinguishable from an empty class", key)
-		}
-	}
-}
-
-// ONE LOG'S MAINTENANCE ACKNOWLEDGEMENTS ARE NARROWED BY THE BROKER, on the
-// log's own segment of the key ([coord.MaintenanceAckKey]).
-//
-// Two logs' windows can be open at once, and the broker must pick out one
-// log's acknowledgements: a listing handed all and dropping the rest still
-// answers right, so the count comes from the filter MaintenanceAcks itself
-// asks the broker to watch. A log named as a prefix of another is the
-// adversarial neighbour for a filter built by concatenation.
-//
-// Mutation: have the walk filter on the class alone and every log's records
-// are handed back to each log's listing, while its rows stay right.
-func TestALogsAcknowledgementsAreNarrowedByTheBroker(t *testing.T) {
-	t.Parallel()
-	nc := embeddedNATS(t)
-	prefix := fmt.Sprintf("p%d", bucketSeq.Add(1))
-	store := openFleetForTest(t, nc, prefix)
-	ctx := context.Background()
-
-	logs := []string{"CREWLET_TRACKER_LOG", "CREWLET_TRACKER_LOG_2", "CREWLET_PAGES_LOG"}
-	for _, stream := range logs {
-		for _, node := range []string{"node-1", "node-2"} {
-			if err := store.PutMaintenanceAck(ctx, coord.MaintenanceAck{
-				Stream: stream, NodeID: node, Incarnation: node + ":1", Mode: "seal",
-			}); err != nil {
-				t.Fatalf("PutMaintenanceAck(%s, %s): %v", stream, node, err)
-			}
-		}
-	}
-	spy := &watchSpy{KeyValue: store.positions}
-	store.positions = spy
-	for _, stream := range logs {
-		acks, err := store.MaintenanceAcks(ctx, stream)
-		if err != nil {
-			t.Fatalf("MaintenanceAcks(%s): %v", stream, err)
-		}
-		if len(acks) != 2 || acks[0].Stream != stream || acks[1].Stream != stream {
-			t.Errorf("MaintenanceAcks(%s) = %+v, want its own two", stream, acks)
-		}
-		if reached := spy.handedBack(ctx, t, store); reached != 2 {
-			t.Errorf("MaintenanceAcks(%s) asks the broker for %d records, want "+
-				"its own 2: the broker is not narrowing on the log", stream, reached)
 		}
 	}
 }

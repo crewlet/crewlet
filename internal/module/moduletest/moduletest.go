@@ -48,6 +48,24 @@ program:
 `).Replace(Robots)
 }
 
+// Shared is the robots' service where an agent may work as the company, as use says: default or
+// allowed. No agent has a permission beside its level, which nobody could hold one to there.
+func Shared(use string) string {
+	return strings.NewReplacer("    by: program\n    levels:\n", "    by: program\n    company: "+use+"\n    levels:\n",
+		`    grants:
+      whole: every project it reaches
+      account: the whole account
+      permission: a permission of the robot's, such as logs.read
+      refusal: 403 and the name of the permission
+`, "").Replace(Robots)
+}
+
+// Club is a module whose requests go out as whoever of the company signed in at the vendor,
+// with a level for its agents that needs more of that sign-in.
+//
+//go:embed club.yaml
+var Club string
+
 // Forge is a module of a code host nobody runs, whose program reads the company's merge
 // requests there, and whose webhook tells of one that ended.
 //
@@ -59,6 +77,33 @@ var Forge string
 //
 //go:embed lounge.yaml
 var Lounge string
+
+// LoungeOfAcme is a module called acme whose one product is the [Lounge], and which says
+// for it how the vendor knows people.
+func LoungeOfAcme() string {
+	about, rest, _ := strings.Cut(Lounge, "program:\n")
+	_, about, _ = strings.Cut(about, "version: 1.0.0\n")
+	people, rest, _ := strings.Cut(rest, "company:\n")
+	return Bundle("format: 1\nname: acme\nversion: 1.0.0\ntitle: Acme\nsummary: The company's account at Acme.\n"+
+		"category: chat\nproducts: [lounge]\n\nprogram:\n"+people, map[string]string{"lounge": about + "company:\n" + rest})
+}
+
+// Shelf is a module of a wiki nobody runs, whose program searches the company's pages and
+// hands over those of a space, and whose webhook tells of one that is another than it was.
+//
+//go:embed shelf.yaml
+var Shelf string
+
+// Backlog is the desk as an app that keeps work: each ticket is an item, with a page of
+// its own.
+func Backlog() string {
+	return strings.Replace(Desk, "      about: ticket.id\ntools:\n", `      about: ticket.id
+      work: {id: ticket.id}
+jobs:
+  tracker: {items: "{company.url}/tickets/{key}"}
+tools:
+`, 1)
+}
 
 // Apps is the robots' service where each robot is an app, with a webhook of its own whose
 // secret comes with the robot. Beside those the company has one. The program registers them all.
@@ -141,6 +186,20 @@ var (
 	Mail string
 	//go:embed suite_ads.yaml
 	Ads string
+)
+
+// Clubs is the [Club] with two products: its bar, which goes out with whoever signed in to
+// the club, and its shop, which somebody signs in to for itself, as the club's app.
+func Clubs() string {
+	return Bundle(strings.Replace(Club, "\nhosts:", "\nproducts: [club_bar, club_shop]\nhosts:", 1),
+		map[string]string{"club_bar": bar, "club_shop": shop})
+}
+
+var (
+	//go:embed club_bar.yaml
+	bar string
+	//go:embed club_shop.yaml
+	shop string
 )
 
 // bundled begins the file of a product in a [Bundle], and its name follows. It is a line of
@@ -256,6 +315,16 @@ const Digest = "sha256:111111111111111111111111111111111111111111111111111111111
 const Installed = `modules:
   desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: "` + Digest + `"}
 `
+
+// ConnectDesk installs the desk in c and connects c to it, for a company that a test makes
+// without a document.
+func ConnectDesk(c *config.Company) {
+	c.Modules = map[string]config.Module{"desk": {Source: "ghcr.io/acme/crewlet-desk", Version: "1.0.0", Digest: Digest}}
+	c.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	if err := c.AttachModules(context.Background(), Packages{Digest: Desk}); err != nil {
+		panic(err)
+	}
+}
 
 // InstalledSuite is [Installed] for the suite in the desk's place.
 const InstalledSuite = `modules:

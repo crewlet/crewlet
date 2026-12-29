@@ -51,6 +51,10 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		replace []string
 		want    string
 	}{
+		"an end in words":         {[]string{"category: work\n", "category: work\nretires: {what: Tracker API v2, day: next spring}\n"}, "retires.day must be a day, written 2027-11-01"},
+		"an end at an hour":       {[]string{"category: work\n", "category: work\nretires: {what: Tracker API v2, day: 2027-11-01T09:00:00Z}\n"}, "retires.day must be a day, written 2027-11-01"},
+		"an end of nothing":       {[]string{"category: work\n", "category: work\nretires: {day: 2027-11-01}\n"}, `retires needs "what"`},
+		"an end on no day":        {[]string{"category: work\n", "category: work\nretires: {what: Tracker API v2}\n"}, `retires needs "day"`},
 		"a list for a word":       {[]string{"title: Acme Tracker", "title: [Acme Tracker]"}, "title must be one value"},
 		"two lines for one":       {[]string{"title: Acme Tracker", `title: "Acme\nTracker"`}, "title must be one line"},
 		"a word with a space":     {[]string{"title: Acme Tracker", `title: "Acme Tracker "`}, "title must not be empty, or begin or end with a space"},
@@ -62,6 +66,17 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a name in capitals":      {[]string{nickname, "    NickName: {kind: text, label: Name}\n"}, "must be named in small letters"},
 		"too many names":          {[]string{"    team: {label: Team}\n", "    team: {label: Team}\n" + keeps(maxKeeps)}, fmt.Sprintf("and %d is the most", maxKeeps)},
 		"a format in words":       {[]string{"format: 1", "format: one"}, "must be the format's number"},
+		"a server in no words":    {server("{package: tracker-mcp}"), `needs "title"`},
+		"a server by nothing":     {server("{title: Its own}"), "replaces[0] needs one of package"},
+		"a server by both":        {server("{title: Its own, package: tracker-mcp, url: mcp.example.com}"), "replaces[0] needs one of package"},
+		"a server with its scope": {server(`{title: Its own, package: "@acme/tracker-mcp"}`), "must be the package's name alone"},
+		"a server with a pin":     {server("{title: Its own, package: tracker-mcp@1.2}"), "must be the package's name alone"},
+		"a server with a scheme":  {server(`{title: Its own, url: "https://mcp.example.com/x"}`), "must be a host and the start of a path"},
+		"a server with a query":   {server(`{title: Its own, url: "mcp.example.com/x?y=z"}`), "must be a host and the start of a path"},
+		"a server at a port":      {server(`{title: Its own, url: "mcp.example.com:8443/x"}`), "must be a host and the start of a path"},
+		"a server twice":          {server("{title: Its own, package: tracker-mcp}", "{title: Another, package: tracker-mcp}"), "replaces[1] is here twice"},
+		"too many servers":        {server(slices.Repeat([]string{"{title: Its own, package: tracker-mcp}"}, maxReplaced+1)...), "and 8 is the most"},
+		"no server":               {[]string{"title: Acme Tracker\n", "title: Acme Tracker\nreplaces: []\n"}, "replaces is an empty list"},
 		"a host with a scheme":    {[]string{"  - mcp.tracker.example.com\n", "  - https://mcp.tracker.example.com\n"}, "must be a host alone"},
 		"a host with a bad port":  {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com:0\n"}, "must be a host alone"},
 		"a host of one word":      {[]string{"  - mcp.tracker.example.com\n", "  - localhost\n"}, "must be a host alone"},
@@ -144,6 +159,9 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a default left out":        {[]string{"      default: team\n", "      default: team\n      optional: true\n"}, "leave out optional"},
 		"a shape of a toggle":       {[]string{nickname, "    nickname: {kind: toggle, label: Name, shape: {pattern: a, says: a}}\n"}, "has a shape, which a toggle has already"},
 		"a default its shape bars":  {[]string{"      example: acme\n", "      default: Acme Inc\n"}, `has the default "Acme Inc", which its own shape refuses`},
+		"a default without TLS":     {[]string{triage, triage + "    site: {kind: url, label: Site, default: \"http://api.example.com\"}\n"}, "must be an address such as https://api.example.com"},
+		"a default of a page":       {[]string{triage, triage + "    site: {kind: url, label: Site, default: \"https://api.example.com/?a=b\"}\n"}, "must be an address such as https://api.example.com"},
+		"a default of one word":     {[]string{triage, triage + "    site: {kind: url, label: Site, default: \"https://tracker/api\"}\n"}, "must be an address such as https://api.example.com"},
 		"a pattern that is none":    {[]string{`pattern: "[a-z0-9-]{2,40}"`, `pattern: "[a-z"`}, "is no pattern"},
 		"a person of no pattern":    {[]string{`pattern: "u-[a-z0-9]+"`, `pattern: "u-[a-z"`}, "people.shape.pattern is no pattern"},
 		"asked under two others":    {[]string{"only: {plan: enterprise}", "only: {plan: enterprise, workspace: x}"}, "names one other setting and its answer"},
@@ -198,7 +216,19 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a place without quotes":    {[]string{"for: build.started_by.id", "for: {build.started_by.id}"}, `for begins with a brace, which YAML reads as a mapping: write it in quotes, "{build.started_by.id}"`},
 		"a key without its value":   {[]string{"for: build.started_by.id", "for: {followers}"}, "for.followers is empty"},
 		"a writer of nothing":       {[]string{"      about: audit.id\n", "      about: audit.id\n      writer: audit.by\n"}, "of a text it does not have"},
+		"a comment that is none":    {[]string{"      whole: true\n", "      comment: false\n"}, "comment must be true, or say what it is on"},
+		"a comment that was edited": {[]string{"      whole: true\n", "      whole: true\n      comment: true\n"}, "is a comment: leave out chat"},
+		"a comment on a commit":     {[]string{"      commit: build.commit\n", "      commit: build.commit\n      text: build.log\n      comment: true\n"}, "is a comment: leave out chat"},
+		"a comment without words":   {[]string{"      text: comment.body\n      writer: comment.user.id\n", ""}, "is a comment, and it needs for, text"},
+		"a comment by nobody":       {[]string{"      by: comment.user.id\n", "      by: nobody\n"}, "is a comment, and it needs for, text"},
+		"a comment on two parts":    {[]string{"{part: \"{comment.file}:{comment.line}\"", "{on: x, part: \"{comment.file}:{comment.line}\""}, "comment.on is not a key of the format here"},
+		"a commit stated twice":     {[]string{"Branch: build.branch}", "commit: build.commit}"}, "has a fact Commit beside its commit"},
 		"an author nobody named":    {[]string{"      by: nobody\n", "      by: nobody\n      tell_author: true\n"}, "tells its author, and says that nobody is named"},
+		"a follow by nobody":        {[]string{"      by: nobody\n", "      by: nobody\n      follows: false\n"}, "follows goes with for, and with a by that is not nobody"},
+		"a follow for ever":         {[]string{"follows: 168h", "follows: true"}, "must be false, or for how long whoever acted follows it"},
+		"a follow of too long":      {[]string{"follows: 168h", "follows: 2161h"}, "must be between 1h0m0s and 2160h0m0s"},
+		"a follow of a moment":      {[]string{"follows: 168h", "follows: 59m"}, "must be between 1h0m0s and 2160h0m0s"},
+		"a follow nobody asks for":  {[]string{"- {followers: true}", "- {account: comment.user.id}"}, "and no event here has {followers: true}"},
 		"otherwise than nothing":    {[]string{`for: {agent: "{company.triage}"}`, `for: {agent: "{company.triage}", otherwise: true}`}, "begins with an entry that counts only after another"},
 		"a mention of nobody":       {[]string{`as: "agent:{handle}"`, `as: "agent:all"`}, "it needs {account}, {id} or {handle}"},
 		"an exception of followers": {[]string{"- {followers: true}", "- {followers: true, except: was.body}"}, "which goes with account or mention"},
@@ -247,6 +277,11 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// server gives the file the vendor's own servers it stands in the place of.
+func server(entries ...string) []string {
+	return []string{"title: Acme Tracker\n", "title: Acme Tracker\nreplaces:\n  - " + strings.Join(entries, "\n  - ") + "\n"}
 }
 
 // keeps is n more kept values.

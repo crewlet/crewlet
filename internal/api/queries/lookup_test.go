@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // handedOnly is a lookup that answers one variable, set in no process, and
@@ -39,18 +39,15 @@ func handedOnly(t *testing.T, variable, value string) func(string) (string, bool
 // the reference resolves to nothing and nobody is found.
 func TestAColleagueIsFoundThroughTheLookupTheNodeHandsIn(t *testing.T) {
 	t.Parallel()
-	const variable = "CREWLET_QUERIES_TEST_HANDED_SLACK"
-	cfg, err := config.ParseCompany([]byte(strings.Replace(colleagueCompany,
-		"slack_user_id: U07XK2PQ", "slack_user_id: ${"+variable+"}", 1)))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	const variable = "CREWLET_QUERIES_TEST_HANDED_ACCOUNT"
+	cfg := moduletest.CompanyAtDesk(t, strings.Replace(colleagueCompany,
+		"desk: U07XK2PQ", "desk: ${"+variable+"}", 1))
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		Env:     handedOnly(t, variable, "U0HANDED"),
+		Env:     handedOnly(t, variable, "acc-handed"),
 	})
-	answered, err := r.Answer(everyGrant(t), "colleague", map[string]any{"q": "U0HANDED"})
+	answered, err := r.Answer(everyGrant(t), "colleague", map[string]any{"q": "acc-handed"})
 	if err != nil {
 		t.Fatalf("colleague: %v", err)
 	}

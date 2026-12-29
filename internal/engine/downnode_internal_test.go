@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +41,8 @@ type wayIn struct {
 	made, closed int
 	// writes sees each write of the record before it is made.
 	writes func(coord.NodesAway)
+	// unremoved is why nobody can say who was removed.
+	unremoved error
 }
 
 // into is the way to f, from beside its nodes.
@@ -67,6 +70,16 @@ func (w *wayIn) NodesAway(ctx context.Context) (coord.NodesAway, error) {
 		return coord.NodesAway{}, lost
 	}
 	return w.Fleet.NodesAway(ctx)
+}
+
+func (w *wayIn) NodeRemoval(ctx context.Context, node string) (coord.NodeRemoval, bool, error) {
+	w.mu.Lock()
+	unread := w.unremoved
+	w.mu.Unlock()
+	if unread != nil {
+		return coord.NodeRemoval{}, false, unread
+	}
+	return w.Fleet.NodeRemoval(ctx, node)
 }
 
 func (w *wayIn) SetNodesAway(ctx context.Context, away coord.NodesAway) (coord.NodesAway, bool, error) {
@@ -676,8 +689,8 @@ func TestAFailedNodeIsStartedByWhoeverAsks(t *testing.T) {
 		}{
 			"as usual":                    {op: NodeStart},
 			"by a restart":                {op: NodeRestart},
-			"in the mode asked for":       {op: NodeStart, asked: statelog.ModeSeal, want: statelog.ModeSeal},
-			"in the one the order names":  {op: NodeStart, asked: statelog.ModeSeal, named: statelog.ModeNormal, want: statelog.ModeNormal},
+			"in the mode asked for":       {op: NodeStart, asked: statelog.ModeMaintenance, want: statelog.ModeMaintenance},
+			"in the one the order names":  {op: NodeStart, asked: statelog.ModeMaintenance, named: statelog.ModeNormal, want: statelog.ModeNormal},
 			"in the only one anybody did": {op: NodeStart, named: statelog.ModeMaintenance, want: statelog.ModeMaintenance},
 		} {
 			t.Run(door+" "+name, func(t *testing.T) {
@@ -757,7 +770,7 @@ func TestAFailedNodeIsStartedOnceAndNeverDrained(t *testing.T) {
 			}
 		}
 		n.starts = startsNowhere(t)
-		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}); err == nil {
+		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}); err == nil {
 			t.Error("a start whose mode couldn't be kept was taken")
 		}
 		if n.asked.is() {
@@ -775,7 +788,7 @@ func TestAFailedNodeIsStartedOnceAndNeverDrained(t *testing.T) {
 		if again, err := n.Order(t.Context(), bo); err != nil || again != first {
 			t.Errorf("a second one is answered %+v (%v), want what the first was: %+v", again, err, first)
 		}
-		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}); !errors.Is(err, ErrNodeStarting) {
+		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}); !errors.Is(err, ErrNodeStarting) {
 			t.Errorf("one in another mode is answered %v, want that the node is starting", err)
 		}
 	})
@@ -1006,7 +1019,7 @@ func TestAFailedNodeThatSomebodyStopsStaysDown(t *testing.T) {
 		w := into(f)
 		w.leaves(t, goneFor(returnWithin))
 		n, b := w.failing(t, "stand-in"), f.started(t, "node-b", nil)
-		if err := n.starts.AskMode(statelog.ModeSeal); err != nil {
+		if err := n.starts.AskMode(statelog.ModeMaintenance); err != nil {
 			t.Fatal(err)
 		}
 		n.Start(t.Context())
@@ -1059,6 +1072,73 @@ func TestAFailedNodeThatSomebodyStopsStaysDown(t *testing.T) {
 		n.Leave(t.Context(), true)
 		if err := <-answered; err != nil || n.Stays() == nil {
 			t.Errorf("the stop is answered %v, and the node stays down for %+v", err, n.Stays())
+		}
+	})
+}
+
+// A REMOVED NODE WHOSE ENGINE FAILS STAYS DOWN, as if whoever removed it had had it stopped: an engine
+// that fails before it reaches the others never hears of that, and none of them could go while it is
+// tried again and again. One that is only to go, that somebody has back or of which nobody can say
+// goes on as any that failed, and the fleet is told of it all the same. Its log says each once.
+//
+// Mutation: never ask, or only as it begins, or on and on; go by a removal that is only asked for; have
+// it stay down, or say nothing of it, where that can't be read; forget whose word that was, or that it
+// stops; have the log say either at each beat, or never.
+func TestARemovedNodeWhoseEngineFailsStaysDown(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		w := into(newToldFleet())
+		n := w.failing(t, "stand-in")
+		n.Start(t.Context())
+		startsWhenAsked(t, n)
+		tried := func(when string) {
+			t.Helper()
+			time.Sleep(awayTTL)
+			if entry, stands := standsAs(t, w, "node-a"); !stands || entry.State != coord.AwayFailed || n.asked.is() {
+				t.Errorf("%s the record says %+v (standing: %v), and it stays down for %+v", when, entry, stands, n.Stays())
+			}
+		}
+		asksFor(t, w, nil, "node-a")
+		tried("as it is only to go")
+		w.is(func() { w.unremoved = errStoreDown })
+		cameTo(t, w.Fleet, "node-a", coord.RemovalLeaves)
+		tried("while nobody can say")
+		w.is(func() { w.unremoved = nil })
+		time.Sleep(awayTTL)
+		stays := n.Stays()
+		if entry, stands := standsAs(t, w, "node-a"); !stands || entry.State != coord.AwayStopped || entry.By != "ada" || entry.Failed != nil || stays == nil || stays.By != "ada" {
+			t.Errorf("once it was removed the record says %+v (standing: %v), and it stays down for %+v", entry, stands, stays)
+		}
+		w.stopped(t, "caretaker").Start(t.Context()) // Which stays down as it is, and has nothing to ask.
+		time.Sleep(awayTTL)
+	})
+	says := map[any][]any{}
+	for _, line := range logs.records(t) {
+		says[line["msg"]] = append(says[line["msg"]], line["by"])
+	}
+	if unread, stays := says["node_removal_unread"], says["node_ordered"]; len(unread) != 1 || !slices.Equal(stays, []any{"ada"}) {
+		t.Errorf("the log says %d times that its removal can't be read, and that it stays down by the word of %v, want each once, and that of ada",
+			len(unread), stays)
+	}
+}
+
+// A REMOVED NODE THAT NOTHING STANDS IN FOR OWES NOBODY A RETURN: whatever starts it again finds out that
+// it was removed, however often it fails before that. Where nobody can say, it is owed as any.
+//
+// Mutation: say that it comes back; leave what it said before; say nothing where its removal can't be read.
+func TestARemovedNodeThatFailsAloneIsNotOwedBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := into(newToldFleet())
+		asksFor(t, w, func(is *coord.NodeRemoval) { is.Step = coord.RemovalLeaves }, "node-a")
+		for i, unread := range []error{errStoreDown, nil} {
+			w.unremoved = unread
+			if err := w.failing(t, fmt.Sprint(i)).TellOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if entry, stands := standsAs(t, w, "node-a"); stands != (unread != nil) {
+				t.Errorf("with its removal unread for %v the record says %+v (standing: %v)", unread, entry, stands)
+			}
 		}
 	})
 }

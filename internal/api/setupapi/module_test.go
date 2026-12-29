@@ -170,7 +170,7 @@ func TestASecondConnectionsNameIsJudgedFirst(t *testing.T) {
 	t.Parallel()
 	s := installed(t, `"integrations": {"desk": {}},`)
 	for name, says := range map[string]string{
-		"desk": "taken already", "slack": "taken already", "desk-eu": "small letters",
+		"desk": "taken already", "jira": "taken already", "desk-eu": "small letters",
 	} {
 		for _, res := range []*httptest.ResponseRecorder{
 			s.do(t, http.MethodGet, "/setup/integrations/"+name+"?module=desk", "", nil),
@@ -255,10 +255,10 @@ func (s *surface) programmedBy(t *testing.T, asked asktest.Program) {
 	s.setup = newService(t, setupapi.Options{
 		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
 		Now: func() time.Time { return pinned }, WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
-		Asks: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+		Means: connection.Means{Asker: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 			return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
 				Runner: asked, Sender: sender, Stored: stored})
-		},
+		}},
 	})
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
@@ -500,10 +500,14 @@ var (
 	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "e")
 	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
 	silentDigest       = strings.ReplaceAll(moduletest.Digest, "1", "0")
+	backlogDigest      = strings.ReplaceAll(moduletest.Digest, "11", "12")
+	shelfDigest        = strings.ReplaceAll(moduletest.Digest, "11", "13")
+	sharedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "14")
+	clubDigest         = strings.ReplaceAll(moduletest.Digest, "11", "15")
 )
 
-// A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, as Slack's form does, beside
-// what the module asks itself. The answer is the company's, for whichever chat it is on. An
+// A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks
+// itself. The answer is the company's, for whichever chat it is on, and shown from there. An
 // app that shows nothing is not asked about.
 //
 // Mutations: ask it for every chat; keep the answer among the connection's settings.
@@ -526,6 +530,13 @@ func TestAModulesChatAsksForTheWorkingIndicator(t *testing.T) {
 		}
 		if held, _ := json.Marshal(s.block(t, "lounge")); string(held) != `{"module":"lounge"}` {
 			t.Errorf("the connection holds %s", held)
+		}
+		rows, _ := s.state(t, "lounge")["requirements"].([]any)
+		if !slices.ContainsFunc(rows, func(row any) bool {
+			asked, _ := row.(map[string]any)
+			return asked["field"] == "chat.typing_status" && asked["value"] == "addressed" && asked["present"] == true
+		}) {
+			t.Errorf("the form does not show the chat's own answer: %v", rows)
 		}
 	}
 }
@@ -618,8 +629,8 @@ func TestAnAgentIsSetUpAtAModule(t *testing.T) {
 	if lead["enrolled"] == true || lead["satisfied"] != false || lead["module"] == nil || lead["detail"] != nil {
 		t.Errorf("an agent that is off is %v", lead)
 	}
-	if fmt.Sprint(before["agents_waiting"]) != "[]" || before["form_complete"] != true || before["satisfied"] != true || before["seats_required"] == true {
-		t.Errorf("with every agent off, %v wait, and the company's form is complete: %v", before["agents_waiting"], before["form_complete"])
+	if fmt.Sprint(before["agents_waiting"]) != "[]" || before["satisfied"] != true {
+		t.Errorf("with every agent off, %v wait, and the company's form is complete: %v", before["agents_waiting"], before["satisfied"])
 	}
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"token": "pat-1"}}`, nil)
@@ -775,8 +786,8 @@ func TestAnAgentWaitsForItsOwnForm(t *testing.T) {
 	t.Parallel()
 	s := staffed(t, "true")
 	state := s.state(t, "desk")
-	if fmt.Sprint(state["agents_waiting"]) != "[sre-lead]" || state["satisfied"] != true || state["form_complete"] != true {
-		t.Errorf("%v wait, and the company's form is complete: %v", state["agents_waiting"], state["form_complete"])
+	if fmt.Sprint(state["agents_waiting"]) != "[sre-lead]" || state["satisfied"] != true {
+		t.Errorf("%v wait, and the company's form is complete: %v", state["agents_waiting"], state["satisfied"])
 	}
 	if got := seat(t, state, "sre-lead")["detail"]; got != `Fill in its "Personal token"` {
 		t.Errorf("the agent's row says %v", got)

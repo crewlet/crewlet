@@ -1444,7 +1444,7 @@ mcp 2).
 The shipped examples (`examples/`) are held the other way round: an example is
 copied long after it was written, so every package it fetches names no release
 (`@latest` at most). The one exception is a server a bundled tool skill
-(`examples/tool-skills/`) triggers on by tool name (`slack-mcp-server`
+(`examples/tool-skills/`) triggers on by tool name (none
 today), whose entry names `readAt` exactly, because a release that renamed the
 tool would silently disarm the skill. The same test derives the exception from
 the skills' triggers, so a pin no skill needs fails as surely as a skill on a

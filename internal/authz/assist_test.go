@@ -305,9 +305,10 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		authz.ActionWithdrawAsk, authz.ActionFollowUpSchedule, authz.ActionFollowUpsList,
 		authz.ActionRequestAccess,
 		authz.ActionAtlasRecord, authz.ActionAtlasDispute,
+		authz.ActionEmailSend, authz.ActionEmailThread, authz.ActionEmailClose, authz.ActionEmailSignUp,
 		// a person's approval of an agent's call, and of its production command
 		authz.ActionToolsApprove, authz.ActionSSHOperateApprove, authz.ActionReleaseApprove,
-		// and of a growth integration's spend, public or admin act
+		// and of a module's spend, public or admin act
 		authz.ActionGrowthSpendApprove, authz.ActionGrowthPublicApprove, authz.ActionGrowthAdminApprove,
 	}
 	var got []authz.Action

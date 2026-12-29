@@ -48,7 +48,7 @@ func TestEveryLineSaysWhatItNames(t *testing.T) {
 		refs: []named.Ref{{Kind: named.WorkItem, ID: "0198-task", Text: "ENG-12"}},
 	}, {
 		name: "a turn on another tracker's item says its key and names nothing",
-		payload: AgentTurnStarted{RoleName: "Dev", WorkItem: &WorkItem{Backend: WorkJira,
+		payload: AgentTurnStarted{RoleName: "Dev", WorkItem: &WorkItem{Backend: "desk",
 			ID: "10001", Key: "ENG-1"}},
 		want: "Dev started a turn on ENG-1",
 	}, {

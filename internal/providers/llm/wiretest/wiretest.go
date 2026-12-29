@@ -50,6 +50,8 @@ type Request struct {
 	// Prompts, Answers and Results are what the person's side said, what the
 	// model answered in words, and what its calls brought back, each in order.
 	Prompts, Answers, Results []string
+	// Failed is how many of Results are marked an error, as only Messages marks one.
+	Failed int
 	// Tools is what the request offers.
 	Tools []Tool
 	// Body is the request as sent.
@@ -180,6 +182,34 @@ func (t Tool) Run(command string) Call {
 			return command, true
 		}
 		return nil, false
+	})
+}
+
+// Leave is a call of t, a shell, that leaves command running beside its caller, to be
+// told of its end where t takes that too: by whatever argument t has for it, and by an
+// `&` where it has none, the output closed, which the call would else wait for.
+func (t Tool) Leave(command string) Call {
+	left := map[string]any{} // by the argument's plain name
+	for name, property := range t.Schema.Properties {
+		switch argument := plain(name); argument {
+		case "background", "runinbackground", "isbackground":
+			left[argument] = true
+		case "waitmsbeforeasync", "yieldtimems", "blockuntilms":
+			left[argument] = 500
+		case "mode":
+			if slices.Contains(property.Enum, any("async")) {
+				left[argument] = "async"
+			}
+		}
+	}
+	if len(left) == 0 {
+		command = "{ " + command + "; } < /dev/null > /dev/null 2>&1 &"
+	}
+	left["command"], left["cmd"], left["commandline"] = command, command, command
+	left["notifyoncomplete"], left["description"] = true, "left running"
+	return t.with(func(argument string) (any, bool) {
+		value, ok := left[argument]
+		return value, ok
 	})
 }
 

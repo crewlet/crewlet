@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +27,8 @@ import (
 )
 
 // THE COMPANY'S OAUTH GRANTS, ONE IMPLEMENTATION FOR EVERY FAMILY (ADR-0075,
-// ADR-0178): an MCP server's (mcpoauth.go) and an integration's consent grant
-// (consentgrant.go) are each a named grant of a [coord.GrantFamily]. Its
+// ADR-0178): an MCP server's (mcpoauth.go) and an integration's
+// (integrationgrant.go) are each a named grant of a [coord.GrantFamily]. Its
 // refresh token is sealed at `<owner>/<name>/refresh` ([fleetsecrets.Estate]);
 // its public half is a [coord.OAuthGrant]; its access token lives only in each
 // node's memory ([oauthSource]). A renewal holds the family's lease and writes a
@@ -43,8 +44,7 @@ const oauthDomain = "mcp-oauth"
 // The bounds of a sign-in and a renewal.
 const (
 	// SignInTTL is how long a sign-in's state is accepted: a consent page,
-	// an account chosen and a second factor. Fifteen minutes, as a Slack
-	// install link's.
+	// an account chosen and a second factor.
 	SignInTTL = 15 * time.Minute
 
 	// oauthRenewAhead is how long before an access token runs out the engine
@@ -85,32 +85,36 @@ type grantKind interface {
 	// page is where a person signs in again, for a remedy's sentence, and
 	// title what a person calls the grant's subject.
 	page() string
-	title(name string) string
+	title(e *Engine, name string) string
 	// usable is why the grant may not be finished, renewed or sent under
 	// the running configuration, nil where it may.
-	usable(e *Engine, name string, g *coord.OAuthGrant) *signInNeeded
+	usable(e *Engine, name string, g coord.OAuthGrant) *signInNeeded
+	// at reports whether an authorization server that names itself said in
+	// its answer is the one a sign-in was started at.
+	at(said, issuer string) bool
 	// client is the client a grant was made as, the company's own client's
 	// secret resolved from the running configuration.
 	client(e *Engine, name string, c grantClient) (oauth.Client, error)
-	// accept checks an exchange's tokens against the scopes asked for and
-	// answers the scopes to record.
-	accept(tokens oauth.Tokens, asked []string) ([]string, error)
+	// keepsFixed is whether a grant that nothing renews is kept until it ends
+	// ([coord.OAuthGrant.Fixed]), rather than refused.
+	keepsFixed() bool
 	// revokesReplaced is whether a sign-in that replaces a grant revokes the
-	// one it replaces at the vendor, and keepFresh why a token an exchange
-	// issued and the engine refused is left unrevoked ("" to revoke it).
+	// one it replaces at the vendor, and keepFresh why the one an exchange
+	// made and the engine refused is left unrevoked ("" to revoke it).
 	revokesReplaced() bool
-	keepFresh(ctx context.Context, e *Engine, name, clientID string) string
-	// refused is the words recorded for a renewal refused for good.
-	refused(g coord.OAuthGrant, said string, now time.Time) string
+	keepFresh(ctx context.Context, e *Engine, name string, g sealedGrant) string
 }
 
 // kindOfKey is the kind and name a key ([grantKind.key]) names.
 func kindOfKey(key string) (grantKind, string) {
-	if name, ok := strings.CutPrefix(key, consentKeyPrefix); ok {
-		return consentGrants{}, name
+	if name, ok := strings.CutPrefix(key, integrationKeyPrefix); ok {
+		return moduleGrants{}, name
 	}
 	return mcpGrants{}, key
 }
+
+// ofIntegration is whether kind is one of the integration family's.
+func ofIntegration(kind grantKind) bool { return kind.family() == coord.IntegrationGrantFamily }
 
 // SignInRefusal is why a sign-in could not be started or finished, in words a
 // person acts on. It never carries a code, a token or the verifier.
@@ -141,10 +145,10 @@ type SignInLanding struct {
 
 // SignInLanded is a finished sign-in: what it signed in to.
 type SignInLanded struct {
-	// Name is the grant's name: an MCP server's, or an integration kind;
+	// Name is the grant's name: an MCP server's or a module's connection's.
 	// Title is what a person calls it.
 	Name, Title string
-	// Integration is whether it is an integration's consent grant.
+	// Integration is whether it is an integration's grant.
 	Integration bool
 }
 
@@ -173,6 +177,20 @@ type sealedGrant struct {
 	Refresh   string             `json:"refresh"`
 	Client    grantClient        `json:"client"`
 	Endpoints mcp.OAuthEndpoints `json:"endpoints"`
+
+	// Access is the access token of a grant that nothing renews, which is all
+	// there is of it ([coord.OAuthGrant.Fixed]), and AccessEnds when it runs
+	// out, where its vendor said. No other grant's is ever kept.
+	Access     string    `json:"access,omitempty"`
+	AccessEnds time.Time `json:"access_ends,omitzero"`
+}
+
+// token is what the grant is revoked by, and what kind of token that is.
+func (g sealedGrant) token() (text, kind string) {
+	if g.Refresh == "" {
+		return g.Access, "access_token"
+	}
+	return g.Refresh, "refresh_token"
 }
 
 // grantRow is a grant's estate row: the engine's own name for it.
@@ -212,10 +230,9 @@ type oauthState struct {
 	// last are each grant as this node last read it, for a read that
 	// fails: a store that blinks is not a sign-out.
 	last map[string]*coord.OAuthGrant
-
-	// consentAt replaces Google's consent endpoints with a test's fake
-	// vendor; nil everywhere else.
-	consentAt *mcp.OAuthEndpoints
+	// seen are each module's as requests are signed with them for a while
+	// ([Engine.seenGrant]).
+	seen map[string]seenGrant
 }
 
 // fleetReady is the stores a sign-in reads and writes, or why there are none.
@@ -322,8 +339,8 @@ func grantUnkeepable(st signInStart) *SignInRefusal {
 				"keep", server, field, size, bound),
 			Remedy: "Ask the vendor; nothing was signed in"}
 	}
-	// A CONFIGURED CLIENT'S ID (client: own, an integration's oauth) is
-	// refused past the bound where it is configured (internal/config).
+	// AN MCP SERVER'S OR A CONSENT PRODUCT'S OWN CLIENT is refused past the
+	// bound where it is configured (internal/config), a module's here.
 	if size := len(st.client.ID); size > coord.MaxGrantAddressBytes {
 		switch st.client.Kind {
 		case catalogue.ClientCIMD:
@@ -334,6 +351,11 @@ func grantUnkeepable(st signInStart) *SignInRefusal {
 				Remedy: "Set a shorter api.public.external_url (or api.external_url where no public listener is set), or sign in with client: dcr or own"}
 		case catalogue.ClientDCR:
 			return vendor("client id from its registration", size, coord.MaxGrantAddressBytes)
+		default:
+			return &SignInRefusal{Status: http.StatusConflict,
+				Reason: fmt.Sprintf("the client id that %s signs in as is %d bytes, past the %d the grant a "+
+					"sign-in makes can keep", st.name, size, coord.MaxGrantAddressBytes),
+				Remedy: "Check it against the app's own page at the vendor"}
 		}
 	}
 	if size := len(st.redirect); size > coord.MaxGrantAddressBytes {
@@ -357,22 +379,31 @@ func grantUnkeepable(st signInStart) *SignInRefusal {
 	return nil
 }
 
-// keptScopes is what a grant's record keeps of the scopes its token answer
-// granted: each the engine asked for is at most [coord.MaxGrantScopeBytes]
-// ([grantUnkeepable]), so one past it is a scope the vendor added unasked,
-// which nothing the engine does relies on. It is left out of the record and
-// logged, rather than failing a consent the person already gave; a scope is
-// never cut, since a cut scope is another scope.
-func keptScopes(ctx context.Context, name string, granted []string) []string {
-	kept := make([]string, 0, len(granted))
-	for _, scope := range granted {
-		if len(scope) > coord.MaxGrantScopeBytes {
-			log.WarnContext(ctx, "oauth_scope_not_recorded", "grant", name, "bytes", len(scope),
-				"bound", coord.MaxGrantScopeBytes, "detail", "the vendor granted a scope the engine "+
-					"did not ask for, past what a grant's record keeps; the grant is recorded without it")
-			continue
+// keptScopes is what a grant's record keeps of the scopes its token answer granted: at most
+// [coord.MaxGrantScopes], those that were asked for first, each of at most
+// [coord.MaxGrantScopeBytes]. The engine asks for no more than that ([grantUnkeepable]), so
+// what is left out is what the vendor added unasked, and nothing the engine does relies on
+// it: it is logged, rather than failing a consent the person already gave. A scope is never
+// cut, since a cut scope is another scope.
+func keptScopes(ctx context.Context, name string, asked, granted []string) []string {
+	kept := make([]string, 0, min(len(granted), coord.MaxGrantScopes))
+	left, longest := 0, 0
+	for _, wanted := range []bool{true, false} {
+		for _, scope := range granted {
+			switch {
+			case slices.Contains(asked, scope) != wanted:
+			case len(scope) > coord.MaxGrantScopeBytes || len(kept) == coord.MaxGrantScopes:
+				left, longest = left+1, max(longest, len(scope))
+			default:
+				kept = append(kept, scope)
+			}
 		}
-		kept = append(kept, scope)
+	}
+	if left > 0 {
+		log.WarnContext(ctx, "oauth_scope_not_recorded", "grant", name, "scopes", left, "longest", longest,
+			"detail", fmt.Sprintf("the vendor granted scopes the engine did not ask for, past what a grant's "+
+				"record keeps (%d scopes of %d bytes); the grant is recorded without them",
+				coord.MaxGrantScopes, coord.MaxGrantScopeBytes))
 	}
 	return kept
 }
@@ -451,8 +482,7 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	if !ok {
 		return SignInLanded{}, refusedState
 	}
-	_, integrationGrant := kind.(consentGrants)
-	landed := SignInLanded{Name: name, Title: kind.title(name), Integration: integrationGrant}
+	landed := SignInLanded{Name: name, Title: kind.title(e, name), Integration: ofIntegration(kind)}
 	estate, err := e.fleetReady()
 	if err != nil {
 		return landed, err
@@ -491,7 +521,7 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	// THE ISSUER (RFC 9207): a code another authorization server issued is
 	// never sent to this one's endpoint.
 	switch {
-	case landing.Issuer != "" && strings.TrimSuffix(landing.Issuer, "/") != strings.TrimSuffix(ep.Issuer, "/"):
+	case landing.Issuer != "" && !kind.at(landing.Issuer, ep.Issuer):
 		return fail("the sign-in came back from an authorization server other than the one it was started at", again)
 	case landing.Issuer == "" && ep.IssuerInResponse:
 		return fail("the authorization server did not name itself in its answer, which it says it always does", again)
@@ -499,7 +529,8 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 		return fail("the vendor sent no approval code", again)
 	}
 	// CHANGED UNDER THE SIGN-IN: exchanged now, it is a grant nothing uses.
-	if unusable := kind.usable(e, name, nil); unusable != nil {
+	if unusable := kind.usable(e, name, coord.OAuthGrant{ClientID: sealed.Client.ID, Issuer: ep.Issuer,
+		Resource: ep.Resource}); unusable != nil {
 		return fail(unusable.reason(), unusable.remedy())
 	}
 	client, err := kind.client(e, name, sealed.Client)
@@ -507,26 +538,25 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 		return fail(err.Error(), "Set it in Settings, Secrets, then sign in again")
 	}
 	tokens, err := oauth.Exchange(ctx, ep, client, landing.Code, sealed.Verifier, sealed.Redirect, e.now())
-	if err != nil {
+	fixed := errors.Is(err, oauth.ErrNoRefreshToken) && kind.keepsFixed()
+	if err != nil && !fixed {
 		return fail("the authorization server did not complete the sign-in: "+oauthWords(err), again+", or ask the vendor")
 	}
-	scopes, err := kind.accept(tokens, sealed.Scopes)
-	if err != nil {
-		// NOT KEPT: a grant other than the one asked for is one nothing
-		// should hold.
-		return fail(err.Error()+e.dropFresh(ctx, kind, name, ep, client, tokens.Refresh), again)
+	grant, ends := sealedGrant{Grant: uuid.New(), Refresh: tokens.Refresh, Client: sealed.Client, Endpoints: *ep},
+		tokens.RefreshExpiry
+	if fixed {
+		grant.Access, grant.AccessEnds, ends = tokens.Access, tokens.Expiry, tokens.Expiry
 	}
-	grant := sealedGrant{Grant: uuid.New(), Refresh: tokens.Refresh, Client: sealed.Client, Endpoints: *ep}
 	by := iam.Actor{Name: session.By, Kind: session.ByKind, OperatorID: session.OperatorID}
 	if err := e.sealGrant(ctx, estate, kind, name, grant, by); err != nil {
 		// NOT KEPT: nobody could end it otherwise.
-		return fail("the grant could not be kept: "+err.Error()+e.dropFresh(ctx, kind, name, ep, client, tokens.Refresh), again)
+		return fail("the grant could not be kept: "+err.Error()+e.dropFresh(ctx, kind, name, client, grant), again)
 	}
 	record := coord.OAuthGrant{
 		Name: name, Grant: grant.Grant, Client: string(sealed.Client.Kind), ClientID: sealed.Client.ID,
-		Issuer: ep.Issuer, Redirect: sealed.Redirect, Scopes: keptScopes(ctx, name, scopes),
+		Issuer: ep.Issuer, Redirect: sealed.Redirect, Scopes: keptScopes(ctx, name, sealed.Scopes, grantedScopes(tokens.Scopes, sealed.Scopes)),
 		By: session.By, ByKind: session.ByKind, OperatorID: session.OperatorID, At: e.now(),
-		Expiry: instantOrNil(tokens.RefreshExpiry),
+		Expiry: instantOrNil(ends), Fixed: fixed,
 	}
 	if fam.Resourced {
 		record.Resource = ep.Resource
@@ -541,17 +571,16 @@ func (e *Engine) CompleteSignIn(ctx context.Context, landing SignInLanding) (Sig
 	return landed, nil
 }
 
-// dropFresh disposes of a refresh token an exchange issued and the engine did
-// not keep: revoked at the vendor where the kind allows it
+// dropFresh disposes of the grant an exchange made and the engine did not
+// keep: revoked at the vendor where the kind allows it
 // ([grantKind.keepFresh]), else held nowhere, answering what a person reads
 // about it ("" once revoked).
-func (e *Engine) dropFresh(ctx context.Context, kind grantKind, name string, ep *mcp.OAuthEndpoints,
-	client oauth.Client, refresh string) string {
-
-	if kept := kind.keepFresh(ctx, e, name, client.ID); kept != "" {
+func (e *Engine) dropFresh(ctx context.Context, kind grantKind, name string, client oauth.Client, g sealedGrant) string {
+	if kept := kind.keepFresh(ctx, e, name, g); kept != "" {
 		return "; " + kept
 	}
-	_, _ = oauth.Revoke(ctx, ep, client, refresh, "refresh_token")
+	token, hint := g.token()
+	_, _ = oauth.Revoke(ctx, &g.Endpoints, client, token, hint)
 	return ""
 }
 
@@ -759,9 +788,12 @@ type GrantSignOut struct {
 	Revocation Revocation
 	// Said is the vendor's words where the revocation failed.
 	Said string
-	// Shared names the other grants a revocation would have ended, where
-	// Revocation is [RevokeShared].
+	// Shared is what else a revocation would have signed out, by what a person
+	// calls each, where Revocation is [RevokeShared].
 	Shared []string
+	// By is whom an integration's grant was at, for the sentence about it
+	// ([GrantSignOut.Sentence]).
+	By signInVendor
 }
 
 // giveUp deletes name's sealed row, its public record and any sign-in in
@@ -814,20 +846,22 @@ func (e *Engine) giveUp(ctx context.Context, kind grantKind, name string,
 	return out, sealedFound || recordFound, nil
 }
 
-// revokeHeld revokes the refresh token in a sealed grant at its vendor, and
-// says what came of it.
+// revokeHeld revokes a sealed grant at its vendor by the token in it, and says
+// what came of it.
 func (e *Engine) revokeHeld(ctx context.Context, kind grantKind, name, value string,
 	resolve func(grantClient) (oauth.Client, error)) GrantSignOut {
 
 	var grant sealedGrant
-	if err := json.Unmarshal([]byte(value), &grant); err != nil || grant.Refresh == "" {
+	err := json.Unmarshal([]byte(value), &grant)
+	token, hint := grant.token()
+	if err != nil || token == "" {
 		return GrantSignOut{Revocation: RevokeFailed, Said: "the kept grant could not be read"}
 	}
 	client := oauth.Client{Kind: grant.Client.Kind, ID: grant.Client.ID, Secret: grant.Client.Secret}
-	if c, err := resolve(grant.Client); err == nil {
+	if c, unresolved := resolve(grant.Client); unresolved == nil {
 		client = c
 	}
-	revoked, err := oauth.Revoke(ctx, &grant.Endpoints, client, grant.Refresh, "refresh_token")
+	revoked, err := oauth.Revoke(ctx, &grant.Endpoints, client, token, hint)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, kind.family().Owner+"_grant_not_revoked", "grant", name, "error", oauthWords(err),
@@ -854,19 +888,24 @@ func (e *Engine) heldGrant(ctx context.Context, fam coord.GrantFamily, name stri
 }
 
 // signInNeeded is a grant that cannot be sent, in place of a token: nobody
-// signed in, its vendor refused to renew it, or the configuration moved.
+// signed in, its vendor refused to renew it, it ended, or the configuration
+// moved.
 type signInNeeded struct {
 	server string
-	// integration is whether the grant is an integration's consent grant.
+	// integration is whether the grant is an integration's.
 	integration bool
 	// failure is the vendor's words for the renewal it refused, "" where none was.
 	failure string
 	// moved is the address the grant was issued for, where the server is no
 	// longer configured.
 	moved string
+	// ended is that nothing renews the grant, and it ran out.
+	ended bool
 	// unconfigured is why the configuration no longer takes the grant, ""
-	// where it does, and what the remedy where the usual one does not fit.
+	// where it does, changed whether it names another client or address since
+	// the sign-in, and what the remedy where the usual one does not fit.
 	unconfigured, what string
+	changed            bool
 }
 
 func (s *signInNeeded) Error() string {
@@ -877,6 +916,8 @@ func (s *signInNeeded) Error() string {
 		case s.failure != "":
 			return fmt.Sprintf("%s's sign-in can no longer be renewed (%s); sign in again from its page",
 				s.server, s.failure)
+		case s.ended:
+			return s.server + "'s sign-in ran out, and nothing renews it; sign in again from its page"
 		}
 		return s.server + " has no sign-in: nobody has signed in to it; sign in from its page"
 	}
@@ -904,10 +945,12 @@ func (s *signInNeeded) Unwrap() error {
 func (s *signInNeeded) reason() string { return cmpOr(s.unconfigured, s.Error()) }
 
 func (s *signInNeeded) remedy() string {
-	if s.what != "" {
+	switch {
+	case s.what != "":
 		return s.what
-	}
-	if s.integration {
+	case s.changed || s.moved != "":
+		return "Start the sign-in again"
+	case s.integration:
 		return "Turn the integration on with its OAuth client, then sign in"
 	}
 	return "Add the server's oauth block, then sign in"
@@ -917,66 +960,87 @@ func (s *signInNeeded) remedy() string {
 // be ([signInNeeded]).
 //
 // READ AFRESH at each call, so the pass a sign-in's re-activation runs reads
-// the grant it wrote; a failed read takes the grant this node last read, since
-// a store that blinks is not a sign-out.
+// the grant it wrote.
 func (e *Engine) grantSource(ctx context.Context, kind grantKind, name string) (*oauthSource, *signInNeeded) {
-	_, integrationGrant := kind.(consentGrants)
-	needed := &signInNeeded{server: name, integration: integrationGrant}
+	needed := &signInNeeded{server: name, integration: ofIntegration(kind)}
 	if e.backends == nil || e.backends.Fleet == nil {
 		return nil, needed
 	}
+	g, found, err := e.lastGrant(ctx, kind, name)
+	switch {
+	case err != nil || !found:
+	case g.Failed():
+		needed.failure = g.Failure
+	default:
+		if needed = kind.usable(e, name, g); needed == nil {
+			return e.sourceOf(kind, name, g.Grant), nil
+		}
+	}
+	e.dropSource(kind.key(name))
+	return nil, needed
+}
+
+// lastGrant is name's grant and whether it has one, as the fleet's record has
+// it now, or as this node last read it where the store does not answer: one
+// that blinks is not a sign-out. It fails only where there is nothing to go by.
+func (e *Engine) lastGrant(ctx context.Context, kind grantKind, name string) (coord.OAuthGrant, bool, error) {
 	key := kind.key(name)
 	g, found, err := e.backends.Fleet.OAuthGrant(ctx, kind.family(), name)
 	e.oauth.mu.Lock()
 	defer e.oauth.mu.Unlock()
 	switch {
 	case err != nil:
-		log.WarnContext(ctx, "oauth_grant_unread", "grant", key, "error", err,
-			"detail", "the grant this node last read is used")
 		last := e.oauth.last[key]
+		log.WarnContext(ctx, "oauth_grant_unread", "grant", key, "error", err, "used_last", last != nil,
+			"detail", "the grant this node last read is used, where it read one")
 		if last == nil {
-			return nil, needed
+			return coord.OAuthGrant{}, false, fmt.Errorf("engine: read %s's grant: %w", name, err)
 		}
-		g, found = *last, true
-	case found:
-		if e.oauth.last == nil {
-			e.oauth.last = map[string]*coord.OAuthGrant{}
-		}
-		e.oauth.last[key] = &g
-	default:
+		return *last, true, nil
+	case !found:
 		delete(e.oauth.last, key)
+		return coord.OAuthGrant{}, false, nil
 	}
-	if !found {
-		delete(e.oauth.sources, key)
-		return nil, needed
+	if e.oauth.last == nil {
+		e.oauth.last = map[string]*coord.OAuthGrant{}
 	}
-	if g.Failed() {
-		delete(e.oauth.sources, key)
-		needed.failure = g.Failure
-		return nil, needed
-	}
-	if unusable := kind.usable(e, name, &g); unusable != nil {
-		delete(e.oauth.sources, key)
-		return nil, unusable
-	}
-	if s := e.oauth.sources[key]; s != nil && s.grant == g.Grant {
-		return s, nil
+	e.oauth.last[key] = &g
+	return g, true, nil
+}
+
+// sourceOf is this node's token source of the sign-in grant names, which
+// another sign-in replaces.
+func (e *Engine) sourceOf(kind grantKind, name string, grant uuid.UUID) *oauthSource {
+	key := kind.key(name)
+	e.oauth.mu.Lock()
+	defer e.oauth.mu.Unlock()
+	if s := e.oauth.sources[key]; s != nil && s.grant == grant {
+		return s
 	}
 	if e.oauth.sources == nil {
 		e.oauth.sources = map[string]*oauthSource{}
 	}
-	s := &oauthSource{engine: e, server: name, kind: kind, grant: g.Grant}
+	s := &oauthSource{engine: e, server: name, kind: kind, grant: grant}
 	e.oauth.sources[key] = s
-	return s, nil
+	return s
 }
 
-// forgetSource drops this node's token source for the grant key names, and
-// the token it holds.
+// dropSource drops this node's token source for the grant key names, and the
+// token it holds.
+func (e *Engine) dropSource(key string) {
+	e.oauth.mu.Lock()
+	defer e.oauth.mu.Unlock()
+	delete(e.oauth.sources, key)
+}
+
+// forgetSource is [Engine.dropSource], and forgets what this node read of the
+// grant.
 func (e *Engine) forgetSource(key string) {
 	e.oauth.mu.Lock()
 	defer e.oauth.mu.Unlock()
 	delete(e.oauth.sources, key)
 	delete(e.oauth.last, key)
+	delete(e.oauth.seen, key)
 }
 
 // oauthSource is one grant's access token on this node: the
@@ -988,7 +1052,8 @@ func (e *Engine) forgetSource(key string) {
 // identity ([serviceIdentity.issue]).
 type oauthSource struct {
 	engine *Engine
-	// server is the grant's name (the MCP server's, the integration kind).
+	// server is the grant's name (the MCP server's, the integration kind, the
+	// module's connection).
 	server string
 	// kind is the family of the grant the source renews, and grant its
 	// sign-in; both unset for a service identity's source.
@@ -1024,6 +1089,7 @@ func (s *oauthSource) Rejected(ctx context.Context, refused string) (string, err
 	if s.token != "" && (refused != s.token || s.engine.now().Sub(s.minted) < oauthFreshWindow) {
 		return s.token, nil
 	}
+	s.token = "" // the vendor takes it no more, so nobody is handed it again if this fails
 	return s.renewLocked(ctx)
 }
 
@@ -1048,8 +1114,7 @@ func (s *oauthSource) renewLocked(ctx context.Context) (string, error) {
 func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 	e, kind := s.engine, s.kind
 	fam := kind.family()
-	_, integrationGrant := kind.(consentGrants)
-	needed := func() *signInNeeded { return &signInNeeded{server: s.server, integration: integrationGrant} }
+	needed := func() *signInNeeded { return &signInNeeded{server: s.server, integration: ofIntegration(kind)} }
 	estate, err := e.fleetReady()
 	if err != nil {
 		return oauth.Tokens{}, err
@@ -1068,12 +1133,14 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 		n.failure = record.Failure
 		return oauth.Tokens{}, n
 	}
-	if unusable := kind.usable(e, s.server, &record); unusable != nil {
+	if unusable := kind.usable(e, s.server, record); unusable != nil {
 		return oauth.Tokens{}, unusable
 	}
-	release, err := e.holdRenewal(ctx, fam, s.server)
-	if err != nil {
-		return oauth.Tokens{}, err
+	release := func() {}
+	if !record.Fixed {
+		if release, err = e.holdRenewal(ctx, fam, s.server); err != nil {
+			return oauth.Tokens{}, err
+		}
 	}
 	defer release()
 	row := grantRow(fam, s.server)
@@ -1085,15 +1152,23 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 	if !found || json.Unmarshal([]byte(held.Value), &grant) != nil || grant.Grant != s.grant {
 		return oauth.Tokens{}, needed()
 	}
+	now := e.now()
+	if record.Fixed {
+		if record.Ended(now) {
+			n := needed()
+			n.ended = true
+			return oauth.Tokens{}, n
+		}
+		return oauth.Tokens{Access: grant.Access, Expiry: grant.AccessEnds}, nil
+	}
 	client, err := kind.client(e, s.server, grant.Client)
 	if err != nil {
 		return oauth.Tokens{}, fmt.Errorf("engine: renew %s's sign-in: %w", s.server, err)
 	}
-	now := e.now()
 	tokens, err := oauth.Refresh(ctx, &grant.Endpoints, client, grant.Refresh, now)
 	var refused *oauth.Error
 	if errors.As(err, &refused) && refused.Definitive() {
-		said := kind.refused(record, oauthWords(err), now)
+		said := oauthWords(err)
 		e.recordRenewalRefused(ctx, fam, record, said)
 		n := needed()
 		n.failure = said
@@ -1146,8 +1221,7 @@ func (e *Engine) holdRenewal(ctx context.Context, fam coord.GrantFamily, name st
 // words, so no node asks the vendor again until somebody signs in.
 func (e *Engine) recordRenewalRefused(ctx context.Context, fam coord.GrantFamily, record coord.OAuthGrant, said string) {
 	now := e.now()
-	record.Failure, record.FailedAt = textcut.Bytes("the vendor refused to renew the sign-in: "+said,
-		coord.MaxGrantWords), &now
+	record.Failure, record.FailedAt = textcut.Bytes(said, coord.MaxGrantWords), &now
 	if _, ok, err := e.backends.Fleet.UpdateOAuthGrant(ctx, fam, record); err != nil || !ok {
 		log.WarnContext(ctx, fam.Owner+"_oauth_refusal_not_recorded", "grant", record.Name, "error", err,
 			"detail", "the next renewal on any node asks the vendor again")
@@ -1156,11 +1230,23 @@ func (e *Engine) recordRenewalRefused(ctx context.Context, fam coord.GrantFamily
 		"detail", "the grant needs somebody to sign in again")
 }
 
-// recordGrantExpiry records when the grant now runs out, where the vendor
-// moved it.
+// oauthExpiryDrift is by how much a grant's end may differ between two renewals and still
+// be the same one: a server says how many whole seconds are left, and [oauth]'s 15-second
+// budget bounds how long its answer was under way.
+const oauthExpiryDrift = time.Minute
+
+// recordGrantExpiry records when the grant now runs out, where the vendor moved it.
+//
+// ONE THAT MOVES ON WITH A RENEWAL is no end that anybody has to do something about: a
+// grant of seven days that is renewed each hour would be told as about to run out for good
+// ([coord.OAuthGrant.Ends]).
 func (e *Engine) recordGrantExpiry(ctx context.Context, fam coord.GrantFamily, record coord.OAuthGrant, expiry time.Time) {
-	if record.Expiry != nil && record.Expiry.Equal(expiry) {
-		return
+	if record.Expiry != nil {
+		moved := expiry.Sub(*record.Expiry)
+		if moved.Abs() <= oauthExpiryDrift {
+			return
+		}
+		record.Rolls = moved > 0
 	}
 	record.Expiry = &expiry
 	if _, _, err := e.backends.Fleet.UpdateOAuthGrant(ctx, fam, record); err != nil {

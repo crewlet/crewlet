@@ -64,6 +64,7 @@ import type {
   MachineMemory,
   MachinePressure,
   MachineShare,
+  NodeRemoval,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -1778,9 +1779,9 @@ export interface ConfigRole {
 
 /**
  * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: a Slack member ID and an Atlassian account ID.
+ * names them: an Atlassian account ID.
  */
-export type HumanContactKey = "slack_user_id" | "atlassian_account_id";
+export type HumanContactKey = "atlassian_account_id";
 
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
 export type HumanContact = { [K in HumanContactKey]?: string } & {
@@ -1790,11 +1791,10 @@ export type HumanContact = { [K in HumanContactKey]?: string } & {
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
- * the chat app it speaks as and the accounts it acts as. Its project and
- * space are not here — they are [ConfigRole]'s own `project` and `space`.
+ * the accounts it acts as, by integration. Its project and space are not here:
+ * they are [ConfigRole]'s own `project` and `space`.
  */
 export interface ConfigRoleIntegrations {
-  slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -2125,23 +2125,31 @@ export interface Derived {
   /** Depth first, parents before children: the authored unit tree's order. */
   units: DerivedUnit[] | null;
   /**
-   * Every setting of the company's integrations that holds a seat's handle.
-   * Carried by the guarded config answers alone, and absent when there is none.
+   * Every setting outside the chart that names a seat or a unit, filled in or
+   * not. Carried by the guarded config answers alone, and absent when there is
+   * none.
    */
   seat_settings?: SeatSetting[];
 }
 
-/** One setting that holds a seat's handle: where it is written, never what it holds. */
+/** One setting that names a seat or a unit: where it is written, never what it holds. */
 export interface SeatSetting {
-  /** The keys down to the answer: from the company, or from each seat with `per_seat`. */
-  path: string[];
+  /** The segments down to the answer: from the company, or from each seat with `per_seat`. */
+  path: (string | number)[];
   /** Every seat has an answer of its own. */
   per_seat: boolean;
-  /** The integration, as a person reads it: `Desk (desk_eu)` for a second account. */
-  integration: string;
+  /** What the setting is of, as a person reads it: `Desk (desk_eu)`, `Tool server docs`. */
+  subject: string;
   label: string;
-  /** It may be left without an answer. */
-  optional: boolean;
+  /** Whom it takes: a seat of one kind or of either by its handle, or a unit by its key or name. */
+  holds: "agent" | "human" | "seat" | "unit";
+  /** An answer of several names. */
+  list: boolean;
+  /**
+   * How many names it is left with for one to go with nobody asked who takes
+   * over: 0 where it may be without an answer.
+   */
+  needs: number;
   /** The words for the answer `none`, where the setting takes it. */
   none?: string;
 }
@@ -2780,69 +2788,11 @@ export interface RetentionReport {
   read_level?: ReadLevel;
   snapshots: RetentionSnapshot[];
   replica: RetentionReplica;
+  /** The old blocks of stream copies the node's broker took anew. Absent when it keeps none. */
+  set_aside?: { stream: string; dir: string; kept_until: string }[];
+  /** The copies nobody could tell of for ten minutes whether they are whole. Absent when there is none. */
+  uncompared?: { stream: string; beside: string; since: string; why: string }[];
   alarms: RetentionAlarm[];
-  /**
-   * Every capacity operation currently holding the fleet, the oldest first,
-   * ABSENT when there is none. Maintenance stops every publisher on every
-   * node — no seats, no duties, no scheduler, no write routes — and it was
-   * visible on no screen at all: an operator watching a company go quiet had
-   * nothing to look at that said why. EVERY ONE, because a window is per log
-   * and two can be open at once, each waiting on its own nodes.
-   */
-  maintenance?: RetentionMaintenance[];
-  /**
-   * Every log whose capacity window this node couldn't read, ABSENT when it
-   * read every one. Not a log with no window: the read that fails is the
-   * coordination read, and that outage is when somebody opens this screen to
-   * ask why the company has gone quiet.
-   */
-  maintenance_unread?: string[];
-}
-
-/** One open capacity operation. */
-export interface RetentionMaintenance {
-  stream: string;
-  operation_id: string;
-  /** Where it stands, and which write-then-seal cycle it is on. */
-  phase: string;
-  attempt: number;
-  target_max_bytes: number;
-  original_max_bytes: number;
-  since: string;
-  /** Who opened it, and the credential they opened it through. */
-  by?: string;
-  operator_id?: string;
-  /**
-   * The nodes the window's next step is still waiting for: at `opened`, those
-   * with no restart into a maintenance mode recorded; from the baseline to the
-   * seal, those whose acknowledgement the seal is still waiting for; and once
-   * it has sealed, none, since nothing after it waits on a node. EMPTY IS NOT
-   * UNKNOWN: an
-   * operation with nobody outstanding is one waiting on its operator, which is
-   * the state somebody finding this most needs to see.
-   */
-  participants_missing?: string[];
-  /**
-   * The nodes whose admission keeps a window at `opened` from sending
-   * anything. Empty past `opened`, where nothing reads one.
-   */
-  admissions_blocking?: string[];
-  /**
-   * The registers `participants_missing` and `admissions_blocking` are read
-   * from couldn't be read. Either list is then absent, and NEITHER IS EMPTY:
-   * drawn as an empty list, an unread register read as nobody owing anything.
-   */
-  acks_unread?: boolean;
-  admissions_unread?: boolean;
-  /**
-   * Why it cannot proceed without a person, empty while it can: a CODE for
-   * scripts, never drawn. `blocked_detail` is the same in the node's words,
-   * who blocked it and what clears it, and it is what the banner shows.
-   */
-  blocked?: string;
-  blocked_detail?: string;
-  /** Who abandoned it, and the credential they used, once somebody has. */
-  abandoned_by?: { by: string; operator_id?: string };
 }
 
 /** One registered domain's row. */
@@ -2973,6 +2923,9 @@ export interface RetentionNode {
   /** What it does where it takes no work and still runs or comes back, or that
    *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
+  /** How far somebody's removal of it is, ABSENT for a node that nobody removed.
+   *  The engine refuses to readmit it by itself: it is had back whole. */
+  removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
@@ -3232,6 +3185,8 @@ export interface FleetAnswer {
   unmanned_roles: string[];
   /** The nodes that take no work now, in the order they were told. */
   away: AwayNode[];
+  /** Those that somebody removed, and hasn't had back all the way, in the order of that. */
+  removals: NodeRemoval[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -6515,8 +6470,7 @@ export interface SetupListing {
   tools: SetupToolState[];
   /**
    * Where a THIRD-PARTY APP reaches this deployment: the address every
-   * webhook, Slack request URL and app manifest on this screen is
-   * built on. The public listener's `api.public.external_url` where
+   * webhook address on this screen is built on. The public listener's `api.public.external_url` where
    * `api.public` is configured, and `api.external_url` otherwise —
    * `config_path` names which key it was read from, since there are two once
    * a public listener is set (the engine's `config.API.WebhookBase` and
@@ -6569,7 +6523,7 @@ export interface SecretRow {
  * One `${VAR}` the active company document names, and the field that names it.
  *
  * `GET /config/references` answers a list of these. `path` is the operator's
- * own spelling of the field — `roles[0].integrations.slack.bot_token` — so it
+ * own spelling of the field — `roles[0].mcp_env.atlassian.JIRA_API_TOKEN` — so it
  * is something they can find, and a credential with several readers appears
  * once per reader.
  */
@@ -7528,7 +7482,15 @@ export interface Viewer {
   /** On a company whose chat is a vendor's (`services.chat` is `vendor` on
    *  the org projection), that chat: told to a caller holding the Chatlet
    *  app, and null for anybody else and everywhere else. */
-  chat_vendor: ChatVendor | null;
+  chat_vendor: ServiceVendor | null;
+  /** On a company that keeps its work in an app a module connects
+   *  (`services.tracker` is `vendor`), that app: told to a caller holding the
+   *  Worklet app, and null for anybody else and everywhere else. */
+  tracker_vendor: ServiceVendor | null;
+  /** On a company that keeps its pages in such an app (`services.knowledge` is
+   *  `vendor`), that app: told to a caller holding the Doclet app, and null for
+   *  anybody else and everywhere else. */
+  knowledge_vendor: ServiceVendor | null;
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */
   artifact_pages?: boolean;
@@ -7537,11 +7499,12 @@ export interface Viewer {
   dictation?: ViewerDictation;
 }
 
-/** A vendor's chat, as the viewer's `chat_vendor` names it. */
-export interface ChatVendor {
-  /** Its line on Company › Integrations: `slack`, or a connection's own name. */
+/** A vendor's app in a Crewlet service's place, as the viewer's `chat_vendor`, `tracker_vendor` and
+ *  `knowledge_vendor` name it. */
+export interface ServiceVendor {
+  /** Its line on Company › Integrations: the connection's name. */
   name: string;
-  /** What a person calls it (Slack). */
+  /** What a person calls it. */
   title: string;
 }
 

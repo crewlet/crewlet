@@ -61,6 +61,11 @@ func TestThePageReadsWhatTheRoutesSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	held(t, "ModuleTrip", trip)
+	var signIn map[string]any // nor has it anybody sign in
+	if sent, err := json.Marshal(asks.SignIn{Label: "Sign in", Scopes: []string{"read"}}); err != nil || json.Unmarshal(sent, &signIn) != nil {
+		t.Fatal(err)
+	}
+	held(t, "ModuleSignIn", signIn)
 
 	spending, err := module.Parse([]byte(moduletest.Budgets()))
 	if err != nil {

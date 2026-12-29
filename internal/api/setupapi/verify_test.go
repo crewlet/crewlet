@@ -318,30 +318,20 @@ func TestAnUncheckableFieldAnswersItsNoteAndAsksNoVendor(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 	probe := &recordingProbe{verdict: setup.Works("Works.")}
-	s.withProbe(t, integration.KindSlack, probe.probe)
+	s.withProbe(t, integration.KindJira, probe.probe)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/verify",
-		verifyBody("signing_secret", "a-typed-secret", `"seat": "sre-lead"`), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
+		verifyBody("webhook_secret", "a-typed-secret", ""), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	got := decode(t, res)
 	if got["outcome"] != string(setup.VerifyUnchecked) ||
-		got["summary"] != "Slack proves it with the first event it signs for this agent." {
+		got["summary"] != "Jira proves it with the first delivery it signs." {
 		t.Errorf("answered %v", got)
 	}
 	if len(probe.calls) != 0 {
 		t.Errorf("a vendor was asked about a field it cannot check: %+v", probe.calls)
-	}
-
-	// AND A SEAT'S CHECKABLE FIELD IS ASKED OF THE PROBE.
-	res = s.do(t, http.MethodPost, "/setup/integrations/slack/verify",
-		verifyBody("bot_token", "xoxb-typed", `"seat": "sre-lead"`), nil)
-	if res.Code != http.StatusOK || decode(t, res)["outcome"] != string(setup.VerifyWorks) {
-		t.Fatalf("a seat's bot token: %d %s", res.Code, res.Body)
-	}
-	if seen := probe.seen(t); seen.field != "bot_token" || seen.values["bot_token"] != "xoxb-typed" {
-		t.Errorf("the probe was handed %+v", seen)
 	}
 }
 
@@ -398,10 +388,10 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 		{"a form value the kind does not take", "/setup/integrations/jira/verify",
 			verifyBody("token", "x", `"values": {"region": "eu"}`),
 			http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a per-seat field asked of the company", "/setup/integrations/slack/verify",
-			verifyBody("bot_token", "xoxb-1", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a seat that takes no setup", "/setup/integrations/slack/verify",
-			verifyBody("bot_token", "xoxb-1", `"seat": "nobody"`), http.StatusNotFound,
+		{"a per-seat field asked of the company", "/setup/integrations/desk/verify",
+			verifyBody("token", "pat-1", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"a seat that takes no setup", "/setup/integrations/desk/verify",
+			verifyBody("token", "pat-1", `"seat": "nobody"`), http.StatusNotFound,
 			httpjson.CodeInvalidInput},
 		{"an unknown key", "/setup/integrations/jira/verify",
 			`{"field": "token", "value": "x", "store": true}`,
@@ -409,8 +399,7 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			s := newSurface(t)
-			s.seed(t)
+			s := staffed(t, "false")
 			probe := &recordingProbe{verdict: setup.Works("Works.")}
 			s.withProbe(t, integration.KindJira, probe.probe)
 			res := s.do(t, http.MethodPost, c.path, c.body, nil)
@@ -492,9 +481,9 @@ func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 	_, err := setupapi.New(setupapi.Options{
 		Config: cfg, Secrets: v, Resolve: v.get, CloudIDs: fixtureSites{},
 		Passes: setup.NewRunner(nil, nil, nil), Probes: probes,
-		Asks:   noAsker,
-		Sink:   func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
-		Status: &statusStore{}, SlackApps: func() map[string]string { return nil },
+		Means:       noMeans,
+		Sink:        func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
+		Status:      &statusStore{},
 		StateCipher: testCipher(t), StateClaims: coordmemory.NewFleet(),
 		WebhookBaseKey: oneListener, Access: &fakeAccess{}, SSHTests: coordmemory.NewFleet(), SSH: &fakeSSHAccess{},
 		FleetTime: fleettime.New(nil, nil),
@@ -564,20 +553,11 @@ func TestEveryCredentialIsCheckableOrSaysWhenItIsProved(t *testing.T) {
 // A TYPED VALUE ITS FIELD REFUSES IS ANSWERED AT THAT FIELD, BEFORE ANY VENDOR
 // IS ASKED, as saving answers it: whitespace or an invisible character in a
 // credential, a character outside a vendor's alphabet where its field declares
-// a shape (Meta's app secret), and a value typed beside the checked one. The
+// a shape (Google Cloud's provider), and a value typed beside the checked one. The
 // sentence never quotes the credential. Mutation: drop the check from the
 // verify route, and each refused value reaches the probe.
 func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 	t.Parallel()
-	const doc = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {
-    "meta_ads": {"enabled": true, "app_id": "987654321012345", "app_secret": "${META_ADS_APP_SECRET}",
-      "read_token": "${META_ADS_READ_TOKEN}"}
-  },
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
-}`
 	for _, tc := range []struct {
 		name        string
 		kind        integration.Kind
@@ -586,16 +566,15 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 		// secret is the credential's text, which no answer may carry.
 		secret string
 	}{
-		{"a wrapped Meta paste", integration.KindMetaAds,
-			verifyBody("app_secret", "meta_wrapped paste", ""), "app_secret", "1 space", "wrapped"},
-		{"a character no Meta secret has", integration.KindMetaAds,
-			verifyBody("app_secret", "meta_bang!token", ""), "app_secret", "a character a token never has", "bang"},
-		{"an app ID typed with a space", integration.KindMetaAds,
-			verifyBody("app_secret", "meta_fine_token", `"values": {"app_id": "0123 4567"}`),
-			"app_id", "cannot contain a space", "meta_fine"},
+		{"a wrapped paste", integration.KindJira,
+			verifyBody("token", "jira_wrapped paste", ""), "token", "1 space", "wrapped"},
+		{"a value its shape refuses", integration.KindGoogleCloud,
+			verifyBody("provider", "projects/acme/providers/crewlet", ""), "provider", "provider's full name", "projects/acme"},
+		{"another field typed with a space", integration.KindJira,
+			verifyBody("token", "jira_fine_token", `"values": {"webhook_secret": "typed secret"}`),
+			"webhook_secret", "1 space", "jira_fine"},
 	} {
-		s := newSurface(t)
-		s.seedDocument(t, doc)
+		s := newSurfaceSeeded(t)
 		probe := &recordingProbe{verdict: setup.Works("Works.")}
 		s.withProbe(t, tc.kind, probe.probe)
 		res := s.do(t, http.MethodPost, "/setup/integrations/"+string(tc.kind)+"/verify", tc.body, nil)
@@ -622,7 +601,12 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 	}
 }
 
-// noAsker asks no program, for a test whose modules have none.
+// noMeans are for a test whose modules have no program, and that nobody signs in for.
+var noMeans = connection.Means{
+	Asker:    noAsker,
+	SignedIn: func(context.Context, string) (*call.SignIn, error) { return nil, nil },
+}
+
 func noAsker(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
-	return nil, nil
+	return nil, errors.New("the fixture runs no module's program")
 }

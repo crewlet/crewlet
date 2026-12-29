@@ -413,6 +413,54 @@ func TestAStartedNodeThatGoesSaysThatItGoes(t *testing.T) {
 	}
 }
 
+// WHAT A NODE DOES IS ON THE RECORD FOR AS LONG AS IT HOLDS NO PRESENCE THAT SAYS SO: as it starts, as it
+// takes no work any more and once it is gone to come back. One that was stopped does nothing.
+//
+// Mutation: say it of none, or only as it starts; keep what the process before it did; say it of one that
+// was stopped.
+func TestWhatANodeDoesIsOnTheRecordWhileItIsAway(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		order NodeOrder
+		does  string
+	}{"restarts": {restart, "seats"}, "is stopped": {stop, ""}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				writesAway(t.Context(), t, f.record, func() coord.NodeAway {
+					before := isAway("node-a", coord.AwayGone)
+					before.Roles = "data,mail"
+					return before
+				}())
+				says := func(when, does string) {
+					t.Helper()
+					if entry, stands := f.says(t, "node-a"); !stands || entry.Roles != does {
+						t.Errorf("as it %s the record says %+v (standing: %v), want that it does %q", when, entry, stands, does)
+					}
+				}
+				f.started(t, "node-b", nil) // So that the company can do without it.
+				e := f.node(t, "node-a", "1", nil)
+				synctest.Wait()
+				says("starts", "seats")
+				e.takeOrders(t.Context())
+				synctest.Wait()
+				if _, err := e.FleetNodes().Order(t.Context(), "node-a", drain); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				says("takes no work", "seats")
+				if _, err := e.FleetNodes().Order(t.Context(), "node-a", tc.order); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				e.leaveAway(t.Context()) // As its process ends.
+				says(name, tc.does)
+			})
+		})
+	}
+}
+
 // A START THAT NOBODY ORDERED IS ON THE RECORD AS WELL, for as long as it takes: until it has
 // started, a node that crashed works no more than one that was told to restart, and one that ran
 // before is taken for one that restarts. It is nobody's but its own, whatever the process before it

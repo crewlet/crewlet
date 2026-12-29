@@ -75,78 +75,28 @@ type Report struct {
 	// ([Unjudged]), which the node's tracker keeps standing.
 	Unjudged []AlarmRef `json:"-"`
 
-	// Maintenance is every capacity operation holding the fleet, oldest
-	// first; absent, not zeroed, when none is, since a zeroed block claims
-	// an operation in phase "" with nobody outstanding. Maintenance stops
-	// every publisher on every node and shows on no other screen
-	// (`maintenance_open` alarms on it). Every one, because a window is per
-	// log and two can be open at once, each waiting on its own nodes.
-	Maintenance []MaintenanceReport `json:"maintenance,omitempty"`
-
-	// MaintenanceUnread is every log whose capacity window this node
-	// couldn't read, absent when it read every one: an unread window is not
-	// no window, and the coordination outage that fails the read is when
-	// somebody opens this. It is this node's read; a data node's boot won't
-	// start in service without the same read either.
-	MaintenanceUnread []string `json:"maintenance_unread,omitempty"`
+	// SetAside is the old blocks of stream copies that this node's embedded broker took
+	// anew, and Uncompared its own copies, once it started after a crash, that nobody could
+	// compare for ten minutes; each absent when there is none.
+	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
+	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
 }
 
-// MaintenanceReport is one open capacity operation, as a reader sees it.
-type MaintenanceReport struct {
-	// Stream is which log's configuration this is about, and OperationID
-	// the identity every attempt of it reuses.
-	Stream      string `json:"stream"`
-	OperationID string `json:"operation_id"`
+// SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
+// removed, which is later where a copy of the stream is found short until then.
+type SetAsideReport struct {
+	Stream    string    `json:"stream"`
+	Dir       string    `json:"dir"`
+	KeptUntil time.Time `json:"kept_until"`
+}
 
-	// Phase is where the operation stands and Attempt which write-then-
-	// seal cycle it is on: a retry is a second attempt in the same phase.
-	Phase   string `json:"phase"`
-	Attempt int    `json:"attempt"`
-
-	// TargetMaxBytes is the ceiling being written and OriginalMaxBytes
-	// what it was, so a reader sees the direction without the stream.
-	TargetMaxBytes   uint64 `json:"target_max_bytes"`
-	OriginalMaxBytes uint64 `json:"original_max_bytes"`
-
-	// Since is when the exclusion was taken, By which operator ran the
-	// verb, and OperatorID the credential they ran it through (their own
-	// gesture or their token's).
-	Since      time.Time `json:"since"`
-	By         string    `json:"by,omitempty"`
-	OperatorID string    `json:"operator_id,omitempty"`
-
-	// ParticipantsMissing names the nodes the window's next step waits for:
-	// at `opened`, those with no maintenance-mode restart recorded
-	// ([BaselineMissing]); from the baseline to the seal, those whose
-	// acknowledgement the seal awaits ([SealOutstanding]); once sealed, none.
-	// Empty is not unknown: nobody outstanding means it waits on its operator.
-	ParticipantsMissing []string `json:"participants_missing,omitempty"`
-
-	// AcksUnread says the acknowledgements ParticipantsMissing comes from
-	// couldn't be read, and AdmissionsUnread the same of AdmissionsBlocking's
-	// admissions. That list is then absent, never empty: one formed from
-	// nothing names every participant as owing a restart, or no admission as
-	// holding the window, as a fact.
-	AcksUnread       bool `json:"acks_unread,omitempty"`
-	AdmissionsUnread bool `json:"admissions_unread,omitempty"`
-
-	// AdmissionsBlocking names the nodes holding an admission that keeps a
-	// window at `opened` from sending anything ([AdmissionBlocks]); empty
-	// past `opened`. It is what holds a window no participant owes: a node
-	// that stopped without giving its admission back.
-	AdmissionsBlocking []string `json:"admissions_blocking,omitempty"`
-
-	// Blocked is why the operation cannot proceed without a person, empty
-	// while it can: a code for scripts. BlockedDetail ([BlockedDetail]) is
-	// the same for a person, who blocked it and what clears it, and every
-	// surface shows it.
-	Blocked       coord.MaintenanceBlock `json:"blocked,omitempty"`
-	BlockedDetail string                 `json:"blocked_detail,omitempty"`
-
-	// AbandonedBy is who abandoned the operation: a window blocked by its
-	// abandonment carries out that person's decision, and the block names
-	// nobody.
-	AbandonedBy coord.MaintenanceParty `json:"abandoned_by,omitzero"`
+// UncomparedReport is a stream of which nobody could hold this node's copy against Beside's since
+// Since, and why.
+type UncomparedReport struct {
+	Stream string    `json:"stream"`
+	Beside string    `json:"beside"`
+	Since  time.Time `json:"since"`
+	Why    string    `json:"why"`
 }
 
 // DomainReport is one registered domain's row.
@@ -447,6 +397,11 @@ type NodeReport struct {
 	// the last word where Live is true beside it: the lease is then that of a
 	// process that was killed.
 	Away *NodeAwayReport `json:"away,omitempty"`
+
+	// Removal is how far somebody's removal of it is, empty for a node that
+	// nobody removed. Its gate is that removal's then: taken back, it is
+	// readmitted with everything else that counts it.
+	Removal coord.RemovalStep `json:"removal,omitempty"`
 
 	// At is when it last wrote its row, zero for a live node that has never
 	// reported: rendered as counted with no position yet, not position zero,
@@ -789,6 +744,10 @@ type ReportInputs struct {
 	Away             map[string]coord.NodeAway
 	PresenceReadable bool
 
+	// Removals is how far the removal is of each node that somebody removed,
+	// by its id, empty where that couldn't be read.
+	Removals map[string]coord.RemovalStep
+
 	// Tombstones is one per node evicted on EVERY identity log, the latest,
 	// which the node block renders as evicted; each log's own are its
 	// [DomainInputs.Tombstones].
@@ -796,10 +755,9 @@ type ReportInputs struct {
 
 	Replica ReplicaReport
 
-	// Maintenance is every open capacity operation, the oldest first, and
-	// MaintenanceUnread every log whose window couldn't be read.
-	Maintenance       []MaintenanceReport
-	MaintenanceUnread []string
+	// SetAside and Uncompared are [Report.SetAside] and [Report.Uncompared].
+	SetAside   []SetAsideReport
+	Uncompared []UncomparedReport
 }
 
 // NewReport assembles the answer.
@@ -810,6 +768,8 @@ func NewReport(in ReportInputs) Report {
 		At:               in.At.UTC(),
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
+		SetAside:         in.SetAside,
+		Uncompared:       in.Uncompared,
 		RegisterReadable: in.RegisterReadable,
 		PresenceReadable: in.PresenceReadable,
 	}
@@ -823,8 +783,6 @@ func NewReport(in ReportInputs) Report {
 	rep.Snapshots = nonNil(in.snapshots())
 	rep.Alarms = nonNil(in.alarms(rep.Domains))
 	rep.Unjudged = Unjudged(in.Reading)
-	rep.Maintenance = in.Maintenance
-	rep.MaintenanceUnread = in.MaintenanceUnread
 	// The level comes from this node's own lag, not the fleet's: an
 	// unreadable peer row says nothing about whether THIS answer can claim
 	// an age.
@@ -972,7 +930,7 @@ func (in ReportInputs) remedy(t Term) string {
 	switch t.Name {
 	case TermApplied:
 		return "A counted node is behind the rest, or its last position is on another history " +
-			"of this log. Bring it back, or evict it with `crewlet retention evict` once you " +
+			"of this log. Bring it back, or remove it with `crewlet fleet remove` once you " +
 			"know it is not coming."
 	case TermMinHold:
 		return "A live hold pins the log's tail: a backup or a joining node is " +
@@ -1092,7 +1050,7 @@ func (in ReportInputs) nodes() []NodeReport {
 
 	out := make([]NodeReport, 0, len(ids))
 	for _, id := range ids {
-		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id]}
+		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id], Removal: in.Removals[id]}
 		if away, is := in.Away[id]; is {
 			row.Away = awayReport(away)
 		}

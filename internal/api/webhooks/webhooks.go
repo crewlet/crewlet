@@ -4,7 +4,7 @@
 // THESE ROUTES ARE EXEMPT FROM THE API'S BEARER TOKEN, which is why every one
 // of them verifies a provider credential BEFORE the delivery is recorded,
 // broadcast or republished. That ordering is the whole security property, and
-// an earlier edge lost it twice: Slack skipped verification entirely
+// an earlier edge lost it twice: one route skipped verification entirely
 // when no secret was configured — so anyone who could reach the port could
 // publish a raw_webhook addressed at any seat, and the engine woke that agent
 // and drove a turn — while Jira and Confluence verified only inside their
@@ -25,9 +25,8 @@
 // Atlassian-signed token must name the app AND the company's own Cloud site for
 // the event's product (forge_site.go): one app id is shared by every site that
 // installs the app, and a product with no Cloud site is a missing secret. The
-// OAuth landings (Slack, the MCP sign-in callback) and
-// the engine's client metadata document live here too; mcp_oauth.go says what
-// the callback trusts.
+// MCP sign-in callback and the engine's client metadata document live here
+// too; mcp_oauth.go says what the callback trusts.
 package webhooks
 
 import (
@@ -119,11 +118,6 @@ type Options struct {
 	// does not fail the delivery.
 	Publisher queue.Publisher
 
-	// SlackInstalls finishes an install a seat's install link began. Nil
-	// answers such an arrival 503: the link was minted by an engine that
-	// can finish it, and this one cannot say otherwise.
-	SlackInstalls SlackInstaller
-
 	// OAuthSignIns finishes a sign-in of the company's OAuth grants (an
 	// MCP server's, an integration's) and publishes the engine's client
 	// metadata document (mcp_oauth.go). Nil answers the callback 501 and the
@@ -185,14 +179,13 @@ type Receiver struct {
 	cloudIDs   CloudIDSource
 	modules    Modules
 
-	slackInstalls SlackInstaller
-	oauthSignIns  OAuthSignIns
+	oauthSignIns OAuthSignIns
 
-	// memory is [Options.Deliveries]; appNoted is when this process last
-	// remembered each per-seat app's delivery ([Receiver.noteApp]).
-	memory     DeliveryMemory
-	appNotedMu sync.Mutex
-	appNoted   map[string]time.Time
+	// memory is [Options.Deliveries]; noted is when this process last
+	// remembered that each address took one ([Receiver.noteAddress]).
+	memory  DeliveryMemory
+	notedMu sync.Mutex
+	noted   map[string]time.Time
 }
 
 // New assembles the receiver, or refuses a missing required dependency by
@@ -226,16 +219,15 @@ func New(opts Options) (*Receiver, error) {
 		secrets:   opts.Secrets,
 		publisher: opts.Publisher,
 
-		slackInstalls: opts.SlackInstalls,
-		oauthSignIns:  opts.OAuthSignIns,
-		claims:        opts.Claims,
-		memory:        opts.Deliveries,
-		appNoted:      map[string]time.Time{},
-		configured:    opts.Configured,
-		settingsAt:    opts.SettingsAt,
-		now:           opts.Now,
-		cloudIDs:      opts.CloudIDs,
-		modules:       opts.Modules,
+		oauthSignIns: opts.OAuthSignIns,
+		claims:       opts.Claims,
+		memory:       opts.Deliveries,
+		noted:        map[string]time.Time{},
+		configured:   opts.Configured,
+		settingsAt:   opts.SettingsAt,
+		now:          opts.Now,
+		cloudIDs:     opts.CloudIDs,
+		modules:      opts.Modules,
 	}
 	if r.now == nil {
 		r.now = func() time.Time { return time.Now().UTC() }
@@ -265,9 +257,7 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 	// so a reader sees the pair together; the mux matches on the pattern,
 	// not the order.
 	handle("POST /webhooks/confluence/{event}", r.confluenceCloud)
-	handle("POST /webhooks/slack/{handle}", r.slack)
 	handle("POST /webhooks/forge", r.forgeWebhook)
-	handle("GET /webhooks/slack-oauth", r.slackOAuthLanding)
 	handle("GET /webhooks/mcp-oauth", r.mcpOAuthLanding)
 	handle("GET /webhooks/mcp-oauth/client-metadata.json", r.mcpClientMetadata)
 	// THE COMPANY'S MODULES, at every name nothing above has. The mux takes the
@@ -409,6 +399,11 @@ type delivery struct {
 	// delivery is remembered past its claim ([Options.Deliveries]).
 	remember bool
 
+	// givesUp is an app that stops sending once its deliveries fail for long
+	// enough, so when this address last took one is remembered
+	// ([Receiver.noteAddress]).
+	givesUp bool
+
 	// headers are the request's, credential-bearing ones redacted.
 	headers map[string]string
 
@@ -428,7 +423,7 @@ type delivery struct {
 // A failed republish RELEASES the claim and answers 503, so the retry finds the
 // delivery unclaimed. Recording first would leave a feed row for a webhook the
 // agent never heard about, and a retry refused by the claim.
-func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, d delivery, answer any) {
+func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, d delivery) {
 	ctx := req.Context()
 	if r.remembered(ctx, d) {
 		duplicate(w, d)
@@ -516,11 +511,11 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 	}
 
 	r.remember(ctx, d)
-	r.noteApp(ctx, d)
+	r.noteAddress(ctx, d)
 	log.InfoContext(req.Context(), "webhook_received", "source", d.source, "route", v.source,
 		"event", d.label, "handle", d.handle)
 	r.record(ctx, v, d)
-	accepted(w, answer)
+	accepted(w, map[string]string{"status": "ok"})
 }
 
 // duplicate answers a delivery the fleet already took.
@@ -721,11 +716,8 @@ func parseBody(w http.ResponseWriter, raw []byte) (map[string]any, bool) {
 	return body, true
 }
 
-// statusOK is the answer every route but Slack's gives.
-var statusOK = map[string]string{"status": "ok"}
-
 // accepted answers 200 with body: a delivery taken, deduplicated or knowingly
-// ignored, or Slack's handshake echoed. It is the only answer this package
+// ignored, or a module's handshake answered. It is the only answer this package
 // writes by hand, and it takes no status because a refusal is never written
 // through it — every one goes through [httpjson.Fail] or
 // [httpjson.Unavailable], so it is the engine's one envelope and a 503 always

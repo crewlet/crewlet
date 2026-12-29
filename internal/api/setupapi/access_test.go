@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -39,9 +40,7 @@ type fakeAccess struct {
 	observed map[string]map[seataccess.Lane]seataccess.Observed
 	// stepUp is what every plan answers.
 	stepUp bool
-	// outcomes are the last sync's outcome per seat, on every lane, and
-	// waitingOn the step a seat's lanes wait on a person for.
-	outcomes  map[string]seataccess.Outcome
+	// waitingOn is the step a seat's lanes wait on a person for, by handle.
 	waitingOn map[string]seataccess.StepVerb
 	// trip is the one that a seat of waitingOn waits for, by handle. way, landed and
 	// tripErr are what its program answers, and setOuts and cameBack what it is asked,
@@ -64,12 +63,6 @@ type fakeAccess struct {
 	answerErr       error
 	syncs           []setupapi.AccessSync
 	plans           []seataccess.Draft
-	// identityOffered is the lanes whose vendor offers a seat its own
-	// identity; identities every identity ask, and identityErr what each
-	// answers.
-	identityOffered map[seataccess.Lane]bool
-	identities      []seataccess.IdentityAsk
-	identityErr     error
 	// requests are the agents' stored grant requests, by id, and grants
 	// every grant change a save recorded.
 	requests map[string]seataccess.GrantRequest
@@ -129,20 +122,12 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 		for _, lane := range seataccess.LanesOf(q.Kind) {
 			la := seataccess.LaneAnswer{Desired: desiredOf(r, lane),
 				Observed: f.observed[seat.Handle][lane], Plan: []seataccess.Step{}}
-			if outcome, ok := f.outcomes[seat.Handle]; ok {
-				la.Sync = &seataccess.SyncResult{Outcome: outcome}
-			}
 			if verb, ok := f.waitingOn[seat.Handle]; ok {
 				la.Sync = &seataccess.SyncResult{Outcome: seataccess.OutcomeWaiting,
 					Error: &seataccess.Failure{Step: verb, Said: "Delete it at the vendor.", Actor: seataccess.ByYou}}
 				if trip, ok := f.trip[seat.Handle]; ok {
 					la.Sync.Error.Trip = &trip
 				}
-			}
-			if f.identityOffered[lane] {
-				mode := modeOf(q.Kind, lane, la.Desired)
-				la.Identity = &seataccess.IdentityAnswer{Offered: true, Mode: mode,
-					Status: seataccess.IdentityCompanys}
 			}
 			seat.Lanes[lane] = la
 		}
@@ -186,16 +171,6 @@ func (f *fakeAccess) Sync(_ context.Context, req setupapi.AccessSync) error {
 	defer f.mu.Unlock()
 	f.syncs = append(f.syncs, req)
 	return f.syncErr
-}
-
-func (f *fakeAccess) InstallLink(_ context.Context, _ setupapi.AccessQuery,
-	handle string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.outcomes[handle] != seataccess.OutcomeWaiting {
-		return "", setupapi.ErrNotAwaitingInstall
-	}
-	return "https://slack.com/oauth/v2/authorize?state=fake-" + handle, nil
 }
 
 func (f *fakeAccess) SetOut(_ context.Context, q setupapi.AccessQuery, t trips.Trip, state string) (trips.Way, error) {
@@ -467,6 +442,60 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	}
 }
 
+// WHO AN AGENT WORKS AS IS SAVED WITH THE REST, by an administrator, and written only where
+// somebody said it. A lane that offers no choice refuses one.
+func TestWhoAnAgentWorksAsIsSavedWithTheRest(t *testing.T) {
+	t.Parallel()
+	s := newAccessSurface(t)
+	put := func(who iam.Principal, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		return s.doAs(t, who, http.MethodPut, "/setup/integrations/robots/access", body, nil)
+	}
+	fresh := fleettime.New(nil, nil).LapseIn(time.Hour)
+	jane := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson, Stage: iam.StageActive,
+		Grants: iam.AllGrants, ReauthAt: fresh, Via: iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}
+	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson, Stage: iam.StageActive,
+		Grants: iam.AllGrants, ReauthAt: fresh, Via: iam.MachineTokenPrefix + "ci"}
+	as := func(identity string) string {
+		return `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "view", "identity": "` + identity + `"}}}}`
+	}
+	if res := put(jane, as("company")); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "is not chosen here") {
+		t.Errorf("a save of one where none is chosen = %d %s", res.Code, res.Body)
+	}
+	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, sharedDigest, 1))
+	s.access.options = slices.Clone(robotsOptions)
+	s.access.options[0].Identity, s.access.options[0].OwnUnavailable = seataccess.IdentityOwn, "Acme has no seat left"
+	for identity, said := range map[string]string{"mine": "Identity is own or company", "own": "Acme has no seat left"} {
+		if res := put(jane, as(identity)); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), said) {
+			t.Errorf("a save of %q = %d %s, want %q", identity, res.Code, res.Body, said)
+		}
+	}
+	if res := put(token, as("company")); res.Code != http.StatusForbidden {
+		t.Errorf("a token that moves an agent to the company's = %d %s, want 403", res.Code, res.Body)
+	}
+	written := func() string {
+		t.Helper()
+		for r := range s.activeCompany(t).EachRole() {
+			if r.Seat().Handle() == "sre-lead" {
+				return r.Integrations.Connections["robots"].Identity
+			}
+		}
+		return "no such agent"
+	}
+	if res := put(jane, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "view"}}}}`); res.Code != http.StatusOK || written() != "" {
+		t.Errorf("a save that names none = %d %s, and writes %q", res.Code, res.Body, written())
+	}
+	if res := put(jane, as("company")); res.Code != http.StatusOK || written() != "company" {
+		t.Errorf("a save of the company's = %d %s, and writes %q", res.Code, res.Body, written())
+	}
+	if said := s.active(t).Summary; !strings.Contains(said, "work on robots as the company") {
+		t.Errorf("history says %q", said)
+	}
+	if res := put(jane, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "build"}}}}`); res.Code != http.StatusOK || written() != "company" {
+		t.Errorf("another save that names none = %d %s, and leaves %q", res.Code, res.Body, written())
+	}
+}
+
 // A REFUSED ACCESS NAMES ITS SEAT, LANE AND CONTROL, so the Agents tab draws it
 // beside the control it is about.
 func TestARefusedAccessNamesItsSeatLaneAndControl(t *testing.T) {
@@ -654,7 +683,7 @@ func TestARaiseIsAskedOfAPersonAndALoweringOfNobody(t *testing.T) {
 // change is made instead, and a rotation, which writes none, still runs.
 func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 	t.Parallel()
-	s := newManagedSurface(t, nil, fixtureWebhookBase, "operator")
+	s := newManagedSurface(t, "operator")
 	s.access.options = robotsOptions
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
 		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
@@ -700,80 +729,4 @@ func TestAnExternalCredentialIsNotRotated(t *testing.T) {
 	if len(s.access.syncs) != 0 {
 		t.Error("a refused rotation reached the sync")
 	}
-}
-
-// slackCompany is a company with Slack connected and two agents on it: the CTO
-// on, whose app waits for its install, and the SRE lead on and installed.
-const slackCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"slack": {}},
-  "roles": [
-    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_TOKEN_SRE_LEAD}",
-       "signing_secret": "${SLACK_SIGNING_SECRET_SRE_LEAD}"}}},
-    {"name": "CTO", "handle": "cto", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_TOKEN_CTO}",
-       "signing_secret": "${SLACK_SIGNING_SECRET_CTO}"}}}
-  ]
-}`
-
-// A SLACK INSTALL LINK IS MINTED ONLY WHILE THE APP WAITS FOR ITS INSTALL, is
-// never cached, and is never part of the tab.
-func TestASlackInstallLinkIsMintedOnlyWhileWaiting(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.access.outcomes = map[string]seataccess.Outcome{"cto": seataccess.OutcomeWaiting,
-		"sre-lead": seataccess.OutcomeOK}
-	s.seedDocument(t, slackCompany)
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/access/seats/cto/slack/install",
-		"", nil)
-	if res.Code != http.StatusOK || !strings.HasPrefix(decode(t, res)["url"].(string),
-		"https://slack.com/") || res.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("an install link for a waiting app = %d %s %v", res.Code, res.Body, res.Header())
-	}
-	res = s.do(t, http.MethodPost, "/setup/integrations/slack/access/seats/sre-lead/slack/install",
-		"", nil)
-	if res.Code != http.StatusConflict {
-		t.Errorf("an install link for an installed app = %d %s, want 409", res.Code, res.Body)
-	}
-	tab := s.do(t, http.MethodGet, "/setup/integrations/slack/access", "", nil)
-	if strings.Contains(tab.Body.String(), "oauth") {
-		t.Errorf("the tab carries an install link: %s", tab.Body)
-	}
-}
-
-// modeOf is who signs d on lane, as the engine reads it: the lane's own rule,
-// so an own-only lane is always the seat's own.
-func modeOf(kind integration.Kind, lane seataccess.Lane, d seataccess.Desired) seataccess.IdentityMode {
-	if v, ok := seataccess.Lookup(kind); ok {
-		if spec, ok := v.Catalog().Lane(lane); ok && spec.Identity.Offered() {
-			return spec.Identity.ModeOf(d)
-		}
-	}
-	if d.Identity != "" {
-		return d.Identity
-	}
-	return seataccess.IdentityCompany
-}
-
-func (f *fakeAccess) Identity(_ context.Context, q setupapi.AccessQuery, handle string, lane seataccess.Lane,
-	ask seataccess.IdentityAsk, _ iam.Actor) (seataccess.IdentityCheck, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.identities = append(f.identities, ask)
-	if f.identityErr != nil {
-		return seataccess.IdentityCheck{}, f.identityErr
-	}
-	for r := range q.Company.EachRole() {
-		if r.Seat().Handle() == handle && modeOf(q.Kind, lane, desiredOf(r, lane)) != map[bool]seataccess.IdentityMode{
-			true: seataccess.IdentityOwn, false: seataccess.IdentityCompany}[ask.Keep] {
-			return seataccess.IdentityCheck{}, errors.New("the engine was asked before the document said so")
-		}
-	}
-	if ask.Drop {
-		return seataccess.IdentityCheck{Status: seataccess.IdentityCompanys, Said: "Calls go as the company's."}, nil
-	}
-	return seataccess.IdentityCheck{Status: seataccess.IdentityReady, ID: "TESTKEY001", Role: "Marketing",
-		Team: "main", Said: "Key TESTKEY001 works.", Reads: []seataccess.IdentityRead{{Label: "Sign in", OK: true}}}, nil
 }

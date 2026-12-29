@@ -41,13 +41,6 @@ test("a save sends the draft alone, conditional on the revision as an entity tag
   });
 });
 
-test("an install asks for a fresh link and answers it", async () => {
-  const calls = stub(200, { url: "https://slack.com/oauth/v2/authorize?state=one-use" });
-  const link = await accessApi.install("slack", "pm", "slack");
-  expect(calls.at(-1)!.url).toContain("/setup/integrations/slack/access/seats/pm/slack/install");
-  expect(link.url).toBe("https://slack.com/oauth/v2/authorize?state=one-use");
-});
-
 test("a trip is begun by its name, and answers the page to leave from", async () => {
   const calls = stub(200, { url: "https://crewlet.example.com/trips/desk/go?state=one-use" });
   const page = await accessApi.trip("desk", "pm", "desk", "create");
@@ -75,13 +68,13 @@ test("each refusal the access routes answer reads in the reader's words", async 
 
 test("a refusal says the vendor's reason, then its remedy", async () => {
   stub(409, {
-    error: "install_refused",
-    message: "Slack refused the install",
-    detail: "Slack refused the install",
-    hint: "approve the app in Slack's admin settings",
+    error: "vendor_refused",
+    message: "Pager refused the page",
+    detail: "Pager refused the page",
+    hint: "allow Crewlet in Pager's admin settings",
   });
-  const err = await accessApi.install("slack", "pm", "slack").catch((e: unknown) => e);
-  expect(refusalWords(err)).toMatch(/\. Approve the app in Slack's admin settings\.$/);
+  const err = await accessApi.trip("pager", "pm", "pager", "create").catch((e: unknown) => e);
+  expect(refusalWords(err)).toMatch(/\. Allow Crewlet in Pager's admin settings\.$/);
 });
 
 test("Keep states the revision it read, and the other seat actions state none", async () => {
@@ -148,41 +141,4 @@ test("an engine refusal naming no words says the dashboard's words for its code"
 test("only the engine's revision_advanced is a save somebody else made in between", () => {
   expect(isStale(new RestError(409, { error: "revision_advanced" }, null, true))).toBe(true);
   expect(isStale(new RestError(409, { error: "revision_advanced" }))).toBe(false);
-});
-
-test("an identity is handed in to its own route, and given up with a DELETE there", async () => {
-  const calls = stub(200, {
-    verdict: { outcome: "works", summary: "Works." },
-    access: pagerAnswer(),
-  });
-  await accessApi.identity("storefront", "growth", "storefront", {
-    way: "handed_in",
-    value: "a-token",
-  });
-  const keep = calls.at(-1)!;
-  expect(keep.url).toContain(
-    "/setup/integrations/storefront/access/seats/growth/storefront/identity",
-  );
-  expect(keep.init.method).toBe("POST");
-  expect(JSON.parse(String(keep.init.body))).toEqual({
-    way: "handed_in",
-    value: "a-token",
-  });
-  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY.
-  await accessApi.useCompany("meta_ads", "growth", "meta_ads");
-  const drop = calls.at(-1)!;
-  expect(drop.url).toContain("/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity");
-  expect(drop.init.method).toBe("DELETE");
-});
-
-test("a save never sends an agent's identity, which only its own route changes", async () => {
-  const calls = stub(200, pagerAnswer());
-  await accessApi.save(
-    "meta_ads",
-    { growth: { meta_ads: { enabled: true, level: "read", identity: "own" } } },
-    "rev-7",
-  );
-  expect(JSON.parse(String(calls.at(-1)!.init.body))).toEqual({
-    seats: { growth: { meta_ads: { enabled: true, level: "read" } } },
-  });
 });

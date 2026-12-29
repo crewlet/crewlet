@@ -25,8 +25,11 @@ import (
 // so it holds on the smallest log; the sixteenth grows with the ceiling, so a
 // larger log absorbs a larger fleet (package doc, "The gate reserve"). Past
 // the reserve a gate record is refused like any other, and the refusal says to
-// raise the ceiling (`crewlet retention set-capacity`).
+// raise the ceiling ([raiseCeiling]).
 const GateReserveDivisor = 16
+
+// raiseCeiling is how whoever meets a full log gives it more room, in the words of a refusal: the setting is the log's own.
+const raiseCeiling = "`crewlet fleet set`, with the log's setting as `crewlet fleet settings` lists it"
 
 // GateReserveFleet is how many nodes' appends in flight the fleet term
 // absorbs — the admitting node and the seven peers whose appends its reading
@@ -286,10 +289,10 @@ func (r *Reserve) Admit(ctx context.Context, size int64) (release func(), err er
 			Detail: fmt.Sprintf("%s holds %d bytes and ordinary writes are held to "+
 				"%d of its %d-byte ceiling; the last %d are kept for the records "+
 				"that install or lift a gate, so an eviction still lands and can "+
-				"unpin the log. Raise the ceiling with `crewlet retention "+
-				"set-capacity` or unblock the trim (`crewlet retention status` "+
-				"names the term holding it)", r.stream, usage.Bytes, ceiling,
-				usage.MaxBytes, r.reservation.Bytes(usage.MaxBytes)),
+				"unpin the log. Raise the ceiling (%s) or unblock the trim "+
+				"(`crewlet retention status` names the term holding it)", r.stream,
+				usage.Bytes, ceiling, usage.MaxBytes, r.reservation.Bytes(usage.MaxBytes),
+				raiseCeiling),
 		}
 	}
 	return release, nil

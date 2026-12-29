@@ -1,12 +1,14 @@
 package oauth_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -251,13 +253,56 @@ func TestAnExchangeSendsTheVerifierAndKeepsOnlyARenewableGrant(t *testing.T) {
 	}
 
 	v.set("/token", 200, `{"access_token":"at-2","token_type":"Bearer","expires_in":3600}`)
-	if _, err := oauth.Exchange(t.Context(), ep, oauth.Client{ID: "cid"}, "c", "v", "r",
-		now); !errors.Is(err, oauth.ErrNoRefreshToken) {
-		t.Fatalf("a grant with no refresh token was kept: %v", err)
+	if got, err = oauth.Exchange(t.Context(), ep, oauth.Client{ID: "cid"}, "c", "v", "r",
+		now); !errors.Is(err, oauth.ErrNoRefreshToken) || got.Access != "at-2" || !got.Expiry.Equal(now.Add(time.Hour)) {
+		t.Fatalf("a grant with no refresh token reads %+v (%v)", got, err)
 	}
 	v.set("/token", 200, `{"access_token":"at-3","token_type":"mac","refresh_token":"rt"}`)
 	if _, err := oauth.Exchange(t.Context(), ep, oauth.Client{ID: "cid"}, "c", "v", "r", now); err == nil {
 		t.Fatal("a token that is not a Bearer token was kept")
+	}
+}
+
+// A NO THAT COMES WITH A YES'S STATUS IS A NO, in the vendor's words and without what it was
+// sent: a grant that is gone is not asked for again with each request.
+//
+// Mutation: leave the answer's error unread, and the renewal reads as one that may pass.
+func TestARefusalWithTheStatusOfAYesIsARefusal(t *testing.T) {
+	t.Parallel()
+	srv, v := newVendor(t)
+	v.set("/token", 200, `{"error":"invalid_grant","error_description":"rt-old is not good"}`)
+	_, err := oauth.Refresh(t.Context(), endpoints(srv.URL), oauth.Client{ID: "cid"}, "rt-old", now)
+	refused, is := errors.AsType[*oauth.Error](err)
+	if !is || !refused.Definitive() || strings.Contains(refused.Description, "rt-old") {
+		t.Fatalf("a refused renewal reads %v", err)
+	}
+}
+
+// SCOPES STAND APART AS THE VENDOR HAS THEM, in what it is asked and in what it answers, and
+// none of what it granted is left out: whoever keeps them decides which.
+func TestScopesAreAskedForAndReadAsTheVendorHasThem(t *testing.T) {
+	t.Parallel()
+	srv, v := newVendor(t)
+	for separator, scope := range map[string]string{"": "read write", ",": "read,write"} {
+		ep := endpoints(srv.URL)
+		ep.ScopeSeparator = separator
+		raw, err := oauth.AuthorizeURL(ep, oauth.Client{ID: "cid"}, "https://crewlet.example.com/back", "s", "c",
+			[]string{"read", "write"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u, _ := url.Parse(raw); u.Query().Get("scope") != scope {
+			t.Errorf("%q: asked for %q, want %q", separator, u.Query().Get("scope"), scope)
+		}
+		many := scope
+		for i := range 60 {
+			many += cmp.Or(separator, " ") + "more-" + strconv.Itoa(i)
+		}
+		v.set("/token", 200, `{"access_token":"at","token_type":"bearer","refresh_token":"rt","scope":"`+many+`"}`)
+		got, err := oauth.Exchange(t.Context(), ep, oauth.Client{ID: "cid"}, "c", "v", "r", now)
+		if err != nil || len(got.Scopes) != 62 || got.Scopes[1] != "write" {
+			t.Errorf("%q: granted %q (%v), want all 62", separator, got.Scopes, err)
+		}
 	}
 }
 
@@ -332,7 +377,8 @@ func TestAClientAuthenticatesAsTheServerOffers(t *testing.T) {
 
 // EVERY ENDPOINT ON ANOTHER ORIGIN IS REACHED THROUGH THE GUARD, over https
 // alone: a token endpoint the metadata points at an internal address is never
-// sent the code, the verifier or a refresh token.
+// sent the code, the verifier or a refresh token. Where nobody of the company's
+// gave a server's address, each endpoint is on another origin.
 func TestAnEndpointOnAnotherOriginIsReachedOnlyThroughTheGuard(t *testing.T) {
 	t.Parallel()
 	var reached atomic.Int32
@@ -345,26 +391,29 @@ func TestAnEndpointOnAnotherOriginIsReachedOnlyThroughTheGuard(t *testing.T) {
 	}))
 	t.Cleanup(plain.Close)
 
-	ep := endpoints("https://mcp.example.com")
-	ep.Token = internal.URL + "/token"
-	_, err := oauth.Exchange(t.Context(), ep, oauth.Client{ID: "cid"}, "code", "verifier", "r", now)
-	if !errors.Is(err, httpx.ErrNotPublic) {
-		t.Fatalf("an internal token endpoint answered %v, want the guard's refusal", err)
-	}
-	ep.Token = plain.URL + "/token"
-	if _, err := oauth.Refresh(t.Context(), ep, oauth.Client{ID: "cid"}, "rt", now); err == nil ||
-		!strings.Contains(err.Error(), "https") {
-		t.Fatalf("a plain-http token endpoint on another origin answered %v", err)
-	}
-	ep.Revocation = internal.URL + "/revoke"
-	if _, err := oauth.Revoke(t.Context(), ep, oauth.Client{ID: "cid"}, "rt", "refresh_token"); !errors.Is(err,
-		httpx.ErrNotPublic) {
-		t.Fatalf("an internal revocation endpoint answered %v", err)
-	}
-	ep.Registration = internal.URL + "/register"
-	if _, err := oauth.Register(t.Context(), ep, oauth.ClientMetadata("", "b", "r")); !errors.Is(err,
-		httpx.ErrNotPublic) {
-		t.Fatalf("an internal registration endpoint answered %v", err)
+	for _, server := range []string{"https://mcp.example.com/mcp", ""} {
+		ep := endpoints("https://mcp.example.com")
+		ep.Server = server
+		ep.Token = internal.URL + "/token"
+		_, err := oauth.Exchange(t.Context(), ep, oauth.Client{ID: "cid"}, "code", "verifier", "r", now)
+		if !errors.Is(err, httpx.ErrNotPublic) {
+			t.Fatalf("an internal token endpoint answered %v, want the guard's refusal", err)
+		}
+		ep.Token = plain.URL + "/token"
+		if _, err := oauth.Refresh(t.Context(), ep, oauth.Client{ID: "cid"}, "rt", now); err == nil ||
+			!strings.Contains(err.Error(), "https") {
+			t.Fatalf("a plain-http token endpoint on another origin answered %v", err)
+		}
+		ep.Revocation = internal.URL + "/revoke"
+		if _, err := oauth.Revoke(t.Context(), ep, oauth.Client{ID: "cid"}, "rt", "refresh_token"); !errors.Is(err,
+			httpx.ErrNotPublic) {
+			t.Fatalf("an internal revocation endpoint answered %v", err)
+		}
+		ep.Registration = internal.URL + "/register"
+		if _, err := oauth.Register(t.Context(), ep, oauth.ClientMetadata("", "b", "r")); !errors.Is(err,
+			httpx.ErrNotPublic) {
+			t.Fatalf("an internal registration endpoint answered %v", err)
+		}
 	}
 	if n := reached.Load(); n != 0 {
 		t.Fatalf("an endpoint the guard refuses was sent %d requests", n)

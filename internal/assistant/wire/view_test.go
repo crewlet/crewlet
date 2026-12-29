@@ -17,8 +17,8 @@ func TestAScreenOutlineIsHeldToItsShapeAndBounds(t *testing.T) {
 	t.Parallel()
 	yes := true
 	ok := []wire.ViewNode{
-		{Role: wire.ViewDialog, Name: "Disconnect Google Cloud?"},
-		{Role: wire.ViewHeading, Name: "Google Cloud", Level: 2, Depth: 1},
+		{Role: wire.ViewDialog, Name: "Disconnect Acme Cloud?"},
+		{Role: wire.ViewHeading, Name: "Acme Cloud", Level: 2, Depth: 1},
 		{Role: wire.ViewField, Name: "Key", Field: wire.ViewFieldSecret, Filled: &yes,
 			Required: true, Error: "Paste the whole key file"},
 		{Role: wire.ViewStep, Name: "Connect", Current: true},

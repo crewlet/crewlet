@@ -16,22 +16,30 @@ import (
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
-// Asks makes what asks the program of c's module, which finds a value in stored and
-// has its requests sent by sender.
-type Asks func(c *Connection, sender *call.Caller, stored Stored) (*ask.Asker, error)
+// Means is what a look at values that nobody saved yet is made with, beside them.
+type Means struct {
+	// Asker makes what asks the program of c's module, which finds a value in stored and
+	// has its requests sent by sender.
+	Asker func(c *Connection, sender *call.Caller, stored Stored) (*ask.Asker, error)
+
+	SignedIn SignedIn
+}
+
+// SignedIn is how the company's sign-in stands at the connection of that name, as it was
+// saved ([call.Options.SignIn]).
+type SignedIn = func(ctx context.Context, connection string) (*call.SignIn, error)
 
 // Stored is what stands in a place, as [call.Options] and [ask.Options] take it.
 type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 
 // Probe tests what stands in agent's form, or in the company's where none is
-// named, stored or not, by making the module's check with it. asks is for one
-// that its program makes.
-func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
+// named, stored or not, by making the module's check with it.
+func (c *Connection) Probe(agent string, read Lookup, by Means) setup.Probe {
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
 		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
-		return c.try(ctx, agent, check.Value, read, asks)
+		return c.try(ctx, agent, check.Value, read, by)
 	}
 }
 
@@ -45,7 +53,7 @@ func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
 // connection's in its box until that is there. Nor is anything asked that a value which
 // works once would be used up for: that is for the sync, which keeps the next one.
 func (c *Connection) Vet(
-	ctx context.Context, agent string, pasted map[string]string, value func(string) string, read Lookup, asks Asks,
+	ctx context.Context, agent string, pasted map[string]string, value func(string) string, read Lookup, by Means,
 ) (string, setup.Verdict, error) {
 	of := vendor{c}
 	field := ""
@@ -57,7 +65,7 @@ func (c *Connection) Vet(
 	if field == "" || len(of.forAgents().Unanswered(c.typedIn(value, read))) > 0 || c.Module.UsesUp(of.forAgents().Check) {
 		return "", setup.Verdict{}, nil
 	}
-	verdict, err := c.try(ctx, agent, value, read, asks)
+	verdict, err := c.try(ctx, agent, value, read, by)
 	return field, verdict, err
 }
 
@@ -145,7 +153,10 @@ func (c *Connection) typedOver(half string, value func(string) string, read Look
 }
 
 // try makes the check of agent's form, or of the company's, with what value has.
-func (c *Connection) try(ctx context.Context, agent string, value func(string) string, read Lookup, asks Asks) (setup.Verdict, error) {
+//
+// THE COMPANY'S FORM IS NEVER TRIED WITH WHO SIGNED IN THERE. What is typed may name another
+// app or address by now, and what the vendor gave the company is not sent to that.
+func (c *Connection) try(ctx context.Context, agent string, value func(string) string, read Lookup, by Means) (setup.Verdict, error) {
 	party, half := c.party(agent)
 	if agent != "" {
 		if who := c.signsInAs(agent, value, read); who != "" {
@@ -154,13 +165,22 @@ func (c *Connection) try(ctx context.Context, agent string, value func(string) s
 		}
 	}
 	typedIn := c.typedOver(half, value, read)
-	sender, err := c.caller(read, typedIn)
+	signedIn := by.SignedIn
+	if agent == "" && signedIn != nil {
+		signedIn = func(ctx context.Context, connection string) (*call.SignIn, error) {
+			if connection == c.Name {
+				return nil, nil
+			}
+			return by.SignedIn(ctx, connection)
+		}
+	}
+	sender, err := c.caller(read, typedIn, signedIn)
 	if err != nil {
 		return setup.Verdict{}, err
 	}
 	who := c.agents()[agent]
 	if party.Check.Asks() {
-		asker, fault := asks(c, sender, typedIn)
+		asker, fault := by.Asker(c, sender, typedIn)
 		if fault != nil {
 			return setup.Verdict{}, fault
 		}
@@ -215,7 +235,11 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 		return setup.Verdict{}, err
 	}
 	if no.OfBase {
-		return setup.Verdict{}, setup.Unusable("Crewlet can't sign in to " + c.Base.Module.Title + " just now. Test its setup first.")
+		return setup.Verdict{}, setup.Unusable("Crewlet can't sign in to " + c.Base.Module.Title + " just now. Check its setup first.")
+	}
+	if _, over := errors.AsType[*call.Over](err); over || no.SignIn && no.Outcome == module.Refused {
+		// WHAT THE PERSON TYPED IS NOT WHAT WAS REFUSED.
+		return setup.Verdict{}, setup.Unusable("Sign in to " + app + " again for the company first.")
 	}
 	said := setup.SaidBy(app, no.Says)
 	if no.Status == 0 && (no.Outcome == module.Down || no.Outcome == module.Wrong) {

@@ -21,7 +21,7 @@ var (
 	publicAPI  = atlas.MustRef(atlas.KindEndpoint, "https://api.acme.example/v1")
 	billingAPI = atlas.MustRef(atlas.KindEndpoint, "https://billing.acme.example")
 	privateAPI = atlas.MustRef(atlas.KindEndpoint, "https://10.0.0.7/admin")
-	apiMonitor = atlas.MustRef(atlas.KindMonitor, "google_cloud/api-5xx")
+	apiMonitor = atlas.MustRef(atlas.KindMonitor, "cloud/api-5xx")
 	ordersDB   = atlas.MustRef(atlas.KindDatastore, "acme/orders-db")
 )
 
@@ -78,7 +78,7 @@ func acmeAtlas(t *testing.T) atlas.View {
 		ownedBy(intranet, atlas.ExternalUnit, "platform", ada, old),
 		exists(ordersDB, ada, old),
 		says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("gitlab"), old),
-		says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("google_cloud"), old),
+		says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("cloud"), old),
 	), coord.LogAt(atlasAt))
 }
 
@@ -155,7 +155,7 @@ func TestEachAtlasClassNamesTheEntriesItsRuleReads(t *testing.T) {
 func TestAReaderWithoutTheAtlasAppIsToldHowManyAndNeverWhich(t *testing.T) {
 	t.Parallel()
 	ev := acmeEvidence(t)
-	ev.Sources = []advisor.AtlasSource{{Kind: "google_cloud", Name: "Google Cloud", LastCompleteAt: atlasAt.Add(-5 * time.Hour)}}
+	ev.Sources = []advisor.AtlasSource{{Kind: "cloud", Name: "Acme Cloud", LastCompleteAt: atlasAt.Add(-5 * time.Hour)}}
 	holder := advisor.DetectAtlas(ev)
 	ev.Names = false
 	blind := advisor.DetectAtlas(ev)
@@ -226,7 +226,7 @@ func TestADisagreementIsListedAfterAWeekAndNotBefore(t *testing.T) {
 			exists(ordersDB, ada, since.Add(-time.Hour)),
 			ownedBy(ordersDB, atlas.ExternalUnit, "platform", ada, since),
 			says(ordersDB, atlas.FactEngine, "postgres", atlas.IntegrationSource("gitlab"), since.Add(-24*time.Hour)),
-			says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("google_cloud"), since)), coord.LogAt(atlasAt))
+			says(ordersDB, atlas.FactEngine, "mysql", atlas.IntegrationSource("cloud"), since)), coord.LogAt(atlasAt))
 		return advisor.DetectAtlas(advisor.AtlasEvidence{Until: atlasAt, View: view, Names: true,
 			Holds: func(atlas.Owner) bool { return true }})
 	}
@@ -247,19 +247,19 @@ func TestASourceIsStaleAtThreeReadsAndNotBefore(t *testing.T) {
 	ev := advisor.AtlasEvidence{Until: atlasAt, Names: true, ViewUnread: true, Interval: time.Hour,
 		Sources: []advisor.AtlasSource{
 			{Kind: "gitlab", Name: "GitLab", LastCompleteAt: atlasAt.Add(-3*time.Hour + time.Minute)},
-			{Kind: "google_cloud", Name: "Google Cloud", LastCompleteAt: atlasAt.Add(-3 * time.Hour)},
+			{Kind: "cloud", Name: "Acme Cloud", LastCompleteAt: atlasAt.Add(-3 * time.Hour)},
 			{Kind: "github", Name: "GitHub"},
 		}}
 	got := advisor.DetectAtlas(ev)
-	if len(got) != 1 || got[0].Class != advisor.ClassAtlasSourceStale || got[0].Subject.Name != "Google Cloud" {
-		t.Fatalf("stale sources = %+v, want Google Cloud alone", got)
+	if len(got) != 1 || got[0].Class != advisor.ClassAtlasSourceStale || got[0].Subject.Name != "Acme Cloud" {
+		t.Fatalf("stale sources = %+v, want Acme Cloud alone", got)
 	}
 	act := got[0].Fix.Act
 	if got[0].Fix.Kind != advisor.FixAtlasAct || act == nil || act.Tool != advisor.AtlasToolRefresh ||
-		act.Args["integration"] != "google_cloud" || act.Asks != advisor.AtlasAskNothing {
-		t.Errorf("the fix is %+v, want a read of google_cloud asked for", got[0].Fix)
+		act.Args["integration"] != "cloud" || act.Asks != advisor.AtlasAskNothing {
+		t.Errorf("the fix is %+v, want a read of cloud asked for", got[0].Fix)
 	}
-	if got[0].Path != "integrations.google_cloud" || got[0].Severity != advisor.SeverityCosts {
+	if got[0].Path != "integrations.cloud" || got[0].Severity != advisor.SeverityCosts {
 		t.Errorf("finding = %+v, want it located at the integration and costing", got[0])
 	}
 }
@@ -270,7 +270,7 @@ func TestAnUnreadAtlasRaisesNothingAndIsNamed(t *testing.T) {
 	t.Parallel()
 	ev := acmeEvidence(t)
 	ev.ViewUnread, ev.SourcesUnread = true, true
-	ev.Sources = []advisor.AtlasSource{{Kind: "google_cloud", Name: "Google Cloud", LastCompleteAt: atlasAt.Add(-9 * time.Hour)}}
+	ev.Sources = []advisor.AtlasSource{{Kind: "cloud", Name: "Acme Cloud", LastCompleteAt: atlasAt.Add(-9 * time.Hour)}}
 	got := advisor.WithAtlas(advisor.Answer{Findings: []advisor.Finding{}, Unread: []string{}}, ev)
 	if len(got.Findings) != 0 || !slices.Equal(got.Unread, []string{advisor.UnreadAtlas, advisor.UnreadAtlasSources}) {
 		t.Errorf("answer = %+v, want no finding and both halves named unread", got)
@@ -282,7 +282,7 @@ func TestAnUnreadAtlasRaisesNothingAndIsNamed(t *testing.T) {
 func TestEveryAtlasClassIsRaised(t *testing.T) {
 	t.Parallel()
 	ev := acmeEvidence(t)
-	ev.Sources = []advisor.AtlasSource{{Kind: "google_cloud", Name: "Google Cloud", LastCompleteAt: atlasAt.Add(-9 * time.Hour)}}
+	ev.Sources = []advisor.AtlasSource{{Kind: "cloud", Name: "Acme Cloud", LastCompleteAt: atlasAt.Add(-9 * time.Hour)}}
 	got := byClass(advisor.DetectAtlas(ev))
 	for _, class := range advisor.AtlasClasses() {
 		if _, ok := got[class]; !ok {

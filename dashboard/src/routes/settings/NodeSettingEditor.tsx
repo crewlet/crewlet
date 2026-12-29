@@ -1,10 +1,11 @@
 /**
- * The panel one setting of a node is typed in: what it does, in the engine's
- * own words, under the control its type takes.
+ * The panel one setting of a node is typed in, or of the whole fleet: what it
+ * does, in the engine's own words, under the control its type takes.
  *
- * IT ADDS A CHANGE AND MAKES NONE (`NodeSettings`): each one made restarts the
- * node, so several are put together first. What an empty field adds is the
- * setting taken out of the file.
+ * IT ADDS A CHANGE AND MAKES NONE: each one made in a node's file restarts the
+ * node, so several are put together first (`NodeSettings`), and one of the
+ * whole fleet is looked at first (`FleetSettings`). What an empty field adds
+ * is the setting taken out.
  */
 
 import {
@@ -51,6 +52,8 @@ interface EditorProps {
   held: unknown;
   /** What the node runs with, by which a setting that nobody gives says its default. */
   inForce: NodeSettingInForce | undefined;
+  /** What the panel's button says: that the change joins others, where nothing is said here. */
+  saveLabel?: string;
   onAdd: (value: unknown) => void;
   onClose: () => void;
 }
@@ -262,7 +265,14 @@ export function NodeSettingEditor({ kind, ...props }: EditorProps & { kind: Node
 /** The units a length of time is typed in. */
 const LENGTHS = ["days", "hours", "minutes"] as const;
 
-function Editor<S>({ setting, held, onAdd, onClose, field }: EditorProps & { field: Field<S> }) {
+function Editor<S>({
+  setting,
+  held,
+  saveLabel = "Add change",
+  onAdd,
+  onClose,
+  field,
+}: EditorProps & { field: Field<S> }) {
   const label = settingLabel(setting.path);
   const id = `${useId()}-node-setting`;
   const [state, setState] = useState(field.open);
@@ -278,7 +288,7 @@ function Editor<S>({ setting, held, onAdd, onClose, field }: EditorProps & { fie
       htmlFor={id}
       hint={marked(setting.description)}
       error={error}
-      saveLabel="Add change"
+      saveLabel={saveLabel}
       saveHeld={error ?? (same ? "Nothing is changed." : undefined)}
       onSave={() => typed.ok && onAdd(typed.value)}
       onCancel={onClose}

@@ -81,6 +81,11 @@ type Plan struct {
 
 	Writes []PlanWrite `json:"writes"`
 
+	// Staged is that nothing takes effect before the last write, and Undo what throws away
+	// that the others began, sent where the last is not reached or not done.
+	Staged bool       `json:"staged"`
+	Undo   *PlanWrite `json:"undo"`
+
 	// Files are those of the call that the writes send.
 	Files []PlanFile `json:"-"`
 
@@ -134,15 +139,24 @@ type Answered struct {
 type PlanWrite struct {
 	protocol.Request
 
+	// Address is the request's url, which may have ids in it that an earlier write brings.
+	Address protocol.Address `json:"url"`
+
+	// Name is what later writes call it by, to have what it brings.
+	Name string `json:"name"`
+
 	// To is what it does, needed where there are several.
 	To string `json:"to" untrusted:"name"`
 
-	// Answer is what the agent reads of the vendor's answer: a name, and the path to it.
+	// Answer is what the agent reads of the vendor's answer, and a later write can have: a
+	// name, and the path to it.
 	Answer map[string]string `json:"answer"`
 
 	// Sends and Reads are both as the engine takes them.
 	Sends call.Passed   `json:"-"`
 	Reads []module.Kept `json:"-"`
+
+	blanks []call.Blank // in its address
 }
 
 // Above is a call that comes to more than the file has its tool ask for. What a call comes
@@ -167,7 +181,7 @@ func (a *Asker) Plan(ctx context.Context, agent string, t *module.Tool, args map
 	if err != nil {
 		return nil, err
 	}
-	may := allowed{agents: []string{agent}, within: planWithin}
+	may := allowed{agents: asked.Agent.signs(), within: planWithin}
 	p := &Plan{}
 	if err = a.ask(ctx, DoPlan, may, asked, p); err != nil {
 		return nil, err
@@ -182,16 +196,16 @@ func (a *Asker) Plan(ctx context.Context, agent string, t *module.Tool, args map
 	if err = p.judgeMoney(a.Definition); err != nil {
 		return nil, a.fault(host.Broke, "its answer to %q %v", DoPlan, err)
 	}
-	p.Files, may.files = p.sent(asked.files), asked.files
+	p.Files, may.files, may.chained = p.sent(asked.files), asked.files, true
 	c, sent := &calls{asker: a, do: DoPlan, may: may}, 0
-	for i := range p.Writes {
-		w := &p.Writes[i]
+	for _, w := range p.requests() {
 		if w.Sends, err = c.passed(ctx, w.Request); err == nil {
 			_, err = c.keeps(w.Keeps, agent)
 		}
 		if err != nil {
 			return nil, a.fault(host.Broke, "its answer to %q has a request that is not sent: %v", DoPlan, err)
 		}
+		w.Sends.InURL = w.blanks
 		if sent += len(w.URL) + len(w.Sends.Body); sent > maxSent {
 			return nil, a.fault(host.Broke, "its answer to %q sends more than %d KiB, which nobody can read before they allow it",
 				DoPlan, maxSent>>10)
@@ -211,7 +225,7 @@ func (p *Plan) judge(*module.Definition) error {
 		return fmt.Errorf("has the class %q, and a plan's is %s", p.Class, words.Or(planned))
 	case p.To == "":
 		return errors.New("does not say what the call does")
-	case p.Account.ID != "" && !isRef(p.Account.ID), p.Target != "" && !isRef(p.Target):
+	case p.Account.ID != "" && !IsRef(p.Account.ID), p.Target != "" && !IsRef(p.Target):
 		return errors.New("has an id of more than letters, digits and _.:/-, or of more than 128 characters")
 	case len(p.Changes) == 0 && p.Class != growth.ClassOperate:
 		return errors.New("does not say what changes, which an administrator reads")
@@ -239,7 +253,7 @@ func (p *Plan) judge(*module.Definition) error {
 			return err
 		}
 	}
-	return nil
+	return p.judgeChain()
 }
 
 func (c *PlanChange) judge() error {
@@ -270,8 +284,11 @@ func (c *PlanChange) judge() error {
 }
 
 // judge holds a write to its shape. several is that there are others.
-func (w *PlanWrite) judge(several bool) error {
-	if err := w.Check(); err != nil {
+func (w *PlanWrite) judge(several bool) (err error) {
+	if w.blanks, err = w.place(); err != nil {
+		return err
+	}
+	if err = w.Check(); err != nil {
 		return fmt.Errorf("has a request that is not sent: %w", err)
 	}
 	if w.To = does(w.To); w.To == "" && several {
@@ -290,9 +307,9 @@ func (w *PlanWrite) judge(several bool) error {
 // does is what something does, as it stands in the middle of a sentence.
 func does(s string) string { return strings.TrimRight(said(s, maxDoes), ".? ") }
 
-// isRef reports an id that the access log takes ([accessdomain.GrowthIDRecordable], which
+// IsRef reports an id that the access log takes ([accessdomain.GrowthIDRecordable], which
 // a test holds this to).
-func isRef(s string) bool {
+func IsRef(s string) bool {
 	for i, r := range s {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', i > 0 && strings.ContainsRune("_.:/-", r):

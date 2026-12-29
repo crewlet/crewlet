@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -67,14 +65,6 @@ type Access interface {
 	// running one finishes, since what it is for must reach the vendor.
 	Sync(ctx context.Context, req AccessSync) error
 
-	// InstallLink mints a fresh, single-use link a person follows to approve
-	// one agent's Slack app install, signed for that seat and its app. It is
-	// a bearer credential for its short life: never stored, never logged,
-	// never answered on a read. [ErrNotAwaitingInstall] where the seat's app
-	// is not waiting for its install, and an [*AccessRefusal] where the
-	// vendor's own rules refuse one.
-	InstallLink(ctx context.Context, q AccessQuery, handle string) (string, error)
-
 	// SetOut has the program of t's connection say where somebody goes who leaves
 	// on t, with state to come back with. That nobody can go now is an
 	// [*seataccess.Refusal].
@@ -99,11 +89,6 @@ type Access interface {
 	RecordGrants(ctx context.Context, kind integration.Kind, by iam.Actor, changes []seataccess.GrantChange)
 }
 
-// ErrNotAwaitingInstall refuses an install link for an agent whose Slack app is
-// not waiting for a person to approve its install. The engine's implementation
-// wraps it.
-var ErrNotAwaitingInstall = errors.New("setupapi: this agent's app is not waiting for an install")
-
 // ErrAgentOff refuses an identity for an agent that is not on at the
 // integration.
 var ErrAgentOff = errors.New("setupapi: this agent is not on there")
@@ -111,22 +96,6 @@ var ErrAgentOff = errors.New("setupapi: this agent is not on there")
 // ErrNoSuchAccessSeat refuses an identity for a handle that is no agent seat
 // of the company.
 var ErrNoSuchAccessSeat = errors.New("setupapi: no such agent seat")
-
-// AccessRefusal is a refusal the engine's access half names in the vendor's
-// own terms (a Slack app with no OAuth client yet, a deployment with no public
-// address to land an install on): the status it is answered with, what is
-// wrong and what to do.
-type AccessRefusal struct {
-	Status         int
-	Reason, Remedy string
-
-	// RetryAfter is how long to wait where the refusal is transient (a
-	// store the vendor's step needs could not be read): answered as a 503
-	// with a Retry-After, and never set otherwise.
-	RetryAfter time.Duration
-}
-
-func (r *AccessRefusal) Error() string { return r.Reason + " (" + r.Remedy + ")" }
 
 // AccessQuery is the company an access answer or plan is about: the fleet's,
 // with the revision it is ([fleetCompany]).
@@ -534,72 +503,6 @@ func (s *Service) writeSaved(w http.ResponseWriter, r *http.Request,
 	s.writeAnswer(w, saved)
 }
 
-// accessInstall serves
-// POST /setup/integrations/slack/access/seats/{handle}/{lane}/install: a fresh
-// install link for one agent's Slack app, minted on request.
-//
-// ONLY WHILE THE SEAT WAITS FOR ITS INSTALL, by Slack's own rule (its app is
-// recorded and its last sync stopped at the install only a person approves):
-// anything else is refused, so a link is never handed out for an app nobody is
-// installing.
-// A deployment whose document the operator writes still mints one: the link
-// writes nothing to the document.
-func (s *Service) accessInstall(w http.ResponseWriter, r *http.Request) {
-	handle, lane := seatPath(r)
-	if lane != seataccess.LaneSlack {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
-			"detail": "slack grants no lane " + string(lane),
-			"hint":   "one of slack",
-		})
-		return
-	}
-	q, ok := s.accessQuery(w, r, integration.KindSlack)
-	if !ok {
-		return
-	}
-	current, ok := s.accessCurrent(w, r, q)
-	if !ok {
-		return
-	}
-	seat, found := seatOf(current, handle)
-	if !found || seat.Departed {
-		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
-			"detail": "no agent seat " + handle + " on slack",
-		})
-		return
-	}
-	url, err := s.access.InstallLink(r.Context(), q, seat.Handle)
-	var refusal *AccessRefusal
-	switch {
-	case errors.Is(err, ErrNotAwaitingInstall):
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-			"detail": "this agent is not waiting for an install",
-			"hint": "an install link is offered while the agent is on in Slack and its app " +
-				"waits for a person to approve the install",
-		})
-		return
-	case errors.As(err, &refusal) && refusal.RetryAfter > 0:
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable,
-			int(math.Ceil(refusal.RetryAfter.Seconds())),
-			httpjson.Detail{"detail": refusal.Reason, "hint": refusal.Remedy})
-		return
-	case errors.As(err, &refusal):
-		httpjson.FailWith(w, refusal.Status, httpjson.CodeInvalidInput, map[string]string{
-			"detail": refusal.Reason, "hint": refusal.Remedy,
-		})
-		return
-	case err != nil:
-		s.accessFault(w, r, q.Kind, "setup_access_install_unminted", err)
-		return
-	}
-	// THE LINK IS A BEARER CREDENTIAL until it is spent or expires: the log
-	// names the seat and who asked, never the link.
-	log.InfoContext(r.Context(), "setup_access_install_minted", "seat", seat.Handle,
-		"by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-	w.Header().Set("Cache-Control", "no-store")
-	httpjson.Write(w, http.StatusOK, seataccess.InstallLink{URL: url})
-}
-
 // accessSavePolicy is the save route's policy, declared once so the mount and
 // the handler's own check read one value.
 //
@@ -616,9 +519,8 @@ func accessSavePolicy() authz.Policy {
 // address names no integration that manages an account per agent: what the
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
-	"account per agent (slack, atlassian for Jira and Confluence, " +
-	"google_cloud, ssh, google_analytics, admob, " +
-	"adsense, google_ads, search_console, google_play, and every connected module); connect one with POST " +
+	"account per agent (atlassian for Jira and Confluence, google_cloud, " +
+	"ssh, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
 // accessAct serves POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/{action}.
@@ -910,16 +812,16 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 			return false
 		}
 		for _, lane := range sortedLanes(draft.Seats[handle]) {
-			// WHO SIGNS IS SET ON ITS OWN ROUTE (accessidentity.go), which asks for a
-			// credential write and a fresh step-up; a draft only carries it unchanged.
-			if want := draft.Seats[handle][lane].Identity; want != "" && want != seat.Lanes[lane].Desired.Identity {
-				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
-					"detail": "an agent's identity is not set by a save",
-					"hint": "POST or DELETE /setup/integrations/" + string(kind) + "/access/seats/" + handle + "/" +
-						string(lane) + "/identity",
-					"field": "identity",
-				})
-				return false
+			// WHOSE ACCOUNT THE AGENT WORKS WITH is a setting like the level, where a
+			// company chooses it.
+			want := draft.Seats[handle][lane].Identity
+			if want != "" && want != seat.Lanes[lane].Desired.Identity {
+				if problem := identityProblem(want, offers[lane]); problem != "" {
+					httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
+						"detail": problem, "field": "identity",
+					})
+					return false
+				}
 			}
 			if !slices.Contains(seataccess.LanesOf(kind), lane) {
 				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeNoSeatAccess,
@@ -1089,6 +991,19 @@ func managedOutside(current seataccess.Answer, lane seataccess.Lane) bool {
 	return false
 }
 
+// identityProblem is why an agent can't be set to work as want on a lane, empty where it can.
+func identityProblem(want seataccess.IdentityMode, offer seataccess.Options) string {
+	switch {
+	case !want.Valid():
+		return "identity is own or company"
+	case offer.Identity == "":
+		return "whose account an agent works with is not chosen here"
+	case want == seataccess.IdentityOwn && offer.OwnUnavailable != "":
+		return offer.OwnUnavailable
+	}
+	return ""
+}
+
 // external reports a lane whose credential was handed in from outside Crewlet:
 // one the engine does not provision for the company, or a credential the
 // ledger records as provided rather than minted.
@@ -1176,6 +1091,9 @@ func accessSummary(kind integration.Kind, changed []accessChange, supplied strin
 			parts = append(parts, "turn on "+who+" on "+string(c.lane))
 		case !c.after.Enabled && c.before.Enabled:
 			parts = append(parts, "turn off "+who+" on "+string(c.lane))
+		case c.after.Identity != "" && c.after.Identity != c.before.Identity:
+			parts = append(parts, "have "+who+" work on "+string(c.lane)+" "+map[seataccess.IdentityMode]string{
+				seataccess.IdentityOwn: "as itself", seataccess.IdentityCompany: "as the company"}[c.after.Identity])
 		default:
 			parts = append(parts, "change "+who+"'s "+string(c.lane)+" access")
 		}

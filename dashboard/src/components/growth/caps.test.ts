@@ -21,7 +21,7 @@ const row = (extra: Partial<CapRow> = {}): CapRow => ({
 });
 
 const doc = (spend: unknown): CompanyDocument =>
-  ({ integrations: { google_ads: { enabled: true, spend } } }) as unknown as CompanyDocument;
+  ({ integrations: { acme_ads: { enabled: true, spend } } }) as unknown as CompanyDocument;
 
 test("a pair of caps is stored at the currency's own digits, its code as ISO writes it", () => {
   expect(storedRow(row())).toEqual({
@@ -120,17 +120,17 @@ test("the plan replaces the accounts whole, and does nothing where the document 
   const spend = {
     accounts: [{ account: "123-456-7890", currency: "EUR", per_change: "50", daily: "200.00" }],
   };
-  expect(spendOf(doc(spend), "google_ads")).toEqual(spend);
+  expect(spendOf(doc(spend), "acme_ads")).toEqual(spend);
   const rows = rowsOf(spend, []);
   const opened = spend.accounts;
-  expect(capsPlan("google_ads", "Google Ads", opened, rows)(doc(spend))).toBeNull();
-  const raised = capsPlan("google_ads", "Google Ads", opened, [{ ...rows[0]!, daily: "250" }])(
+  expect(capsPlan("acme_ads", "Acme Ads", opened, rows)(doc(spend))).toBeNull();
+  const raised = capsPlan("acme_ads", "Acme Ads", opened, [{ ...rows[0]!, daily: "250" }])(
     doc(spend),
   );
   expect(raised).toEqual({
     patch: {
       integrations: {
-        google_ads: {
+        acme_ads: {
           spend: {
             accounts: [
               { account: "123-456-7890", currency: "EUR", per_change: "50.00", daily: "250.00" },
@@ -139,15 +139,15 @@ test("the plan replaces the accounts whole, and does nothing where the document 
         },
       },
     },
-    summary: "Set the spending caps of Google Ads",
+    summary: "Set the spending caps of Acme Ads",
   });
 });
 
 test("a save over a document whose block is gone is a conflict, never a write", () => {
   expect(
     capsPlan(
-      "google_ads",
-      "Google Ads",
+      "acme_ads",
+      "Acme Ads",
       [],
       [row()],
     )({
@@ -162,12 +162,12 @@ test("a save over caps another admin changed since the form opened is a conflict
     accounts: [...opened, { account: "456", currency: "EUR", per_change: "5", daily: "20" }],
   };
   const mine = [{ ...rowsOf({ accounts: opened }, [])[0]!, daily: "300" }];
-  expect(capsPlan("google_ads", "Google Ads", opened, mine)(doc(since))).toBe("conflict");
+  expect(capsPlan("acme_ads", "Acme Ads", opened, mine)(doc(since))).toBe("conflict");
   // The same caps written the same way in another spelling are no change.
   expect(
     capsPlan(
-      "google_ads",
-      "Google Ads",
+      "acme_ads",
+      "Acme Ads",
       opened,
       mine,
     )(doc({ accounts: [{ account: "111", currency: "eur", per_change: "50.00", daily: "200" }] })),
@@ -179,7 +179,7 @@ test("a document row written without its currency is compared as written, never 
   const rows = rowsOf(spend, []);
   expect(rows[0]!.currency).toBe("");
   expect(() =>
-    capsPlan("google_ads", "Google Ads", spend.accounts, [{ ...rows[0]!, currency: "EUR" }])(
+    capsPlan("acme_ads", "Acme Ads", spend.accounts, [{ ...rows[0]!, currency: "EUR" }])(
       doc(spend),
     ),
   ).not.toThrow();

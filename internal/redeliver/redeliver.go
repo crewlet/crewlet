@@ -6,7 +6,7 @@
 //
 // Webhooks reach the engine directly and nothing in front of it stores them.
 // A delivery that arrives while a node drains or boots is answered 503 and
-// waits at its vendor. Slack and Jira send such a delivery again on their own;
+// waits at its vendor. Jira sends such a delivery again on its own;
 // others do not, but keep a log of what they tried and offer an API that sends
 // a logged delivery again, so a node that begins to serve asks them to, through
 // [CatchUp]:
@@ -82,17 +82,18 @@
 // before it published: the edge answers 503 with a Retry-After, never
 // `duplicate`, so a delivery is never lost to a node that died holding it.
 //
-// # Slack
+// # An app that gives up
 //
-// Slack switches a busy app's events off after an hour in which its
-// deliveries failed, and only a person can switch them on again; no API
-// reports it. So every serving node keeps one record of when the fleet's edge
-// last served ([Heartbeat]), and the first node to serve after an hour or
-// more in which none did records the absence. Each Slack app's last taken
-// delivery is remembered too, and [QuietApps] names the apps that have taken
-// none since the edge came back, which the Integrations page reports as
-// events that may be off. An absence longer than the memory's age leaves no
-// record to measure it by, and is not reported.
+// Some apps stop sending events once their deliveries fail for long enough,
+// which only a person puts right and no API reports: a module's file says after
+// how long (`webhook.gives_up`). So every serving node keeps one record of when
+// the fleet's edge last served ([Heartbeat]), and the first node to serve after
+// an hour or more in which none did records the absence. When each address of
+// such an app last took a delivery is remembered too, and never which one, and
+// [QuietApps] names those that have taken none since an absence as long as
+// their app allows, which the Integrations page reports as events that may be
+// off. An absence longer than the memory's age leaves no record to measure it
+// by, and is not reported.
 package redeliver
 
 import (
@@ -127,7 +128,8 @@ func DeliveryKey(source, agent, id string) string {
 	return source + "|sha256:" + hex.EncodeToString(sum[:])
 }
 
-// AppKey is the memory key of the last delivery a per-seat app took.
+// AppKey is the memory key of the last delivery that handle's address took from source,
+// or the company's where handle is empty.
 func AppKey(source, handle string) string { return "app|" + source + "|" + handle }
 
 // Attempt is one try a vendor logged at sending a delivery.

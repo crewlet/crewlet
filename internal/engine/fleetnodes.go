@@ -106,10 +106,11 @@ type nodeRequest struct {
 	// To is the process the order is for (incarnation.New).
 	To string `json:"to"`
 
-	Op    NodeOp                   `json:"op"`
-	Mode  statelog.MaintenanceMode `json:"mode,omitempty"`
-	Now   bool                     `json:"now,omitempty"`
-	Force bool                     `json:"force,omitempty"`
+	Op      NodeOp                   `json:"op"`
+	Mode    statelog.MaintenanceMode `json:"mode,omitempty"`
+	Now     bool                     `json:"now,omitempty"`
+	Force   bool                     `json:"force,omitempty"`
+	Removes bool                     `json:"removes,omitempty"`
 
 	// Change is what to change, for [nodeChangesSettings], and Trusted whether By may change what only a person may,
 	// for that and for [nodeKeepsSettings].
@@ -131,13 +132,13 @@ type nodeRequest struct {
 func (r nodeRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
 func (r nodeRequest) order() NodeOrder {
-	return NodeOrder{Op: r.Op, Mode: r.Mode, Now: r.Now, Force: r.Force,
+	return NodeOrder{Op: r.Op, Mode: r.Mode, Now: r.Now, Force: r.Force, Removes: r.Removes,
 		By: iam.Actor{Name: r.By, Kind: r.ByKind, OperatorID: r.OperatorID}}
 }
 
 // orderRequest is the request that says o ([nodeRequest.order]).
 func orderRequest(o NodeOrder) nodeRequest {
-	return nodeRequest{Op: o.Op, Mode: o.Mode, Now: o.Now, Force: o.Force,
+	return nodeRequest{Op: o.Op, Mode: o.Mode, Now: o.Now, Force: o.Force, Removes: o.Removes,
 		By: o.By.Name, ByKind: o.By.Kind, OperatorID: o.By.OperatorID}
 }
 
@@ -204,10 +205,11 @@ const (
 	nodeCodeFailed        nodeOrderCode = "failed"
 	nodeCodeNotRunning    nodeOrderCode = "not_running"
 
-	// The refusals of a change of its settings: [SettingsRefusal], [config.ProcedureError], [PersonOnly],
-	// [SettingsInvalid] and [ErrSettingsMoved].
+	// The refusals of a change of its settings: [SettingsRefusal], [config.ProcedureError], [config.FleetSettingError],
+	// [PersonOnly], [SettingsInvalid] and [ErrSettingsMoved].
 	nodeCodeSettingsKept      nodeOrderCode = "settings_kept"
 	nodeCodeSettingsProcedure nodeOrderCode = "settings_procedure"
+	nodeCodeSettingsFleet     nodeOrderCode = "settings_fleet"
 	nodeCodeSettingsPerson    nodeOrderCode = "settings_person"
 	nodeCodeSettingsInvalid   nodeOrderCode = "settings_invalid"
 	nodeCodeSettingsMoved     nodeOrderCode = "settings_moved"
@@ -277,6 +279,7 @@ func nodeReplyFor(err error) nodeReply {
 	var last *LastCopies
 	var kept *SettingsRefusal
 	var steps *config.ProcedureError
+	var fleet *config.FleetSettingError
 	var persons *PersonOnly
 	var invalid *SettingsInvalid
 	switch {
@@ -288,6 +291,8 @@ func nodeReplyFor(err error) nodeReply {
 		reply.Code, reply.Unchanged = nodeCodeSettingsKept, kept
 	case errors.As(err, &steps):
 		reply.Code, reply.Moves = nodeCodeSettingsProcedure, steps.Moves
+	case errors.As(err, &fleet):
+		reply.Code, reply.Moves = nodeCodeSettingsFleet, fleet.Moves
 	case errors.As(err, &persons):
 		reply.Code, reply.Moves = nodeCodeSettingsPerson, persons.Moves
 	case errors.As(err, &invalid):
@@ -352,6 +357,8 @@ func (r nodeReply) refused() error {
 		return r.Unchanged
 	case r.Code == nodeCodeSettingsProcedure && len(r.Moves) > 0:
 		return &config.ProcedureError{Moves: r.Moves}
+	case r.Code == nodeCodeSettingsFleet && len(r.Moves) > 0:
+		return &config.FleetSettingError{Moves: r.Moves}
 	case r.Code == nodeCodeSettingsPerson && len(r.Moves) > 0:
 		return &PersonOnly{Moves: r.Moves}
 	case r.Code == nodeCodeSettingsInvalid && len(r.Problems) > 0:
@@ -376,7 +383,7 @@ type nodeOrderDesk struct {
 	take func(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error)
 	// settings is what the node's settings file says, change changes it, as take does an order, and keep has the change
 	// that the node tries stay.
-	settings func() (NodeSettings, error)
+	settings func(ctx context.Context) (NodeSettings, error)
 	change   func(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error)
 	keep     func(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error)
 	// looks answer what goes on inside the node.
@@ -390,7 +397,7 @@ func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, er
 	}
 	switch req.Op {
 	case nodeSaysSettings:
-		says, err := d.settings()
+		says, err := d.settings(ctx)
 		return nodeReply{Settings: &says}, err
 	case nodeChangesSettings:
 		out, err := d.change(ctx, req.change(), req.From)
@@ -601,6 +608,12 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
+	if order.Op == NodeStart || order.Op == NodeRestart {
+		// NOBODY STARTS WHAT IS TO STAY OUT: it would end as it starts.
+		if err := f.staysOut(ctx, node); err != nil {
+			return coord.NodeAway{}, err
+		}
+	}
 	if node == f.e.id {
 		judged, cancel := context.WithTimeout(ctx, nodeJudgeWait)
 		defer cancel()
@@ -611,6 +624,21 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 		return coord.NodeAway{}, err
 	}
 	return reply.result()
+}
+
+// staysOut is [Engine.staysOut] within placeWait. One that nobody can tell it of is no reason to leave a node down.
+func (f *FleetNodes) staysOut(ctx context.Context, node string) error {
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	err := f.e.staysOut(ctx, node)
+	if removed, is := errors.AsType[*NodeRemoved](err); is {
+		return removed
+	}
+	if err != nil {
+		log.WarnContext(ctx, "node_removal_unread", "node", node, "error", err.Error(),
+			"detail", "whether somebody removed the node couldn't be read, and it finds that out as it starts")
+	}
+	return nil
 }
 
 // passOn has the process that answers for node, another one than this, answer what.

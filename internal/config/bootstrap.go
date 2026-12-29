@@ -40,6 +40,10 @@ type Bootstrap struct {
 	// the gitlet role whose company sets code.backend: gitlet.
 	Gitlet Gitlet `yaml:"gitlet,omitempty" json:"gitlet,omitzero"`
 
+	// Mail is where this node takes the agents' email (mail.go). Read only on a
+	// node with the mail role.
+	Mail Mail `yaml:"mail,omitempty" json:"mail,omitzero"`
+
 	// Stream is the durable event log — the source of truth every node
 	// writes through.
 	Stream Stream `yaml:"stream,omitempty" json:"stream"`
@@ -315,6 +319,7 @@ func (b *Bootstrap) Validate() error {
 	p.wrap(b.Node.validate(field("node")))
 	p.wrap(b.Store.validate(field("store")))
 	p.wrap(b.Gitlet.validate(field("gitlet"), b.Store, b.Backup))
+	p.wrap(b.Mail.validate(field("mail")))
 	p.wrap(b.Stream.validate(field("stream")))
 	p.wrap(b.Coordination.validate(field("coordination")))
 	p.wrap(b.API.validate(field("api"), b.ServesAPI(), b.Profile("").RunsIngress()))
@@ -377,6 +382,10 @@ func (b *Bootstrap) ValidateListeners() error {
 	// THE ARTIFACT LISTENER, only where it is bound: on an ingress node.
 	if ingress && b.API.Artifacts.Port > 0 {
 		open = append(open, listener{"api.artifacts.port", b.API.Artifacts.Host, b.API.Artifacts.Port})
+	}
+	// THE AGENTS' EMAIL, where the file asks for it.
+	if b.asksForMail() {
+		open = append(open, listener{"mail.port", b.Mail.Host, b.Mail.ListensOn()})
 	}
 	// THE EMBEDDED BROKER'S OWN LISTENERS, only where it opens them.
 	if b.BrokerKind() == placement.BrokerMember {
@@ -493,9 +502,9 @@ func memoryStore(path string) bool {
 	return strings.HasPrefix(strings.TrimSpace(path), ":memory:")
 }
 
-// checkRolesAndBroker refuses the three pairings of roles and broker the estate
-// cannot run on, and gitlet without ingress. One decision: every data node holds
-// the whole estate as a MEMBER of the broker, and a node without data holds none.
+// checkRolesAndBroker refuses the pairings of roles and broker the estate cannot
+// run on, and gitlet without ingress. One decision: every data node holds the whole
+// estate as a MEMBER of the broker, and a node without data holds none.
 func (b *Bootstrap) checkRolesAndBroker(p *problems, roles placement.RoleSet) {
 	data := roles.Has(placement.RoleData)
 	// GIT IS SERVED ON THE API LISTENER, which only an ingress node mounts.
@@ -526,7 +535,7 @@ func (b *Bootstrap) checkRolesAndBroker(p *problems, roles placement.RoleSet) {
 	if data {
 		return
 	}
-	for _, role := range []placement.NodeRole{placement.RoleWorkers, placement.RoleIngress} {
+	for _, role := range []placement.NodeRole{placement.RoleWorkers, placement.RoleIngress, placement.RoleMail} {
 		if !roles.Has(role) {
 			continue
 		}
@@ -546,6 +555,8 @@ var needsData = map[placement.NodeRole]string{
 	placement.RoleIngress: "the API's retention report, capacity, reanchor, " +
 		"eviction and backup surfaces read this node's own copy of the " +
 		"replicated estate and act on its own state log",
+	placement.RoleMail: "a mail server says that it has taken an email only once " +
+		"this node's own copy of the replicated estate holds it",
 }
 
 // otherMembers is how many OTHER broker members this file names, and the list
@@ -951,8 +962,8 @@ type Node struct {
 	// and then DefaultNodeID, so nothing has to be set to run one engine.
 	ID string `yaml:"id,omitempty" json:"id,omitempty" js:"pattern=^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" desc:"Stable identity of this process. Empty reads CREWLET_NODE_ID, then defaults to node-0."`
 
-	// Roles is what this process is willing to do: data, gitlet, ingress, seats,
-	// workers. Omit it to run every role.
+	// Roles is what this process is willing to do: data, gitlet, ingress, mail,
+	// seats, workers. Omit it to run every role.
 	//
 	// `data` is the one role that is a promise about the DISK (see
 	// [Bootstrap.ValidateRoles]); it says nothing about the broker, which the
@@ -961,7 +972,7 @@ type Node struct {
 	// Subtracting a role subtracts it from THIS node, never the company: a fleet
 	// with no workers node runs no scheduler or retention sweep. No single node's
 	// config shows that, so the engine checks live node presence at runtime.
-	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" js:"enum=data|gitlet|ingress|seats|workers" desc:"What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress."`
+	Roles []string `yaml:"roles,omitempty" json:"roles,omitempty" js:"enum=data|gitlet|ingress|mail|seats|workers" desc:"What this node does: data, gitlet, ingress, mail, seats, workers. Omit for all six. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress, mail nor workers. gitlet needs ingress."`
 
 	// Labels are free-form facts about where this process runs (zone: eu),
 	// matched exactly by a seat's role.placement selector.
@@ -998,6 +1009,7 @@ var nodeRoleNames = []string{
 	string(placement.RoleData),
 	string(placement.RoleGitlet),
 	string(placement.RoleIngress),
+	string(placement.RoleMail),
 	string(placement.RoleSeats),
 	string(placement.RoleWorkers),
 }
@@ -1303,6 +1315,9 @@ type Stream struct {
 	// a publish quorum-durable before it returns. It is the copies of every stream
 	// AND of every coordination bucket.
 	//
+	// WHAT A NEW FLEET'S STREAMS ARE MADE WITH, until somebody sets it for the
+	// whole fleet ([FleetSettings]).
+	//
 	// AT MOST [MaxStreamReplicas], and on an embedded cluster at most the members
 	// it names. On the default `nats` object store it is also the copies of the
 	// company's FILES, one more stream (ADR-0026); an `s3` bucket keeps whatever
@@ -1314,8 +1329,9 @@ type Stream struct {
 	//
 	// AT LEAST A QUARTER OF AN HOUR otherwise: the dead letters are kept by the
 	// same age, and the broker refuses a stream age shorter than
-	// [queue.DeadLetterWindow].
-	EventRetentionHours float64 `yaml:"event_retention_hours,omitempty" json:"event_retention_hours,omitempty" js:"min=0" desc:"Event stream retention; 0 takes the queue default, otherwise at least 0.25 (the dead letters' fifteen-minute duplicate window)."`
+	// [queue.DeadLetterWindow]. What a new fleet's streams are made with, until
+	// somebody sets it for the whole fleet ([FleetSettings]).
+	EventRetentionHours float64 `yaml:"event_retention_hours,omitempty" json:"event_retention_hours,omitempty" js:"min=0;max=87600" desc:"Event stream retention; 0 takes the queue default, otherwise at least 0.25 (the dead letters' fifteen-minute duplicate window)."`
 
 	// Debug turns on the EMBEDDED broker's own debug logging.
 	//
@@ -1577,6 +1593,20 @@ func (s Stream) SyncInterval() time.Duration {
 	return d
 }
 
+// SyncWindowCopies is how many copies of a stream a [Stream.Sync] window rests on:
+// with fewer, no majority has what this node's disk doesn't yet.
+const SyncWindowCopies = 3
+
+// RestsOnCopies is in how many copies each stream on this node has to be kept for
+// what its broker acknowledges to last: [SyncWindowCopies] where it declines the
+// fsync, and 0 where every write is on its disk before it is acknowledged.
+func (s Stream) RestsOnCopies() int {
+	if s.SyncAlways() {
+		return 0
+	}
+	return SyncWindowCopies
+}
+
 // StreamCluster is an embedded server's membership in a cluster.
 type StreamCluster struct {
 	// Name is the cluster every member shares.
@@ -1817,14 +1847,8 @@ func (s *Stream) validate(path Path) error {
 	if err := s.validateSync(path, external, s.Leaf.Joins()); err != nil {
 		p.wrap(err)
 	}
-	// AT LEAST THE DEAD LETTERS' DUPLICATE WINDOW: the broker refuses a stream
-	// whose window outlasts its age, in words naming neither field.
-	if s.EventRetentionHours < 0 || (s.EventRetentionHours > 0 && s.EventRetention() < queue.DeadLetterWindow) {
-		p.add(at(path, "event_retention_hours"), ErrOutOfRange,
-			"must be 0 (the queue default) or at least %v (%v): the dead letters are kept by "+
-				"this age, and a keep of one thing is collapsed for %v, which a stream's age "+
-				"must cover; got %v", queue.DeadLetterWindow.Hours(), queue.DeadLetterWindow,
-			queue.DeadLetterWindow, s.EventRetentionHours)
+	if why := eventRetentionProblem(s.EventRetentionHours); why != "" && s.EventRetentionHours != 0 {
+		p.add(at(path, "event_retention_hours"), ErrOutOfRange, "must be 0 (the queue default) or %s", why)
 	}
 	if s.Cluster.Port < 0 || s.Cluster.Port > 65535 {
 		p.add(at(path, "cluster.port"), ErrOutOfRange, "must be 0..65535, got %d", s.Cluster.Port)
@@ -1969,6 +1993,25 @@ func validateAdvertise(adv string) error {
 	}
 	return nil
 }
+
+// eventRetentionProblem is what events can be kept for, where that isn't so many hours, and "" where it is.
+//
+// AT LEAST THE DEAD LETTERS' DUPLICATE WINDOW: the broker refuses a stream whose window outlasts its age, in
+// words naming neither field.
+func eventRetentionProblem(hours float64) string {
+	switch least := queue.DeadLetterWindow; {
+	case hours < least.Hours():
+		return fmt.Sprintf("at least %v (%v): the dead letters are kept by this age, and a keep of one thing is "+
+			"collapsed for %v, which a stream's age must cover; got %v", least.Hours(), least, least, hours)
+	case hours > maxEventRetentionHours:
+		return fmt.Sprintf("at most %d, ten years; got %v", maxEventRetentionHours, hours)
+	}
+	return ""
+}
+
+// maxEventRetentionHours is ten years, past what any audit asks for. A longer age is a slip of the hand, and one of
+// three hundred years is past what a duration holds.
+const maxEventRetentionHours = 10 * 365 * 24
 
 // EventRetention is the retention window; zero means the queue's default.
 func (s *Stream) EventRetention() time.Duration {
@@ -2319,15 +2362,16 @@ func (s *Stream) validateSync(path Path, external, leaf bool) error {
 		return p.err()
 	}
 
-	// (3) BELOW THREE REPLICAS THERE IS NO QUORUM TO SPEND INSTEAD: declining the
-	// fsync relies on a majority holding the write, and a solo member's disk is
-	// the only copy, so the window is a straight loss.
-	if s.Replicas < 3 {
+	// (3) BELOW THREE COPIES THERE IS NO QUORUM TO SPEND INSTEAD: declining the
+	// fsync relies on a majority holding the write. Judged by what this file has
+	// new streams made with, since what those there are kept in, which the whole
+	// fleet says, only a node that runs can tell: the engine looks as it starts.
+	if s.Replicas < SyncWindowCopies {
 		p.add(at(path, "sync"), ErrConflict,
 			"declining the fsync trades this member's disk for a quorum, and "+
-				"replicas=%d has no quorum to trade for: the local disk is the "+
-				"only copy, so %q would be a window with nothing behind it",
-			max(s.Replicas, 1), s.Sync)
+				"stream.replicas: %d in this file is no quorum to trade for: write "+
+				"%d or more there too, or %q would be a window with nothing behind it",
+			max(s.Replicas, 1), SyncWindowCopies, s.Sync)
 	}
 
 	// (4) A SAME-HOST CLUSTER IS ONE FAILURE DOMAIN: peers on this host share its

@@ -176,7 +176,7 @@ func TestGoogleCloudSeatCredentialsAreTheEnginesOnlyWithAProvisioner(t *testing.
 			t.Errorf("%s: mode = %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	if got := config.SeatSealedFields("google_cloud"); len(got) != 1 || got[0] != "ACCESS_TOKEN" {
+	if got := config.SeatFields("google_cloud"); len(got) != 1 || got[0] != "ACCESS_TOKEN" {
 		t.Errorf("seat fields = %v, want [ACCESS_TOKEN]", got)
 	}
 	if !config.SeatScopeRequired("google_cloud") {

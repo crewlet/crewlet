@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -52,20 +51,20 @@ func (mcpGrants) family() coord.GrantFamily { return coord.MCPGrantFamily }
 func (mcpGrants) source() secrets.Source    { return secrets.SourceMCPSignIn }
 func (mcpGrants) key(name string) string    { return name }
 func (mcpGrants) page() string              { return "the server's page" }
-func (mcpGrants) title(name string) string  { return name }
+func (mcpGrants) keepsFixed() bool          { return false }
 func (mcpGrants) revokesReplaced() bool     { return true }
 
-func (mcpGrants) keepFresh(context.Context, *Engine, string, string) string { return "" }
+func (mcpGrants) title(_ *Engine, name string) string { return name }
 
-func (mcpGrants) refused(_ coord.OAuthGrant, said string, _ time.Time) string { return said }
-
-func (mcpGrants) accept(tokens oauth.Tokens, asked []string) ([]string, error) {
-	return grantedScopes(tokens.Scopes, asked), nil
+func (mcpGrants) at(said, issuer string) bool {
+	return strings.TrimSuffix(said, "/") == strings.TrimSuffix(issuer, "/")
 }
 
-// usable holds a server back that lost its oauth block or moved to a service
-// identity, and, for a grant, one whose address moved off it ([grantMoved]).
-func (mcpGrants) usable(e *Engine, server string, g *coord.OAuthGrant) *signInNeeded {
+func (mcpGrants) keepFresh(context.Context, *Engine, string, sealedGrant) string { return "" }
+
+// usable holds a server back that lost its oauth block, moved to a service
+// identity, or whose address moved off the grant's ([Engine.grantMoved]).
+func (mcpGrants) usable(e *Engine, server string, g coord.OAuthGrant) *signInNeeded {
 	entry, err := e.oauthServer(server)
 	switch {
 	case err != nil:
@@ -74,10 +73,8 @@ func (mcpGrants) usable(e *Engine, server string, g *coord.OAuthGrant) *signInNe
 		return &signInNeeded{server: server,
 			unconfigured: "the server now signs in as a service identity, which nobody signs in to",
 			what:         "Nothing to do: the engine issues its tokens as it is used"}
-	case g != nil:
-		return e.grantMoved(server, *g)
 	}
-	return nil
+	return e.grantMoved(server, g)
 }
 
 func (mcpGrants) client(e *Engine, server string, c grantClient) (oauth.Client, error) {

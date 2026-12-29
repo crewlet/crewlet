@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -177,6 +178,8 @@ type embeddedServer struct {
 	steps *stepper
 	// said is what a start says of its store directory once that can't be written.
 	said storeSaid
+	// removed is whether the others took this member out of their group while it ran ([embeddedServer.takenOut]). Nil on a guest.
+	removed *atomic.Bool
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -406,13 +409,31 @@ func (e *embeddedServer) watchCopies(ctx context.Context) error {
 }
 
 // ShortCopies is the streams this node's embedded broker holds fewer messages
-// of than another member, for a minute or longer. None on a leaf, a single
+// of than another member ([shortcopy.Watch.Short]). None on a leaf, a single
 // node and an external cluster, whose copies are its operator's.
 func (q *Queue) ShortCopies() []shortcopy.Short {
 	if q.embedded == nil {
 		return nil
 	}
 	return q.embedded.copies.Short()
+}
+
+// CopiesSetAside is the old blocks that this node's embedded broker keeps of copies it took anew
+// ([shortcopy.Watch.SetAside]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) CopiesSetAside() []shortcopy.SetAside {
+	if q.embedded == nil {
+		return nil
+	}
+	return q.embedded.copies.SetAside()
+}
+
+// UncomparedCopies is the copies that couldn't be compared with another member's for ten minutes
+// ([shortcopy.Watch.Uncompared]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) UncomparedCopies() []shortcopy.Uncompared {
+	if q.embedded == nil {
+		return nil
+	}
+	return q.embedded.copies.Uncompared()
 }
 
 // ShortCopies is [Queue.ShortCopies] of a member no client can use yet.
@@ -529,6 +550,33 @@ func (s *Server) StoredThrough(stream string) (uint64, error) {
 		}
 	}
 	return 0, nil
+}
+
+// Stores is what each member of this one's cluster says of its own store now, this one among them
+// ([shortcopy.Watch.Members]). None of a server that has no cluster.
+func (s *Server) Stores(ctx context.Context) ([]shortcopy.Member, error) {
+	if s.embedded == nil {
+		return nil, errors.New("jetstream: server is shut down")
+	}
+	return s.embedded.copies.Members(ctx)
+}
+
+// HeldCopies is how many copies there surely are of each stream that this member has one of
+// ([embeddedServer.details], [jsprovision.Whole]): while more are being made those it had before, and in
+// the middle of a refill those it goes back to.
+func (s *Server) HeldCopies() (map[string]int, error) {
+	if s.embedded == nil {
+		return nil, errors.New("jetstream: server is shut down")
+	}
+	streams, err := s.embedded.details(true)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]int, len(streams))
+	for _, stream := range streams {
+		held[stream.Name] = jsprovision.Whole(stream.Config.Replicas, stream.Config.Metadata)
+	}
+	return held, nil
 }
 
 // Held names the streams this member has a copy of, apart by whether that copy has
@@ -870,21 +918,28 @@ func routeURLs(peers []string, username, password string) ([]*url.URL, error) {
 	return routes, nil
 }
 
-// prepareCopies has a cluster member's short copies emptied before its server starts
-// (internal/shortcopy), where the others hold all that they lack, and that server tell them
-// whether the last run on its store ended cleanly. A node that runs alone has nobody to ask.
-func prepareCopies(ctx context.Context, cfg Config, opts *server.Options, clustered bool) {
-	if clustered {
-		clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
-			return JoinToAsk(ctx, cfg)
-		})
-		shortcopy.Begun(opts.Metadata, clean, time.Now())
-		return
+// beforeJoining is what a cluster member has to know of the others before its server starts: whether it may join
+// them ([askToJoin]), and which of its copies are short of what they hold, so that these are emptied
+// (internal/shortcopy). That server then tells them whether the last run on its store ended cleanly. A node that
+// runs alone has nobody to ask.
+func beforeJoining(ctx context.Context, cfg Config, opts *server.Options, clustered bool) error {
+	if !clustered {
+		if err := shortcopy.Forget(opts.StoreDir); err != nil {
+			logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
+				"detail", "what this node's last run left about its copies can't be removed")
+		}
+		return nil
 	}
-	if err := shortcopy.Forget(opts.StoreDir); err != nil {
-		logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
-			"detail", "what this node's last run left about its copies can't be removed")
+	guest, err := askToJoin(ctx, cfg)
+	if err != nil {
+		return err
 	}
+	defer guest.Close()
+	clean := shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
+		return joinToAsk(ctx, cfg, guest)
+	})
+	shortcopy.Begun(opts.Metadata, clean, time.Now())
+	return nil
 }
 
 func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
@@ -955,11 +1010,14 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// A scratch store is this process's own, and a leaf has none.
 	var dirLock *flock.Lock
 	if scratch == "" && opts.StoreDir != "" {
-		// Before anything joins the fleet: prepareCopies already does, as a guest.
+		// Before anything joins the fleet: beforeJoining already does, as a guest.
 		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
 			return nil, err
 		}
-		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
+		if err = beforeJoining(ctx, cfg, opts, metaGroup && auth.system.declared()); err != nil {
+			dirLock.Release()
+			return nil, err
+		}
 	} else if scratch != "" {
 		shortcopy.Begun(opts.Metadata, true, time.Now()) // Its store is new.
 	}
@@ -989,7 +1047,8 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// Before Start, or recovery and store failures log nowhere. Trace stays
 	// off (a line per protocol message); Debug is [Config.Debug], not the log
 	// level. The logger is also how a Fatalf ends the waits below ([Death]).
-	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death), cfg.Debug, false, false)
+	removed := &atomic.Bool{}
+	ns.SetLoggerV2(newNATSLogger(cfg.ServerName, death, removed), cfg.Debug, false, false)
 	// Read off the options before Start, which writes the ports it bound back
 	// into them from its goroutine. A death is judged against the listeners.
 	listeners := listenerSpecs{
@@ -1056,7 +1115,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	e := &embeddedServer{
 		ns: ns, started: started, death: death,
 		scratch: scratch, dirLock: dirLock, clustered: clustered, metaGroup: metaGroup, leaf: leaf,
-		auth: auth, tunnel: tun, pings: pings,
+		auth: auth, tunnel: tun, pings: pings, removed: removed,
 	}
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
@@ -1300,7 +1359,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 	streams := 0
 	ready := func(last bool) bool {
 		routed := e.routePeers()
-		if !e.ns.JetStreamIsCurrent() || len(routed) < needs.standing {
+		if !e.ns.JetStreamIsCurrent() {
 			return false
 		}
 		askCtx, cancel := context.WithTimeout(ctx, r.ask)
@@ -1318,10 +1377,13 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		e.wentOnWithout(ctx, routed, needs.placing, unled, err)
 		return true
 	}
-	// A list no longer written stays so until the process ends, and a member that has one
-	// answers the fleet's asks with "no leader": so the start ends. Looked at before ready,
-	// which doesn't tell.
+	// What ends the start, looked at on both sides of ready, which doesn't tell: A LIST NO
+	// LONGER WRITTEN stays so until the process ends, and a member that has one answers the
+	// fleet's asks with "no leader". ONE THAT WAS TAKEN OUT has heard of it once it is ready.
 	stopped := func() error {
+		if e.takenOut() {
+			return ErrTakenOut
+		}
 		if stop, is := stoppedwrites.ReadList(e.ns); is {
 			return storeUnwritable(e.said, errors.New(stop.Cause))
 		}
@@ -1333,7 +1395,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 			return err
 		}
 		if ready(false) {
-			return nil
+			return stopped()
 		}
 		select {
 		case <-ctx.Done():
@@ -1347,7 +1409,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		return err
 	}
 	if ready(true) {
-		return nil
+		return stopped()
 	}
 	// Each condition named, for its own remedy: never current is a metadata
 	// group that could not form; too few peers is routing (a firewall, an
@@ -1359,9 +1421,8 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 	}
 	return fmt.Errorf("embedded nats server %q is not ready to serve a "+
 		"%d-replica stream within %s: jetstream current=%t, routed to %s "+
-		"(want %d peers, or %d once the fleet holds its streams), metadata leader answered: %s", e.ns.Name(),
-		replicas, r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), needs.placing,
-		needs.standing, said)
+		"(want %d peers until the fleet holds its streams), metadata leader answered: %s", e.ns.Name(),
+		replicas, r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), needs.placing, said)
 }
 
 // wentOnWithout says what a start goes on without, one line for each: the members it
@@ -1386,23 +1447,34 @@ func (e *embeddedServer) wentOnWithout(ctx context.Context, routed []string, pee
 	}
 }
 
-// held names the streams this member has a copy of, apart by whether that copy has
-// heard from a leader. By the server's own monitoring, which answers at once: asked of
-// the streams, one with no leader answers when it has one.
+// details is each stream this member has a copy of, with its configuration or without.
+// By the server's own monitoring, which answers at once: asked of the streams, one with
+// no leader answers when it has one.
 //
 // REFUSED UNTIL ITS METADATA IS READ BACK, by nats-server's own check of it (monitor.go,
 // healthz): the streams' groups start with that, and one whose group hasn't reads as led
 // by this server (jetstream_cluster.go, clusterInfo).
-func (e *embeddedServer) held() (led, unled []string, err error) {
+func (e *embeddedServer) details(config bool) ([]server.StreamDetail, error) {
 	const doing = "jetstream: read which streams this member holds"
 	if health := e.ns.Healthz(&server.HealthzOptions{JSMetaOnly: true}); health.Error != "" {
-		return nil, nil, fmt.Errorf("%s: %s", doing, health.Error)
+		return nil, fmt.Errorf("%s: %s", doing, health.Error)
 	}
-	copies, err := e.ns.JszAccount(&server.JSzOptions{Account: server.DEFAULT_GLOBAL_ACCOUNT, Streams: true})
+	copies, err := e.ns.JszAccount(&server.JSzOptions{
+		Account: server.DEFAULT_GLOBAL_ACCOUNT, Streams: true, Config: config})
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", doing, err)
+		return nil, fmt.Errorf("%s: %w", doing, err)
 	}
-	for _, stream := range copies.Streams {
+	return copies.Streams, nil
+}
+
+// held names the streams this member has a copy of ([embeddedServer.details]), apart by
+// whether that copy has heard from a leader.
+func (e *embeddedServer) held() (led, unled []string, err error) {
+	streams, err := e.details(false)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, stream := range streams {
 		if stream.Cluster != nil && stream.Cluster.Leader == "" {
 			unled = append(unled, stream.Name)
 			continue
@@ -1415,17 +1487,16 @@ func (e *embeddedServer) held() (led, unled []string, err error) {
 }
 
 // startNeeds is what a member the metadata leader answers waits for, by how many copies
-// the fleet keeps (the replica factor, not the seed list): peers, and its streams' leaders.
+// this node's settings ask for (never the seed list): peers, and its streams' leaders.
 //
-// ALL PEERS TO PLACE A STREAM, A MAJORITY WHERE THE STREAMS STAND: those go on with
-// one, so a start that held out for every member kept a survivor that restarted down for
-// as long as the lost member was, and three members with one lost were one restart from
-// stopping for good.
+// ALL PEERS TO PLACE A STREAM, AND NOBODY WHERE THE STREAMS STAND: the leader's answer says that
+// a majority of the members there are is up, and the streams' leaders that enough of their copies
+// are. HOW MANY COPIES THIS NODE'S FILE ASKS FOR SAYS NOTHING OF EITHER: the fleet may keep another
+// number, and a start that held out for the file's kept a node down that the fleet needed.
 type startNeeds struct {
-	// placing is every other member a new stream's copies go to, and standing what
-	// makes a majority of them with this one.
-	placing, standing int
-	// grace is how long the others are waited for once a majority is there, from
+	// placing is every other member a new stream's copies go to.
+	placing int
+	// grace is how long the others are waited for once the leader has answered, from
 	// since on ([lostMemberGrace]).
 	grace time.Duration
 	since time.Time
@@ -1434,7 +1505,7 @@ type startNeeds struct {
 // needsOf is what a start needs for streams of this many copies.
 func needsOf(replicas int, grace time.Duration) *startNeeds {
 	// An R=1 stream needs no peer: the floor is zero, not a negative.
-	return &startNeeds{placing: max(replicas-1, 0), standing: max(replicas, 0) / 2, grace: grace}
+	return &startNeeds{placing: max(replicas-1, 0), grace: grace}
 }
 
 // met reports whether a member routed to this many peers starts at now, of a fleet whose
@@ -1443,7 +1514,7 @@ func needsOf(replicas int, grace time.Duration) *startNeeds {
 // for a stream too few of whose copies are up.
 func (n *startNeeds) met(routed, streams int, led bool, now time.Time, last bool) bool {
 	if routed < n.placing {
-		if routed < n.standing || streams == 0 {
+		if streams == 0 {
 			return false
 		}
 		if n.since.IsZero() {
@@ -1457,9 +1528,8 @@ func (n *startNeeds) met(routed, streams int, led bool, now time.Time, last bool
 }
 
 // errNotAsked is the metadata question a readiness wait never got as far as
-// putting, because this member was never current and routed at once.
-var errNotAsked = errors.New("not asked: the member was never current with " +
-	"enough routed peers")
+// putting, because this member was never current.
+var errNotAsked = errors.New("not asked: the member was never current")
 
 // awaitLeafReady waits until a leaf's DATA LINK is up and the fleet's
 // JetStream answers across it: the link in the global account, which the

@@ -70,6 +70,17 @@ function confirmAndPress(node: string, verb: "Evict" | "Readmit") {
   fireEvent.click(screen.getByRole("button", { name: verb }));
 }
 
+// AN EVICTION IS ONE PART OF A NODE'S REMOVAL, and leaves whatever else counts the node as it was.
+// Mutation: say it of a readmission too, or lead to anywhere but the node's page.
+test("an eviction says where a node that won't come back is removed", () => {
+  const way = () => screen.queryByRole("link", { name: "remove it" })?.getAttribute("href");
+  render(<GateDialog node="node-4" evict onHeld={() => {}} onClose={() => {}} />);
+  expect(way()).toBe("#/settings/nodes/node-4");
+  cleanup();
+  render(<GateDialog node="node-4" evict={false} onHeld={() => {}} onClose={() => {}} />);
+  expect(way()).toBeUndefined();
+});
+
 // --- the outcome, per log -------------------------------------------------
 
 // APPLIED ON EVERY LOG IS THE CONFIRMATION — and it is what the old dialog
@@ -147,7 +158,7 @@ test("a full log is not offered a retry, shows its hint, and keeps the gesture",
   expect(screen.queryByText(/Finish this gesture sends it again/)).toBeNull();
   expect(screen.getByText(result.domains[1]!.hint!)).toBeTruthy();
   expect(screen.getByText(/Fix what each log below names/)).toBeTruthy();
-  expect(screen.getByText(/crewlet retention set-capacity/)).toBeTruthy();
+  expect(screen.getByText(/^Give CREWLET_\w+ more room with/)).toBeTruthy();
   expect(finishable({ opId: result.op_id, force: false, answer: result })).toBe(true);
 });
 
@@ -391,11 +402,11 @@ test("an unjudged readmission offers to ask again, not to wait for the node", as
   expect(screen.queryByText(/is readmitted/)).toBeNull();
 });
 
-// A GESTURE REFUSED IN A CAPACITY WINDOW WAITS ON THE WINDOW. Keyed on the
-// gesture, the dialog told an eviction refused `not_publishing` to wait for a
+// A GESTURE REFUSED BY A NODE THAT PUBLISHES NOTHING WAITS FOR NORMAL MODE. Keyed
+// on the gesture, the dialog told an eviction refused `not_publishing` to wait for a
 // lease to lapse and a readmission to wait for a position to catch up — neither
-// of which is what the fleet's maintenance mode waits on.
-test("a gesture refused in a capacity window says it waits on the window", async () => {
+// of which ends a node's maintenance mode.
+test("a gesture refused in maintenance mode says it waits for normal mode", async () => {
   for (const evict of [true, false]) {
     const refusal = golden.refusals["not_publishing"]!;
     engine(refusal);

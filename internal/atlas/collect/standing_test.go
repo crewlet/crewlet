@@ -50,7 +50,7 @@ func TestAnAskNothingWaitsOnIsDropped(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.source.set(world(t, t0, originA), nil)
-	for _, kind := range []integration.Kind{integration.KindJira, integration.KindGoogleCloud} {
+	for _, kind := range []integration.Kind{integration.KindJira, "cloud"} {
 		if err := h.store.Ask(t.Context(), kind, collect.Request{RequestedAt: t0.Add(-time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
@@ -118,15 +118,15 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 	standings := map[integration.Kind]collect.Status{
 		integration.KindJira: {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0, Entries: 7, Calls: 4,
 			Withheld: 1, Digest: "ab", Missed: 3},
-		integration.KindGoogleCloud: {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
+		"cloud": {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 			Unread: []collect.Finding{{Part: "monitors", Detail: "Grant monitors_read."}}},
 		integration.KindConfluence: {LastAttemptAt: t0, LastCompleteAt: t0.Add(-time.Hour), LastError: "boom"},
 	}
 	asked := map[integration.Kind]collect.Request{
-		integration.KindJira:        {RequestedAt: t0.Add(time.Minute), By: "ada"},
-		integration.KindGoogleCloud: {RequestedAt: t0.Add(-time.Minute), By: "ada"},
+		integration.KindJira: {RequestedAt: t0.Add(time.Minute), By: "ada"},
+		"cloud":              {RequestedAt: t0.Add(-time.Minute), By: "ada"},
 	}
-	kinds := []integration.Kind{integration.KindSSH, integration.KindConfluence, integration.KindGoogleCloud,
+	kinds := []integration.Kind{integration.KindSSH, integration.KindConfluence, "cloud",
 		integration.KindJira}
 	got := collect.Describe(kinds, standings, asked, time.Hour, now)
 	if got.RefreshIntervalSeconds != 3600 || got.RefreshFloorSeconds != 300 {
@@ -141,7 +141,7 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 		}
 	}
 	want := map[integration.Kind]collect.State{
-		integration.KindJira: collect.StateRead, integration.KindGoogleCloud: collect.StatePartial,
+		integration.KindJira: collect.StateRead, "cloud": collect.StatePartial,
 		integration.KindConfluence: collect.StateFailed, integration.KindSSH: collect.StateNever,
 	}
 	for kind, state := range want {
@@ -157,8 +157,8 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 		!jira.RefreshableAt.Equal(t0.Add(collect.RefreshFloor)) || !jira.NextReadAt.Equal(t0.Add(time.Hour)) {
 		t.Errorf("jira's ask and next read = %+v", jira)
 	}
-	if gcp := by[integration.KindGoogleCloud]; !gcp.RefreshRequestedAt.IsZero() {
-		t.Errorf("an ask made before the last read still waits: %+v", gcp)
+	if cloud := by["cloud"]; !cloud.RefreshRequestedAt.IsZero() {
+		t.Errorf("an ask made before the last read still waits: %+v", cloud)
 	}
 	if wiki := by[integration.KindConfluence]; !wiki.NextReadAt.Equal(t0.Add(collect.RetryAfter)) || wiki.LastError != "boom" {
 		t.Errorf("a failed source is retried at %v with %q", wiki.NextReadAt, wiki.LastError)

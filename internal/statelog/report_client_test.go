@@ -85,18 +85,19 @@ func TestTheDashboardSaysTheAlarmsOwnSpans(t *testing.T) {
 	}
 }
 
-// THE DASHBOARD SAYS HOW A NODE IS REMOVED BESIDE THE ONE ALARM THAT MAY ASK FOR IT, which it
-// knows by its kind.
+// THE DASHBOARD SAYS MORE BESIDE ONE ALARM, WHICH IT KNOWS BY ITS KIND: whose file it is, beside the one over a node's
+// file.
 //
 // Mutation: rename the kind on one side.
-func TestTheDashboardKnowsTheAlarmOfANodeThatIsGone(t *testing.T) {
+func TestTheDashboardKnowsTheAlarmItActsOn(t *testing.T) {
 	t.Parallel()
-	const name = "NODE_GONE_ALARM"
-	if client, err := clientsource.Scalar(clientsource.Tree(t), name); err != nil {
+	client, err := clientsource.Scalar(clientsource.Tree(t), "FLEET_SETTING_NOT_SET_ALARM")
+	if err != nil {
 		t.Fatal(err)
-	} else if statelog.Kind(client) != statelog.KindNodeGone {
-		t.Errorf("%s is %q in dashboard/src/contract/alarms.ts and %q in the engine, whose kind it is",
-			name, client, statelog.KindNodeGone)
+	}
+	if statelog.Kind(client) != statelog.KindFleetSettingNotSet {
+		t.Errorf("it is %q in dashboard/src/contract/alarms.ts and %q in the engine, whose kind it is",
+			client, statelog.KindFleetSettingNotSet)
 	}
 }
 

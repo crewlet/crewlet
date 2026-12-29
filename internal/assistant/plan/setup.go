@@ -46,6 +46,7 @@
 package plan
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -122,8 +123,8 @@ type Input struct {
 	// Settings the page's settings, which show what a module's vendor needs of
 	// Crewlet.
 	Open, Page, Settings wire.Link
-	// First is the page of an integration a step connects first.
-	First func(kind string) wire.Link
+	// First is the page of an integration a step connects first, called name.
+	First func(kind, name string) wire.Link
 	// Agent is one agent's row on the integration's Agents tab, named name;
 	// nil where the plan has none, and then an agent's step opens Page.
 	Agent func(handle, name string) wire.Link
@@ -161,14 +162,11 @@ type step struct {
 	required bool
 	done     bool
 	// live is a step whose done the engine reads from the setup itself (a
-	// value held, an identity seen, a sign-in held, a connection), which no
-	// stored check outranks.
+	// value held, a sign-in held, a connection), which no stored check
+	// outranks.
 	live bool
 	// guided is a guide step with no field, whose done the guide answers.
 	guided bool
-	// unconfirmed is a step its requirement's check decides, which a browser
-	// run said it did and no check has confirmed since.
-	unconfirmed bool
 }
 
 // Build is the plan in.
@@ -194,25 +192,16 @@ func Build(in Input) wire.PlanCard {
 	expanded := false
 	// THE PERSON'S SEAT GOAL takes the place of the guide's steps for every
 	// agent, and reads its own state ([seatSteps]).
-	var seatOn, seatInvite, seatReady *step
+	var seatOn, seatReady *step
 	var seatBefore, seatAfter []step
 	if in.Seat != nil {
-		where := name
-		if i := slices.IndexFunc(guide, func(g setup.Step) bool { return g.ID == InviteAgentsStep }); i >= 0 &&
-			guide[i].Where != "" {
-			where = guide[i].Where
-		}
-		seatOn, seatInvite, seatReady = seatSteps(in, name, where)
+		seatOn, seatReady = seatSteps(in, name)
 		seatBefore, seatAfter = ownSteps(in)
 	}
 	var steps []step
 	for _, g := range guide {
-		switch {
-		case seatOn != nil && g.ID == AgentsOnStep:
+		if seatOn != nil && g.ID == AgentsOnStep {
 			steps, seatOn = append(append(append(steps, seatBefore...), *seatOn), seatAfter...), nil
-			continue
-		case seatInvite != nil && g.ID == InviteAgentsStep:
-			steps, seatInvite = append(steps, *seatInvite), nil
 			continue
 		}
 		if g.PerAgent && agents && len(in.Setup.AgentsWaiting) > 0 {
@@ -228,7 +217,7 @@ func Build(in Input) wire.PlanCard {
 					continue
 				}
 				claimed[field] = true
-				s := fieldStep(in, r, name)
+				s := fieldStep(in, r)
 				if len(g.Asks) == 1 && g.Title != "" {
 					s.Title, s.Text = g.Title, g.Text.String()
 				}
@@ -251,8 +240,8 @@ func Build(in Input) wire.PlanCard {
 			s.Kind, s.Where, s.guided = wire.PlanFirst, setup.Here, false
 			s.done, s.live = g.Connected != nil && *g.Connected, g.Connected != nil
 			if in.First != nil {
-				first := in.First(string(g.Needs))
-				s.Open = &first
+				page := in.First(string(g.Needs), cmp.Or(g.NeedsName, Name(string(g.Needs))))
+				s.Open = &page
 			}
 		case len(words) == 0 && (g.Where == setup.Here || (g.Where == "" && !atVendor(g))):
 			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
@@ -271,17 +260,6 @@ func Build(in Input) wire.PlanCard {
 			if s.Outside == nil || len(links) > 1 || in.Setup.announced(g.ID) {
 				s.Open, s.Copy = in.shownAt(g.ID)
 			}
-			// The company's identity this step adds at the vendor, found by
-			// the page both name.
-			for _, r := range in.Setup.Requirements {
-				if r.Kind == setup.KindAddIdentity && r.Identity != nil && !claimed[r.Field] &&
-					sharesPage(r.Identity.Where.URLs(), g.Text.URLs()) {
-					claimed[r.Field] = true
-					s.ID, s.Field, s.Label, s.guided = r.Field, r.Field, r.Label, false
-					s.Copy = identityCopy(r.Identity)
-					s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
-				}
-			}
 		}
 		steps = append(steps, s)
 	}
@@ -290,9 +268,9 @@ func Build(in Input) wire.PlanCard {
 		if in.Setup.Module != nil || claimed[r.Field] || !asked(r, in.Setup.Requirements) {
 			continue
 		}
-		steps = append(steps, fieldStep(in, r, name))
+		steps = append(steps, fieldStep(in, r))
 	}
-	for _, s := range []*step{seatOn, seatInvite, seatReady} {
+	for _, s := range []*step{seatOn, seatReady} {
 		if s != nil {
 			steps = append(steps, *s)
 		}
@@ -376,12 +354,12 @@ func agentSteps(in Input, name string) []step {
 // guide step: shown on the form as all of it is answered now, or a sign-in or
 // address at the vendor.
 func asked(r setup.Requirement, all []setup.Requirement) bool {
-	return !r.Hidden && !r.Mintable && r.PrintedBy == "" && r.Group == "" && r.Asked(all, nil) &&
+	return !r.Hidden && !r.Mintable && r.PrintedBy == "" && r.Asked(all, nil) &&
 		(r.Required || r.Connect || r.Kind.AtVendor())
 }
 
 // fieldStep is r's own step.
-func fieldStep(in Input, r setup.Requirement, name string) step {
+func fieldStep(in Input, r setup.Requirement) step {
 	s := step{PlanStep: wire.PlanStep{ID: r.Field, Title: r.Label, Where: setup.Here, Field: r.Field,
 		Label: r.Label, Text: r.Hint.String()}, required: r.Required || r.Connect, done: held(r), live: true}
 	open := in.Open
@@ -392,19 +370,14 @@ func fieldStep(in Input, r setup.Requirement, name string) step {
 		s.Open = &open
 	}
 	switch {
-	case r.Kind == setup.KindAddIdentity:
-		s.Kind, s.Where, s.Open = wire.PlanOutside, name, nil
-		if r.Identity != nil {
-			s.Copy = identityCopy(r.Identity)
-			s.Outside = pageOf(in, in.Setup.Kind, r.Identity.Where.URLs())
-			s.Browser = BrowserOf(in.Vendors, s.Outside, "")
-			s.done, s.live = r.Identity.State == "present", r.Identity.State != "unknown"
-		}
 	case r.Kind == setup.KindConsent:
 		s.Kind, s.live = wire.PlanCrewlet, r.Resolved != nil
 	case r.Kind == setup.KindRedirect:
 		// NOTHING THE ENGINE CAN SEE: an address registered at the vendor.
 		s.Kind, s.live = wire.PlanCrewlet, false
+		if r.Redirect != nil && r.Redirect.URL != "" {
+			s.Copy = []wire.PlanCopy{{Label: r.Label, Value: r.Redirect.URL}}
+		}
 	case r.Kind != setup.KindSecret && !r.Mintable && valueOf(r) != "":
 		s.Kind, s.Value, s.ValueSaid = wire.PlanChangeStep, valueOf(r), said(r, valueOf(r))
 		s.Change = &wire.PlanChange{Tool: SetupStepTool, Summary: r.Label + ": " + s.ValueSaid}
@@ -442,15 +415,6 @@ func said(r setup.Requirement, value string) string {
 // held reports whether r holds a value this engine can read.
 func held(r setup.Requirement) bool {
 	return r.Present && (r.Resolved == nil || *r.Resolved)
-}
-
-// identityCopy are the values a person copies to add an identity.
-func identityCopy(id *setup.IdentityStep) []wire.PlanCopy {
-	out := []wire.PlanCopy{{Label: "Email to invite", Value: id.Email}}
-	if id.Role.Name != "" {
-		out = append(out, wire.PlanCopy{Label: "Permission to give", Value: id.Role.Name})
-	}
-	return out
 }
 
 // pageOf is the company's vendor page the first of urls that names one opens
@@ -515,11 +479,6 @@ func uploadOf(g setup.Step, reqs map[string]setup.Requirement) string {
 	return r.Field
 }
 
-// sharesPage reports whether two texts link one page.
-func sharesPage(a, b []string) bool {
-	return slices.ContainsFunc(a, func(u string) bool { return slices.Contains(b, u) })
-}
-
 // atVendor reports whether g, a step naming no place, is taken at the vendor:
 // it links a vendor page, or makes the value a field holds there (a token),
 // and asks for nothing on Crewlet's form.
@@ -553,10 +512,8 @@ func textOf(g setup.Step) string {
 func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 	// A GUIDE STEP IS DONE ONCE A STEP AFTER IT IS: the steps run in order.
 	// THE LIVE SETUP WINS: a stored check decides only a step the engine
-	// cannot see (an identity not yet looked at, a guide step with no field).
-	// A BROWSER RUN'S VALIDATED END counts as the person's word does, except
-	// on a step its requirement's check decides: there it is done in the
-	// browser, not confirmed, until a check after it says done (ADR-0186).
+	// cannot see (a sign-in it could not read, a guide step with no field).
+	// A BROWSER RUN'S VALIDATED END counts as the person's word does.
 	later := false
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := &steps[i]
@@ -567,18 +524,7 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 		}
 		if r, ok := state.Runs[s.ID]; ok && s.Browser != nil {
 			s.Run = &r
-			switch {
-			case s.live || s.done:
-			case s.Field != "" && checked && checkedSince(c.At, r.At) && c.Outcome == wire.PlanCheckUnchecked:
-				// NOTHING CREWLET RUNS CAN ANSWER: the run's word is all there is.
-				s.done = r.Outcome.Finished()
-			case s.Field != "":
-				// A READ THAT DID NOT HAPPEN keeps it checking, never done on the run's word.
-				s.unconfirmed = r.Outcome.Finished() && (!checked || !checkedSince(c.At, r.At) ||
-					c.Outcome == wire.PlanCheckUnread)
-			default:
-				s.done = r.Outcome.Finished()
-			}
+			s.done = s.done || r.Outcome.Finished()
 		}
 		if s.guided && s.required && later {
 			s.done = true
@@ -591,11 +537,6 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 		if c, ok := state.Checks[s.ID]; ok {
 			s.Check = &c
 		}
-		// A FIELD AT THE VENDOR is seen done by its requirement's own check;
-		// every other step is the person's to do, or to say done.
-		if s.Kind == wire.PlanOutside && s.Field != "" {
-			s.Watch = wire.PlanWatchCheck
-		}
 		switch {
 		case s.done:
 			s.State = wire.PlanDone
@@ -603,9 +544,6 @@ func decide(steps []step, state assistantdomain.PlanState) []wire.PlanStep {
 			s.State = wire.PlanSkipped
 		case !s.required:
 			s.State = wire.PlanOptional
-		case s.unconfirmed:
-			// DONE IN THE BROWSER, NOT CONFIRMED: current, until its check reads it.
-			s.State, next = wire.PlanChecking, true
 		case s.Check != nil && s.Check.Outcome == wire.PlanCheckMissing:
 			s.State, next = wire.PlanFailed, true
 		case !next:
@@ -701,10 +639,6 @@ func Said(plan wire.PlanCard, b provenance.Boundary) string {
 		default:
 			out.WriteString(", which does not hold yet.")
 		}
-	}
-	if plan.Seat != nil {
-		out.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
-			"account are two identities, each invited on its own: say which one you mean.")
 	}
 	if plan.Stopped {
 		out.WriteString("\nThe person stopped this plan.")

@@ -23,12 +23,13 @@ import (
 )
 
 // A SETTING IS SENT AS IT WAS TYPED: what reads as JSON as that, so that a number is one and null takes the setting out of
-// the file, and anything else as the words it is. The node is named once at the terminal and twice in the request. What it
-// makes of the change is printed: each setting that moves, only the warnings that the change brings, and what the node does.
+// the file, a size as its bytes, and anything else as the words it is. The node is named once at the terminal and twice in
+// the request. What it makes of the change is printed: each setting that moves, only the warnings that the change brings, and
+// what the node does.
 //
-// Mutations: send words for numbers, or the other way round; make a check a change; drop a flag; print a warning that was so
-// before; say of a check, or of no change, that the node restarts, or of one that is down; or of a change that somebody has to
-// have it keep that being at work is enough.
+// Mutations: send words for numbers, or the other way round, or a size for a setting that counts no bytes; make a check a
+// change; drop a flag; print a warning that was so before; say of a check, or of no change, that the node restarts, or of one
+// that is down; or of a change that somebody has to have it keep that being at work is enough.
 func TestASettingIsSentAsItWasTyped(t *testing.T) {
 	t.Parallel()
 	var answer, asked, sent, media string
@@ -67,6 +68,9 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 			`{"node": "node-b", ` + moves + `, "away": {"node": "node-b", "reason": "restart", "state": "draining", "warning": "its start can lose messages"}}`,
 			"node-b is restarting." + keeps + "Warning: its start can lose messages.\n"},
 		{[]string{conf, "node.max_concurrent=4", "-check"}, "&dry_run=true", `{"settings":{"node":{"max_concurrent":4}}}`,
+			`{"node": "node-b", ` + moves + `, "away": null}`, "node-b would change that and restart.\n"},
+		{[]string{conf, "stream.store_max_bytes=1.5GiB", "store.max_db_bytes=2 KiB", "node.id=4GiB", "-check"}, "&dry_run=true",
+			`{"settings":{"node":{"id":"4GiB"},"store":{"max_db_bytes":2048},"stream":{"store_max_bytes":1610612736}}}`,
 			`{"node": "node-b", ` + moves + `, "away": null}`, "node-b would change that and restart.\n"},
 		{[]string{`node.roles=["data","seats"]`, "logging.level=debug", "node.managed_by=", "api.external_url=https://a.example/?b=c",
 			"-now", "-force", conf}, "&force=true&now=true",
@@ -114,7 +118,7 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 // A COMMAND THAT DOESN'T SAY WHAT TO CHANGE REACHES NO NODE, and says what it wants.
 //
 // Mutations: send what is left where a setting has no name, or the last where one is given twice; send none of them; ignore
-// one that follows the flags.
+// one that follows the flags; send a size in a unit that nobody here reads.
 func TestAChangeThatIsNoneReachesNoNode(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(asEngine(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -123,20 +127,24 @@ func TestAChangeThatIsNoneReachesNoNode(t *testing.T) {
 	defer server.Close()
 	conf := bootstrapForURL(t, server.URL)
 	for says, args := range map[string][]string{
-		"name the node":                    {"node.max_concurrent=4", conf},
-		"give at least one setting":        {"node-b", conf},
-		"before the flags":                 {"node-b", "logging.level=debug", "-now", "node.max_concurrent=4", conf},
-		"logging.level is given twice":     {"node-b", "logging.level=debug", "logging.level=warn", conf},
-		"node.labels is given twice":       {"node-b", "node.labels={}", "node.labels.zone=eu", conf},
-		"node.labels.zone is given twice":  {"node-b", "node.labels.zone=eu", "node.labels.zone.a=b", conf},
-		"node is given twice":              {"node-b", "node.max_concurrent=4", "node={}", conf},
-		`"node..labels" names no setting`:  {"node-b", "node..labels={}", conf},
-		`"" names no setting`:              {"node-b", "=ada", conf},
-		`"node.labels." names no setting`:  {"node-b", "node.labels.=ada", conf},
-		"flag provided but not defined: -": {"node-b", "node.max_concurrent=4", "-dry-run", conf},
-		"name the node: `crewlet fleet":    {"-keep", conf},
-		"give no setting beside it":        {"node-b", "node.max_concurrent=4", conf, "-keep"},
-		"none of the other flags":          {"node-b", conf, "-keep", "-wait"},
+		"name a node and at least one":      {"-config", conf},
+		"takes no restart":                  {"stream.replicas=3", conf, "-now"},
+		"are for a node that restarts":      {"stream.replicas=3", conf, "-force"},
+		"give at least one setting":         {"node-b", conf},
+		"before the flags":                  {"node-b", "logging.level=debug", "-now", "node.max_concurrent=4", conf},
+		"logging.level is given twice":      {"node-b", "logging.level=debug", "logging.level=warn", conf},
+		"node.labels is given twice":        {"node-b", "node.labels={}", "node.labels.zone=eu", conf},
+		"node.labels.zone is given twice":   {"node-b", "node.labels.zone=eu", "node.labels.zone.a=b", conf},
+		"node is given twice":               {"node-b", "node.max_concurrent=4", "node={}", conf},
+		`"node..labels" names no setting`:   {"node-b", "node..labels={}", conf},
+		`"" names no setting`:               {"node-b", "=ada", conf},
+		`"node.labels." names no setting`:   {"node-b", "node.labels.=ada", conf},
+		`max_bytes can't be "16GB": give a`: {"stream.tracker_log_max_bytes=16GB", conf},
+		`max_bytes can't be "2gib": give a`: {"node-b", "stream.store_max_bytes=2gib", conf},
+		"flag provided but not defined: -":  {"node-b", "node.max_concurrent=4", "-dry-run", conf},
+		"name the node: `crewlet fleet":     {"-keep", conf},
+		"give no setting beside it":         {"node-b", "node.max_concurrent=4", conf, "-keep"},
+		"none of the other flags":           {"node-b", conf, "-keep", "-wait"},
 	} {
 		if _, stderr, err := cli(t, append([]string{"fleet", "set"}, args...)...); err == nil ||
 			!strings.Contains(err.Error()+stderr, says) {

@@ -19,16 +19,16 @@ import (
 // fleet shares stands on a node, any error there is put down to it, and none elsewhere; an
 // alarm made of a line has that line put down to it wherever it is logged, and no other. One
 // about a model, a tool server or another node explains nothing: it says nothing of the node
-// it stands on. Work stands still under four of them until a person ends it.
+// it stands on. Work stands still under five of them until a person ends it.
 //
 // Mutations: drop or add a flag on any row; explain another node's lines by the
 // environment's, or only its own by a line's.
 func TestWhatAnAlarmSaysOfTheFaultsBesideIt(t *testing.T) {
 	t.Parallel()
 	environment := []Kind{KindApplyLag, KindClockSkew, KindFeedStopped, KindFloorUnknown, KindLogStopped,
-		KindLogTruncated, KindMaintenanceOpen, KindPoolStarved, KindStreamCopyShort,
+		KindLogTruncated, KindPoolStarved, KindStreamCopyShort,
 		KindStreamWritesStopped, KindVolumeLow, KindWALLarge}
-	halting := []Kind{KindExecutorResumeBlocked, KindLogStopped, KindLogTruncated, KindStreamWritesStopped}
+	halting := []Kind{KindEmailLockOpen, KindExecutorResumeBlocked, KindLogStopped, KindLogTruncated, KindStreamWritesStopped}
 	lines := map[string]Kind{
 		"artifacts_serve_content_damaged": KindObjectsMissing,
 		"code_compaction_invalid":         KindCodeCompactionBehind,
