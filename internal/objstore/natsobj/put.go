@@ -281,6 +281,7 @@ func (p *put) nameObject(ctx context.Context, meta []byte) error {
 	if !outOfDate(err) {
 		return err
 	}
+	p.b.proof.End() // Somebody stored it since the leader gave its word, or whoever gave it leads no more.
 	_, over, err := p.b.metaAt(ctx, p.name)
 	if err != nil && !errors.Is(err, objstore.ErrNotFound) && !errors.Is(err, objstore.ErrCorrupt) {
 		return fmt.Errorf("read what the name holds: %w", err)

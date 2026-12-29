@@ -105,6 +105,55 @@ func TestAStatWhoseLeaderReadAMemberDropsIsAskedAgain(t *testing.T) {
 	}
 }
 
+// WHAT A NAME HOLDS IS WHAT WAS PUT LAST, also where a leader answers first that was replaced
+// before: its copy still has the metadata of the put before it, whose bytes are gone. A stat
+// would name those, and a put over it be refused for good.
+//
+// Mutations: read the metadata from whoever takes itself for the leader; go by the word it gave
+// before the put was refused.
+func TestANamesObjectIsReadPastAReplacedLeader(t *testing.T) {
+	t.Parallel()
+	for what, does := range map[string]func(t *testing.T, b *natsobj.Backend, name string){
+		"stat": func(t *testing.T, b *natsobj.Backend, name string) {
+			if info, err := b.Stat(deadline(t), name); err != nil || info.Size != int64(len("put over it")) {
+				t.Errorf("stat = %+v, %v; want the %d bytes put last", info, err, len("put over it"))
+			}
+		},
+		"put": func(t *testing.T, b *natsobj.Backend, name string) {
+			if err := b.Put(deadline(t), name, strings.NewReader("put last"), objstore.PutMeta{}); err != nil {
+				t.Fatalf("a put over the last one: %v", err)
+			}
+			readBack(t, b, name, []byte("put last"))
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			srv, b, name := accountBucket(t)
+			old := jsapitest.CopyOf(t, srv, natsobj.Stream)
+			if err := b.Put(deadline(t), name, strings.NewReader("put over it"), objstore.PutMeta{}); err != nil {
+				t.Fatal(err)
+			}
+			nc, err := nats.Connect("", nats.InProcessServer(srv))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(nc.Close)
+			c, err := jetstream.New(nc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			node := openWith(t, c, natsobj.Config{MaxBytes: testCeiling, Replicas: 1})
+			if what == "put" {
+				if _, err := node.Stat(deadline(t), name); err != nil { // which gives it the leader's word
+					t.Fatal(err)
+				}
+			}
+			old.Leads(t)
+			does(t, node, name)
+		})
+	}
+}
+
 // THE SWEEP'S PIECE LISTING THAT A MEMBER DROPS IS ASKED AGAIN.
 //
 // [natsobj.Backend.Pending] begins with the stream's subject listing, a

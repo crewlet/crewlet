@@ -504,7 +504,10 @@ dashboard draws the same under **Settings › File storage**.
     Storage has none) gets one deletion per object, up to 16 out, a quarter of
     the prefix's writes only if a deletion averages under 18 ms.
   - **`nats`**: a question by name is a read from the bucket stream's leader,
-    a deletion three requests to it, two of them replicated writes. The
+    asked at most each half second whether it
+    [still leads](coordination.md#the-three-valued-answer), and two or three
+    requests while a member is away; a deletion is three requests to the
+    leader, two of them replicated writes. The
     benchmark answered 15,000–19,000 questions a second with 32 out on a
     member's own client against 4,800–8,600 one at a time, and 5,600–23,400
     against 2,100–2,800 from a follower at three replicas: about two minutes

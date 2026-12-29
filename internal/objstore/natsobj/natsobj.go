@@ -441,6 +441,8 @@ type Backend struct {
 	// the floor ([jsapi.Leader.Carrying]). Read through
 	// [Backend.leaderFor], never by name.
 	leader, pieces *jsapi.Leader
+	// proof is the leader's last word that nobody leads beside it ([jsapi.Leader.Proven]).
+	proof *jsapi.Proof
 	// stall is [objstore.Stall], the longest a put waits for the broker to
 	// acknowledge any of its messages out, and a get or a walk for its next
 	// message — a field so a test can watch a stall end a transfer without
@@ -615,6 +617,8 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: address the %s stream's leader: %w", Stream, err)
 	}
+	proof := new(jsapi.Proof)
+	leader = leader.Sharing(proof)
 	api, err := jsapi.Of(js)
 	if err != nil {
 		return nil, fmt.Errorf("natsobj: address the %s stream's consumers: %w", Stream, err)
@@ -624,7 +628,7 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	// carries a piece in milliseconds, and a term sized for a leaf link at
 	// the floor would hold a member's dropped piece read seven seconds
 	// before it is asked again, where the read term asks it at two.
-	b := &Backend{js: js, readers: ofStream{js}, leader: leader, pieces: leader, stall: objstore.Stall,
+	b := &Backend{js: js, readers: ofStream{js}, leader: leader, pieces: leader, proof: proof, stall: objstore.Stall,
 		beginPace: listBeginPace, window: newMemberWindow(), buffers: objstore.NewBuffers(putBuffersBytes),
 		api: api, timing: timing}
 	if cfg.AcrossLink {
@@ -915,6 +919,23 @@ func (r leaderReads) Last(ctx context.Context, subject string) (jsapi.Message, e
 	})
 }
 
+// Proven is the newest message on subject as the group holds it, whoever answers as its
+// leader ([jsapi.Leader.Proven]), term being what a read's own consumer is given. A broker of
+// somebody else's that can't say so while a member is away is taken at its word, as the
+// coordination store takes it, which says it in the log.
+func (r leaderReads) Proven(ctx context.Context, subject string, term time.Duration) (jsapi.Delivery, error) {
+	return jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (jsapi.Delivery, error) {
+		d, err := r.l.Proven(ctx, subject, jsapi.Reading{Term: term, Quiet: jsapi.PassIdle})
+		if errors.Is(err, jsapi.ErrOtherCopy) {
+			var msg jsapi.Message
+			if msg, err = r.l.Last(ctx, subject); err == nil {
+				d, err = msg.Delivery()
+			}
+		}
+		return d, jsapi.ClientError(err)
+	})
+}
+
 func (r leaderReads) First(ctx context.Context, subject string) (jsapi.Message, error) {
 	return jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (jsapi.Message, error) {
 		msg, err := r.l.First(ctx, subject)
@@ -965,7 +986,7 @@ func nameOfMeta(subject string) (string, bool) {
 	return nameOfToken(token)
 }
 
-// meta reads name's metadata from the stream's leader: the object, a delete
+// meta reads name's metadata as the stream's group holds it: the object, a delete
 // marker the library's own delete left — `nats object rm`, or any other client
 // of the bucket's documented format — (Deleted set), or
 // [objstore.ErrNotFound] when the leader holds no message for the name. Its
@@ -979,11 +1000,11 @@ func (b *Backend) meta(ctx context.Context, name string) (jetstream.ObjectInfo, 
 // metaAt is [Backend.meta] and the stream sequence of the message it read,
 // set with [objstore.ErrCorrupt] too, since that message is still there.
 func (b *Backend) metaAt(ctx context.Context, name string) (jetstream.ObjectInfo, uint64, error) {
-	msg, err := b.leaderFor(metaSubject(name)).Last(ctx, metaSubject(name))
+	msg, err := b.leaderFor(metaSubject(name)).Proven(ctx, metaSubject(name), b.timing.OwnTerm)
 	switch {
 	case errors.Is(err, jsapi.ErrNoMessage):
 		return jetstream.ObjectInfo{}, 0, objstore.ErrNotFound
-	case err != nil:
+	case err != nil && !errors.Is(err, jsapi.ErrHeaders):
 		return jetstream.ObjectInfo{}, 0, err
 	}
 	var info jetstream.ObjectInfo
