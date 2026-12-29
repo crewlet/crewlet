@@ -520,9 +520,8 @@ email:
 }
 
 // A NAME OF EMAIL'S SERVERS HAS ONE SPELLING, HOWEVER SOMEBODY WROTE IT AND WHICHEVER WAY IT IS READ:
-// in a company's document, in the stored form, which an older version may have written, and in a part
-// that is sent on its own. Nothing else that is written loses its capitals, and a text that is no name
-// is refused as it was written.
+// in a company's document, in the stored form, and in a part that is sent on its own. Nothing else that
+// is written loses its capitals, and a text that is no name is refused as it was written.
 //
 // Mutation: drop DomainName's UnmarshalText, or have one of these settings be a string.
 func TestANameOfEmailsServersHasOneSpelling(t *testing.T) {
