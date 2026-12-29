@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -461,6 +462,25 @@ func TestAnAgentsWriterCarriesWhomItWroteFor(t *testing.T) {
 	}
 	if token.Apps[0] != iam.GrantDoclet || len(token.Apps) != 5 {
 		t.Errorf("building the writer moved the record's own carrier: %+v", token)
+	}
+}
+
+// A WAKE SAYS WHAT ITS DELIVERY HOLDS OF ITS AGENT'S EMAILS, and none where it says none: the record of the wake has
+// its words again, which go by the right to read those emails.
+//
+// Mutation: leave the word off the wake.
+func TestAWakeHoldsWhatItsDeliveryDoesOfEmails(t *testing.T) {
+	for _, held := range []executorkeep.EmailHeld{executorkeep.EmailNone, executorkeep.EmailOfSite} {
+		h := newService(t, nil)
+		h.parser.out = []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, "please look")}
+		ev := delivery("tracker")
+		ev.Emails = held
+		if got := h.svc.Handle(t.Context(), ev); got.Outcome != queue.OutcomeAck {
+			t.Fatalf("Handle = %+v, want an ack", got)
+		}
+		if woken := h.inbox(t, "engineering-lead"); len(woken) != 1 || woken[0].Emails != held {
+			t.Errorf("a delivery that holds %q woke the seat with %+v, want one wake that holds it", held, woken)
+		}
 	}
 }
 
