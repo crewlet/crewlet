@@ -87,6 +87,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/artifacts"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/tokens"
@@ -417,6 +418,12 @@ type Audience struct {
 	// sorted. Unread for an admin, who reads every body whatever it holds.
 	body []string
 
+	// emails is the agent ids of the seats whose agents' emails this reader may
+	// read, sorted, and everyEmail is whoever may read every agent's. Neither
+	// follows from body, or from admin ([Audience.WithEmails]).
+	emails     []string
+	everyEmail bool
+
 	// principal is who this audience was described for. Never handed out
 	// shared: [Audience.Principal] copies its grants.
 	principal iam.Principal
@@ -440,6 +447,18 @@ func NewAudience(p iam.Principal, body []string) Audience {
 	}
 	if !a.admin {
 		a.body = slices.Compact(slices.Sorted(slices.Values(body)))
+	}
+	return a
+}
+
+// WithEmails is the audience of a reader who may read the emails of the agents of seats as well, by agent id, or
+// where every is set those of every agent. ONE WITHOUT IT READS NONE, an administrator's included: the assistant asks
+// as the administrator it is asked by, and no email is its to read, so a turn that held any reaches it without its
+// words.
+func (a Audience) WithEmails(every bool, seats []string) Audience {
+	a.everyEmail, a.emails = every, nil
+	if !every {
+		a.emails = slices.Compact(slices.Sorted(slices.Values(seats)))
 	}
 	return a
 }
@@ -517,12 +536,21 @@ func (a Audience) Body(agentID string) bool {
 	return agentID != "" && found
 }
 
+// Emails reports whether this audience may read the emails of the agent of the seat with agentID.
+func (a Audience) Emails(agentID string) bool {
+	if !a.resolved || a.everyEmail {
+		return a.resolved
+	}
+	_, found := slices.BinarySearch(a.emails, agentID)
+	return agentID != "" && found
+}
+
 // Record is the reader's own record ([iam.RecordOwner]).
 func (a Audience) Record() string { return a.record }
 
 // Reach is what this audience may see of the seat with agentID's live state.
 func (a Audience) Reach(agentID string) livestate.Reach {
-	return livestate.Reach{Body: a.Body(agentID), Tracker: a.Has(iam.GrantWorklet),
+	return livestate.Reach{Body: a.Body(agentID), Emails: a.Emails(agentID), Tracker: a.Has(iam.GrantWorklet),
 		Config: a.resolved && a.admin, Record: a.record}
 }
 
@@ -537,13 +565,14 @@ func (a Audience) Equal(b Audience) bool {
 	return a.resolved == b.resolved && a.admin == b.admin &&
 		slices.Equal(a.apps, b.apps) && a.record == b.record &&
 		(a.admin || slices.Equal(a.body, b.body)) &&
+		a.everyEmail == b.everyEmail && slices.Equal(a.emails, b.emails) &&
 		a.principal.ID == b.principal.ID && a.principal.Kind == b.principal.Kind &&
 		a.principal.Login == b.principal.Login && a.principal.Seat == b.principal.Seat &&
 		a.principal.Stage == b.principal.Stage
 }
 
 // variant names what this audience receives of a masked payload (admin or
-// not, apps, seats' bodies), so two audiences with one variant receive
+// not, apps, seats' bodies and emails), so two audiences with one variant receive
 // byte-identical frames and a broadcast encodes once per variant, not per
 // client. withRecord adds the reader's own record, for a payload that shows
 // something to a person by who they are (an executor's question).
@@ -551,25 +580,35 @@ func (a Audience) Equal(b Audience) bool {
 // THE APPS BY NAME, in [iam.Apps] order, so a new app splits variants with no
 // edit here. THE BODY SET AS A DIGEST keeps the name short however many seats
 // a lead leads; SHA-256 because a collision would hand one reader another's
-// variant.
+// variant. The emails are digested apart: a reader of a seat's body who may
+// not read its agent's emails receives other bytes than one who may.
 func (a Audience) variant(withRecord bool) string {
 	switch {
 	case !a.resolved:
 		return "nobody"
-	case a.admin:
+	case a.admin && a.everyEmail:
 		return "admin"
+	case a.admin:
+		return "admin;emails=" + digestOf(a.emails)
 	}
 	apps := make([]string, 0, len(a.apps))
 	for _, app := range a.apps {
 		apps = append(apps, string(app))
 	}
-	sum := sha256.Sum256([]byte(strings.Join(a.body, "\x00")))
-	name := fmt.Sprintf("apps=%s;body=%s", strings.Join(apps, ","),
-		hex.EncodeToString(sum[:]))
+	name := fmt.Sprintf("apps=%s;body=%s;emails=%s", strings.Join(apps, ","), digestOf(a.body), digestOf(a.emails))
+	if a.everyEmail {
+		name += ";emails=every"
+	}
 	if withRecord {
 		name += ";record=" + a.record
 	}
 	return name
+}
+
+// digestOf names a set of seats, whose ids are in order.
+func digestOf(seats []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(seats, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 // Shaped is a push payload whose CONTENT depends on what its reader may read,
@@ -674,6 +713,34 @@ func (rows ExecutorRows) For(audience Audience) (string, any) {
 		out = append(out, entry.For(audience.Reach(entry.AgentID)))
 	}
 	return audience.variant(asks), out
+}
+
+// FeedEvent is one event as the `event` push carries it, a [Shaped] payload: the feed is an administrator's, and
+// one that holds emails its reader may not read is shown to them without its words.
+type FeedEvent livestate.Envelope
+
+// For is the event as audience may read it. THE VARIANT IS NAMED AFTER WHICH OF THE TWO IT IS.
+func (e FeedEvent) For(audience Audience) (string, any) {
+	env := livestate.Envelope(e)
+	if env.Emails == executorkeep.EmailNone || audience.Emails(env.AgentID) {
+		return "whole", env
+	}
+	return "without email", env.WithoutEmailWords()
+}
+
+// FeedRows are the feed's newest rows as the snapshot carries them, each as [FeedEvent] is.
+type FeedRows []livestate.FeedRow
+
+// For masks every row for audience.
+func (rows FeedRows) For(audience Audience) (string, any) {
+	out := make([]livestate.FeedRow, len(rows))
+	for i, row := range rows {
+		if row.Emails != executorkeep.EmailNone && !audience.Emails(row.AgentID) {
+			row = row.WithoutEmailWords()
+		}
+		out[i] = row
+	}
+	return audience.variant(false), out
 }
 
 // Envelope is one server-to-client frame.

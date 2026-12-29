@@ -370,7 +370,7 @@ func (s *Service) Ingest(env livestate.Envelope) {
 	// with no cause in the feed beside it. A row's announced write goes
 	// out as an event too, to the same readers as the row's own.
 	if change.Events || change.Recorded {
-		s.hub.Broadcast(Push(KindEvent, env, now))
+		s.hub.Broadcast(Push(KindEvent, FeedEvent(env), now))
 	}
 	s.pushAgents(change, now)
 	if change.Executors {
@@ -556,7 +556,7 @@ func (s *Service) Snapshot(audience Audience) map[string]any {
 		// client reads null as "not here yet", which was permanently
 		// true.
 		"schedules": s.currentSchedules(),
-		"events":    s.state.RecentEvents(livestate.EventFeedLimit),
+		"events":    FeedRows(s.state.RecentEvents(livestate.EventFeedLimit)),
 		"executors": ExecutorRows(s.state.ActiveExecutors()),
 		"tokens":    SpendRollup(s.TokenRollup()),
 		"budget":    s.state.Budget(),
@@ -622,11 +622,17 @@ func (s *Service) Roster() AgentRows {
 // AN UNDECIDABLE SEAT IS NOT BODY: a chart this node cannot read withholds a
 // transcript rather than serving one, and the reader still sees the seat's
 // status. An admin reads every body and is decided without the walk.
+//
+// WHOSE EMAILS P MAY READ is `email.read`'s own to say, beside the trail
+// ([authz.ActionEmailRead]): of one agent for whoever leads it, of every agent
+// for an admin, and never for the assistant, whoever asks through it.
 func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
+	every := authz.Decide(ctx, p, authz.ActionEmailRead, authz.Object{Kind: authz.KindCompany,
+		Owner: authz.UnresolvedOwner}, s.chart, s.fleet).Allowed
 	if p.Can(iam.GrantAdmin) {
-		return NewAudience(p, nil)
+		return NewAudience(p, nil).WithEmails(every, nil)
 	}
-	var body []string
+	var body, emails []string
 	undecided := 0
 	for key, seat := range s.seats() {
 		// THE AGENT SEATS, by their agent id: a human seat's key is
@@ -643,6 +649,13 @@ func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
 		case d.Unknown():
 			undecided++
 		}
+		// NOBODY READS THEM AS THEIR OWN: whoever sits in an agent's seat got it
+		// after the agent (queries.Sources, the question's own rule).
+		if d.Allowed && seat.Handle != p.Seat && seat.Handle != p.Login && authz.Decide(ctx, p,
+			authz.ActionEmailRead, authz.Object{Kind: authz.KindPerson, ID: seat.Handle, Owner: seat.Handle},
+			s.chart, s.fleet).Allowed {
+			emails = append(emails, key)
+		}
 	}
 	if undecided > 0 {
 		log.InfoContext(ctx, "stream_audience_undecided", "login", p.Login,
@@ -651,7 +664,7 @@ func (s *Service) AudienceFor(ctx context.Context, p iam.Principal) Audience {
 				"seats; they are shown their status and not their trail until "+
 				"the socket is opened again")
 	}
-	return NewAudience(p, body)
+	return NewAudience(p, body).WithEmails(every, emails)
 }
 
 // Org is the company's role and unit tree, [Shaped] — what the `org` push
