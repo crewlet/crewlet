@@ -87,7 +87,7 @@ func TestAnAppSaysWhetherCaseTellsAccountsApart(t *testing.T) {
 		o := knownAt("U-Dana")
 		o.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: "Tracker", IgnoreCase: ignore}}
 		o.Normalize()
-		r := notify.NewRegistry(o, nil)
+		r := notify.NewRegistry(o)
 		r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 		r.SetAccounts(notify.Accounts{"tracker": {"backend-engineer": {IDs: []string{"U-Ana"}}}})
 		for id, want := range map[string]string{"U-Dana": "dana-founder", "U-Ana": "backend-engineer"} {
@@ -121,7 +121,7 @@ func TestAnAccountIsKnownAtItsConnectionAlone(t *testing.T) {
 	o.Roles[2].Contact.Accounts = map[string]string{"tracker_bot": "u-dana"}
 	o.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: "Tracker"}, "tracker_bot": {Title: "Tracker bot"}}
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if _, ok := r.ByExternalID("tracker_bot", "u-dana"); !ok {
 		t.Error("Dana is not known where the account is")

@@ -77,7 +77,7 @@ func TestANodeBuiltBeforeAMoveWakesTheAgents(t *testing.T) {
 			// The one that waits, built for the company as it was and handed it as it is.
 			was := &Company{Org: o, Config: parseCompany(t, withoutOurs)}
 			waits := &Engine{backends: &Backends{Queue: client()}}
-			waits.notify.registry = partyRegistry(o, nil)
+			waits.notify.registry = partyRegistry(o)
 			waits.native.Store(ownRuntime(false, false))
 			svc, err := waits.inboundService(was, nil, nil)
 			if err != nil {
