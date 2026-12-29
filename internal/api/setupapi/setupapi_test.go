@@ -313,6 +313,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
 			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent,
 			backlogDigest: moduletest.Backlog(), shelfDigest: moduletest.Shelf, clubDigest: moduletest.Club,
+			pastedDigest: moduletest.Pasted(),
 			sharedDigest: moduletest.Shared("allowed")},
 		Now: func() time.Time { return pinned },
 	})

@@ -1009,6 +1009,8 @@ crewlet module pack DIR [-o FILE]
 
 Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has them, `module.wasm` and its products' files, `products/NAME.yaml`; anything else in the folder is left out. The same files always make the same package.
 
+It writes nothing where the engine would refuse the module, and names all that is wrong at once: each file that is missing, each fault of `module.yaml` with its line, and a program that no node could run. Otherwise it prints what a company is asked before it installs the module: the hosts, the secrets, and what agents will be able to do. It needs no running engine.
+
 ### `crewlet module push`
 
 ```

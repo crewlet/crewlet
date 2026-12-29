@@ -117,8 +117,10 @@ type use struct {
 
 // outgoing is one request or tool server, and what it goes out as. person says that
 // somebody's browser is sent there instead, which may be where a page is.
+//
+// to is at with the address's own line, and zero where at has it.
 type outgoing struct {
-	at      at
+	at, to  at
 	half    half
 	as      string
 	host    string
@@ -177,6 +179,10 @@ type held struct {
 	// and spent says that the request for it is filled with it.
 	spentBy *Issued
 	spent   bool
+
+	// short are the further values that some of a choice's options were refused for
+	// lacking, so that each is said once, however many places name it.
+	short map[string]bool
 }
 
 func (h *held) secret() bool {
@@ -475,6 +481,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	if v == nil && u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && slices.Contains(r.levelPlaces, name) {
 		return
 	}
+	if v != nil && isFurther && r.refusedFurther(u, v, further) {
+		return
+	}
 	if v == nil || isFurther && !v.hasFurther(further, u.spot.optional || u.spot.rests) {
 		u.at.fail("names {%s}, which nothing here fills%s", u.place, known(u, values))
 		return
@@ -506,6 +515,34 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		v.spent = v.spentBy != nil
 		u.settleAbsent(v.mayLack(further), v.setting != nil && v.setting.Kind == SettingList)
 	}
+}
+
+// refusedFurther reports a further value of a setting where the fault is the setting's and
+// not the place's, which it then says there, once: some options of a choice lack it. A
+// setting of no kind was refused for that already.
+func (r *reader) refusedFurther(u use, v *held, further string) bool {
+	if v.setting == nil || v.setting.Kind != "" && v.setting.Kind != SettingChoice {
+		return false
+	}
+	var without []string
+	for _, o := range v.setting.Options {
+		if _, ok := o.with(further); !ok {
+			without = append(without, o.Value)
+		}
+	}
+	some := len(without) > 0 && len(without) < len(v.setting.Options) && !u.spot.optional && !u.spot.rests
+	if v.setting.Kind != "" && !some {
+		return false
+	}
+	v.used = true
+	if some && !v.short[further] {
+		if v.short == nil {
+			v.short = map[string]bool{}
+		}
+		v.short[further] = true
+		v.at.fail("has no %s under with for %s, and the other options do: {%s} needs one of each", further, words.And(without), u.place)
+	}
+	return true
 }
 
 // unlike is what is wrong with a secret that stands where another kind signs, or with half
@@ -598,8 +635,12 @@ func (r *reader) settleHost(u use, v *held) {
 	}
 }
 
-// known lists what a place could have named, for the problem that it did not.
+// known says what a place could have named, for the problem that it did not: the one value
+// whose name was written without whose it is, or all there are.
 func known(u use, values map[half]map[string]*held) string {
+	if u.spot.args != nil && u.spot.args(u.place) != nil {
+		return fmt.Sprintf(": an argument is written {args.%s}", u.place)
+	}
 	names := slices.Clone(u.spot.own)
 	for h, of := range values {
 		if u.spot.half < h {
@@ -637,7 +678,12 @@ func known(u use, values map[half]map[string]*held) string {
 		return ""
 	}
 	slices.Sort(names)
-	return ": " + words.AndMore(names, 8)
+	for _, name := range names {
+		if _, rest, _ := strings.Cut(name, "."); rest == u.place {
+			return fmt.Sprintf(": write {%s}", name)
+		}
+	}
+	return ". What it may name is " + words.AndMore(names, 8)
 }
 
 // settleTools refuses a tool that nobody could be given while the connection
@@ -672,13 +718,26 @@ func (r *reader) settleWords() {
 
 func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 	usedAuth, usedHost := map[string]bool{}, map[string]bool{}
+	var unlisted []string
+	defer func() {
+		if len(unlisted) > 0 {
+			slices.Sort(unlisted)
+			r.root.fail("needs \"hosts\", the list of where requests go: %s", words.And(slices.Compact(unlisted)))
+		}
+	}()
 	for _, o := range r.outgoing {
 		usedHost[o.host] = true
 		listed := func(h Host) bool { return h.String() == o.host }
 		switch {
-		case o.host == "" || slices.ContainsFunc(d.Hosts, listed):
+		case o.host == "" || r.hostRefused || slices.ContainsFunc(d.Hosts, listed):
+		case !o.person && !r.hostsSaid:
+			unlisted = append(unlisted, o.host)
 		case !o.person:
-			o.at.fail("goes to %s, which hosts does not list", o.host)
+			to := o.at
+			if o.to.node != nil {
+				to = o.to
+			}
+			to.fail("goes to %s, which hosts does not list: add it there if it is the vendor's", o.host)
 		case !slices.ContainsFunc(d.PageHosts(), listed):
 			o.at.fail("sends somebody to %s, which hosts does not list and no page is at", o.host)
 		}
@@ -686,7 +745,7 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 		case o.as == Nobody:
 			continue
 		case !slices.ContainsFunc(d.Auths, func(a Auth) bool { return a.Name == o.as }):
-			o.at.fail("goes out as %q, and auth has none by that name: name one with as, or write as: %s", o.as, Nobody)
+			o.at.fail("goes out as %q, and auth has none by that name: write as with %s", o.as, words.Or(append(authNames(d), Nobody)))
 		case o.half == companyHalf && perAgent[o.as]:
 			o.at.fail("is the company's, and goes out as %q, which signs with an agent's own", o.as)
 		}
@@ -718,6 +777,14 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 				"name fewer choices in it", maxComesTo)
 		}
 	}
+}
+
+func authNames(d *Definition) []string {
+	out := make([]string, 0, len(d.Auths)+1)
+	for _, a := range d.Auths {
+		out = append(out, a.Name)
+	}
+	return out
 }
 
 // lacks is the further value of a choice that s signs for and that not every option has.

@@ -2830,7 +2830,7 @@ Connecting an integration puts a credential into the fleet's sealed secret store
 
 | Field | What it is |
 |---|---|
-| `summary` | One sentence on what connecting the tool does, which the form opens with |
+| `summary` | One sentence on what connecting the tool does, which the form opens with. A module has none here: its page gives the one of `GET /modules` |
 | `prepare` | The steps to take at the third-party app, in order: `id` (the step's name in its guide, kept when steps are added or moved), `text` (imperative, one sentence, as [vendor text](#vendor-text)), `grants` (the permissions, roles or scopes to grant, in the app's own words), `yields` (the field the step produces a value for), `asks` (the form's fields the step is answered with), `optional` (the setup works without it), `per_agent` (taken once for each agent, on its own row or block), `needs` (the integration it connects first), with `needs_name` (what people call it) and `connected` (whether it is), and `done` (the company is past it: the field it yields holds a value that resolves, the integration it connects first is connected, or a later step is done; the first step not done is the one the company is on) |
 | `caution` | `{"title", "body"}`: the one risk the tool's credential carries, absent where none is worth a warning |
 | `hint` | A requirement's one line, under fifteen words, as [vendor text](#vendor-text): what the value is and where it is found |
@@ -2984,6 +2984,8 @@ Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape eve
 What a connection's check calls is its module's to say.
 
 Refusals: `400 invalid_body` for an unknown key; `400 invalid_input` when `field` is not a requirement of that surface (or seat) or is neither `checkable` nor carries a `check_note` (one another field is checked with names that field), when `value` is empty, when a key in `values` is not a field of the surface, when a `${NAME}` names no stored secret ("There is no secret NAME."), when a typed value is one its field refuses as a save would (whitespace or an invisible character inside a credential, a space inside an address or identifier, a character outside the vendor's alphabet where the field declares one), with `field` and `path` and before any vendor is asked, and when the check cannot be made from what was given (a site address, an organization id), each with a sentence saying what is missing; `404 unknown_kind`; `404 invalid_input` for a seat that takes no per-seat setup; `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it).
+
+`503 module_not_ready` is a [module's program](../getting-started/configuration.md#a-modules-program) that has not begun on the node that answers: the node is still compiling it, or is busy with what others asked, which `reason` says. Nothing was asked of the vendor and nothing typed is wrong. It comes after two seconds at the most, with a `Retry-After`, and moves that program to the front of what the node compiles. The dashboard asks again until the program is ready. A save that is judged first (`/inputs`, with nothing stored) and `/draw` answer the same.
 
 ### Running the provisioning pass
 

@@ -1,15 +1,21 @@
 package connection_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/setup/setuptest"
@@ -115,6 +121,59 @@ func TestATestWaitsForWhatTheEngineMakes(t *testing.T) {
 		t.Errorf("it says %+v, %v", verdict, err)
 	}
 	setuptest.Said(t, "the test", verdict, "sk-typed")
+}
+
+// SOMEBODY AT A FORM HEARS SOON THAT THE PROGRAM IS NOT READY, rather than nothing for as long
+// as a compile takes, and one that is ready in time still has the rest of the test's time.
+func TestATestDoesNotWaitLongForAProgram(t *testing.T) {
+	t.Parallel()
+	const most = 2 * time.Second
+	for name, c := range map[string]struct {
+		takes time.Duration
+		ready bool
+	}{"in time": {most - time.Second, true}, "later": {time.Minute, false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				began, asked := time.Now(), 0
+				program := asktest.Program{
+					asktest.Preparing: func(ctx context.Context, _ asktest.Question) (any, error) {
+						select {
+						case <-time.After(c.takes):
+							return nil, nil
+						case <-ctx.Done():
+							return nil, &host.RunError{Reason: host.NotReady, Why: "it is getting ready", Err: ctx.Err()}
+						}
+					},
+					"company": func(ctx context.Context, _ asktest.Question) (any, error) {
+						asked++
+						if by, _ := ctx.Deadline(); time.Until(by) != setup.VerifyBudget-c.takes {
+							t.Errorf("it has %s to answer", time.Until(by))
+						}
+						return map[string]any{}, nil
+					},
+				}
+				typed := map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}
+				ctx, cancel := context.WithTimeout(t.Context(), setup.VerifyBudget)
+				defer cancel()
+				verdict, err := connected(t, programmed(t), "").Probe("", variables{}.read, connection.Means{
+					Asker: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+						return askerOf(program, c, sender, stored)
+					},
+				})(ctx, setup.Check{Field: "key", Value: func(field string) string { return typed[field] }})
+				if c.ready {
+					if err != nil || verdict.Outcome != setup.VerifyWorks || asked != 1 {
+						t.Errorf("it says %+v, %v, and was asked %d times", verdict, err, asked)
+					}
+					return
+				}
+				run, _ := errors.AsType[*host.RunError](err)
+				if run == nil || run.Reason != host.NotReady || asked != 0 || time.Since(began) != most {
+					t.Errorf("after %s it says %+v, %v, and was asked %d times", time.Since(began), verdict, err, asked)
+				}
+			})
+		})
+	}
 }
 
 // AN ADDRESS WHERE NOBODY ANSWERS is told from a vendor that answered with a
