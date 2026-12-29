@@ -403,6 +403,8 @@ type streamCopy struct {
 
 	keepsFor    time.Duration
 	dropsOnAcks bool
+	// replaces is whether a message replaces the last one of its subject, as in a bucket without a history.
+	replaces bool
 	// ceiling is the most bytes that its server lets it take, 0 for no limit, as of a regular look.
 	ceiling int64
 
@@ -478,7 +480,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			}
 			if s.Config != nil {
 				c.keepsFor, c.dropsOnAcks = s.Config.MaxAge, s.Config.Retention != server.LimitsPolicy
-				c.copies, c.ceiling = s.Config.Replicas, max(s.Config.MaxBytes, 0)
+				c.copies, c.ceiling, c.replaces = s.Config.Replicas, max(s.Config.MaxBytes, 0), s.Config.MaxMsgsPer == 1
 				_, c.lowered = s.Config.Metadata[jsprovision.RefillCopies]
 			}
 			out[s.Name] = c

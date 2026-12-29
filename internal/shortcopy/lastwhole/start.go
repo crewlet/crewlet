@@ -85,16 +85,16 @@ func (s *Sets) copies(stream, log, live string) (blocks int, size int64, err err
 	if err != nil {
 		return blocks, last, err
 	}
-	n, size, err := s.part(stream, log, live)
+	n, size, err := Own(s.Blocks(stream), log, live)
 	if err != nil {
 		err = fmt.Errorf("lastwhole: copy the last blocks of stream %s: %w", stream, err)
 	}
 	return blocks + n, last + size, err
 }
 
-// part copies the blocks of stream's set that were written since the last snapshot in log, where that
-// holds an entry since, or isn't there to tell.
-func (s *Sets) part(stream, log, live string) (blocks int, size int64, err error) {
+// Own replaces by copies the names in dir of the blocks that a server which has them in live may cut in place as it starts:
+// those written since the last snapshot in log, where that holds an entry since, or isn't there to tell.
+func Own(dir, log, live string) (blocks int, size int64, err error) {
 	open, err := holdsEntries(filepath.Join(log, BlocksDir))
 	if err != nil || !open {
 		return 0, 0, err
@@ -103,7 +103,6 @@ func (s *Sets) part(stream, log, live string) (blocks int, size int64, err error
 	if err != nil {
 		return 0, 0, err
 	}
-	dir := s.Blocks(stream)
 	kept, err := sizesIn(dir)
 	if err != nil {
 		return 0, 0, err

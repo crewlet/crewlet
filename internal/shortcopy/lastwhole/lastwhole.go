@@ -35,7 +35,8 @@
 //
 // At the next look that finds all copies whole, once the server has no such block any more. WHAT A
 // BLOCK HELD MAY BE GONE FROM ALL OF THEM BY THEN, so whoever renews a set asks for the names that this
-// is so for ([Sets.Gone]) and judges why, or keeps them elsewhere first (internal/shortcopy).
+// is so for ([Sets.Gone]) and judges why, or keeps them elsewhere first (internal/shortcopy). A message
+// can go while its block stays, which the counts alone tell ([Copy.Dropped]).
 //
 // # What it costs
 //
@@ -58,6 +59,7 @@ package lastwhole
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -119,6 +121,15 @@ func (c Copy) SameLead(later Copy) bool {
 	return c.Leader == later.Leader && c.Server == later.Server && !c.Led.IsZero() && c.Led.Equal(later.Led)
 }
 
+// Dropped is how many messages the copy dropped from c to later, of what it held then and what was written since.
+func (c Copy) Dropped(later Copy) uint64 {
+	had := c.Messages + max(later.Last, c.Last) - c.Last
+	return had - min(later.Messages, had)
+}
+
+// Dense is whether the copy held every message from its first to its last: what it dropped went before the first.
+func (c Copy) Dense() bool { return c.Messages == 0 || c.Messages == c.Last-c.First+1 }
+
 // Sets is the sets of one member. It is not safe for concurrent use.
 type Sets struct {
 	dir string
@@ -165,6 +176,13 @@ func (s *Sets) Of(stream string) (Copy, bool) {
 
 // Blocks is where the names of stream's set are.
 func (s *Sets) Blocks(stream string) string { return filepath.Join(s.dir, stream, BlocksDir) }
+
+// Names is the blocks of stream's set, the lowest first.
+func (s *Sets) Names(stream string) ([]string, error) {
+	names, _, err := BlocksIn(s.Blocks(stream))
+	slices.SortFunc(names, func(a, b string) int { return cmp.Compare(number(a), number(b)) })
+	return names, err
+}
 
 // Gone is the names of a set whose blocks the server no longer has, and their size.
 type Gone struct {

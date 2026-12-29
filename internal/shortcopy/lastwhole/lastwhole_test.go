@@ -119,6 +119,31 @@ func TestABlockThatTheServerDropsStaysUntilTheSetIsRenewed(t *testing.T) {
 	s.wants("once it is", map[string]string{"2.blk": "two", "10.blk": "ten and on", "11.blk": "new"})
 }
 
+// HOW MANY MESSAGES A COPY DROPPED is what it held and what was written since, less what it holds: neither the last sequence nor
+// the count says it alone.
+//
+// Mutation: go by the counts alone; or by the sequences alone.
+func TestACopyDroppedWhatItHeldAndGotAndHasNoMore(t *testing.T) {
+	t.Parallel()
+	was := Copy{Messages: 100, First: 101, Last: 200}
+	for name, c := range map[string]struct {
+		later   Copy
+		dropped uint64
+		dense   bool
+	}{
+		"nothing":                 {later: was, dense: true},
+		"what was written since":  {later: Copy{Messages: 100, First: 111, Last: 210}, dropped: 10, dense: true},
+		"from its middle":         {later: Copy{Messages: 90, First: 101, Last: 200}, dropped: 10},
+		"all of it":               {later: Copy{First: 201, Last: 200}, dropped: 100, dense: true},
+		"cut down at its end":     {later: Copy{Messages: 50, First: 101, Last: 150}, dropped: 50, dense: true},
+		"more than it could have": {later: Copy{Messages: 120, First: 101, Last: 205}},
+	} {
+		if got := was.Dropped(c.later); got != c.dropped || c.later.Dense() != c.dense {
+			t.Errorf("%s: %d dropped, and dense %v, want %d and %v", name, got, c.later.Dense(), c.dropped, c.dense)
+		}
+	}
+}
+
 // A BLOCK THAT GOES AFTER SOMEBODY ASKED WHAT IS GONE keeps its name until it was asked for too: nobody has judged yet why.
 //
 // Mutation: have Renew remove every name whose block isn't there.

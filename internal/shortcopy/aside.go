@@ -96,6 +96,9 @@ type aside struct {
 	Members roster    `json:"members"`
 	Held    *counts   `json:"held,omitempty"`
 	Outcome outcome   `json:"outcome"`
+	// Gap is whether the server had each of these blocks still when they were set aside, but too few messages ([wholes.mayLack]).
+	// They are the least likely to hold what somebody misses, so they go first where the volume runs out of room.
+	Gap bool `json:"gap,omitempty"`
 	// Emptying is whether a start set it aside, whose raft log has to follow the blocks
 	// ([finishHalves]).
 	Emptying bool `json:"emptying,omitempty"`

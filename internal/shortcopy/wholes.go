@@ -94,7 +94,8 @@ func blocksAt(storeDir string) func(stream string) string {
 // roomOn is what the volume of storeDir has for the sets where others need leave of it.
 func roomOn(storeDir string, leave int64) (lastwhole.Way, error) {
 	is, err := machine.StatVolume(storeDir)
-	return lastwhole.Way{Free: is.Available, Used: int64(is.Blocks-is.Free) * is.Block, Leave: leave, Live: blocksAt(storeDir)}, err
+	gaps, unread := gapsIn(storeDir)
+	return lastwhole.Way{Free: is.Available, Used: int64(is.Blocks-is.Free) * is.Block, Leave: leave, Live: blocksAt(storeDir), First: gaps}, errors.Join(err, unread)
 }
 
 // copiesBlocks has the sets outlast the start of this member's server, as far as the volume has room for them beside it and leave
@@ -104,7 +105,10 @@ func copiesBlocks(storeDir string, leave int64) {
 	var did lastwhole.Started
 	way, err := roomOn(storeDir, leave)
 	if err == nil {
-		did, err = lastwhole.BeforeStart(storeDir, way, func(group string) string { return GroupDir(storeDir, group) })
+		logOf := func(group string) string { return GroupDir(storeDir, group) }
+		did, err = lastwhole.BeforeStart(storeDir, way, logOf)
+		blocks, bytes, uncopied := gapsOwn(storeDir, logOf)
+		did.Copied, did.Bytes, err = did.Copied+blocks, did.Bytes+bytes, errors.Join(err, uncopied)
 	}
 	if err != nil {
 		log.Warn("whole_copies_unread", "error", err,
@@ -132,21 +136,78 @@ func untoldGo(storeDir string) (went bool, err error) {
 
 func removesUntold(storeDir string) (streams []string, bytes int64, err error) {
 	untold, err := untoldIn(storeDir)
-	for _, a := range untold {
-		took, unread := a.takes(storeDir)
+	for i, a := range untold {
+		took, unread := a.room(storeDir, untold[i+1:])
 		if unread = errors.Join(unread, a.remove()); unread != nil {
 			err = errors.Join(err, unread)
 			continue
 		}
-		streams, bytes = append(streams, a.Stream), bytes+took
+		streams, bytes = append(streams, a.Stream), bytes+took.Taken
 	}
 	return streams, bytes, err
 }
 
-// takes is the size of the blocks that a has and the server doesn't.
-func (a *aside) takes(storeDir string) (int64, error) {
-	_, taken, err := lastwhole.Beside(filepath.Join(a.dir, blocksDir), blocksAt(storeDir)(a.Stream))
-	return taken, err
+// room is what a takes of the volume, and owes for the blocks that the server has too: it may drop them, and a start copies them.
+// OF WHAT IS GONE FROM THERE a takes only what neither the stream's set nor another of newer has, by the very file.
+func (a *aside) room(storeDir string, newer []*aside) (lastwhole.Room, error) {
+	at := func(a *aside) string { return filepath.Join(a.dir, blocksDir) }
+	live := blocksAt(storeDir)(a.Stream)
+	others := []string{live, filepath.Join(storeDir, lastwhole.Dir, a.Stream, blocksDir)}
+	for _, other := range newer {
+		if other.Stream == a.Stream {
+			others = append(others, at(other))
+		}
+	}
+	named, gone, err := lastwhole.Beside(at(a), live)
+	if err != nil {
+		return lastwhole.Room{}, err
+	}
+	_, taken, err := lastwhole.Beside(at(a), others...)
+	return lastwhole.Room{Named: named, Taken: taken, Owed: named - gone}, err
+}
+
+// gapsIn is what is set aside of blocks that the server had all of still ([aside.Gap]), the oldest first, which give way before
+// any set does.
+func gapsIn(storeDir string) ([]lastwhole.Extra, error) {
+	untold, err := untoldIn(storeDir)
+	slices.SortStableFunc(untold, func(a, b *aside) int { return a.At.Compare(b.At) })
+	var out []lastwhole.Extra
+	for i, a := range untold {
+		if !a.Gap {
+			continue
+		}
+		room, unread := a.room(storeDir, untold[i+1:])
+		if unread != nil {
+			err = errors.Join(err, unread)
+			continue
+		}
+		out = append(out, lastwhole.Extra{Taken: room.Taken, Owed: room.Owed, Go: func() error {
+			if err := a.remove(); err != nil {
+				return err
+			}
+			logging.Get("shortcopy").Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", room.Taken,
+				"detail", "the volume under stream.store_dir hasn't room for all that this member keeps of whole copies, and these blocks go first: "+
+					"the server had each of them when they were set aside, and fewer messages than anybody can tell of")
+			return nil
+		}})
+	}
+	return out, err
+}
+
+// gapsOwn has them outlast the start of this member's server like the sets ([lastwhole.Own]).
+func gapsOwn(storeDir string, logOf func(group string) string) (blocks int, bytes int64, err error) {
+	untold, err := untoldIn(storeDir)
+	for _, a := range untold {
+		if !a.Gap {
+			continue // The server has none of them.
+		}
+		n, size, uncopied := lastwhole.Own(filepath.Join(a.dir, blocksDir), logOf(a.Group), blocksAt(storeDir)(a.Stream))
+		if lastwhole.NoRoom(uncopied) {
+			uncopied = a.remove()
+		}
+		blocks, bytes, err = blocks+n, bytes+size, errors.Join(err, uncopied)
+	}
+	return blocks, bytes, err
 }
 
 // forgetWholes removes all that a member kept of whole copies which runs alone from now on. NOBODY IS LEFT TO COMPARE IT WITH, so
@@ -177,9 +238,9 @@ func KeptBeside(storeDir string) (bytes int64, err error) {
 	}
 	untold, unread := untoldIn(storeDir)
 	err = errors.Join(err, unread)
-	for _, a := range untold {
-		taken, unread := a.takes(storeDir)
-		bytes, err = bytes+taken, errors.Join(err, unread)
+	for i, a := range untold {
+		room, unread := a.room(storeDir, untold[i+1:])
+		bytes, err = bytes+room.Taken, errors.Join(err, unread)
 	}
 	return bytes, err
 }
@@ -228,12 +289,10 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 		if is.letters != nil {
 			is.letters.readers = read[stream]
 		}
-		if err == nil && len(gone.Names) > 0 && !k.accounted(stream, was, is) {
-			if _, err = k.sets.Settle(stream, live); err == nil {
-				err = w.keepsUntold(stream, was, gone.Names, k.sets.Blocks(stream), now)
-			}
-			if err == nil {
-				untold.Streams, untold.Bytes = untold.Streams+1, untold.Bytes+gone.Bytes
+		if err == nil && kept && !k.accounted(stream, was, is) {
+			var bytes int64
+			if bytes, err = m.keepsMissed(stream, was, is, gone.Names, now); bytes > 0 {
+				untold.Streams, untold.Bytes = untold.Streams+1, untold.Bytes+bytes
 			}
 		}
 		switch {
@@ -261,8 +320,8 @@ func (m *mender) renews(ctx context.Context, own map[string]streamCopy, now time
 	k.failed = err != nil
 	if untold.Streams > 0 {
 		log.Info("whole_copies_set_aside", "streams", untold.Streams, "bytes", untold.Bytes, "dir", filepath.Join(w.storeDir, AsideDir),
-			"detail", "the broker dropped blocks of these streams while a member was away or another one began to lead, and nobody can tell "+
-				"whether all they held was read or replaced. They stay until every copy has been whole for three days")
+			"detail", "the broker dropped messages of these streams while a member was away or another one began to lead, and nobody can tell "+
+				"whether all of them were read or replaced. The blocks that held them stay until every copy has been whole for three days")
 	}
 	m.counts(now)
 }
@@ -343,6 +402,8 @@ type wholeCopy struct {
 	runs    map[peerID]heardRun // Of members.
 	letters *letters            // A mailbox's.
 	held    bool                // By this member.
+	// replaces is whether a message replaces the last one of its subject ([streamCopy]).
+	replaces bool
 }
 
 // named is whether this member keeps a set of it: not of what it has no copy of, nor of what nobody else has.
@@ -390,7 +451,7 @@ func (r *record) allWhole(own map[string]streamCopy, k *wholes, ends ends, now t
 		if !held {
 			mine = leader
 		}
-		c := wholeCopy{members: leader.members, runs: runs, held: held, Copy: lastwhole.Copy{Group: leader.group, Created: mine.created, At: now.UTC(),
+		c := wholeCopy{members: leader.members, runs: runs, held: held, replaces: leader.replaces, Copy: lastwhole.Copy{Group: leader.group, Created: mine.created, At: now.UTC(),
 			Leader: string(leader.member), Server: leader.server, Led: leader.ledSince, Messages: mine.msgs, First: mine.first, Last: mine.last}}
 		if leader.dropsOnAcks {
 			c.letters = &letters{starts: map[peerID]string{}}
@@ -459,6 +520,30 @@ func (k *wholes) accounted(stream string, was lastwhole.Copy, is wholeCopy) bool
 		})
 }
 
+// mayLack is the blocks of stream's set that the server has still, and that may have held messages which it dropped since its copies
+// were was, now that they are is. gone is those that it hasn't.
+//
+// A MESSAGE GOES WITHOUT ITS BLOCK TOO, and the set is renewed by that block without it: measured with 8 letters of 64 that a
+// short leader had dropped, no file had them any more. THE COUNT SAYS HOW MANY WENT, of what the copy held and what was
+// written since, not which. Where only the first ones did, the lowest block that is left had them, else any one may have. In a
+// bucket each write drops a value, so there only fewer keys than before are any. A COUNT CAN BE TOO HIGH while letters are
+// missing (crewlet/crewlet#3975): then nothing is noticed here.
+func (k *wholes) mayLack(stream string, was lastwhole.Copy, is wholeCopy, gone []string) ([]string, error) {
+	dropped := was.Dropped(is.Copy)
+	if is.replaces {
+		dropped = was.Messages - min(is.Messages, was.Messages)
+	}
+	if dropped == 0 {
+		return nil, nil
+	}
+	names, err := k.sets.Names(stream)
+	left := slices.DeleteFunc(names, func(name string) bool { return slices.Contains(gone, name) })
+	if was.Dense() && is.Dense() {
+		left = left[:min(1, len(left))]
+	}
+	return left, err
+}
+
 // readersOf is who leads each consumer of the mailboxes among all, by stream, as this member's server knows it. ONE THAT KEEPS
 // NOTHING IS LEFT OUT, neither a name to come back to nor an acknowledgement: no letter waits for it.
 func (w *Watch) readersOf(all map[string]wholeCopy) map[string]map[string]string {
@@ -491,21 +576,51 @@ func (w *Watch) readersOf(all map[string]wholeCopy) map[string]map[string]string
 	return out
 }
 
-// keepsUntold sets the blocks of names aside that stream's set, in from, has as of was.
-func (w *Watch) keepsUntold(stream string, was lastwhole.Copy, names []string, from string, now time.Time) error {
+// keepsMissed sets aside, as of was, what stream's set has of messages that the server dropped until its copies were is and nobody
+// can tell why: the blocks of gone, which it hasn't any more, and beside those the ones that it has without them
+// ([wholes.mayLack]). Both or neither, so that a look that failed can be done again.
+func (m *mender) keepsMissed(stream string, was lastwhole.Copy, is wholeCopy, gone []string, now time.Time) (bytes int64, err error) {
+	w, k := m.w, &m.w.wholes
+	left, err := k.mayLack(stream, was, is, gone)
+	if err != nil || len(gone)+len(left) == 0 {
+		return 0, err
+	}
+	if _, err = k.sets.Settle(stream, blocksAt(w.storeDir)(stream)); err != nil {
+		return 0, err
+	}
+	var made []*aside
+	for i, names := range [][]string{gone, left} {
+		if len(names) == 0 {
+			continue
+		}
+		a, failed := w.keepsUntold(stream, was, names, i == 1, now.Add(time.Duration(i)*time.Millisecond)) // Each has a name of its own.
+		if failed != nil {
+			for _, a := range made {
+				failed = errors.Join(failed, a.remove())
+			}
+			return 0, failed
+		}
+		made, bytes = append(made, a), bytes+a.Bytes
+	}
+	return bytes, nil
+}
+
+// keepsUntold sets the blocks of names aside that stream's set has as of was. gap is whether the server has them too.
+func (w *Watch) keepsUntold(stream string, was lastwhole.Copy, names []string, gap bool, now time.Time) (*aside, error) {
 	a := known{Stream: stream, Group: was.Group, Created: was.Created, Since: was.At,
 		Held: &counts{Messages: was.Messages, First: was.First, Last: was.Last, At: was.At}}.aside(w.storeDir, now)
-	a.Outcome = outcomeUntold
+	a.Outcome, a.Gap = outcomeUntold, gap
 	dir := a.dir
 	a.dir += unfinished
-	err := a.fill(from, names, "")
+	err := a.fill(w.wholes.sets.Blocks(stream), names, "")
 	if err == nil {
 		err = a.named(w.storeDir, dir)
 	}
 	if err != nil {
-		return errors.Join(fmt.Errorf("shortcopy: set blocks of stream %s aside that its server no longer has: %w", stream, err), os.RemoveAll(a.dir))
+		return nil, errors.Join(fmt.Errorf("shortcopy: set blocks of stream %s aside of which its server dropped messages: %w", stream, err), os.RemoveAll(a.dir))
 	}
-	return nil
+	a.dir = dir
+	return a, nil
 }
 
 // makesRoom has whole sets go, the one that names most first, until the volume has free what others need there and what the
@@ -557,11 +672,13 @@ func (m *mender) makesRoom(renews map[string]wholeCopy, own map[string]streamCop
 	}
 	m.gaveUp(given.Streams, now)
 	saysGivenUp(w.storeDir, slices.DeleteFunc(given.Streams, func(stream string) bool { return slices.Contains(lacked, stream) }), given.Bytes)
+	went := given.First > 0
 	if given.Short {
-		went, unremoved := untoldGo(w.storeDir)
-		if err = errors.Join(err, unremoved); went {
-			m.untold, k.counted = nil, time.Time{}
-		}
+		more, unremoved := untoldGo(w.storeDir)
+		went, err = went || more, errors.Join(err, unremoved)
+	}
+	if went {
+		m.untold, k.counted = nil, time.Time{} // Read again by the next look.
 	}
 	return err
 }
@@ -614,8 +731,11 @@ func (m *mender) counts(now time.Time) {
 		kept.Dirs = append(kept.Dirs, filepath.Join(w.storeDir, AsideDir))
 	}
 	for stream, all := range m.untold {
-		for _, a := range all {
-			streams[stream], kept.Bytes = true, kept.Bytes+a.Bytes
+		for i, a := range all {
+			if room, err := a.room(w.storeDir, all[i+1:]); err == nil {
+				kept.Bytes += room.Taken
+			}
+			streams[stream] = true
 			if goes := a.goes(now); goes.After(kept.Goes) {
 				kept.Goes = goes
 			}

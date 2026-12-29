@@ -38,23 +38,35 @@ func (s *Sets) Room(stream, live string, leads int64) (Room, error) {
 	return Room{Named: named, Taken: taken, Owed: named - taken + max(max(named, leads)-total(has), 0)}, nil
 }
 
-// Beside is the size of the blocks in dir, named, and of those that the server doesn't have in live too, by the very file.
-func Beside(dir, live string) (named, taken int64, err error) {
+// Beside is the size of the blocks in dir, named, and of those that none of others has too, by the very file.
+func Beside(dir string, others ...string) (named, taken int64, err error) {
 	kept, err := sizesIn(dir)
 	if err != nil {
 		return 0, 0, err
 	}
 	for name, held := range kept {
 		named += held.Size()
-		is, unread := os.Stat(filepath.Join(live, name))
-		if unread != nil && !errors.Is(unread, fs.ErrNotExist) {
-			return 0, 0, unread
+		shared := false
+		for _, other := range others {
+			is, unread := os.Stat(filepath.Join(other, name))
+			if unread != nil && !errors.Is(unread, fs.ErrNotExist) {
+				return 0, 0, unread
+			}
+			shared = shared || unread == nil && os.SameFile(is, held)
 		}
-		if unread != nil || !os.SameFile(is, held) {
+		if !shared {
 			taken += held.Size()
 		}
 	}
 	return named, taken, nil
+}
+
+// Extra is blocks that somebody keeps beside the sets, and that go before any of those.
+type Extra struct {
+	// Taken is the size of what nobody else has of them, and Owed of what the server has too.
+	Taken, Owed int64
+	// Go removes them.
+	Go func() error
 }
 
 // ToName is [Sets.Room] once the set names all that live has, as after a renewal ([Sets.Renew]).
@@ -89,21 +101,29 @@ type Way struct {
 	Renews map[string]Copy
 	// Leads is how much the leader of each stream holds that is known.
 	Leads map[string]int64
+	// First is what goes before any set, the first of it first.
+	First []Extra
 }
 
 // Given is what went for want of room.
 type Given struct {
 	Streams []string
-	// Bytes is how much room that gave.
+	// Bytes is how much room they gave.
 	Bytes int64
+	// First is how many of [Way.First] went before.
+	First int
 	// Short is whether others still lack room, with nothing left to give.
 	Short bool
 }
 
 // GiveWay gives whole sets up, the one that names most first, until the volume has free what others need and what the rest
-// may take yet. One that is about to be made goes before it is.
+// may take yet. One that is about to be made goes before it is, and before any of them [Way.First].
 func (s *Sets) GiveWay(w Way) (Given, error) {
-	grows := int64(0)
+	owed := int64(0)
+	for _, extra := range w.First {
+		owed += extra.Owed
+	}
+	grows := owed
 	for _, leads := range w.Leads {
 		grows += leads
 	}
@@ -116,7 +136,6 @@ func (s *Sets) GiveWay(w Way) (Given, error) {
 	}
 	var sets []set
 	var errs []error
-	owed := int64(0)
 	for stream := range s.of {
 		room, err := s.Room(stream, w.Live(stream), w.Leads[stream])
 		if _, renews := w.Renews[stream]; renews && err == nil {
@@ -141,8 +160,19 @@ func (s *Sets) GiveWay(w Way) (Given, error) {
 	}
 	slices.SortFunc(sets, func(a, b set) int { return cmp.Or(cmp.Compare(b.Named, a.Named), cmp.Compare(a.stream, b.stream)) })
 	var out Given
+	free := w.Free
+	for _, extra := range w.First {
+		if free >= w.Leave+owed {
+			break
+		}
+		if err := extra.Go(); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		out.First, free, owed = out.First+1, free+extra.Taken, owed-extra.Owed
+	}
 	for _, is := range sets {
-		if w.Free+out.Bytes >= w.Leave+owed {
+		if free+out.Bytes >= w.Leave+owed {
 			return out, errors.Join(errs...)
 		}
 		if is.Named == 0 {
@@ -154,6 +184,6 @@ func (s *Sets) GiveWay(w Way) (Given, error) {
 		}
 		out.Streams, out.Bytes, owed = append(out.Streams, is.stream), out.Bytes+is.Taken, owed-is.Owed
 	}
-	out.Short = w.Free+out.Bytes < w.Leave
+	out.Short = free+out.Bytes < w.Leave
 	return out, errors.Join(errs...)
 }

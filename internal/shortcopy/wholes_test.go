@@ -594,8 +594,8 @@ func TestWhatAWrongLookLetPassIsSetAside(t *testing.T) {
 		m.w.ns = reads{leaders: map[string]string{"r": reader}}
 		looks(t, m, own, holds(100, 100), noon.Add(2*lookEvery), noon.Add(3*lookEvery), noon.Add(4*lookEvery))
 		aside, err := setAsideIn(storeDir, never, noon)
-		if err != nil || len(aside) != 1 {
-			t.Fatalf("%s: set aside are %+v (%v), want the block with the letters that c lacked", name, aside, err)
+		if err != nil || len(aside) != 2 || aside[0].Gap || !aside[1].Gap {
+			t.Fatalf("%s: set aside are %+v (%v), want the block with the letters that c lacked, and beside it what may have some", name, aside, err)
 		}
 		if got := inside(t, filepath.Join(aside[0].dir, blocksDir)); !slices.Equal(got, []string{"1.blk"}) {
 			t.Errorf("%s: set aside are the blocks %q", name, got)
@@ -603,27 +603,38 @@ func TestWhatAWrongLookLetPassIsSetAside(t *testing.T) {
 	}
 }
 
-// BLOCKS THAT CAN'T BE SET ASIDE STAY IN THE SET, and the look they are of stays its look: the next one tries again.
+// BLOCKS THAT CAN'T BE SET ASIDE STAY IN THE SET, all of them where only some can't, and the look they are of stays its look: the next
+// one tries again.
 //
-// Mutation: renew the set all the same.
+// Mutation: renew the set all the same; or leave behind what was set aside before one failed.
 func TestBlocksThatCantBeSetAsideStay(t *testing.T) {
 	t.Parallel()
-	m, own, storeDir, msgs := wholeSince(t, nil)
 	next := noon.Add(lookEvery)
-	inTheWay := filepath.Join(storeDir, AsideDir)
-	if err := errors.Join(os.Remove(filepath.Join(msgs, "1.blk")), os.WriteFile(inTheWay, nil, 0o600)); err != nil {
-		t.Fatal(err)
-	}
-	looks(t, m, own, ledBy("c", "", next.Add(-time.Second)), next)
-	if of, _ := m.w.wholes.sets.Of("S"); !of.At.Equal(noon) || !slices.Contains(inside(t, m.w.wholes.sets.Blocks("S")), "1.blk") {
-		t.Errorf("with nowhere to set it aside the set has %q as of %s, want the dropped block still, of noon", inside(t, m.w.wholes.sets.Blocks("S")), of.At)
-	}
-	if err := os.Remove(inTheWay); err != nil {
-		t.Fatal(err)
-	}
-	looks(t, m, own, nil, next.Add(relookEvery))
-	if aside, err := setAsideIn(storeDir, never, next); err != nil || len(aside) != 1 {
-		t.Errorf("once there is a place, set aside are %+v (%v), want the block", aside, err)
+	for name, inTheWay := range map[string]string{"none can": "", "the second part can't": filepath.Join("S", next.Add(time.Millisecond).Format("20060102T150405.000Z"), "file")} {
+		m, own, storeDir, msgs := wholeSince(t, nil)
+		at := filepath.Join(storeDir, AsideDir, inTheWay)
+		if err := errors.Join(os.Remove(filepath.Join(msgs, "1.blk")), os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		fewer := func(member string, said *report) {
+			ledBy("c", "", next.Add(-time.Second))(member, said)
+			said.copies = copies(with(said.copies["S"], func(c *streamCopy) { c.msgs, c.first = 100, 101 }), member == "c")
+		}
+		own["S"] = with(own["S"], func(c *streamCopy) { c.msgs, c.first = 100, 101 })
+		looks(t, m, own, fewer, next)
+		if of, _ := m.w.wholes.sets.Of("S"); !of.At.Equal(noon) || !slices.Contains(inside(t, m.w.wholes.sets.Blocks("S")), "1.blk") {
+			t.Errorf("%s: with nowhere to set it aside the set has %q as of %s, want the dropped block still, of noon", name, inside(t, m.w.wholes.sets.Blocks("S")), of.At)
+		}
+		if aside, _ := untoldIn(storeDir); len(aside) > 0 {
+			t.Errorf("%s: a look that failed leaves %+v set aside", name, aside)
+		}
+		if err := os.RemoveAll(filepath.Join(storeDir, AsideDir)); err != nil {
+			t.Fatal(err)
+		}
+		looks(t, m, own, nil, next.Add(relookEvery))
+		if aside, err := untoldIn(storeDir); err != nil || len(aside) != 2 {
+			t.Errorf("%s: once there is a place, set aside are %+v (%v), want the block, and what may have lost messages", name, aside, err)
+		}
 	}
 }
 
