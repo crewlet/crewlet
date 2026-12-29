@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ import (
 // a death of its own.
 func capture(buf *bytes.Buffer, level slog.Level) natsLogger {
 	return natsLogger{log: slog.New(slog.NewJSONHandler(buf,
-		&slog.HandlerOptions{Level: level})), death: newDeath()}
+		&slog.HandlerOptions{Level: level})), death: newDeath(), removed: &atomic.Bool{}}
 }
 
 func decode(t *testing.T, buf *bytes.Buffer) map[string]any {
@@ -34,6 +35,26 @@ func decode(t *testing.T, buf *bytes.Buffer) map[string]any {
 		t.Fatalf("decoding %q: %v", line, err)
 	}
 	return out
+}
+
+// THAT THE OTHERS TOOK THIS SERVER OUT IS NOTED, whatever of its lines is kept, and nothing else it reports is taken for that.
+//
+// Mutations: note every error; note it as the line is written.
+func TestOnlyItsRemovalIsNotedAsOne(t *testing.T) {
+	for name, tc := range map[string]struct {
+		emit func(natsLogger)
+		out  bool
+	}{
+		"its removal":           {emit: func(l natsLogger) { l.Errorf(takenOutSaid) }, out: true},
+		"no room":               {emit: func(l natsLogger) { l.Errorf("JetStream resource limits exceeded for server") }},
+		"another one that left": {emit: func(l natsLogger) { l.Errorf("Error trying to connect to route (attempt %v): %v", 1, "refused") }},
+	} {
+		l := capture(&bytes.Buffer{}, slog.LevelError+1)
+		tc.emit(l)
+		if is := l.removed.Load(); is != tc.out {
+			t.Errorf("%s is taken for its removal: %v, want %v", name, is, tc.out)
+		}
+	}
 }
 
 // What nats-server reports as WRONG must reach the operator, at a severity
@@ -54,6 +75,9 @@ func TestTheBrokersOwnFailuresReachTheOperator(t *testing.T) {
 		{"a leaf's member that is away", func(l natsLogger) {
 			l.Errorf("Error trying to connect as leafnode to remote server %q (attempt %v): %v", "a:7422", 1, "refused")
 		}, "WARN"},
+		// Nor is one that somebody removed, in nats-server's own words too: a member that hears of it
+		// starts over (jetstreamtest's TestAMemberThatHearsOfItsRemovalStartsOver).
+		{"its own removal", func(l natsLogger) { l.Errorf(takenOutSaid) }, "WARN"},
 		// Fatal is an Error line (the engine owns this process) and a
 		// declaration, which the next test holds.
 		{"fatal", func(l natsLogger) { l.Fatalf("listen on %d failed", 4222) }, "ERROR"},

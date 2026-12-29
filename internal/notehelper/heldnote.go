@@ -65,11 +65,22 @@ func noteDue(ctx context.Context, cfg takeConfig, bound time.Duration) (bool, er
 // the cap stops, and counted read; left, it waits for the run's review. A count
 // that cannot be read stops no note, as the harness's own cap still holds.
 func stepsSpent(ctx context.Context, left func(context.Context) (*int, error)) bool {
+	return fewerSteps(ctx, left, 1)
+}
+
+// toldSteps is the agent steps a turn a harness opens itself, on what it has to tell its
+// agent, is let have: as many as the engine asks a capped run with (internal/sandbox's
+// holdAskSteps). With fewer, reading on from it would end an answered run at its cap.
+const toldSteps = 2
+
+// fewerSteps reports whether a run left counts has fewer than n steps left, never one
+// with no cap (nil) or whose count cannot be read.
+func fewerSteps(ctx context.Context, left func(context.Context) (*int, error), n int) bool {
 	if left == nil {
 		return false
 	}
-	n, err := left(ctx)
-	return err == nil && n != nil && *n < 1
+	has, err := left(ctx)
+	return err == nil && has != nil && *has < n
 }
 
 // oneAtATime is left called by one goroutine at a time: a count reads on from

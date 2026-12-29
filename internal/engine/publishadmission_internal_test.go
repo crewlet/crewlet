@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -11,6 +13,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHAT TELLS THE MOVE OF THE COMPANY'S FILES WHO MAY STILL PUBLISH: a node's admission, which a boot in normal mode writes and
@@ -317,6 +320,91 @@ func TestANodeTakesBackWhatItsCrashedProcessLeft(t *testing.T) {
 					t.Error("it looks on, with nothing left to look for")
 				}
 			})
+		})
+	}
+}
+
+// blindPresence is a lease store that cannot list the presence leases.
+type blindPresence struct{ coord.Backend }
+
+func (b blindPresence) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
+	if class == coord.ClassNode {
+		return nil, errors.New("coordination timed out")
+	}
+	return b.Backend.ListLive(ctx, class)
+}
+
+// WHAT A REMOVED NODE'S LAST PROCESS WAS ADMITTED TO HOLDS NOTHING UP ONCE THE NODE IS OUT, AND COUNTS AGAIN AS SOON AS IT IS HEARD OF: one
+// that came back unasked, since nobody could tell it that it was removed, may store a file where nobody looks for it any more. It is
+// heard of by its row, which a node that publishes writes for as long as it runs, by the admission of its next process, and by its presence,
+// which one that comes back has before either.
+//
+// Mutations: count it although it is out; let one go that is still on its way out; go by the row alone, by the admission alone, or by the
+// removal whatever came since; pass over one that has a presence; take presences that can't be read for none.
+func TestARemovedNodeMayPublishAgainOnceItIsHeardOf(t *testing.T) {
+	t.Parallel()
+	removed := func(t *testing.T, fleet *coordmem.Fleet, step coord.RemovalStep) {
+		t.Helper()
+		asksFor(t, fleet, func(is *coord.NodeRemoval) { is.Step = step }, "node-7")
+	}
+	for name, tc := range map[string]struct {
+		then func(*testing.T, *Engine, *coordmem.Fleet) error
+		may  string // which nodes may publish, by commas
+		says string // why nobody can tell
+	}{
+		"nobody removed it": {may: "node-7,node-8", then: func(*testing.T, *Engine, *coordmem.Fleet) error { return nil }},
+		"it is on its way": {may: "node-7,node-8", then: func(t *testing.T, _ *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalLeaves)
+			return nil
+		}},
+		"it is out": {may: "node-8", then: func(t *testing.T, _ *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalOut)
+			return nil
+		}},
+		"it writes its row": {may: "node-7,node-8", then: func(t *testing.T, _ *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalOut)
+			fleet.JumpStoreClock(time.Second)
+			return fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-7", At: time.Now().UTC()})
+		}},
+		"its next process admits itself": {may: "node-7,node-8", then: func(t *testing.T, _ *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalOut)
+			fleet.JumpStoreClock(time.Second)
+			return fleet.PutAdmission(t.Context(), coord.Admission{NodeID: "node-7", Incarnation: "node-7:2"})
+		}},
+		"it is back, and has written nothing yet": {may: "node-7,node-8", then: func(t *testing.T, e *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalOut)
+			holdsPresence(t, e.backends.Coord, "node-7", "node-7:2")
+			return nil
+		}},
+		"nobody can say whether it is back": {says: "coordination timed out", then: func(t *testing.T, e *Engine, fleet *coordmem.Fleet) error {
+			removed(t, fleet, coord.RemovalOut)
+			e.backends.Coord = blindPresence{e.backends.Coord}
+			return nil
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet := coordmem.NewFleet()
+			e := nodeOn(fleet, "node-00", "1", statelog.ModeMaintenance, dataNode)
+			e.backends.Coord = coordmem.New()
+			for _, node := range []string{"node-8", "node-7"} {
+				if err := errors.Join(fleet.PutAdmission(t.Context(), coord.Admission{NodeID: node, Incarnation: node + ":1"}),
+					fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC()})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fleet.JumpStoreClock(time.Second)
+			if err := tc.then(t, e, fleet); err != nil {
+				t.Fatal(err)
+			}
+			may, err := e.publishing(t.Context())
+			if got := strings.Join(may, ","); got != tc.may || (err != nil) != (tc.says != "") || err != nil && !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("%q may publish (%v), want %q", got, err, tc.may)
+			}
+			held := cmp.Or(tc.says, "each holds an admission: "+words.And(strings.Split(tc.may, ","))+". ")
+			if err := e.stillStoring(t.Context()); err == nil || !strings.Contains(err.Error(), held) {
+				t.Errorf("the files' move is held up by %v, want %q", err, held)
+			}
 		})
 	}
 }

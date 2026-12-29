@@ -1704,6 +1704,64 @@ func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
 	return permitted
 }
 
+// logHolders is which nodes have everything of one state log ([statelog.HoldsAll]), by id, and why that can't be told of
+// each, nil where it can.
+type logHolders struct {
+	log    string
+	nodes  map[string]bool
+	unread error
+}
+
+// Holders is that of every log this node runs, by what the nodes say in rows. ONE THAT CAN'T BE JUDGED IS SO ALONE, and holds
+// no other up: they are asked about at once, two or three round trips each.
+func (s *stateLog) Holders(ctx context.Context, rows []coord.NodePositions) []logHolders {
+	running, floors := s.running(), s.readFloors(ctx)
+	out := make([]logHolders, len(running))
+	var asks sync.WaitGroup
+	for i, on := range running {
+		asks.Go(func() {
+			out[i] = logHolders{log: on.domain.Name(), nodes: make(map[string]bool, len(rows))}
+			bound, err := s.dataBound(ctx, on, floors)
+			if err != nil {
+				out[i].unread = err
+				return
+			}
+			for _, row := range rows {
+				if !on.domain.ClaimsIdentity() {
+					bound.Generation = row.Domains[bound.Domain].Generation
+				}
+				if out[i].nodes[row.NodeID], err = statelog.HoldsAll(row, bound); err != nil {
+					out[i].unread = err
+				}
+			}
+		})
+	}
+	asks.Wait()
+	return out
+}
+
+// dataBound is what a node has to hold to have everything of running's log. ONE THAT EACH NODE FOLLOWS FROM ITS OWN ROWS is at a
+// generation of each one's own, and only what the log still holds says who has the rest.
+func (s *stateLog) dataBound(ctx context.Context, running *runningLog, floors publishedFloors) (statelog.ReadmissionBound, error) {
+	if running.domain.ClaimsIdentity() {
+		return s.readmissionBound(ctx, running, floors)
+	}
+	stats, err := running.log.Stats(ctx)
+	if err != nil {
+		return statelog.ReadmissionBound{}, fmt.Errorf("engine: read %s's first surviving sequence: %w", running.domain.Name(), err)
+	}
+	return statelog.ReadmissionBound{Domain: running.domain.Name(), First: stats.FirstSeq, StreamCreatedAt: stats.CreatedAt}, nil
+}
+
+// holdersOfData is [stateLog.Holders], and the one answer that nobody can tell on a node that keeps no state logs.
+func (e *Engine) holdersOfData(ctx context.Context, rows []coord.NodePositions) []logHolders {
+	s, err := e.stateLogOf()
+	if err != nil {
+		return []logHolders{{unread: err}}
+	}
+	return s.Holders(ctx, rows)
+}
+
 // readmissionBound is what running's log and the floor published for it say a node has to
 // hold ([statelog.ReadmissionBound]), at the generation that stands open on the log. NOT THE ONE THIS
 // NODE RUNS IT AT: a peer that re-anchored past these rows is compared with the floor of its

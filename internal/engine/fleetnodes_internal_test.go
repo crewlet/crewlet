@@ -57,6 +57,24 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 	})
 }
 
+// IT CROSSES WHOLE, each word of it.
+//
+// Mutation: leave one out as it is sent, or as it is read.
+func TestAnOrderCrossesWhole(t *testing.T) {
+	t.Parallel()
+	for _, order := range []NodeOrder{{Op: NodeRestart, Mode: statelog.ModeMaintenance, Now: true, By: ada},
+		{Op: NodeStop, Force: true, By: ada}, {Op: NodeStop, Now: true, Removes: true, By: grace}} {
+		sent, err := json.Marshal(orderRequest(order))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read nodeRequest
+		if err := json.Unmarshal(sent, &read); err != nil || read.order() != order {
+			t.Errorf("%+v is read as %+v (%v)", order, read.order(), err)
+		}
+	}
+}
+
 // A NODE THAT CRASHED AND IS BACK AT ONCE IS THE PROCESS THAT IS BACK: that takes its orders, while
 // the lease of the one that was killed still stands, and is on the record until that has lapsed and
 // it holds the node's presence itself. Then another may go.

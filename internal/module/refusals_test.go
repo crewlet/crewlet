@@ -216,6 +216,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a place without quotes":    {[]string{"for: build.started_by.id", "for: {build.started_by.id}"}, `for begins with a brace, which YAML reads as a mapping: write it in quotes, "{build.started_by.id}"`},
 		"a key without its value":   {[]string{"for: build.started_by.id", "for: {followers}"}, "for.followers is empty"},
 		"a writer of nothing":       {[]string{"      about: audit.id\n", "      about: audit.id\n      writer: audit.by\n"}, "of a text it does not have"},
+		"a commit stated twice":     {[]string{"Branch: build.branch}", "commit: build.commit}"}, "has a fact Commit beside its commit"},
 		"an author nobody named":    {[]string{"      by: nobody\n", "      by: nobody\n      tell_author: true\n"}, "tells its author, and says that nobody is named"},
 		"a follow by nobody":        {[]string{"      by: nobody\n", "      by: nobody\n      follows: false\n"}, "follows goes with for, and with a by that is not nobody"},
 		"a follow for ever":         {[]string{"follows: 168h", "follows: true"}, "must be false, or for how long whoever acted follows it"},

@@ -438,8 +438,8 @@ func TestALogWithoutEvictionsLetsGoOfANodeEvictedOnEveryOther(t *testing.T) {
 					detail, want)
 			}
 			if want && (row.BlockedBy != string(statelog.TermApplied) ||
-				!strings.Contains(detail, "crewlet retention evict "+away+" -confirm "+away)) {
-				t.Errorf("%s: %s's trim is blocked by %q (%s), want the applied term, naming %s and how to evict it",
+				!strings.Contains(detail, "crewlet fleet remove "+away+" -confirm "+away)) {
+				t.Errorf("%s: %s's trim is blocked by %q (%s), want the applied term, naming %s and how to remove it",
 					when, name, row.BlockedBy, detail, away)
 			}
 		}

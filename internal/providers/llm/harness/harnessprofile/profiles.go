@@ -122,31 +122,31 @@ func Builtin(name string) (Profile, bool) {
 // overrides replace them in place.
 func (p Profile) Clone() Profile {
 	out := p
-	out.VersionArgs = append([]string(nil), p.VersionArgs...)
-	out.PrepareArgs = append([]string(nil), p.PrepareArgs...)
-	out.ProviderNamesArgs = append([]string(nil), p.ProviderNamesArgs...)
-	out.ProviderArgs = append([]string(nil), p.ProviderArgs...)
-	out.CompleteArgs = append([]string(nil), p.CompleteArgs...)
-	out.ModelArgs = append([]string(nil), p.ModelArgs...)
-	out.KeyArgs = append([]string(nil), p.KeyArgs...)
-	out.SubscriptionArgs = append([]string(nil), p.SubscriptionArgs...)
+	out.VersionArgs = slices.Clone(p.VersionArgs)
+	out.PrepareArgs = slices.Clone(p.PrepareArgs)
+	out.ProviderNamesArgs = slices.Clone(p.ProviderNamesArgs)
+	out.ProviderArgs = slices.Clone(p.ProviderArgs)
+	out.CompleteArgs = slices.Clone(p.CompleteArgs)
+	out.ModelArgs = slices.Clone(p.ModelArgs)
+	out.KeyArgs = slices.Clone(p.KeyArgs)
+	out.SubscriptionArgs = slices.Clone(p.SubscriptionArgs)
 	out.Effort = p.Effort.clone()
 	out.SystemPrompt = p.SystemPrompt.clone()
 	out.AppendSystemPrompt = p.AppendSystemPrompt.clone()
-	out.PromptArgs = append([]string(nil), p.PromptArgs...)
-	out.UsageFileArgs = append([]string(nil), p.UsageFileArgs...)
-	out.SessionArgs = append([]string(nil), p.SessionArgs...)
-	out.UsageArgs = append([]string(nil), p.UsageArgs...)
-	out.LoginArgs = append([]string(nil), p.LoginArgs...)
-	out.CaptureTokenArgs = append([]string(nil), p.CaptureTokenArgs...)
-	out.StatusArgs = append([]string(nil), p.StatusArgs...)
-	out.LogoutArgs = append([]string(nil), p.LogoutArgs...)
-	out.LogoutFailureMarkers = append([]string(nil), p.LogoutFailureMarkers...)
-	out.PassthroughEnv = append([]string(nil), p.PassthroughEnv...)
-	out.CredentialPaths = append([]string(nil), p.CredentialPaths...)
-	out.VolatilePaths = append([]string(nil), p.VolatilePaths...)
-	out.AncestorFiles = append([]string(nil), p.AncestorFiles...)
-	out.HostCredentialPaths = append([]string(nil), p.HostCredentialPaths...)
+	out.PromptArgs = slices.Clone(p.PromptArgs)
+	out.UsageFileArgs = slices.Clone(p.UsageFileArgs)
+	out.SessionArgs = slices.Clone(p.SessionArgs)
+	out.UsageArgs = slices.Clone(p.UsageArgs)
+	out.LoginArgs = slices.Clone(p.LoginArgs)
+	out.CaptureTokenArgs = slices.Clone(p.CaptureTokenArgs)
+	out.StatusArgs = slices.Clone(p.StatusArgs)
+	out.LogoutArgs = slices.Clone(p.LogoutArgs)
+	out.LogoutFailureMarkers = slices.Clone(p.LogoutFailureMarkers)
+	out.PassthroughEnv = slices.Clone(p.PassthroughEnv)
+	out.CredentialPaths = slices.Clone(p.CredentialPaths)
+	out.VolatilePaths = slices.Clone(p.VolatilePaths)
+	out.AncestorFiles = slices.Clone(p.AncestorFiles)
+	out.HostCredentialPaths = slices.Clone(p.HostCredentialPaths)
 	out.TextPaths = clonePaths(p.TextPaths)
 	out.ErrorPaths = clonePaths(p.ErrorPaths)
 	if p.ErrorMatch != nil {
@@ -164,8 +164,8 @@ func (p Profile) Clone() Profile {
 
 		InputIncludesCache: p.Usage.InputIncludesCache,
 	}
-	out.EventTypePath = append(Path(nil), p.EventTypePath...)
-	out.TextEvents = append([]string(nil), p.TextEvents...)
+	out.EventTypePath = slices.Clone(p.EventTypePath)
+	out.TextEvents = slices.Clone(p.TextEvents)
 	if p.LimitEvents != nil {
 		out.LimitEvents = make([]LimitEvent, len(p.LimitEvents))
 		for i, e := range p.LimitEvents {
@@ -173,16 +173,16 @@ func (p Profile) Clone() Profile {
 				SaidPath: slices.Clone(e.SaidPath), Reset: e.Reset, In: e.In}
 		}
 	}
-	out.LimitMarkers = append([]LimitMarker(nil), p.LimitMarkers...)
+	out.LimitMarkers = slices.Clone(p.LimitMarkers)
 	if p.LimitLog != nil {
 		out.LimitLog = &LimitLog{Args: slices.Clone(p.LimitLog.Args), Refusal: p.LimitLog.Refusal}
 	}
-	out.AuthMarkers = append([]AuthMarker(nil), p.AuthMarkers...)
-	out.MarkerEvents = append([]string(nil), p.MarkerEvents...)
-	out.MarkerPath = append(Path(nil), p.MarkerPath...)
-	out.SeedFiles = append([]SeedFile(nil), p.SeedFiles...)
+	out.AuthMarkers = slices.Clone(p.AuthMarkers)
+	out.MarkerEvents = slices.Clone(p.MarkerEvents)
+	out.MarkerPath = slices.Clone(p.MarkerPath)
+	out.SeedFiles = slices.Clone(p.SeedFiles)
 	out.DenyReasons = cloneMap(p.DenyReasons)
-	out.KeySeedFiles = append([]SeedFile(nil), p.KeySeedFiles...)
+	out.KeySeedFiles = slices.Clone(p.KeySeedFiles)
 	out.ConfigEnv = cloneMap(p.ConfigEnv)
 	out.WorkConfigEnv = cloneMap(p.WorkConfigEnv)
 	out.IsolationEnv = cloneMap(p.IsolationEnv)
@@ -234,7 +234,7 @@ func (p Profile) Clone() Profile {
 	}
 	if p.StdinLogin != nil {
 		login := *p.StdinLogin
-		login.Args = append([]string(nil), p.StdinLogin.Args...)
+		login.Args = slices.Clone(p.StdinLogin.Args)
 		out.StdinLogin = &login
 	}
 	if p.WebDenial != nil {
@@ -271,9 +271,9 @@ func (p Profile) Clone() Profile {
 	if p.ToolsOff != nil {
 		args := make([][]string, len(p.ToolsOff.Args))
 		for i, run := range p.ToolsOff.Args {
-			args[i] = append([]string(nil), run...)
+			args[i] = slices.Clone(run)
 		}
-		out.ToolsOff = &ToolsOff{Args: args, Refuses: append([]string(nil), p.ToolsOff.Refuses...),
+		out.ToolsOff = &ToolsOff{Args: args, Refuses: slices.Clone(p.ToolsOff.Refuses),
 			Note: p.ToolsOff.Note}
 	}
 	out.Boxed = p.Boxed.clone()
@@ -283,14 +283,14 @@ func (p Profile) Clone() Profile {
 	}
 	if p.CredentialStore != nil {
 		out.CredentialStore = &CredentialStore{
-			ExportArgs: append([]string(nil), p.CredentialStore.ExportArgs...),
-			ImportArgs: append([]string(nil), p.CredentialStore.ImportArgs...),
+			ExportArgs: slices.Clone(p.CredentialStore.ExportArgs),
+			ImportArgs: slices.Clone(p.CredentialStore.ImportArgs),
 		}
 	}
 	out.MCP = p.MCP.clone()
 	out.Requests = p.Requests.clone()
 	out.Cap = p.Cap.clone()
-	out.FailureMarkers = append([]string(nil), p.FailureMarkers...)
+	out.FailureMarkers = slices.Clone(p.FailureMarkers)
 	out.PlanRead = p.PlanRead.clone()
 	p.cloneSignIn(&out)
 	return out
@@ -302,7 +302,7 @@ func clonePaths(in []Path) []Path {
 	}
 	out := make([]Path, len(in))
 	for i, p := range in {
-		out[i] = append(Path(nil), p...)
+		out[i] = slices.Clone(p)
 	}
 	return out
 }
@@ -334,7 +334,14 @@ var ErrOverrides = errors.New("overrides does not decode into a profile")
 // moving a relocation directory must move what the built-in keeps under it
 // ([Profile.strandedBy]). The profile it returns is the one the HARNESS RUNS: a
 // merged `web_tools: denied` comes back with its [WebDenial] applied.
+//
+// THE SAME QUESTION IS READ ONCE ([loadMemo]), and each caller gets a copy of its own.
 func Load(name string, overrides map[string]any) (Profile, error) {
+	return loads.load(name, overrides, read)
+}
+
+// read is [Load], reading each time.
+func read(name string, overrides map[string]any) (Profile, error) {
 	builtin, ok := Builtin(name)
 	if !ok {
 		return Profile{}, fmt.Errorf("harness: unknown agent %q (want %s)",

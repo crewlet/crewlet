@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/words"
@@ -39,13 +40,27 @@ func (r *RolesNeedNode) Why() string {
 }
 
 // rolesSpare is nil where another node does each thing this one does for the company, and a
-// [*RolesNeedNode] where none does; any other error is a fleet that couldn't be read.
-func (e *Engine) rolesSpare(ctx context.Context) error {
+// [*RolesNeedNode] where none does; any other error is a fleet that couldn't be read. WHERE IT GOES FOR GOOD, the company
+// does without the roles that its removal gives up, by the record as it is now.
+func (e *Engine) rolesSpare(ctx context.Context, removes bool) error {
 	others, err := e.othersAtWork(ctx)
 	if err != nil {
 		return err
 	}
-	return rolesSpared(e.profile, others, e.roleNeeded, nil)
+	needed := e.roleNeeded
+	if removes {
+		is, _, unread := e.backends.Fleet.NodeRemoval(ctx, e.id)
+		if unread != nil {
+			return fmt.Errorf("engine: read what the company does without once this node is gone: %w", unread)
+		}
+		needed = neededBeside(e.roleNeeded, is)
+	}
+	return rolesSpared(e.profile, others, needed, nil)
+}
+
+// neededBeside is needed but for the roles that the removal gives up.
+func neededBeside(needed func(placement.NodeRole) bool, is coord.NodeRemoval) func(placement.NodeRole) bool {
+	return func(role placement.NodeRole) bool { return needed(role) && !is.GivesUp(string(role)) }
 }
 
 // rolesSpared is nil where one of others does each thing that node does for the company and won't once it

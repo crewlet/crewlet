@@ -66,6 +66,13 @@ func (w whereabouts) lives(process string) bool {
 		w.away != nil && w.away.Boot == process && w.away.State != coord.AwayGone
 }
 
+// fails reports whether the node can't run its engine, however often that is tried: what keeps it from it is on its entry
+// until the engine runs.
+func (w whereabouts) fails() bool {
+	n := w.entry()
+	return n != nil && n.Failed != nil
+}
+
 // startsAgain reports whether the node is started again or starting, however many starts of it
 // have failed: what is on its disk is there again once one succeeds.
 func (w whereabouts) startsAgain() bool {
@@ -126,8 +133,9 @@ type fleetWhere struct {
 	// stopped does neither, and is in stopped alone.
 	nodes   map[string]whereabouts
 	stopped map[string]coord.NodeAway
-	// away is that record as it was read last.
+	// away is that record as it was read last, and now the time by which its entries stood or didn't.
 	away coord.NodesAway
+	now  fleettime.Clock
 }
 
 // whereAll reads both for every node ([readWhere]).
@@ -162,6 +170,7 @@ func readWhere(ctx context.Context, record func(context.Context) (coord.NodesAwa
 		}
 	}
 	now := clock()
+	all.now = now
 	for _, n := range slices.Concat(before.Others("", now), after.Others("", now)) {
 		if last, on := after.Of(n.Node); on && last.State == coord.AwayStopped {
 			continue // It was on its way down as the leases were read, and is down.
@@ -231,6 +240,7 @@ func (e *Engine) whereHeard(ctx context.Context, group jetstream.MetaGroup, hear
 		}
 	}
 	now := e.FleetTime()
+	all.now = now
 	for _, n := range away.Now(now) {
 		switch {
 		case n.State == coord.AwayStopped:
@@ -297,13 +307,16 @@ func (e *Engine) anotherNode(ctx context.Context, is func(status coord.NodeStatu
 // nodeSeen is how the fleet still sees node, which an eviction of it is judged on.
 //
 // A LEASE COUNTS ONLY FOR A DATA NODE, the one kind with a copy of a log to fence. An entry
-// doesn't say what roles its node has, so it counts whatever they are.
+// counts whatever its node does, which it needn't say, unless the node stays down ([Engine.staysAway]).
 func (e *Engine) nodeSeen(ctx context.Context, node string) (statelog.NodeSeen, error) {
 	at, err := e.whereIs(ctx, node)
 	if err != nil {
 		return statelog.NodeSeen{}, err
 	}
 	if n := at.entry(); n != nil {
+		if stays, err := e.staysAway(ctx, *n); err != nil || stays {
+			return statelog.NodeSeen{}, err
+		}
 		return statelog.NodeSeen{Away: awayAs(*n)}, nil
 	}
 	return statelog.NodeSeen{Live: at.liveData()}, nil

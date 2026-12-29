@@ -73,9 +73,10 @@ type rig struct {
 	// says nothing of a request a sub-agent lost: what does is read in the box, and is
 	// held to one a sub-agent loses.
 	delegates string
-	// waitsForShells is a harness that keeps a turn open for a shell it is to tell its
-	// agent of, which a run held by the engine has it not do ([fact.asksAtOnce]).
-	waitsForShells bool
+	// leavesAgent leaves a sub-agent at work beside the run's agent, for a harness whose
+	// runner stops one itself as the engine ends the run: the harness tells its agent of
+	// that in a turn of its own, whose words are none of the run's ([fact.asksAtOnce]).
+	leavesAgent *handing
 	// outsideImports is the state, by path below the home, in which a harness keeps that a
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
 	// know whether one loads. None for a harness whose run reads no such thing.
@@ -106,6 +107,14 @@ type rig struct {
 	// harness whose box states none this build reads of its newest release. One
 	// that has it declines neither its count nor its point: gone, each is broken.
 	edge *edge
+}
+
+// handing is a harness's tool that hands a sub-agent its work, and what a call of it takes
+// beside that. It is called by name whether a request lists it or not: Qwen Code keeps its own
+// behind its tool search and takes the call all the same (0.33.1).
+type handing struct {
+	tool string
+	args map[string]any
 }
 
 // spentAccounts is how the vendor of each API refuses a request of an account
@@ -181,6 +190,8 @@ var rigs = map[string]rig{
 
 		cutReplies: true,
 		extracts:   true,
+		leavesAgent: &handing{tool: "agent", args: map[string]any{"subagent_type": "general-purpose",
+			"run_in_background": true}},
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",
@@ -233,6 +244,7 @@ var rigs = map[string]rig{
 		// Moonshot's, as Kimi Code's own code names it.
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"error":{"message":"You exceeded your ` +
 			`current token quota, please check your account balance","type":"exceeded_current_quota_error"}}`},
+		leavesAgent: &handing{tool: "Agent", args: map[string]any{"run_in_background": true}},
 	},
 	executor.HermesName: {
 		model:    "openrouter/stand-in",
@@ -245,7 +257,6 @@ var rigs = map[string]rig{
 			sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
 		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
 		ownKeyIn:       ".hermes/config.yaml",
-		waitsForShells: true,
 		handsUnseen:    true,
 		installsItself: true,
 	},

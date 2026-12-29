@@ -191,7 +191,7 @@ func TestAPersonIsReachedOnTheCompanysChat(t *testing.T) {
 		"an account there":              {moduletest.Lounge, connectedTo, "{accounts: {lounge: u-jane}}", nil},
 		"one by reference":              {moduletest.Lounge, connectedTo, `{accounts: {lounge: "${JANE}"}}`, nil},
 		"none anywhere":                 {moduletest.Lounge, connectedTo, "{}", lounge},
-		"one at another app":            {moduletest.Lounge, connectedTo, "{atlassian_account_id: jane}", lounge},
+		"one at another app":            {moduletest.Lounge, connectedTo, "{accounts: {desk: jane}}", lounge},
 		"a chat that names nobody":      {strings.Replace(moduletest.Lounge, `  mention: "<@{id}>"`+"\n", "", 1), connectedTo, "{}", nil},
 		"a company that is on no chat":  {moduletest.Lounge, "chat: {backend: none}\n" + connectedTo, "{}", nil},
 		"a chat that nobody connected":  {moduletest.Lounge, "", "{}", nil},

@@ -104,6 +104,9 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if len(w.Events) != 5 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
 		t.Errorf("the events are %+v", w.Events)
 	}
+	if failed, page := w.Events[2].Commit, w.Events[4].Commit; failed.String() != "build.commit" || !page.IsZero() {
+		t.Errorf("a failed build is of the commit %q, and a changed page of %q", failed, page)
+	}
 	if a := w.Events[1].For; len(a) != 3 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise || a[2].Project.String() != "project.key" {
 		t.Errorf("a changed issue wakes %+v", a)
 	}

@@ -17,8 +17,8 @@ import (
 // looks for one. A crashed process's admission is withdrawn by the next process of its node, which alone
 // can tell that it is the later one: a data node in service replaces it with its own, and any other
 // withdraws it once neither the node's presence nor the record of the nodes away says that the process
-// it names runs. That of a node that never runs again counts no more once somebody says so, and again as
-// soon as the node does anything ([NodeRetirement.Stands]).
+// it names runs. That of a node that somebody removed counts no more once the node is out, and again as soon
+// as it does anything ([NodeRemoval.Gone]).
 type Admission struct {
 	// NodeID is who admitted itself, and the key.
 	NodeID string `json:"node_id"`
@@ -30,8 +30,8 @@ type Admission struct {
 
 	At time.Time `json:"at"`
 
-	// StoredAt is the instant the store took it, by the clock a retirement is stored by
-	// ([NodeRetirement.StoredAt]). Filled by every read, never written.
+	// StoredAt is the instant the store took it, by the clock a removal is stored by
+	// ([NodeRemoval.StoredAt]). Filled by every read, never written.
 	StoredAt Stored[InPositions] `json:"-"`
 }
 

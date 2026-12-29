@@ -11,12 +11,12 @@
 // (failurehold.go, conversationhold.go; ADR-0117); absorbing a wake a completed
 // turn read past (seenthrough.go; ADR-0120); settling a task on its pull
 // request with no turn (changesettle.go; ADR-0121); whether the fleet can spare
-// a node told to restart (nodeorder.go; ADR-3395) or to stop (nodestop.go;
-// ADR-3625), what it hears of one whose engine can't run (downnode.go;
-// ADR-3487) and which one should run and doesn't (nodeconditions.go; ADR-3582);
-// how its streams come to its settings (fleetsettings.go; ADR-3988); and a
-// remote MCP server's or an integration's sealed OAuth grant (oauthgrant.go;
-// ADR-0075, ADR-0178).
+// a node told to restart (nodeorder.go; ADR-3395), to stop (nodestop.go;
+// ADR-3625) or to go for good (noderemoval.go; ADR-4137), what it hears of one
+// whose engine can't run (downnode.go; ADR-3487) and which one should run and
+// doesn't (nodeconditions.go; ADR-3582); how its streams come to its settings
+// (fleetsettings.go; ADR-3988); and a remote MCP server's or an integration's
+// sealed OAuth grant (oauthgrant.go; ADR-0075, ADR-0178).
 //
 // # The core runtime
 //

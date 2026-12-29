@@ -28,7 +28,6 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {atlassian_account_id: acc-owner}
 units:
   - name: Engineering
     id: eng

@@ -106,10 +106,11 @@ type nodeRequest struct {
 	// To is the process the order is for (incarnation.New).
 	To string `json:"to"`
 
-	Op    NodeOp                   `json:"op"`
-	Mode  statelog.MaintenanceMode `json:"mode,omitempty"`
-	Now   bool                     `json:"now,omitempty"`
-	Force bool                     `json:"force,omitempty"`
+	Op      NodeOp                   `json:"op"`
+	Mode    statelog.MaintenanceMode `json:"mode,omitempty"`
+	Now     bool                     `json:"now,omitempty"`
+	Force   bool                     `json:"force,omitempty"`
+	Removes bool                     `json:"removes,omitempty"`
 
 	// Change is what to change, for [nodeChangesSettings], and Trusted whether By may change what only a person may,
 	// for that and for [nodeKeepsSettings].
@@ -131,13 +132,13 @@ type nodeRequest struct {
 func (r nodeRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
 func (r nodeRequest) order() NodeOrder {
-	return NodeOrder{Op: r.Op, Mode: r.Mode, Now: r.Now, Force: r.Force,
+	return NodeOrder{Op: r.Op, Mode: r.Mode, Now: r.Now, Force: r.Force, Removes: r.Removes,
 		By: iam.Actor{Name: r.By, Kind: r.ByKind, OperatorID: r.OperatorID}}
 }
 
 // orderRequest is the request that says o ([nodeRequest.order]).
 func orderRequest(o NodeOrder) nodeRequest {
-	return nodeRequest{Op: o.Op, Mode: o.Mode, Now: o.Now, Force: o.Force,
+	return nodeRequest{Op: o.Op, Mode: o.Mode, Now: o.Now, Force: o.Force, Removes: o.Removes,
 		By: o.By.Name, ByKind: o.By.Kind, OperatorID: o.By.OperatorID}
 }
 
@@ -607,6 +608,12 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
+	if order.Op == NodeStart || order.Op == NodeRestart {
+		// NOBODY STARTS WHAT IS TO STAY OUT: it would end as it starts.
+		if err := f.staysOut(ctx, node); err != nil {
+			return coord.NodeAway{}, err
+		}
+	}
 	if node == f.e.id {
 		judged, cancel := context.WithTimeout(ctx, nodeJudgeWait)
 		defer cancel()
@@ -617,6 +624,21 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 		return coord.NodeAway{}, err
 	}
 	return reply.result()
+}
+
+// staysOut is [Engine.staysOut] within placeWait. One that nobody can tell it of is no reason to leave a node down.
+func (f *FleetNodes) staysOut(ctx context.Context, node string) error {
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	err := f.e.staysOut(ctx, node)
+	if removed, is := errors.AsType[*NodeRemoved](err); is {
+		return removed
+	}
+	if err != nil {
+		log.WarnContext(ctx, "node_removal_unread", "node", node, "error", err.Error(),
+			"detail", "whether somebody removed the node couldn't be read, and it finds that out as it starts")
+	}
+	return nil
 }
 
 // passOn has the process that answers for node, another one than this, answer what.
