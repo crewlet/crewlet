@@ -129,8 +129,18 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	if failed := read(t, w, `{"type": "build", "build": {"result": "failed", "commit": "4a6357db"}}`); failed.Commit != "4a6357db" {
 		t.Errorf("a failed build is of the commit %q, want it as the delivery has it", failed.Commit)
 	}
-	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.Writer != "901" {
-		t.Errorf("an edit is by %q, and its text by %q", edit.By, edit.Writer)
+	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.ByName != "" || edit.Writer != "901" {
+		t.Errorf("an edit is by %q (%q), and its text by %q", edit.By, edit.ByName, edit.Writer)
+	}
+	if named := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900, "name": "Zoe"}}`); named.By != "900" || named.ByName != "Zoe" {
+		t.Errorf("an edit is by %q, who goes by %q", named.By, named.ByName)
+	}
+	fetched := tracker(t, "\ncompany:\n", "\nprogram:\n  protocol: 1\n\ncompany:\n", "      title: issue.title\n", "      title: issue.title\n      fetch: {by: program}\n",
+		"{account: actor.id, name: actor.name}", "{account: actor.id, name: fetched.name}").Webhook
+	d := doc(t, fetched, `{"type": "issue", "action": "edited", "actor": {"id": 900}}`)
+	d.Fetched = map[string]any{"name": "Zoe"}
+	if late, ok := deliver.Read(fetched, d); !ok || late.By != "900" || late.ByName != "Zoe" {
+		t.Errorf("with the name looked up an edit is by %q, who goes by %q", late.By, late.ByName)
 	}
 }
 

@@ -68,7 +68,7 @@ webhook:
       did: A ticket was given to you
       do: Answer the customer, or say what you have to know first.
       for: {account: ticket.assignee.id, waits: true}
-      by: event.actor.id
+      by: {account: event.actor.id, name: event.actor.name}
       about: ticket.id
       title: ticket.subject
       link: ticket.url
@@ -116,7 +116,7 @@ Say in `agent.leaves` what stays at the app of an agent that is turned off. If a
 
 - **`id` is the app's own id of the event**, the same in every try and at every address. An id of the delivery makes each try a new event.
 - **`at` is when the event happened**, never when the ticket was opened: an old ticket's new comment is news.
-- **`by` is who acted.** An agent isn't woken by what it did itself. A build that it started and that failed is news to it all the same: `tell_author: true`.
+- **`by` is who acted.** An agent isn't woken by what it did itself. A build that it started and that failed is news to it all the same: `tell_author: true`. Give the `name` too where the account is an id: an agent is told it of somebody the company doesn't know.
 - **A comment says that it is one**: `comment: true`, or what it is on, `comment: {part: "{file}:{line}"}`. A run at work reads it as its writer's own words, and those of whom it works for before others. An edit, an approval and a request for changes are no comments, whatever words come with them.
 - **A failed check names its `commit`**, by the whole id. An agent can be at work in several runs, and the one that made the commit is the one to correct it.
 - **`about` is an id that stays**, not a title. Events about one thing are handled together.

@@ -221,6 +221,8 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a comment on a commit":     {[]string{"      commit: build.commit\n", "      commit: build.commit\n      text: build.log\n      comment: true\n"}, "is a comment: leave out chat"},
 		"a comment without words":   {[]string{"      text: comment.body\n      writer: comment.user.id\n", ""}, "is a comment, and it needs for, text"},
 		"a comment by nobody":       {[]string{"      by: comment.user.id\n", "      by: nobody\n"}, "is a comment, and it needs for, text"},
+		"who acted without a name":  {[]string{"{account: actor.id, name: actor.name}", "{account: actor.id}"}, `by needs "name"`},
+		"a name of nobody's":        {[]string{"{account: actor.id, name: actor.name}", "{name: actor.name}"}, `by needs "account"`},
 		"a comment on two parts":    {[]string{"{part: \"{comment.file}:{comment.line}\"", "{on: x, part: \"{comment.file}:{comment.line}\""}, "comment.on is not a key of the format here"},
 		"a commit stated twice":     {[]string{"Branch: build.branch}", "commit: build.commit}"}, "has a fact Commit beside its commit"},
 		"an author nobody named":    {[]string{"      by: nobody\n", "      by: nobody\n      tell_author: true\n"}, "tells its author, and says that nobody is named"},

@@ -22,8 +22,10 @@ type Reading struct {
 	// does not say.
 	At time.Time
 
-	// By is the account that acted.
-	By string
+	// By is the account that acted, and ByName what its owner goes by at the vendor, which
+	// they chose.
+	By     string
+	ByName string `untrusted:"name"`
 
 	// About is what it belongs to, and Chat where in the company's chat it stands, nil
 	// for what is no message there.
@@ -138,9 +140,9 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		return s
 	}
 	r := Reading{
-		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), About: says(e.About),
-		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
-		Commit: says(e.Commit), doc: d,
+		Event: e, ID: says(w.ID), At: instant(w.At, d), By: says(e.By), ByName: says(e.ByName),
+		About: says(e.About), Title: says(e.Title), Link: says(e.Link), Text: says(e.Text),
+		Writer: says(e.Writer), Commit: says(e.Commit), doc: d,
 	}
 	if e.Chat != nil {
 		if r.Chat = placeOf(e.Chat, says); r.Chat != nil {

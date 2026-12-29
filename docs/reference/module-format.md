@@ -496,12 +496,12 @@ A **handshake** is answered and never read as an event:
 | `did` | *needed* | What happened, a sentence of the module's own, at most 200. No place may stand in it |
 | `do` | | What to do about it, the same way, at most 600 |
 | `for` | *needed* | Whom it wakes: one or a list of at most 12. An event that only `tells` has none |
-| `by` | with `for` | A *value*: the account that acted, or `nobody` |
+| `by` | with `for` | A *value*: the account that acted, or `nobody`. Where an account is an id that says nothing to a reader, it is `account`, the same *value*, beside `name`, a *value* for what its owner goes by. An agent is told who acted: a colleague as the company knows them, and anybody else by that name, as somebody the company doesn't know |
 | `about` | with `for` | A *value*: what it belongs to. Events about one thing are handled together. Not beside `chat` |
 | `title`, `link` | | *Values* |
 | `text`, `writer` | | *Values*: what somebody wrote, and who |
 | `whole` | | `true` where `text` is all of the thing's text again |
-| `comment` | | `true` where somebody has just written `text` and nothing else happened, or what they wrote it on: `part`, a *value* such as `"{file}:{line}"`, and `unnamed`, a condition for one that is on a part the delivery doesn't name. A run at work gets a comment as its writer's own words, and any other event as something that happened. Whoever acted is the writer, so `writer` can be left out. Needs `for`, `text` and an account in `by`. Not beside `whole`, `commit` or `chat`, whose messages are comments already |
+| `comment` | | `true` where somebody has just written `text` and nothing else happened, or what they wrote it on: `part`, a *value* such as `"{file}:{line}"`, and `unnamed`, a condition for one that is on a part the delivery doesn't name. A run at work gets a comment as its writer's own words, and any other event as something that happened. Whoever acted is the writer, so `writer` can be left out. One that another account wrote, or that has no words, is told as an event, with what it is on. Needs `for`, `text` and an account in `by`. Not beside `whole`, `commit` or `chat`, whose messages are comments already |
 | `facts` | | Short pairs shown with it, at most 12. Not beside `chat` |
 | `commit` | | A *value*: the whole id of the commit it is about, such as the one that a failed check ran on. Of an agent's runs at work, the one that made that commit is told of the event. It is shown as the fact `Commit`. Only with `for`, and not beside `chat` |
 | `work` | | The item it is about: `id` (*needed*), `key` and `project`, all *values* |
@@ -510,7 +510,7 @@ A **handshake** is answered and never read as an event:
 | `tell_author` | | `true` where it is news to the agent that acted too |
 | `follows` | | For how long the agent that acted hears what else happens there: `1h` to `2160h`, which is what it is left out, or `false` |
 | `tells` | | What it says to the engine, at least one of the two. `change`, for a [code host](#jobs): `address` and `state` (`merged` or `closed`), both *needed*, and `at`. `page`, for a [wiki](#jobs) whose page was written, moved or removed: `id` (*needed*) and `space`, its key |
-| `fetch` | | `{by: program}`, which looks up what the delivery leaves out. The event reads it as `fetched.<name>`, but not in `when`, `by` or `tells` |
+| `fetch` | | `{by: program}`, which looks up what the delivery leaves out. The event reads it as `fetched.<name>`, but not in `when`, `tells` or the account in `by` |
 
 An entry of **`for`** is a *value* that holds an account, or names agents in one of these ways:
 
