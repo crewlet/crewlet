@@ -32,7 +32,6 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	w.message.Header.To = append(w.message.Header.To, mailread.Recipient{Address: address("ben@" + domain)})
 	w.message.Header.References = []string{"0@customer.example", "9@" + domain}
 	w.message.Header.InReplyTo = []string{"9@" + domain, "8@" + domain}
-	w.message.Header.Date = time.Now().UTC()
 	var kept string
 	w.take = func(_ context.Context, a email.Arrival) (email.Standing, error) {
 		text, err := io.ReadAll(a.Original)
@@ -51,7 +50,7 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 			Writer: email.Party{Who: email.WhoOutsider, Address: address("tom@customer.example"), Name: "Tom", Proof: "SPF for customer.example"},
 			New:    true, Copy: w.message.Text + question,
 		},
-		With: "in-1 strong other", SPF: true, To: []email.Target{{Agent: "maya"}, {Agent: "ben"}}, Kind: email.KindMail,
+		With: "in-1 strong other", SPF: true, Own: true, To: []email.Target{{Agent: "maya"}, {Agent: "ben"}}, Kind: email.KindMail,
 		Subject: "Plan B", MessageID: "1@customer.example", Refers: []string{"0@customer.example", "9@" + domain, "8@" + domain},
 		Date: w.message.Header.Date, Size: int64(len(question)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "strong", Word: email.WordFine}},
@@ -74,7 +73,7 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	w.take, w.proof.SPF.Verdict = nil, mailproof.VerdictSoftFail
 	w.message.Signs = []mailread.Sign{{Kind: mailread.SignTiny, Count: 1, Example: "obey"}}
 	w.hears(brings(w.door(), letterTo("maya")), Accepted)
-	if a := w.taken()[1]; a.SPF || !slices.Equal(a.Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) ||
+	if a := w.taken()[1]; a.SPF || a.Own || !slices.Equal(a.Facts, []email.Fact{{Name: oddities[mailread.SignTiny], Value: "obey"}}) ||
 		!slices.Equal(a.Facts, w.checked[1].Facts) {
 		t.Errorf("the book was told %+v, and the check %+v", a, w.checked[1])
 	}
@@ -92,7 +91,7 @@ func TestAnEmailFromTheAgentsDomainShowsNobodyOutside(t *testing.T) {
 	w.hears(brings(w.door(), letterTo("maya")), Program)
 	w.proof.Writer = address("maya@" + domain)
 	w.hears(brings(w.door(), letterTo("maya")), FromHere)
-	if took := w.taken(); len(took) != 2 || !took[0].SPF || took[1].SPF {
+	if took := w.taken(); len(took) != 2 || !took[0].SPF || !took[0].Own || took[1].SPF || took[1].Own {
 		t.Errorf("the book was told %+v", took)
 	}
 }
@@ -252,7 +251,7 @@ func TestEachRefusedEmailHasItsLine(t *testing.T) {
 func TestTheSameWordsEachDayAreAnEmailEachDay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.message.Header.MessageID = ""
+		w.message.Header.MessageID, w.message.Header.Date = "", time.Time{}
 		d := w.door()
 		for range 3 {
 			w.hears(brings(d, letterTo("maya")), Accepted)
@@ -276,17 +275,19 @@ func TestTheSameWordsEachDayAreAnEmailEachDay(t *testing.T) {
 // own server brings is as he wrote it.
 func TestWhatNobodySignedMakesNoNewEmail(t *testing.T) {
 	const id, date = mailproof.LineMessageID, mailproof.LineDate
+	const eves, toms = "eve@evil.example", "tom@customer.example"
 	for _, c := range []struct {
 		what      string
+		returns   string
 		open      []mailproof.Line
 		id, date  bool // which of them is another one each time
 		want      Outcome
 		wantLater Outcome // a day later
 	}{
-		{"another ID", []mailproof.Line{id}, true, false, Again, Again},
-		{"another date", []mailproof.Line{date}, false, true, Again, Again},
-		{"another ID and date", []mailproof.Line{date, id}, true, true, Again, Accepted},
-		{"another ID and date of the writer's", nil, true, true, Accepted, Accepted},
+		{"another ID", eves, []mailproof.Line{id}, true, false, Again, Again},
+		{"another date", eves, []mailproof.Line{date}, false, true, Again, Again},
+		{"another ID and date", eves, []mailproof.Line{date, id}, true, true, Again, Accepted},
+		{"another ID and date of the writer's", toms, []mailproof.Line{date, id}, true, true, Accepted, Accepted},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -303,7 +304,9 @@ func TestWhatNobodySignedMakesNoNewEmail(t *testing.T) {
 					if c.date {
 						w.message.Header.Date = start.Add(time.Duration(brought) * time.Second)
 					}
-					w.hears(brings(d, letterTo("maya")), want)
+					v := letterTo("maya")
+					v.from = c.returns
+					w.hears(brings(d, v), want)
 				}
 				comes(Accepted)
 				comes(c.want)
@@ -393,6 +396,7 @@ func TestThreeStoppedEmailsShutTheirWriterOut(t *testing.T) {
 func TestANoIsForWhatWasAsked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
+		w.message.Header.Cc = []mailread.Recipient{{Address: address("postmaster@" + domain)}}
 		w.word(email.WordSpam)
 		d := w.door()
 		w.hears(brings(d, letterTo("maya")), Stopped)
@@ -1313,14 +1317,16 @@ func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 	for _, c := range []struct {
 		what         string
 		new, copied  bool
+		returns      string
 		word         email.Word
 		heard        Outcome
 		knowsNetwork bool
 	}{
-		{"somebody known", false, false, email.WordFine, Accepted, true},
-		{"somebody known, whose email is stopped", false, false, email.WordSpam, Stopped, false},
-		{"somebody new", true, false, email.WordFine, Accepted, false},
-		{"a copy of an email of somebody known", false, true, email.WordFine, Accepted, false},
+		{"somebody known", false, false, "tom@customer.example", email.WordFine, Accepted, true},
+		{"somebody known, whose email is stopped", false, false, "tom@customer.example", email.WordSpam, Stopped, false},
+		{"somebody new", true, false, "tom@customer.example", email.WordFine, Accepted, false},
+		{"a copy of an email of somebody known", false, true, "tom@customer.example", email.WordFine, Accepted, false},
+		{"a copy that a server of their domain's sends on", false, false, "help@customer.example", email.WordFine, Accepted, false},
 	} {
 		w := newWorld(t)
 		w.word(c.word)
@@ -1328,8 +1334,9 @@ func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 		if c.copied {
 			w.proof.SPF.Aligned = mailproof.No
 		}
-		d := w.door()
-		w.hears(brings(d, letterTo("maya")), c.heard)
+		d, v := w.door(), letterTo("maya")
+		v.from = c.returns
+		w.hears(brings(d, v), c.heard)
 		if known := d.places.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
 			t.Errorf("%s has written, and the network is known: %v", c.what, known)
 		}

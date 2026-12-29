@@ -236,10 +236,12 @@ type Result struct {
 	Domain string `json:"domain,omitempty"`
 	// Both is whether SPF and a signature each prove the writer without the other.
 	Both Answer `json:"both"`
-	// Unproven is which of the [Lines] in the message may be somebody else's, though the
-	// writer is proven: signatures alone prove him, and none of those is over them.
-	// Whoever has such a message can send it on with a new date and ID, or with a
-	// Content-Type that has a reader find other words in the body that was signed.
+	// Unproven is which of the [Lines] in the message may be somebody else's, though a
+	// signature proves the writer: none that does is over them. Whoever has such a message
+	// can send it on with a new date and ID, or with a Content-Type that has a reader find
+	// other words in the body that was signed. SPF CHANGES NOTHING ABOUT THAT: it says which
+	// server brought the message, and that one may be sending it on. Where no signature
+	// proves the writer there is nothing that one leaves open, and this is empty.
 	Unproven []Line `json:"unproven,omitempty"`
 
 	// SPF and Signatures are the proofs, none where nobody looked at them. The
@@ -260,14 +262,20 @@ func unread(why Reason) Result {
 	return Result{Proven: answer, Reason: why, Both: answer}
 }
 
+// Signed is whether a signature proves the writer.
+func (r Result) Signed() Answer {
+	signed := No
+	for _, s := range r.Signatures {
+		signed = signed.or(s.Proves())
+	}
+	return signed
+}
+
 // sum is r with what its proofs come to. spent is whether the message took more questions
 // than there are.
 func (r Result) sum(spent bool) Result {
-	signed, elsewhere := No, r.SPF.Verdict == VerdictPass
-	for _, s := range r.Signatures {
-		signed = signed.or(s.Proves())
-		elsewhere = elsewhere || s.Verdict == VerdictPass
-	}
+	signed := r.Signed()
+	elsewhere := slices.ContainsFunc(append([]Proof{r.SPF}, r.Signatures...), func(p Proof) bool { return p.Verdict == VerdictPass })
 	r.Proven, r.Both = r.SPF.Proves().or(signed), r.SPF.Proves().and(signed)
 	r.Reason, r.Domain = "", ""
 	switch {
@@ -286,10 +294,9 @@ func (r Result) sum(spent bool) Result {
 }
 
 // unproven is what [Result.Unproven] says of a message with these header lines, whose
-// signatures are over the ones called over. Where SPF proves the writer, none is unproven:
-// all of the message came from a server that his domain lists.
+// signatures are over the ones called over.
 func (r Result) unproven(header mailtext.Header, over [][]string) (open []Line) {
-	if r.Proven != Yes || r.SPF.Proves() == Yes {
+	if r.Signed() != Yes {
 		return nil
 	}
 	for _, line := range Lines {
@@ -321,6 +328,6 @@ func (r Result) Valid() bool {
 			return !s.valid(writer, record && !r.DMARC.StrictDKIM) || s.Verdict == VerdictNone || s.Verdict == VerdictSoftFail
 		}) &&
 		(!record || r.DMARC.Policy.Valid() && mailtext.IsWithin(writer, r.DMARC.Domain)) &&
-		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Proven == Yes && r.SPF.Proves() != Yes) &&
+		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Signed() == Yes) &&
 		reflect.DeepEqual(r, r.sum(r.Reason == ReasonTooManyQuestions))
 }

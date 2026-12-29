@@ -77,7 +77,7 @@ func letter(t testing.TB, key func(string) string) book.Row {
 	return book.Row{
 		Message: email.Message{ID: id, Thread: id, Answers: uuid.New(), Agent: "maya", Reason: "fine", Kind: email.KindMail,
 			State: email.StateAccepted, Party: email.Party{Who: email.WhoOutsider, Address: address(t, theirAddress),
-				Name: "Jane Doe", Seat: "jane", Proof: "SPF for customer.example"},
+				Name: "Jane Doe", Seat: "jane", Proof: "SPF for customer.example", Doubt: email.DoubtReturn},
 			Return:  address(t, "maya+k7f3@agents.example.com"),
 			Subject: "Invoice 4711", MessageID: "msg-1@customer.example", Refers: []string{"msg-0@customer.example"},
 			SPF: true, Tries: 1, Rewrites: 2, Size: 4096, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
@@ -85,7 +85,7 @@ func letter(t testing.TB, key func(string) string) book.Row {
 			Return: key("return/" + id.String()), Address: key("address:" + theirAddress), Writer: key("writer/" + theirAddress),
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},
 		Word: email.WordFine, Asked: monday, Silent: 1, Counted: monday, Sent: monday.Add(time.Second),
-		New: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Told: true, Also: []uuid.UUID{uuid.New(), uuid.New()},
+		New: true, Own: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Told: true, Also: []uuid.UUID{uuid.New(), uuid.New()},
 		By: "claim-1", Claims: 4, Copies: 5, Leaving: true,
 	}
 }

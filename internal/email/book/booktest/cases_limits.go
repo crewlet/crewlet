@@ -25,7 +25,7 @@ var limitCases = []suiteCase{
 	{"ThreeStoppedEmailsShutAWriterOut", threeStoppedEmailsShutAWriterOut},
 	{"AMailServiceIsNeverCountedOrShutOutWhole", aMailServiceIsNeverCountedWhole},
 	{"TheTenantsOfOneDomainCountEachForItself", theTenantsOfOneDomain},
-	{"ASignatureAloneSpeaksAgainstNobodysServer", aSignatureAloneSpeaksAgainstNobodysServer},
+	{"ACopySpeaksAgainstNobodysServer", aCopySpeaksAgainstNobodysServer},
 	{"YourOwnPeopleAndSystemsAreNeverShutOut", yourOwnAreNeverShutOut},
 	{"OnlyWhoWeWroteToAnswersOurEmail", onlyWhoWeWroteToAnswers},
 	{"AnAddressThatDoesNotExistIsNotUsedAgain", anAddressThatDoesNotExist},
@@ -475,14 +475,14 @@ func theTenantsOfOneDomain(w *world) {
 	}
 }
 
-// A SIGNED EMAIL CAN BE SENT ON BY ANYBODY, and is its writer's all the same. So one that no
-// server of his brought uses up nothing of what his own server may bring, and shuts nobody out
-// there: a stranger who had the automatic answers of a help desk could shut out its company.
-// Against others of its kind it counts, and so does what his own server brought.
-func aSignatureAloneSpeaksAgainstNobodysServer(w *world) {
+// A SIGNED EMAIL CAN BE SENT ON BY ANYBODY, and is its writer's all the same, also where a server that
+// his domain lists does it. So one that he didn't send here himself uses up nothing of what his own
+// server may bring, and shuts nobody out there: a stranger who had the automatic answers of a help
+// desk could shut out its company. Against others of its kind it counts, and so does what he sent.
+func aCopySpeaksAgainstNobodysServer(w *world) {
 	brought := func(from string, bySelf bool) email.Arrival {
 		a := w.mail(outsider(from), "maya")
-		a.SPF = bySelf
+		a.Own = bySelf // and SPF proves each of them
 		return a
 	}
 	asked := func(from string, bySelf bool, word email.Word) email.Arrival {
@@ -543,7 +543,7 @@ func aSignatureAloneSpeaksAgainstNobodysServer(w *world) {
 	// And it stays his own server's, also where somebody sends the very same one on.
 	for i := range 3 {
 		copied := again(asked(fmt.Sprintf("n%d@spam.example", i), true, email.WordSpam))
-		copied.SPF = false
+		copied.SPF, copied.Own = false, false
 		w.take(copied)
 	}
 	if r := w.look(brought("new@spam.example", true)).Room; r.Limit != book.LimitShutOut {

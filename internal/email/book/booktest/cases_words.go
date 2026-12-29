@@ -139,7 +139,7 @@ func aWordNeverCoversAnotherText(w *world) {
 	// What a second try changes, or the answer to another email of his: whether he is new is
 	// shown to a model too, but it is no other question.
 	same := again(base)
-	same.SPF, same.New, same.Refers = false, true, []string{"another@mail.example"}
+	same.SPF, same.Own, same.New, same.Refers = false, false, true, []string{"another@mail.example"}
 	if s := w.look(same); s.Word != email.WordFine {
 		w.Errorf("a second try over another server is asked anew: %s", words(s))
 	}

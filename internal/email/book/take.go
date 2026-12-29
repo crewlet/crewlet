@@ -199,6 +199,10 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 		t.isCounted = t.isCounted || t.counted(r)
 		_, known := t.known[r.Keys.Agent]
 		switch {
+		case a.Writer.Who == email.WhoPerson && r.Party.Who != email.WhoPerson:
+			// A COPY THAT SOMEBODY SENT ON DECIDES NOTHING FOR WHAT A COLLEAGUE SENDS, or whichever comes
+			// first would say whose order it is, as where they write to an agent and to a list that
+			// it is on. So the agent has theirs beside the copy.
 		case !wasTaken(r) && r.Keys.Word != question: // a no, or a "later", is for what was asked
 		case !slices.Contains(t.agents, r.Keys.Agent):
 			t.others = append(t.others, r)
@@ -488,7 +492,7 @@ func (t *arriving) of(agent string) Row {
 	}
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
 	r.Subject = textcut.Within(t.a.Subject, mailtext.MaxSubject)
-	r.SPF, r.New = r.SPF || t.a.SPF, t.isNew // whoever sends a copy on takes nothing back
+	r.SPF, r.Own, r.New = r.SPF || t.a.SPF, r.Own || t.a.Own, t.isNew // whoever sends a copy on takes nothing back
 	r.Keys.Agent, r.Keys.Same, r.Keys.Word = agent, t.sameKey, t.wordKey
 	t.party(&r, t.a.Writer)
 	return r
@@ -875,11 +879,11 @@ var stoppedStates = []email.State{email.StateChecked, email.StateRefused, email.
 func stops(w email.Word) bool { return w == email.WordSpam || w == email.WordAttack }
 
 // speaks is whether r counts against the writer of this email, for his day and for shutting him
-// out. WHAT A SIGNATURE ALONE PROVES SAYS NOTHING AGAINST WHAT HIS OWN SERVER BRINGS. It holds on
-// every copy that anybody sends on, so whoever has three bad ones, such as automatic answers that
-// quote him, would shut out everybody at their writer's domain. Among each other they count, and
-// what his own server brought counts for both.
-func (t *arriving) speaks(r Row) bool { return r.SPF || !t.a.SPF }
+// out. WHAT CAN BE A COPY SAYS NOTHING AGAINST WHAT HE SENDS HERE HIMSELF. A signature holds on
+// every copy that anybody sends on, and SPF where a server of his domain's does, so whoever has
+// three bad ones, such as automatic answers that quote him, would shut out everybody at their
+// writer's domain. Among each other they count, and what he sent himself counts for both.
+func (t *arriving) speaks(r Row) bool { return r.Own || !t.a.Own }
 
 // stop notes on an email that the check stopped whether it shuts its writer out: whether it
 // is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the

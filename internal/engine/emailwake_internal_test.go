@@ -334,7 +334,7 @@ func (s *mailLoop) takes(who email.Who, agent string) uuid.UUID {
 	party, text := email.Party{Who: who, Address: from, Proof: "DKIM"}, fmt.Sprintf("Text %d.", s.taken)
 	party.Seat = map[email.Who]string{email.WhoPerson: "dana", email.WhoSystem: "Bills", email.WhoSite: "tool.example.com"}[who]
 	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: party, Copy: text}, With: "prompt 1",
-		SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@client.example", s.taken), To: []email.Target{{Agent: agent}},
+		SPF: true, Own: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@client.example", s.taken), To: []email.Target{{Agent: agent}},
 		Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
 	if err != nil || got.State != email.StateAccepted {
@@ -861,7 +861,7 @@ func (s *mailLoop) answersAs(first uuid.UUID, as func(a *email.Arrival)) uuid.UU
 	s.taken++
 	text := fmt.Sprintf("Text %d.", s.taken)
 	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: m.Party.Who, Address: m.Party.Address, Seat: m.Party.Seat,
-		Proof: "DKIM"}, Copy: text}, With: "prompt 1", SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@parts.example", s.taken),
+		Proof: "DKIM"}, Copy: text}, With: "prompt 1", SPF: true, Own: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@parts.example", s.taken),
 		Refers: m.Answering(), To: []email.Target{{Agent: m.Agent}}, Original: strings.NewReader(text), Size: int64(len(text)),
 		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 	as(&a)

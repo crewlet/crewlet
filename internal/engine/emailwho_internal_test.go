@@ -300,17 +300,24 @@ func from(t *testing.T, address string) mailproof.Result {
 		SPF: proof, Signatures: []mailproof.Proof{proof}}
 }
 
-// is wants whoever wrote p to be somebody, once this node's rows hold what was just written.
+// is wants whoever wrote p to maya and sent it there now to be somebody, once this node's rows hold
+// what was just written.
 func (w *emailWho) is(t *testing.T, p mailproof.Result, want email.Party) {
+	t.Helper()
+	w.isAs(t, p, "", want)
+}
+
+// isAs is [emailWho.is] of an email that has a doubt against that.
+func (w *emailWho) isAs(t *testing.T, p mailproof.Result, doubt email.Doubt, want email.Party) {
 	t.Helper()
 	var got email.Party
 	waitFor(t, "the accounts to be read", func() bool {
 		var err error
-		got, err = w.Writer(t.Context(), email.Target{Agent: "maya"}, p)
+		got, err = w.Writer(t.Context(), email.Target{Agent: "maya"}, p, doubt)
 		return err == nil
 	})
 	if want.Address, want.Name = p.Writer, p.Name; got != want {
-		t.Errorf("whoever wrote as %s is %+v, want %+v", p.Writer, got, want)
+		t.Errorf("whoever wrote as %s with the doubt %q is %+v, want %+v", p.Writer, doubt, got, want)
 	}
 }
 
@@ -373,7 +380,7 @@ func sits(t *testing.T, e *Engine, seat, who string) {
 }
 
 // ONLY SOMEBODY ACTIVE WITH BOTH PROOFS IS ONE OF YOUR PEOPLE. One proof alone can be brought
-// about by others, so with one a person is an outsider, as is somebody who was suspended, or
+// about by others, so with one a person is an outsider for that reason, as is somebody who was suspended, or
 // whose seat the company has given up or to an agent, and a machine that has an address. The
 // same people are in their seats as a turn starts. Where the second proof can't be told now,
 // or this node's copy of the accounts is wrong, nobody is taken for either: the email comes
@@ -387,6 +394,9 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	e, ids := companyOfPeople(t, people)
 	who := newEmailWho(e)
 	outsider := func(proof string) email.Party { return email.Party{Who: email.WhoOutsider, Proof: proof} }
+	halfProven := func(proof string) email.Party {
+		return email.Party{Who: email.WhoOutsider, Proof: proof, Doubt: email.DoubtProof}
+	}
 	for seat, id := range ids {
 		who.is(t, from(t, people[seat]), email.Party{Who: email.WhoPerson, Seat: seat, Proof: "SPF and DKIM"})
 		if account, at, err := e.emailPeople().At(t.Context(), mailAddress(t, people[seat])); err != nil || account != id || at != seat {
@@ -401,13 +411,13 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 
 	signed := from(t, "dana@example.com")
 	signed.Both, signed.SPF.Verdict = mailproof.No, mailproof.VerdictNone
-	who.is(t, signed, outsider("DKIM"))
+	who.is(t, signed, halfProven("DKIM"))
 	listed := from(t, "dana@example.com")
 	listed.Both, listed.Signatures = mailproof.No, nil
-	who.is(t, listed, outsider("SPF"))
+	who.is(t, listed, halfProven("SPF"))
 	unsure := from(t, "dana@example.com")
 	unsure.Both = mailproof.Unknown
-	if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, unsure); err == nil {
+	if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, unsure, ""); err == nil {
 		t.Errorf("where the second proof can't be told dana's email is from %+v, want that it comes again", got)
 	}
 	unsure = from(t, "carl@example.com")
@@ -429,7 +439,7 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 		e.epoch.current.Store(&old)
 		// A SERVER THAT IS BEHIND says no to nobody, since the newest settings may have the seat.
 		changed.ActivatedAt = activate(t, e.backends.Fleet, "rev of a seat that is "+name).At
-		if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "kim@example.com")); !errors.As(err, new(*errBehindFleet)) {
+		if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "kim@example.com"), ""); !errors.As(err, new(*errBehindFleet)) {
 			t.Errorf("on a server that is behind kim is %+v (%v), want that their email comes again", got, err)
 		}
 		if account, seat, err := e.emailPeople().At(t.Context(), mailAddress(t, "kim@example.com")); err == nil {
@@ -444,16 +454,36 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	// WHAT CAN'T BE READ IS NO STRANGER.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := who.Writer(ctx, email.Target{Agent: "maya"}, from(t, "dana@example.com")); err == nil {
+	if got, err := who.Writer(ctx, email.Target{Agent: "maya"}, from(t, "dana@example.com"), ""); err == nil {
 		t.Errorf("where the accounts can't be read dana's email is from %+v, want that it comes again", got)
 	}
 	waitFor(t, "a wrong copy of the accounts to be asked nothing", func() bool {
 		e.local.mu.Lock()
 		e.local.slot.held = heldVerdict{at: e.local.now(), copyVerdict: wrongOn(iamdomain.Domain{}.Name())}
 		e.local.mu.Unlock()
-		_, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "dana@example.com"))
+		_, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "dana@example.com"), "")
 		return err != nil
 	})
+}
+
+// BOTH PROOFS HOLD ON A COPY TOO, so where something speaks against it that they sent the email here
+// now a colleague is an outsider, with that reason. Nobody has to wait for a proof then that would
+// change nothing. Of whoever is none of the company's people there is no such reason to tell.
+//
+// Mutation: go by the proofs alone, look at them before the doubt, or tell the reason of anybody.
+func TestAColleagueWhoseEmailCanBeACopyIsAnOutsider(t *testing.T) {
+	t.Parallel()
+	e, _ := companyOfPeople(t, map[string]string{"dana": "dana@example.com"})
+	who, unsure := newEmailWho(e), from(t, "dana@example.com")
+	unsure.Both = mailproof.Unknown
+	for _, doubt := range email.Doubts {
+		want := email.Party{Who: email.WhoOutsider, Proof: "SPF and DKIM", Doubt: doubt}
+		who.isAs(t, from(t, "dana@example.com"), doubt, want)
+		if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, unsure, doubt); err != nil || got.Who != email.WhoOutsider || got.Doubt != doubt {
+			t.Errorf("with the doubt %q, and one proof that can't be told now, dana is %+v (%v)", doubt, got, err)
+		}
+		who.isAs(t, from(t, "tom@client.example"), doubt, email.Party{Who: email.WhoOutsider, Proof: "SPF and DKIM"})
+	}
 }
 
 // A MAIL SERVICE IS NEVER YOUR OWN DOMAIN, though half of the company has an address there:

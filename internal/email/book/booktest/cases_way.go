@@ -23,6 +23,7 @@ var wayCases = []suiteCase{
 	{"AThreadGoesOnWhereItsWriterNamesOneOfItsEmails", aThreadGoesOn},
 	{"TwoWritersNeverShareAThread", twoWritersNeverShareAThread},
 	{"AFormerColleagueGoesOnInNoOldThread", aFormerColleagueGoesOnInNoOldThread},
+	{"AColleaguesEmailIsTheirsBesideACopyOfIt", aColleaguesEmailIsTheirsBesideACopy},
 	{"OnlyTheFirstAgentOfAnEmailAnswers", onlyTheFirstAgentAnswers},
 	{"WhoeverGetsAnEmailFirstAnswersIt", whoeverGetsItFirstAnswers},
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
@@ -131,6 +132,46 @@ func aFormerColleagueGoesOnInNoOldThread(w *world) {
 		if m := w.accepted(w.take(fine(answers(w.mail(from, "maya"), ours)))); m.Thread == first.Thread {
 			w.Errorf("%s goes on in the thread of the colleague", name)
 		}
+	}
+}
+
+// WHICHEVER COMES FIRST DOESN'T SAY WHOSE ORDER IT IS. A colleague writes to an agent and to a list
+// that it is on, so their email comes in twice: as they sent it, and as the list sent it on, which
+// is an outsider's. Behind the copy theirs is another email, with a thread and an answer of its own.
+// Behind theirs the copy is the same one again, and asks for nothing more.
+func aColleaguesEmailIsTheirsBesideACopy(w *world) {
+	ada := person("ada")
+	sentOn := func(a email.Arrival) email.Arrival {
+		a = again(a)
+		a.Own, a.Writer = false, outsider(ada.Address.String())
+		a.Writer.Doubt = email.DoubtReturn
+		return a
+	}
+	for _, to := range [][]string{{"maya"}, {"ben", "maya"}} {
+		letter := w.mail(ada, to...)
+		copied := w.accepted(w.take(fine(sentOn(letter))))
+		if s := w.look(again(letter)); s.State != "" || s.Room.May != email.MayYes {
+			w.Fatalf("behind a copy theirs stands %s", words(s))
+		}
+		theirs := w.accepted(w.take(fine(letter)))
+		if theirs.ID == copied.ID || theirs.Thread == copied.Thread || theirs.Party.Who != email.WhoPerson || theirs.AnswerBy.IsZero() {
+			w.Errorf("behind a copy theirs is %+v", theirs)
+		}
+		if m := w.message(copied.ID); m.Party.Who != email.WhoOutsider || m.Party.Doubt != email.DoubtReturn || m.State != email.StateAccepted {
+			w.Errorf("since theirs came the copy is %+v", m)
+		}
+		if one, two := w.take(fine(again(letter))), w.take(fine(sentOn(letter))); one.ID != theirs.ID || two.State != email.StateAccepted {
+			w.Errorf("each brought again is %s and %s", words(one), words(two))
+		}
+
+		letter = w.mail(ada, to...)
+		theirs = w.accepted(w.take(fine(letter)))
+		if s := w.take(fine(sentOn(letter))); s.ID != theirs.ID {
+			w.Errorf("behind theirs a copy is another email: %s", words(s))
+		}
+	}
+	if n := len(w.list(email.Filter{})); n != 9 { // three rows for the one agent, and six for the two
+		w.Errorf("the book has %d rows", n)
 	}
 }
 
