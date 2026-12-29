@@ -119,7 +119,10 @@ export function LiveBlock({
           setDrawn(
             next
               ? { view: next }
-              : { note: needs ?? "This block cannot be drawn yet.", atField: false },
+              : {
+                  note: needs ?? "Fill in the form, and Crewlet writes it here.",
+                  atField: false,
+                },
           );
         })
         .catch((err: unknown) => {
@@ -128,7 +131,7 @@ export function LiveBlock({
           // field and says nothing of what is typed: it is said as who answered.
           const turned = err instanceof RestError && !err.unanswered ? err : null;
           const note = turned
-            ? turned.detail || turned.hint || "The block cannot be drawn from what is typed."
+            ? turned.detail || turned.hint || "Crewlet can't write this from what is typed."
             : refusalText(err);
           const at = turned ? String(turned.body.field ?? "") : "";
           if (at) refused.current?.(at, note);
@@ -145,7 +148,7 @@ export function LiveBlock({
     return drawn.atField ? (
       <Callout variant="neutral" title="Fix the answer above to see the block" live="polite" />
     ) : (
-      <Callout variant="neutral" title="This block cannot be drawn yet" live="polite">
+      <Callout variant="neutral" title="Not written yet" live="polite">
         {drawn.note}
       </Callout>
     );
