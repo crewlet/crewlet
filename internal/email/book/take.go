@@ -73,7 +73,7 @@ func Prints(a email.Arrival) (same, word [32]byte) {
 	same = digest(tells...)
 	// The name and the subject are shown to the agent beside the text, so a word is about
 	// them too: nobody changes them once an email with other ones was found fine.
-	return same, digest(address, string(a.Writer.Who), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, text,
+	return same, digest(address, string(a.Writer.Who), string(a.Writer.Doubt), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, text,
 		a.With, fmt.Sprint(a.Postmaster), string(says.Facts[:]))
 }
 

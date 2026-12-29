@@ -50,26 +50,20 @@ const (
 	// These two are said whoever brings it: no server does that is honest and that late.
 	oldDate = "a date from more than a week ago, so it may be an old email that somebody sent on"
 	notToUs = "To and Cc name nobody at the company"
-
-	// colleague is of a [email.Party.Doubt], which says why behind it.
-	colleague = "the address of one of the company's own people, though nothing shows that they sent it here now"
 )
 
-// facts are what is odd about an email of w, in the engine's words and with an example of the
-// email's own. None decides anything here: they are for the check. fromOwn is [isFromOwn], and own
-// are the company's domains. A system or a site that the company listed passes for nobody, however
-// much its domain looks like one of those.
+// facts are what is odd about an email, in the engine's words and with an example of the email's
+// own. None decides anything here: they are for the check. fromOwn is [isFromOwn], and own are the
+// company's domains. A listed writer passes for nobody, however much its domain looks like one of
+// those: the company named it itself.
 //
 // THEY SAY THE SAME WHEN THE EMAIL IS BROUGHT AGAIN, or its word would be none about it any
 // more. So of the server that brings it there is only whether it has a name and whether it is the
 // writer's own, and of the time only whether the email is from the last week.
-func facts(p mailproof.Result, fromOwn bool, helo string, m mailread.Message, own []string, w email.Party) []email.Fact {
+func facts(p mailproof.Result, fromOwn bool, helo string, m mailread.Message, own []string, isListed bool) []email.Fact {
 	var list []email.Fact
 	say := func(name, value string) { list = append(list, email.Fact{Name: name, Value: value}) }
-	if w.Doubt != "" {
-		say(colleague+w.Doubt.Because(), "")
-	}
-	if !w.Who.Program() && resembles(p.Writer.Domain(), own) {
+	if !isListed && resembles(p.Writer.Domain(), own) {
 		say("a writer whose domain looks like one of the company's own", p.Writer.Domain())
 	}
 	for _, other := range []struct {

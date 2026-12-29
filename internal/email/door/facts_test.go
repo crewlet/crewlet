@@ -74,8 +74,7 @@ func TestEveryOddSignIsTold(t *testing.T) {
 		{Name: "a second subject"},
 		{Name: "something new, 2 times"},
 	}
-	got := facts(proof, false, "localhost", m, []string{"example.com"}, email.Party{Who: email.WhoOutsider, Address: proof.Writer})
-	if !reflect.DeepEqual(got, want) {
+	if got := facts(proof, false, "localhost", m, []string{"example.com"}, false); !reflect.DeepEqual(got, want) {
 		t.Errorf("the check is told\n%+v\nwant\n%+v", got, want)
 	}
 }
@@ -136,8 +135,8 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 		}
 		m := mailread.Message{Header: mailread.Header{To: c.to, Cc: c.cc, Date: c.date}}
 		var got []string
-		w := email.Party{Who: email.WhoOutsider, Address: tom}
-		for _, f := range facts(proof, isFromOwn(proof, returns, w), "mail.customer.example", m, []string{"example.com"}, w) {
+		fromOwn := isFromOwn(proof, returns, email.Party{Who: email.WhoOutsider, Address: tom})
+		for _, f := range facts(proof, fromOwn, "mail.customer.example", m, []string{"example.com"}, false) {
 			if got = append(got, f.Name); f.Value != "" {
 				t.Errorf("%s: %q has an example", c.what, f.Name)
 			}
@@ -149,35 +148,13 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 	// OF MORE THAN CAN BE READ one may be an agent, so that To and Cc name nobody here is no fact.
 	letter := mailproof.Result{Writer: tom, Proven: mailproof.Yes, Signatures: []mailproof.Proof{holds(tom.Domain())}}
 	if got := facts(letter, false, "mail.customer.example", mailread.Message{Header: mailread.Header{To: to(eves), More: true, Date: now}},
-		[]string{"example.com"}, email.Party{Who: email.WhoOutsider, Address: tom}); len(got) != 0 {
+		[]string{"example.com"}, false); len(got) != 0 {
 		t.Errorf("of an email to more than can be read the check is told %+v", got)
 	}
 	// WHERE NOBODY SIGNED ANYTHING no signature leaves anything open.
 	unsigned := mailproof.Result{Writer: tom, Proven: mailproof.Yes, SPF: holds(tom.Domain())}
 	if got := facts(unsigned, false, "mail.customer.example", mailread.Message{Header: mailread.Header{To: to(maya)}},
-		[]string{"example.com"}, email.Party{Who: email.WhoOutsider, Address: tom}); len(got) != 0 {
+		[]string{"example.com"}, false); len(got) != 0 {
 		t.Errorf("of an email that SPF alone proves the check is told %+v", got)
-	}
-}
-
-// TestTheCheckHearsWhyAColleagueCountsAsAnOutsider: whoever writes from the address of one of the
-// company's people is no colleague where nothing shows that they sent it here now. The check
-// is told that first, with its reason, also where this build has no words for that.
-func TestTheCheckHearsWhyAColleagueCountsAsAnOutsider(t *testing.T) {
-	t.Parallel()
-	dana := address("dana@example.com")
-	m := mailread.Message{Header: mailread.Header{To: []mailread.Recipient{{Address: address("maya@" + domain)}}, Date: time.Now()}}
-	for _, doubt := range append(slices.Clone(email.Doubts), "of_a_newer_build", "") {
-		var want []email.Fact
-		if doubt != "" {
-			want = []email.Fact{{Name: colleague + doubt.Because()}}
-		}
-		w := email.Party{Who: email.WhoOutsider, Address: dana, Doubt: doubt}
-		if got := facts(mailproof.Result{Writer: dana}, true, "mail.example.com", m, []string{"example.com"}, w); !reflect.DeepEqual(got, want) {
-			t.Errorf("of %q the check is told %+v, want %+v", doubt, got, want)
-		}
-		if known := doubt.Valid(); (doubt.Because() != "") != known {
-			t.Errorf("of %q it is said %q", doubt, doubt.Because())
-		}
 	}
 }

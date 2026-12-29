@@ -266,7 +266,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.Kind, a.Subject, a.Writer.Name, a.Original, a.Size = email.KindAutomatic, "", "", nil, 0
 		return d.take(ctx, a, Automatic)
 	}
-	a.Facts = facts(proof, fromOwn, t.helo, m, own, a.Writer)
+	a.Facts = facts(proof, fromOwn, t.helo, m, own, isProgram)
 	// Whoever sends a signed email on could give it another ID or date each time, where it is not
 	// signed, and it would be a new email each time. So it is not known by that. An answer still
 	// names the ID, as the last of those that it goes on from.

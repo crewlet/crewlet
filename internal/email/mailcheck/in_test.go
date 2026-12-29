@@ -345,3 +345,29 @@ func TestAModelIsToldWhatTheEngineKnows(t *testing.T) {
 		}
 	}
 }
+
+// TestAColleagueNobodySawSendIsNoStranger: what the mail server knows is told as true, and an email
+// from a colleague's address can be their own. So nobody says that somebody outside wrote it, nor
+// that no agent has answered them: the book knows them by another name as a colleague.
+func TestAColleagueNobodySawSendIsNoStranger(t *testing.T) {
+	t.Parallel()
+	for _, doubt := range append(slices.Clone(email.Doubts), "of_a_newer_build") {
+		if because := doubt.Because(); (because != "") != doubt.Valid() {
+			t.Errorf("of %q it is said %q", doubt, because)
+		}
+		for _, isNew := range []bool{true, false} {
+			c := arrived(t, email.WhoOutsider)
+			c.Writer.Doubt, c.New = doubt, isNew
+			user := mailcheck.QuestionIn(token, c, false, "").User
+			if want := "- It came from the address of one of the company's own people, but nothing shows that they sent it here now" +
+				doubt.Because() + ". So judge it as an email from outside.\n"; !strings.Contains(user, want) {
+				t.Errorf("of %q the question doesn't say %q:\n%s", doubt, want, user)
+			}
+			for _, wrong := range []string{"from outside the company wrote it", "ever answered", "answered them before", "Something odd"} {
+				if strings.Contains(user, wrong) {
+					t.Errorf("of %q the question says %q:\n%s", doubt, wrong, user)
+				}
+			}
+		}
+	}
+}

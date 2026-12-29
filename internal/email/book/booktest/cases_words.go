@@ -120,6 +120,7 @@ func aWordNeverCoversAnotherText(w *world) {
 		"another proof":             func(a *email.Arrival) { a.Writer.Proof = "dkim" },
 		"another kind of writer":    func(a *email.Arrival) { a.Writer.Who = email.WhoPerson },
 		"another seat":              func(a *email.Arrival) { a.Writer.Seat = "tom" },
+		"a colleague's address":     func(a *email.Arrival) { a.Writer.Doubt = email.DoubtReturn },
 		"another fact":              func(a *email.Arrival) { a.Facts = []email.Fact{{Name: "links", Value: "two"}} },
 		"a fact more":               func(a *email.Arrival) { a.Facts = append(slices.Clone(a.Facts), email.Fact{Name: "hidden text"}) },
 		"no facts":                  func(a *email.Arrival) { a.Facts = nil },

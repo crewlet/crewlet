@@ -335,7 +335,7 @@ func TestAColleaguesEmailIsTheirsOnlyAsTheySentIt(t *testing.T) {
 		change  func(signed string) string
 		want    Outcome
 		doubt   email.Doubt
-		facts   []string // beside the reason
+		facts   []string
 	}{
 		{"as she sent it", out, dana, maya, now, all, nil, Accepted, "", nil},
 		{"by a way out that doesn't sign To", out, dana, maya, now, but("To"), nil, Accepted, "", nil},
@@ -369,19 +369,19 @@ func TestAColleaguesEmailIsTheirsOnlyAsTheySentIt(t *testing.T) {
 		if c.want != Accepted {
 			continue
 		}
-		who, facts := email.WhoPerson, c.facts
+		who := email.WhoPerson
 		if c.doubt != "" {
-			who, facts = email.WhoOutsider, append([]string{colleague + c.doubt.Because()}, facts...)
+			who = email.WhoOutsider
 		}
-		if a.Writer.Who != who || a.Writer.Doubt != c.doubt {
+		if a.Writer.Who != who || a.Writer.Doubt != c.doubt || w.checked[0].Writer != a.Writer {
 			t.Errorf("%s: its writer is %+v, want the kind %s and the reason %q", c.what, a.Writer, who, c.doubt)
 		}
 		var told []string
 		for _, f := range w.checked[0].Facts {
 			told = append(told, f.Name)
 		}
-		if !slices.Equal(told, facts) {
-			t.Errorf("%s: the check is told %q, want %q", c.what, told, facts)
+		if !slices.Equal(told, c.facts) {
+			t.Errorf("%s: the check is told %q, want %q", c.what, told, c.facts)
 		}
 	}
 }
