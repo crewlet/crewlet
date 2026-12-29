@@ -178,7 +178,7 @@ func FuzzWhatAProofSays(f *testing.F) {
 	f.Add([]byte(`{"ask":{"kind":"ptr","name":"10.0.0.1"}}`))
 	f.Fuzz(func(t *testing.T, text []byte) {
 		n := &noted{}
-		q := asking(names{n})
+		q := asking(n.dns())
 		for line := range bytes.Lines(text) {
 			var said proving
 			if strictly(line, &said) != nil {
@@ -197,7 +197,7 @@ func FuzzWhatAProofSays(f *testing.F) {
 			}
 			for _, asked := range n.asked {
 				kind, name, _ := strings.Cut(asked, " ")
-				if whole, is := absolute(name); kind == "ptr" && name != client || kind != "ptr" && (!is || whole != name || name != strings.ToLower(name)) {
+				if whole, is := absolute(name); !is || whole != name || name != strings.ToLower(name) || kind == "PTR" && name != reverseName(q.client) {
 					t.Fatalf("%s has the DNS asked %q", line, asked)
 				}
 			}
@@ -277,7 +277,7 @@ func FuzzAProofThroughTheEngine(f *testing.F) {
 		e := mailproof.Envelope{Client: at, Helo: helo}
 		e.From, _ = mailtext.ParseAddress(from)
 		c := crowded{record, at}
-		want, err := mailproof.Check(t.Context(), names{c}, e, []byte(letter))
+		want, err := mailproof.Check(t.Context(), c, e, []byte(letter))
 		if err != nil {
 			t.Fatal(err)
 		}

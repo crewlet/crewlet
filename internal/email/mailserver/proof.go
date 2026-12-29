@@ -154,7 +154,7 @@ func (q *questions) answer(ctx context.Context, said proving) (answer, error) {
 	q.left -= time.Since(began)
 	how := "records"
 	switch {
-	case isSilence(err), a.long():
+	case err != nil && !mailproof.IsNone(err), a.long():
 		a, how = answer{Silent: true}, "silence"
 	case len(a.Text)+len(a.Hosts)+len(a.IPs) == 0:
 		how = "none"
