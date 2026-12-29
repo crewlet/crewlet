@@ -37,9 +37,13 @@ import {
 import { EllipsisGlyph } from "@crewlethq/icons/glyphs";
 import { ChunkRegion, lazyScreen } from "~/app/lazyScreen.ts";
 import { href } from "~/app/router.tsx";
+import type { LinkHost } from "~/contract/integrations.ts";
+import { addressOf } from "~/lib/addressPath.ts";
 import { ago } from "~/lib/ago.ts";
 import { causeFound } from "~/lib/alarmFindings.tsx";
 import { fmtAt, plural } from "~/lib/format.ts";
+import { describeLink } from "~/lib/inlineTokens.ts";
+import { useLinkHosts } from "~/lib/linkHosts.ts";
 import { marked } from "~/ui/Problems.tsx";
 import type { AdvisorKeptFinding, AdvisorRecordRef } from "~/protocol/advisorFindings.ts";
 import type { DismissReason } from "./decisions.tsx";
@@ -57,6 +61,7 @@ import { toneOf } from "./words.ts";
 /** A cited record's page and how a list names it; null for one that has no page. */
 export function recordLink(
   r: Pick<AdvisorRecordRef, "kind" | "id"> & { name?: string | null },
+  hosts: readonly LinkHost[],
 ): { href: string; label: string; external?: boolean } | null {
   const named = (fallback: string) => r.name || fallback;
   switch (r.kind) {
@@ -67,8 +72,9 @@ export function recordLink(
     case "seat":
       return { href: href(["company", "org", "seats", r.id]), label: named(r.id) };
     case "change": {
-      const pull = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(r.id);
-      if (pull) return { href: r.id, label: `${pull[1]}#${pull[2]}`, external: true };
+      const page = addressOf(r.id) && describeLink(r.id, hosts);
+      if (page)
+        return page.canonical ? { href: page.canonical, label: page.label, external: true } : null;
       const cut = r.id.lastIndexOf("!");
       if (cut <= 0) return null;
       return {
@@ -82,9 +88,10 @@ export function recordLink(
 
 /** The records a finding cites, as links; the rest counted. */
 export function RecordLinks({ records }: { records: readonly AdvisorRecordRef[] }) {
+  const hosts = useLinkHosts();
   if (records.length === 0) return null;
   const links = records.flatMap((r) => {
-    const link = recordLink(r);
+    const link = recordLink(r, hosts);
     return link ? [{ ...link, key: `${r.kind}\u0000${r.id}` }] : [];
   });
   const others = records.length - links.length;

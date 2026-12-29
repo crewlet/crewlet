@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"slices"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/search"
@@ -16,56 +14,9 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// THE INDEX FOLLOWS BOTH BACKENDS, not the wiki's alone: a company running
-// Worklet with Confluence for its knowledge must index its work items, or it
-// serves no ranked item search.
-func TestTheIndexFollowsEitherNativeBackend(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name          string
-		tracker, wiki bool
-		want          []string
-	}{
-		{"both", true, true, []string{"task", "page"}},
-		{"tracker only, Confluence knowledge", true, false, []string{"task"}},
-		{"wiki only, Jira tracker", false, true, []string{"page"}},
-		{"neither", false, false, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := indexedCorpora(tc.tracker, tc.wiki)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("a node with tracker=%v wiki=%v indexes %v, want %v",
-					tc.tracker, tc.wiki, got, tc.want)
-			}
-		})
-	}
-}
-
-// AND THE SOURCES THE INDEXER IS ACTUALLY BUILT OVER ARE THOSE ONES, or
-// [indexedCorpora] would be a list nothing reads, a test asserting a function
-// against itself while the startup does whatever it does.
-func TestTheIndexerIsBuiltOverTheCorporaTheBackendsName(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ tracker, wiki bool }{
-		{true, true}, {true, false}, {false, true}, {false, false},
-	} {
-		want := indexedCorpora(tc.tracker, tc.wiki)
-		var got []string
-		for _, source := range lexicalSources(tc.tracker, tc.wiki) {
-			got = append(got, source.Source())
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("tracker=%v wiki=%v builds the index over %v and names %v",
-				tc.tracker, tc.wiki, got, want)
-		}
-	}
-}
-
-// THE RANKED WORK SEARCH FOLLOWS THE TRACKER, not the index alone. The index is
-// built under EITHER backend, so a data node of a company on Jira with Doclet
-// for its knowledge holds an item searcher over an index with no task; handed
-// out, it answers the dashboard's `work_search` with a ranking of nothing where
+// THE RANKED WORK SEARCH FOLLOWS THE TRACKER, not the index. Every data node holds
+// an item searcher, over an index with no task where the company is on Jira with
+// Doclet for its knowledge; handed out, it answers the dashboard's `work_search` with a ranking of nothing where
 // every other Worklet question answers unknown and a node without `data` hands
 // out none. "Nothing matched" is the one answer a person acts on by filing the
 // duplicate.
@@ -90,12 +41,12 @@ func TestTheRankedWorkSearchFollowsTheTracker(t *testing.T) {
 		want   bool
 	}{
 		{"a data node on Worklet",
-			&native{trackerReader: &worklet.Reader{}, itemSearch: &worklet.Searcher{}}, nil, true},
+			&native{built: onOurs(true, false, false)}, nil, true},
 		{"a data node on Jira with Doclet",
-			&native{pageReader: &doclet.Reader{}, itemSearch: &worklet.Searcher{}}, nil, false},
-		{"a node without data on Worklet", nil, &remoteNative{tracker: true}, true},
+			&native{built: onOurs(false, true, false)}, nil, false},
+		{"a node without data on Worklet", nil, &remoteNative{built: onOurs(true, false, false)}, true},
 		{"a node without data on Jira with Doclet",
-			nil, &remoteNative{wiki: true}, false},
+			nil, &remoteNative{built: onOurs(false, true, false)}, false},
 		{"a node running no native runtime", nil, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

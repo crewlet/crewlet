@@ -1,6 +1,9 @@
 package notify
 
-import "context"
+import (
+	"context"
+	"maps"
+)
 
 // FollowReasons is the vocabulary a follow is held in, for the case that
 // holds each word to what a follow record keeps.
@@ -41,3 +44,18 @@ const (
 	ReplayPoll  = replayPoll
 	ReplayRetry = replayRetry
 )
+
+// Identities is every mapping in a namespace, external id to handle, and
+// ExternalID the id kept for a seat there: the two directions of the identity
+// map, for the cases that hold them to being exact inverses.
+func (r *Registry) Identities(namespace string) map[string]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return maps.Clone(r.external[namespace])
+}
+
+func (r *Registry) ExternalID(namespace, handle string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.reverse[namespace][handle]
+}

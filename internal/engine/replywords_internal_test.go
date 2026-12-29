@@ -87,7 +87,7 @@ func TestAReplyIsLabelledAsItsTriggerLabelsTheMessage(t *testing.T) {
 		{Name: "Ana Lima", DeclaredHandle: "ana", Kind: org.KindHuman},
 	}}
 	o.Normalize()
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	if err := reg.Register(lounge, "u-ana", "ana"); err != nil {
 		t.Fatal(err)
 	}

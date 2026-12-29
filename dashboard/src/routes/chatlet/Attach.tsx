@@ -12,7 +12,7 @@
  *
  * THE MESSAGE'S LINKS ARE WHAT ITS WORDS LINK TO THAT A ROOM PREVIEWS
  * ([previewLinks]): this dashboard's records, as whole addresses on it, and
- * pull requests on github.com, read from the body when it is sent, so a link
+ * changes at the company's code hosts, read from the body when it is sent, so a link
  * the person deleted before sending is not sent, and one they wrote or pasted
  * by hand is.
  *
@@ -35,8 +35,11 @@ import { FileTextGlyph, LayersGlyph, SquareKanbanGlyph } from "@crewlethq/icons/
 import { artifactPath, resolve } from "~/app/routes.ts";
 import { href } from "~/app/router.tsx";
 import { MAX_MESSAGE_LINKS } from "~/contract/chat.ts";
+import type { LinkHost } from "~/contract/integrations.ts";
 import { PAGE_ADDRESS_PREFIX } from "~/contract/links.ts";
+import { addressOf } from "~/lib/addressPath.ts";
 import { appRoute } from "~/lib/appRoute.ts";
+import { changeAt } from "~/lib/codeHosts.ts";
 import { linkTargets } from "~/lib/markdown.ts";
 import { taskKeyHint, useProjectKeys } from "~/lib/projectKeys.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -100,33 +103,31 @@ export function recordLink(hit: AttachHit): string {
 const RECORD_SCREENS: ReadonlySet<string> = new Set(["item", "page", "artifact"]);
 
 /**
- * A pull request on github.com, exactly as the room's preview read takes one
- * (`https://github.com/{owner}/{repo}/pull/{n}`, nothing after the number):
- * an owner is a GitHub login, a repository a GitHub name.
- */
-const PULL_REQUEST = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/pull\/[1-9]\d*$/;
-
-/**
  * The links `body` names that a room previews, as the message's links: each of
  * this dashboard's records as a whole address of its page, rebuilt from its
- * path, and each pull request on github.com as written; once each, in the
- * order written, and no more than a message carries ([MAX_MESSAGE_LINKS]).
+ * path, and each change at a code host of the company's as written (`hosts`);
+ * once each, in the order written, and no more than a message carries
+ * ([MAX_MESSAGE_LINKS]).
  */
-export function previewLinks(body: string): string[] {
-  const out = new Set<string>();
+export function previewLinks(body: string, hosts: readonly LinkHost[]): string[] {
+  // By what each is of: two pages of one change are one preview.
+  const out = new Map<string, string>();
   for (const target of linkTargets(body)) {
     if (out.size === MAX_MESSAGE_LINKS) break;
-    if (PULL_REQUEST.test(target)) {
-      out.add(target);
+    const url = addressOf(target);
+    const change = url && changeAt(url, hosts);
+    if (change) {
+      if (!out.has(change)) out.set(change, target);
       continue;
     }
     const page = appRoute(target);
     if (page === null) continue;
     const where = resolve(page.path);
     if (!where.resolved || !RECORD_SCREENS.has(where.screen)) continue;
-    out.add(new URL(page.canonical, location.href).href);
+    const record = new URL(page.canonical, location.href).href;
+    out.set(record, record);
   }
-  return [...out];
+  return [...out.values()];
 }
 
 export function AttachDialog({
