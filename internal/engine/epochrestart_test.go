@@ -137,27 +137,47 @@ func TestAnAnswerToARunParkedBeforeAGracefulRestartIsRecordedAfterIt(t *testing.
 	}
 }
 
-// AN UPGRADE OWNS THE RUNS ITS PREDECESSOR'S COUNTER STAMPED. A node that ran a
-// build whose counter lived in its process left runs stamped with epochs the
-// persistent counter never minted, and an operator who deletes the epochs
-// bucket leaves the same: rows above an empty counter. The boot floors each
-// seat's counter at the highest epoch its runs carry, so the seat's first
-// claim already outranks them, with no repair by hand.
-func TestAnUpgradeOwnsTheRunsItsPredecessorsCounterStamped(t *testing.T) {
+// clockAhead is how far the clock ran ahead that numbered a case's run, so the
+// time alone gives no number above the run's.
+const clockAhead = 2 * time.Hour
+
+// loseTheCounter removes every record of the epochs bucket back runs on.
+func loseTheCounter(t *testing.T, back *engine.Backends) {
+	t.Helper()
+	js, err := back.API().Client(back.Conn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := js.Stream(t.Context(), "KV_crewlet_epochs")
+	if err != nil {
+		t.Fatalf("find the epochs bucket: %v", err)
+	}
+	if err := stream.Purge(t.Context()); err != nil {
+		t.Fatalf("lose the epochs bucket's records: %v", err)
+	}
+}
+
+// A SEAT OWNS THE RUNS THAT A CLOCK AHEAD NUMBERED, WITH THE COUNTER'S RECORD
+// LOST. A token is the time, which is below such a run's until that time has
+// come: only the runs still say how far the counter was. The boot floors each
+// seat's counter at the highest epoch its runs carry, so the seat's first claim
+// outranks them, with no repair by hand.
+//
+// Mutation: start without [floorSeatEpochs].
+func TestASeatOwnsTheRunsAClockAheadNumberedOnceTheCounterIsLost(t *testing.T) {
 	t.Parallel()
 	r := newRestartRig(t)
 
-	// Stamped at 2 by a counter this deployment's bucket never held, as the
-	// live runs were: no claim is made on this boot, so the bucket knows
-	// nothing of the seat.
 	first := r.boot(t)
-	run, old := r.parkUnder(t, sandbox.Fence{Owner: "node-0/old-build", Epoch: 2})
+	before := r.claim(t, first, "node-0/first")
+	run, old := r.parkUnder(t, sandbox.Fence{Owner: before.Owner,
+		Epoch: before.Epoch + clockAhead.Milliseconds()})
 	old.coordinator.Stop()
+	r.release(t, first, before)
+	loseTheCounter(t, first)
 	first.Close(context.WithoutCancel(t.Context()))
 
-	if after := r.answeredAfter(t, run); after.Epoch <= 2 {
-		t.Errorf("the first claim over runs at epoch 2 minted %d, want one above it", after.Epoch)
-	}
+	r.answeredAfter(t, run)
 }
 
 // ONE RUN RECORD NOTHING CAN READ STOPS NEITHER THE BOOT NOR THE SEAT. The
@@ -169,15 +189,14 @@ func TestAnUnreadableRunRecordStopsNeitherTheBootNorTheSeat(t *testing.T) {
 	t.Parallel()
 	r := newRestartRig(t)
 	first := r.boot(t)
-	run, old := r.parkUnder(t, sandbox.Fence{Owner: "node-0/old-build", Epoch: 2})
+	// Ahead of the time, so that only the floor brings the seat above it.
+	run, old := r.parkUnder(t, sandbox.Fence{Owner: "node-0/first",
+		Epoch: time.Now().Add(clockAhead).UnixMilli()})
 	old.coordinator.Stop()
 	if _, err := first.Fleet.CreateSandboxRun(t.Context(), "t-garbled", []byte("{not json"), nil); err != nil {
 		t.Fatalf("CreateSandboxRun: %v", err)
 	}
 	first.Close(context.WithoutCancel(t.Context()))
 
-	if after := r.answeredAfter(t, run); after.Epoch <= 2 {
-		t.Errorf("the first claim beside an unreadable record minted %d, want one above "+
-			"the readable run's 2", after.Epoch)
-	}
+	r.answeredAfter(t, run)
 }

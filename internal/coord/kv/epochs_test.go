@@ -222,21 +222,23 @@ func TestAFloorRaisesTheCounterAndNeverLowersIt(t *testing.T) {
 		t.Fatalf("OpenEpochs: %v", err)
 	}
 	const seat = "seat:a"
+	// Ahead of the time, which would be above every floor by itself otherwise.
+	ahead := time.Now().Add(time.Hour).UnixMilli()
 	for _, step := range []struct {
 		floor  int64
 		raised bool
 	}{
-		{floor: 5, raised: true},  // a resource the counter never minted for
-		{floor: 3, raised: false}, // below: never lowered
-		{floor: 5, raised: false}, // at: nothing to do
-		{floor: 7, raised: true},  // above: lifted
+		{floor: ahead + 5, raised: true},  // a resource the counter never minted for
+		{floor: ahead + 3, raised: false}, // below: never lowered
+		{floor: ahead + 5, raised: false}, // at: nothing to do
+		{floor: ahead + 7, raised: true},  // above: lifted
 	} {
 		raised, err := counter.Floor(t.Context(), seat, step.floor)
 		if err != nil || raised != step.raised {
 			t.Fatalf("Floor(%d) = %v, %v; want %v", step.floor, raised, err, step.raised)
 		}
 	}
-	if next, err := counter.Next(t.Context(), seat); err != nil || next <= 7 {
-		t.Fatalf("Next after a floor of 7 = %d, %v; want one above it", next, err)
+	if next, err := counter.Next(t.Context(), seat); err != nil || next != ahead+8 {
+		t.Fatalf("Next after a floor of %d = %d, %v; want one above it", ahead+7, next, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats-server/v2/server"
@@ -35,7 +36,8 @@ func TestALeafBootsBesideRunsAtTheirBound(t *testing.T) {
 	t.Parallel()
 	across := kvtest.SlowLeaf(t, standingLinkRate)
 	member := sandbox.NewCoordStore(across.Member, unmeasuredFleet)
-	seat, epoch := uuid.New(), int64(41)
+	// Ahead of the time, so that only the floor brings the next epoch above it.
+	seat, epoch := uuid.New(), time.Now().Add(2*time.Hour).UnixMilli()
 	for i := range 3 {
 		turn := fmt.Sprintf("t%d", i+1)
 		row := fmt.Sprintf(`{"turn_id":%q,"agent_id":%q,"agent_handle":"swe","status":"running",`+
