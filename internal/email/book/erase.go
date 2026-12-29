@@ -86,7 +86,11 @@ func (d *decision) goesOn(r *Row) bool {
 
 // forget takes the numbers of an agent out of the book.
 func (d *decision) forget(agent string) error {
-	for _, name := range []string{CounterReceived, CounterReceivedNew, CounterSent, CounterSentNew, CounterFirst} {
+	names := []string{CounterFirst}
+	for _, s := range Shares() {
+		names = append(names, s.Named(CounterReceived), s.Named(CounterSent))
+	}
+	for _, name := range names {
 		c := counter{scopeOf(agent), name}
 		counts, err := d.of(c)
 		if err != nil {
@@ -105,7 +109,8 @@ func (d *decision) forget(agent string) error {
 }
 
 // Used is how much of each limit is used up that a company sets, in the windows that are
-// open now: the whole company's first, the space for files at its end, then each agent's.
+// open now: the whole company's first, the space for files at its end, then each agent's. Behind
+// every limit there are the shares of it.
 func Used(v View, l Limits) ([]email.Used, error) {
 	d, err := decide(v, l, "")
 	if err != nil {
@@ -115,54 +120,47 @@ func Used(v View, l Limits) ([]email.Used, error) {
 	if err != nil {
 		return nil, err
 	}
+	held, err := v.Held()
+	if err != nil {
+		return nil, err
+	}
 	var out []email.Used
-	add := func(agent string, received, sent coord.Caps) error {
-		all, held, err := d.v.Held(agent)
-		if err != nil {
-			return err
-		}
-		if agent == "" {
-			held = all
-		}
-		for _, k := range []struct {
-			name string
-			caps coord.Caps
-			held int
-			sent bool
-		}{{CounterReceived, received, 0, false}, {CounterReceivedNew, halves(received), 0, false},
-			{CounterSent, sent, held.All, true}, {CounterSentNew, halves(sent), held.New, true}} {
-			t, err := d.tally(counter{scopeOf(agent), k.name})
-			if err != nil {
-				return err
-			}
-			usage := t.Usage(scopeOf(agent), l.Windows)
-			for _, p := range period.Periods {
-				if ceiling, capped := k.caps[p]; capped {
-					in, room := usage.In(p), l.fits(k.name, t, k.held, coord.Caps{p: ceiling})
-					out = append(out, email.Used{Agent: agent, Counter: k.name, Period: string(p), Used: in.Used, Held: k.held,
-						Ceiling: ceiling, Until: in.Window.End, May: room.May, Opens: room.Until,
-						Slow: slow && agent == "" && k.sent && p == period.Day})
+	add := func(agent string, received, sent coord.Caps, held []Places) error {
+		for _, b := range []budget{{counter: counter{name: CounterReceived}, caps: received},
+			{counter: counter{name: CounterSent}, caps: sent, held: held}} {
+			for _, s := range Shares() {
+				name, places := s.Named(b.name), s.among(b.held)
+				t, err := d.tally(counter{scopeOf(agent), name})
+				if err != nil {
+					return err
+				}
+				usage := t.Usage(scopeOf(agent), l.Windows)
+				for _, p := range period.Periods {
+					if ceiling, capped := s.Caps(b.caps)[p]; capped {
+						in, room := usage.In(p), l.fits(name, t, places, coord.Caps{p: ceiling})
+						out = append(out, email.Used{Agent: agent, Counter: name, Period: string(p), Used: in.Used, Held: places,
+							Ceiling: ceiling, Until: in.Window.End, May: room.May, Opens: room.Until,
+							Slow: slow && agent == "" && b.name == CounterSent && p == period.Day})
+					}
 				}
 			}
 		}
 		return nil
 	}
-	if err := add("", l.Received, sent); err != nil {
+	if err := add("", l.Received, sent, held); err != nil {
 		return nil, err
 	}
-	for _, k := range []struct {
-		name    string
-		ceiling int64
-	}{{CounterBytes, l.Space}, {CounterBytesNew, l.Space / 2}} {
-		total, err := d.total(counter{coord.OrgScope, k.name})
+	for _, s := range Shares() {
+		name, ceiling := s.Named(CounterBytes), s.Of(l.Space)
+		total, err := d.total(counter{coord.OrgScope, name})
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, email.Used{Counter: k.name, Used: int(total), Ceiling: int(k.ceiling), May: stores(k.name, total+1, k.ceiling).May})
+		out = append(out, email.Used{Counter: name, Used: int(total), Ceiling: int(ceiling), May: stores(name, total+1, ceiling).May})
 	}
 	for _, agent := range l.Agents() {
 		received, sent := l.Agent(agent)
-		if err := add(agent, received, sent); err != nil {
+		if err := add(agent, received, sent, heldBy(held, agent)); err != nil {
 			return nil, err
 		}
 	}

@@ -120,9 +120,9 @@ const (
 	EmailSystemStoppedWindow = 24 * time.Hour
 
 	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
-	// emails may be used, or of the half that new writers have, before an operator
-	// is told: four fifths, as of the bucket ([ObjectsHeadroomAlarmFraction]),
-	// since what makes room is the same.
+	// emails may be used, or of the part of it that some of those who write have
+	// ([EmailSpace]), before an operator is told: four fifths, as of the bucket
+	// ([ObjectsHeadroomAlarmFraction]), since what makes room is the same.
 	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
 
 	// EmailNotTakenAlarm is for how long nobody may reach the agents by email
@@ -428,6 +428,13 @@ const (
 	KindNodeRemovalWaits Kind = "node_removal_waits"
 )
 
+// EmailSpace is how many bytes the files of some agents' emails take, and how many they may.
+// Whose says in words of whom they are, for whoever has only a part of the room.
+type EmailSpace struct {
+	Whose           string
+	Bytes, MaxBytes int64
+}
+
 // Reading is everything an alarm evaluation looks at, gathered once per tick.
 //
 // One struct, not a callback per condition: the table is evaluated together on
@@ -645,15 +652,14 @@ type Reading struct {
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
 
-	// EmailSpaceBytes is how many bytes the files of all emails take,
-	// EmailSpaceNewBytes those of new writers among them, and EmailSpaceMaxBytes
-	// what all may, new writers half of it. ...LargestBytes is what the largest
-	// takes and ...LargestOf the agent it is of, unless that has left. As the
-	// collector's duty holder last read them: zero on every other node and while
-	// the company's agents have no email.
-	EmailSpaceBytes, EmailSpaceNewBytes, EmailSpaceMaxBytes int64
-	EmailSpaceLargestBytes                                  int64
-	EmailSpaceLargestOf                                     string
+	// EmailSpace is how much room the files of agents' emails take: all of them
+	// first, and then those of each who have a part of the room together.
+	// ...LargestBytes is what the largest takes and ...LargestOf the agent it is
+	// of, unless that has left. As the collector's duty holder last read them:
+	// nothing on every other node and while the company's agents have no email.
+	EmailSpace             []EmailSpace
+	EmailSpaceLargestBytes int64
+	EmailSpaceLargestOf    string
 
 	// EmailLockOpen is what a process got past that opens emails on this mail
 	// server, and on which Linux, empty where every one is locked in.
@@ -2034,18 +2040,24 @@ var table = []rule{
 		person: "Once it is full, whoever writes to an agent has to try again later. " +
 			"Give file storage more room.",
 		fires: func(r Reading) (string, bool) {
-			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
-			detail := fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
-				"writers %s of their half; the largest takes %s", BytesSaid(r.EmailSpaceBytes),
-				BytesSaid(r.EmailSpaceMaxBytes), BytesSaid(r.EmailSpaceNewBytes), BytesSaid(r.EmailSpaceLargestBytes))
+			detail, full := "", false
+			for i, s := range r.EmailSpace {
+				of := "the files of agents' emails take %s of the %s they may"
+				if i > 0 {
+					of = ", those of " + s.Whose + " %s of %s"
+				}
+				detail += fmt.Sprintf(of, BytesSaid(s.Bytes), BytesSaid(s.MaxBytes))
+				full = full || s.MaxBytes > 0 && float64(s.Bytes) >= EmailSpaceAlarmFraction*float64(s.MaxBytes)
+			}
+			detail += "; the largest takes " + BytesSaid(r.EmailSpaceLargestBytes)
 			if r.EmailSpaceLargestOf != "" {
 				detail += " and is an email of " + r.EmailSpaceLargestOf
 			}
-			return detail, r.EmailSpaceMaxBytes > 0 &&
-				(float64(r.EmailSpaceBytes) >= used || float64(r.EmailSpaceNewBytes) >= used/2)
+			return detail, full
 		},
 		remedy: "Once the room is full every new email is answered with \"try again later\", and an agent " +
-			"cannot save an answer; past their half, new writers are. The room is a fifth of the file " +
+			"cannot save an answer. Where outsiders have used up their part of it, or writers no agent has " +
+			"answered yet theirs, that is so for them alone. The room is a fifth of the file " +
 			"store. Give that more with `crewlet fleet set store.objects.nats_max_bytes=<size>`, while the " +
 			"company works, or have whatever runs the engine raise the company's `max_storage_bytes` " +
 			"where that is less. On an S3-compatible " +

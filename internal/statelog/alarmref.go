@@ -229,8 +229,9 @@ var alarmMeaning = map[Kind]string{
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
 	KindEmailSpaceNearLimit: "The files of agents' emails take four fifths of the room they " +
-		"have, or those of new writers four fifths of their half. Raised by the node that holds " +
-		"the object collector's duty, while the company's agents have email.",
+		"have, or those of outsiders, or of writers no agent has answered yet, four fifths of the " +
+		"part of it that they have. Raised by the node that holds the object collector's duty, " +
+		"while the company's agents have email.",
 	KindEmailSystemStopped: "A rule or the check stopped an email of a system or a site that the " +
 		"company listed, within the last " + spoken(EmailSystemStoppedWindow) + ". Raised by the node " +
 		"that holds the object collector's duty, while the settings list a system or a site.",

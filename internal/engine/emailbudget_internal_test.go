@@ -114,12 +114,12 @@ func (b *askedBook) takes(t *testing.T, from string, bySPF bool, to ...string) e
 // WHOEVER RUNS THE COMPANY SEES WHAT IS LEFT OF EACH BUDGET, received and sent apart and window by
 // window: of the company's, of one that an agent has for itself, and of any other agent's that is
 // nearly used up, since that agent takes nothing more soon. What is kept for answers still to come
-// is not left. What one more email hears is said of the whole and of the new writers' half, with a
-// date only where one is known. A budget names the setting it stands at, and the slow start of a young
-// domain none.
+// is not left. What one more email hears is said of the whole, of the outsiders' part and of the new
+// writers', with a date only where one is known. A budget names the setting it stands at, and the slow
+// start of a young domain none.
 //
 // Mutation: show every agent, or none without a budget of its own; count what is kept as left; have
-// the half hear what the whole does, or a date where only answers still to come fill a budget; or name
+// a part hear what the whole does, or a date where only answers still to come fill a budget; or name
 // a setting for the slow start.
 func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 	t.Parallel()
@@ -136,7 +136,7 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// What each line says: used and kept of the limit, then of the new writers' half.
+		// What each line says: used and kept of the limit, then of the outsiders' part and the new writers'.
 		room := func(r EmailRoom) string {
 			said := fmt.Sprintf("%d+%d of %d, %d left, %s, %s", r.Used, r.Held, r.Limit, r.Left, r.State, r.May)
 			if !r.Until.IsZero() {
@@ -146,18 +146,25 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 		}
 		var got []string
 		for _, b := range state.Budgets {
-			got = append(got, fmt.Sprintf("%s %s a %s: %s; new %s; at %s", cmp.Or(b.Agent, "all"), b.Counts, b.Period, room(b.EmailRoom),
-				room(b.New), cmp.Or(b.Setting, "none")))
+			said := fmt.Sprintf("%s %s a %s: %s", cmp.Or(b.Agent, "all"), b.Counts, b.Period, room(b.EmailRoom))
+			for _, its := range b.Shares {
+				said += fmt.Sprintf("; %s %s", its.Of, room(its.EmailRoom))
+			}
+			got = append(got, said+"; at "+cmp.Or(b.Setting, "none"))
 			if want := period.At(b.Period, time.Now().UTC(), time.UTC).End; !b.ResetsAt.Equal(want) {
 				t.Errorf("%s starts anew at %s, want %s", got[len(got)-1], b.ResetsAt, want)
 			}
 		}
 		want := []string{
-			"all received a day: 2+0 of 4, 2 left, ok, yes; new 2+0 of 2, 0 left, refusing, later until 2000-01-02; at email.budget.received.day",
-			"all received a month: 2+0 of 100, 98 left, ok, yes; new 2+0 of 50, 48 left, ok, yes; at email.budget.received.month",
-			"all sent a day: 0+2 of 50, 48 left, ok, yes; new 0+2 of 25, 23 left, ok, yes; at none",
-			"all sent a week: 0+2 of 4, 2 left, ok, yes; new 0+2 of 2, 0 left, refusing, later; at email.budget.sent.week",
-			"maya sent a day: 0+1 of 5, 4 left, ok, yes; new 0+1 of 3, 2 left, ok, yes; at email_budget.sent.day",
+			"all received a day: 2+0 of 4, 2 left, ok, yes; outsiders 2+0 of 3, 1 left, ok, yes; " +
+				"new 2+0 of 2, 0 left, refusing, later until 2000-01-02; at email.budget.received.day",
+			"all received a month: 2+0 of 100, 98 left, ok, yes; outsiders 2+0 of 75, 73 left, ok, yes; " +
+				"new 2+0 of 50, 48 left, ok, yes; at email.budget.received.month",
+			"all sent a day: 0+2 of 50, 48 left, ok, yes; outsiders 0+2 of 38, 36 left, ok, yes; new 0+2 of 25, 23 left, ok, yes; at none",
+			"all sent a week: 0+2 of 4, 2 left, ok, yes; outsiders 0+2 of 3, 1 left, ok, yes; " +
+				"new 0+2 of 2, 0 left, refusing, later; at email.budget.sent.week",
+			"maya sent a day: 0+1 of 5, 4 left, ok, yes; outsiders 0+1 of 4, 3 left, ok, yes; " +
+				"new 0+1 of 3, 2 left, ok, yes; at email_budget.sent.day",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("the budgets are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -173,8 +180,8 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i := slices.IndexFunc(budgets, func(b EmailBudget) bool { return b.Agent == "ben" }); i < 0 ||
-			budgets[i].Setting != "email.seat_budget.received.day" || budgets[i].New.Left != 0 {
-			t.Errorf("ben's budget, whose half for new writers is used up, isn't shown: %+v", budgets)
+			budgets[i].Setting != "email.seat_budget.received.day" || budgets[i].Shares[1].Left != 0 {
+			t.Errorf("ben's budget, whose part for new writers is used up, isn't shown: %+v", budgets)
 		}
 	})
 }
@@ -183,7 +190,8 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 // the notice that administrators get goes by this state. One that every agent has is shown from nine
 // tenths on, before its agent takes nothing more.
 //
-// Mutation: go by what is used up alone, or show a budget only once nothing is left of it.
+// Mutation: go by what is used up alone, show a budget only once nothing is left of it, or say that a
+// part of it has more left than the whole.
 func TestWhatIsKeptForAnswersFillsABudget(t *testing.T) {
 	t.Parallel()
 	c := emailCompany(t, budgetedDoc)
@@ -200,16 +208,27 @@ func TestWhatIsKeptForAnswersFillsABudget(t *testing.T) {
 		{10, 0, types.BudgetRefusing, true},
 		{9, 4, types.BudgetRefusing, true}, // as after the limit was lowered
 	} {
-		of := func(agent, counter string, used, held int) email.Used {
-			return email.Used{Agent: agent, Counter: counter, Period: string(period.Day), Used: used, Held: held, Ceiling: 10}
+		var used []email.Used
+		for _, agent := range []string{"", "ben"} {
+			for _, share := range book.Shares() { // outsiders have nothing of what is used up
+				u := email.Used{Agent: agent, Counter: share.Named(book.CounterSent), Period: string(period.Day), Ceiling: 10}
+				if share == book.ShareAll {
+					u.Used, u.Held = tc.used, tc.held
+				}
+				used = append(used, u)
+			}
 		}
-		got := emailBudgets(c.Config, []email.Used{of("", book.CounterSent, tc.used, tc.held), of("", book.CounterSentNew, 0, 0),
-			of("ben", book.CounterSent, tc.used, tc.held), of("ben", book.CounterSentNew, 0, 0)})
+		got := emailBudgets(c.Config, used)
 		if len(got) == 0 || got[0].Agent != "" || got[0].State != tc.state || got[0].Left != max(0, 10-tc.used-tc.held) {
 			t.Errorf("of 10 with %d used up and %d kept the company is shown %+v, want it %s", tc.used, tc.held, got, tc.state)
 		}
 		if shown := len(got) == 2 && got[1].Agent == "ben" && got[1].State == tc.state; shown != tc.shown || len(got) > 2 {
 			t.Errorf("of 10 with %d used up and %d kept ben's is shown: %t, want %t", tc.used, tc.held, shown, tc.shown)
+		}
+		for _, its := range got[0].Shares {
+			if its.Left != got[0].Left {
+				t.Errorf("of 10 with %d left %s are said to have %d", got[0].Left, its.Of.Whose(), its.Left)
+			}
 		}
 	}
 }

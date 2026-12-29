@@ -102,7 +102,7 @@ func TestAnEmailIsDecidedAboutWithoutItsText(t *testing.T) {
 	if !strings.Contains(want[1], string(email.StateAccepted)) || strings.Contains(want[2], string(email.StateAccepted)) ||
 		want[3] != string(email.WordFine) || want[4] != "" ||
 		!strings.Contains(want[6], fmt.Sprint(2*len("Hello")+len("Dear Tom"+"answer him"+"To: Tom"+"read_page"+"Prices"))) ||
-		!strings.Contains(want[7], book.LimitSpaceNew) {
+		!strings.Contains(want[7], book.ShareNew.Named(book.LimitSpace)) {
 		t.Errorf("the premise: %s", strings.Join(want, "\n"))
 	}
 }

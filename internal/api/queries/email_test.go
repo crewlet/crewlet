@@ -143,11 +143,12 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 	_, wire = ask(emailOf{Enabled: true, WayIn: seen, Budgets: []engine.EmailBudget{{Agent: "maya", Counts: "sent", Period: "day", ResetsAt: at,
 		EmailRoom: engine.EmailRoom{Used: 3, Held: 1, Limit: 5, Left: 1, State: "ok", May: "yes"},
-		New:       engine.EmailRoom{Used: 3, Limit: 3, State: "refusing", May: "later", Until: at}, Setting: "email_budget.sent.day"}}})
+		Shares:    []engine.EmailShare{{Of: "new", EmailRoom: engine.EmailRoom{Used: 3, Limit: 3, State: "refusing", May: "later", Until: at}}},
+		Setting:   "email_budget.sent.day"}}})
 	if want := []any{map[string]any{"agent": "maya", "counts": "sent", "period": "day", "resets_at": "2026-12-27T09:00:00Z",
 		"used": 3.0, "held": 1.0, "limit": 5.0, "left": 1.0, "state": "ok", "may": "yes",
-		"new": map[string]any{"used": 3.0, "held": 0.0, "limit": 3.0, "left": 0.0, "state": "refusing", "may": "later",
-			"until": "2026-12-27T09:00:00Z"},
+		"shares": []any{map[string]any{"of": "new", "used": 3.0, "held": 0.0, "limit": 3.0, "left": 0.0, "state": "refusing", "may": "later",
+			"until": "2026-12-27T09:00:00Z"}},
 		"setting": "email_budget.sent.day"}}; !reflect.DeepEqual(wire["budgets"], want) {
 		t.Errorf("the budgets are answered as %v, want %v", wire["budgets"], want)
 	}

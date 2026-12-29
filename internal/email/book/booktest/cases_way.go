@@ -55,7 +55,7 @@ var wayCases = []suiteCase{
 	{"AnEmailFromAnOldDomainNeverLeaves", anEmailFromAnOldDomainNeverLeaves},
 }
 
-var tom, eve = outsider("tom@customer.example"), outsider("eve@other.example")
+var tom, tim, eve = outsider("tom@customer.example"), outsider("tim@customer.example"), outsider("eve@other.example")
 
 // An email of the writer's joins the thread of the one it names, whichever of the two that
 // is: his own, or our answer to it.

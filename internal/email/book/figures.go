@@ -121,9 +121,14 @@ const (
 	// in a loop leaves the others the rest.
 	fromOutsider = 5
 	fromKnown    = 100
-	// fromUnknownDomain is for everybody at a domain that nobody of the company has had to
-	// do with, where somebody can make as many addresses as he likes.
+	// fromUnknownDomain is for all outsiders of one domain together whom no agent has answered,
+	// since whoever has a domain can make as many addresses there as he likes.
 	fromUnknownDomain = 10
+	// domainPart is the part of the company's day that those of one domain have together who were
+	// answered: a fifth, and never less than the new ones have. Of the 200 emails that a company
+	// receives in a day where it sets no budget (internal/config) that is 40, the days of eight
+	// people, and one firm leaves most of what all outsiders have ([shares]) to the others.
+	domainPart = 5
 	// answersInThread is for one outsider: as many as he may write emails.
 	answersInThread = fromOutsider
 	// firstByAgent and firstByCompany are the emails to outsiders who did not write first.
@@ -148,13 +153,13 @@ const (
 	slowTop   = 1000
 )
 
-// New writers wake an agent newWakes at a time, and one that was handed newWakesFor ago is
-// no longer counted. An inbox with more than 64 waiting wakes is held for colleagues too
-// (internal/queue/aside.go), and strangers must not be what fills it. Nobody has measured
-// the two.
+// Outsiders of one domain wake an agent wakesAtOnce at a time, and so do all new writers ([crowds]).
+// One that was handed wakesFor ago is no longer counted. An inbox with more than 64 waiting wakes is
+// held for colleagues too (internal/queue/aside.go), and neither strangers nor one firm must be what
+// fills it. Nobody has measured the two.
 const (
-	newWakes    = 3
-	newWakesFor = time.Hour
+	wakesAtOnce = 3
+	wakesFor    = time.Hour
 )
 
 // How much of what somebody else wrote a row keeps.

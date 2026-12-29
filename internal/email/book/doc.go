@@ -93,13 +93,20 @@
 // more, nor does their server's no to a second copy. Its news is for whoever asked for the email, and
 // starts a turn in the session that holds what the receiver wrote: the receiver is not to bring it about.
 //
-// # New writers
+// # Outsiders, and new writers
 //
-// AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can
-// write, and with as many addresses as he likes, so what new writers use together has a
-// ceiling of its own: half of what may be received, half of the places for an answer, half of
-// the space, three wakes at a time for an agent. The company's own people, the systems and sites
-// it listed and whoever was answered before have the rest.
+// NO OUTSIDER GETS THE LAST OF ANYTHING. Everybody can write, and with as many addresses as he
+// likes, so what new writers use together has a ceiling of its own: half of what may be received,
+// of what may be sent with the places for an answer, and of the space. An answer changes that for
+// whoever got it. But an agent gives it by itself, and nobody at the company knows to whom: so all
+// outsiders together have three quarters, and the last one is for the company's own people, for the
+// systems and sites it listed and for what an agent writes to somebody first. One table says who
+// has how much of every limit, and which emails count in it (shares.go).
+//
+// ONE DOMAIN IS NOT ALL THE OTHERS EITHER. Whoever has one makes a new address for each email, so an
+// answer makes nobody known but whoever got it: the outsiders there share a limit for a day, those
+// whom an agent has answered and the new ones each their own, new ones are shut out together, and all
+// of them wake an agent three at a time. At a mail service each writer stands for himself.
 //
 // # Threads
 //

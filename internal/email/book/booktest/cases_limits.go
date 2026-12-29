@@ -138,8 +138,8 @@ func newWritersLeaveTheRest(w *world) {
 	w.answered(known)
 	w.newDayKeeping()
 	for name, set := range map[string]func(){
-		book.LimitNew:      func() { w.set(func(l *book.Limits) { l.Received = day(5) }); w.seat("maya", caps{}) },
-		book.LimitAgentNew: func() { w.set(func(l *book.Limits) { l.Received = nil }); w.seat("maya", caps{received: day(5)}) },
+		ofNew(book.LimitReceived):      func() { w.set(func(l *book.Limits) { l.Received = day(5) }); w.seat("maya", caps{}) },
+		ofNew(book.LimitAgentReceived): func() { w.set(func(l *book.Limits) { l.Received = nil }); w.seat("maya", caps{received: day(5)}) },
 	} {
 		set()
 		for i := range 3 {
@@ -172,7 +172,7 @@ func newWritersLeaveTheRest(w *world) {
 		return a
 	}
 	w.accepted(w.take(fine(large(stranger(5)))))
-	if s := w.look(large(stranger(6))); s.Room.May != email.MayLater || s.Room.Limit != book.LimitSpaceNew {
+	if s := w.look(large(stranger(6))); s.Room.May != email.MayLater || s.Room.Limit != ofNew(book.LimitSpace) {
 		w.Errorf("strangers would fill more than half of the space: %s", words(s))
 	}
 	w.accepted(w.take(fine(large(person("ada")))))
@@ -183,7 +183,7 @@ func newWritersLeaveTheRest(w *world) {
 	if u := w.used("", book.CounterBytes, ""); u.Used < before+90_000 || u.Ceiling != 100_000 {
 		w.Errorf("the space: %+v", u)
 	}
-	if u := w.used("", book.CounterBytesNew, ""); u.Used < 30_000 || u.Used > 31_000 || u.Ceiling != 50_000 {
+	if u := w.used("", ofNew(book.CounterBytes), ""); u.Used < 30_000 || u.Used > 31_000 || u.Ceiling != 50_000 {
 		w.Errorf("the strangers' half of the space: %+v", u)
 	}
 	// An email that nobody waits for is not saved then, and can be written again later.
@@ -211,7 +211,7 @@ func aFileTakesItsRoomOnce(w *world) {
 	a.Size, a.Original = 45_001, strings.NewReader(strings.Repeat("x", 45_001))
 	whole := int(a.Size) + len(a.Copy)
 	w.accepted(w.take(fine(a)))
-	for _, counter := range []string{book.CounterBytes, book.CounterBytesNew} {
+	for _, counter := range []string{book.CounterBytes, ofNew(book.CounterBytes)} {
 		if used := w.used("", counter, "").Used; used < whole || used > whole+len(a.To) {
 			w.Errorf("%s: a file of %d bytes that ten agents have takes %d", counter, whole, used)
 		}
@@ -240,19 +240,19 @@ func newWritersLeaveRoomForAnswers(w *world) {
 			w.Errorf("one more stranger for %s: %s, want %s", agent, words(s), limit)
 		}
 	}
-	full("maya", book.LimitAgentSentNew)
+	full("maya", ofNew(book.LimitAgentSent))
 	for range 3 {
 		theirs = append(theirs, w.taken(stranger(), "ben"))
 	}
-	full("ben", book.LimitSentNew)
-	if u := w.used("", book.CounterSentNew, "day"); u.Used != 0 || u.Held != 5 || u.Ceiling != 5 {
+	full("ben", ofNew(book.LimitSent))
+	if u := w.used("", ofNew(book.CounterSent), "day"); u.Used != 0 || u.Held != 5 || u.Ceiling != 5 {
 		w.Errorf("the strangers' half: %+v", u)
 	}
 	// An answer to one of them uses up the place it had, and gives it to no other.
 	w.answered(theirs[0])
 	w.answered(theirs[4])
-	full("ben", book.LimitSentNew)
-	if u := w.used("", book.CounterSentNew, "day"); u.Used != 2 || u.Held != 3 {
+	full("ben", ofNew(book.LimitSent))
+	if u := w.used("", ofNew(book.CounterSent), "day"); u.Used != 2 || u.Held != 3 {
 		w.Errorf("the strangers' half after two answers: %+v", u)
 	}
 	// The other half is everybody else's.
@@ -314,9 +314,8 @@ func threeStoppedEmailsShutAWriterOut(w *world) {
 	}
 	shut := func(from email.Party) email.Room { return w.look(w.mail(from, "maya")).Room }
 
-	// Somebody at a domain that an agent has answered is shut out alone.
+	// Tim is new at a domain where an agent has answered Tom, which makes nobody known but Tom.
 	w.answered(w.taken(tom, "ben"))
-	tim := outsider("tim@customer.example")
 	first := w.mail(tim, "maya")
 	w.take(says(first, email.WordSpam))
 	for range 3 { // one email, brought to three agents and brought again
@@ -332,9 +331,9 @@ func threeStoppedEmailsShutAWriterOut(w *world) {
 	w.pass(27 * 24 * time.Hour)
 	stop(outsider("tim+news@customer.example"))
 	until := w.time().Add(7 * 24 * time.Hour)
-	for _, from := range []email.Party{tim, outsider("TIM+x@customer.example")} {
+	for _, from := range []email.Party{tim, outsider("TIM+x@customer.example"), outsider("ann@customer.example")} {
 		if r := shut(from); r.May != email.MayNo || r.Limit != book.LimitShutOut || !r.Until.Equal(until) {
-			w.Errorf("after three within 30 days: %+v", r)
+			w.Errorf("%s after three of Tim's within 30 days: %+v", from.Address.Local(), r)
 		}
 	}
 	if r := shut(tom); r.May != email.MayYes {
@@ -349,7 +348,7 @@ func threeStoppedEmailsShutAWriterOut(w *world) {
 		w.Errorf("after seven days: %+v", r)
 	}
 
-	// At a domain that nobody knows it is the whole domain: its owner can make a new
+	// At a domain that nobody knows it is everybody new there: its owner can make a new
 	// address for each email.
 	for i := range 3 {
 		stop(outsider(fmt.Sprintf("n%d@spam.example", i)))
@@ -372,19 +371,20 @@ func threeStoppedEmailsShutAWriterOut(w *world) {
 		}
 	}
 
-	// Tim was shut out alone, at a domain that somebody knew. It stays so when nobody does
+	// Kim was shut out alone, at a domain that somebody knew. It stays so when nobody does
 	// any longer.
+	kim := outsider("kim@bills.example")
 	for range 3 {
-		stop(tim)
+		stop(kim)
 	}
-	if _, err := w.book.Delete(w.Context(), email.Filter{Address: tom.Address}); err != nil {
+	if _, err := w.book.Delete(w.Context(), email.Filter{Address: system("bills").Address}); err != nil {
 		w.Fatal(err)
 	}
-	if r := shut(tim); r.May != email.MayNo {
-		w.Errorf("three more of Tim's: %+v", r)
+	if r := shut(kim); r.May != email.MayNo {
+		w.Errorf("three of Kim's: %+v", r)
 	}
-	if r := shut(outsider("ann@customer.example")); r.May != email.MayYes {
-		w.Errorf("Ann pays for Tim: %+v", r)
+	if r := shut(outsider("ann@bills.example")); r.May != email.MayYes {
+		w.Errorf("Ann pays for Kim: %+v", r)
 	}
 
 	// Whoever hangs up before he hears no has been judged as well.
@@ -572,7 +572,7 @@ func onlyWhoWeWroteToAnswers(w *world) {
 	}{
 		"whom we wrote to":               {tom, ours, true},
 		"the same with another plus tag": {outsider("tom+x@customer.example"), ours, true},
-		"somebody else there":            {outsider("tim@customer.example"), ours, false},
+		"somebody else there":            {tim, ours, false},
 		"somebody it was forwarded to":   {eve, ours, false},
 		"nothing of ours":                {tom, email.Message{MessageID: "x@customer.example"}, false},
 	} {
@@ -644,7 +644,7 @@ func aNewDomainStartsWithFifty(w *world) {
 	// WHOSE CEILING IT IS has to be known: no setting raises the domain's.
 	isSlow := func(want bool) {
 		w.Helper()
-		for _, u := range []email.Used{w.used("", book.CounterSent, "day"), w.used("", book.CounterSentNew, "day")} {
+		for _, u := range []email.Used{w.used("", book.CounterSent, "day"), w.used("", ofNew(book.CounterSent), "day")} {
 			if u.Slow != want {
 				w.Errorf("a ceiling of %d is the domain's: %t, want %t", u.Ceiling, u.Slow, want)
 			}
@@ -1068,12 +1068,12 @@ func aBudgetSaysWhatTheNextEmailHears(w *world) {
 			opens   time.Time
 		}{
 			{caps{received: day(4)}, book.CounterReceived, period.Day, bob, email.MayYes, time.Time{}},
-			{caps{received: day(4)}, book.CounterReceivedNew, period.Day, stranger, email.MayLater, midnight},
+			{caps{received: day(4)}, ofNew(book.CounterReceived), period.Day, stranger, email.MayLater, midnight},
 			{caps{received: day(3)}, book.CounterReceived, period.Day, bob, email.MayLater, midnight},
 			{caps{received: month(3)}, book.CounterReceived, period.Month, bob, email.MayNo, january},
 			{caps{sent: day(4)}, book.CounterSent, period.Day, bob, email.MayYes, time.Time{}},
 			{caps{sent: month(3)}, book.CounterSent, period.Month, bob, email.MayLater, time.Time{}},
-			{caps{sent: month(4)}, book.CounterSentNew, period.Month, stranger, email.MayLater, time.Time{}},
+			{caps{sent: month(4)}, ofNew(book.CounterSent), period.Month, stranger, email.MayLater, time.Time{}},
 			{caps{sent: day(1)}, book.CounterSent, period.Day, bob, email.MayLater, midnight},
 			{caps{sent: month(1)}, book.CounterSent, period.Month, bob, email.MayNo, january},
 		} {

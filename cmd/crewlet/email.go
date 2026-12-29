@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -147,9 +148,10 @@ type emailBudget struct {
 	Held     int       `json:"held"`
 	Limit    int       `json:"limit"`
 	Left     int       `json:"left"`
-	New      struct {
-		Left int `json:"left"`
-	} `json:"new"`
+	Shares   []struct {
+		Of   book.Share `json:"of"`
+		Left int        `json:"left"`
+	} `json:"shares"`
 	Setting string `json:"setting"`
 }
 
@@ -356,14 +358,19 @@ func renderBudgets(w io.Writer, s emailStanding) {
 		return
 	}
 	table, slow := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0), false
-	fmt.Fprintln(table, "BUDGET\tUSED\tKEPT\tLIMIT\tLEFT\tFOR NEW WRITERS\tSTARTS ANEW")
+	fmt.Fprintln(table, "BUDGET\tUSED\tKEPT\tLIMIT\tLEFT\tFOR OUTSIDERS\tFOR NEW WRITERS\tSTARTS ANEW")
 	for _, b := range s.Budgets {
-		fmt.Fprintf(table, "%s, %s a %s\t%d\t%d\t%d\t%d\t%d\t%s\n", cmp.Or(printed(b.Agent), "the company"), printed(b.Counts),
-			printed(b.Period), b.Used, b.Held, b.Limit, b.Left, b.New.Left, stampOrDash(b.ResetsAt))
+		left := map[book.Share]int{}
+		for _, share := range b.Shares {
+			left[share.Of] = share.Left
+		}
+		fmt.Fprintf(table, "%s, %s a %s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", cmp.Or(printed(b.Agent), "the company"), printed(b.Counts),
+			printed(b.Period), b.Used, b.Held, b.Limit, b.Left, left[book.ShareOutsiders], left[book.ShareNew], stampOrDash(b.ResetsAt))
 		slow = slow || b.Setting == ""
 	}
 	_ = table.Flush()
-	fmt.Fprintln(w, "KEPT is for answers still to come. Writers whom no agent has answered yet have half of each budget.")
+	fmt.Fprintln(w, "KEPT is for answers still to come. Outsiders have three quarters of each budget together, and those of them "+
+		"whom no agent has answered yet half.")
 	if slow {
 		fmt.Fprintln(w, "The company's limit for a day is low because its mail domain is new. It rises by itself after every "+
 			"three days on which it sends, and no setting raises it.")

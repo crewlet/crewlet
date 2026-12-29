@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/module"
@@ -458,8 +459,8 @@ func (s Sources) moduleNotices(now time.Time) []notice.Notice {
 	return notice.FromModules(all, now)
 }
 
-// emailNotices is the notice of each email budget with nothing left, for everybody or for new writers
-// alone; false where the company's emails cannot be read.
+// emailNotices is the notice of each email budget with nothing left, for everybody or for a share of
+// those who write alone; false where the company's emails cannot be read.
 func (s Sources) emailNotices(ctx context.Context) ([]notice.Notice, bool) {
 	if s.Email == nil {
 		return nil, true
@@ -473,10 +474,12 @@ func (s Sources) emailNotices(ctx context.Context) ([]notice.Notice, bool) {
 	for _, b := range budgets {
 		of := notice.SpentEmail{Agent: b.Agent, Received: b.Counts == book.CounterReceived, Period: b.Period,
 			Ends: b.ResetsAt, Limit: b.Limit, Setting: b.Setting}
+		// THE LARGEST THAT IS USED UP SAYS IT, since nobody in a smaller one gets in then either.
+		i := slices.IndexFunc(b.Shares, func(its engine.EmailShare) bool { return its.State == types.BudgetRefusing })
 		switch {
 		case b.State == types.BudgetRefusing:
-		case b.New.State == types.BudgetRefusing:
-			of.Half = b.New.Limit
+		case i >= 0:
+			of.Share, of.Part = b.Shares[i].Of, b.Shares[i].Limit
 		default:
 			continue
 		}

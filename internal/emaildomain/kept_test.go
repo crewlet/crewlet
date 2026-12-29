@@ -94,7 +94,8 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	over("those before the stopped one", monday.Add(time.Minute), 9, true)
 	agents("with three emails", "maya")
 	size := func(a email.Arrival) int64 { return a.Size + int64(len(a.Copy)) }
-	if s, err := log.Space(t.Context()); err != nil || s.All <= s.New || s.New != size(stranger) ||
+	if s, err := log.Space(t.Context()); err != nil || s.Used[book.ShareAll] <= size(stranger) ||
+		s.Used[book.ShareOutsiders] != size(stranger) || s.Used[book.ShareNew] != size(stranger) ||
 		s.Largest != max(size(arrival(t, 1)), size(stranger), draftSize) || s.LargestOf != "maya" {
 		t.Errorf("of their files it says %+v, %v", s, err)
 	}
@@ -104,7 +105,8 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	}
 	over("after everything was erased", end, 9, false)
 	agents("with its numbers alone", "maya")
-	if s, err := log.Space(t.Context()); err != nil || s != (emaildomain.Space{}) {
+	if s, err := log.Space(t.Context()); err != nil || s.Used[book.ShareAll] != 0 || s.Used[book.ShareOutsiders] != 0 ||
+		s.Used[book.ShareNew] != 0 || s.Largest != 0 || s.LargestOf != "" {
 		t.Errorf("of no files it says %+v, %v", s, err)
 	}
 	if _, err := n.Delete(t.Context(), email.Filter{Agent: "maya"}); err != nil {

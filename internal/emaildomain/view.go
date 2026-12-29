@@ -119,15 +119,24 @@ func (v *view) Due(s book.Span) ([]book.Row, error) {
 	return v.query(selectRows+dueRows, micros(s.After), micros(s.Until), states, atMost(s.Most), s.Skip)
 }
 
-const heldRows = `SELECT COUNT(*), COALESCE(SUM(new), 0), COALESCE(SUM(agent_key = ?), 0), COALESCE(SUM(agent_key = ? AND new), 0)
-	FROM email_messages INDEXED BY email_messages_held_idx WHERE answer_by != 0`
+const heldRows = `SELECT agent_key, new, who, COUNT(*) FROM email_messages INDEXED BY email_messages_held_idx
+	WHERE answer_by != 0 GROUP BY agent_key, new, who`
 
-// Held is the places that are held: all of them, and those of one agent.
-func (v *view) Held(agent string) (company, its book.Places, err error) {
-	if err := v.tx.QueryRowContext(v.ctx, heldRows, agent, agent).Scan(&company.All, &company.New, &its.All, &its.New); err != nil {
-		return book.Places{}, book.Places{}, fmt.Errorf("emaildomain: count the places held: %w", err)
+// Held is the places that are held, by agent and by who wrote.
+func (v *view) Held() (held []book.Places, err error) {
+	rows, err := v.tx.QueryContext(v.ctx, heldRows)
+	if err != nil {
+		return nil, fmt.Errorf("emaildomain: count the places held: %w", err)
 	}
-	return company, its, nil
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var p book.Places
+		if err := rows.Scan(&p.Agent, &p.New, &p.Who, &p.Count); err != nil {
+			return nil, fmt.Errorf("emaildomain: count the places held: %w", err)
+		}
+		held = append(held, p)
+	}
+	return held, rows.Err()
 }
 
 const countRows = `SELECT period, label, used FROM email_counts WHERE scope = ? AND counter = ? ORDER BY period`

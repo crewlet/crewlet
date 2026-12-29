@@ -36,7 +36,10 @@ func (h *history) watch() {
 			changed = true
 			if !was && m.Kind == email.KindSentence {
 				sentence = m
-				h.went[h.today()]++
+				h.goesOut(m)
+			}
+			if m.State == email.StateHanded && old.State != m.State && m.Party.Who == email.WhoOutsider {
+				h.had[m.ID] = h.time()
 			}
 			most := working[m.State]
 			switch m.State {
@@ -102,18 +105,27 @@ func (h *history) watch() {
 	h.everyLimitHolds(all)
 }
 
-// everyLimitHolds is what is true of the numbers after each step: no budget is passed, what
-// went out is what was counted, and nobody has more emails taken in a day than he may write.
+// everyLimitHolds is what is true of the numbers after each step: no budget is passed, a quarter of
+// each is left by outsiders and half by new writers, what went out is what was counted, and nobody has
+// more emails taken in a day than he may write.
 func (h *history) everyLimitHolds(all []email.Message) {
 	used, err := h.book.Used(h.Context())
 	h.mine(err, "used")
+	limits := map[string]int{}
 	for _, u := range used {
+		limits[u.Agent+" "+u.Period+" "+u.Counter] = u.Ceiling
+	}
+	for _, u := range used {
+		whole := book.Whole(u.Counter)
+		limit, quarters := limits[u.Agent+" "+u.Period+" "+whole], map[string]int{whole: 4, ofOutsiders(whole): 3, ofNew(whole): 2}[u.Counter]
 		switch {
-		case u.Counter == book.CounterBytes || u.Counter == book.CounterBytesNew:
-		case u.Used+u.Held > u.Ceiling:
-			h.breaks("of %d emails %s a day %d are used up and %d held", u.Ceiling, u.Counter, u.Used, u.Held)
+		case whole == book.CounterBytes:
+		case 4*(u.Used+u.Held) >= quarters*limit+4: // a part of one is a whole one
+			h.breaks("of %d emails %s a day %d are used up and %d held as %s", limit, whole, u.Used, u.Held, u.Counter)
 		case u.Agent == "" && u.Counter == book.CounterSent && u.Used != h.went[h.today()]:
 			h.breaks("%d emails went out today, and %d count", h.went[h.today()], u.Used)
+		case u.Agent == "" && u.Counter == ofOutsiders(book.CounterSent) && u.Used != h.outs[h.today()]:
+			h.breaks("%d emails went to outsiders today who had written, and %d count", h.outs[h.today()], u.Used)
 		}
 	}
 	today := map[string]map[string]bool{} // of a writer, the subjects: an email to two agents is two rows
@@ -129,6 +141,30 @@ func (h *history) everyLimitHolds(all []email.Message) {
 		}
 		if today[writer][m.Subject] = true; len(today[writer]) > 5 {
 			h.breaks("more than five emails of one outsider are taken in a day")
+		}
+	}
+}
+
+// fewWake holds what can be handed now, with what each agent first had within the hour, to three
+// emails from one domain.
+func (h *history) fewWake(due []email.Message) {
+	if h.wrong {
+		return // and nobody can tell when anything was handed
+	}
+	of := func(m email.Message) string { return m.Agent + " " + m.Party.Address.Domain() }
+	inHand := map[string]int{}
+	for id, at := range h.had {
+		//fixedwait:stated the clock of the book, which the history sets
+		if m, there := h.find(id); there && m.State == email.StateHanded && h.time().Sub(at) < time.Hour {
+			inHand[of(m)]++
+		}
+	}
+	for _, m := range due {
+		if m.State != email.StateAccepted || m.Party.Who != email.WhoOutsider || m.Late {
+			continue
+		}
+		if inHand[of(m)]++; inHand[of(m)] > 3 {
+			h.breaks("%s can be woken with a fourth email from one domain", m.Agent)
 		}
 	}
 }
@@ -249,7 +285,9 @@ func (h *history) worksAll() (any bool) {
 	for lane := range lanes {
 		r := h.ripe(lane, 0)
 		r.Most = 20
-		for _, m := range h.due(r) {
+		due := h.due(r)
+		h.fewWake(due)
+		for _, m := range due {
 			any = true
 			for j := h.work(0, m); j != nil; {
 				h.call("", uuid.Nil)

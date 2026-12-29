@@ -653,11 +653,13 @@ func (m mailing) notSaved(ctx context.Context, s email.Standing) (tools.Result, 
 // and until when.
 func overTheLimit(what string, s email.Standing) tools.Result {
 	why := "a limit of the company's email is used up"
-	switch s.Room.Limit {
+	switch book.Whole(s.Room.Limit) {
 	case book.LimitThread:
 		why = "this conversation has had as many answers today as one gets in a day"
-	case book.LimitSpace, book.LimitSpaceNew:
-		why = "the company has no space left for emails"
+	case book.LimitSpace:
+		if why = "the company has no space left for emails"; s.Room.Limit != book.LimitSpace {
+			why += " with people outside it"
+		}
 	}
 	if !s.Room.Until.IsZero() {
 		why += ", until " + spokenTime(s.Room.Until)

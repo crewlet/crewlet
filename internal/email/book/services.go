@@ -7,23 +7,44 @@ import (
 
 // MailService is whether anybody can get an address at domain, as at Gmail. Two customers
 // of one have no more to do with each other than two strangers, so nobody is known by such
-// a domain, nothing is counted for all of it, and it is never shut out.
+// a domain.
 //
-// domain is the one that somebody registered. The list is closed and kept by hand. One that
-// is missing in it is taken for the domain of one owner, so its customers share a limit
-// until an agent has answered the first of them.
-func MailService(domain string) bool { return services()[domain] }
+// domain is the one that somebody registered. The lists are closed and kept by hand. One that
+// is missing in them is taken for the domain of one owner, so its customers share what its
+// outsiders may send in a day.
+func MailService(domain string) bool { return services()[domain] || handsOut(domain) }
 
-var services = sync.OnceValue(func() map[string]bool {
+// handsOut is whether domain is of a service that gives one customer as many addresses as he likes,
+// each of which leads elsewhere.
+func handsOut(domain string) bool { return aliases()[domain] }
+
+// countsTogether is whether all outsiders at domain count as one crowd. AT A MAIL SERVICE NOBODY DOES,
+// where an address is all that one customer has and the domain is everybody's. Where a service hands
+// them out by the dozen an address says no more than one at a domain of the writer's own does, though
+// others are there too: so what holds for a domain holds for all of it.
+func countsTogether(domain string) bool { return !services()[domain] }
+
+var (
+	services = sync.OnceValue(func() map[string]bool { return setOf(serviceNames) })
+	aliases  = sync.OnceValue(func() map[string]bool { return setOf(aliasNames) })
+)
+
+func setOf(names string) map[string]bool {
 	set := map[string]bool{}
-	for _, name := range strings.Fields(serviceNames) {
+	for _, name := range strings.Fields(names) {
 		set[name] = true
 	}
 	return set
-})
+}
 
-// serviceNames are the large mail services of the world, those of internet providers that
-// give each customer an address, and those that hand out addresses which lead elsewhere.
+// aliasNames are the services that hand out addresses: those of DuckDuckGo, Firefox Relay, Proton
+// Pass, SimpleLogin and addy.io.
+const aliasNames = `
+duck.com mozmail.com passmail.net passinbox.com simplelogin.com slmail.me addy.io anonaddy.com anonaddy.me
+`
+
+// serviceNames are the large mail services of the world, and those of internet providers that
+// give each customer an address.
 const serviceNames = `
 gmail.com googlemail.com icloud.com me.com mac.com appleid.com aol.com aim.com aol.co.uk aol.de aol.fr
 outlook.com outlook.at outlook.be outlook.cl outlook.co.id outlook.co.il outlook.co.th outlook.com.ar outlook.com.au
@@ -43,7 +64,6 @@ yahoo.gr yahoo.ie yahoo.in yahoo.it yahoo.nl yahoo.no yahoo.pl yahoo.ro yahoo.se
 proton.me protonmail.com protonmail.ch pm.me tuta.com tuta.io tutamail.com tutanota.com tutanota.de keemail.me
 mailbox.org posteo.de posteo.net fastmail.com fastmail.fm hey.com hushmail.com mailfence.com runbox.com startmail.com
 zoho.com zoho.eu zohomail.com zohomail.eu mail.com email.com post.com usa.com europe.com consultant.com engineer.com
-duck.com mozmail.com passmail.net passinbox.com simplelogin.com slmail.me addy.io anonaddy.com anonaddy.me
 gmx.net gmx.de gmx.at gmx.ch gmx.com gmx.eu gmx.fr gmx.info web.de email.de t-online.de freenet.de arcor.de
 online.de vodafone.de kabelmail.de unity-mail.de a1.net aon.at chello.at bluewin.ch hispeed.ch sunrise.ch
 orange.fr wanadoo.fr free.fr laposte.net sfr.fr neuf.fr bbox.fr numericable.fr club-internet.fr aliceadsl.fr

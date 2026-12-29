@@ -144,7 +144,9 @@ type history struct {
 	texts map[string]text // of the words in an email of ours
 	taken map[uuid.UUID]*taken
 	ours  map[uuid.UUID]*sent
-	went  map[string]int // of a day, how many emails of ours went out for the first time
+	went  map[string]int          // of a day, how many emails of ours went out for the first time
+	outs  map[string]int          // and how many of them went to an outsider who had written
+	had   map[uuid.UUID]time.Time // when an agent first had an outsider's email
 
 	before map[uuid.UUID]email.Message // the book before the last step
 	verb   book.Verb                   // that the last step called, on the email at
@@ -225,7 +227,8 @@ type run struct {
 func newHistory(w *world) *history {
 	h := &history{world: w, on: true, paused: map[string]bool{}, removed: map[string]time.Time{},
 		worked: map[string]bool{}, runs: map[string]*run{}, texts: map[string]text{}, taken: map[uuid.UUID]*taken{},
-		ours: map[uuid.UUID]*sent{}, went: map[string]int{}, before: map[uuid.UUID]email.Message{}}
+		ours: map[uuid.UUID]*sent{}, went: map[string]int{}, outs: map[string]int{}, had: map[uuid.UUID]time.Time{},
+		before: map[uuid.UUID]email.Message{}}
 	// So few that a history reaches them, and enough that new writers have a thread or two in
 	// their half.
 	w.set(func(l *book.Limits) { l.Received, l.Sent = day(14), day(12) })
@@ -342,7 +345,7 @@ func (h *history) dies(server int) {
 
 // letter has somebody write.
 func (h *history) letter(a, b int) *letter {
-	from := []email.Party{tom, tom, tom, eve, person("ada"), system("bills")}[a%6]
+	from := []email.Party{tom, tom, tim, eve, person("ada"), system("bills")}[a%6]
 	if from.Who.Program() && b%2 == 1 {
 		from = site("shop.example")
 	}
@@ -539,7 +542,9 @@ func (h *history) look(server, lane, b int) bool {
 	if !h.on {
 		return false
 	}
-	due := slices.DeleteFunc(h.due(h.ripe(lane, server)), func(m email.Message) bool {
+	due := h.due(h.ripe(lane, server))
+	h.fewWake(due)
+	due = slices.DeleteFunc(due, func(m email.Message) bool {
 		return slices.ContainsFunc(h.hands[server], func(j *job) bool { return j.id == m.ID })
 	})
 	if len(due) == 0 {
@@ -715,7 +720,7 @@ func (h *history) claim(server int, m email.Message, by string) bool {
 	}
 	if claimed.Tries == 1 {
 		if m.Kind != email.KindSentence { // which counts where it is written
-			h.went[h.today()]++
+			h.goesOut(m)
 		}
 		for _, id := range h.sentRow(m.ID).given {
 			if k := h.taken[id]; k != nil {
@@ -808,6 +813,14 @@ func (h *history) arrives(m email.Message, words text) {
 		}
 	}
 	h.tell("a copy of a %s arrives", kindOf(m))
+}
+
+// goesOut counts an email of ours in its day.
+func (h *history) goesOut(m email.Message) {
+	h.went[h.today()]++
+	if m.Party.Who == email.WhoOutsider && m.Kind != email.KindFirst {
+		h.outs[h.today()]++
+	}
 }
 
 // today is the day by the clock of the book.

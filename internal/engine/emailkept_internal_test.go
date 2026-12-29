@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/configplane"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/maintenance"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -432,19 +434,20 @@ func TestTheAlarmAboutTheRoomSpeaksOfNow(t *testing.T) {
 	duty := &collectorDuty{}
 	e.sampleEmailSpace(t.Context(), duty)
 	counted := duty.email
-	if counted.All == 0 || counted.may == 0 {
+	says := func(want emailSpaceTaken) bool { return reflect.DeepEqual(duty.email, want) }
+	if counted.Used[book.ShareAll] == 0 || counted.may == 0 {
 		t.Fatalf("the premise: with an email the count says %+v", counted)
 	}
 	ended, end := context.WithCancel(t.Context())
 	end()
-	if e.sampleEmailSpace(ended, duty); duty.email != counted {
+	if e.sampleEmailSpace(ended, duty); !says(counted) {
 		t.Errorf("a count that failed says %+v, want what was counted last, %+v", duty.email, counted)
 	}
 	duty.email = counted
-	if duty.settle(false, errors.New("the store is away")); duty.email != counted {
+	if duty.settle(false, errors.New("the store is away")); !says(counted) {
 		t.Errorf("a server that may still have the duty says %+v, want %+v", duty.email, counted)
 	}
-	if duty.settle(false, nil); duty.email != (emailSpaceTaken{}) {
+	if duty.settle(false, nil); !says(emailSpaceTaken{}) {
 		t.Errorf("a server that has given the duty away still says %+v", duty.email)
 	}
 	duty.email = counted
@@ -452,7 +455,7 @@ func TestTheAlarmAboutTheRoomSpeaksOfNow(t *testing.T) {
 	if status, stages, err := e.Apply(t.Context(), off, time.Now()); err != nil || status != configplane.StatusOK {
 		t.Fatalf("turn email off: %s, %v, %v", status, stages, err)
 	}
-	if e.sampleEmailSpace(t.Context(), duty); duty.email != (emailSpaceTaken{}) {
+	if e.sampleEmailSpace(t.Context(), duty); !says(emailSpaceTaken{}) {
 		t.Errorf("a company without email is said to need the room %+v", duty.email)
 	}
 }

@@ -104,22 +104,18 @@ func (v view) Due(s book.Span) ([]book.Row, error) {
 	return rows[:min(s.Most, len(rows))], nil
 }
 
-func (v view) Held(agent string) (company, its book.Places, err error) {
+func (v view) Held() (held []book.Places, err error) {
+	alike := map[book.Places]int{}
 	for _, r := range v.rows {
-		if !r.Holds() {
-			continue
-		}
-		places := []*book.Places{&company}
-		if r.Keys.Agent == agent {
-			places = append(places, &its)
-		}
-		for _, p := range places {
-			if p.All++; r.New {
-				p.New++
-			}
+		if r.Holds() {
+			alike[book.Places{Agent: r.Keys.Agent, New: r.New, Who: r.Party.Who}]++
 		}
 	}
-	return company, its, nil
+	for p, n := range alike {
+		p.Count = n
+		held = append(held, p)
+	}
+	return held, nil
 }
 
 func (v view) Counts(scope, name string) ([]book.Count, error) {

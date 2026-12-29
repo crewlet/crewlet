@@ -53,7 +53,7 @@ const (
 )
 
 // Due is what can be worked now, the longest due first. It leaves out what r says can take
-// nothing at the moment, and what a new writer sent to an agent that has enough of those;
+// nothing at the moment, and what an outsider sent to an agent that has enough of his kind;
 // never an email whose writer has waited too long, since its sentence needs neither. What r
 // has begun is left out before anything else, that one too: a step that failed would else be
 // due again at once, ahead of all the others.
@@ -70,7 +70,7 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	for _, b := range r.Begun {
 		begun[b.ID] = b
 	}
-	ripe := &ripe{decision: d, Ripe: r, domains: domains, begun: begun, inHand: map[string]int{}, taken: map[string]bool{}}
+	ripe := &ripe{decision: d, Ripe: r, domains: domains, begun: begun, inHand: map[string]map[string]int{}, taken: map[string]bool{}}
 	var out []email.Message
 	for _, s := range l.spans(r.States) {
 		s.Most = pageSize
@@ -124,8 +124,8 @@ type ripe struct {
 	email.Ripe
 	domains map[string]bool // that can take nothing now
 	begun   map[uuid.UUID]email.Begun
-	inHand  map[string]int  // of an agent, the emails of new writers that it was handed
-	taken   map[string]bool // of a domain, whether it has taken an email of ours
+	inHand  map[string]map[string]int // of an agent, how many emails of each of the [crowds] it was handed
+	taken   map[string]bool           // of a domain, whether it has taken an email of ours
 }
 
 // work is row as whoever works it is shown it, and whether that can be done now.
@@ -133,7 +133,7 @@ func (r *ripe) work(row Row) (m email.Message, can bool, err error) {
 	m = Show(r.l, row)
 	if b, begun := r.begun[row.ID]; begun && (b.UnderWay || b.State == row.State && b.Due.Equal(row.Due)) {
 		if !b.Failed {
-			_, err = r.wakes(row) // It is on its way to its agent, and takes its place there.
+			_, err = r.wakes(row, true) // It is on its way to its agent, and takes its place there.
 		}
 		return m, false, err
 	}
@@ -148,7 +148,7 @@ func (r *ripe) work(row Row) (m email.Message, can bool, err error) {
 			m.Late = r.l.undated(row)
 			return m, m.Late, nil
 		}
-		can, err = r.wakes(row)
+		can, err = r.wakes(row, false)
 		return m, can, err
 	}
 	if away || r.domains[row.Keys.Domain] {
@@ -183,33 +183,55 @@ func (r *ripe) took(domain string) (bool, error) {
 	return taken, nil
 }
 
-// wakes is whether its agent can be woken with row, which a new writer's may have to wait
-// for.
-func (r *ripe) wakes(row Row) (bool, error) {
-	if row.State != email.StateAccepted || !row.New {
+// wakes is whether its agent can be woken with row, which an outsider's may have to wait for. Where
+// it can, or has begun to be, row takes its place in each of its crowds.
+func (r *ripe) wakes(row Row, begun bool) (bool, error) {
+	its := crowds(row)
+	if row.State != email.StateAccepted || len(its) == 0 {
 		return true, nil
 	}
-	agent := row.Keys.Agent
-	n, asked := r.inHand[agent]
+	inHand, asked := r.inHand[row.Keys.Agent]
 	if !asked {
 		// One that is still handed has come within a day, and an hour is for the clocks.
-		rows, err := r.pick(Pick{Column: ColumnAgent, Key: agent, Since: r.l.Now.Add(-aheadOfTime),
-			States: []email.State{email.StateHanded}})
+		rows, err := r.pick(Pick{Column: ColumnAgent, Key: row.Keys.Agent, Since: r.l.Now.Add(-aheadOfTime),
+			States: []email.State{email.StateHanded}, Whos: []email.Who{email.WhoOutsider}})
 		if err != nil {
 			return false, err
 		}
+		inHand = map[string]int{}
 		for _, o := range rows {
-			if o.New && r.l.fresh(o.Handed, newWakesFor) {
-				n++
+			if r.l.fresh(o.Handed, wakesFor) {
+				for _, crowd := range crowds(o) {
+					inHand[crowd]++
+				}
 			}
 		}
+		r.inHand[row.Keys.Agent] = inHand
 	}
-	can := n < newWakes
-	if can {
-		n++
+	if !begun && slices.ContainsFunc(its, func(crowd string) bool { return inHand[crowd] >= wakesAtOnce }) {
+		return false, nil
 	}
-	r.inHand[agent] = n
-	return can, nil
+	for _, crowd := range its {
+		inHand[crowd]++
+	}
+	return true, nil
+}
+
+// crowds are those with whom the writer of r wakes an agent [wakesAtOnce] at a time: every outsider at
+// his domain, or himself alone at a mail service, and all new writers where he was one. The company's
+// people and what it listed are in none.
+func crowds(r Row) []string {
+	if r.Party.Who != email.WhoOutsider {
+		return nil
+	}
+	its := []string{r.Keys.Domain}
+	if !countsTogether(mailtext.Owner(r.Party.Address.Domain())) {
+		its[0] = r.Keys.Writer
+	}
+	if r.New {
+		its = append(its, "") // which is no key of a domain or of a writer
+	}
+	return its
 }
 
 // Claim takes the next step of an email that waits for its check or for its delivery, for a
@@ -387,7 +409,7 @@ func (d *decision) owed(in Row, given ...uuid.UUID) ([]Row, error) {
 // unpromised is whether there is room for an email that nobody waits for: beside every
 // place that is held for one somebody does.
 func (d *decision) unpromised(r Row) (email.Room, error) {
-	room, err := d.toSend(r.Keys.Agent, false)
+	room, err := d.toSend(r.Keys.Agent, SharesOf(r))
 	if err != nil || r.Kind != email.KindAnswer {
 		return room, err
 	}
@@ -429,7 +451,7 @@ func (d *decision) threadRoom(thread uuid.UUID, who email.Who, isToGo func(r Row
 // answers.
 func (d *decision) first(r *Row, promises []Row) error {
 	r.Sent, r.Reason = d.l.Now, ""
-	if err := d.sent(r.Keys.Agent, slices.ContainsFunc(promises, func(in Row) bool { return in.New })); err != nil {
+	if err := d.sent(r.Keys.Agent, SharesOf(slices.Concat(promises, []Row{*r})...)); err != nil {
 		return err
 	}
 	for _, in := range promises {
@@ -462,7 +484,7 @@ func (d *decision) sentence(in Row) error {
 	}, Sent: d.l.Now}
 	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.messageKey(in.Party, r.MessageID), Address: in.Keys.Address,
 		Writer: in.Keys.Writer, Domain: in.Keys.Domain}
-	if err := d.sent(r.Keys.Agent, in.New); err != nil {
+	if err := d.sent(r.Keys.Agent, SharesOf(in)); err != nil {
 		return err
 	}
 	return d.step(&r, email.StateWaiting)

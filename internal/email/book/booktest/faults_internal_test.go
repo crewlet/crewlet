@@ -40,11 +40,11 @@ func (v *failing) Due(s book.Span) ([]book.Row, error) {
 	return v.View.Due(s)
 }
 
-func (v *failing) Held(agent string) (company, its book.Places, err error) {
+func (v *failing) Held() ([]book.Places, error) {
 	if err := v.fails(); err != nil {
-		return company, its, err
+		return nil, err
 	}
-	return v.View.Held(agent)
+	return v.View.Held()
 }
 
 func (v *failing) Counts(scope, counter string) ([]book.Count, error) {

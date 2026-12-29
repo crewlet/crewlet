@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
@@ -154,12 +155,13 @@ func (e *Engine) testEmailRoom(ctx context.Context) coord.MailTest {
 	if err != nil {
 		return unread(err)
 	}
-	if taken.All >= may {
+	used := taken.Used[book.ShareAll]
+	if used >= may {
 		return refuses("The files of agents' emails take all of the %s that they may, a part of the company's file storage. Give that more "+
 			"room, or delete emails: docs/concepts/email.md says how.", inGiB(may, math.Floor))
 	}
 	return coord.MailTest{Answer: coord.MailYes, Said: fmt.Sprintf("There is room for emails on this server's disk, and in the company's "+
-		"file storage, where they take %s of the %s that they may.", inGiB(taken.All, math.Ceil), inGiB(may, math.Floor))}
+		"file storage, where they take %s of the %s that they may.", inGiB(used, math.Ceil), inGiB(may, math.Floor))}
 }
 
 // WHAT EMAIL MAY TAKE OF THE MEMORY is a line of the node's (internal/nodebudget, "Its agents' email"):

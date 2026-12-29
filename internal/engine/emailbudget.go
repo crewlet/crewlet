@@ -50,12 +50,19 @@ type EmailBudget struct {
 	Period   period.Period `json:"period"`
 	ResetsAt time.Time     `json:"resets_at"`
 	EmailRoom
-	// New is the half that writers no agent has answered yet have together.
-	New EmailRoom `json:"new"`
+	// Shares are the parts of it that some of those who write have together, the largest first.
+	Shares []EmailShare `json:"shares"`
 	// Setting is where the limit stands: below `email` in the settings, or `email_budget` in the
 	// agent's own role. It is empty for a mail domain that has only begun to send, whose limit
 	// rises by itself and is no setting.
 	Setting string `json:"setting,omitempty"`
+}
+
+// EmailShare is one of those parts: that of all outsiders, or of those of them whom no agent has
+// answered yet. No more is left of it than there is of the ones that it is a part of.
+type EmailShare struct {
+	Of book.Share `json:"of"`
+	EmailRoom
 }
 
 // EmailRoom is how much of one limit on emails is used up.
@@ -116,17 +123,25 @@ func emailBudgets(c *config.Company, used []email.Used) []EmailBudget {
 	for _, u := range used {
 		of[window{u.Agent, u.Counter, u.Period}] = u
 	}
-	halves := map[string]string{book.CounterReceived: book.CounterReceivedNew, book.CounterSent: book.CounterSentNew}
 	var out []EmailBudget
 	for _, u := range used {
-		half, budget := halves[u.Counter]
-		if !budget {
+		if u.Counter != book.CounterReceived && u.Counter != book.CounterSent {
 			continue
 		}
 		key, own := c.EmailBudgetKey(u.Agent, u.Counter)
 		b := EmailBudget{Agent: u.Agent, Counts: u.Counter, Period: period.Period(u.Period), ResetsAt: u.Until,
-			EmailRoom: newEmailRoom(u), New: newEmailRoom(of[window{u.Agent, half, u.Period}]), Setting: key + "." + u.Period}
-		if !own && b.State == types.BudgetOK && b.New.State == types.BudgetOK {
+			EmailRoom: newEmailRoom(u), Setting: key + "." + u.Period}
+		left, hasRoom := b.Left, b.State == types.BudgetOK
+		for _, share := range book.Shares() {
+			if share == book.ShareAll {
+				continue
+			}
+			its := EmailShare{Of: share, EmailRoom: newEmailRoom(of[window{u.Agent, share.Named(u.Counter), u.Period}])}
+			left, hasRoom = min(left, its.Left), hasRoom && its.State == types.BudgetOK
+			its.Left = left
+			b.Shares = append(b.Shares, its)
+		}
+		if !own && hasRoom {
 			continue
 		}
 		if u.Slow {

@@ -63,7 +63,7 @@ func theSameEmailIsOneRow(w *world) {
 		func() { w.hand(first.ID) },
 		func() { w.answered(w.message(first.ID)) },
 		func() {
-			for _, counter := range []string{book.CounterReceived, book.CounterReceivedNew} {
+			for _, counter := range []string{book.CounterReceived, ofNew(book.CounterReceived)} {
 				if u := w.used("", counter, "day"); u.Used != 2 {
 					w.Errorf("two emails count %d times as %s", u.Used, counter)
 				}
@@ -173,7 +173,7 @@ func whatIsAskedAnewCountsAnew(w *world) {
 			w.Fatalf("under its name %d it stands %s", i+1, words(s))
 		}
 	}
-	for _, counter := range []string{book.CounterReceived, book.CounterReceivedNew} {
+	for _, counter := range []string{book.CounterReceived, ofNew(book.CounterReceived)} {
 		if u := w.used("", counter, "day"); u.Used != 5 {
 			w.Errorf("five questions count %d times as %s", u.Used, counter)
 		}

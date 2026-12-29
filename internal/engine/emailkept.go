@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/trashreap"
@@ -149,6 +150,9 @@ type emailSpaceTaken struct {
 }
 
 func (s emailSpaceTaken) into(out *statelog.Reading) {
-	out.EmailSpaceBytes, out.EmailSpaceNewBytes, out.EmailSpaceMaxBytes = s.All, s.New, s.may
+	out.EmailSpace = nil
+	for _, share := range book.Shares() {
+		out.EmailSpace = append(out.EmailSpace, statelog.EmailSpace{Whose: share.Whose(), Bytes: s.Used[share], MaxBytes: share.Of(s.may)})
+	}
 	out.EmailSpaceLargestBytes, out.EmailSpaceLargestOf = s.Largest, s.LargestOf
 }

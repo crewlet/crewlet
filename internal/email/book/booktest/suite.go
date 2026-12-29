@@ -22,7 +22,7 @@ import (
 // holds each decision to what l says at that moment, its clock included.
 func Run(t *testing.T, open func(t *testing.T, l func() book.Limits) Book) {
 	t.Helper()
-	for _, c := range slices.Concat(wayCases, wordCases, answerCases, limitCases, keptCases) {
+	for _, c := range slices.Concat(wayCases, wordCases, answerCases, limitCases, shareCases, keptCases) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			c.run(newWorld(t, open))

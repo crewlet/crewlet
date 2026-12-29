@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
@@ -446,8 +447,9 @@ func TestNoRoomForAnEmailIsSaidAndShutsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken, err := rows.Space(t.Context())
-	if err != nil || taken.All == 0 {
-		t.Fatalf("the premise: one email takes %d bytes, %v", taken.All, err)
+	size := taken.Used[book.ShareAll]
+	if err != nil || size == 0 {
+		t.Fatalf("the premise: one email takes %d bytes, %v", size, err)
 	}
 	files := func(may int64) func() { return func() { may *= emailShare; holdStorageTo(t, e, &may) } }
 	disk := func(folder string) func() {
@@ -469,9 +471,9 @@ func TestNoRoomForAnEmailIsSaidAndShutsNothing(t *testing.T) {
 		answer coord.MailAnswer
 		says   string
 	}{
-		{"room for a byte more", files(taken.All + 1), coord.MailYes, "There is room"},
-		{"files that take all they may", files(taken.All), coord.MailNo, "take all of the"},
-		{"files with room again", files(taken.All + 1), coord.MailYes, "There is room"},
+		{"room for a byte more", files(size + 1), coord.MailYes, "There is room"},
+		{"files that take all they may", files(size), coord.MailNo, "take all of the"},
+		{"files with room again", files(size + 1), coord.MailYes, "There is room"},
 		{"a disk without room", disk("/proc"), coord.MailNo, "disk has no room"}, // which has none for anybody
 		{"a disk that can't be read", disk(filepath.Join(noFolder, "in it")), coord.MailCantTell, "can't be read"},
 	} {

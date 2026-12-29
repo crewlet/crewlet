@@ -159,7 +159,6 @@ type arriving struct {
 	named     []Row // the emails it names, the last one first
 	isNew     bool
 	isOurs    bool
-	strangers bool // nobody of the company knows anybody at the writer's domain
 	isCounted bool // this question counts for the company already, and need not again
 }
 
@@ -285,33 +284,36 @@ func (t *arriving) context() error {
 		return nil
 	}
 	answered, err := t.pick(Pick{Column: ColumnWriter, Key: writer, States: []email.State{email.StateAnswered}, Most: 1})
-	if err != nil {
-		return err
-	}
 	t.isNew = len(answered) == 0
-	known, err := t.knowsDomain()
-	t.strangers = !known
 	return err
 }
 
-// knowsDomain is whether anybody at the writer's domain is a person of the company, a listed
-// system or site, or somebody an agent has answered. At a mail service nobody is known by
-// the domain, which belongs to all its customers, so it never counts for one of them.
-func (t *arriving) knowsDomain() (bool, error) {
-	domain := mailtext.Owner(t.a.Writer.Address.Domain())
-	if MailService(domain) {
+// its are the shares of a limit that the email counts in.
+func (t *arriving) its() []Share {
+	return SharesOf(Row{Message: email.Message{Kind: t.a.Kind, Party: t.a.Writer}, New: t.isNew})
+}
+
+// domain is the one that the writer counts with, and whether everybody there counts together.
+func (t *arriving) domain() (name string, together bool) {
+	name = mailtext.Owner(t.a.Writer.Address.Domain())
+	return name, countsTogether(name)
+}
+
+// paysForDomain is whether the writer is shut out with everybody at his domain, since whoever has it
+// can make a new address for each email: he is new, and nobody there is a person of the company or a
+// listed system or site. AN ANSWER MAKES KNOWN WHOEVER GOT IT, AND NOBODY ELSE. An agent gives it by
+// itself, so it says nothing of who has the domain. And whoever got it pays for nobody there.
+func (t *arriving) paysForDomain() (bool, error) {
+	domain, together := t.domain()
+	if !t.isNew || !together {
+		return false, nil
+	}
+	if handsOut(domain) {
 		return true, nil
 	}
-	key := t.key(ColumnDomain, domain)
-	for _, p := range []Pick{
-		{Column: ColumnDomain, Key: key, States: []email.State{email.StateAnswered}, Most: 1},
-		{Column: ColumnDomain, Key: key, Whos: []email.Who{email.WhoPerson, email.WhoSystem, email.WhoSite}, Most: 1},
-	} {
-		if rows, err := t.pick(p); err != nil || len(rows) > 0 {
-			return true, err
-		}
-	}
-	return false, nil
+	known, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain),
+		Whos: []email.Who{email.WhoPerson, email.WhoSystem, email.WhoSite}, Most: 1})
+	return len(known) == 0, err
 }
 
 // undecided is the first agent for whom nobody has decided about the email yet.
@@ -553,7 +555,7 @@ func (t *arriving) uncounted(agent string) (whose []string) {
 
 // received is whether an email that counts has room in the budgets and in its writer's day.
 func (t *arriving) received(agent string) (email.Room, error) {
-	budgets, err := t.toReceive(t.uncounted(agent), t.isNew)
+	budgets, err := t.toReceive(t.uncounted(agent), t.its())
 	if err != nil {
 		return email.Room{}, err
 	}
@@ -575,7 +577,7 @@ func (t *arriving) count(r *Row) error {
 		return err
 	}
 	t.isCounted, r.Counted = true, t.l.Now
-	return t.add(CounterReceived, whose, t.isNew)
+	return t.add(CounterReceived, whose, t.its())
 }
 
 // answered is whether another agent has the email already and answers it.
@@ -669,7 +671,7 @@ func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
 // of the writer's day, and no budget counts it.
 func (t *arriving) hold(r Row) (email.Standing, error) {
 	r.Reason, r.Keys.Word = t.a.Rule, ""
-	store, err := t.toStore(t.size(), t.isNew)
+	store, err := t.toStore(t.size(), t.its())
 	if err != nil {
 		return email.Standing{}, err
 	}
@@ -798,7 +800,7 @@ func (t *arriving) lined() (bool, error) {
 	if err != nil || len(lines.Refusing(1, aDay(maxLines))) > 0 {
 		return false, err
 	}
-	return true, t.add(CounterLines, company, false)
+	return true, t.add(CounterLines, company, whole)
 }
 
 // ---- limits ---- //
@@ -812,7 +814,7 @@ func (t *arriving) room(agent string, word email.Word) (email.Room, error) {
 		return t.perDay()
 	}
 	judges := []func() (email.Room, error){
-		func() (email.Room, error) { return t.toStore(t.size(), t.isNew) },
+		func() (email.Room, error) { return t.toStore(t.size(), t.its()) },
 	}
 	copied := t.answered()
 	if word == "" {
@@ -822,7 +824,7 @@ func (t *arriving) room(agent string, word email.Word) (email.Room, error) {
 		judges = append(judges, func() (email.Room, error) { return t.received(agent) })
 	}
 	if !copied && t.owes() {
-		judges = append(judges, func() (email.Room, error) { return t.toSend(agent, t.isNew) },
+		judges = append(judges, func() (email.Room, error) { return t.toSend(agent, t.its()) },
 			func() (email.Room, error) { return t.inThread(agent) })
 	}
 	rooms := make([]email.Room, len(judges))
@@ -844,37 +846,50 @@ func (t *arriving) inThread(agent string) (email.Room, error) {
 	return t.threadRoom(t.named[i].Thread, t.a.Writer.Who, promised)
 }
 
-// perDay is whether the day of the writer, and that of everybody at a domain that nobody
-// knows, has room for this email. AN EMAIL IS ONE OF THE DAY on which a model was asked about
-// it, and of the day on which it was taken or refused, so a day that is full stays full
-// however often one is brought. Asked about under two names it is two.
+// perDay is whether the day of the writer has room for this email, and that of all outsiders like him
+// at his domain. AN EMAIL IS ONE OF THE DAY on which a model was asked about it, and of the day on
+// which it was taken or refused, so a day that is full stays full however often one is brought.
+// Asked about under two names it is two.
 func (t *arriving) perDay() (email.Room, error) {
-	full := func(c Column, text string, most int) (bool, error) {
-		rows, err := t.pick(Pick{Column: c, Key: t.key(c, text), Since: t.l.Windows[0].Start})
+	full := func(rows []Row, most int) bool {
 		today := map[[2]string]bool{{t.sameKey, t.wordKey}: true}
 		for _, r := range rows {
 			if !r.Out && t.speaks(r) && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
 				today[[2]string{r.Keys.Same, r.Keys.Word}] = true
 			}
 		}
-		return len(today) > most, err
+		return len(today) > most
 	}
-	most := fromKnown
-	if t.a.Writer.Who == email.WhoOutsider {
+	midnight, most, isOutsider := t.l.Windows[0], fromKnown, t.a.Writer.Who == email.WhoOutsider
+	if isOutsider {
 		most = fromOutsider
 	}
-	if isFull, err := full(ColumnWriter, writer(t.a.Writer), most); err != nil {
+	his, err := t.pick(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer)), Since: midnight.Start})
+	if err != nil {
 		return email.Room{}, err
-	} else if isFull {
-		return later(LimitWriter, t.l.Windows[0].End), nil
 	}
-	if !t.strangers {
+	if full(his, most) {
+		return later(LimitWriter, midnight.End), nil
+	}
+	domain, together := t.domain()
+	if !isOutsider || !together {
 		return roomy, nil
 	}
-	if isFull, err := full(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
+	most, capped := fromUnknownDomain, true
+	if !t.isNew {
+		if most, capped, err = t.fromDomain(); err != nil || !capped {
+			return roomy, err
+		}
+	}
+	theirs, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain), Since: midnight.Start,
+		Whos: []email.Who{email.WhoOutsider}})
+	if err != nil {
 		return email.Room{}, err
-	} else if isFull {
-		return later(LimitDomain, t.l.Windows[0].End), nil
+	}
+	// The new ones and those who were answered count apart, or ten new addresses would use up the day
+	// of everybody there whom an agent works with.
+	if full(slices.DeleteFunc(theirs, func(r Row) bool { return r.New != t.isNew }), most) {
+		return later(LimitDomain, midnight.End), nil
 	}
 	return roomy, nil
 }
@@ -894,15 +909,19 @@ func (t *arriving) speaks(r Row) bool { return r.Own || !t.a.Own && (r.SPF || !t
 
 // stop notes on an email that the check stopped whether it shuts its writer out: whether it
 // is the last of too many different ones. THOSE ARE AS MANY AS THE MODELS WERE ASKED ABOUT: the
-// same words sent three times were judged once. At a domain that nobody knows all emails
-// count together, and all of it is shut out, since whoever has it can make a new address for
-// each. Nobody of the company's own and no listed system is ever shut out.
+// same words sent three times were judged once. A new writer counts with all new ones at his domain,
+// where that is so ([arriving.paysForDomain]), and they are shut out together. Nobody of the
+// company's own and no listed system is ever shut out.
 func (t *arriving) stop(r *Row) error {
 	if r.Shuts != ShutsNobody || t.a.Writer.Who != email.WhoOutsider {
 		return nil
 	}
 	p, shuts := Pick{Column: ColumnWriter, Key: r.Keys.Writer}, ShutsWriter
-	if t.strangers {
+	together, err := t.paysForDomain()
+	if err != nil {
+		return err
+	}
+	if together {
 		p, shuts = Pick{Column: ColumnDomain, Key: r.Keys.Domain}, ShutsDomain
 	}
 	p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
@@ -911,7 +930,10 @@ func (t *arriving) stop(r *Row) error {
 		return err
 	}
 	different := map[string]bool{t.wordKey: true}
-	for _, o := range rows { // nobody else is at a domain that nobody knows
+	for _, o := range rows {
+		if together && !o.New { // he was answered before he wrote it, and pays for it alone
+			continue
+		}
 		if stops(o.Word) && t.speaks(o) && t.l.fresh(o.Asked, stoppedWithin) {
 			different[o.Keys.Word] = true
 		}
@@ -934,13 +956,21 @@ func (t *arriving) shutOut() (email.Room, error) {
 	if err != nil {
 		return email.Room{}, err
 	}
-	if t.strangers {
-		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain())),
-			Since: since, States: stoppedStates})
+	if domain, together := t.domain(); t.isNew && together {
+		theirs, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, domain), Since: since, States: stoppedStates})
 		if err != nil {
 			return email.Room{}, err
 		}
-		rows = append(rows, slices.DeleteFunc(all, func(r Row) bool { return r.Shuts != ShutsDomain })...)
+		theirs = slices.DeleteFunc(theirs, func(r Row) bool { return r.Shuts != ShutsDomain })
+		if len(theirs) > 0 { // which is seldom, and whether he pays for them is looked for in all that the domain ever sent
+			pays, err := t.paysForDomain()
+			if err != nil {
+				return email.Room{}, err
+			}
+			if pays {
+				rows = append(rows, theirs...)
+			}
+		}
 	}
 	room := roomy
 	for _, r := range rows {

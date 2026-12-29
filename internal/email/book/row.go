@@ -163,7 +163,8 @@ const (
 	ShutsNobody Shut = ""
 	// ShutsWriter is its writer, whom a plus tag does not make another.
 	ShutsWriter Shut = "writer"
-	// ShutsDomain is everybody at its domain, which nobody of the company knows.
+	// ShutsDomain is everybody at its domain whom no agent has answered, where nobody of the
+	// company's own is known by it ([arriving.paysForDomain]).
 	ShutsDomain Shut = "domain"
 )
 

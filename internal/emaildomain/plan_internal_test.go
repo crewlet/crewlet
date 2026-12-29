@@ -135,7 +135,13 @@ func planFinds(t *testing.T, tx *sql.Tx, keys *Keys) error {
 		rows, err := v.Due(book.Span{States: []email.State{email.StateAnswered}, Until: planTime(many), Most: 64})
 		return len(rows), err
 	}, 64)
-	finds("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company.All, err }, many/100)
+	finds("the places held", func() (n int, err error) {
+		held, err := v.Held()
+		for _, p := range held {
+			n += p.Count
+		}
+		return n, err
+	}, many/100)
 	// MOST STATES ARE READ BY TIME, so no more emails are read than are shown.
 	most := newView(t.Context(), tx, keys)
 	finds("the newest of most states", func() (int, error) {
@@ -168,7 +174,7 @@ func emailStatements(t *testing.T) []planStatement {
 	rest := make([]any, 18)
 	out := []planStatement{
 		{name: "what is due", sql: selectRows + dueRows, args: make([]any, 5), index: "email_messages_due_idx", seeks: true},
-		{name: "the places held", sql: heldRows, args: make([]any, 2), index: "email_messages_held_idx"},
+		{name: "the places held", sql: heldRows, index: "email_messages_held_idx"},
 		{name: "a count", sql: countRows, args: make([]any, 2), index: key + "email_counts_1", seeks: true},
 		{name: "nobody writes to it", sql: blockedRow, args: make([]any, 1), index: key + "email_blocked_1", seeks: true},
 		{name: "one email", sql: selectRows + at(book.ColumnID), args: make([]any, 1), index: key + "email_messages_1", seeks: true},
@@ -191,7 +197,7 @@ func emailStatements(t *testing.T) []planStatement {
 		// ONCE FOR AN AGENT THAT HAS GONE, a day after it has.
 		{name: "the agents that have emails", sql: agentsOfRows, index: "email_messages_agent_idx"},
 		{name: "the numbers of agents", sql: countedOf, whole: true},
-		{name: "the room taken", sql: spaceTaken, args: make([]any, 3), index: key + "email_counts_1", seeks: true},
+		{name: "the room taken", sql: spaceTaken, args: make([]any, 2), index: key + "email_counts_1", seeks: true},
 		{name: "a node's eviction", sql: evictionRow, args: make([]any, 1), index: key + "email_evictions_1", seeks: true},
 		{name: "the evictions", sql: evictionRows, whole: true},
 	}

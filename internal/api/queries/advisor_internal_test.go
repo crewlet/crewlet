@@ -955,11 +955,12 @@ func (b emailBudgets) EmailBudgets(context.Context) ([]engine.EmailBudget, error
 	return b.budgets, b.err
 }
 
-// A SPENT EMAIL BUDGET TELLS THE ADMINISTRATORS while its window lasts, whichever half of it is used
-// up, and one that has room left says nothing. Emails that cannot be read are named `emails`, never
-// answered as nothing spent.
+// A SPENT EMAIL BUDGET TELLS THE ADMINISTRATORS while its window lasts, whichever part of it is used
+// up, and the largest such part alone. One that has room left says nothing. Emails that cannot be read
+// are named `emails`, never answered as nothing spent.
 //
-// Mutation: tell one that is nearly used up, leave out the half of new writers, or swallow the error.
+// Mutation: tell one that is nearly used up, leave out a part, tell the smaller one of two, or swallow
+// the error.
 func TestASpentEmailBudgetTellsTheAdmins(t *testing.T) {
 	t.Parallel()
 	answer := func(b emailBudgets) (spent []notice.Notice, unread bool) {
@@ -972,17 +973,19 @@ func TestASpentEmailBudgetTellsTheAdmins(t *testing.T) {
 		return engine.EmailRoom{Used: 10 - left, Limit: 10, Left: left, State: state}
 	}
 	ends := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
-	of := func(agent, counts string, all, half engine.EmailRoom) engine.EmailBudget {
-		return engine.EmailBudget{Agent: agent, Counts: counts, Period: period.Day, ResetsAt: ends, EmailRoom: all, New: half, Setting: "x"}
+	of := func(agent, counts string, all, outsiders, newWriters engine.EmailRoom) engine.EmailBudget {
+		return engine.EmailBudget{Agent: agent, Counts: counts, Period: period.Day, ResetsAt: ends, EmailRoom: all, Setting: "x",
+			Shares: []engine.EmailShare{{Of: "outsiders", EmailRoom: outsiders}, {Of: "new", EmailRoom: newWriters}}}
 	}
 	ok, near, none := room(9, types.BudgetOK), room(1, types.BudgetNear), room(0, types.BudgetRefusing)
-	spent, unread := answer(emailBudgets{budgets: []engine.EmailBudget{of("", "received", none, none), of("", "sent", near, ok),
-		of("maya", "sent", near, none), of("ben", "received", ok, ok)}})
+	spent, unread := answer(emailBudgets{budgets: []engine.EmailBudget{of("", "received", none, none, none), of("", "sent", near, near, ok),
+		of("ben", "received", near, none, none), of("maya", "sent", near, near, none), of("kim", "received", ok, ok, ok)}})
 	var said []string
 	for _, n := range spent {
 		said = append(said, n.Subject.Seat+"/"+n.Subject.Name+": "+n.Title)
 	}
 	if want := []string{"/received-day-2026-12-29: No more emails come in today",
+		"ben/ben-outsiders-received-day-2026-12-29: No more emails from outsiders come in for ben today",
 		"maya/maya-new-sent-day-2026-12-29: No more emails from new writers come in for maya today"}; !slices.Equal(said, want) || unread {
 		t.Errorf("the notices are %q (the emails unread: %t), want %q", said, unread, want)
 	}

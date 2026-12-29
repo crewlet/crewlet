@@ -297,7 +297,7 @@ func (w *writing) first(r Row) (email.Standing, error) {
 	if err != nil || s.State == "" {
 		return s, err
 	}
-	return s, w.add(CounterFirst, []string{"", w.d.Agent}, false)
+	return s, w.add(CounterFirst, []string{"", w.d.Agent}, whole)
 }
 
 // save puts the draft into r, a new row or the one of a draft whose agent was asked for
@@ -343,10 +343,10 @@ func (w *writing) roomFor(r Row, bytes int64) (room email.Room, saved bool, err 
 	if err != nil || placed {
 		return roomy, placed, err
 	}
-	if room, err = w.toSend(w.d.Agent, false); err != nil || room.May == email.MayNo {
+	if room, err = w.toSend(w.d.Agent, SharesOf(r)); err != nil || room.May == email.MayNo {
 		return room, false, err
 	}
-	atOnce, err := w.toStore(bytes, false)
+	atOnce, err := w.toStore(bytes, SharesOf(r))
 	if err == nil && atOnce.May == email.MayYes && r.Kind == email.KindAnswer {
 		atOnce, err = w.threadRoom(r.Thread, r.Party.Who, w.isToGo(r.ID))
 	}
