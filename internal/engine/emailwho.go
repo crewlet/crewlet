@@ -239,15 +239,14 @@ type emailAccounts struct{ engine *Engine }
 // a server says it that runs the settings the whole fleet is to run, as in [emailAccounts.At].
 func (a emailAccounts) In(ctx context.Context, seat string) (account string, acts bool, err error) {
 	holder, err := turnRequesters(a).Requester(ctx, seat)
-	switch {
-	case errors.Is(err, errNoSuchSeat):
-		c, behind := a.engine.servedFleetRevision(ctx)
-		if behind == nil && c.Org.SeatByHandle(seat) != nil {
-			behind = errors.New("they came this moment")
-		}
-		if behind != nil {
+	if errors.Is(err, errNoSuchSeat) {
+		if _, behind := a.engine.servedFleetRevision(ctx); behind != nil {
 			return "", false, errOldSettings(behind)
 		}
+		holder, err = turnRequesters(a).Requester(ctx, seat) // by the newest ones, which may have come this moment
+	}
+	switch {
+	case errors.Is(err, errNoSuchSeat):
 		return "", false, nil
 	case err != nil || !holder.Stage.MayAct():
 		return "", false, err

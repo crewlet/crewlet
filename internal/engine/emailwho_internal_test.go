@@ -460,6 +460,35 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	})
 }
 
+// settingsCome is a fleet whose server takes up the newest settings as it asks which they are.
+type settingsCome struct {
+	sharedFleet
+	takeUp func()
+}
+
+func (f settingsCome) Target(ctx context.Context) (coord.Activation, bool, error) {
+	f.takeUp()
+	return f.sharedFleet.Target(ctx)
+}
+
+// A SEAT THAT CAME THIS MOMENT IS NO SEAT THAT WAS GIVEN UP: a server that lacks it asks whether it runs the
+// newest settings, and takes them up meanwhile. So it is looked up once more, by those.
+//
+// Mutation: go by what was looked up before.
+func TestASeatThatCameThisMomentIsThere(t *testing.T) {
+	t.Parallel()
+	e, _ := newestServer(t, twoAgentsDoc)
+	newest := *e.Company()
+	newest.Org = seatedEmailCompany(t, twoAgentsDoc+"  - {name: Kim, llm: big}\n").Org
+	e.backends.Fleet = settingsCome{e.backends.Fleet, func() { e.epoch.current.Store(&newest) }}
+	if account, acts, err := e.emailPeople().In(t.Context(), "kim"); err != nil || !acts || account != "" {
+		t.Errorf("whoever is in a seat that came this moment may act: %v, by %q (%v)", acts, account, err)
+	}
+	if _, acts, err := e.emailPeople().In(t.Context(), "carl"); err != nil || acts {
+		t.Errorf("whoever is in a seat that nobody knows may act: %v (%v)", acts, err)
+	}
+}
+
 // A MAIL SERVICE IS NEVER YOUR OWN DOMAIN, though half of the company has an address there:
 // whoever writes from it would need both proofs, as only your own people do. Neither is a
 // domain where every customer of a service has a name, only your name there. Your own are the
