@@ -109,7 +109,7 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 	}
 	var looks []email.Look
 	word, err := c.check(ctx, "in", rank, func(ctx context.Context, a checkAsker) (word email.Word, err error) {
-		if m.Earlier, err = c.earlier(ctx, m.Joins); err != nil {
+		if m.Earlier, err = c.earlier(ctx, m.Joins.Emails); err != nil {
 			return "", err
 		}
 		word, looks, err = mailcheck.In(ctx, a.ask, m)
@@ -121,21 +121,21 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 	return word, looks, err
 }
 
-// earlier is what whoever writes now wrote before in j, as much of it as the check reads. WHERE NOBODY CAN
-// SAY WHAT THAT WAS, NO MODEL IS ASKED: it would find the second half of an order harmless.
-func (c emailChecker) earlier(ctx context.Context, j email.Joined) (string, error) {
-	if j == (email.Joined{}) {
+// earlier is what those say, as much of it as the check reads. WHERE NOBODY CAN SAY WHAT THAT WAS, NO MODEL IS
+// ASKED: it would find the second half of an order harmless.
+func (c emailChecker) earlier(ctx context.Context, those []email.Earlier) (string, error) {
+	if len(those) == 0 {
 		return "", nil
 	}
+	var words strings.Builder
 	emails, err := c.e.allEmails()
+	if err == nil {
+		err = theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", &emailNoWord{Why: whyOver(ctx, noWordUnread)}, err)
 	}
-	words, err := theirWords(ctx, emails, j.Thread, email.MaxBefore, mailcheck.MaxEarlier)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", &emailNoWord{Why: whyOver(ctx, noWordUnread)}, err)
-	}
-	return words, nil
+	return words.String(), nil
 }
 
 // Out checks an email that an agent wrote ([mailcheck.Out]), also against what the company

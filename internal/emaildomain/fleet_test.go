@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -239,7 +240,7 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	if h := <-erased; !errors.Is(h.err, email.ErrLost) {
 		t.Errorf("a wait for an erased email: %+v", h)
 	}
-	if s, said, err := a.rows.Said(t.Context(), second.ID); said || s != (email.Standing{}) || !errors.Is(err, email.ErrLost) {
+	if s, said, err := a.rows.Said(t.Context(), second.ID); said || !reflect.DeepEqual(s, email.Standing{}) || !errors.Is(err, email.ErrLost) {
 		t.Errorf("the word about it is %+v, %t, %v, want none", s, said, err)
 	}
 }
@@ -463,7 +464,7 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
 	found := n.answers.lose()
-	if s, err := n.Take(t.Context(), arrival(t, 1)); !errors.Is(err, emaildomain.ErrUnsure) || s != (email.Standing{}) {
+	if s, err := n.Take(t.Context(), arrival(t, 1)); !errors.Is(err, emaildomain.ErrUnsure) || !reflect.DeepEqual(s, email.Standing{}) {
 		t.Errorf("an email whose record nobody answered for: %+v, %v", s, err)
 	}
 	found()
@@ -474,7 +475,7 @@ func TestAnEmailNobodyCanVouchForIsNotTaken(t *testing.T) {
 	}
 	found = n.answers.lose()
 	draft := answer(in)
-	if s, err := n.Write(t.Context(), draft); !errors.Is(err, emaildomain.ErrUnsure) || s != (email.Standing{}) {
+	if s, err := n.Write(t.Context(), draft); !errors.Is(err, emaildomain.ErrUnsure) || !reflect.DeepEqual(s, email.Standing{}) {
 		t.Errorf("an answer whose record nobody answered for: %+v, %v", s, err)
 	}
 	found()

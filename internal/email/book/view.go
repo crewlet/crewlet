@@ -43,6 +43,7 @@ type Pick struct {
 	Key    string
 	// Since leaves out what came or was written before.
 	Since  time.Time
+	Kinds  []email.Kind
 	States []email.State
 	Whos   []email.Who
 	// Most is how many at most, the newest.

@@ -252,19 +252,27 @@ type Case struct {
 	// Copy is the email as one text (internal/email/mailread). The agent gets exactly
 	// this one.
 	Copy string `untrusted:"fence"`
-	// Joins is where the writer wrote before, as the book had it when it was asked about the email
+	// Joins is what the writer wrote before, as the book had it when it was asked about the email
 	// ([Standing.Joins]).
 	Joins Joined
-	// Earlier is what they wrote there, the newest first. It was let in, and is there to read Copy by.
+	// Earlier is what those emails say, the newest first. They were let in, and are there to read Copy by.
 	Earlier string `untrusted:"fence"`
 }
 
-// Joined is a conversation that an email goes on with, and zero where its writer wrote nothing in it yet.
+// Joined is what the writer of an email had written before in the conversations that it goes on with, and
+// zero where that is nothing.
 type Joined struct {
-	Thread uuid.UUID
-	// Before is a digest of which emails of his were let in there before, the last [MaxBefore] of them. It
-	// is another one as soon as one more was.
+	// Before is a digest of which emails those are. It is another one as soon as one more was let in.
 	Before [sha256.Size]byte
+	// Emails are they, the newest first, at most [MaxBefore] of them.
+	Emails []Earlier
+}
+
+// Earlier is an email of a conversation that came in before another one, and was let in.
+type Earlier struct {
+	ID uuid.UUID
+	// Name is what its writer called himself in it, which the agent reads with it.
+	Name string `untrusted:"name"`
 }
 
 // MaxBefore is how many of the emails before one its check reads at most. Somebody outside, who may write
@@ -336,7 +344,7 @@ func (a Arrival) Printed() Print {
 // its Copy and its Facts, and without those, what was written before it and the Original. So the
 // server that has an email can ask another one about it, and no text of it goes there.
 func (a Arrival) Unread() Arrival {
-	a.Print, a.Copy, a.Earlier, a.Facts, a.Original = a.Printed(), "", "", nil, nil
+	a.Print, a.Copy, a.Earlier, a.Joins.Emails, a.Facts, a.Original = a.Printed(), "", "", nil, nil, nil
 	return a
 }
 
@@ -377,7 +385,7 @@ type Standing struct {
 	// New is a writer no agent has answered yet, and Ours an email that answers one of
 	// ours to this very writer.
 	New, Ours bool
-	// Joins is where the writer wrote before.
+	// Joins is what the writer wrote before in the conversations that it goes on with.
 	Joins Joined
 	Room  Room
 }

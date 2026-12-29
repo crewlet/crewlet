@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -238,42 +237,51 @@ func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message
 	if l.Body, err = emails.Body(ctx, m.ID); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
 	}
-	if l.Theirs, err = theirWords(ctx, emails, m.Thread, math.MaxInt, mailcheck.MaxTheirs); err != nil {
+	if l.Theirs, err = theirThread(ctx, emails, m.Thread); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s answers can't be read: %w", m.Agent, err)
 	}
 	return l, nil
 }
 
-// theirWords is what the other side wrote in a thread and an agent has, the newest first: of a long one
-// so many emails at most, and none behind the one that reaches so many bytes. ONE THAT IS LOST IS NOT
-// PASSED OVER as one that was erased is: nobody meant it to be forgotten, and without it their words
-// could pass for a source, or for harmless. So could those that only another server has yet, for which
-// the list is brought up to date.
-func theirWords(ctx context.Context, emails allEmails, thread uuid.UUID, most, bytes int) (string, error) {
+// theirThread is what the other side wrote in a thread and an agent has, the newest first, as much of it as the
+// check compares. Without one that only another server has yet, their words could pass for a source, so the list
+// is brought up to date first.
+func theirThread(ctx context.Context, emails allEmails, thread uuid.UUID) (string, error) {
 	var words strings.Builder
 	f := email.Filter{Thread: thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true}
-	for more := true; more && most > 0 && words.Len() < bytes; {
-		var page []email.Message
-		var err error
-		if page, more, err = emails.List(ctx, f); err != nil {
+	for more := true; more && words.Len() < mailcheck.MaxTheirs; {
+		page, further, err := emails.List(ctx, f)
+		if err != nil {
 			return "", err
 		}
+		var those []email.Earlier
 		for _, in := range page {
+			those = append(those, email.Earlier{ID: in.ID, Name: in.Party.Name})
 			f.Before, f.BeforeID, f.UpToDate = in.At, in.ID, false
-			if most == 0 || words.Len() >= bytes {
-				break
-			}
-			most--
-			switch body, err := emails.Body(ctx, in.ID); {
-			case err == nil:
-				words.WriteString(body.Text + "\n\n")
-			case !errors.Is(err, email.ErrLost):
-				return "", err
-			}
 		}
-		more = more && len(page) > 0
+		if err = theirWords(ctx, emails, &words, those, mailcheck.MaxTheirs); err != nil {
+			return "", err
+		}
+		more = further && len(page) > 0
 	}
 	return words.String(), nil
+}
+
+// theirWords adds to words what those emails say, and none behind the one that makes them so many bytes. ONE
+// THAT IS GONE IS NOT PASSED OVER, since a server that is behind says so of one that it hasn't got yet. Whoever
+// asks again finds one that was erased no more.
+func theirWords(ctx context.Context, emails allEmails, words *strings.Builder, those []email.Earlier, bytes int) error {
+	for _, m := range those {
+		if words.Len() >= bytes {
+			break
+		}
+		body, err := emails.Body(ctx, m.ID)
+		if err != nil {
+			return err
+		}
+		words.WriteString(body.Text + "\n\n")
+	}
+	return nil
 }
 
 // emailRoad takes an email out of here once: to the receiver's own mail server ([mailout.Road]), or

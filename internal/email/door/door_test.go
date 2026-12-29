@@ -15,8 +15,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
@@ -1316,7 +1314,7 @@ func TestWhatComesTogetherIsReadTogether(t *testing.T) {
 		t.Fatalf("the models were asked %d times", len(w.checked))
 	}
 	none, one, both := w.checked[0].Joins, w.checked[1].Joins, w.checked[2].Joins
-	if none != (email.Joined{}) || one.Thread == uuid.Nil || one.Thread != both.Thread || one.Before == both.Before {
+	if len(none.Emails) != 0 || len(one.Emails) != 1 || len(both.Emails) != 2 || one.Before == both.Before {
 		t.Errorf("the check was told that the emails join %+v, %+v and %+v", none, one, both)
 	}
 }

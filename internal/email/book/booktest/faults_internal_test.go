@@ -2,6 +2,7 @@ package booktest
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
@@ -186,7 +187,7 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 			if !errors.Is(err, errDown) {
 				t.Errorf("%s: with %d answers the error is %v", name, given, err)
 			}
-			if !change.Empty() || stands != (email.Standing{}) {
+			if !change.Empty() || !reflect.DeepEqual(stands, email.Standing{}) {
 				t.Errorf("%s: with %d answers something is decided: %s, %d rows", name, given, words(stands), len(change.Rows))
 			}
 		}
