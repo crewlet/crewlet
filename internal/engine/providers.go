@@ -1,7 +1,6 @@
-// Package engine assembles one process's participation in a company: the
-// config, the org, the models, the tools, and the turn machinery between them.
-// It is the WIRING; the hard passages are packages of their own
-// (internal/agent/inbox, the config plane).
+// Package engine assembles one process's part in a company: its config, org,
+// models and tools, and the turn machinery between them. Its hard passages are
+// packages of their own.
 //
 // Decided here, where their parts meet: a turn's charge to its item
 // (worksubject.go, turnspend.go; ADR-0022); a person's note to a running turn
@@ -20,16 +19,20 @@
 //
 // # The core runtime
 //
-// core.go splits what every data node runs from boot (the state log for every
-// domain, the node gate, the identity estate, the party registry) from the
-// native half, which waits for the first company, by what depends on a
-// company, never by domain: a join replaces the whole replicated file before
-// any applier, a snapshot names every domain, and the trim counts every node
-// per log. A node with no company still signs in the session that creates it
-// (ADR-0032). A node without `data` (ADR-0025) asks a data node through the
-// estate's router ([routedIdentity], [Engine.MachineToken], [Engine.BoundSeat])
-// and applies chart and tokens on its own side, so no secret crosses. Sign-in
-// is served only where `ingress` is: 503 when behind, never 401, no cache.
+// core.go splits what every data node runs from boot (every domain's state log,
+// the node gate, the identity estate, the parties) from the native half, which
+// waits for the first company, never by domain: a join replaces the whole
+// replicated file before any applier, a snapshot names every domain, and the
+// trim counts every node per log. A node with no company still signs in the
+// session that creates it (ADR-0032). One without `data` (ADR-0025) asks a data
+// node through the estate's router ([routedIdentity], [Engine.MachineToken],
+// [Engine.BoundSeat]) and applies chart and tokens itself, so no secret
+// crosses. Sign-in is served only where `ingress` is: 503 when behind, never
+// 401, no cache.
+//
+// A data node has Worklet, Doclet and Chatlet, whatever its company uses
+// (ADR-4278). Not Gitlet: its git holds a share of the node's memory, divided
+// once a process. It starts and stops with the node.
 //
 // # Maintenance mode
 //
@@ -51,13 +54,13 @@
 // # The live relay
 //
 // A node whose copy of a domain is out of service routes reads to a sound peer
-// ([localEstate.For]) and its sockets hear that peer's applier, its own
-// announcements withheld (liverelay.go). Per domain, since a fault is one
-// log's (ADR-0079), and a switch re-reads that domain's screens, since nothing
-// between the two sources is replayed. A follower reads one server by its sequence
-// under an epoch; anything else is a re-read. Signed, unlike read-only
-// scatters (ADR-0031), because what it takes reaches sockets as a colleague's
-// words; answers pass the per-socket filters ([chatlet.Visible]).
+// ([localEstate.For]) and its sockets hear that peer's applier, not its own
+// (liverelay.go). Per domain, since a fault is one log's (ADR-0079), and a
+// switch re-reads that domain's screens, since nothing between the two sources
+// is replayed. A follower reads one server by its sequence under an epoch;
+// anything else is a re-read. Signed, unlike read-only scatters (ADR-0031),
+// because what it takes reaches sockets as a colleague's words; answers pass
+// the per-socket filters ([chatlet.Visible]).
 //
 // # Dead letters
 //
@@ -71,8 +74,7 @@
 //
 // A meter holds a window it saw full until its end passes on the fleet's time
 // at the earliest edge ([meter.Refused], coord.WindowEnd), after every node
-// cuts the next one. A false hold fails closed: it costs work done, never a
-// call billed and refused.
+// cuts the next one. A false hold costs work, never a call billed and refused.
 //
 // # Executor launch floor
 //
@@ -122,12 +124,12 @@
 // # Tool server credentials
 //
 // A server starts only once every `${VAR}` it references resolves, or it acts
-// as nobody. [credentialGap] says: a pass will mint it (waiting); a person
-// must act ([mintStopped]); or nothing will. None retries on a timer, since
-// only a secret snapshot change can help, and each triggers a pass
-// ([refreshingSink.Flush]). [config.MCPServer.OptionalKeys] leaves an
-// unresolved key out whole, never the url. [resolveServer] is the one
-// resolution: internal/mcp sees only strings. A mailbox never waits for it.
+// as nobody. [credentialGap] says: a pass will mint it (waiting); a person must
+// act ([mintStopped]); or nothing will. None retries on a timer: only a changed
+// secret snapshot helps, and each triggers a pass ([refreshingSink.Flush]).
+// [config.MCPServer.OptionalKeys] leaves an unresolved key out whole, never the
+// url. [resolveServer] is the one resolution: internal/mcp sees only strings. A
+// mailbox never waits for it.
 //
 // # Testing an MCP server
 //

@@ -350,6 +350,7 @@ const (
 	KindPoolStarved         Kind = "pool_starved"
 	KindCensusDrift         Kind = "census_drift"
 	KindObjectsMissing      Kind = "objects_missing"
+	KindObjectStoreShared   Kind = "object_store_shared"
 
 	KindObjectsBucketNearCeiling Kind = "objects_bucket_near_ceiling"
 	KindEmailSpaceNearLimit      Kind = "email_space_near_limit"
@@ -637,6 +638,11 @@ type Reading struct {
 	// the shared store is the fleet's. Any value above zero is an alarm, for the
 	// gated record's reason: no threshold makes an unopenable file acceptable.
 	ObjectsMissing int
+
+	// ObjectsBeside is when another company's collector was last in the object
+	// store that this company's works in too, zero where none does: on the node
+	// that holds the collector's duty alone, as ObjectsMissing is.
+	ObjectsBeside time.Time
 
 	// ObjectsBucketBytes is how many bytes the nats object bucket holds, and
 	// ObjectsBucketMaxBytes the reservation the broker holds it to, as the
@@ -2007,6 +2013,22 @@ var table = []rule{
 			"docs/concepts/object-store.md). Otherwise restore them from a backup, or " +
 			"upload them again (see docs/guides/backup.md). `crewlet objects " +
 			"status` names them, and what was found of each.",
+	},
+	{
+		kind:  KindObjectStoreShared,
+		title: "Another company uses your file storage",
+		person: "Another Crewlet company, or a copy of this one, keeps its files in the same place. " +
+			"Give one of them a place of its own.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("another company's collector works in this company's object store, and was last there at %s",
+				r.ObjectsBeside.UTC().Format(time.RFC3339)), !r.ObjectsBeside.IsZero()
+		},
+		remedy: "Meanwhile neither deletes anything there, since a file that one of them doesn't know may be the other's, and " +
+			"what nothing uses any more is kept. Find out which company it is: one whose `store.objects.s3` names the same " +
+			"bucket and prefix, or one that was started from a copy of this one's disks. Bring one of the two back from its " +
+			"backup with `crewlet restore`, under a configuration whose `store.objects.s3` names a bucket or a prefix of its " +
+			"own (see docs/guides/backup.md). Delete nothing from the old place by hand: thirty days after that one was last " +
+			"there, the other removes what it left (see docs/concepts/object-store.md).",
 	},
 	{
 		kind:  KindObjectsBucketNearCeiling,

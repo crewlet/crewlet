@@ -71,6 +71,8 @@ export interface SettingEdit<S, V> {
   readonly served: (value: V) => boolean;
   /** What the value may be, short, under the field: "1 to 100". */
   readonly hint?: string | undefined;
+  /** What the save's toast says once this node applied it, where the page has more to say. */
+  readonly applied?: string | undefined;
   /** The control, inside the field the panel labels. */
   readonly field: (props: {
     readonly id: string;
@@ -118,6 +120,7 @@ export function SettingEditor<S, V>({
     reread,
     onApplied,
     ...(problemWords ? { problemWords } : {}),
+    ...(edit.applied ? { said: { applied: edit.applied } } : {}),
   });
   const [editing, setEditing] = useState(false);
   const [state, setState] = useState<S | null>(null);
