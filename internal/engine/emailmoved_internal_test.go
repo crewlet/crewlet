@@ -137,17 +137,21 @@ func (m *movedName) leadsTo(at ...netip.Addr) {
 	})
 }
 
-// loses has a server hear no answer for the minute in which it asks where the name leads, whichever of them.
-func (m *movedName) loses(node string) {
+// losesQuestion has a server hear no answer for the minute in which it asks where the name leads, whichever of them.
+//
+//fixedwait:bubble
+func (m *movedName) losesQuestion(node string) {
 	m.Helper()
 	m.hears[node].lost.Store(true)
 	m.fleetPasses(emailEvery)
 	m.hears[node].lost.Store(false)
 }
 
-// shuts has the door of the server called node shut, for a test that then says yes again. Where the name leads to
+// shutsDoor has the door of the server called node shut, for a test that then says yes again. Where the name leads to
 // another one it stays shut, since nothing opens it.
-func (m *movedName) shuts(node string) {
+//
+//fixedwait:bubble
+func (m *movedName) shutsDoor(node string) {
 	m.Helper()
 	m.script[node]["builds"].says(coord.MailNo)
 	m.fleetPasses(2 * emailEvery)
@@ -251,7 +255,7 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 		anew   time.Duration      // how long the second one is gone after that, until it is started anew
 		alarms map[string]raised  // what an operator hears then, or without that after the move
 		waits  bool               // whether the email waits that an agent writes then
-		shut   bool               // whether the door of the first one is
+		shut   bool               // whether the door of the first one is, before any of that comes
 		mended func(m *movedName) // what lets it leave
 	}{
 		"and all is well": {anew: 3 * time.Minute},
@@ -270,11 +274,8 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 			alarms: map[string]raised{notTaken: soon("as told")}},
 		"that is gone later": {later: goes, waits: true, alarms: map[string]raised{"node-a: email_not_taken": soon(left), notSent: soon(left)},
 			mended: func(m *movedName) { m.leadsTo(mailOne) }},
-		"that is gone after the door of the first has shut": {waits: true, shut: true, later: func(m *movedName) {
-			m.shuts("node-a")
-			m.begins()
-			goes(m)
-		}, alarms: map[string]raised{"node-a: email_not_taken": soon(left), notSent: late(left)},
+		"that is gone after the door of the first has shut": {shut: true, later: goes, waits: true,
+			alarms: map[string]raised{"node-a: email_not_taken": soon(left), notSent: late(left)},
 			mended: func(m *movedName) { m.leadsTo(mailOne) }},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -294,6 +295,9 @@ func TestTheServerThatTheNameLeadsToSpeaks(t *testing.T) {
 				if m.begins(); is.lacks == "" {
 					m.fleetPasses(3 * time.Hour)
 					m.silence("within three hours after the move")
+					if is.shut {
+						m.shutsDoor("node-a")
+					}
 					if m.begins(); is.later != nil {
 						is.later(m)
 					}
@@ -365,12 +369,12 @@ func TestAQuestionThatGetsLostChangesNothing(t *testing.T) {
 		a, b := m.servers[0].e, m.servers[1].e
 		m.fleetPasses(10 * time.Minute)
 
-		m.loses("node-b")
+		m.losesQuestion("node-b")
 		if got := emailAnswers(b); !slices.Equal(got, []string{emailAddressTest, emailBoxesTest}) || b.emailWorks() {
 			t.Errorf("after a lost question the server that nobody chose has answers of %q, and works: %t", got, b.emailWorks())
 		}
 		m.startsAt("node-c", mailThree, func(h *hearing) { h.lost.Store(true) })
-		m.loses("node-c")
+		m.losesQuestion("node-c")
 		m.fleetPasses(10 * time.Minute)
 		m.silence("as servers that nobody chose lose a question")
 		m.gone["node-c"] = true
@@ -384,7 +388,7 @@ func TestAQuestionThatGetsLostChangesNothing(t *testing.T) {
 		m.script["node-b"][emailOutTest].says(coord.MailNo)
 		m.fleetPasses(2 * emailEvery)
 		_, words := m.toDana("client-1.example")
-		m.loses("node-a")
+		m.losesQuestion("node-a")
 		if n := m.outside.has(words); n != 0 || a.mailStatus().Sends || TakesEmail(a.mailStatus()) {
 			t.Errorf("after a lost question the server that the name has left takes email: %t, sends: %t, and sent %d",
 				TakesEmail(a.mailStatus()), a.mailStatus().Sends, n)
@@ -397,16 +401,16 @@ func TestAQuestionThatGetsLostChangesNothing(t *testing.T) {
 
 		m.begins()
 		m.fleetPasses(3 * time.Hour) // The server that the name has left has seen by now that its other entries went with that.
-		m.loses("node-a")
-		m.loses("node-b")
+		m.losesQuestion("node-a")
+		m.losesQuestion("node-b")
 		m.silence("hours after the move, as each loses a question")
 
 		const notTaken = "node-b: email_not_taken"
 		m.script["node-b"][emailPortTest].says(coord.MailNo)
 		m.begins()
 		for range 8 {
-			m.loses("node-a")
-			m.loses("node-b")
+			m.losesQuestion("node-a")
+			m.losesQuestion("node-b")
 			m.fleetPasses(3 * time.Minute)
 		}
 		if after := m.first[notTaken]; after < statelog.EmailNotTakenAlarm || after > statelog.EmailNotTakenAlarm+3*time.Minute {
@@ -469,10 +473,10 @@ func TestServersThatHearDifferentThingsAskForNoEntry(t *testing.T) {
 		says("before an hour is over", sentA, sentB)
 		m.fleetPasses(5 * time.Minute)
 		says("after an hour", takenA, takenB, sentA, sentB)
-		m.shuts("node-a")
+		m.shutsDoor("node-a")
 		m.fleetPasses(emailEvery)
 		says("where only the second one works", takenA, takenB, sentB)
-		m.shuts("node-b")
+		m.shutsDoor("node-b")
 		m.fleetPasses(statelog.EmailLateAlarm + 5*time.Minute)
 		says("where neither works any more", takenA, takenB, sentA, sentB)
 
