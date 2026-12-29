@@ -353,6 +353,10 @@ func TestASaveAtThePathAsItsHoldGoesToTheLinkStays(t *testing.T) {
 				if !strings.Contains(all, "a = 10\n") || !strings.Contains(all, "z = 1\n") || !strings.Contains(all, "w = 1\n") || !strings.Contains(all, "c = 1\n") {
 					t.Errorf("saved as it started %q: a change is lost, the link's file reading %q, kept %q; said %q", programs[n-1], readAt(h.target), h.kept(), said)
 				}
+				// ALL OF IT IS IN THE LINK'S FILE, so none is kept beside that. One saved as the path is made the link is, beside the path.
+				if kept, err := filepath.Glob(h.target + heldAside + "*"); err != nil || len(kept) != 0 {
+					t.Errorf("saved as it started %q: %q (%v) is kept beside the link's file, which reads %q; said %q", programs[n-1], kept, err, readAt(h.target), said)
+				}
 				if strings.Contains(stands, "model") || strings.Contains(stands, "crewlet_rt") {
 					t.Errorf("saved as it started %q: a run's is left, the link's file reading %q, the path %q; said %q", programs[n-1], readAt(h.target), readAt(path), said)
 				}

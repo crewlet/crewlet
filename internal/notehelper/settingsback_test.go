@@ -709,7 +709,7 @@ func TestASettingsFileLeftBehindIsAnsweredFor(t *testing.T) {
 		"nothing of a run's":        {home + own, "wrote", "FILE", "-", exitDone, ""},
 		"by the file's records":     {home + own + old, "wrote", "FILE", home + own, exitSettingsOut, ""}, // as its launch wrote it
 		"by the box's own":          {home + own + old, "of.mine", "FILE", home + own, exitSettingsOut, ""},
-		"by those it held before":   {home + own + old, "of.turned/wrote", "FILE", home + own, exitSettingsOut, ""},
+		"by those it held before":   {home + own + old, "of" + settingsTurned + "/wrote", "FILE", home + own, exitSettingsOut, ""},
 		"by its form":               {home + own + formed, "", "FILE", home + own, exitSettingsOut, "crewlet: FILE held what a run that is over had written there, which is taken out: mcp_servers.crewlet\n"},
 		"nobody asked":              {home + own + formed, "", "", home + own, exitSettingsOut, ""},
 		"a server nobody can place": {home + own + other, "wrote", "FILE", "-", exitSettingsStood, ""},
@@ -729,6 +729,42 @@ func TestASettingsFileLeftBehindIsAnsweredFor(t *testing.T) {
 				"-kept", dir + "/own", "-say", c.say, "-mine", dir + "/of.mine", "-wrote", dir + "/wrote"}, nil, nil, nil, &stderr)
 			if out := readSettings(dir + "/out"); !once || code != c.code || out != c.out || stderr.String() != c.said {
 				t.Errorf("settings-left = %d (%v), want %d, -out %q, want %q, saying %q, want %q", code, once, c.code, out, c.out, stderr.String(), c.said)
+			}
+		})
+	}
+}
+
+// WHAT STOOD AT A PATH BEFORE A SAVE THERE IS HELD TO THE RESULT, though no look took it up: that save was made from what a
+// launch wrote there since, so what both have reads as the home's own, which the link's file never had. It is kept and named.
+//
+// Mutation, red: leave it out of the check.
+func TestWhatStoodAtAPathBeforeASaveIsKept(t *testing.T) {
+	const own, stood = "a = 1\nc = 1\n", "a = 1\nc = 1\nz = 1\n"
+	const ours = "model = \"m\"\n"
+	for name, c := range map[string]struct{ saved, out, kept string }{
+		"one made from a launch's text":   {"a = 10\nc = 1\nz = 1\n" + ours, "a = 10\nc = 1\n", stood},
+		"one that has it by its own text": {"a = 10\nc = 1\nz = 1\n", "a = 10\nc = 1\nz = 1\n", ""},
+		"the same text":                   {stood, stood, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			base, held, path := dir+"/base", dir+"/held", dir+"/path.toml"
+			over := settingsRan + "/" + settingsOver + "1/"
+			for at, text := range map[string]string{base: own, base + ".now": own, base + settingsRan + "/launched": own, base + settingsRan + "/from": own, base + settingsRan + "/whole": "",
+				base + over + "path": path + "\n", base + over + "text": c.saved, base + over + "launched": own, base + over + "from": own, base + over + settingsSeen: own,
+				held + settingsTurned + "/path": path + "\n", held + settingsTurned + "/own": own, held + settingsTurned + "/text": stood,
+				held + settingsTurned + "/wrote/1/from": stood, held + settingsTurned + "/wrote/1/launched": stood + ours} {
+				writeSettings(t, at, text)
+			}
+			var stderr bytes.Buffer
+			code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir, "-base", base, "-mine", held + settingsMine, "-kept", base,
+				"-none", base + settingsNone, "-now", base + ".now", "-out", dir + "/out", "-file", dir + "/config.toml", "-say", "config.toml"}, nil, nil, nil, &stderr)
+			kept, err := filepath.Glob(dir + "/config.toml" + settingsKept + "*")
+			if err != nil || code != exitSettingsOut || readSettings(dir+"/out") != c.out || len(kept) != map[bool]int{true: 1}[c.kept != ""] {
+				t.Fatalf("settings-back = %d, -out %q, want %q, kept %q (%v), saying %q", code, readSettings(dir+"/out"), c.out, kept, err, stderr.String())
+			}
+			if c.kept != "" && (readSettings(kept[0]) != c.kept || !strings.Contains(stderr.String(), kept[0]) || !strings.Contains(stderr.String(), ": z. ")) {
+				t.Errorf("kept %q, want %q, saying %q", readSettings(kept[0]), c.kept, stderr.String())
 			}
 		})
 	}

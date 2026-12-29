@@ -41,8 +41,8 @@ const (
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
 const (
-	settingsMine    = ".mine"         // as settingsWrites, at -mine: the box's own launches
-	settingsTurned  = ".turned/wrote" // beside that: every launch's over a path the run held as a file before it held this one
+	settingsMine    = ".mine"   // as settingsWrites, at -mine: the box's own launches
+	settingsTurned  = ".turned" // beside that: a path the run held as a file before it held this one ([stoodThere])
 	settingsWrites  = ".wrote"
 	settingsNone    = ".none"
 	settingsRan     = ".ran"
@@ -197,7 +197,7 @@ func launchesOf(f flags) ([]homesettings.Launch, error) {
 	var turned []homesettings.Launch
 	if copied, ok := strings.CutSuffix(f.mine, settingsMine); ok {
 		var turnedErr error
-		turned, turnedErr = readWrites(copied + settingsTurned)
+		turned, turnedErr = readWrites(filepath.Join(copied+settingsTurned, "wrote"))
 		err = errors.Join(err, turnedErr)
 	}
 	wrote, wroteErr := readWrites(f.wrote)
@@ -428,6 +428,9 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			f.say, entriesNamed(back.Dropped)))
 	}
 	said = append(said, lacking(f.file, run, heard, back)...)
+	if heard, err = stoodThere(f, home, heard); err != nil {
+		return held(err)
+	}
 	lost, lostErr := unheard(f.file, run, heard, back.Text)
 	if lostErr != nil {
 		return exitSettingsHeld, lost, lostErr
@@ -679,6 +682,41 @@ func fileTimes(f flags) [2]int64 {
 		return [2]int64{}
 	}
 	return timesIn(string(text.Bytes))
+}
+
+// stoodThere is saves with what stood at a path as the run's hold of it became one of the file's (the executor's `hzturn`), before
+// those saved there since: FOR THE CHECK ALONE, held to what the person had there, where no look has taken that text up. None of
+// saves need say so, since one made from it holds what it added as any of its launches wrote it.
+func stoodThere(f flags, home homesettings.Text, saves []overText) ([]overText, error) {
+	copied, ok := strings.CutSuffix(f.mine, settingsMine)
+	if !ok {
+		return saves, nil
+	}
+	at := copied + settingsTurned
+	text, err := settingsText(filepath.Join(at, "text"))
+	own, ownErr := settingsText(filepath.Join(at, "own"))
+	if err = errors.Join(err, ownErr); err != nil {
+		return nil, &recordUnread{at, err}
+	}
+	if !text.Exists {
+		return saves, nil
+	}
+	path, err := os.ReadFile(filepath.Join(at, "path")) //nolint:gosec // the run's own script names it
+	if err != nil {
+		return nil, &recordUnread{at, err}
+	}
+	stood := overText{at: at, path: strings.TrimSuffix(string(path), "\n"), texts: homesettings.Texts{Home: home, From: own, Launched: own, Now: text, Seen: true, Over: true}}
+	first := 0
+	for i, save := range slices.Backward(saves) {
+		if save.path != stood.path {
+			continue
+		}
+		if save.texts.Now.Exists && bytes.Equal(save.texts.Now.Bytes, text.Bytes) {
+			return saves, nil
+		}
+		first = i
+	}
+	return slices.Insert(slices.Clone(saves), first, stood), nil
 }
 
 // readOvers is every such file dir, a [settingsRan], has a record of.
