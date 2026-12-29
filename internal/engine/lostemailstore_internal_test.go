@@ -341,18 +341,62 @@ func TestRowsThatShowALossOfEmailsAskNobodyToDecide(t *testing.T) {
 	}
 }
 
-// fasterNode is a store in which another node writes down a loss between this one's reading and its writing, once.
-type fasterNode struct {
-	coord.EmailStops
-	writes func()
+// busyStore is a store in which something else happens in the middle of a call, once: after the stop was read, or before a
+// loss is written down.
+type busyStore struct {
+	sharedFleet
+	meanwhile func()
 }
 
-func (f *fasterNode) SetEmailLosses(ctx context.Context, l coord.EmailLosses) (bool, error) {
-	if writes := f.writes; writes != nil {
-		f.writes = nil
-		writes()
+func (b *busyStore) happens() {
+	if meanwhile := b.meanwhile; meanwhile != nil {
+		b.meanwhile = nil
+		meanwhile()
 	}
-	return f.EmailStops.SetEmailLosses(ctx, l)
+}
+
+func (b *busyStore) EmailStop(ctx context.Context) (coord.EmailStop, bool, error) {
+	stop, stands, err := b.sharedFleet.EmailStop(ctx)
+	b.happens()
+	return stop, stands, err
+}
+
+func (b *busyStore) SetEmailLosses(ctx context.Context, l coord.EmailLosses) (bool, error) {
+	b.happens()
+	return b.sharedFleet.SetEmailLosses(ctx, l)
+}
+
+// WHAT THE WATCH HEARS WHILE A LOOK READS THE STOP is newer than what that reads, so the look reads again. And one that
+// changes nothing wakes nobody, or everything that email has would run with every heartbeat.
+//
+// Mutations: put what was read in the place of whatever the copy says; put it there although the copy says it already.
+func TestALookKeepsWhatTheWatchHeardMeanwhile(t *testing.T) {
+	t.Parallel()
+	store := &busyStore{sharedFleet: memory.NewFleet()}
+	e := &Engine{backends: &Backends{Fleet: store}}
+	store.meanwhile = func() {
+		stop, _, err := store.CreateEmailStop(t.Context(), omarsStop)
+		if err != nil {
+			t.Error(err)
+		}
+		e.adoptEmailStop(t.Context(), &stop)
+	}
+	kick := make(chan struct{}, 1)
+	e.email.loop.runners = append(e.email.loop.runners, &emailRunner{kick: kick})
+	for look := range 2 {
+		if err := e.readEmailStop(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if copied, _ := e.emailStopped(); copied == nil || copied.By != omarsStop.By {
+			t.Fatalf("a stop that came while look %d read that there is none leaves this node with %+v", look+1, copied)
+		}
+		if woken := len(kick) > 0; woken != (look == 0) {
+			t.Errorf("look %d, over which email was stopped: %t, wakes what email has: %t", look+1, look == 0, woken)
+		}
+		for len(kick) > 0 {
+			<-kick
+		}
+	}
 }
 
 // WHOEVER IS SECOND TO WRITE DOWN A LOSS ADDS WHAT IT KNOWS, which can go further than the first one's.
@@ -368,7 +412,7 @@ func TestALossIsWrittenDownThoughAnotherNodeWasFaster(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tell(&fasterNode{EmailStops: fleet, writes: func() { tell(fleet, 20) }}, 30)
+	tell(&busyStore{sharedFleet: fleet, meanwhile: func() { tell(fleet, 20) }}, 30)
 	told, err := fleet.EmailLosses(t.Context())
 	if err != nil || len(told.Runs) != 1 {
 		t.Fatalf("written down is %+v, %v", told, err)
