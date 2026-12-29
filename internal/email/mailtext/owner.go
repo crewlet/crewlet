@@ -34,14 +34,15 @@ var sharedNames = []string{
 	"onmschina.cn", "partner.onmschina.cn",
 	// Help desks, and Jira.
 	"zendesk.com", "freshdesk.com", "zohodesk.com", "intercom-mail.com", "atlassian.net",
-	// Mail services, each with its own page that says so.
+	// Mail services. Beside each is where that stands.
 	"fastmail.com", "fastmail.fm", // www.fastmail.com/help/articles/360060591053
 	"hush.com",                                    // Hushmail: www.hushmail.com/faq
 	"plus.com", "force9.co.uk", "free-online.net", // www.plus.net/help/email-guides/how-to-use-plusnet-email
-	"bizml.ru",                      // Mail.ru: workspace.vk.ru/docs/saas/get-started/register-bizml-domain
-	"comcastbiz.net",                // forums.businesshelp.comcast.com, which gives none to new customers
-	"e.telefonica.net",              // Movistar: comunidad.movistar.es/kb/correo_movistar, article 3904521
-	"biz.au.com", "biz.ezweb.ne.jp", // www.au.com/mobile/service/mail/attention/specification/ip-address
+	"bizml.ru",                          // Mail.ru: workspace.vk.ru/docs/saas/get-started/register-bizml-domain
+	"comcastbiz.net",                    // forums.businesshelp.comcast.com/conversations/x/x/5fe0a591c5375f08cd7e1691
+	"e.telefonica.net", "e.movistar.es", // Movistar, by a customer: comunidad.movistar.es/discussions/Correo/replies/1549256
+	// au's, by the press: k-tai.watch.impress.co.jp/cda/article/news_toppage/30898.html and /docs/news/1117788.html
+	"biz.au.com", "biz.ezweb.ne.jp",
 }
 
 // IsWithin is whether domain is of, or a name below it. Both are in lower case.
