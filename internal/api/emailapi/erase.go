@@ -85,7 +85,7 @@ var Stays = []string{
 	"Their sealed files leave the store within a day or two, and their sealed records leave the email log " +
 		"after a week at the earliest.",
 	"That an address wants no email, or doesn't exist, stays known as a hash that nobody can read back, " +
-		"so that no agent writes there again.",
+		"so that no agent writes there first any more.",
 }
 
 // erasing is one of the things an erase can name.
