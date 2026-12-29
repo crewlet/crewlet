@@ -643,6 +643,89 @@ func TestASaveMadeFromAFileCutShortKeepsWhatThatHad(t *testing.T) {
 	}
 }
 
+// A TEXT THAT DOES NOT COUNT IS KEPT IN THE HOME WHERE ITS DIRECTORY TAKES NO NEW FILE, and named; where neither does,
+// NOTHING CHANGES, the answer saying which file stays and why: it stands nowhere else.
+//
+// Mutations, each red: answer as if it were kept; keep it in the home whatever failed; look nowhere but beside the file.
+func TestATextWithNoPlaceBesideItsFileIsKeptInTheHome(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Fatal("run the suite as a user of its own: nothing is closed to root")
+	}
+	const first, long = "a = 1\n", "a = 1\nz = 100\n"
+	for name, tc := range map[string]struct {
+		own, now, over, later, link string // later is saved at over's path after it
+		kept                        []string
+		code                        int
+	}{
+		"does not read":              {now: "a = 5\nc = \n", kept: []string{"a = 5\nc = \n"}, code: exitSettingsStood},
+		"cut within a line":          {now: "a = 1\nb", kept: []string{"a = 1\nb"}, code: exitSettingsStood},
+		"one entry in both":          {now: "a = 2\nb = 1\n", over: "a = 3\nb = 1\n", kept: []string{"a = 2\nb = 1\n"}, code: exitSettingsOut},
+		"where a link led nowhere":   {now: "a = 2\nb = 1\n", link: "/none.toml", kept: []string{"a = 2\nb = 1\n"}, code: exitDone},
+		"a link's save doesn't read": {now: first + "b = 1\n", over: "a = 3\nc = \n", kept: []string{"a = 3\nc = \n"}, code: exitSettingsStood},
+		"a link's earlier save":      {now: first + "b = 1\n", over: "a = 3\nc = \n", later: "a = 4\nb = 1\n", kept: []string{"a = 3\nc = \n"}, code: exitSettingsOut},
+		"a save made from a half":    {own: long, now: "a = 1\nz = 1", over: "a = 1\nk = 2\nz = 1\n", kept: []string{"a = 1\nz = 1", long}, code: exitSettingsOver},
+	} {
+		for what, why := range map[string]string{"open": "", "closed": "permission denied", "open, the file's directory too": "file name too long"} {
+			t.Run(name+", the home "+what, func(t *testing.T) {
+				own := first
+				if tc.own != "" {
+					own = tc.own
+				}
+				ran := own + "b = 1\n"
+				dir := t.TempDir()
+				beside, home, records := dir+"/beside", dir+"/home", dir+"/records/copy"
+				file, held := beside+"/config.toml", home+"/copy"
+				if strings.HasSuffix(what, "too") { // it takes a new file, but none of the name one is kept by
+					file = beside + "/" + strings.Repeat("c", 240)
+				}
+				texts := map[string]string{records: own, records + ".now": tc.now, records + settingsRan + "/from": own, records + settingsRan + "/launched": ran}
+				if tc.link != "" {
+					texts[records+".none"], texts[records+settingsRan+"/from"] = tc.link, ""
+				}
+				for n, saved := range map[string]string{"1/": tc.over, "2/": tc.later} {
+					if at := records + settingsRan + "/" + settingsOver + n; saved != "" {
+						texts[at+"path"], texts[at+"text"], texts[at+"launched"], texts[at+"from"] = file+"p\n", saved, ran, own
+					}
+				}
+				for at, text := range texts {
+					writeSettings(t, at, text)
+				}
+				for at, shut := range map[string]bool{beside: !strings.HasSuffix(what, "too"), home: what == "closed"} {
+					if err := os.Mkdir(at, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if shut {
+						if err := os.Chmod(at, 0o500); err != nil { //nolint:gosec // a directory that takes no new file
+							t.Fatal(err)
+						}
+					}
+				}
+				var stderr bytes.Buffer
+				code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", home, "-base", records, "-kept", records,
+					"-none", records + ".none", "-now", records + ".now", "-mine", held + settingsMine, "-file", file, "-say", file, "-out", records + ".out"}, nil, nil, nil, &stderr)
+				said, kept := stderr.String(), keptBy(t, held)
+				if why != "" {
+					if !once || code != exitSettingsHeld || len(kept) != 0 || readSettings(records+".out") != readSettings(dir+"/missing") ||
+						!strings.HasPrefix(said, "crewlet: "+file+" was not put back: "+beside+"/") || !strings.Contains(said, why) || strings.Count(said, "crewlet: ") != 1 {
+						t.Errorf("it answered %d, keeping %q and saying %q, want nothing changed, and the file and why", code, kept, said)
+					}
+					return
+				}
+				var texted []string
+				for _, at := range kept {
+					if texted = append(texted, readSettings(at)); !strings.Contains(said, at+", until this box is removed") {
+						t.Errorf("%s is not named: %q", at, said)
+					}
+				}
+				slices.Sort(texted)
+				if !once || code != tc.code || !slices.Equal(texted, slices.Sorted(slices.Values(tc.kept))) {
+					t.Errorf("it answered %d, keeping %q and saying %q, want %d and %q in the home", code, texted, said, tc.code, tc.kept)
+				}
+			})
+		}
+	}
+}
+
 // keptBy is every text kept beside file.
 func keptBy(t *testing.T, file string) []string {
 	t.Helper()
