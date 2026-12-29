@@ -514,7 +514,7 @@ type recordTail struct {
 
 // read hands each whole line past the last read to each.
 func (t *recordTail) read(each func(line []byte)) error {
-	f, err := os.Open(t.path)
+	f, err := openRegular(t.path)
 	if err != nil {
 		return err
 	}
@@ -570,7 +570,7 @@ func lastBytes(b []byte, n int) []byte {
 
 // lastLine is the last whole line of the file at path, "" for none.
 func lastLine(path string) string {
-	f, err := os.Open(path) //nolint:gosec // a harness's record in the box
+	f, err := openRegular(path)
 	if err != nil {
 		return ""
 	}

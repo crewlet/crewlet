@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -19,10 +20,11 @@ import (
 
 // bubbleNotes is the notes' half of a Stop hook's ask in a bubble: due holds as
 // the route does while no note waits, and take is served the one that does,
-// once. refused and lost are how many asks and takes fail first.
+// once, at the boundary at, a finish where unset. refused and lost are how many
+// asks and takes fail first.
 type bubbleNotes struct {
 	mu            sync.Mutex
-	waiting       string
+	waiting, at   string
 	changed       chan struct{}
 	asks, takes   int
 	failing, lost int
@@ -76,7 +78,7 @@ func (n *bubbleNotes) take(_ context.Context, _ takeConfig, boundary string) (st
 		n.onTake()
 	}
 	n.takes++
-	if n.waiting == "" || boundary != boundaryFinish {
+	if n.waiting == "" || boundary != cmp.Or(n.at, boundaryFinish) {
 		return "", "", nil
 	}
 	if n.lost > 0 {
@@ -115,8 +117,8 @@ var heldHooks = map[string]heldHook{
 		return museStopBox(t), museStop
 	}},
 	"agy": {hook: agyHook, env: hookEnv, box: func(t *testing.T) (flags, string) {
-		f, stop, _ := agyStopBox(t, 7)
-		return f, stop
+		b := newAgyBox(t)
+		return b.f, b.stop
 	}},
 }
 
@@ -458,14 +460,10 @@ func TestARunWithNoStepLeftIsHandedNoNote(t *testing.T) {
 			b.fire(t.Context(), ask, b.stop)
 		},
 		"agy": func(t *testing.T, ask stopAsk) {
-			f, in, _ := agyStopBox(t, 7)
-			write(t, f.config, heldTake)
-			f.stream, f.fired, f.stepCap = filepath.Join(t.TempDir(), "stream"), filepath.Join(t.TempDir(), "fired"), 1
-			write(t, f.stream, "")
-			if err := agyFired(f.fired); err != nil {
-				t.Fatal(err)
-			}
-			fireOn(t.Context(), agyHook, f, ask, in, hookEnv)
+			b := newAgyBox(t)
+			write(t, b.f.config, heldTake)
+			b.capped(t, 1, 1)
+			b.fire(t.Context(), ask, b.stop)
 		},
 		"muse": func(t *testing.T, ask stopAsk) {
 			f := museStopBox(t)

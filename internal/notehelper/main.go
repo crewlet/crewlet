@@ -433,25 +433,31 @@ type flags struct {
 	holdEnv, tries, say  string
 	said, limit, turns   int
 	working, tells, deaf bool
-	// hermes-hold's: the file the runner's plugin says the run's state in.
+	// hermes-hold's: the file the runner's plugin says the run's state in; and agy's
+	// one-shots': the directory its hooks do ([agyState]).
 	state string
+	// agy-over's: how many commands agy runs, and whether to take the run's end.
+	shells int
+	take   bool
+	// agy-copies': the run directory, thread being the run's conversation.
+	run string
 	// A Stop hook's ask's and hook-beat's ([stopAsk]): the file holding the hold
 	// route; the hook's limit in its harness, in seconds; the file naming the
 	// turn's beat; the file marked as the engine ends the run, and the
 	// harness's stdout, whose size the mark records ([markEnded]); the file
 	// naming the main record and its lines at the launch; the file marked
 	// while a Stop is in flight; the nonces the beat and the hook are named by
-	// ([procMark]); and where the run's requests are counted ([capSteps]),
-	// agy's PreInvocation firings among them ([agyFired]), home the box's own.
-	// log is grok-hook's, Grok's own, with stream and daemonStart ([grokNotices]).
-	holdFile                  string
-	hookSeconds               int
-	beat, ended, report       string
-	pointer, asking           string
-	beatNonce, askingNonce    string
-	stream, childLines, fired string
-	daemonStart, daemonLogs   string
-	home, log                 string
+	// ([procMark]); and where the run's requests are counted ([capSteps]), home the
+	// box's own. log is grok-hook's, Grok's own, with stream and daemonStart
+	// ([grokNotices]).
+	holdFile                string
+	hookSeconds             int
+	beat, ended, report     string
+	pointer, asking         string
+	beatNonce, askingNonce  string
+	stream, childLines      string
+	daemonStart, daemonLogs string
+	home, log               string
 }
 
 // run is the whole program: the exit status for args, the environment
