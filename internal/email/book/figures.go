@@ -24,6 +24,8 @@ const (
 	// fills its agent's inbox waits for email too, which a stop keeps away for longer and a start of
 	// the engine for less. Nobody has measured it.
 	SentAgainAfter = 5 * time.Minute
+	// TriedAgainWithin is the longest time from one try to deliver an email to the next ([waits]).
+	TriedAgainWithin = 3 * time.Hour
 	// longestWait is the longest that any step waits, so that nothing which goes wrong is
 	// looked at later than a day after. It is also the longest for which another mail server
 	// is told to come again: that of Microsoft 365 gives up after a day.
@@ -62,7 +64,7 @@ var wakesAgain = []time.Duration{time.Hour, 4 * time.Hour, 12 * time.Hour}
 // waits is the time from one try to deliver an email to the next, the last one for all that
 // follow. RFC 5321 (section 4.5.4.1) asks for half an hour at least; the two shorter ones are
 // for servers that turn away whoever they have not seen before, for a few minutes.
-var waits = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour}
+var waits = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, TriedAgainWithin}
 
 // How often something is tried.
 const (

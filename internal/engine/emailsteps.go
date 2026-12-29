@@ -59,7 +59,7 @@ const (
 
 	// emailSlowFor is how long this server knows that a receiver is slow: twice the longest
 	// wait between two tries of an email, so that each finds it.
-	emailSlowFor = 6 * time.Hour
+	emailSlowFor = 2 * book.TriedAgainWithin
 
 	// emailReadTime is how long this server reads for one step, before its claim. A long thread
 	// is some hundred files, and one takes a tenth of a second. Nobody has measured it.
