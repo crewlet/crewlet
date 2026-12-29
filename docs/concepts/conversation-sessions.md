@@ -105,6 +105,13 @@ the turn reads it again. A read that fails, or that the read ladder refuses, fai
 open: the turn runs with no endings and continues nothing, logged as
 `executor_conversation_unread`.
 
+**A turn that held an email counts only where this one may see it.** The read
+leaves out every other ended turn that held an [email](email.md#in-chat): this
+turn is neither told of it nor handed its session, and doesn't absorb it, so it
+is there for a turn that may. One that only wrote an email also counts for a
+turn of the same person. Where nobody can tell what this turn may see, all that
+held one are left out.
+
 **Bounded by whole endings.** The block tells the head, then the others newest
 first while they fit **24 000 bytes** (about six thousand tokens), and counts the
 rest, never cutting inside a turn's ending; a head whose accounts alone would not

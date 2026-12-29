@@ -213,6 +213,8 @@ You can ask an agent what came in and have it write to somebody. `list_emails` s
 
 An administrator who doesn't lead the agent reads its email [as people do](#who-can-read-it), since [no turn works with an administrator's rights](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md). What the checks held back is neither shown nor mentioned, and neither is what a [site](#systems-and-sign-ups) sent, whose code is the agent's alone.
 
+**The agent's own past goes by the same table**, since what it was told, said and did in a turn that held an email repeats that email. It finds such a turn in its [sessions](code-sandbox.md#a-seat-reads-its-own) and what one planned among its [follow-ups](scheduling.md#a-seats-follow-ups) only where it may see the email, and otherwise nothing tells it that there is one. A turn that a site wrote to is shown to no other turn. A conversation goes on from a turn that held an email only where the next turn may see that email as well. Where the agent had only written one, it also goes on for the same person, who knows what they had asked for.
+
 ## Systems and sign-ups
 
 Some emails come from a program: the bills that a supplier's system sends, or the code that a site sends to whoever signs up there. The rules for strangers would turn most of them away, and nobody there reads an answer. So you list from whom your agents take such emails:
@@ -247,7 +249,7 @@ A turn that starts over, as after a server has stopped, is shown once more what 
 
 ### A private address
 
-Nobody can guess such an address: Crewlet makes it of the system's name, or of the agent and the site, with a key of the company's. So every server knows it, and no list holds it. **It is a credential.** Crewlet shows it to an administrator, or to the agent it is for, and writes it into no log. An agent's own [session transcript](code-sandbox.md#a-seat-reads-its-own) has what `sign_up_email` told it, as it has everything the agent worked with. And each email that came there names it, so whoever [may read that agent's emails](#who-can-read-it) can find it in the original.
+Nobody can guess such an address: Crewlet makes it of the system's name, or of the agent and the site, with a key of the company's. So every server knows it, and no list holds it. **It is a credential.** Crewlet shows it to an administrator, or to the agent it is for, and writes it into no log. An agent's own [session transcript](code-sandbox.md#a-seat-reads-its-own) has what `sign_up_email` told it, as it has everything the agent worked with, and each email that came there names it. So whoever [may read that agent's emails](#who-can-read-it) can find it, and nobody else.
 
 - What anybody else writes there hears yes and is thrown away, and so is what nothing proves. Nothing is kept of it but a count.
 - An entry that you take out ends its address at once. Whoever writes there then hears that it doesn't exist, and an email that still waited starts nothing. One that no agent had been told of is held.
@@ -448,6 +450,10 @@ Whoever was refused by the checks has a few signs from their own mail program, s
 One email is shown as plain text, in the very words that the agent got or wrote. In one that came in, what Crewlet found stands in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
 
 **No agent reads email this way, and [Ask Crewlet](assistant.md) reads none at all.** An email can carry a link that signs somebody in, and what the checks refused or held must reach no AI. An agent gets only the emails that the checks let through.
+
+**What the agent did with an email is read by the same people.** Its turns, their events and sessions, its live work, its executors and its follow-ups all repeat it. Whoever may read those of an agent, but not its email, is shown of such a turn how it ended and why, which tools it used, when, and what it cost. The words are left out, and the answer says why. That is always so for Ask Crewlet, whoever asks it, and it is told none of those words of [the screen that is open](../guides/assistant.md#what-it-sees-of-the-screen) either. A question that the agent puts to somebody out of an email is theirs to read and to answer all the same.
+
+The engine writes none of those words onto [the agent's task](../guides/worklet.md#spend-is-on-the-task) either. What the agent itself writes down of an email, in its memory, a page, a task, a chat, a file or a [meet](meets.md), is read by whoever reads that.
 
 ## Erasing
 

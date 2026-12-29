@@ -376,7 +376,9 @@ at most 600 bytes and at most sixteen tools, bounds the writer refuses to
 exceed. A longer account keeps its opening and its end on the card, never cut,
 with a note where its middle was saying how much was left out and to open the
 turn; a segment that failed because a phase did names which phase. Call arguments and results stay on the turn's
-trace, which the card links to.
+trace, which the card links to. A turn that held an [email](../concepts/email.md#who-can-read-it)
+gives the task neither account, since each can repeat the email and the task is
+read by many who may not read it.
 
 The counters are `spend_turns`, `spend_rounds`, `spend_input`, `spend_output`,
 `spend_cache_read`, `spend_cache_write`, `spend_wall_ms`, `spend_tokens`

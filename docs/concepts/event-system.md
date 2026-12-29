@@ -1464,6 +1464,10 @@ type Event struct {
     // The node that first published the event, stamped by the queue.
     Node string
 
+    // What the turn or the run it is about held of its agent's emails when
+    // it was published, empty for none.
+    Emails executorkeep.EmailHeld
+
     // Data is the typed body, non-nil when Type is registered in this
     // build. Marshalled flat into the same JSON object as the envelope.
     Data Payload
@@ -1494,6 +1498,18 @@ without a node (test harnesses). Like every envelope field it
 is additive: an older build keeps an unknown key verbatim and writes it back. No
 payload may declare a field named `node`: the envelope drops
 a colliding one.
+
+**`emails` says that the event can repeat an email.** Everything a turn or its
+run publishes carries what it held of its agent's [emails](email.md#in-chat) by
+then: `written` for one that it only wrote, `email:<thread>` for those of one
+conversation, `email` for several and `site` for what a
+[site](email.md#systems-and-sign-ups) sent. An event kept for thirty days
+outlives the row of its turn, so it says that itself, and the event store keeps
+it among the row's tags. A reader without the right to that agent's email is
+shown its type, how the turn went and none of its words
+([Who can read it](email.md#who-can-read-it)). Which of an event's fields stay is
+a list in the code, so a field that nobody put there is left out. No payload may
+declare a field named `emails` either.
 
 `Data` is the typed half: each registered event type is a Go type with its
 own fields, its own `Summary()` ("who did what", in a person's words) and

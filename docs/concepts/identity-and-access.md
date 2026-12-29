@@ -454,7 +454,9 @@ meets, the executor it launched, and that executor's sessions). One meet is the
 trail of every seat that called it or was called, each of which reads all of it,
 so the lead of any of them does too. A lead reads their agents'
 [email](email.md#who-can-read-it) as well, by a right of its own (`email.read`),
-since an email is a stranger's words and not the agent's. An
+since an email is a stranger's words and not the agent's. The words of a
+turn that held an email take both: whoever has the trail without the email reads
+how the turn went and none of them. An
 executor session holds **more** than the live output showed (a tool call's
 subject, whole only within 8 KiB, and a failed result's first line): its
 transcript holds every call's whole input, each result's text to an entry's

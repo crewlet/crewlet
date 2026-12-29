@@ -52,6 +52,10 @@
   - `internal/api/queries.TestAnAdminReadsASystemsAddress`
   - `internal/engine.TestTheDoorAsksEveryTest`
   - `internal/engine.TestAStrangersEmailIsAnswered`
+  - `internal/agent/builtin.TestWhatASiteSentIsTheAgentsAlone`
+  - `internal/agent/builtin.TestADetourThroughAChatsSessionShowsNoEmail`
+  - `internal/api.TestAgentsEmailIsNeverReadThroughTheAssistant`
+  - `internal/api.TestEveryReadOfATrailAsksTheRightToItsEmails`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -99,6 +103,14 @@ notice of failed delivery. Of a notice an agent learns why its email came back, 
 one of a few reasons that the engine has words for. Nobody reads what either of
 the two says.
 
+Who may see an agent's emails is one decision for each kind of reader, and every
+way to what a turn did with one asks it. A turn of the agent asks whom it works for,
+for the emails as for its kept sessions, what a harness searches and what it planned
+([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)).
+A person asks `email.read`, for the emails as for the words of the trail, and the
+assistant never has it
+([ADR-0052](0052-every-authority-row-says-what-the-assistant-may-do-with-it.md)).
+
 One switch in the company document, `email.enabled`, covers all of it. The right
 that every change of the settings needs turns it, and no right of its own does.
 
@@ -111,8 +123,9 @@ company's hold has no email.
 What this forbids: a way to an agent for a stranger's words, or out for an
 agent's, that skips the rules or the checks, an email to somebody new by the work
 of somebody outside, a setting that turns off one of them alone, code of the
-engine's own process that opens a message, and a check that has a tool or whose
-silence counts as a yes.
+engine's own process that opens a message, a check that has a tool or whose
+silence counts as a yes, and a read of an agent's past that shows a turn's words and
+doesn't ask whether they are an email's.
 
 ## Why the obvious alternative is wrong
 
