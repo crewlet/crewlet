@@ -282,6 +282,117 @@ func TestANodeWithoutACompanyHoldsNoEmailUp(t *testing.T) {
 	}
 }
 
+// SINCE WHEN AN EMAIL WAITS IS REMEMBERED ONCE, whichever of a server's loop and its idle worker is at work. One that
+// still waits keeps its time as a test stops the loop and has it go on, and over a step that came to nothing,
+// however long that took and though it was broken off or nobody could write down how it ended. One that was
+// handled meanwhile begins anew when it waits again.
+//
+// Mutations, each red: forget as the loop stops; count from the last step; take a step that was broken off for
+// one that went well, or one whose claim still stands for one that is over; remember one that was handled.
+func TestAnEmailKeepsItsTimeAsTheLoopComesAndGoes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		boxes, w := &scriptedTest{answer: coord.MailYes}, wayOutOf(t)
+		s := w.starts("node-a", func(e *Engine) {
+			kept := boxes.test(emailBoxesTest, true, true)
+			e.email.tests = append(e.email.tests, kept)
+			e.email.workers = append(e.email.workers, e.emailAsker(kept), e.emailIdleWorker(e.emailLanes))
+		})
+		// hears holds what an operator hears to how it begins, and to what keeps the loop from running, "" for silence.
+		hears := func(when, begins string) {
+			t.Helper()
+			_, detail := s.reads()
+			if (detail == "") != (begins == "") || !strings.HasPrefix(detail, begins) || begins != "" && !strings.HasSuffix(detail, ". as told") {
+				t.Errorf("%s an operator hears %q, want %q", when, detail, begins)
+			}
+		}
+		w.judge.goes(errors.New("signed out"))
+		_, words := w.toDana("client-1.example")
+		w.sleeps(5 * time.Minute)
+		boxes.says(coord.MailNo)
+		w.sleeps(5 * time.Minute)
+		// A CHECK TAKES LONGER THAN IT MAY.
+		w.judge.goes(nil)
+		w.judge.looksAs(func(ctx context.Context, _ string, _ *life) error { <-ctx.Done(); return ctx.Err() })
+		boxes.says(coord.MailYes)
+		w.sleeps(2*emailEvery + emailEvery/2)
+		boxes.says(coord.MailNo)
+		w.sleeps(2*emailEvery + emailEvery/2)
+		// ONE IS UNDER WAY AS THE LOOP ENDS, and is told to end with it.
+		boxes.says(coord.MailYes)
+		w.sleeps(emailEvery + emailEvery/2)
+		boxes.says(coord.MailNo)
+		w.sleeps(emailEvery + emailEvery/2)
+		// AND ONCE MORE, while nobody can write down how it ended, so that its claim still stands for minutes.
+		boxes.says(coord.MailYes)
+		w.sleeps(emailEvery + emailEvery/2)
+		w.changes.goes(logAway)
+		boxes.says(coord.MailNo)
+		w.sleeps(2 * emailEvery)
+		w.changes.goes(nil)
+		w.sleeps(7 * time.Minute)
+		hears("after less than half an hour, in which the loop came and went,", "")
+		w.sleeps(4 * time.Minute)
+		hears("after half an hour", "1 email(s) of the company wait for the check that lets them leave, the first of them for 3")
+		w.judge.looksAs(nil)
+		boxes.says(coord.MailYes)
+		w.sleeps(3 * emailEvery)
+		if hears("once the check goes well", ""); w.outside.has(words) != 1 {
+			t.Errorf("the email arrived %d times", w.outside.has(words))
+		}
+
+		boxes.says(coord.MailNo)
+		w.sleeps(emailEvery)
+		s.takes(email.WhoPerson, "ben")
+		w.sleeps(20 * time.Minute)
+		boxes.says(coord.MailYes)
+		w.sleeps(55 * time.Minute) // Ben was woken, and is once more an hour later.
+		boxes.says(coord.MailNo)
+		w.sleeps(30 * time.Minute)
+		hears("less than half an hour after a second wake was due", "")
+		w.sleeps(8 * time.Minute)
+		hears("half an hour after a second wake was due", "1 email(s) of the company wait to be handed to their agents, the first of them for 3")
+	})
+}
+
+// rowsRead is a book in which nothing is due, and something else happens while that is read.
+type rowsRead struct {
+	allEmails
+	meanwhile func()
+}
+
+func (b rowsRead) Due(context.Context, email.Ripe) ([]email.Message, error) {
+	b.meanwhile()
+	return nil, nil
+}
+
+func (rowsRead) List(context.Context, email.Filter) ([]email.Message, bool, error) {
+	return nil, false, nil
+}
+
+// WHAT A STEP SAYS IS NEWER THAN THE ROWS that were being read as it ended. By them nobody waits for it any more,
+// and only those that are read after it count.
+//
+// Mutation: go by the rows alone.
+func TestAStepThatFailsWhileTheRowsAreReadIsNotForgotten(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		m, since := email.Message{ID: uuid.Must(uuid.NewV7())}, e.now().Add(-time.Hour)
+		l := &emailLaneAtWork{emailLane: emailLane{name: "checks"}, engine: e, begun: map[uuid.UUID]emailBegun{}}
+		fails := func() { l.keep(t.Context(), m, since, errors.New("it broke off")) }
+		fails()
+		l.book = rowsRead{meanwhile: fails}
+		if got, _ := l.measure(t.Context()); got.count != 1 || got.late < time.Hour {
+			t.Errorf("an email whose step failed while the rows were read waits as %+v, want one for an hour", got)
+		}
+		l.book = rowsRead{meanwhile: func() {}}
+		if got, _ := l.measure(t.Context()); got.count != 0 {
+			t.Errorf("an email that is in no rows waits as %+v", got)
+		}
+	})
+}
+
 // failing is what the loop of s said last in the log that it failed with, "" where it goes well.
 //
 // UNDER THE BOOK'S LOCK, which each look of the loop takes before it says how it went, so that the

@@ -61,7 +61,7 @@ type emailLane struct {
 	//
 	// An error is "later": the email stays due, and this server comes back to it a minute
 	// later. It says nothing out of the email, since it is logged. An email that is gone, or
-	// another server's by now, is no error.
+	// another server's by now, is no error, and a step that ctx broke off is one.
 	step func(ctx, work context.Context, m email.Message) error
 }
 
@@ -158,11 +158,14 @@ func (w *emailWalk) run(ctx, work context.Context) error {
 	return errors.Join(failed...)
 }
 
-// stop comes back once every step that was begun is over.
+// stop comes back once every step that was begun is over. WHERE EMAIL IS STILL ON a test stopped it, and what
+// waits is the idle worker's to say from here on, since when included ([emailBacklog]).
 func (w *emailWalk) stop(context.Context) {
 	w.all.Wait()
 	w.walked = nil
-	w.engine.noteEmailWaits(nil)
+	if w.engine.emailOn() != nil {
+		w.engine.noteEmailWaits(nil)
+	}
 }
 
 // emailLaneAtWork is a lane while it is walked.
@@ -176,14 +179,8 @@ type emailLaneAtWork struct {
 	mu sync.Mutex
 	// begun is each email that a step was begun on here within a minute.
 	begun map[uuid.UUID]emailBegun
-	// ended are the steps that ended since the last measuring, and blind is why the last look
-	// began none that was due, nil where it could.
-	ended []emailEnded
+	// blind is why the last look began no step that was due, nil where it could.
 	blind error
-
-	// waits is each email that this server could have taken a step with and has not
-	// ([emailLaneAtWork.measure]). It belongs to [emailWalk.run].
-	waits map[uuid.UUID]emailWait
 }
 
 // emailBegun is a step that was begun, with the email as it stood.
@@ -249,12 +246,19 @@ func (l *emailLaneAtWork) begin(ctx, work context.Context, steps *sync.WaitGroup
 	l.mu.Lock()
 	l.begun[m.ID] = b
 	l.mu.Unlock()
+	// WHERE THE STEP COMES TO NOTHING the email has waited since before it, however long it took.
+	since := l.engine.now()
+	l.waiting(func(all map[uuid.UUID]*emailWait) {
+		if was := all[m.ID]; was != nil {
+			since = was.since
+		}
+	})
 	steps.Go(func() {
 		defer l.lookAgain()
-		began, since := time.Now(), l.engine.now()
+		began := time.Now()
 		err := l.engine.emailStep(work, l.name, func(work context.Context) error { return l.step(ctx, work, m) })
 		l.engine.metrics.Observe(metrics.EmailStepDuration, time.Since(began), metrics.Attrs{"step": l.name})
-		l.keep(work, m, since, err)
+		l.keep(ctx, m, since, err)
 	})
 	return true, nil
 }
@@ -287,16 +291,26 @@ func (l *emailLaneAtWork) atWork() (inHand []emailBegun, begun []email.Begun) {
 	return inHand, begun
 }
 
-// keep notes how the step on m ended that was begun at since.
-func (l *emailLaneAtWork) keep(work context.Context, m email.Message, since time.Time, err error) {
+// keep notes how the step on m ended, which has waited for it since then. Where ctx is over it was told to end.
+func (l *emailLaneAtWork) keep(ctx context.Context, m email.Message, since time.Time, err error) {
 	lost := errors.Is(err, email.ErrLost) // Another server was faster, or somebody erased it.
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	l.begun[m.ID] = emailBegun{Message: m, over: l.engine.now(), failed: err != nil && !lost}
-	// What ended because it was told to has not failed.
-	if !lost && (err == nil || work.Err() == nil) {
-		l.ended = append(l.ended, emailEnded{id: m.ID, since: since, failed: err})
+	l.mu.Unlock()
+	if lost {
+		return
 	}
+	l.waiting(func(all map[uuid.UUID]*emailWait) {
+		if err == nil {
+			delete(all, m.ID)
+			return
+		}
+		is := &emailWait{since: since, undone: true}
+		if ctx.Err() == nil { // What ended because it was told to has not failed.
+			is.failed = err
+		}
+		all[m.ID] = is
+	})
 }
 
 // lookAgain asks for a look, and never waits.

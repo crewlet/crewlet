@@ -96,7 +96,7 @@ func (e *Engine) checkEmail(ctx, work context.Context, emails allEmails, since t
 		look, err := emailChecker{e}.Out(ctx, letter)
 		o := email.Outcome{Word: look.Word, Silent: errors.Is(err, mailcheck.ErrNoWord)}
 		if err != nil && ctx.Err() != nil { // Email went off, and that is why.
-			o, err = email.Outcome{Due: emailAtOnce}, nil
+			o, err = email.Outcome{Due: emailAtOnce}, ctx.Err()
 		}
 		return o, err
 	})
@@ -477,7 +477,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 	case leaves, o.State != "", errors.Is(err, email.ErrLost): // What was said is what counts.
 	case ctx.Err() != nil:
 		// WHATEVER THE ROAD MAKES OF IT, which can be that nobody answered.
-		o, came, err = email.Outcome{Due: emailAtOnce}, "broke_off", nil
+		o, came, err = email.Outcome{Due: emailAtOnce}, "broke_off", ctx.Err()
 	case noLogin != nil:
 		o, came, err = email.Outcome{Reason: e.relayFault(c, noLogin)}, string(smtptalk.Later), nil
 	case try.Err() != nil:

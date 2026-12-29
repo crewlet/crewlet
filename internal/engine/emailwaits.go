@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -23,7 +24,8 @@ import (
 //
 // HOW LONG ONE HAS WAITED IS COUNTED FROM WHEN IT WAS FIRST SEEN SO, and not from when it was
 // due: an agent that goes on after a pause, a switch that is turned on again and a server that
-// starts each find emails that nobody could have taken for days.
+// starts each find emails that nobody could have taken for days. That is remembered for as long as
+// it is this server's to say ([emailBacklog]), over each stop of the loop.
 //
 // WHAT FAILED HERE WAITS UNTIL IT GOES WELL. The claim of a step puts the next one off, so an
 // email whose every step fails would never be late. "Later" from the other side is no failure.
@@ -32,11 +34,17 @@ import (
 // read once a minute, and past so many the number tells nobody more.
 const emailCounted = 1000
 
-// emailBacklog is what waits as it was measured last, by the lanes of this node's loop or for want
-// of any. Empty where neither is this node's to say.
+// emailBacklog is what waits for this server, whether its loop runs or not. Empty where that isn't this node's
+// to say: without email, and beside a server that says it.
+//
+// ONE MEMORY FOR THE LOOP AND THE IDLE WORKER, whichever of them is at work: a test that says no for a while
+// ends no waiting, and an email that was handled in between begins anew when it waits again.
 type emailBacklog struct {
-	mu    sync.Mutex
+	mu sync.Mutex
+	// lanes is what waited as it was measured last.
 	lanes []emailWaits
+	// waiting is each email that waits, by the lane that is to take it. An entry is replaced and never changed.
+	waiting map[string]map[uuid.UUID]*emailWait
 }
 
 // emailWaits is what waits in one lane.
@@ -49,43 +57,36 @@ type emailWaits struct {
 	why  string
 }
 
-// emailWait is an email that waits: since when, and why the last step on it here came to nothing,
-// nil where none did.
+// emailWait is an email that waits: since when, whether the last step on it here came to nothing, and what
+// failed in one, nil where each that did was only told to end.
 type emailWait struct {
 	since  time.Time
+	undone bool
 	failed error
 }
 
-// emailEnded is a step that is over: on which email, since when, and what failed in it.
-type emailEnded struct {
-	id     uuid.UUID
-	since  time.Time
-	failed error
+// waiting has do read or change what waits in l, under the lock.
+func (l *emailLaneAtWork) waiting(do func(all map[uuid.UUID]*emailWait)) {
+	b := &l.engine.email.backlog
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.waiting == nil {
+		b.waiting = map[string]map[uuid.UUID]*emailWait{}
+	}
+	if b.waiting[l.name] == nil {
+		b.waiting[l.name] = map[uuid.UUID]*emailWait{}
+	}
+	do(b.waiting[l.name])
 }
 
 // measure is what waits in l, and what fails in it: what keeps it from looking, or how the last
 // step on the email ended that waits longest of those that failed.
 func (l *emailLaneAtWork) measure(ctx context.Context) (w emailWaits, failed error) {
 	l.mu.Lock()
-	ended, blind := l.ended, l.blind
-	l.ended = nil
+	blind := l.blind
 	l.mu.Unlock()
-	if l.waits == nil {
-		l.waits = map[uuid.UUID]emailWait{}
-	}
-	for _, s := range ended {
-		was, waited := l.waits[s.id]
-		switch {
-		case s.failed == nil:
-			delete(l.waits, s.id)
-			continue
-		case !waited:
-			was.since = s.since
-		}
-		was.failed = s.failed
-		l.waits[s.id] = was
-	}
-
+	var waiting map[uuid.UUID]*emailWait
+	l.waiting(func(all map[uuid.UUID]*emailWait) { waiting = maps.Clone(all) })
 	inHand, _ := l.atWork()
 	r, shut := l.ripeNow(ctx, inHand)
 	// What waits only for one of the places for domains that never took an email waits for this
@@ -94,28 +95,32 @@ func (l *emailLaneAtWork) measure(ctx context.Context) (w emailWaits, failed err
 	now := l.engine.now()
 	// WHERE THE ROWS CAN'T BE READ WHAT WAITED STILL DOES, and the lane itself says what fails.
 	if due, err := l.book.Due(ctx, r); err == nil {
-		waits := make(map[uuid.UUID]emailWait, len(due))
+		does := make(map[uuid.UUID]bool, len(due))
 		for _, m := range due {
-			was, waited := l.waits[m.ID]
-			if !waited {
-				was.since = now
-			}
-			waits[m.ID] = was
+			does[m.ID] = true
 		}
-		for id, was := range l.waits {
-			if _, isDue := waits[id]; !isDue && was.failed != nil && l.rests(ctx, id, now) {
-				waits[id] = was
-			}
+		for id, was := range waiting {
+			does[id] = does[id] || was.undone && l.rests(ctx, id, now)
 		}
-		l.waits = waits
+		l.waiting(func(all map[uuid.UUID]*emailWait) {
+			for id, still := range does {
+				switch was := all[id]; {
+				case still && was == nil:
+					all[id] = &emailWait{since: now}
+				case !still && was == waiting[id]: // Another one is newer than the rows: a step came to nothing.
+					delete(all, id)
+				}
+			}
+			waiting = maps.Clone(all)
+		})
 	}
 
-	w = emailWaits{lane: l.name, count: min(len(l.waits), emailCounted)}
+	w = emailWaits{lane: l.name, count: min(len(waiting), emailCounted)}
 	var first emailWait
-	for _, wait := range l.waits {
+	for _, wait := range waiting {
 		w.late = max(w.late, now.Sub(wait.since))
 		if wait.failed != nil && (first.failed == nil || wait.since.Before(first.since)) {
-			first = wait
+			first = *wait
 		}
 	}
 	failed = cmp.Or(blind, first.failed)
@@ -136,11 +141,15 @@ func (l *emailLaneAtWork) rests(ctx context.Context, id uuid.UUID, now time.Time
 	return err != nil || len(found) > 0 && found[0].Due.After(now)
 }
 
-// noteEmailWaits keeps lanes as what waits now, nothing for a loop that stopped.
+// noteEmailWaits keeps lanes as what waits now. NIL WHERE THAT ISN'T THIS SERVER'S TO SAY ANY MORE, and then
+// since when each has waited is forgotten too.
 func (e *Engine) noteEmailWaits(lanes []emailWaits) {
 	b := &e.email.backlog
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if lanes == nil {
+		b.waiting = nil
+	}
 	for _, was := range b.lanes {
 		e.metrics.Unset(metrics.EmailWaiting, metrics.Attrs{"step": was.lane})
 	}
@@ -154,22 +163,14 @@ func (e *Engine) noteEmailWaits(lanes []emailWaits) {
 // would take them, and what keeps the loop from running. Nobody would hear of it otherwise: a door that is
 // shut is about new emails, and these came before. It begins no step.
 func (e *Engine) emailIdleWorker(lanes func(book allEmails) []emailLane) emailWorker {
-	w := &emailIdle{engine: e, lanes: lanes}
-	return emailWorker{name: "idle", need: emailNeedsOn, run: w.run, stop: func(context.Context) { w.hush() }}
+	return emailWorker{name: "idle", need: emailNeedsOn,
+		run:  func(ctx, _ context.Context) error { return e.emailIdles(ctx, lanes) },
+		stop: func(context.Context) { e.noteEmailWaits(nil) }}
 }
 
-// emailIdle is what waits for a loop that doesn't run. Its lanes stand for as long as that is this
-// server's to say, since each keeps since when an email waits.
-type emailIdle struct {
-	engine *Engine
-	lanes  func(book allEmails) []emailLane
-	idle   []*emailLaneAtWork
-}
-
-// run measures what waits, unless that is said by a loop, this server's or another's, or not for this node
-// to say.
-func (w *emailIdle) run(ctx, _ context.Context) error {
-	e := w.engine
+// emailIdles measures what waits, unless that is said by a loop, this server's or another's, or not for this
+// node to say.
+func (e *Engine) emailIdles(ctx context.Context, lanes func(book allEmails) []emailLane) error {
 	if !e.mailServer() || e.emailWorks() {
 		return nil
 	}
@@ -179,35 +180,22 @@ func (w *emailIdle) run(ctx, _ context.Context) error {
 	case err != nil: // Nothing is known that wasn't, so what was said stands.
 		return fmt.Errorf("whether another server works on the company's emails can't be read: %w", err)
 	case others.work, len(others.sayFor(own)) > 0:
-		w.hush()
+		e.noteEmailWaits(nil)
 		return nil
 	}
-	if w.idle == nil {
-		book, err := e.allEmails()
-		if err != nil {
-			return err
-		}
-		for _, lane := range w.lanes(book) {
-			w.idle = append(w.idle, &emailLaneAtWork{emailLane: lane, engine: e, book: book})
-		}
+	book, err := e.allEmails()
+	if err != nil {
+		return err
 	}
-	why := emailShutWhy(e.emailIdledBy(own))
-	waits := make([]emailWaits, 0, len(w.idle))
-	for _, l := range w.idle {
-		is, _ := l.measure(ctx) // No step runs here, so none has failed.
+	why, waits := emailShutWhy(e.emailIdledBy(own)), []emailWaits{}
+	for _, lane := range lanes(book) {
+		l := &emailLaneAtWork{emailLane: lane, engine: e, book: book}
+		is, _ := l.measure(ctx) // What failed before the loop stopped is no longer what they wait for.
 		is.why = why
 		waits = append(waits, is)
 	}
 	e.noteEmailWaits(waits)
 	return nil
-}
-
-// hush takes back what this server said.
-func (w *emailIdle) hush() {
-	if w.idle != nil {
-		w.idle = nil
-		w.engine.noteEmailWaits(nil)
-	}
 }
 
 // emailReading fills an alarm reading with what keeps the emails that this mail server is to work on.

@@ -2570,8 +2570,8 @@ func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 		signs(e)
 		mayLeave(e)
 		ctx, off := context.WithCancel(t.Context())
-		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); err != nil {
-			t.Errorf("a step that email's end broke off: %v", err)
+		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); !errors.Is(err, context.Canceled) {
+			t.Errorf("a step that email's end broke off: %v, want that it was", err)
 		}
 		if m := s.message(id); m.Tries != 1 || m.Due.After(w.shared.now()) || w.outside.has(words) != 0 {
 			t.Errorf("the email has %d claims, is due at %s, which is %s, and arrived %d times", m.Tries, m.Due, w.shared.now(), w.outside.has(words))

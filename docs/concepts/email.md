@@ -376,7 +376,7 @@ The agent is told once, and may write another email. A notice that is wrong or f
 
 **A shut door holds up nothing that was taken**, unless [the work itself isn't safe](#a-servers-tests) on that server.
 
-The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where the no of a test keeps a server from sending, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. Where `address` says no it waits five minutes, and says nothing of that while the name leads to [another server](#a-name-that-moves). Where no server works on emails, it says which test keeps them from it. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
+The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where the no of a test keeps a server from sending, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. Where `address` says no it waits five minutes, and says nothing of that while the name leads to [another server](#a-name-that-moves). Where no server works on emails, it says which test keeps them from it. How long an email has waited counts on while a server's tests come and go. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
 
 ## Email budgets
 
@@ -786,7 +786,7 @@ A checking model is asked **one real question**, about an invented email, after 
 
 **Two of the tests don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
-A test whose no holds back sending is asked every minute until it says yes, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email and works on none, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
+A test whose no holds back sending is asked every minute until it says yes, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email. While its door is shut it works on none either, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
 
 Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one or [had room for a stranger's](#how-much-at-once), or `server_name` led to none, that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
 
@@ -794,11 +794,11 @@ Neither of the two mail servers outside is greeted more than once an hour, howev
 
 ### A name that moves
 
-Another of your servers becomes the mail server once `server_name` points to it. Each server hears of that within a minute of the DNS server that it asks, and the new one opens its door as soon as its tests say yes.
+Another of your servers becomes the mail server once `server_name` points to it. Each of them asks the DNS every minute where the name leads, and the new one opens its door as soon as its tests say yes.
 
 **The one that the name has left counts as taking no email**, whatever its door does. That may still be open, and lets in whoever goes by the old address. The server goes on waking agents and having emails checked, and sends nothing.
 
-**What it lacks is no alarm while a server runs that the name leads to**, since all it could ask for is its old place in the DNS. That one sends every email, and says itself what keeps it from sending or taking any. Where none runs that the name leads to, `email_not_taken` and [`email_not_sent`](#what-holds-email-up) both come after five minutes.
+**What it lacks is no alarm while a server runs that the name leads to**, which sends every email and says itself what keeps it from sending or taking any. All else would ask for the old place in the DNS. So nothing has to be mended at the old server but a no of `boxes_25`, which shuts every server's door. Where none runs that the name leads to, `email_not_taken` and [`email_not_sent`](#what-holds-email-up) both come after five minutes.
 
 **With an `outgoing_name` no server can know that the name has moved.** If it leads to none of them, only the time of [the last email from outside](#whether-anybody-gets-in) shows it.
 
