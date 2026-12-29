@@ -98,6 +98,73 @@ func TestAQwenRunsRecordedTurnAfterTheEnginesEndLeavesItsAnswerAlone(t *testing.
 	}
 }
 
+// WHAT QWEN CODE SAYS FOR ITSELF IS NO PART OF A RUN'S ANSWER, though it comes in the frame
+// of the agent's words: not that it compacted the conversation, said before the last reply
+// (recorded), nor any other of its notices, before that reply or after it. The transcript
+// has each. Words of the agent's that quote one are its own, and so are those a chunk's
+// _meta says are, as it does in a turn Qwen Code opened.
+//
+// Mutations, each red: take any one of them for the agent's words; leave it out of the
+// transcript, or out of its place there; know one by words inside a reply; know one
+// whatever its chunk's _meta says.
+func TestWhatQwenCodeSaysForItselfIsNoPartOfARunsAnswer(t *testing.T) {
+	t.Parallel()
+	recorded := strings.Split(strings.TrimSpace(string(qwenFixture(t, "0.28.4", "charge/compacted.stream.jsonl"))), "\n")
+	reply := slices.IndexFunc(recorded, func(l string) bool { return strings.Contains(l, `"text":"PROBE-DONE"`) })
+	parse := func(lines []string) sandbox.Result {
+		return executor.QwenCode{}.Parse([]byte(strings.Join(lines, "\n")))
+	}
+	says := func(words string, meta map[string]any) string {
+		chunk := map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": words}}
+		if meta != nil {
+			chunk["_meta"] = meta
+		}
+		return string(mustJSON(t, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"update": chunk}}))
+	}
+	own := map[string]any{"source": "background_notification_response", "backgroundTask": map[string]any{"kind": "shell", "taskId": "bg_1"}}
+	const compacted = "A compressed context will be sent for future messages (compressed from: ~20069 to ~1123 tokens)."
+	if res := parse(recorded); res.Text != "PROBE-DONE" || !strings.Contains(res.Transcript, compacted) {
+		t.Errorf("the recorded run answers %q, want its last reply alone, its transcript saying %q", res.Text, compacted)
+	}
+	const image = "Your image and prompt/context were sent to "
+	for _, notice := range []string{
+		"IMPORTANT: This conversation was automatically compacted because repeated tool calls made no progress. " + compacted,
+		"Session token limit exceeded: 90000 tokens > 80000 limit. Please start a new session or increase the sessionTokenLimit.",
+		"Cron jobs and loop wakeups disabled for the rest of this session due to token limit. Restart the session to re-enable.",
+		"\u2717 **UserPromptSubmit blocked**: No reason provided",
+		"\u2717 **PreToolUse blocked**: run_shell_command - Blocked by PreToolUse hook",
+		"Routing this image turn to a-model (example.com); retries and tool continuations will stay on that model until the turn ends.",
+		"Vision bridge (a-model) failed: the vision model request failed. " + image + "a-model. The image was not interpreted.",
+		"Vision bridge cancelled. " + image + "a-model.",
+		"Vision bridge failed unexpectedly. The image may have been sent to the configured vision model and was not interpreted.",
+		"Converted 1 image(s) to text via a-model. " + image + "that model.",
+		"Converted 1 audio file(s) to text via a-model. Your audio was sent to that model.",
+		"Sent 1 audio file(s) to a-model for transcription, but no transcript was produced.",
+		"[cron error] 503 the provider is down",
+		"[loop error] 503 the provider is down",
+		"Background result retained after repeated start failures. Send a message to retry.",
+		"Session ending. 1 active loop cancelled:\n  - [a0a0a0a0] Every minute: tick",
+		"Session ending. 2 active loops cancelled:\n  - [a0a0a0a0] Every minute: tick\n  - [w0w0w0w0] wakeup at noon: tock",
+	} {
+		for where, at := range map[string]int{"before": reply, "after": len(recorded) - 1} {
+			res := parse(slices.Insert(slices.Clone(recorded), at, says(notice, nil)))
+			first, _, _ := strings.Cut(notice, "\n")
+			said, replied := strings.LastIndex(res.Transcript, first), strings.LastIndex(res.Transcript, "PROBE-DONE")
+			if res.Text != "PROBE-DONE" || said < 0 || said > replied != (where == "after") {
+				t.Errorf("%q %s the last reply: the run answers %q, its transcript saying the notice at %d and the reply at %d; "+
+					"want that reply alone, and the notice in its place", notice, where, res.Text, said, replied)
+			}
+		}
+		for words, meta := range map[string]map[string]any{"Qwen Code said: " + notice: nil, notice: own} {
+			replied := slices.Clone(recorded)
+			replied[reply] = says(words, meta)
+			if res := parse(replied); res.Text != words {
+				t.Errorf("a reply of the agent's reads %q, want %q whole", res.Text, words)
+			}
+		}
+	}
+}
+
 // A QWEN RUN'S ANSWER IS ITS LAST REPLY, AND ITS TRANSCRIPT SHOWS EACH CALL
 // WITH ITS INPUT AND THE NOTE IT WAS HANDED. On 0.28.4's stream of a run
 // that called two tools and was handed a note after the first: the

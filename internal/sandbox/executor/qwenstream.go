@@ -52,6 +52,27 @@ const (
 // UserPromptSubmit hook kept a prompt from the model (measured on 0.28.4).
 const qwenBlockedNotice = "\u2717 **UserPromptSubmit blocked**"
 
+// qwenOwnWords is how each notice begins that Qwen Code puts in the frame of its agent's
+// words with no _meta to tell it by: that it compacted the conversation or met a limit of
+// tokens, that a hook kept a prompt or a call, who read an image or a recording for the
+// model, that a scheduled turn failed, and, between turns, that it gave up telling of a
+// task's end and which jobs a cancel ended. EACH IS A CHUNK OF ITS OWN and worded alike in
+// 0.28.4, 0.33.1 and 0.34.0 (read in their code; three of them recorded), and none is
+// known by where it comes: 0.33.1 sends a reply's last words after its request's end.
+var qwenOwnWords = regexp.MustCompile("^(?:" + strings.Join([]string{
+	`IMPORTANT: This conversation .+\. A compressed context will be sent for future messages \(`,
+	`Session token limit exceeded: \d`,
+	`Cron jobs and loop wakeups disabled for the rest of this session`,
+	`\x{2717} \*\*(?:UserPromptSubmit|PreToolUse) blocked\*\*`,
+	`Routing this image turn to `,
+	`Vision bridge (?:\(|cancelled|failed)`,
+	`Converted \d+ (?:image|audio file)\(s\)`,
+	`Sent \d+ audio file\(s\) to `,
+	`\[(?:cron|loop) error\] `,
+	`Background result retained after repeated start failures`,
+	`Session ending\. \d+ active loops? cancelled:`,
+}, "|") + ")")
+
 // qwenEndTurn is the stopReason of a turn Qwen Code finished: the one success.
 const qwenEndTurn = "end_turn"
 
@@ -206,11 +227,12 @@ func qwenTaskOf(task, call string) bool {
 // transcript, read whole or followed ([Decoder]).
 //
 // THE ANSWER IS THE LAST REPLY'S TEXT: the message chunks since the last call
-// or note, less a reply the chat file shows started over (qwenagain.go). A
-// thought is never the answer nor in the transcript, as Claude Code's thinking
-// is not. A subagent's update (`_meta.parentToolCallId`) is passed over but for
-// its request, which the run's count and spend take: a subagent the run starts
-// with the agent tool ([qwenDenied]) is the run's.
+// or note, less what Qwen Code says there for itself ([qwenOwnWords]) and a reply
+// the chat file shows started over (qwenagain.go). A thought is never the answer
+// nor in the transcript, as Claude Code's thinking is not. A subagent's update
+// (`_meta.parentToolCallId`) is passed over but for its request, which the run's
+// count and spend take: a subagent the run starts with the agent tool
+// ([qwenDenied]) is the run's.
 type qwenEvents struct {
 	undecidedLines
 	subagentLedger
@@ -438,6 +460,11 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 				// answer before the turn stands.
 				d.flushSaid()
 				d.transcript.add(activityline.Words(activityline.TagError, strings.TrimPrefix(chunk, qwenTurnFailed)))
+				return
+			}
+			if !wireObject(u.Meta) && qwenOwnWords.MatchString(chunk) {
+				d.flushSaid()
+				d.transcript.add(chunk)
 				return
 			}
 			d.said.WriteString(chunk)
