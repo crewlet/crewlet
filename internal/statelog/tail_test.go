@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -253,6 +254,11 @@ func TestALostRecordsRemedyIsNotToAskAgain(t *testing.T) {
 	lost := fmt.Errorf("walk: %w", &statelog.MissingRecord{Stream: probeStream, Seq: 4})
 	if got := statelog.WalkRemedy(errors.New("no answer")); got != again {
 		t.Errorf("a record nobody could read is answered %q, want %q", got, again)
+	}
+	unread := fmt.Errorf("ask: %w", &coord.UnreadableRow{Node: "node-x", Err: errors.New("no JSON")})
+	if got := statelog.WalkRemedy(unread); !errors.Is(unread, coord.ErrPositionsUnreadable) || !strings.Contains(got, "Start node-x") ||
+		!strings.Contains(got, "upgrade this one") || strings.Contains(got, "broker") {
+		t.Errorf("over a row that can't be read it says %q, want whose, and what writes it again", got)
 	}
 	got := statelog.WalkRemedy(lost)
 	for _, want := range []string{probeStream + " holds no record at 4", "with the discard flag too",

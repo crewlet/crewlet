@@ -257,7 +257,18 @@ type stateLog struct {
 	// publishing, which a beat holds while the store takes its row: a reanchor asks this first.
 	knowing     sync.Mutex
 	stoodBefore map[string]coord.StoodIn
+	stoodUnread error // why that row couldn't be read, nil where it was or there was none
 	readTo      map[string]statelog.KnownRead
+
+	// lastRows is what each node's row last said, and unreadRows whose can't be read now, both as
+	// [stateLog.readRegister] last read them, and shown what the node's own database keeps of them
+	// ([stateLog.keepShown]), under rowsRead. openers is who opened each log's generations, as last
+	// read beside such a row ([stateLog.openedBy]), under it too.
+	rowsRead   sync.Mutex
+	lastRows   map[string]coord.NodePositions
+	unreadRows []string
+	shown      map[peerOnLog]statelog.PeerShown
+	openers    map[string]openersRead
 
 	// readKept is whether either database still said, as this node started, that it had read any log
 	// ([stateLog.keptRead]). Written once, before the logs start.
@@ -268,6 +279,9 @@ type stateLog struct {
 
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
+
+	// against is which eviction of a peer its row spoke against, as it last read.
+	against statelog.SpokeAgainst
 
 	// lostEmail is what the log of emails lost, and whether this node writes it (lostemail.go).
 	lostEmail lostEmail
@@ -764,6 +778,13 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 
 	logs, err := s.provisionAll(provisionCtx, host)
 	if err != nil {
+		s.Stop()
+		return nil, err
+	}
+
+	// What this node keeps of its peers' rows, before the join goes by them: beside a row
+	// that can't be read it would take an older word of a log for that peer's last.
+	if err = s.readShown(ctx); err != nil {
 		s.Stop()
 		return nil, err
 	}
@@ -3053,15 +3074,17 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 	// The fleet's generations and floors, read once so all are judged against
 	// one answer. This is not a write's fence, so the floor theorem asks no
 	// second read.
-	rows, err := s.fleet.Positions(ctx)
+	rows, err := s.readRegister(ctx)
 	if err != nil {
 		return joinNeed{}, fmt.Errorf("engine: read the "+
 			"fleet's published positions to establish which generation each "+
 			"domain is on: %w", err)
 	}
+	rows = s.goByReadmissions(ctx, logs, rows, s.readmittedTo)
 	held := map[string]jetstream.LogStats{}
 	floors := s.readFloors(ctx)
-	fleet, _, unread := s.fleetGenerations(ctx, rows, floors, logs, above)
+	on := s.fleetGenerations(ctx, rows, floors, logs, above)
+	fleet, unread := on.newest, on.unread
 	// Every domain: an artefact covers them all, so a join with any domain
 	// unanswered cannot say what to ask for.
 	for _, name := range registeredNames() {
@@ -3172,7 +3195,7 @@ func (s *stateLog) replayable(ctx context.Context, logs map[string]*jetstream.Do
 			}
 		}
 	}
-	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows, lost: map[string]statelog.LostRows{}}
+	need := joinNeed{behind: behind, passed: passed, want: want, rows: rows.judged(), lost: map[string]statelog.LostRows{}}
 	if len(behind)+len(passed) > 0 {
 		if err := s.undecided(ctx, &need, logs, held, fleet); err != nil {
 			return joinNeed{}, err
@@ -4176,15 +4199,17 @@ const snapshotSkipFirstRetry = time.Second
 // ([Engine.watchedHolders]); one that cannot answer is left out, a lower bound
 // that declines a copy for a tick rather than failing a take over a
 // coordination blip. Unreadable eviction rows subtract none, erring toward an
-// unneeded copy; tombstones are aged on each log's clock as clockOf reads it.
+// unneeded copy, and a node whose own row can't be read counts for the same
+// reason; tombstones are aged on each log's clock as clockOf reads it.
 func (e *Engine) counted(ctx context.Context, s *stateLog, clockOf logReader) ([]string, error) {
 	if s.fleet == nil {
 		return nil, fmt.Errorf("engine: no coordination to count the fleet with")
 	}
-	rows, err := s.fleet.Positions(ctx)
+	rows, unread, err := s.fleet.ReadablePositions(ctx)
 	if err != nil {
 		return nil, err
 	}
+	rows = append(rows, mayHoldEveryLog(unread)...)
 	var live []statelog.Presence
 	if nodes, err := e.watchedHolders().LiveData(ctx); err == nil {
 		live = nodes
@@ -4288,19 +4313,20 @@ func (s *stateLog) beat(ctx context.Context, interval time.Duration,
 
 // readStood takes over what this node's last row says it stood in, once, before its first write. ITS OWN ROW
 // ALONE: another's that this build can't read keeps no node from writing its own. NOR DOES ITS OWN, which it
-// writes over: until then no node can list the register, and what that row said is lost either way.
+// writes over: what that row said is lost either way, and where nothing else on this node says how far it had
+// read, that is asked about ([stateLog.knownReads]).
 func (s *stateLog) readStood(ctx context.Context) error {
 	if s.stood != nil {
 		return nil
 	}
 	row, _, err := s.fleet.PositionsOf(ctx, s.nodeID)
+	var unreadable error
 	switch {
 	case errors.Is(err, coord.ErrPositionsUnreadable):
-		row = coord.NodePositions{}
+		row, unreadable = coord.NodePositions{}, err
 		log.WarnContext(ctx, "statelog_own_row_unreadable", "node", s.nodeID, "error", err.Error(),
-			"detail", "this node's last row in the positions register doesn't decode, so what it had read before its "+
-				"database is what its rows say now; it writes the row again. If its database was replaced since, a "+
-				"reanchor can't ask about what the replaced one had read")
+			"detail", "this node's last row in the positions register doesn't decode, so that row doesn't say any more how "+
+				"far this node had read its logs; its own database and its snapshots do. It writes the row again")
 	case err != nil:
 		return err
 	}
@@ -4310,7 +4336,7 @@ func (s *stateLog) readStood(ctx context.Context) error {
 	}
 	s.stood = stood
 	s.knowing.Lock()
-	s.stoodBefore = maps.Clone(stood)
+	s.stoodBefore, s.stoodUnread = maps.Clone(stood), unreadable
 	s.knowing.Unlock()
 	return nil
 }
@@ -4385,17 +4411,20 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// with no passed verdict to replace it. A domain whose floor or evicted
 	// peers could not be read waits while the others are judged
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
-	rows, rowsErr := s.fleet.Positions(ctx)
+	register, rowsErr := s.readRegister(ctx)
+	register = s.goByReadmissions(ctx, s.openLogs(), register, s.readmittedTo)
+	rows := register.judged()
 	unpublished := s.readStood(ctx)
 	floors := s.readFloors(ctx)
-	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
+	var fleet fleetStands
 	var own *clockRow
 	var before coord.NodePositions
 	var peers []clockRow
 	if rowsErr == nil {
+		s.keepUnread(ctx, register)
 		s.observeUsageGenerations(rows)
-		generations, given, unreadGen = s.fleetGenerations(ctx, rows, floors, s.openLogs(), above)
-		for _, row := range rows {
+		fleet = s.fleetGenerations(ctx, register, floors, s.openLogs(), above)
+		for _, row := range register.read {
 			if c := positionsClock(row); row.NodeID != s.nodeID {
 				peers = append(peers, c)
 			} else {
@@ -4410,8 +4439,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		if rowsErr != nil {
 			return rowsErr
 		}
-		return unreadGen[name]
+		return fleet.unread[name]
 	}
+	generations := fleet.newest
 	if ctx.Err() == nil {
 		for _, running := range held {
 			name := running.domain.Name()
@@ -4435,7 +4465,10 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// this requests is one the join acts on. The runner is told first,
 		// which refuses reads and writes of the domain until the adoption
 		// lands.
+		var refusedOver []string
 		if genErr(name) == nil && passedByAReanchor(running.domain, at, true, generations[name]) {
+			refusedOver = fleet.over[name]
+			s.keepShown(ctx, running, register, refusedOver)
 			if running.runner.ObserveFleetGeneration(generations[name]) {
 				log.WarnContext(ctx, "statelog_generation_passed",
 					"domain", name, "stream", running.spec.Name,
@@ -4452,7 +4485,8 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// the remedy its refusals name moves (evicting the peer that opened
 		// it leaves nothing to adopt, [statelog.Runner.RecheckPassed]).
 		if genErr(name) == nil {
-			_, lifted, err := running.runner.RecheckPassed(ctx, s.passedHolders(running, generations[name], given[name]))
+			_, lifted, err := running.runner.RecheckPassed(ctx, s.passedHolders(running, generations[name], fleet.given[name],
+				fleet.said[name]))
 			if lifted {
 				log.InfoContext(ctx, "statelog_generation_not_passed",
 					"node", s.nodeID, "domain", name, "stream", running.spec.Name, "generation", at.Generation,
@@ -4555,13 +4589,15 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			// this node's writes of it: against the same end, and only on the
 			// reading the passed verdict was judged from.
 			if genErr(name) == nil {
-				truncation, truncErr := s.truncation(ctx, running, truncationReading{
-					rows: rows, at: at, first: stats.FirstSeq, last: stats.LastSeq,
+				truncation, over, truncErr := s.truncation(ctx, running, truncationReading{
+					register: register, at: at, first: stats.FirstSeq, last: stats.LastSeq,
 					standing: running.runner.Truncation(), looks: &running.looks,
 				})
 				switch {
 				case truncErr == nil:
+					s.keepShown(ctx, running, register, over)
 					s.observeTruncation(ctx, name, running.runner, stance, truncation)
+					s.dropShown(ctx, running, register, slices.Concat(refusedOver, over))
 				case ctx.Err() == nil:
 					log.WarnContext(ctx, "statelog_truncation_unread",
 						"node", s.nodeID, "domain", name, "error", truncErr.Error(),
