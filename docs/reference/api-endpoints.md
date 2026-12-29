@@ -10252,7 +10252,7 @@ POST   /email/erase?dry_run=true   {"address": "tom@customer.example"}
 POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 ```
 
-**`GET /email/status`** answers `{enabled, on, off, stop, domain, entries, systems, way_in, budgets, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
+**`GET /email/status`** answers `{enabled, on, leaves, off, stop, domain, entries, systems, way_in, budgets, no_server, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
 
 ```json
 {
@@ -10283,6 +10283,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 - `systems` is every [system](../concepts/email.md#systems-and-sign-ups) that the settings list, with email off too, and `address` where it is to write. **That is a credential**: only a person or a machine token is answered it, never [Ask Crewlet](../concepts/assistant.md). It is left out as well while there is no `domain`, or the answering node can't read the key it is made with.
 - `way_in` is whether [other mail servers get in](../concepts/email.md#whether-anybody-gets-in) at port 25, `null` while the settings have email off: `{"answer": "yes", "last": "2026-12-27T09:12:00Z", "said": "..."}` once one has brought an email that SPF proves, with when the last such email came. Before that `answer` is `cant_tell`, `last` is left out, and `do` says how to try it. It opens no door and shuts none.
 - `budgets` is what is left of the [email budgets](../concepts/email.md#email-budgets) in the windows that are open now: the company's, of an agent the one that its role has for itself, and any other agent's that is nearly used up. It is `[]` while the settings have email off, and `null` where the company's emails can't be read at the moment. The fields stand below.
+- `no_server` says what to do where no live node can be a mail server, and is left out where one can.
 - `nodes` is every live node. `server` is whether it can be a mail server, by [its role](../concepts/email.md#the-role). `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test but those of the way out says yes, or `open`. `takes` is whether it takes email at this moment: its door is open, `dns_answers` says yes, and neither `address`, `check_model`, `check_second_model` nor `room` says no. `works` is whether it [works on what was taken](../concepts/email.md#a-servers-tests), behind a shut door too, and `sends` whether what agents write leaves from it at this moment: it works, and its way out is in order. `since` and `address`, its public IPv4 address, are left out where there is nothing to say. Each of `tests` is `{name, answer, said, asked}`: `answer` is one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one, and `asked` when the server last asked it, at most 15 seconds behind.
 
 | Field of a budget | |

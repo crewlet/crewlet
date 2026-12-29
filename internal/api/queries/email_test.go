@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,41 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 			"until": "2026-12-27T09:00:00Z"}},
 		"setting": "email_budget.sent.day"}}; !reflect.DeepEqual(wire["budgets"], want) {
 		t.Errorf("the budgets are answered as %v, want %v", wire["budgets"], want)
+	}
+}
+
+// WHERE NO NODE THAT RUNS CAN BE A MAIL SERVER THE STATUS SAYS SO, with what to do, by the roles of the live
+// nodes alone: a node that has only just started has said nothing yet and is a server all the same.
+//
+// Mutation: go by what the nodes say of email, or say it whatever roles they have.
+func TestTheStatusSaysThatThereIsNoMailServer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		roles [][]string
+		want  string
+	}{
+		"no node":                 {nil, engine.EmailNoServer},
+		"none with the role":      {[][]string{{"data"}, {"seats"}}, engine.EmailNoServer},
+		"one that has the role":   {[][]string{{"seats"}, {"data", "mail"}}, ""},
+		"one that has every role": {[][]string{nil}, ""},
+	} {
+		leases := coordmemory.New()
+		for i, roles := range c.roles {
+			meta := map[string]any{}
+			if roles != nil {
+				meta["roles"] = roles
+			}
+			node := "node-" + strconv.Itoa(i)
+			if lease, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{Owner: node + ":1",
+				TTL: time.Minute, Meta: meta}); err != nil || lease == nil {
+				t.Fatalf("claim the presence of %s: %v", node, err)
+			}
+		}
+		got := askRaw(t, registryOver(t, queries.Sources{Email: emailOf{Enabled: true}, Coord: leases, NodeStatuses: coordmemory.NewFleet(),
+			FleetTime: fleettime.New(nil, nil)}), "email_status", nil).(queries.EmailStatus)
+		if got.NoServer != c.want {
+			t.Errorf("with %s the status says %q, want %q", name, got.NoServer, c.want)
+		}
 	}
 }
 

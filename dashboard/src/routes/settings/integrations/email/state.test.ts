@@ -169,11 +169,10 @@ describe("what it waits for", () => {
   });
 
   it("names a fleet in which no mail server runs, and one that says nothing", () => {
-    // ONLY WHAT RUNS IS IN THE ANSWER: the mail server may be down, so both ways out are named.
-    const { said } = standingOf({ ...OPEN, nodes: [worker("node-a")] }).open[0]!;
-    expect(said).toMatch(
-      /^No server that runs now has the role `mail`\. Start one that has it, or/,
-    );
+    const no_server = "No server that runs now has the role `mail`. Start one that has it.";
+    expect(standingOf({ ...OPEN, no_server, nodes: [worker("node-a")] }).open).toMatchObject([
+      { title: "A mail server", answer: "no", said: no_server, servers: [] },
+    ]);
     const silent = server("node-a", { said: false, takes: false, tests: [] });
     expect(standingOf({ ...OPEN, nodes: [silent] }).open[0]).toMatchObject({
       answer: "cant_tell",

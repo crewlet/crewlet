@@ -213,8 +213,8 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 			t.Errorf("with a server that takes none, works on emails %t, and what agents write leaves %t, the status says %q (%v)", c.works, c.leaves, out, err)
 		}
 	}
-	n.status.Nodes[0].Server = false
-	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now: no server that runs now has the role `mail`. Start one") {
+	n.status.NoServer = engine.EmailNoServer
+	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now. "+engine.EmailNoServer+"\n") {
 		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)
 	}
 	n.status.Nodes = []queries.EmailNode{

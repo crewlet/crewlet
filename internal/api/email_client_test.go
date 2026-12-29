@@ -24,7 +24,7 @@ import (
 // always there.
 func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 	t.Parallel()
-	heldBothWays(t, "EmailStatusAnswer", reflect.TypeFor[queries.EmailStatus](), 11)
+	heldBothWays(t, "EmailStatusAnswer", reflect.TypeFor[queries.EmailStatus](), 12)
 	heldBothWays(t, "EmailOff", reflect.TypeFor[engine.EmailOff](), 3)
 	heldBothWays(t, "EmailStop", reflect.TypeFor[queries.EmailStop](), 6)
 	heldBothWays(t, "EmailEntry", reflect.TypeFor[engine.EmailEntry](), 7)

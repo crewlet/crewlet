@@ -2,6 +2,7 @@ package queries
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -47,6 +48,8 @@ type EmailStatus struct {
 	// and null where the company's emails can't be read at the moment.
 	WayIn   *engine.EmailWayIn   `json:"way_in"`
 	Budgets []engine.EmailBudget `json:"budgets"`
+	// NoServer says what to do where no live node can be a mail server, absent where one can.
+	NoServer string `json:"no_server,omitempty"`
 	// Nodes is every live node, by its id. Always a list.
 	Nodes []EmailNode `json:"nodes"`
 }
@@ -155,6 +158,9 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 			mails = append(mails, m)
 		}
 		out.Nodes = append(out.Nodes, node)
+	}
+	if !slices.ContainsFunc(out.Nodes, func(n EmailNode) bool { return n.Server }) {
+		out.NoServer = engine.EmailNoServer
 	}
 	out.Leaves = out.On && engine.EmailLeaves(mails)
 	return out, nil

@@ -93,8 +93,8 @@ export function standingOf(status: EmailStatusAnswer): Standing {
   const led = ledTo(nodes);
   const { open, passed } = testsOf(nodes, led);
   const missing = status.enabled
-    ? [...reasonsOf(status), ...serversMissing(nodes), ...open]
-    : [...serversMissing(nodes), ...entriesMissing(status.entries), ...open];
+    ? [...reasonsOf(status), ...serversMissing(status), ...open]
+    : [...serversMissing(status), ...entriesMissing(status.entries), ...open];
   const receives = status.on && nodes.some((n) => n.takes);
   const sends = status.on && status.leaves;
   return {
@@ -162,20 +162,9 @@ export function reasonsOf(status: EmailStatusAnswer): Thing[] {
 }
 
 /** No server that can take email, or one that has said nothing of it. */
-function serversMissing(nodes: readonly EmailNode[]): Thing[] {
-  if (!nodes.some((n) => n.server))
-    return [
-      {
-        key: "role",
-        title: "A mail server",
-        answer: "no",
-        // ONLY WHAT RUNS IS IN THE ANSWER, so the one that is missing may be there and down.
-        said:
-          "No server that runs now has the role `mail`. Start one that has it, or add `mail` to " +
-          "`node.roles` in the own settings of one that has `data`, and restart it.",
-        servers: [],
-      },
-    ];
+function serversMissing({ no_server, nodes }: EmailStatusAnswer): Thing[] {
+  if (no_server)
+    return [{ key: "role", title: "A mail server", answer: "no", said: no_server, servers: [] }];
   const silent = nodes.filter((n) => n.server && !n.said).map((n) => n.node);
   if (silent.length === 0) return [];
   return [

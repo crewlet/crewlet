@@ -121,8 +121,9 @@ type emailStanding struct {
 		Do     string    `json:"do"`
 	} `json:"way_in"`
 	// Budgets is nil where the node couldn't read them.
-	Budgets []emailBudget `json:"budgets"`
-	Nodes   []struct {
+	Budgets  []emailBudget `json:"budgets"`
+	NoServer string        `json:"no_server"`
+	Nodes    []struct {
 		Node    string    `json:"node"`
 		Server  bool      `json:"server"`
 		Said    bool      `json:"said"`
@@ -256,7 +257,7 @@ func renderEmail(w io.Writer, s emailStanding) {
 			fmt.Fprintf(w, "  %s\n", strings.TrimSpace(off.Said+" "+off.Do))
 		}
 	case taking == 0:
-		fmt.Fprintln(w, "Email is on, and no server takes any now: "+cmp.Or(s.noServer(), "see what its tests say."))
+		fmt.Fprintln(w, "Email is on, and no server takes any now. "+cmp.Or(printed(s.NoServer), "See what its tests say."))
 		if s.works() {
 			written := "waits until the tests below let it leave"
 			if s.Leaves {
@@ -357,17 +358,6 @@ func renderServers(w io.Writer, s emailStanding) {
 			fmt.Fprintln(w, "  The other tests follow once `address` says yes.")
 		}
 	}
-}
-
-// noServer is what to do where no node that runs can be a mail server, and empty where one can.
-func (s emailStanding) noServer() string {
-	for _, n := range s.Nodes {
-		if n.Server {
-			return ""
-		}
-	}
-	return "no server that runs now has the role `mail`. Start one that has it, or add `mail` to `node.roles` in the own settings " +
-		"of one that has `data`, and restart it."
 }
 
 // renderFromOutside prints whether other mail servers were seen to get in, which is asked only while

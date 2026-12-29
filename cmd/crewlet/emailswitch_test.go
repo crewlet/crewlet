@@ -79,14 +79,14 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off.", Do: "Turn it on."},
 		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."}},
 		Entries: []engine.EmailEntry{entry("mx", coord.MailNo), entry("a", coord.MailNo), entry("spf", coord.MailCantTell),
-			entry("dkim", coord.MailNo), entry("dkim", coord.MailNo), entry(mailready.TestCAA, coord.MailNo)}, Nodes: []queries.EmailNode{{Node: "node-a"}}}
+			entry("dkim", coord.MailNo), entry("dkim", coord.MailNo), entry(mailready.TestCAA, coord.MailNo)}, NoServer: engine.EmailNoServer, Nodes: []queries.EmailNode{{Node: "node-a"}}}
 	out, err := n.run(t, "", "on")
 	if err != nil {
 		t.Fatal(err)
 	}
 	const missing = "No server takes email before this is mended:\n" +
 		"  Email is stopped. Lift the stop.\n" +
-		"  no server that runs now has the role `mail`. Start one that has it, or add `mail` to `node.roles` in the own settings of one that has `data`, and restart it.\n" +
+		"  " + engine.EmailNoServer + "\n" +
 		"  Add the a entry.\n\n" +
 		"Nothing that your agents write leaves before these entries are right:\n" +
 		"  Add the mx entry.\n" +

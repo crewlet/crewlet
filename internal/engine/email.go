@@ -355,6 +355,11 @@ func (e *Engine) EmailIsOff(ctx context.Context) (bool, error) {
 // without `data`.
 func (e *Engine) mailServer() bool { return e.profile.RunsMail() }
 
+// EmailNoServer is said where no server that runs can be a mail server. ONLY WHAT RUNS IS SEEN, so the
+// one that is missing may be there and down.
+const EmailNoServer = "No server that runs now has the role `mail`. Start one that has it, or add `mail` to `node.roles` in the " +
+	"own settings of one that has `data`, and restart it."
+
 // emailCarries is what this build can do with the work an email starts
 // ([coord.MailStatus.Carries]): nothing in a version that can't run email, else 1, and one more for
 // each thing that a later build can do. A server leaves an address that it doesn't know to one that

@@ -66,6 +66,8 @@ export interface EmailStatusAnswer {
   way_in: EmailWayIn | null;
   /** Empty while the settings have email off, and null where nobody can read them now. */
   budgets: EmailBudget[] | null;
+  /** What to do where no server that runs can be a mail server. Absent where one can. */
+  no_server?: string;
   nodes: EmailNode[];
 }
 

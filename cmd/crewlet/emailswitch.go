@@ -114,8 +114,8 @@ func (s emailStanding) missing() (shut, held, unsure []string) {
 			shut = append(shut, printed(off.Said+" "+off.Do))
 		}
 	}
-	if none := s.noServer(); none != "" {
-		shut = append(shut, none)
+	if s.NoServer != "" {
+		shut = append(shut, printed(s.NoServer))
 	}
 	leads := map[string]bool{}
 	for _, e := range s.Entries {
