@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -8,6 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -83,32 +87,46 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
-// The certificate authority is blank, which a document's own check refuses, so the vendor
-// cannot be opened: a turn-on asks a step-up and nothing is cached. One switched off needs
-// no vendor, so its offer is whole and kept. Mutation: cache what failed, and the first
-// case fails.
+// While the module's program fails no level is offered, so a turn-on at one asks a step-up,
+// whatever its file says of that level. The next to ask is answered by the program, and that
+// is kept. SSH switched off needs no vendor, so its offer is whole and kept too.
+//
+// Mutation: cache what failed, and the program is not asked again.
 func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://desk.example.com")
-	cached := func(revision string) bool {
+	e := connectedEngine(t, "")
+	fails := errors.New("the robots do not answer")
+	(&standInHost{Program: asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
+		return map[string]any{}, fails
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada}]
+`, moduletest.Robots)
+	kept := func(q setupapi.AccessQuery) bool {
 		e.offers.mu.Lock()
 		defer e.offers.mu.Unlock()
-		_, ok := e.offers.byKey[string(integration.KindSSH)+"\x00"+revision]
+		_, ok := e.offers.byKey[string(q.Kind)+"\x00"+q.Revision]
 		return ok
 	}
-	q := sshQuery(t, true)
-	q.Company.Integrations.SSH.Provisioning.CertificateAuthority = ""
-	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed")
-	if len(offers) != 1 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0], seataccess.Desired{},
-		seataccess.Desired{Enabled: true, Level: config.SSHLevelRead, Scope: []string{"web-1"}}) {
-		t.Errorf("an unreadable vendor offers %+v, want no levels, so that a turn-on asks a step-up", offers)
+	robots := setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config, Roster: e.Company().Org, Revision: "rev-1"}
+	for _, c := range []struct {
+		fails  error
+		levels int
+	}{{fails, 0}, {nil, 3}} {
+		fails = c.fails
+		offers := e.seatOffers(t.Context(), robots.Kind, robots.Company, robots.Roster, robots.Revision)
+		if len(offers) != 1 || len(offers[0].Levels) != c.levels || kept(robots) != (c.fails == nil) {
+			t.Fatalf("the program failing with %v, the robots offer %+v (kept %t), want %d levels, kept only where read",
+				c.fails, offers, kept(robots), c.levels)
+		}
+		on := seataccess.Desired{Enabled: true, Level: "view"}
+		if asks := seataccess.AsksStepUp(offers[0], seataccess.Desired{}, on); asks != (c.fails != nil) {
+			t.Errorf("the program failing with %v, a turn-on to view asks a step-up: %t", c.fails, asks)
+		}
 	}
-	if cached("rev-failed") {
-		t.Error("an offer that could not be read was cached")
-	}
-	q = sshQuery(t, false)
-	if offers = e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-off"); len(offers) != 1 || !cached("rev-off") {
-		t.Errorf("one switched off offers %+v (cached %v), want it kept", offers, cached("rev-off"))
+	off := sshQuery(t, false)
+	if offers := e.seatOffers(t.Context(), off.Kind, off.Company, off.Roster, off.Revision); len(offers) != 1 || !kept(off) {
+		t.Errorf("SSH switched off offers %+v (kept %t), want it kept", offers, kept(off))
 	}
 }
 
