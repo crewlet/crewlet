@@ -103,10 +103,9 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 // emailStanding is GET /email/status' answer as this command reads it: a shape of its own,
 // as [deadLetterListing] is, held to the engine's by its tests.
 type emailStanding struct {
-	Enabled bool `json:"enabled"`
-	On      bool `json:"on"`
-	Leaves  bool `json:"leaves"`
-	Off     []struct {
+	On     bool `json:"on"`
+	Leaves bool `json:"leaves"`
+	Off    []struct {
 		Why  string `json:"why"`
 		Said string `json:"said"`
 		Do   string `json:"do"`
