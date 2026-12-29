@@ -264,7 +264,7 @@ func indicatingOn(t *testing.T, mode notify.StatusMode, prov llm.Provider,
 			MaxIterations: 1, DelegationDepthLimit: 1,
 		}},
 	})
-	e.notify.registry = notify.NewRegistry(organization, nil)
+	e.notify.registry = notify.NewRegistry(organization)
 	e.notify.chats, e.notify.chatStatuses = []*connection.Chat{chat}, map[string]chatStatus{lounge: {driver: status}}
 	return e, ws
 }

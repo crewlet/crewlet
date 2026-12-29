@@ -206,20 +206,15 @@ func TestAServerIsRecognisedByItsAddressOrItsCommand(t *testing.T) {
 		id     string
 	}{
 		{remote("https://mcp.linear.app/mcp"), "linear"},
-		{remote("https://mcp.atlassian.com/v1/mcp/authv2"), "rovo"},
 		{remote("https://mcp.sentry.dev/mcp/my-org"), "sentry"},
-		{remote("https://docs.mcp.cloudflare.com/mcp"), ""},
-		{remote("https://mcp.cloudflare.com/mcp"), "cloudflare"},
+		{remote("https://docs.mcp.sentry.dev/mcp"), ""},
+		{remote("https://evil-mcp.sentry.dev/mcp"), ""},
+		{remote("https://mcp.sentry.dev.example.net/mcp"), ""},
 		{remote("https://mcp.expo.dev/mcp"), "expo"},
-		{remote("https://mcp.us5.datadoghq.com/v1/mcp"), "datadog"},
-		{remote("https://mcp.datadoghq.eu/v1/mcp"), "datadog"},
-		{remote("https://evil-datadoghq.com/v1/mcp"), ""},
-		{remote("https://mcp.datadoghq.com.example.net/v1/mcp"), ""},
 		{stdio("uvx", "postgres-mcp==0.3.0", "--access-mode=restricted"), "postgres"},
 		{stdio("npx", "-y", "tavily-mcp@0.2.22"), "tavily"},
-		{stdio("uvx", "mcp-atlassian==0.23.1"), "atlassian"},
-		{stdio("docker", "run", "ghcr.io/sooperset/mcp-atlassian:latest"), "atlassian"},
-		{remote("https://example.com/mcp-atlassian"), ""},
+		{stdio("docker", "run", "docker.io/crystaldba/postgres-mcp:latest"), "postgres"},
+		{remote("https://example.com/postgres-mcp"), ""},
 		{stdio("mcp.linear.app"), ""},
 	}
 	for _, tc := range cases {

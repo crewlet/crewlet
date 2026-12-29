@@ -19,9 +19,8 @@ import (
 
 // THE METADATA THIS DOMAIN ADDS, on top of the shared chat vocabulary.
 //
-// The shared keys are [github.com/crewlet/crewlet/internal/notify.ChatKeys],
-// spelled through notify's own constants, never as literals here, so a rename
-// is a compile error rather than a silence.
+// The shared keys are spelled through notify's own constants, never as literals
+// here, so a rename is a compile error rather than a silence.
 //
 // The four below are facts no vendor has, which that vocabulary cannot hold.
 // EVERY ONE HAS A PRODUCER AND A READER: the parser stamps them and [Prompt]

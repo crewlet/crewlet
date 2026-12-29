@@ -2,7 +2,6 @@ package engine_test
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,12 +64,15 @@ func (*quietHub) SetStatus(context.Context, notify.StatusPost) bool {
 
 // broadcast is a Chatlet message that reached the seat through a room-wide
 // address: a wake, and not one that obliges an answer.
-func broadcast() map[string]string {
+func broadcast() map[string]string { return reached(chatlet.ReasonCollective) }
+
+// reached is a Chatlet message that reached the seat for reason.
+func reached(reason chatlet.Reason) map[string]string {
 	meta := map[string]string{
 		notify.TransportField:    chatlet.Source,
 		notify.ChannelField:      "room-1",
 		notify.MessageIDField:    "msg-1",
-		notify.FollowReasonField: string(chatlet.ReasonCollective),
+		notify.FollowReasonField: string(reason),
 	}
 	meta[notify.ThreadAnchorField] = notify.Anchor(meta)
 	return meta
@@ -88,10 +90,11 @@ func TestTheChatletIndicatorFollowsTheCompanyAtBootAndOnApply(t *testing.T) {
 		s.End(t.Context(), false)
 		t.Error("under `typing_status: addressed` a broadcast raised the indicator")
 	}
-	if !slices.Contains(e.Status().Backends(), chatlet.Source) {
-		t.Fatalf("the boot built no Chatlet indicator: the drivers are %v",
-			e.Status().Backends())
+	named := e.Status().Begin(t.Context(), "swe", "turn-1", "execute", reached(chatlet.ReasonMention))
+	if named == nil {
+		t.Fatal("a mention raised nothing: the boot built no Chatlet indicator")
 	}
+	named.End(t.Context(), false)
 
 	if _, _, err := e.Apply(t.Context(), parsedCompany(t, indicatorCompany("always")),
 		activated.Add(time.Minute)); err != nil {

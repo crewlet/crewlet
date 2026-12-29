@@ -1074,6 +1074,14 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	if len(past) != 1 || past[0].(map[string]any)["node"] != "node-c" {
 		t.Errorf("a forced reanchor answers %v, want node-c named as gone past", body)
 	}
+	if body["rows_unread"] != nil {
+		t.Errorf("a reanchor that read every row answers %v as unread", body["rows_unread"])
+	}
+	node.plan.Unread = []string{"node-x"}
+	if _, unread := call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+		"&confirm=2023-11-14T22:13:20Z&force=true"); fmt.Sprint(unread["rows_unread"]) != "[node-x]" {
+		t.Errorf("a reanchor past a node whose row can't be read answers %v, want it named", unread)
+	}
 	if body["void_of_evicted"] != float64(7) {
 		t.Errorf("a reanchor that skipped 7 records of evicted nodes answers %v", body)
 	}

@@ -482,7 +482,7 @@ func heldToTheCeiling(r tools.Result) bool {
 func TestATurnAWriteWakesIsHeldToWhoeverTheWriteWasMadeFor(t *testing.T) {
 	t.Parallel()
 	o := writtenChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for _, family := range writeFamilies() {
 		people := personSeats{
 			"ada": {Kind: iam.KindPerson, Seat: "ada", Stage: iam.StageActive,
@@ -542,7 +542,7 @@ func TestATurnAWriteWakesIsHeldToWhoeverTheWriteWasMadeFor(t *testing.T) {
 func TestARequesterRidesEveryHopOfWhatSeatsWrite(t *testing.T) {
 	t.Parallel()
 	o := writtenChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	held := []iam.Grant{iam.GrantWorklet, iam.GrantDoclet, iam.GrantChatlet, iam.GrantGitlet}
 	// ADA PINNED TO WHAT CTO'S TURN HELD FOR HER, end to end.
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada", Grants: &held}
@@ -574,7 +574,7 @@ func TestARequesterRidesEveryHopOfWhatSeatsWrite(t *testing.T) {
 func TestOneSeatsWritesForTwoRequestersWakeItsColleagueTwice(t *testing.T) {
 	t.Parallel()
 	o := writtenChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 	omar := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "omar"}
 	for _, family := range writeFamilies() {
@@ -656,7 +656,7 @@ func TestATurnAWriteWokeIsStillItsRequestersWhenItResumes(t *testing.T) {
 	e, _ := starting(t, refusingModels(t))
 	company := e.Company()
 	o := writtenChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 	for _, family := range writeFamilies() {
 		// ADA, or bob, who wrote an email from outside the company.
@@ -814,7 +814,7 @@ func unblockedWake(t *testing.T, holder string, carrier *types.WorkingFor) *even
 func TestAnEngineRecordAboutAnAgentsActIsWorkedForWhomTheActWasMadeFor(t *testing.T) {
 	t.Parallel()
 	o := writtenChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 	omar := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "omar"}
 	people := personSeats{"ada": {Kind: iam.KindPerson, Seat: "ada", Stage: iam.StageActive,

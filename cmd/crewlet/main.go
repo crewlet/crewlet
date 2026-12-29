@@ -3113,18 +3113,9 @@ func operatorLogFormat() logging.Format {
 }
 
 // engineConfigWriter is the engine's own way back onto the company: the same
-// PATCH /config surface every other write uses — one merge, one validation,
-// one compare-and-set onto the document.
+// config surface every other write uses — one validation, one compare-and-set
+// onto the document.
 type engineConfigWriter struct{ surface *configapi.Service }
-
-func (w engineConfigWriter) Apply(ctx context.Context, patch []byte, summary string,
-	by iam.Actor) error {
-
-	_, err := w.surface.Apply(ctx, configapi.ApplyRequest{
-		Patch: patch, Summary: summary, By: by,
-	})
-	return err
-}
 
 // Disconnect is the one write of a disconnect: the block gone and the agents
 // on through it turned off, as one revision ([configapi.Service.Disconnect]).

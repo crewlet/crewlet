@@ -131,6 +131,10 @@ type Indexer struct {
 	// SQL is theirs and the walk is this type's.
 	sources []LexicalSource
 
+	// uses is whether the company uses the service a source's documents are of
+	// ([Indexer.WithUse]); nil where every source is walked.
+	uses func(source string) bool
+
 	// links reads the page ids a body links to (`doclet.Links`), handed in
 	// by [Indexer.WithLinks] because `doclet` imports this package and the
 	// grammar is theirs. Nil derives no backlinks, which is what an index
@@ -158,6 +162,30 @@ const IndexDerivation = 5
 func (x *Indexer) WithLinks(links func(body string) []string) *Indexer {
 	x.links = links
 	return x
+}
+
+// WithUse has this index cover only the sources that uses names, ASKED AT EVERY
+// PASS AND EVERY SEARCH: a node builds one index for good, and an apply moves
+// the company to a service and off it. Of a source it does not use nothing is
+// read; the rows indexed before stay, and its first lap after counts as its
+// first build ([Indexer.Ready]). Called once, before [Indexer.Run].
+func (x *Indexer) WithUse(uses func(source string) bool) *Indexer {
+	x.uses = uses
+	return x
+}
+
+// used is the sources this index covers now.
+func (x *Indexer) used() []LexicalSource {
+	if x.uses == nil {
+		return x.sources
+	}
+	out := make([]LexicalSource, 0, len(x.sources))
+	for _, source := range x.sources {
+		if x.uses(source.Source()) {
+			out = append(out, source)
+		}
+	}
+	return out
 }
 
 // NewIndexer builds an indexer that keeps its index in a node's own store and
@@ -527,7 +555,7 @@ func (x *Indexer) Stale(ctx context.Context, limit int) ([]Doc, error) {
 	// twenty items", which is two transactions of work behind one
 	// [IndexBatch] — and the loop calls this until it finds nothing, so
 	// nothing is starved by taking them in turn.
-	for _, source := range x.sources {
+	for _, source := range x.used() {
 		docs, err := x.staleIn(ctx, source, limit)
 		if err != nil {
 			return nil, err
@@ -713,7 +741,7 @@ func (x *Indexer) orphanPass(ctx context.Context, limit int) (string, []string, 
 	if limit <= 0 {
 		limit = IndexBatch
 	}
-	for _, source := range x.sources {
+	for _, source := range x.used() {
 		gone, err := x.orphansOf(ctx, source, limit)
 		if err != nil {
 			return source.Source(), nil, err
@@ -791,12 +819,13 @@ func (x *Indexer) orphansOf(ctx context.Context, source LexicalSource,
 // all is a page a search reports as not existing.
 func (x *Indexer) Pending(ctx context.Context) (int, error) {
 	var published, indexed int
+	sources := x.used()
 	// SUMMED ACROSS SOURCES, because the gate is about the whole index: a
 	// seat whose company has pages indexed and items not is one that would
 	// be told its own Worklet holds nothing.
 	// THROUGH THE HANDLE, for [Indexer.nextBatch]' reason.
 	if err := x.estate.Read(ctx, func(tx *sql.Tx) error {
-		for _, source := range x.sources {
+		for _, source := range sources {
 			n, err := source.Count(ctx, tx)
 			if err != nil {
 				return err
@@ -806,9 +835,9 @@ func (x *Indexer) Pending(ctx context.Context) (int, error) {
 		return nil
 	}); err != nil {
 		return 0, fmt.Errorf("search: count the documents %s offers: %w",
-			sourceNames(x.sources), err)
+			sourceNames(sources), err)
 	}
-	for _, source := range x.sources {
+	for _, source := range sources {
 		var n int
 		if err := x.db.SQL().QueryRowContext(ctx, lexicalIndexedCountStatement,
 			source.Source()).Scan(&n); err != nil {
@@ -845,12 +874,13 @@ func (x *Indexer) Ready() bool { return x.ReadyFor() }
 // not cover is ignored rather than refused: the source filter crosses the
 // broker, and a peer running a build that knows a corpus this one does not
 // must narrow to what it can answer, or a rolling upgrade would turn a fleet's
-// every answer partial.
+// every answer partial. One of a service the company does not use is as one it
+// does not cover ([Indexer.WithUse]).
 func (x *Indexer) ReadyFor(sources ...string) bool {
 	if x == nil {
 		return false
 	}
-	for _, source := range x.sources {
+	for _, source := range x.used() {
 		name := source.Source()
 		if len(sources) > 0 && !slices.Contains(sources, name) {
 			continue
@@ -871,7 +901,7 @@ func (x *Indexer) covered(sources ...string) []Source {
 		return nil
 	}
 	out := make([]Source, 0, len(x.sources))
-	for _, source := range x.sources {
+	for _, source := range x.used() {
 		name := source.Source()
 		if len(sources) > 0 && !slices.Contains(sources, name) {
 			continue
@@ -884,25 +914,28 @@ func (x *Indexer) covered(sources ...string) []Source {
 // Run indexes in batches until the context ends.
 //
 // It sleeps only when it finds nothing, so a catch-up runs flat out and a
-// steady state costs one indexed count per idle tick.
+// steady state costs one indexed count per idle tick, or none where the company
+// uses no service this index covers.
 func (x *Indexer) Run(ctx context.Context) {
-	announced := false
+	announced := ""
 	for {
 		worked, err := x.Sweep(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		// THE FIRST LAP IS ANNOUNCED ONCE, because it is the moment
+		// THE FIRST LAP OF WHAT THE COMPANY USES IS ANNOUNCED ONCE, because it is the moment
 		// search on this node stops saying "still building" — which is
 		// otherwise a state an operator can only observe by asking a
 		// seat and reading its answer. The pending count rides it: zero
 		// is the healthy reading, and anything else names how far
 		// behind this node started serving.
-		if !announced && x.Ready() {
-			announced = true
+		if used := x.used(); len(used) == 0 {
+			announced = ""
+		} else if covers := sourceNames(used); covers != announced && x.Ready() {
+			announced = covers
 			pending, _ := x.Pending(ctx)
 			log.InfoContext(ctx, "lexical_index_built",
-				"sources", sourceNames(x.sources), "pending", pending)
+				"sources", covers, "pending", pending)
 		}
 		switch {
 		case err != nil:
@@ -918,6 +951,21 @@ func (x *Indexer) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(indexIdle):
+		}
+	}
+}
+
+// forgetUnused has every source the company does not use build from the start
+// once it is used again: nothing walks it meanwhile, so an empty answer over it
+// would say that there is nothing where the index is behind.
+func (x *Indexer) forgetUnused() {
+	if x.uses == nil {
+		return
+	}
+	for _, source := range x.sources {
+		if name := source.Source(); !x.uses(name) {
+			x.built[name].Store(false)
+			x.cursor[name], x.orphanCursor[name] = "", ""
 		}
 	}
 }
@@ -949,6 +997,7 @@ const indexIdle = 2 * time.Second
 // the index is missing and is deliberately blind to a row that is merely
 // stale.
 func (x *Indexer) Sweep(ctx context.Context) (bool, error) {
+	x.forgetUnused()
 	// THE ORPHAN PASS NAMES ITS SOURCE, because the index is one table over
 	// every corpus and a page and a work item can share an id-shaped
 	// string: removing by id alone would delete whichever row sorted first.
