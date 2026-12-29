@@ -212,6 +212,8 @@ An agent at `operate` on a server with no operate user reaches it at read, and t
 
 Turning `integrations.ssh` off, turning an agent off, or removing a server from an agent stops Crewlet signing for it at the next use. A certificate already issued lasts at most its few minutes of validity. Nothing is made on a server for an agent, so there is nothing to remove.
 
+An agent that stays on while SSH is off reads **Waiting for SSH to be connected** on the Agents tab, and has no SSH tools until then.
+
 ## What is not supported yet
 
 - Receiving events from a server.

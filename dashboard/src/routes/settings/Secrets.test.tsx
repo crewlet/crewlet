@@ -76,7 +76,7 @@ const body = {
 const references = {
   revision: "rev-1",
   references: [
-    { path: "integrations.jira.token", name: "GITHUB_TOKEN" },
+    { path: "integrations.desk.token", name: "GITHUB_TOKEN" },
     { path: "roles[0].mcp_env.github.GITHUB_TOKEN", name: "GITHUB_TOKEN" },
   ],
 };
@@ -336,7 +336,7 @@ test("a removal names every config field that points at the secret", async () =>
   const dialog = await openRemove("GITHUB_TOKEN");
 
   const group = screen.getByRole("group", { name: "2 fields use it" });
-  expect(group.textContent).toContain("integrations.jira.token stops working");
+  expect(group.textContent).toContain("integrations.desk.token stops working");
   expect(group.textContent).toContain("roles[0].mcp_env.github.GITHUB_TOKEN stops working");
   expect(screen.getByText("Repoint them first to keep them working.")).toBeDefined();
   // AND IT IS GATED. A referenced credential does not go on one click, nor on Enter.

@@ -1,6 +1,6 @@
 # Tool Capabilities
 
-Crewlet is **tool-stack agnostic**: the engine hardcodes no integration, in prompts or runtime logic. When it must reason about *what a tool does* (not *that a named tool exists*), it derives the answer from the tool's **capabilities**, sourced from the MCP server that advertises it. The LLM chooses *which* tool to call from the descriptions in its catalogue. So one engine runs a company on Jira, Confluence and GitHub, or on Linear, Notion and GitLab, with only different servers and modules in config.
+Crewlet is **tool-stack agnostic**: the engine hardcodes no integration, in prompts or runtime logic. When it must reason about *what a tool does* (not *that a named tool exists*), it derives the answer from the tool's **capabilities**, sourced from the MCP server that advertises it. The LLM chooses *which* tool to call from the descriptions in its catalogue. So one engine runs a company on Worklet, Doclet and GitHub, or on Linear, Notion and GitLab, with only different servers and modules in config.
 
 ---
 
@@ -132,11 +132,11 @@ The **tool-name key** matches the server's raw name or the catalogue name with t
 
 The server's Tools tab on **Settings › MCP & tools** names the keys no started instance lists (`unlisted_annotations` in [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers)): every one of them, unless an entry's keys outgrow what a node's status row holds, when it names the first by sort and says how many more there may be (`unlisted_annotations_count`), and each instance's `tools_discovered` log line names the keys its own listing does not answer (`annotation_keys_unlisted`). Only the first is a mistake: a per-role child serves what its seat's credentials reach (`mcp-atlassian` lists no Confluence tool to a seat holding only a Jira credential), so a `confluence_*` key is right for one seat and absent from another's, while a key no instance lists is a misspelling or a tool the server no longer serves. Take names from the server's own listing, which its `tools_discovered` line carries.
 
-Every tool server, including Jira/Confluence (`atlassian`) and GitHub, is an `mcp_servers` entry, so `tool_annotations` is declared the same way on all. A module's tools say what they do in the module's own file.
+`tool_annotations` is declared the same way on every `mcp_servers` entry. A module's tools say what they do in the module's own file.
 
 ```yaml
 mcp_servers:
-  - name: atlassian          # shared by Jira + Confluence
+  - name: atlassian          # one server for Jira and Confluence
     shared: false
     command: uvx
     args: ["mcp-atlassian==0.23.1"]
@@ -151,7 +151,7 @@ mcp_servers:
       create_pull_request: { destructive: true }
 ```
 
-Jira and Confluence share one `mcp-atlassian` server: declare it once as `atlassian` with both products' overrides. The official GitHub server and recent `mcp-atlassian` already annotate, so these overrides are usually unnecessary.
+The official GitHub server and recent `mcp-atlassian` already annotate, so these overrides are usually unnecessary.
 
 If a server under-annotates and no override is supplied: the delivery check counts every one of its tools, reads included, as a possible delivery; and every successful call to one counts as an [act](#did-this-turn-act-outside-the-engine), so a turn nobody asked for that only read through them cannot end as `no_action`, and one that broke after only such reads is given up rather than redelivered.
 

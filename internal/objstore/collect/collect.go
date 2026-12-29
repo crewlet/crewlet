@@ -772,6 +772,13 @@ func (c *Collector) Restore(s Status) {
 	}
 }
 
+// Forget drops the status: what another object store was found to have is none of the one that new objects go into since.
+func (c *Collector) Forget() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.status = Status{}
+}
+
 // Collect deletes the objects nothing refers to past their grace and abandons
 // the uploads that never finished. See the package doc for why each of its
 // rules is needed, and why none is a lock.

@@ -93,7 +93,6 @@ func (e *Engine) SecretResolver() *config.Resolver { return e.resolver() }
 type seatSync struct {
 	sink        provision.TokenSink
 	by          iam.Actor
-	operator    string
 	webhookBase string
 	asks        map[string]seataccess.Ask
 	handles     []string
@@ -108,9 +107,7 @@ type seatSync struct {
 // sealed or cleared reaches this node's snapshot and every seat waiting on it.
 // [integration.ErrNotConfigured] is an integration with no vendor
 // ([seataccess.VendorOf]), no company document, one the company does not
-// connect, or one the vendor says it does not provision. One whose credentials
-// are handed in from outside Crewlet (D4b) is one advisory finding
-// ([seataccess.ExternalFinding]).
+// connect, or one that is switched off.
 func (e *Engine) syncSeatAccess(
 	ctx context.Context, kind integration.Kind, in seatSync,
 ) (seataccess.SyncReport, error) {
@@ -122,13 +119,10 @@ func (e *Engine) syncSeatAccess(
 	if !ok {
 		return seataccess.SyncReport{}, integration.ErrNotConfigured
 	}
-	// EXTERNAL MODE IS BOUND, NEVER MANAGED (D4b): where the engine lacks the
-	// authority to create an agent's account, the sync opens no session and
-	// writes no ledger record; each seat's tool reads the credential it names
-	// ([config.Company.SeatCredentialMode]). A disconnect still runs: it acts
-	// only on accounts the ledger records this engine made.
-	if !in.disconnect && company.Config.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine {
-		return e.externalSeatAccess(company.Config, kind)
+	// SWITCHED OFF, NOTHING IS SET UP THERE. A disconnect still runs: it acts only
+	// on accounts the ledger records this engine made.
+	if !in.disconnect && !company.Config.SeatAccessProvisioned(string(kind)) {
+		return seataccess.SyncReport{}, integration.ErrNotConfigured
 	}
 	ledger, err := e.SeatAccessLedger()
 	if err != nil {
@@ -142,7 +136,7 @@ func (e *Engine) syncSeatAccess(
 	report, err := seataccess.Sync(ctx, seataccess.SyncInput{
 		Vendor: vendor,
 		Open: seataccess.OpenInput{
-			Config: company.Config, Org: company.Org, Env: e.resolver(), Operator: in.operator,
+			Config: company.Config, Org: company.Org, Env: e.resolver(),
 			// A DRY RUN HANDS NEITHER, so a session rotates and registers
 			// nothing (vendor.go).
 			Sink: in.sink, WebhookBase: in.webhookBase,
@@ -202,7 +196,7 @@ func (e *Engine) withSeatAccessReads(
 		return nil, err
 	}
 	report, err := e.syncSeatAccess(ctx, kind, seatSync{
-		sink: in.Sink, by: in.By, operator: in.Operator, webhookBase: in.WebhookBase, reads: reads,
+		sink: in.Sink, by: in.By, webhookBase: in.WebhookBase, reads: reads,
 	})
 	switch {
 	case errors.Is(err, integration.ErrNotConfigured):
@@ -211,22 +205,6 @@ func (e *Engine) withSeatAccessReads(
 		return nil, fmt.Errorf("engine: %s access sync: %w", kind, err)
 	}
 	return append(findings, report.Findings...), nil
-}
-
-// externalSeatAccess is a sync's answer for an integration whose agents'
-// credentials are handed in from outside Crewlet: not configured where the
-// company does not connect it, nothing where no agent is on there, and
-// otherwise the one advisory that its agents' accounts are managed outside
-// Crewlet.
-func (e *Engine) externalSeatAccess(c *config.Company, kind integration.Kind) (seataccess.SyncReport, error) {
-	var said []integration.Finding
-	switch {
-	case !c.SeatAccessConnected(string(kind)):
-		return seataccess.SyncReport{}, integration.ErrNotConfigured
-	case slices.ContainsFunc(seataccess.SeatsOf(c), func(s seataccess.Seat) bool { return s.OnAt(kind) }):
-		said = append(said, seataccess.ExternalFinding(kind))
-	}
-	return seataccess.SyncReport{Findings: said}, nil
 }
 
 // errSeatCredentialOwned is a pass's company half writing a seat's own
@@ -313,12 +291,6 @@ func (e *Engine) tearDownSeatAccess(
 	ctx context.Context, kind integration.Kind, by iam.Actor, remove bool,
 ) error {
 	connected := !kind.Valid()
-	if _, ok := seataccess.Lookup(kind); !connected && !ok {
-		// NO PER-SEAT ACCESS AT THIS SURFACE: Jira and Confluence are
-		// products of the Atlassian account, which Atlassian's disconnect
-		// turns off.
-		return nil
-	}
 	if connected {
 		_, err := e.connection(string(kind))
 		if errors.Is(err, connection.ErrNone) {
@@ -445,49 +417,6 @@ func accountsLeft(
 		"stays connected until each one is (%s)%s", kind, len(left), done, strings.Join(left, "; "), company)
 }
 
-// seatAccessPlan is the provisioning plan a seat's tool waits on for kind:
-// every agent seat that is on at one of kind's lanes, with the engine-owned
-// names its credential is sealed under. [seatMinter.seatPlan] answers it for
-// every pass that mints a seat's credential, so the name a sync seals and the
-// name a seat's server waits for are one derivation.
-func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.Plan, error) {
-	if c == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	vendor, ok := seataccess.VendorOf(c.Config, kind)
-	if !ok || c.Config == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	cat := vendor.Catalog()
-	plan := &provision.Plan{}
-	// NOTHING IS ON ITS WAY where the sync seals nothing: credentials handed
-	// in from outside (D4b), or every lane's credential issued at use
-	// ([seatIssuer.variable]). A seat's child naming a sealed name there waits
-	// on no pass and is reported as the missing secret it is.
-	if c.Config.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine ||
-		len(cat.Credentials) == 0 {
-		return plan, nil
-	}
-	for _, seat := range seataccess.SeatsOf(c.Config) {
-		if !seat.OnAt(kind) {
-			continue
-		}
-		sinks := seataccess.SinkNames(cat, seat.Handle)
-		s := provision.Seat{Handle: seat.Handle, Role: seat.Name, TokenVar: sinks[cat.Credentials[0]]}
-		// EVERY OTHER VALUE THE SEAT'S TOOL READS that this sync seals beside
-		// the credential ([provision.Seat.AlsoVars]), such as Atlassian's
-		// address; one issued at use (a module's access token) is sealed
-		// by nobody.
-		for _, field := range config.SeatFields(string(kind)) {
-			if name := sinks[field]; name != "" && field != cat.Credentials[0] {
-				s.AlsoVars = append(s.AlsoVars, name)
-			}
-		}
-		plan.Add(s)
-	}
-	return plan, nil
-}
-
 // publishDriftRestored announces one restored setting (D2).
 func (e *Engine) publishDriftRestored(ctx context.Context, d seataccess.DriftRestored) {
 	if e.backends == nil || e.backends.Queue == nil {
@@ -524,24 +453,4 @@ func accessSetting(d seataccess.Desired) types.AccessSetting {
 		}
 	}
 	return out
-}
-
-// grantHeld reads whether the engine's grant to the seat on lane is in place,
-// as the seat access ledger last observed it at the vendor; known is false
-// where the ledger cannot be read.
-func (e *Engine) grantHeld(ctx context.Context, handle, lane string) (held, known bool) {
-	ledger, err := e.SeatAccessLedger()
-	if err != nil {
-		return false, false
-	}
-	l := seataccess.Lane(lane)
-	rec, found, err := ledger.SeatRecord(ctx, l.Kind(), handle)
-	if err != nil {
-		return false, false
-	}
-	if !found {
-		return false, true
-	}
-	observed := rec.Lanes[l].Observed
-	return observed.Exists && observed.Enabled, true
 }

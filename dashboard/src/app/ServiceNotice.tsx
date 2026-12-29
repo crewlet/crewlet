@@ -93,14 +93,10 @@ export function noticeTitle(
   switch (service) {
     case "tracker":
       if (backends.tracker === "none") return "This company runs no work tracker";
-      return `This company keeps its work in ${
-        backends.tracker === "jira" ? "Jira" : trackerVendorName(vendor)
-      }`;
+      return `This company keeps its work in ${trackerVendorName(vendor)}`;
     case "knowledge":
       if (backends.knowledge === "none") return "This company runs no knowledge base";
-      return `This company keeps its pages in ${
-        backends.knowledge === "confluence" ? "Confluence" : knowledgeVendorName(vendor)
-      }`;
+      return `This company keeps its pages in ${knowledgeVendorName(vendor)}`;
     case "chat":
       return backends.chat === "vendor"
         ? `This company talks on ${chatVendorName(vendor)}`
@@ -126,7 +122,7 @@ export function noticeText(service: Service, path: readonly string[]): string {
     return "Gitlet shows the changes, repositories and pushes of the git repositories Crewlet hosts for a company, and it is turned off here.";
   }
   // A NEW DESIGN IS MADE BY AN AGENT WORKING A TASK, so a reader who asked
-  // for one is told that, not only that Jira handles work.
+  // for one is told that, not only that another app handles work.
   if (path[0] === "artifacts") {
     return "A new design is made by an agent working a task, and Worklet, where tasks live, is not in use here.";
   }

@@ -69,19 +69,16 @@ type Source string
 const (
 	// SourceAPI is a value stored through a running node's
 	// `PUT /secrets/{name}`, whoever called it: the dashboard, and `crewlet
-	// secrets set`, a `crewlet <vendor> provision` run and `crewlet llm
-	// login` or `export` against a running node, as much as any other
-	// client. The route stamps it and takes no word from the request.
+	// secrets set` and `crewlet llm login` or `export` against a running
+	// node, as much as any other client. The route stamps it and takes no word from the request.
 	SourceAPI Source = "api"
 
 	// SourceSetup is a value the dashboard's integration setup stored: a
 	// submitted form, or what an app handed over for a trip of a person's.
 	SourceSetup Source = "setup"
 
-	// SourceProvision is a credential an integration's provisioning pass
-	// minted: the engine's own pass, or `crewlet <vendor> provision
-	// -secret-store` written to the fleet's store directly, with the node's
-	// engine stopped.
+	// SourceProvision is a credential the engine's own pass over an
+	// integration minted.
 	SourceProvision Source = "provision"
 
 	// SourceCLI is `crewlet secrets set` written to the fleet's store

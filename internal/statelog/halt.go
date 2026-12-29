@@ -280,7 +280,7 @@ type Halt struct {
 	// Why is the error [StopNotOpen] and [StopRetrying] stand on, and what [StopReadBefore] is over.
 	Why string
 
-	// Way is what ends [StopReadBefore] where other nodes serve the log as it is ([takenBack]), "" where none does.
+	// Way is what ends [StopReadBefore] where that isn't the cause's own remedy ([LostRead.way]), "" where it is.
 	Way string
 
 	// EachOwn is a log every data node keeps its own copy of, so each
@@ -349,10 +349,7 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 		return halt(StopDiverged), true
 	case foundLostRead:
 		open := halt(StopReadBefore)
-		open.Why = r.lostRead.said(r.spec.Name)
-		if served := r.lostRead.ServedBy; len(served) > 0 {
-			open.Way = takenBack(r.spec.Name, served)
-		}
+		open.Why, open.Way = r.lostRead.said(r.spec.Name), r.lostRead.way(r.spec.Name)
 		return open, true
 	}
 	if r.stopped != nil {

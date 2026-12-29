@@ -56,7 +56,6 @@ test("each refusal the access routes answer reads in the reader's words", async 
     ["revision_advanced", /Somebody changed these agents/],
     ["pass_in_flight", /A sync is running/],
     ["seat_still_on", /Turn this agent off and save/],
-    ["credential_external", /Rotate it where it was issued/],
     ["config_managed", /managed by the operator through each agent's Seat object/],
   ] as const) {
     stub(409, { error: code, message: "refused" });
@@ -96,14 +95,14 @@ test("a refusal about one seat's control says which, in the reader's words", () 
       null,
       true,
     );
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "scope" }))).toEqual({
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "scope" }))).toEqual({
     seat: "qa",
-    lane: "jira",
+    lane: "robots",
     field: "scope",
     words: "Choose a project.",
   });
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira" }))).toBeNull();
-  expect(placedRefusal(refusal({ seat: "qa", lane: "jira", field: "colour" }))).toBeNull();
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots" }))).toBeNull();
+  expect(placedRefusal(refusal({ seat: "qa", lane: "robots", field: "colour" }))).toBeNull();
   expect(placedRefusal(new RestError(409, { error: "revision_advanced" }, null, true))).toBeNull();
   expect(placedRefusal(new Error("offline"))).toBeNull();
 });
@@ -119,7 +118,7 @@ test("a refusal something in front of the engine wrote is placed nowhere, and sa
     detail: "Choose a project",
     hint: "ask the gateway's owner",
     seat: "qa",
-    lane: "jira",
+    lane: "robots",
     field: "scope",
   });
   expect(placedRefusal(gateway)).toBeNull();

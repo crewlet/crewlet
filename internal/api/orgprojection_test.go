@@ -1042,8 +1042,8 @@ func TestTheOrgProjectionCarriesTheCompanysClock(t *testing.T) {
 // EVERY READER IS TOLD WHICH TRACKER, KNOWLEDGE BASE AND CHAT THE COMPANY
 // RUNS, and whether the engine hosts its code, only on a running company. The
 // derivation is the engine's own ([config.Company.TrackerBackendFor] and
-// its siblings): a named backend wins, an empty one follows the connected
-// vendor block, else the engine's own; the git host is Gitlet only where
+// its siblings): a named backend wins, and an empty one is the engine's own but
+// for the chat, which follows a connected app's; the git host is Gitlet only where
 // `code.backend` names it. A node with no company answers `{}`, never a
 // `services` of natives, so "not known yet" is not the engine's own.
 //

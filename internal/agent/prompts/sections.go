@@ -321,10 +321,10 @@ func rosterProfile(s Seat, report *org.Role) []string {
 	}
 	seen := make(map[string]bool)
 	for _, id := range report.Contact.ResolvedIdentities(s.Env) {
-		// One account can serve several surfaces (an Atlassian id covers
-		// Jira and Confluence): show it once, under its first, since
-		// repeating it reads as two accounts. By where it is declared and
-		// not by its text, which two people's logins at two apps share.
+		// One account can serve several surfaces (an app's and its
+		// products'): show it once, under its first, since repeating it
+		// reads as two accounts. By where it is declared and not by its
+		// text, which two people's logins at two apps share.
 		if seen[id.Key] {
 			continue
 		}
@@ -333,7 +333,7 @@ func rosterProfile(s Seat, report *org.Role) []string {
 		if id.Mention != "" {
 			parts = append(parts, "  - To mention them on "+id.Title+", write: "+id.Mention)
 		}
-		addressable = addressable || id.Mentionable()
+		addressable = addressable || id.Mention != ""
 	}
 	if report.Availability != "" {
 		parts = append(parts, "  - Availability: "+report.Availability)

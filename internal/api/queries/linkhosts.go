@@ -2,48 +2,19 @@ package queries
 
 import (
 	"context"
-	"net/url"
-	"os"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/envref"
 )
-
-// LinkHostKind names the third-party app a link host belongs to. A named
-// string with a closed set, so the dashboard's mark for a host is chosen from
-// values this file states rather than from whatever a row happens to say.
-type LinkHostKind string
-
-// The apps a link host can belong to: the tracker and wiki on an Atlassian
-// site, whose addresses the dashboard knows how to read, and an app that a
-// module connects, whose row says it ([LinkHost.App]).
-const (
-	LinkHostJira       LinkHostKind = "jira"
-	LinkHostConfluence LinkHostKind = "confluence"
-	LinkHostModule     LinkHostKind = "module"
-)
-
-// LinkHostKinds is every kind this answer sends, the closed set the
-// dashboard's `LinkHostKind` declares.
-var LinkHostKinds = []LinkHostKind{
-	LinkHostJira, LinkHostConfluence, LinkHostModule,
-}
-
-// Valid reports whether k is one of the kinds this answer sends.
-func (k LinkHostKind) Valid() bool { return slices.Contains(LinkHostKinds, k) }
 
 // LinkHost is one configured app's browser address and, for a code host, the
 // owners whose repositories the company works in.
 type LinkHost struct {
-	Kind LinkHostKind `json:"kind"`
-	URL  string       `json:"url"`
-	// Owners are a code host's organizations or top-level groups, in small letters, sorted, each once. Absent on
-	// every other kind. See [config.CodeOwners].
+	URL string `json:"url"`
+	// Owners are a code host's organizations or top-level groups, in small letters, sorted, each once. Absent for
+	// every other app. See [config.CodeOwners].
 	Owners []string `json:"owners,omitempty"`
-	// App is a module's app, on that kind alone.
-	App *LinkApp `json:"app,omitempty"`
+	App    LinkApp  `json:"app"`
 }
 
 // LinkApp is an app that a module connects, as links to it are drawn: its name
@@ -72,36 +43,17 @@ type LinkForm struct {
 // linkHosts answers where the company's own apps live in a browser: the base
 // a person opens a pull request, a channel or an issue at, per configured app.
 // The `integrations` answer is an administrator's; THIS IS THE LEAST A READER
-// NEEDS, AND IT IS EVERYBODY'S: a kind and a base address per app, a code
+// NEEDS, AND IT IS EVERYBODY'S: a base address per app, a code
 // host's OWNERS and what a module publishes of its app ([LinkApp]), no
 // repository, credential or health.
 //
-// THE ADDRESS IS REDUCED TO WHERE A BROWSER GOES: scheme, host, port and path
-// prefix, with user information, query and fragment dropped and a scheme other
-// than http or https refused, so a credential an operator wrote into an
-// instance URL is never published. RESOLVED through the serving node's chain
-// ([Sources.Env]): a `${VAR}` host is the host the engine links to.
+// NO CREDENTIAL IS IN THE ADDRESS: a module's own setting for one takes a scheme, a
+// host and a path, and refuses a user, a query and a fragment (internal/module).
 func (s Sources) linkHosts(ctx context.Context, _ Params) (any, error) {
 	company, _ := s.Company()
 	hosts := []LinkHost{}
 	if company == nil {
 		return map[string]any{"hosts": hosts}, nil
-	}
-	expand := s.expansion()
-	add := func(kind LinkHostKind, raw string) {
-		if base := browserBase(raw); base != "" {
-			hosts = append(hosts, LinkHost{Kind: kind, URL: base})
-		}
-	}
-	in := company.Integrations
-	// THE SHAREABLE BASE, never the REST one: a cloud id's API gateway is
-	// not a place a browser goes, and a cloud id with no site URL has no
-	// shareable base at all, so it adds no host.
-	if in.Jira != nil {
-		add(LinkHostJira, (&config.Jira{URL: expand(in.Jira.URL), SiteURL: expand(in.Jira.SiteURL)}).ShareableBaseURL())
-	}
-	if in.Confluence != nil {
-		add(LinkHostConfluence, (&config.Confluence{URL: expand(in.Confluence.URL), SiteURL: expand(in.Confluence.SiteURL)}).ShareableBaseURL())
 	}
 	if s.ModuleLinks != nil {
 		for _, h := range s.ModuleLinks(ctx) {
@@ -121,30 +73,4 @@ func topOwners(owners []string) []string {
 		tops = append(tops, top)
 	}
 	return config.CodeOwners(tops, nil, func(v string) string { return v })
-}
-
-// expansion resolves a `${VAR}` field through the serving node's chain ([Sources.Env],
-// the process's own environment where none is wired), as every caller that builds a
-// link from the company's integration fields does.
-func (s Sources) expansion() func(string) string {
-	lookup := s.Env
-	if lookup == nil {
-		lookup = os.LookupEnv
-	}
-	return func(value string) string {
-		out, _ := envref.Expand(value, lookup)
-		return strings.TrimSpace(out)
-	}
-}
-
-// browserBase is raw as the address a browser opens, or "" when it is not an
-// http or https URL with a host: scheme, host (with its port) and path, the
-// path's trailing slash trimmed, and nothing else of it.
-func browserBase(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return ""
-	}
-	clean := url.URL{Scheme: u.Scheme, Host: strings.ToLower(u.Host), Path: strings.TrimRight(u.Path, "/")}
-	return clean.String()
 }

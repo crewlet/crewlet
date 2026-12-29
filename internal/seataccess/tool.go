@@ -9,58 +9,27 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 )
 
-// ToolBinding is a recognised server's binding for one integration (D15). The
-// recognition is the MCP catalogue's ([catalogue.Bindings]), which the org
-// model binds a seat's credential by, so what a lane reports and what a
-// seat's server is started with cannot disagree.
-type ToolBinding = catalogue.Binding
-
-// ToolFor is the conventional server this build recognises for lane's
-// integration, or nil where it recognises none. A company binds any other
-// server by declaring its `seat_credentials`.
-func ToolFor(lane Lane) *ToolBinding {
-	b, ok := config.SeatToolBindingFor(string(lane))
-	if !ok {
-		return nil
-	}
-	return &b
+// Unconnected reports an integration of the engine's own that c has no use of:
+// absent, switched off, or without what the engine signs with. A module has a
+// lane only while the company is connected to it, so none is.
+func Unconnected(c *config.Company, kind integration.Kind) bool {
+	return kind.Valid() && !c.SeatAccessProvisioned(string(kind))
 }
 
-// ToolServerOf is the mcp_servers entry lane's per-seat tool server is started
-// from: the company's own where it declares one reading the lane's credential,
-// an enabled one first, else the name the catalogue's server for the lane is
-// conventionally declared under; "" where there is neither.
-func ToolServerOf(c *config.Company, lane Lane) string {
-	if c != nil {
-		servers := c.SeatServersFor(string(lane.Kind()))
-		if i := slices.IndexFunc(servers, (*config.MCPServer).IsEnabled); i >= 0 {
-			return servers[i].Name
-		}
-		if len(servers) > 0 {
-			return servers[0].Name
-		}
-	}
-	if b := ToolFor(lane); b != nil {
-		return b.Server
-	}
-	return ""
-}
-
-// ToolStateOf is whether the seat with handle can use its credential through a
-// tool on lane right now: off while the seat or its account is off; live or
-// waiting where a per-seat server reads the lane's credential, waiting until sealed; server_off where every such server is
-// off; else builtin for Jira and Confluence and no_server for the rest. SSH is
-// builtin whatever the servers (`ssh_read`, `ssh_operate`), and so is a lane
-// whose credential the engine alone holds ([LaneSpec.EngineHeld], a module's).
-//
-// A SERVER TURNED OFF READS NO CREDENTIAL ([config.MCPServer.IsEnabled]): a lane
-// whose only server is off is not live however well sealed; Jira and Confluence
-// stay builtin, their credential being read by the engine's own tools.
+// ToolStateOf is whether an agent can use lane through its tools right now: off
+// while the seat, its account or the integration is off, else builtin, since
+// every lane's tools are the engine's own (`ssh_read`, `ssh_operate`) or its
+// module's.
 func ToolStateOf(c *config.Company, lane Lane, want Desired, have Observed) ToolState {
-	return toolState(c, lane, laneSpecOf(c, lane), want, have)
+	if laneSpecOf(c, lane).SharesAccount(want) {
+		return ToolBuiltin // the company's account, whatever became of the seat's own
+	}
+	if !want.Enabled || !have.Exists || !have.Enabled || Unconnected(c, lane.Kind()) {
+		return ToolOff
+	}
+	return ToolBuiltin
 }
 
 // laneSpecOf is lane's spec as its vendor for c offers it, the zero spec for a
@@ -74,37 +43,6 @@ func laneSpecOf(c *config.Company, lane Lane) LaneSpec {
 	return spec
 }
 
-// toolState is [ToolStateOf] for lane's spec.
-func toolState(c *config.Company, lane Lane, spec LaneSpec, want Desired, have Observed) ToolState {
-	if spec.SharesAccount(want) {
-		return ToolBuiltin // the company's account, whatever became of the seat's own
-	}
-	if !want.Enabled || !have.Exists || !have.Enabled {
-		return ToolOff
-	}
-	if lane == LaneSSH || spec.EngineHeld || !lane.Valid() {
-		return ToolBuiltin
-	}
-	var servers []*config.MCPServer
-	if c != nil {
-		servers = c.SeatServersFor(string(lane.Kind()))
-	}
-	if !slices.ContainsFunc(servers, (*config.MCPServer).IsEnabled) {
-		switch {
-		case lane == LaneJira || lane == LaneConfluence:
-			return ToolBuiltin
-		case len(servers) > 0:
-			return ToolServerOff
-		default:
-			return ToolNoServer
-		}
-	}
-	if have.Credential == nil {
-		return ToolWaiting
-	}
-	return ToolLive
-}
-
 // ToolOf is [ToolStateOf] with the grant the lane's last sync left settling
 // ([LaneRecord.Settling]): a tool the seat could use reads waiting, for the
 // settling's reason, until its end has passed on fleet, and as ever after it.
@@ -113,13 +51,10 @@ func toolState(c *config.Company, lane Lane, spec LaneSpec, want Desired, have O
 func ToolOf(c *config.Company, lane Lane, want Desired, have Observed,
 	settling *Settling, fleet fleettime.Clock) (ToolState, string) {
 	state := ToolStateOf(c, lane, want, have)
-	switch {
-	case !settling.active(fleet), laneSpecOf(c, lane).SharesAccount(want):
+	if state == ToolOff || !settling.active(fleet) || laneSpecOf(c, lane).SharesAccount(want) {
 		return state, ""
-	case state == ToolLive, state == ToolBuiltin, state == ToolWaiting:
-		return ToolWaiting, settling.Reason
 	}
-	return state, ""
+	return ToolWaiting, settling.Reason
 }
 
 // Credential reports whether f holds one of the seat's credentials, which is

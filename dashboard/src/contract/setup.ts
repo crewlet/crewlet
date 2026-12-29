@@ -44,12 +44,6 @@ export interface SetupStep {
   done: boolean;
 }
 
-/** The one risk an app's credential carries, said once per form. */
-export interface SetupCaution {
-  title: string;
-  body: string;
-}
-
 /** A `redirect` step's address: the engine's sign-in callback, "" with no public address, and the setting it is built on. */
 interface SetupRedirectStep {
   url: string;
@@ -79,8 +73,6 @@ export interface SetupRequirement {
   asked_when?: { field: string; in: string[] };
   /** A field that establishes the connection: these lead the form. */
   connect?: boolean;
-  /** One value across every surface of the tool, asked once (Atlassian's account). */
-  shared?: boolean;
   /** A suggestion the form offers where the company has no value, never stored by itself. */
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
@@ -251,11 +243,10 @@ export interface SetupToolState {
   requirements: SetupRequirement[];
   /** The SSH integration's servers, on its own answer alone. */
   ssh?: SetupSSHServers;
-  /** What connecting does; Atlassian's organization says it for Jira and Confluence. */
+  /** What connecting does. */
   summary?: string;
   /** What to do at the app, in order. */
   prepare?: SetupStep[];
-  caution?: SetupCaution;
   /** The connection itself needs nothing more; an agent's own step is `agents_waiting`'s. Not a health claim. */
   satisfied: boolean;
   /** The agents with a step of their own left before they can act here, by handle. */
@@ -263,13 +254,6 @@ export interface SetupToolState {
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** What the document declares in this surface's place, a Crewlet service or a connection, so its block cannot be written beside it. */
-  held_by?: "doclet" | "worklet" | (string & {});
-  /** What a person calls it. */
-  held_by_title?: string;
-  /** What this surface would be to the company, whose place that is. */
-  held_as?: "tracker" | "knowledge";
-  needs_operator?: SetupRequirement | null;
   /** The installed module this is a connection to; absent for what this build has itself. */
   module?: SetupModule;
   /** Per-agent setup, for an app whose credentials live on the seat. */
@@ -288,8 +272,6 @@ export interface SetupSeatState {
   satisfied: boolean;
   inbound_path?: string;
   public_url?: string;
-  /** The variables this seat's own credentials live in: names, never values. */
-  secrets?: string[];
   detail?: string;
   /** Its part of a connection to an installed module; absent for what this build has itself. */
   module?: SetupSeatModule;
