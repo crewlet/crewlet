@@ -91,18 +91,25 @@ func Whole(name string) string {
 }
 
 // Of is how much of a limit of n the share is. ROUNDED UP, so that of a budget of one email a day it
-// is that one, and not a door that is shut to them.
+// is that one, and not a door that is shut to them. Of any other a part leaves one at least, which is
+// what it is for.
 func (s Share) Of(n int64) int64 {
 	for _, o := range shares {
-		if o.share == s {
-			return partOf(n, o.part, o.of)
+		if o.share != s {
+			continue
 		}
+		its := partOf(n, o.part, o.of)
+		if its == n && n > 1 && o.part < o.of {
+			its--
+		}
+		return its
 	}
 	return 0
 }
 
-// partOf is so many parts of n, of the of parts that it has, rounded up.
-func partOf(n, parts, of int64) int64 { return (n*parts + of - 1) / of }
+// partOf is so many parts of n, of the of parts that it has, rounded up. Any n that a setting can have
+// has its part: whoever wants a limit out of the way writes the largest number there is.
+func partOf(n, parts, of int64) int64 { return n/of*parts + (n%of*parts+of-1)/of }
 
 // Caps is caps for the share alone.
 func (s Share) Caps(caps coord.Caps) coord.Caps {

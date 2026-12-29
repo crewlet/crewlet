@@ -1,6 +1,7 @@
 package book_test
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -44,16 +45,19 @@ func TestAnEmailCountsInEachShareItHas(t *testing.T) {
 }
 
 // OUTSIDERS HAVE THREE QUARTERS OF A LIMIT AND NEW WRITERS HALF, rounded up: of a limit of one it is that
-// one, or none of them could ever write to an agent. A share of a counter or of a limit has a name of its own.
+// one, or none of them could ever write to an agent. Of every other one is left for the company's own at
+// least, and the largest number that a setting takes is a limit like any other. A share of a counter or of a
+// limit has a name of its own.
 //
-// Mutation: round down, or give one of them another's part.
+// Mutation: round down, give one of them another's part or all of a limit of two or three, or multiply
+// before the division.
 func TestAShareIsAPartOfALimit(t *testing.T) {
 	t.Parallel()
 	if got, want := book.Shares(), []book.Share{book.ShareAll, book.ShareOutsiders, book.ShareNew}; !slices.Equal(got, want) {
 		t.Fatalf("the shares are %q, want %q", got, want)
 	}
-	for limit, want := range map[int64][3]int64{0: {0, 0, 0}, 1: {1, 1, 1}, 2: {2, 2, 1}, 3: {3, 3, 2}, 4: {4, 3, 2}, 50: {50, 38, 25},
-		200: {200, 150, 100}, 1000: {1000, 750, 500}} {
+	for limit, want := range map[int64][3]int64{0: {0, 0, 0}, 1: {1, 1, 1}, 2: {2, 1, 1}, 3: {3, 2, 2}, 4: {4, 3, 2}, 50: {50, 38, 25},
+		200: {200, 150, 100}, 1000: {1000, 750, 500}, math.MaxInt64: {math.MaxInt64, 6917529027641081856, 4611686018427387904}} {
 		for i, s := range book.Shares() {
 			if got := s.Of(limit); got != want[i] {
 				t.Errorf("%s have %d of %d, want %d", s.Whose(), got, limit, want[i])
