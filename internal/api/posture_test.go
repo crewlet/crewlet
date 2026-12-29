@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -501,6 +502,10 @@ type postureReads struct{}
 
 func (postureReads) Reads(context.Context, []string) (map[string][]string, error) {
 	return map[string][]string{}, nil
+}
+
+func (postureReads) SetupKeys(context.Context, []string) (map[string]connection.Setup, error) {
+	return nil, nil
 }
 
 func (postureReads) Reload(context.Context, string, iam.Actor, string) (configapi.Applied, error) {

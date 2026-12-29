@@ -196,7 +196,7 @@ func unblockedNotice(item string) *worklet.Notify {
 // check, and it fails.
 func TestAWakeWhoseRelationEndedStartsNoTurn(t *testing.T) {
 	t.Parallel()
-	reg := notify.NewRegistry(audienceChart(t), nil)
+	reg := notify.NewRegistry(audienceChart(t))
 	waiting := []worklet.Relation{{Kind: worklet.RelationWaitingOn, Other: "b-1"}}
 	tasks := &staleTasks{
 		tasks: map[string]worklet.Task{
@@ -326,7 +326,7 @@ func flowNotice(t *testing.T, reg *notify.Registry, op, item string, state workl
 // whatever its item reads, or keep one whose item moved on, and it fails.
 func TestAFlowNoticeWhoseItemLeftItsStateStartsNoTurn(t *testing.T) {
 	t.Parallel()
-	reg := notify.NewRegistry(audienceChart(t), nil)
+	reg := notify.NewRegistry(audienceChart(t))
 	open := worklet.Task{Assignee: "swe", Status: worklet.StatusInProgress}
 	flowOf := func(state worklet.FlowState) *worklet.Flow { return &worklet.Flow{State: state} }
 	tasks := func(live bool) *staleTasks {

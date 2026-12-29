@@ -36,7 +36,7 @@ func TestABodyThatStopsMidWayIsNotHalfAccepted(t *testing.T) {
 	// still has to be written, or the handler falls off the end and Go
 	// answers 200 to a delivery it never read.
 	e := newEdge(t)
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/jira", &brokenBody{})
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/tracker", &brokenBody{})
 	res := httptest.NewRecorder()
 	e.mux.ServeHTTP(res, req)
 
@@ -60,7 +60,7 @@ func TestAFailedStoreWriteDoesNotFailTheDelivery(t *testing.T) {
 	e := newEdge(t)
 	e.closeStore(t)
 
-	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
+	res := e.post(t, "/webhooks/tracker", commentBody, signed(commentBody))
 	if res.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", res.Code)
 	}
@@ -76,8 +76,8 @@ func TestAFailedStoreWriteDoesNotFailTheDelivery(t *testing.T) {
 
 // A RECEIVER IS REFUSED, BY NAME, FOR EVERY DEPENDENCY THE ENGINE SUPPLIES.
 //
-// Each used to have a defined absence (no secrets verified nothing, no claim
-// registry deduplicated nothing, no configured flag read as serving) for a
+// Each used to have a defined absence (no claim registry
+// deduplicated nothing, no configured flag read as serving) for a
 // receiver built with nothing beside it. No process builds one that way, and a
 // receiver that did less around a nil turned a wiring mistake into a duplicate
 // turn or an empty feed that looked like a quiet company.
@@ -88,7 +88,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		t.Fatal("a receiver wired to nothing was built")
 	}
 	for _, field := range []string{
-		"Secrets", "Publisher", "Claims", "Configured", "SettingsAt", "CloudIDs",
+		"Publisher", "Claims", "Configured", "SettingsAt",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {
 			t.Errorf("the refusal does not name Options.%s: %v", field, err)

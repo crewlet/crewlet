@@ -1,7 +1,6 @@
 package setupapi_test
 
 import (
-	"net/http"
 	"slices"
 	"testing"
 
@@ -34,24 +33,15 @@ func (s *surface) seal(t *testing.T, values map[string]string) {
 	}
 }
 
-// jiraOneAgentDoc is a company whose Jira reads its token from a variable, and
-// one agent, on at nothing.
-const jiraOneAgentDoc = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"jira": {"url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "${OPS_TOKEN}"}},
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}]
-}`
-
 // A CONNECTION WHOSE OWN TOKEN IS MISSING IS UNFINISHED, whatever its agents.
 func TestAConnectionWithoutItsTokenIsUnfinished(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, jiraOneAgentDoc)
+	s := staffed(t, "false")
+	delete(s.vault.values, "MODULE_DESK__KEY")
 
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
+	state := s.state(t, "desk")
 	if state["satisfied"] != false {
-		t.Errorf("satisfied = %v with no token", state["satisfied"])
+		t.Errorf("satisfied = %v with no key", state["satisfied"])
 	}
 	if got := agentsWaiting(t, state); len(got) != 0 {
 		t.Errorf("agents_waiting = %v, and no agent is turned on", got)
@@ -62,11 +52,7 @@ func TestAConnectionWithoutItsTokenIsUnfinished(t *testing.T) {
 // nobody is waiting, since no agent is turned on to wait.
 func TestAConnectionWithNoWorkingAgentIsConnected(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, jiraOneAgentDoc)
-	s.seal(t, map[string]string{"OPS_TOKEN": "a-jira-token"})
-
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/jira", "", nil))
+	state := staffed(t, "false").state(t, "desk")
 	if state["satisfied"] != true {
 		t.Errorf("satisfied = %v: what is left is choosing an agent, on its row", state["satisfied"])
 	}
@@ -129,8 +115,8 @@ func TestTheLoopsFindingsMoveAgentsNotTheConnection(t *testing.T) {
 			waiting: []string{"sre-lead", "builder"},
 		},
 		"the engine's own step on that agent": {
-			findings: []integration.Finding{{Kind: integration.FindingIdentityMissing, Subject: "sre-lead",
-				Detail: "sre-lead's account is being made"}},
+			findings: []integration.Finding{{Kind: integration.FindingIngressPending, Subject: "sre-lead",
+				Detail: "sre-lead's webhook is not registered yet"}},
 			waiting: []string{"builder"},
 		},
 		"the record unread": {unread: true, waiting: []string{"builder"}},

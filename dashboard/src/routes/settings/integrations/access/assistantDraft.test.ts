@@ -27,27 +27,17 @@ import { accessDraft, accessDraftPart, accessDraftsOf } from "./assistantDraft.t
 import {
   storefrontAnswer,
   robotsAnswer,
-  confluenceAnswer,
   pagerAnswer,
   depotAnswer,
   harborAnswer,
   hubAnswer,
-  jiraAnswer,
   offLane,
   cloudAnswer,
   CLOUD_PROD,
   CLOUD_STAGING,
   seat,
 } from "./fixtures.ts";
-import {
-  joinLevels,
-  lanesOf,
-  withEnabled,
-  withLevel,
-  withPermission,
-  withScope,
-  type Lane,
-} from "./logic.ts";
+import { lanesOf, withEnabled, withLevel, withPermission, withScope, type Lane } from "./logic.ts";
 import { laneWords } from "./words.ts";
 import { heldWrite } from "~/test/drafts.ts";
 
@@ -90,7 +80,7 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
     const answer = pagerAnswer();
     const { seat: qa, lane } = at(answer, "qa", "pager");
     const { spec } = tab(answer, withEnabled({}, qa, lane, true));
-    const levels = "One of: Read Only, Standard, Admin, SRE Responder (custom)";
+    const levels = "One of: Read Only, Standard, Admin, SRE Responder";
     expect(draftSnapshot(spec)).toEqual({
       kind: "client",
       id: "pager",
@@ -180,24 +170,14 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
       hint: "Repositories by name, any of: acme/backend, acme/frontend, acme/mobile-app. None is All installed repositories.",
     });
 
-    const confluence = draftSnapshot(tab(confluenceAnswer()).spec).fields;
-    expect(confluence.find((f) => f.path === "agent_1.confluence.levels")).toEqual({
-      path: "agent_1.confluence.levels",
-      label: "PM's Confluence permissions (@pm)",
-      kind: "list",
-      value: "View\nAdd pages",
-      hint: "Any of: View, Add pages, Add blog posts, Add comments, Admin. None is Product access only; View comes with any other.",
-      editable: true,
-    });
     // A SCOPE ENTRY BY THE VENDOR'S NAME, where the stored id is not one.
     const cloud = draftSnapshot(tab(cloudAnswer()).spec).fields;
     expect(cloud.find((f) => f.path === "agent_2.cloud.scope")?.value).toBe("acme-prod");
   });
 
-  // AN AGENT THAT LEFT HAS NO CONTROL, and a product managed outside Crewlet
-  // has its switch alone, so neither has a field it does not draw. Its place
-  // is still its own, so the agents after it keep theirs. Mutation: number
-  // the agents that have fields, and SRE becomes agent_2.
+  // AN AGENT THAT LEFT HAS NO CONTROL, so it has no field. Its place is still
+  // its own, so the agents after it keep theirs. Mutation: number the agents
+  // that have fields, and SRE becomes agent_2.
   test("draws a field only for a control the row draws, each agent at its own place", () => {
     const answer = pagerAnswer();
     const left: AccessAnswer = {
@@ -210,55 +190,47 @@ describe("the Agents tab's draft, as Ask Crewlet reads it", () => {
       "agent_3.pager.enabled",
       "agent_3.pager.level",
     ]);
-    const outside: AccessAnswer = {
-      ...answer,
-      options: [{ ...answer.options[0]!, managed: "external" }],
-    };
-    expect(draftSnapshot(tab(outside).spec).fields.map((f) => f.path)).toEqual([
-      "agent_1.pager.enabled",
-      "agent_2.pager.enabled",
-      "agent_3.pager.enabled",
-    ]);
   });
 
   // WHAT IS NOT SAVED IS THE LAST THING EITHER BOUND CUTS: forty fields at
-  // most, then the page context's bytes. A company of thirty agents on both of
-  // Atlassian's products holds a hundred and eighty fields; the two agents
+  // most, then the page context's bytes. A company of thirty agents on two lanes
+  // holds a hundred and eighty fields; the two agents
   // turned on last on the tab are first in the draft and in the page context,
   // and draft.set, past the members one schema holds, declares nothing.
   // Mutation: order the rows as the tab draws them, and both are cut.
   test("keeps the rows holding a change inside the field bound and the page's budget", () => {
-    const options = [jiraAnswer().options[0]!, confluenceAnswer().options[0]!];
+    const options = [cloudAnswer().options[0]!, depotAnswer().options[0]!];
     const seats = Array.from({ length: 30 }, (_, i) =>
-      seat(`a${i + 1}`, `Agent ${i + 1}`, { jira: offLane(), confluence: offLane() }),
+      seat(`a${i + 1}`, `Agent ${i + 1}`, { cloud: offLane(), depot: offLane() }),
     );
     const answer: AccessAnswer = {
-      kind: "atlassian",
-      name: "Atlassian",
+      kind: "cloud",
+      name: "Acme Cloud",
       revision: "rev-7",
+      unconnected: false,
       syncing: false,
       options,
       seats,
     };
-    const jira = lanesOf(answer)[0]!;
-    const draft = withEnabled(withEnabled({}, seats[28]!, jira, true), seats[29]!, jira, true);
+    const cloud = lanesOf(answer)[0]!;
+    const draft = withEnabled(withEnabled({}, seats[28]!, cloud, true), seats[29]!, cloud, true);
     const { spec } = tab(answer, draft);
     const snapshot = draftSnapshot(spec);
     const drafted = [
-      "agent_29.jira.enabled",
-      "agent_29.jira.level",
-      "agent_29.jira.scope",
-      "agent_30.jira.enabled",
-      "agent_30.jira.level",
-      "agent_30.jira.scope",
+      "agent_29.cloud.enabled",
+      "agent_29.cloud.level",
+      "agent_29.cloud.scope",
+      "agent_30.cloud.enabled",
+      "agent_30.cloud.level",
+      "agent_30.cloud.scope",
     ];
     expect(snapshot.fields.slice(0, 6).map((f) => f.path)).toEqual(drafted);
     expect(snapshot.fields).toHaveLength(40);
     expect(snapshot.more).toBe(180 - 40);
     const page: FramePage = {
       screen: "integration",
-      title: "Settings › Integrations › Atlassian",
-      path: ["company", "integrations", "atlassian"],
+      title: "Settings › Integrations › Acme Cloud",
+      path: ["company", "integrations", "cloud"],
       params: {},
       query: {},
     };
@@ -306,35 +278,9 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     expect(proposed(answer, { "agent_3.pager.level": "Standard" })).toEqual(
       withLevel({}, sre.seat, sre.lane, "r-std"),
     );
-    expect(proposed(answer, { "agent_3.pager.level": "sre responder (custom)" })).toEqual(
+    expect(proposed(answer, { "agent_3.pager.level": "sre responder" })).toEqual(
       withLevel({}, sre.seat, sre.lane, "r-sre"),
     );
-    const confluence = confluenceAnswer();
-    const pm = at(confluence, "pm", "confluence");
-    expect(
-      proposed(confluence, { "agent_1.confluence.levels": ["View", "Add pages", "Add comments"] }),
-    ).toEqual(
-      withLevel(
-        {},
-        pm.seat,
-        pm.lane,
-        joinLevels(pm.lane, ["read:space", "create:page", "create:comment"]),
-      ),
-    );
-    // VIEW COMES WITH ANY OTHER, as the picker joins it.
-    expect(proposed(confluence, { "agent_1.confluence.levels": ["Add comments"] })).toEqual(
-      withLevel({}, pm.seat, pm.lane, "create:comment read:space"),
-    );
-    // PRODUCT ACCESS ONLY TAKES NO SCOPE, so choosing it clears QA's, as the
-    // picker's own change does.
-    const jira = jiraAnswer();
-    const qa = at(jira, "qa", "jira");
-    expect(proposed(jira, { "agent_2.jira.level": "Product access only" })).toEqual({
-      qa: { jira: { enabled: true, level: "", scope: [] } },
-    });
-    expect(withLevel({}, qa.seat, qa.lane, "")).toEqual({
-      qa: { jira: { enabled: true, level: "", scope: [] } },
-    });
   });
 
   // Mutation: keep the dialog's own merge out of the write, and setting one
@@ -418,7 +364,7 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
   // take any word for the switch, and its case here is set.
   test("refuses what the tab's controls do not offer, saying why", () => {
     expect(proposed(pagerAnswer(), { "agent_3.pager.level": "Owner" })).toBe(
-      "Pager offers SRE no level called “Owner”. It offers Read Only, Standard, Admin or SRE Responder (custom).",
+      "Pager offers SRE no level called “Owner”. It offers Read Only, Standard, Admin or SRE Responder.",
     );
     expect(proposed(harborAnswer(), { "agent_1.harbor.permission.workflows": "Read-only" })).toBe(
       "QA's Workflows permission is No access or Read and write.",
@@ -436,9 +382,6 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     );
     expect(proposed(pagerAnswer(), { "agent_2.pager.enabled": "Yes" })).toBe(
       "QA on Pager is On or Off.",
-    );
-    expect(proposed(jiraAnswer(), { "agent_1.jira.scope": ["ENG"] })).toBe(
-      "Product access only on Jira takes no projects. Choose PM's access first, in the same change.",
     );
   });
 
@@ -482,7 +425,6 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     });
     const pager = stretched(pagerAnswer());
     const harbor = stretched(harborAnswer());
-    const confluence = stretched(confluenceAnswer());
     const typed = `Owner ${long}`;
     const cases: [string, AccessAnswer, Record<string, unknown>, RegExp][] = [
       ["a switch's word", pager, { "agent_2.pager.enabled": typed }, /is On or Off\.$/],
@@ -511,12 +453,6 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
         /^The Secure level is unavailable until .+…$/,
       ],
       [
-        "a permission no picker offers",
-        confluence,
-        { "agent_1.confluence.levels": [typed] },
-        /”\. It offers .+ and \d+ more\.$/,
-      ],
-      [
         "a Harbor permission's word",
         harbor,
         { "agent_1.harbor.permission.workflows": typed },
@@ -533,12 +469,6 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
         twins(harborAnswer()),
         { "agent_1.harbor.scope": [`acme/${long}`] },
         /on the tab\.$/,
-      ],
-      [
-        "a scope on product access only",
-        stretched(jiraAnswer()),
-        { "agent_1.jira.scope": ["ENG"] },
-        /, in the same change\.$/,
       ],
       ["a field the draft does not have", pager, { [`agent_9.${"x".repeat(300)}`]: "On" }, /”\.$/],
       ["a value of the wrong shape", pager, { "agent_3.pager.level": 7 }, /is a line of text\.$/],
@@ -592,7 +522,7 @@ describe("an agent's Access page, every tab one draft", () => {
   // together: each field read and set through its own tab, the rows holding
   // a change first across them, and a change applied to each tab it moves
   // and to no other. Mutation: apply the whole change to every tab, and the
-  // Atlassian tab is handed a draft it did not change.
+  // Pager tab is handed a draft it did not change.
   test("reads and sets each tab's fields through that tab", () => {
     const pager = pagerAnswer();
     const depot = depotAnswer();

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/skills"
+	"github.com/crewlet/crewlet/internal/agent/skillsync"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/module"
@@ -152,6 +154,45 @@ func TestTheSkillsOfAModulesWikiFollowItsWebhook(t *testing.T) {
 	says("after it came back", "Back again.")
 	run(onShelf + "knowledge: {backend: none}\n")
 	says("with no knowledge base", "")
+}
+
+// THE SPACE OF THE TOOL SKILLS IS LACKING ONLY WHERE THE COMPANY NAMED IT. Every company has the
+// engine's own word for it, and one without tool skills never made such a space: that is no
+// fault, and a wiki that can't be read still is one.
+//
+// Mutations: ask nothing after a failed walk; take a named space that is lacking for no fault;
+// take a wiki that doesn't answer for one without the space.
+func TestAWikiWithNoSpaceForSkillsNobodyNamedIsNoFault(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		document string
+		has      []string
+		down     bool
+		none     bool
+	}{
+		"nobody named it":         {document: itsWiki, none: true},
+		"the company named it":    {document: onShelf + "knowledge: {backend: desk, skills_container: TS}\n"},
+		"it is there":             {document: itsWiki, has: []string{"TS"}},
+		"the wiki doesn't say so": {document: itsWiki, down: true},
+	} {
+		e := connectedEngine(t, "")
+		(&standInHost{Program: asktest.Program{
+			"knowledge_pages": func(context.Context, asktest.Question) (any, error) { return nil, errors.New("404: no space TS") },
+			"knowledge_spaces": func(context.Context, asktest.Question) (any, error) {
+				if c.down {
+					return nil, errors.New("503")
+				}
+				return ask.SpacesAnswer{Spaces: append([]string{}, c.has...)}, nil
+			},
+		}}).on(e)
+		company := revisedWith(t, e, moduletest.Installed, c.document, moduletest.Shelf)
+		e.epoch.current.Store(company)
+		e.wireModuleWiki(t.Context(), company)
+		_, err := e.skillSource(company).Walk(t.Context(), "TS")
+		if err == nil || !strings.Contains(err.Error(), "no space TS") || errors.Is(err, skillsync.ErrNoContainer) != c.none {
+			t.Errorf("%s: the walk says %v; want no container: %v", name, err, c.none)
+		}
+	}
 }
 
 // WHERE THE WIKI IS NOT WIRED ITS SKILLS ARE NOT READABLE, which says why and takes none

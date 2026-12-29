@@ -60,8 +60,8 @@ func (p Paths) boxTag() string {
 // the engine holds ([copilotAsking]).
 func (p Paths) CopilotAsking() string { return p.WorkDir() + "/copilot-asking" }
 
-// CopilotStopped is the line of the shells that ended with a held run, which its
-// script adds to its stream ([copilotShellsEvent]).
+// CopilotStopped is the line of the shells that ended with a run, which its script
+// adds to its stream ([copilotShellsEvent]).
 func (p Paths) CopilotStopped() string { return p.WorkDir() + "/copilot-stopped.json" }
 
 // CopilotSessionDir is session's directory under the run's home: its

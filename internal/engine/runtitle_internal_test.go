@@ -38,7 +38,7 @@ func TestAnExecutorIsListedUnderWhatItsTurnWasAskedWithNoFence(t *testing.T) {
 	roomForRuns(swe, 256)
 	c.Org = o
 	e := launchReadyEngine(t, c)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	e.notify.registry = reg
 
 	const (

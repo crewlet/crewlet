@@ -80,9 +80,6 @@ var (
 	ErrMCPValueNoSeat = errors.New("config: no such agent seat")
 	// ErrMCPValueNotGranted is a seat the server is not granted to.
 	ErrMCPValueNotGranted = errors.New("config: the seat is not granted the MCP server")
-	// ErrMCPValueBound is a key an integration hands each agent its own
-	// value under, which no person stores.
-	ErrMCPValueBound = errors.New("config: the key carries each agent's credential from an integration")
 	// ErrMCPValueKey is a key that names nothing a server can be sent.
 	ErrMCPValueKey = errors.New("config: not a header or variable name")
 	// ErrMCPValueNoSecret is the client secret of a server whose sign-in
@@ -153,12 +150,6 @@ func (c *Company) MCPValueSlot(server, seat, key string) (MCPValueSlot, error) {
 	}
 	if key == "" || strings.ContainsAny(key, " \t\r\n:=") || strings.ContainsRune(key, 0) {
 		return MCPValueSlot{}, fmt.Errorf("%w: %q", ErrMCPValueKey, key)
-	}
-	for _, bound := range srv.SeatBindings() {
-		if srv.ValueKey(bound.Key) == srv.ValueKey(key) {
-			return MCPValueSlot{}, fmt.Errorf("%w: %s of %q is each agent's own %s credential",
-				ErrMCPValueBound, key, server, bound.Kind)
-		}
 	}
 	slot := MCPValueSlot{Server: server, Seat: seat, Key: key, As: srv.ValueAs()}
 	var block map[string]string
@@ -352,14 +343,11 @@ type MCPValueKey struct {
 	Reads    []string
 	// Optional is [MCPServer.OptionalKey].
 	Optional bool
-	// BoundBy is the integration handing each agent its own credential under
-	// the key, "" for none.
-	BoundBy string
 }
 
-// MCPValueKeys lists server's keys by name, its integration-bound ones
-// included; with seat, as that seat's instance reads them. False for an
-// undeclared server or a seat that is not one of its agents.
+// MCPValueKeys lists server's keys by name; with seat, as that seat's instance
+// reads them. False for an undeclared server or a seat that is not one of its
+// agents.
 func (c *Company) MCPValueKeys(server, seat string) ([]MCPValueKey, bool) {
 	i := slices.IndexFunc(c.MCPServers, func(s MCPServer) bool { return s.Name == server })
 	if i < 0 {
@@ -386,13 +374,6 @@ func (c *Company) MCPValueKeys(server, seat string) ([]MCPValueKey, bool) {
 		}
 		lay(role.MCPEnv[server])
 	}
-	bound := map[string]BoundSeatKey{}
-	for _, b := range srv.SeatBindings() {
-		bound[srv.ValueKey(b.Key)] = b
-		if _, ok := keys[srv.ValueKey(b.Key)]; !ok {
-			keys[srv.ValueKey(b.Key)] = b.Key
-		}
-	}
 	out := make([]MCPValueKey, 0, len(keys)+1)
 	// THE OAUTH CLIENT'S SECRET, where the server signs in with one: the
 	// server's own value whichever seat asks, since a sign-in is the
@@ -410,16 +391,32 @@ func (c *Company) MCPValueKeys(server, seat string) ([]MCPValueKey, bool) {
 		if value, ok := written[key]; ok {
 			row.Reads = envref.Names(value)
 		}
-		if b, ok := bound[id]; ok {
-			row.BoundBy = b.Kind
-			if seat != "" && len(row.Reads) == 0 {
-				row.Reads = []string{envref.SealedName(b.Kind, b.Field, seat)}
-			}
-		}
 		if len(row.Reads) == 1 {
 			row.Variable = row.Reads[0]
 		}
 		out = append(out, row)
 	}
 	return out, true
+}
+
+// MCPCredentialIssuer is the connection that issues a credential which the
+// instance of server run for the agent seat reads: the seat's own at that
+// connection ([Company.SeatCredentialVariables]), "" where it reads none. Where it
+// reads several connections' it answers for the first key in name order. A shared
+// server acts as no agent.
+func (c *Company) MCPCredentialIssuer(server, seat string) string {
+	mine := c.SeatCredentialVariables(seat)
+	i := slices.IndexFunc(c.MCPServers, func(s MCPServer) bool { return s.Name == server })
+	if len(mine) == 0 || i < 0 || c.MCPServers[i].IsShared() {
+		return ""
+	}
+	keys, _ := c.MCPValueKeys(server, seat)
+	for _, key := range keys {
+		for _, name := range key.Reads {
+			if issuer := mine[name]; issuer != "" {
+				return issuer
+			}
+		}
+	}
+	return ""
 }

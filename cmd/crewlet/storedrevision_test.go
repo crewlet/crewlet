@@ -685,15 +685,13 @@ func TestACompanyFileWithADuplicateUnitKeyRunsAndIsRefusedOnlyOnImport(t *testin
 	})
 }
 
-// THE VENDOR COMMANDS ACT ON A COMPANY FILE WITH A DUPLICATE UNIT KEY.
+// `crewlet llm` ACTS ON A COMPANY FILE WITH A DUPLICATE UNIT KEY.
 //
-// They read the company a node runs and write none of it as a revision, so the
-// admission rules are not theirs to enforce: running a company depends on none
-// of them, so a deployment whose file carries a duplicate must still be
-// provisionable. Each command is expected to get PAST the load and
-// stop on its own business (this company enables no integration), which is
-// what the absence of the loader's "company config" prefix shows.
-func TestVendorCommandsReadACompanyFileWithADuplicateUnitKey(t *testing.T) {
+// It reads the company a node runs and writes none of it as a revision, so the
+// admission rules are not its to enforce: running a company depends on none of
+// them. The command is expected to get PAST the load, which is what the absence of
+// the loader's "company config" prefix shows.
+func TestLLMReadsACompanyFileWithADuplicateUnitKey(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "company.yaml")
@@ -701,19 +699,10 @@ func TestVendorCommandsReadACompanyFileWithADuplicateUnitKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	noBootstrap := filepath.Join(dir, "absent.yaml")
-	for _, args := range [][]string{
-		{"jira", "provision", "-dry-run", "-config", noBootstrap, file},
-		{"confluence", "provision", "-dry-run", "-config", noBootstrap, file},
-		{"confluence", "resync", "-config", noBootstrap, file},
-		{"confluence", "import", "-dry-run", "-config", noBootstrap, file, dir},
-		{"llm", "status", "-config", noBootstrap, "-company", file},
-	} {
-		var out, errOut bytes.Buffer
-		err := run(args, &out, &errOut)
-		if err != nil && (strings.Contains(err.Error(), "company config "+file) ||
-			strings.Contains(err.Error(), "duplicate")) {
-			t.Errorf("crewlet %s refused a company file that breaks only an admission rule: %v",
-				strings.Join(args[:2], " "), err)
-		}
+	var out, errOut bytes.Buffer
+	err := run([]string{"llm", "status", "-config", noBootstrap, "-company", file}, &out, &errOut)
+	if err != nil && (strings.Contains(err.Error(), "company config "+file) ||
+		strings.Contains(err.Error(), "duplicate")) {
+		t.Errorf("crewlet llm status refused a company file that breaks only an admission rule: %v", err)
 	}
 }

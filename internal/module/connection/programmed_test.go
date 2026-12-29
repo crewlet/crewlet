@@ -550,7 +550,7 @@ func TestTheModuleSaysWhoAnAgentWorksAs(t *testing.T) {
 				t.Fatal(err)
 			}
 			offer, err := session.Options(t.Context(), "desk")
-			if err != nil || seataccess.UnreadOffers(c, "desk", false)["desk"].Identity != seataccess.IdentityMode(want) ||
+			if err != nil || seataccess.UnreadOffers(c, "desk")["desk"].Identity != seataccess.IdentityMode(want) ||
 				offer.OwnUnavailable != "Acme has no seat left" {
 				t.Errorf("%s: the tab is offered %+v, %v", use, offer, err)
 			}
@@ -1093,6 +1093,12 @@ func TestAGrantThatWaitsNamesTheVendor(t *testing.T) {
 	if !slices.ContainsFunc(found, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort && f.Remedy == remedy }) {
 		t.Errorf("it says %+v", found)
 	}
+	// SO DOES A PASS THAT ONLY LOOKS, which is recorded as this one is.
+	in := w.input(w.company(strings.Replace(robotAda, "dns.write", "billing", 1)))
+	in.Sink, in.Open.Sink = nil, nil
+	if again := w.run(in); !reflect.DeepEqual(again, found) {
+		t.Errorf("a look says %+v, where the sync said %+v", again, found)
+	}
 }
 
 // THE FIRST AGENT'S PAGE IS OPEN WITH NOBODY ON, at a vendor that only the agents can look
@@ -1207,9 +1213,10 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 	day := soon.UTC().Format(time.DateOnly)
 	chosen := ask.Access{Level: "build", Scope: []string{"p1"}}
 	for name, c := range map[string]struct {
-		seen *ask.Seen
-		err  error
-		want string
+		seen  *ask.Seen
+		err   error
+		apart bool // the program answers without a request
+		want  string
 	}{
 		"its account": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Name: "ada-bot", Access: chosen},
 			want: "works: Works. Acme Robots accepts it. | Signs in as: ada-bot"},
@@ -1223,23 +1230,35 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7"},
 		"one that ends": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Ends: soon, Access: chosen},
 			want: "works: Works. Acme Robots accepts it. | Signs in as: rob-7 | Expires: " + day + " | ! It expires soon. Create its replacement before " + day + "."},
+		"one that nobody was asked about": {seen: &ask.Seen{There: true, On: true, ID: "rob-7", Access: chosen}, apart: true,
+			want: "unchecked: Nothing to test yet. Crewlet asks Acme Robots once this agent works there. | Signs in as: rob-7"},
 		"none":    {seen: &ask.Seen{}, want: "refused: Acme Robots has no account for this."},
 		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
 		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's."}},
 			want: "refused: Acme Robots does not work with this. | ! It is a person's. Paste a robot's."},
 		"none of them": {err: &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's."},
 			want: "refused: Acme Robots does not work with this. | ! The key is read-only. Paste an owner's."},
-		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: It answered 500."},
-		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: the integration's program said nothing about its account"},
-		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: no such host"},
+		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: It answered 500."},
+		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: the integration's program said nothing about its account"},
+		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. Nothing was saved. Try again. | said: no such host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var asked ask.AccountsQuestion
 			seen, fails := c.seen, c.err
-			asks := func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
-				return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
-					Runner: asktest.Program{"accounts": func(_ context.Context, q asktest.Question) (any, error) {
+			robots := httpxtest.InProcess(t, answers(http.StatusOK, `{}`))
+			asks := func(of *connection.Connection, _ *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+				sender, err := call.New(call.Options{Definition: of.Module, Connection: of.Name, Stored: stored, HTTP: robots})
+				if err != nil {
+					return nil, err
+				}
+				return ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"}, Sender: sender, Stored: stored,
+					Runner: asktest.Program{"accounts": func(ctx context.Context, q asktest.Question) (any, error) {
+						if !c.apart {
+							if _, err := q.Get(ctx, "https://api.robots.example.com/v1/me", "agent"); err != nil {
+								return nil, err
+							}
+						}
 						answer := ask.AccountsAnswer{Agents: map[string]*ask.Seen{"ada": seen}}
 						if errors.As(fails, &answer.Refused) {
 							return answer, q.Into(&asked)

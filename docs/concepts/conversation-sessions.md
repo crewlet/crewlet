@@ -1,7 +1,7 @@
 
 # Conversation Sessions
 
-A seat that answered a Jira comment on Monday and is woken by a follow-up on
+A seat that answered a comment on Monday and is woken by a follow-up on
 Wednesday **continues the session Monday's turn left**: its executor's harness
 picks up the transcript where that turn's run stopped and is told only what no
 transcript can say: how the conversation's earlier turns ended, that a new turn
@@ -479,7 +479,7 @@ in it restores the same kept session into it, over the box's own copy.
 **Keyed by the seat and the conversation.** A row is the seat's, under its handle,
 and its conversation's: `conversation_key` is the **conversation identity** the
 trigger was stamped with, the `{source}:{local}` grammar of
-[the event system](event-system.md#inbox-batching--coalescing): `jira:POC-7`,
+[the event system](event-system.md#inbox-batching--coalescing): `acme_tracker:POC-7`,
 `lounge:C9:1718.001`, `github:acme/api#42`, `work:task:<id>`, or a schedule's own,
 `schedule/unit/backend/daily-standup`. It is never the partition key the seat's
 inbox coalesces on. The two are the same string for every source but chat: **a

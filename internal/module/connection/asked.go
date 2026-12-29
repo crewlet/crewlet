@@ -79,7 +79,8 @@ func (c *Connection) unsettled(agent, why string) integration.Finding {
 func (c *Connection) subject(agent string) string { return cmp.Or(agent, "integrations."+c.Name) }
 
 // Unregister has the module's program take the webhook away that it registered at
-// address, where it did. A connection whose setup nobody finished has none.
+// address, where it did. A connection whose setup nobody finished has none. One that stays
+// is told in a person's words ([integration.Plain]).
 func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Lookup, address string) error {
 	if !c.Made || !c.Module.Webhook.Registers(module.AddressCompany) {
 		return nil
@@ -90,12 +91,14 @@ func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Look
 	if none, err := c.unfinished(ctx, read, asker.Sender); err != nil || none {
 		return err
 	}
+	app := c.Module.Title
 	answer, err := asker.RemoveWebhook(ctx, ask.Agent{}, address)
 	if err != nil {
-		return err
+		return integration.Because(app+"'s webhook may still be there", c.told(err))
 	}
 	if r := answer.Refused; r != nil {
-		return fmt.Errorf("%s: its webhook is still there: %s. %s", c.Name, unstopped(r.Said), c.todo(r.Remedy))
+		says := app + "'s webhook is still there: " + unstopped(r.Said) + ". " + c.todo(r.Remedy)
+		return &integration.Plain{Says: says + ", then disconnect again.", Err: errors.New(says)}
 	}
 	return nil
 }
@@ -177,7 +180,6 @@ func unstopped(s string) string { return strings.TrimRight(s, ". ") }
 
 // tried is what a program's look at the form says to the person who asked for it.
 func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict, error) {
-	app := c.Module.Title
 	if err != nil {
 		return c.untold(err)
 	}
@@ -202,7 +204,34 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 	if partly {
 		return setup.Partly("Not everything works.", details...), nil
 	}
-	return setup.Works("Works. "+app+" accepts it.", details...), nil
+	return c.accepted(answer.Heard, c.asksLater(), details), nil
+}
+
+// accepted is a look that found nothing wrong. THE VENDOR ACCEPTS WHAT IT WAS ASKED ABOUT: where
+// the run heard nothing of it this is neither a yes nor a no, and later says when it is asked.
+func (c *Connection) accepted(heard ask.Heard, later string, details []setup.Detail) setup.Verdict {
+	switch {
+	case heard.Anything:
+		return setup.Works("Works. "+c.Module.Title+" accepts it.", details...)
+	case heard.Silent != nil:
+		return c.outOfReach(heard.Silent, heard.Silent.Error())
+	}
+	return setup.Unchecked(later, details...)
+}
+
+// asksLater is when the vendor is asked about a company's form that gives nothing to ask it yet.
+func (c *Connection) asksLater() string {
+	app, on := c.Module.Title, false
+	for _, agent := range c.agents() {
+		on = on || agent.on
+	}
+	switch {
+	case !c.EachAgent():
+		return "Nothing to test yet. Crewlet asks " + app + " once something needs it."
+	case on:
+		return "Nothing to test here. Crewlet asks " + app + " for each agent that is on."
+	}
+	return "Nothing to test yet. Crewlet asks " + app + " once an agent is on."
 }
 
 // untold is a run that came to no answer, or to the program's word that the vendor won't.
@@ -254,7 +283,7 @@ func (c *Connection) triedAs(seen *ask.Seen, err error, want seataccess.Desired)
 	if !seen.Ends.IsZero() {
 		details = append(details, setup.Expiry(seen.Ends, time.Now())...)
 	}
-	return setup.Works("Works. "+app+" accepts it.", details...), nil
+	return c.accepted(seen.Heard, "Nothing to test yet. Crewlet asks "+app+" once this agent works there.", details), nil
 }
 
 // other refuses an account that may do something else at the vendor than its agent is to

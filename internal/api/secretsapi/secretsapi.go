@@ -82,8 +82,7 @@
 // The second exists for one reader: a CLI run resolving a company document's
 // `${VAR}` references through a running node, which reads the variables its
 // command reads that the node lists, and asks for them together rather than
-// one request per credential (the planned seats' tokens its `-secret-store`
-// sink reads back included), at most [MaxRevealNames], so `GET ?reveal=true` is
+// one request per credential, at most [MaxRevealNames], so `GET ?reveal=true` is
 // left to `crewlet secrets get -reveal`. A name outside the
 // `${VAR}` grammar is refused by [secrets.CheckName] rather than answered
 // missing, which is what bounds the answer. It is handed exactly the names it asks for —
@@ -104,7 +103,7 @@
 // the page that made the write can show the epoch its change lands at.
 //
 // Synchronous rather than through the engine's coalescing republisher, which
-// exists to bound a provisioning loop that might never converge: a person's
+// exists to bound a pass that might never converge: a person's
 // write is bounded by the person and by step-up, and the answer has to name
 // what it produced.
 //
@@ -150,6 +149,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -344,15 +344,19 @@ type Options struct {
 	Clock fleettime.Clock
 }
 
-// Reactivator is the config surface as a secret write needs it: which paths
-// of the active revision read a name, and the re-activation that makes a
-// running node resolve it again. configapi's Service is the one in `crewlet
-// run`.
+// Reactivator is the config surface as this one needs it: which paths of the
+// active revision read a name, which setup a key was made for, and the
+// re-activation that makes a running node resolve a name again. configapi's
+// Service is the one in `crewlet run`.
 type Reactivator interface {
 	// Reads reports, for each name the active revision reads, the config
 	// paths that read it ([config.Company.VariablesRead]); a name nothing
 	// reads is absent.
 	Reads(ctx context.Context, names []string) (map[string][]string, error)
+	// SetupKeys reports each of names that is a key made for the setup of an
+	// integration nobody has finished ([connection.SetupKeys]), and beside an
+	// error those it could still tell.
+	SetupKeys(ctx context.Context, names []string) (map[string]connection.Setup, error)
 	// Reload re-publishes the active revision unchanged
 	// ([configapi.Service.Reload]).
 	Reload(ctx context.Context, summary string, by iam.Actor, expect string) (configapi.Applied, error)
@@ -532,12 +536,8 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		}
 		access = &counted
 	}
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, render(row))
-	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
-		"secrets": out, "engine_keys": engine, "identity_values": identity,
+		"secrets": s.rendered(r.Context(), rows), "engine_keys": engine, "identity_values": identity,
 		"assistant_values": assistant, "executor_values": executor,
 		"waiting_memory_values": waiting, "access_values": access,
 	})
@@ -593,7 +593,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request) {
 		case !found:
 			httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNotFound)
 		default:
-			httpjson.Write(w, http.StatusOK, render(row))
+			httpjson.Write(w, http.StatusOK, s.rendered(r.Context(), []secrets.Record{row})[0])
 		}
 		return
 	}
@@ -639,7 +639,7 @@ type revealRequest struct {
 // revealMany serves POST /secrets/reveal — `values` for each name held,
 // `missing` for each nothing holds. IT IS THE BREAK-GLASS READ, AND NOTHING
 // LESS. A CLI run resolving a company document through a running node
-// (`crewlet jira provision`, `crewlet llm`) reads the variables its command
+// (`crewlet llm`) reads the variables its command
 // reads; one `GET /secrets/{name}?reveal=true` each would be a decision, a log
 // line and a round trip per credential. So it is mounted on `secrets.reveal`
 // itself (admin, a person present, a recent proof), decided before the body is
@@ -825,9 +825,8 @@ type batchRequest struct {
 	Values map[string]string `json:"values"`
 	// DeferReload seals the values and re-activates nothing, for a writer
 	// that seals several values one at a time and re-activates once at its
-	// end: a provisioning run, whose every minted credential has to be
-	// durable the moment it exists (provision.TokenSink) and whose last
-	// write re-activates for all of them. The answer's `reload` is
+	// end, as crewlet-operator does before it activates the revision that
+	// reads them. The answer's `reload` is
 	// `{"deferred": true}`, and `read_by` says what the later re-activation
 	// will reach. A writer that never re-activates (a process that died)
 	// leaves the values sealed and inactive until the next re-activation.
@@ -1279,7 +1278,35 @@ func nonNil(names []string) []string {
 	return names
 }
 
-// render is one row as the surface reports it — never its value.
+// rendered is every row as the surface reports it, with the setup its key was
+// made for: nothing in the document names such a key, so without this it reads
+// as one nobody needs.
+//
+// SETTINGS OR A MODULE THIS NODE CAN'T READ FAIL NO LISTING, which is what
+// somebody whose keyring opens no revision has left to look at: a row it can't
+// tell of then leaves `made_for` out, where null says it is for no setup.
+func (s *Service) rendered(ctx context.Context, rows []secrets.Record) []map[string]any {
+	names := make([]string, len(rows))
+	for i, row := range rows {
+		names[i] = row.Name
+	}
+	setups, err := s.config.SetupKeys(ctx, names)
+	if err != nil {
+		log.WarnContext(ctx, "secret_setups_unread", "error", err.Error())
+	}
+	out := make([]map[string]any, len(rows))
+	for i, row := range rows {
+		out[i] = render(row)
+		if setup, ours := setups[row.Name]; ours {
+			out[i]["made_for"] = setup
+		} else if err == nil {
+			out[i]["made_for"] = nil
+		}
+	}
+	return out
+}
+
+// render is one row as the store has it — never its value.
 func render(row secrets.Record) map[string]any {
 	return map[string]any{
 		"name":       row.Name,

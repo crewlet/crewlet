@@ -61,12 +61,14 @@ func TestNothingBehindTheWallsHoldsAKey(t *testing.T) {
 	})
 
 	h := held()
+	h.holdsOn = true // else the process asks on while it is looked at, and is gone soon after
 	wanted := make(chan struct{})
 	for job, c := range map[Job]struct {
 		atWork <-chan struct{}
 		begin  func(ctx context.Context, t *testing.T, s *Server) <-chan error
 	}{
 		JobProof: {h.asked, func(ctx context.Context, t *testing.T, s *Server) <-chan error {
+			context.AfterFunc(ctx, func() { close(h.answers) })
 			return proves(ctx, t, s, "From: "+theirs+"@example.com\r\n\r\n")
 		}},
 		JobTalk: {wanted, func(ctx context.Context, t *testing.T, s *Server) <-chan error {

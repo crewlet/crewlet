@@ -99,19 +99,25 @@ type claudeHookInput struct {
 	Agent string `json:"agent"`
 }
 
-// claudeSteerSettings is the settings of a run whose notes are reached through
-// w: settings ([newClaudeSettings], or a pinned copy's) and one hook at each
-// event calling w's tool.
-func claudeSteerSettings(w sandbox.SteerWiring, settings claudeSettings) claudeNotesSettings {
+// claudeSteerSettings is the settings of req, whose notes are reached through its
+// steer wiring: settings ([newClaudeSettings], or a pinned copy's) and one hook at
+// each event calling that tool.
+//
+// NONE AT A CAPPED RUN'S FINISH, where the hook that asks takes the notes
+// ([writeClaudeHold]): this one counts no steps, and Claude Code ends a run whose Stop
+// hook hands its agent anything at its --max-turns as `error_max_turns`, the answer it
+// gave lost and the note never sent (measured on 2.1.310 and 2.1.358).
+func claudeSteerSettings(req sandbox.RunRequest, settings claudeSettings) claudeNotesSettings {
 	hook := []claudeHookMatcher{{Hooks: []claudeHook{{
-		Type: "mcp_tool", Server: w.Server, Tool: w.Tool,
+		Type: "mcp_tool", Server: req.Steer.Server, Tool: req.Steer.Tool,
 		Input:   claudeHookInput{Event: "${hook_event_name}", Agent: "${agent_id}"},
 		Timeout: int(ClaudeHookTimeout / time.Second),
 	}}}}
-	return claudeNotesSettings{
-		claudeSettings: settings,
-		Hooks:          map[string][]claudeHookMatcher{claudeEventToolBatch: hook, claudeEventFinish: hook},
+	hooks := map[string][]claudeHookMatcher{claudeEventToolBatch: hook}
+	if req.Limits.MaxTurns <= 0 {
+		hooks[claudeEventFinish] = hook
 	}
+	return claudeNotesSettings{claudeSettings: settings, Hooks: hooks}
 }
 
 // ClaudeContextBudget is how much one Claude Code hook answer carries, in

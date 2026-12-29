@@ -18,7 +18,7 @@ import (
 // writes and the scratch-repository holds, all over the router's one code seam
 // so a node serving a seat's reads serves its writes on the same terms — or
 // the zero value, serving none, where [OperatorCode] answers none. That is the
-// answer Gitlet's REST reads and [Engine.nativeHalves] get, so a seat's tools
+// answer Gitlet's REST reads and [Engine.halvesAtStart] get, so a seat's tools
 // and a person's `/gitlet/` reads are offered alike: none for a company hosting
 // no code, or one that turned Gitlet on until this node restarts into it; still
 // the tools for one that turned it off, until that restart. A node with no copy
@@ -30,13 +30,18 @@ func CodeToolDeps(e *Engine) builtin.CodeDeps {
 	if e == nil {
 		return builtin.CodeDeps{}
 	}
+	return e.codeDeps(e.Company())
+}
+
+// codeDeps is [CodeToolDeps] for c, which an apply equips before it is current.
+func (e *Engine) codeDeps(c *Company) builtin.CodeDeps {
 	seam, ok := OperatorCode(e)
 	if !ok {
 		return builtin.CodeDeps{}
 	}
-	// THE CEILING'S CHART IS READ PER CALL: a seat's tools are cloned into its
-	// lease and an apply does not rebuild the clone, so a captured chart would
-	// judge a requester by an organisation a later activation replaced.
+	// THE CEILING'S CHART IS READ PER CALL: a turn keeps the tools it began with
+	// over an apply, so a captured chart would judge a requester by an
+	// organisation a later activation replaced.
 	//
 	// The holder is wired whether or not a seat writes, since a read holds
 	// too; an operator's call has no turn and holds nothing. Placement (the
@@ -55,11 +60,12 @@ func CodeToolDeps(e *Engine) builtin.CodeDeps {
 	if objects := e.ObjectStore(); objects != nil {
 		deps.Logs = objects
 	}
-	// Only on the native tracker: the read that resolves a work item key a
-	// change names (the work tools' own), and a writer per actor, through
-	// which a merged change closes its item as whoever merged it
-	// ([remoteActor]).
-	if halves, ok := e.trackerHalves(); ok {
+	// Only where the company USES Worklet: the read that resolves a work item key
+	// a change names (the work tools' own), and a writer per actor, through which
+	// a merged change closes its item as whoever merged it ([remoteActor]). A key
+	// that a change names after the company moved is the new tracker's: Worklet's
+	// task of the same key would be recorded on the change, and closed by its merge.
+	if halves, ok := e.agentTracker(c); ok {
 		deps.Tasks = halves.reader
 		deps.Closer = func(actor builtin.Actor) builtin.WorkWriter { return halves.as(actor) }
 	}

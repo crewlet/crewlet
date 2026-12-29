@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -95,6 +96,39 @@ func TestTheMCPAnswerCarriesItsAlarmsWithTheGestureThatFixesEach(t *testing.T) {
 	quiet := askMCPStatus(t, mcpSources(t, mcpFleet(t)))
 	if quiet.Alarms == nil || len(quiet.Alarms) != 0 {
 		t.Errorf("with no evaluation the answer carries %#v, want an empty list", quiet.Alarms)
+	}
+}
+
+// A WAIT FOR AN AGENT'S CREDENTIAL NAMES THE CONNECTION THAT ISSUES IT, where a person
+// goes for it, and none where no connection does.
+func TestAWaitForAnAgentsCredentialNamesItsConnection(t *testing.T) {
+	t.Parallel()
+	src := mcpSources(t, mcpFleet(t))
+	src.Company = companySource(t, moduletest.CompanyAtDesk(t, `
+name: Acme
+roles:
+  - name: Backend Dev
+    handle: backend-dev
+    integrations: {desk: {enabled: true}}
+    mcp_env:
+      tracker: {TOKEN: "${MODULE_DESK__TOKEN__BACKEND_DEV}"}
+      docs: {TOKEN: "${DOCS_TOKEN}"}
+mcp_servers:
+  - {name: tracker, shared: false, command: tracker-mcp}
+  - {name: docs, shared: false, command: docs-mcp}
+`))
+	src.Alarms = func() []statelog.Alarm {
+		return []statelog.Alarm{{Kind: statelog.KindMCPServerWaitingLong, Entries: []statelog.AlarmEntry{
+			{Key: "tracker", Seat: "backend-dev"}, {Key: "docs", Seat: "backend-dev"}}}}
+	}
+	got := askMCPStatus(t, src)
+	if len(got.Alarms) != 1 || len(got.Alarms[0].Entries) != 2 {
+		t.Fatalf("the answer carries %+v, want one alarm on two servers", got.Alarms)
+	}
+	for i, want := range []string{"desk", ""} {
+		if fix := got.Alarms[0].Entries[i].Fix; fix.Kind != queries.MCPFixIntegration || fix.Integration != want {
+			t.Errorf("%s is fixed by %+v, want the connection %q", got.Alarms[0].Entries[i].Key, fix, want)
+		}
 	}
 }
 

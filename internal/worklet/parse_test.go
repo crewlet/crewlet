@@ -295,7 +295,7 @@ func registry(t *testing.T, handles ...string) *notify.Registry {
 		})
 	}
 	o.Normalize()
-	return notify.NewRegistry(o, nil)
+	return notify.NewRegistry(o)
 }
 
 // A WOKEN SEAT READS THE WHOLE COMMENT, NOT THE CARD'S EXCERPT: a review cut at

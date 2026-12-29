@@ -42,7 +42,13 @@ const museSubagentSession = "0b5e0000-0000-4000-8000-0000000027a2"
 // it is gzipped.
 func museSubagentFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "muse", "1.4.25", "subagent", name))
+	return museRecorded(t, "1.4.25/subagent/"+name)
+}
+
+// museRecorded is testdata/muse/<name>, gunzipped where it is gzipped.
+func museRecorded(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "muse", filepath.FromSlash(name)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,24 +394,40 @@ func TestAMuseSubagentItsMainStoppedItselfIsNotCut(t *testing.T) {
 	}
 }
 
-// museHeldAt is whether the script's judge finds run name (testdata/muse/
-// 1.4.25/subagent) held open by a background shell alone, its records as they
-// stood at the main thread's first k lines (a child's, to the instant of the
-// last of those), plus extra on the main thread's, the judge run under awk.
-func museHeldAt(t *testing.T, awk boxAwk, name string, children, k int, extra string) bool {
+// museRun is a recorded run's session records: its main thread's, and each child's.
+type museRun struct {
+	main     []byte
+	children [][]byte
+}
+
+// museRunOf is run name of testdata/muse, as spelling has its records.
+func museRunOf(t *testing.T, spelling museSpelling, name string, children int) museRun {
 	t.Helper()
-	main := bytes.SplitAfter(museSubagentFixture(t, name+".session.jsonl.gz"), []byte("\n"))
+	run := museRun{main: spelling.of(t, museRecorded(t, name+".session.jsonl.gz"))}
+	for i := 1; i <= children; i++ {
+		run.children = append(run.children, spelling.of(t, museRecorded(t, fmt.Sprintf("%s.child%d.jsonl.gz", name, i))))
+	}
+	return run
+}
+
+// museHeldAt is whether the script's judge finds run held open by a background
+// shell alone, its records as they stood at the main thread's first k lines (a
+// child's, to the instant of the last of those), plus extra on the main
+// thread's, the judge run under awk.
+func museHeldAt(t *testing.T, awk boxAwk, run museRun, k int, extra string) bool {
+	t.Helper()
+	main := bytes.SplitAfter(run.main, []byte("\n"))
 	upTo := museRecordedAt(main[k-1])
 	dir := "/.local/share/muse/sessions/2026/12/16/" + museSubagentSession
 	files := map[string]string{dir + "/session.jsonl": string(bytes.Join(main[:k], nil)) + extra}
-	for i := 1; i <= children; i++ {
+	for i, child := range run.children {
 		var kept []byte
-		for _, line := range bytes.SplitAfter(museSubagentFixture(t, fmt.Sprintf("%s.child%d.jsonl.gz", name, i)), []byte("\n")) {
+		for _, line := range bytes.SplitAfter(child, []byte("\n")) {
 			if len(line) > 0 && museRecordedAt(line) <= upTo {
 				kept = append(kept, line...)
 			}
 		}
-		files[fmt.Sprintf("%s/subagent/c%d/session.jsonl", dir, i)] = string(kept)
+		files[fmt.Sprintf("%s/subagent/c%d/session.jsonl", dir, i+1)] = string(kept)
 	}
 	p := museScriptHome(t, files)
 	if err := os.WriteFile(p.CountRecord(), []byte(p.Home+dir+"/session.jsonl\n0\n"), 0o600); err != nil {
@@ -453,19 +475,26 @@ func museRecordedAt(line []byte) int64 {
 // every child's and a shell the model ran in the background alone still works
 // (measured on 1.4.25: `sleep 100000`, alone and beside a child), never while
 // a child works, its result not yet taken, or the main thread works again, nor
-// once the shell has ended, under every awk a box may carry; and at every
-// point it holds, the run's records read as no cut.
+// once the shell has ended, under every awk a box may carry and in either
+// spelling of a tool's words; and at every point it holds, the run's records
+// read as no cut.
 //
 // Mutation: drop the judge's check of the children, of the main thread's last
-// request, or of a working shell, and a point holds that must not.
+// request, or of a working shell, and a point holds that must not; read one
+// spelling alone, and the other's hold is missed.
 func TestAMuseRunHeldOpenByABackgroundShellAloneIsEndedNeverCut(t *testing.T) {
 	t.Parallel()
-	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) { museHeldOpenRuns(t, awk) })
+	forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+		for _, spelling := range museSpellings {
+			museHeldOpenRuns(t, awk, spelling)
+		}
+	})
 }
 
 // museHeldOpenRuns is [TestAMuseRunHeldOpenByABackgroundShellAloneIsEndedNeverCut]
-// under awk.
-func museHeldOpenRuns(t *testing.T, awk boxAwk) {
+// under awk, of the runs in spelling. A second spelling is tried from the main thread's final
+// terminal on: before it, no shell is asked after.
+func museHeldOpenRuns(t *testing.T, awk boxAwk, spelling museSpelling) {
 	t.Helper()
 	for _, run := range []struct {
 		name     string
@@ -479,12 +508,17 @@ func museHeldOpenRuns(t *testing.T, awk boxAwk) {
 				final = i
 			}
 		}
-		for k := 1; k <= len(main); k++ {
-			held := museHeldAt(t, awk, run.name, run.children, k, "")
+		recorded, first := museRunOf(t, spelling, "1.4.25/subagent/"+run.name, run.children), 1
+		if spelling != museSpellings[0] {
+			first = final
+		}
+		for k := first; k <= len(main); k++ {
+			held := museHeldAt(t, awk, recorded, k, "")
 			// HELD from the main thread's final terminal until the shell's end,
 			// the file's last line.
 			if want := k > final && k < len(main); held != want {
-				t.Errorf("%s at its main thread's first %d lines: held %v, want %v", run.name, k, held, want)
+				t.Errorf("%s, %s, at its main thread's first %d lines: held %v, want %v", run.name, spelling.name, k,
+					held, want)
 			}
 			if !held {
 				continue
@@ -499,8 +533,8 @@ func museHeldOpenRuns(t *testing.T, awk boxAwk) {
 		again := strings.Replace(string(main[slices.IndexFunc(main, func(l []byte) bool {
 			return bytes.Contains(l, []byte(museTraceNeedle))
 		})]), `"recorded_at":`, `"recorded_at":9`, 1)
-		if museHeldAt(t, awk, run.name, run.children, len(main)-1, again) {
-			t.Errorf("%s whose main thread works again past its terminal is held", run.name)
+		if museHeldAt(t, awk, recorded, len(main)-1, again) {
+			t.Errorf("%s, %s, whose main thread works again past its terminal is held", run.name, spelling.name)
 		}
 	}
 }

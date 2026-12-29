@@ -43,7 +43,7 @@ roles:
 // (default seats.invalid); a seat the chart lacks and a node with no epoch sign
 // nothing, about this node, and the latter names no committer.
 //
-// Mutations: read the role's ResolvedEmail → the referenced seat signs with
+// Mutations: resolve the role's reference → the referenced seat signs with
 // the variable's value, red; Committer spelled from the default domain → the
 // example.org row names seats.invalid, red.
 func TestTheSignerFallsBackToTheIdentityDomain(t *testing.T) {

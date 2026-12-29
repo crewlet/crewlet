@@ -140,6 +140,7 @@ type lossBench struct {
 	fleet   coord.Fleet
 	reports *retention
 	letGo   func()
+	now     time.Time     // what time it is for the looks
 	lost    coord.StoodIn // what node-b had read ([lossBench.loses])
 	refused error         // the last email's, if it was
 }
@@ -149,26 +150,22 @@ func benchOf(t *testing.T, e *Engine) *lossBench {
 	t.Helper()
 	s := e.core.Load().log
 	b := &lossBench{T: t, e: e, s: s, running: s.Domain(emaildomain.Domain{}.Name()), fleet: e.backends.Fleet,
-		reports: quietRetention(t, e), letGo: sync.OnceFunc(s.publishing.Unlock)}
+		reports: quietRetention(t, e), letGo: sync.OnceFunc(s.publishing.Unlock), now: time.Now()}
 	quietHeartbeat(s)
 	s.publishing.Lock()
 	t.Cleanup(b.letGo)
+	s.lostEmail.looking.Lock()
+	defer s.lostEmail.looking.Unlock()
+	s.lostEmail.now = func() time.Time { return b.now }
 	return b
 }
 
-// beat is one heartbeat. later has it come as long after the one before as a heartbeat takes.
+// beat is one heartbeat. later has it come as long after the one before as a heartbeat takes, and otherwise it comes at once.
+// THE MACHINE'S OWN TIME DOESN'T COUNT: on a busy one a look would be the second at a loss, which stops email, too early.
 func (b *lossBench) beat(later bool) {
 	b.Helper()
-	if l := &b.s.lostEmail; later {
-		l.looking.Lock()
-		for r, is := range l.found {
-			is.since = is.since.Add(-statelog.PositionHeartbeat)
-			l.found[r] = is
-		}
-		if !l.again.IsZero() {
-			l.again = l.again.Add(-statelog.PositionHeartbeat)
-		}
-		l.looking.Unlock()
+	if later {
+		b.now = b.now.Add(statelog.PositionHeartbeat)
 	}
 	b.s.publishing.Unlock()
 	b.s.publishPositions(b.Context())
@@ -202,13 +199,20 @@ func (b *lossBench) replaced() {
 // goesOn beats until the n-th email is written, which it is under whatever stop stands.
 func (b *lossBench) goesOn(n int) {
 	b.Helper()
+	b.beatsUntil(func() bool { return b.takes(n) })
+}
+
+// beatsUntil beats until on says that emails go on, or else says what they were refused over last. A MINUTE, since a beat asks
+// the broker about every log, which takes seconds on a busy machine, and one that can't look costs three more.
+func (b *lossBench) beatsUntil(on func() bool) {
+	b.Helper()
 	b.refused = nil
 	defer func() {
 		if b.Failed() {
 			b.Logf("emails were refused last over: %v", b.refused)
 		}
 	}()
-	waitUntil(b, 20*time.Second, "emails to be written again", func() bool { b.beat(true); return b.takes(n) })
+	waitUntil(b, time.Minute, "emails to be written again", func() bool { b.beat(true); return on() })
 }
 
 // leftAlone fails the case where email is stopped, though nothing was lost, or somebody lifted what was put for it. It is
@@ -228,18 +232,19 @@ func (b *lossBench) leftAlone(when string) {
 // stop is the stop in the store, zero for none.
 func (b *lossBench) stop() coord.EmailStop {
 	b.Helper()
-	stop, _, err := b.fleet.EmailStop(b.Context())
-	if err != nil {
-		b.Fatal(err)
-	}
-	return stop
+	return askStore(b, "read the stop of email", func(ctx context.Context) (coord.EmailStop, error) {
+		stop, _, err := b.fleet.EmailStop(ctx)
+		return stop, err
+	})
 }
 
 // lift lifts the stop that stands, as whoever has looked does.
 func (b *lossBench) lift() {
 	b.Helper()
-	if lifted, err := b.fleet.DeleteEmailStop(b.Context(), b.stop().Version); err != nil || !lifted {
-		b.Fatalf("lift the stop: %v, %v", lifted, err)
+	stood := b.stop().Version
+	askStore(b, "lift the stop of email", func(ctx context.Context) (bool, error) { return b.fleet.DeleteEmailStop(ctx, stood) })
+	if stop := b.stop(); stood == 0 || stop.Version == stood { // by a try that wasn't answered it may be lifted, too
+		b.Fatalf("the stop of version %d isn't lifted: %+v", stood, stop)
 	}
 }
 
@@ -279,7 +284,7 @@ func (b *lossBench) keeps() (joinNeed, bool) {
 // A node whose copy was out of service, as while its log was put back, is asked again only a second later.
 func (b *lossBench) takes(n int) bool {
 	b.Helper()
-	s, err := emailBook(b.T, b.e).Take(b.Context(), emailToSWE(b.T, n))
+	s, err := bringEmail(b, emailBook(b.T, b.e), emailToSWE(b.T, n), answeredTooLate)
 	// ONLY WHAT THE LOG LOST IS SAID TO BE LOST. That a node can't tell, or not yet, passes by itself.
 	var refused *statelog.Unavailable
 	if lost := errors.Is(err, statelog.ErrLogTruncated); errors.As(err, &refused) && (refused.Reason == statelog.ReasonWrongStream ||
@@ -319,7 +324,7 @@ func TestEmailStopsForWhatItsLogLost(t *testing.T) {
 	e, _ := aRunningNodeOf(t, emailSettingsDoc(50))
 	b := benchOf(t, e)
 	n := 1
-	waitUntil(t, 20*time.Second, "an email to be accepted", func() bool { return b.takes(n) })
+	b.goesOn(n)
 	live := func() (coord.DomainPosition, uint64) {
 		t.Helper()
 		end := endOf(t, b.running)
@@ -448,8 +453,11 @@ func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 	boot := func(node *config.Bootstrap) (*lossBench, func()) {
 		t.Helper()
 		e, back := bootNode(t, node, cfg)
-		waitUntil(t, 20*time.Second, node.Node.ID+"'s first heartbeat", func() bool {
-			return !errors.Is(e.core.Load().log.lostEmail.refusal(), errEmailUnasked)
+		waitUntil(t, emailsWithin, node.Node.ID+"'s first look at its log of emails", func() bool {
+			l := &e.core.Load().log.lostEmail
+			l.looking.Lock()
+			defer l.looking.Unlock()
+			return !l.unread && !errors.Is(l.refusal(), errEmailUnasked) // one that failed has found nothing
 		})
 		b := benchOf(t, e) // once that heartbeat has said where the node stands
 		return b, func() { b.letGo(); stopNode(e, back) }
@@ -878,9 +886,10 @@ func TestALossOfEmailsThatNobodyHasStopsNothing(t *testing.T) {
 
 	b.reads("node-b", node)
 	b.beat(false)
-	if stop := b.stop(); stop.By != "" || !b.takes(1) {
-		t.Fatalf("a company without an email is stopped by %+v, or its first one refused", stop)
+	if stop := b.stop(); stop.By != "" {
+		t.Fatalf("a company without an email is stopped by %+v", stop)
 	}
+	b.goesOn(1)
 	b.leftAlone("an email that came after the loss")
 
 	// THIS NODE'S OWN ROWS hold an email from what the other said nobody has.

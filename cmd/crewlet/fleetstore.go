@@ -119,7 +119,7 @@ func (f fleetBackend) Unset(ctx context.Context, name string) (removedSecret, er
 // SetMany writes each row in turn, every one checked before the first is
 // written so a value no store keeps refuses the whole set.
 func (f fleetBackend) SetMany(ctx context.Context, values map[string]string, by secrets.Author,
-	source secrets.Source, now time.Time, _ bool) (storedSecret, error) {
+	source secrets.Source, now time.Time) (storedSecret, error) {
 
 	if err := hostAuthorFits(by); err != nil {
 		return storedSecret{}, err

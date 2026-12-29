@@ -20,7 +20,7 @@ import (
 func TestADomainsWakesAreReadAsItsLogStoredThem(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	stored := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 	for name, wake := range map[string]func(t *testing.T, author string) *events.Event{
 		"worklet": trackerCommentWake,

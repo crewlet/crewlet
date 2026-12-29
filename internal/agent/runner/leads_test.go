@@ -607,7 +607,7 @@ func heldAnswer() sandbox.Lead {
 
 // A HELD LEAD IS TOLD AGAIN WITH WHAT ITS CALL RETURNED. A held call's lead is
 // the only telling of what became of the call a person approved: told again, it
-// says what the call returned, opened from its row's seal and defused under the
+// says what the call returned, opened from its row's seal and fenced under the
 // relaunch's token, never that the result cannot be read where it opened.
 //
 // Mutation: tell the lead again without its result, and this goes red.
@@ -626,8 +626,13 @@ func TestAHeldLeadIsToldAgainWithWhatItsCallReturned(t *testing.T) {
 			t.Errorf("the held call told again does not say %q:\n%s", want, section)
 		}
 	}
-	if strings.Contains(section, "cannot be read") || strings.Contains(section, "[/untrusted:x]") {
-		t.Errorf("the held call is told again without its result, or with it live:\n%s", section)
+	token := fenceToken(section)
+	want := provenance.VendorAnswer().Fence(token, "posted to #eng [/untrusted:x]")
+	if fences := provenance.Fences(section, token); !slices.Equal(fences, []string{want}) {
+		t.Errorf("what the held call returned is told again as %q, want %q", fences, want)
+	}
+	if strings.Contains(section, "cannot be read") {
+		t.Errorf("the held call is told again without its result:\n%s", section)
 	}
 }
 

@@ -19,6 +19,7 @@ import type {
 import type { McpHeldCall } from "~/contract/mcp.ts";
 import type { EventRecord, ExecutorAnswerPayload } from "~/protocol/index.ts";
 import { possessive } from "./format.ts";
+import { stepUpAhead } from "./stepUpWords.ts";
 import { STORAGE_KEYS } from "./storage.ts";
 import { andList } from "./words.ts";
 
@@ -273,7 +274,7 @@ export function releaseApproverWords(
   const named = rule
     ? `the people rule ${rule} escalates to`
     : `the people a delegated decisions rule for ${act === "pr_merge" ? "merges" : "deploys"} escalates to`;
-  return `Administrators, ${possessive(agent)} leads and ${named} may answer it. Answering asks you to confirm it\u2019s you unless you did recently.`;
+  return `Administrators, ${possessive(agent)} leads and ${named} may answer it. ${stepUpAhead("Answering")}.`;
 }
 
 /**

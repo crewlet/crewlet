@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -18,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -124,6 +128,15 @@ func evictsX(t *testing.T, e *Engine) {
 	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
 	if err != nil || !res.Complete() {
 		t.Fatalf("the eviction of node-x = %+v (%v), want every log to hold it", res, err)
+	}
+}
+
+// readmitsX readmits node-x on every log, as its row stands.
+func readmitsX(t *testing.T, e *Engine) {
+	t.Helper()
+	res, err := e.NodeGate().Readmit(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "readmit-x"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the readmission of node-x = %+v (%v), want every log to hold it", res, err)
 	}
 }
 
@@ -574,29 +587,233 @@ func TestAReadmissionWaitsForItsOwnNodesRowAlone(t *testing.T) {
 	}
 }
 
-// countedRegister counts how often the register is listed and how often one row of it is read.
+// A LOG THAT DOESN'T ANSWER KEEPS NO OTHER WAITING where this node asks who was readmitted: every other is judged in the same beat, it
+// ends in time for the row that the beat writes, and of the silent one the row's own word stays. A row that is read anew meanwhile
+// is news to this node all the same.
+//
+// Mutations: ask log after log; give each the broker's own time; judge none where one is silent; write over the newer row.
+func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
+	t.Parallel()
+	domains := registeredDomains()
+	for silent, anew := range map[int]bool{0: false, len(domains) - 1: true} {
+		synctest.Test(t, func(t *testing.T) {
+			was, now, start := coord.DomainPosition{Seq: 9}, coord.DomainPosition{Seq: 3}, time.Now()
+			row, logs := coord.NodePositions{NodeID: "node-x", At: start, Domains: map[string]coord.DomainPosition{}}, map[string]*jetstream.DomainLog{}
+			for _, d := range domains {
+				row.Domains[d.Name()], logs[d.Name()] = was, nil
+			}
+			s := &stateLog{nodeID: "node-0", lastRows: map[string]coord.NodePositions{"node-x": row}}
+			newer := coord.NodePositions{NodeID: "node-x", At: start.Add(time.Second)}
+			got := s.goByReadmissions(t.Context(), logs, registerRows{unread: []string{"node-x"}, last: []coord.NodePositions{row}},
+				func(ctx context.Context, d statelog.Domain, _ *jetstream.DomainLog, _ string, at coord.DomainPosition) (coord.DomainPosition,
+					*statelog.Readmission, error) {
+					if d.Name() == domains[silent].Name() {
+						if anew {
+							s.rowsRead.Lock()
+							s.lastRows["node-x"] = newer
+							s.rowsRead.Unlock()
+						}
+						<-ctx.Done()
+					}
+					if ctx.Err() != nil {
+						return at, nil, ctx.Err()
+					}
+					return now, &statelog.Readmission{When: start}, nil
+				})
+			if took := time.Since(start); took >= statelog.PositionHeartbeat {
+				t.Errorf("with %s silent the beat waits %v, longer than until the next one", domains[silent].Name(), took)
+			}
+			for i, d := range domains {
+				want := now
+				if i == silent {
+					want = was
+				}
+				at, known := got.last[0].Domains[d.Name()], s.lastRows["node-x"].Domains[d.Name()]
+				if at != want || !anew && known != want {
+					t.Errorf("with %s silent %s has node-x at %+v, and from then on at %+v, want %+v", domains[silent].Name(), d.Name(), at, known, want)
+				}
+			}
+			if known := s.lastRows["node-x"]; anew && !known.At.Equal(newer.At) {
+				t.Errorf("node-x's row was read anew while the logs were asked, and this node goes by the one of %v from then on, want of %v",
+					known.At, newer.At)
+			}
+		})
+	}
+}
+
+// A SILENT LOG IS SAID AS IT FALLS SILENT, not with every beat for as long as it is, and once more as all answer again. An asking
+// that was cut off says nothing of any, nor does a beat that asks about nobody.
+//
+// Mutations: say it with every beat; only the first time ever; not which logs or whose rows it is about; take an asking that was cut
+// off for silence; count this node's own row as one that is asked about.
+func TestALogThatSaysNoReadmissionIsSaidOnceUntilThatChanges(t *testing.T) {
+	logs := captureLogs(t)
+	s, all, at := &stateLog{nodeID: "node-0"}, map[string]*jetstream.DomainLog{}, coord.DomainPosition{Seq: 3}
+	for _, d := range registeredDomains() {
+		all[d.Name()] = nil
+	}
+	tracker, pages := worklet.Domain{}.Name(), doclet.Domain{}.Name()
+	both := []string{tracker, pages}
+	slices.Sort(both)
+	cut, cancel := context.WithCancel(t.Context())
+	cancel()
+	const unread, reads = "statelog_readmission_unread", "statelog_readmission_readable"
+	x, xy := []string{"node-x"}, []string{"node-x", "node-y"}
+	for i, step := range []struct {
+		ctx          context.Context
+		rows, silent []string
+		beats        int
+		says         string
+	}{
+		{t.Context(), x, []string{tracker}, 3, fmt.Sprint(unread, []string{tracker}, x)},
+		{t.Context(), xy, []string{tracker}, 2, fmt.Sprint(unread, []string{tracker}, xy)},
+		{t.Context(), xy, both, 2, fmt.Sprint(unread, both, xy)},
+		{cut, xy, []string{tracker}, 1, ""},
+		{t.Context(), xy, both, 1, ""},
+		{t.Context(), xy, nil, 2, fmt.Sprint(reads, both, nil)},
+		{t.Context(), x, []string{tracker}, 2, fmt.Sprint(unread, []string{tracker}, x)},
+		{t.Context(), []string{s.nodeID}, []string{tracker}, 2, ""},
+		{t.Context(), x, []string{tracker}, 2, fmt.Sprint(unread, []string{tracker}, x)},
+	} {
+		before := len(logs.records(t))
+		for range step.beats {
+			s.goByReadmissions(step.ctx, all, registerRows{unread: step.rows}, func(_ context.Context, d statelog.Domain, _ *jetstream.DomainLog,
+				_ string, _ coord.DomainPosition) (coord.DomainPosition, *statelog.Readmission, error) {
+				if slices.Contains(step.silent, d.Name()) {
+					return at, nil, errors.New("no answer")
+				}
+				return at, nil, nil
+			})
+		}
+		var said []string
+		for _, record := range logs.records(t)[before:] {
+			if msg, _ := record["msg"].(string); msg == unread || msg == reads {
+				said = append(said, fmt.Sprint(msg, record["domains"], record["peers"]))
+			}
+		}
+		if got := strings.Join(said, ", "); got != step.says {
+			t.Errorf("step %d, %d beats beside the rows of %v with %v silent, says %q, want %q", i, step.beats, step.rows, step.silent, got, step.says)
+		}
+	}
+}
+
+// A BEAT THAT CAN'T READ THE REGISTER FORGETS NO SILENT LOG: a broker in trouble brings both, and the warning would come again after
+// each such beat.
+//
+// Mutation: ask the logs whatever became of the register.
+func TestABeatWithoutTheRegisterForgetsNoSilentLog(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[0])
+	unreadRow(t, p.back, "node-x", false)
+	s := p.e.core.Load().log
+	silent := func() int {
+		s.rowsRead.Lock()
+		defer s.rowsRead.Unlock()
+		return len(s.silentOn)
+	}
+	s.publishing.Lock() // no beat of the node's own is under way, which had read the register before
+	p.register.unlisted.Store(true)
+	s.rowsRead.Lock()
+	s.silentOn = map[string][]string{worklet.Domain{}.Name(): {"node-x"}}
+	s.rowsRead.Unlock()
+	s.publishing.Unlock()
+	p.beats()
+	if silent() != 1 {
+		t.Error("a beat that couldn't read the register forgot that a log was silent")
+	}
+	p.register.unlisted.Store(false)
+	p.beats()
+	if silent() != 0 {
+		t.Error("every log answers, and the node still takes one for silent")
+	}
+}
+
+// countedRegister counts how often the register is listed and how often one row of it is read, for a caller whose context says so
+// alone: the engine around a case reads it too.
 type countedRegister struct {
 	sharedFleet
 	lists, rows atomic.Int64
 }
 
+type countedCall struct{}
+
+func (c *countedRegister) count(ctx context.Context, of *atomic.Int64) {
+	if ctx.Value(countedCall{}) != nil {
+		of.Add(1)
+	}
+}
+
 func (c *countedRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	c.lists.Add(1)
+	c.count(ctx, &c.lists)
 	return c.sharedFleet.Positions(ctx)
 }
 
 func (c *countedRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
-	c.lists.Add(1)
+	c.count(ctx, &c.lists)
 	return c.sharedFleet.ReadablePositions(ctx)
 }
 
 func (c *countedRegister) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
-	c.rows.Add(1)
+	c.count(ctx, &c.rows)
 	return c.sharedFleet.PositionsOf(ctx, node)
 }
 
-// A START WHOSE REGISTER READS PAYS NOTHING FOR ROWS THAT MIGHT NOT: the register is listed once, no row is read by itself, and each
-// log is asked one thing, where it ends.
+// watchesOpeners answers which logs were asked who opened their generations since it was asked last, by their stream, with each of
+// those requests: as the broker behind back got them, from whomever.
+func watchesOpeners(t *testing.T, back *Backends) func() map[string][]string {
+	t.Helper()
+	const get = "$JS.API.STREAM.MSG.GET."
+	conn := back.Queue.(interface{ Conn() *nats.Conn }).Conn()
+	sub, err := conn.SubscribeSync(get + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	openers := map[string]string{}
+	for _, domain := range identityDomains() {
+		enc, err := generationEncoder(domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subject, _ := enc.GenerationSubject(1)
+		openers[domain.Stream().Name] = domain.Stream().SubjectPrefix + "." + subject.Kind + ".>"
+	}
+	return func() map[string][]string {
+		t.Helper()
+		if err := conn.Flush(); err != nil { // what was sent before it has come back by its answer
+			t.Fatal(err)
+		}
+		waiting, _, err := sub.Pending()
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked := map[string][]string{}
+		for range waiting {
+			msg, err := sub.NextMsg(time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var next struct {
+				On string `json:"next_by_subj"`
+			}
+			if err := json.Unmarshal(msg.Data, &next); err != nil {
+				t.Fatalf("%s is asked %q: %v", msg.Subject, msg.Data, err)
+			}
+			if stream := strings.TrimPrefix(msg.Subject, get); next.On != "" && next.On == openers[stream] {
+				asked[stream] = append(asked[stream], msg.Subject+" "+string(msg.Data))
+			}
+		}
+		return asked
+	}
+}
+
+// identityDomains is each domain whose log keeps evictions and generations.
+func identityDomains() []statelog.Domain {
+	return slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
+}
+
+// A START WHOSE REGISTER READS PAYS NOTHING FOR ROWS THAT MIGHT NOT: the register is listed once, no row is read by itself, and no
+// log is asked who opened its generations.
 //
 // Mutations: ask each log who opened its generations though every row reads; list the register again.
 func TestAStartWhoseRegisterReadsAsksNothingMore(t *testing.T) {
@@ -618,28 +835,30 @@ func TestAStartWhoseRegisterReadsAsksNothingMore(t *testing.T) {
 	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
-	// THE LEAST OF MANY, since the engine around it talks on the same connection.
-	conn := n.back.Queue.(interface{ Conn() *nats.Conn }).Conn()
-	least := func() (sent uint64, lists, rows int64) {
+	asked := watchesOpeners(t, n.back)
+	starts := func() (lists, rows int64) {
 		t.Helper()
-		sent, lists, rows = 1<<62, 1<<62, 1<<62
-		for range 100 {
-			sentBefore, listsBefore, rowsBefore := conn.Stats().OutMsgs, register.lists.Load(), register.rows.Load()
-			if _, err := s.replayable(t.Context(), s.openLogs()); err != nil {
-				t.Fatal(err)
-			}
-			sent = min(sent, conn.Stats().OutMsgs-sentBefore)
-			lists, rows = min(lists, register.lists.Load()-listsBefore), min(rows, register.rows.Load()-rowsBefore)
+		register.lists.Store(0)
+		register.rows.Store(0)
+		s.rowsRead.Lock()
+		s.openers = nil // a node that starts remembers none
+		s.rowsRead.Unlock()
+		if _, err := s.replayable(context.WithValue(t.Context(), countedCall{}, true), s.openLogs()); err != nil {
+			t.Fatal(err)
 		}
-		return sent, lists, rows
+		return register.lists.Load(), register.rows.Load()
 	}
-	if sent, lists, rows := least(); sent != uint64(len(s.openLogs())) || lists != 1 || rows != 0 {
-		t.Errorf("a start asks the logs %d things, lists the register %d times and reads %d rows of it, want one each of the %d logs, once and none",
-			sent, lists, rows, len(s.openLogs()))
+	if lists, rows := starts(); lists != 1 || rows != 0 {
+		t.Errorf("a start lists the register %d times and reads %d rows of it, want once and none", lists, rows)
+	}
+	if opened := asked(); len(opened) != 0 {
+		t.Errorf("with every row read a start asks who opened the generations of %d logs, want of none: %v", len(opened), opened)
 	}
 	unreadRow(t, n.back, "node-x", false)
-	if sent, lists, _ := least(); sent <= uint64(len(s.openLogs())) || lists != 1 {
-		t.Errorf("the premise: beside a row that can't be read a start asks the logs %d things and lists the register %d times", sent, lists)
+	lists, _ := starts()
+	if opened := asked(); lists != 1 || len(opened) != len(identityDomains()) {
+		t.Errorf("the premise: beside a row that can't be read a start lists the register %d times and asks who opened the generations of %d logs, "+
+			"want once and of each: %v", lists, len(opened), opened)
 	}
 }
 
@@ -655,8 +874,8 @@ func (o *openersAsked) Next(ctx context.Context, filter string, from uint64) (ui
 }
 
 // WHO OPENED A LOG'S GENERATIONS IS READ AGAIN WHEN THE LOG CHANGED, AND ONLY THEN: a row can stay unreadable for good, and every
-// heartbeat goes by it. A beat beside such a row asks each log that claims identity where it ends and nothing more, and what a peer
-// opens between two beats counts at the second.
+// heartbeat goes by it. The second beat beside such a row reads none again on a log that ends where it did, and what a peer opens
+// between two beats counts at the second.
 //
 // Mutations: read it on every beat; never again; go by the log's end alone.
 func TestAHeartbeatBesideAnUnreadRowReadsALogsOpenersOnceUntilItChanges(t *testing.T) {
@@ -669,28 +888,36 @@ func TestAHeartbeatBesideAnUnreadRowReadsALogsOpenersOnceUntilItChanges(t *testi
 	quietRetention(t, e)
 	running := s.Domain(worklet.Domain{}.Name())
 	readsOne(t, running)
-	conn := n.back.Queue.(interface{ Conn() *nats.Conn }).Conn()
-	// THE LEAST OF MANY, since the engine around it talks on the same connection.
-	least := func() uint64 {
-		sent := uint64(1 << 62)
-		for range 100 {
-			before := conn.Stats().OutMsgs
-			s.publishPositions(t.Context())
-			sent = min(sent, conn.Stats().OutMsgs-before)
+	asked := watchesOpeners(t, n.back)
+	stand := func() map[string]logStood {
+		t.Helper()
+		all := map[string]logStood{}
+		for _, domain := range identityDomains() {
+			stats, err := s.Domain(domain.Name()).log.Stats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			all[domain.Stream().Name] = stoodAs(stats)
 		}
-		return sent
+		return all
 	}
-	claim := 0
-	for _, domain := range registeredDomains() {
-		if domain.ClaimsIdentity() {
-			claim++
-		}
-	}
-	reads := least()
 	unreadRow(t, n.back, "node-x", false)
-	if beside := least(); beside != reads+uint64(claim) {
-		t.Errorf("a heartbeat asks %d things where every row reads and %d beside one that doesn't, want one more for each of %d logs",
-			reads, beside, claim)
+	was := stand()
+	s.publishPositions(t.Context())
+	if first := asked(); len(first) != len(was) {
+		t.Fatalf("the premise: the first heartbeat beside a row that can't be read asks who opened the generations of %d logs, want of all %d: %v",
+			len(first), len(was), first)
+	}
+	s.publishPositions(t.Context())
+	again, is := asked(), stand()
+	maps.DeleteFunc(is, func(stream string, stood logStood) bool { return stood != was[stream] }) // the engine around it writes too
+	if len(is) == 0 {
+		t.Fatal("the premise: every log changed between two heartbeats")
+	}
+	for stream := range is {
+		if len(again[stream]) > 0 {
+			t.Errorf("%s stands where it stood, and the second heartbeat asks again who opened its generations: %v", stream, again[stream])
+		}
 	}
 
 	log := &openersAsked{StandingLog: running.standing()}
@@ -993,11 +1220,22 @@ func TestEmailGoesOnBesideARowThatCantBeRead(t *testing.T) {
 }
 
 // A START BESIDE SUCH A ROW KNOWS WHAT IT HAD SAID OF THE EMAIL LOG, though nothing was lost when it went bad: a node that was
-// started again stops email for a loss that this row alone names.
+// started again stops email for a loss that this row alone names. Also where that peer was readmitted since, which doesn't say how
+// far it had ever read.
 //
-// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read.
+// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read; go by a readmission for that too.
 func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.T) {
 	t.Parallel()
+	for name, back := range map[string]bool{"the peer as it was": false, "readmitted since": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stopsEmailStartedAgain(t, back)
+		})
+	}
+}
+
+func stopsEmailStartedAgain(t *testing.T, readmitted bool) {
+	t.Helper()
 	base, cfg := brokertest.TempDir(t), parseCompany(t, emailSettingsDoc(50))
 	node := testBootstrap(t)
 	node.Node.ID = "node-a"
@@ -1011,10 +1249,15 @@ func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.
 
 	// A LOG THAT ENDS TOO EARLY is looked at twice, so the first look, which this process ends on, stops nothing.
 	had := a.here()
-	had.Stood = coord.StoodIn{StreamCreatedAt: had.StreamCreatedAt, Generation: had.Generation, Seq: had.Seq + 1000, StoredAt: time.Now()}
-	a.reads("node-b", had)
+	had.Stood = coord.StoodIn{StreamCreatedAt: had.StreamCreatedAt, Generation: had.Generation, Seq: had.Seq + 1000,
+		StoredAt: time.Now().UTC().Add(-time.Hour)}
+	a.reads("node-x", had)
 	a.beat(false)
-	unreadRow(t, back, "node-b", true)
+	if readmitted {
+		evictsX(t, e)
+		readmitsX(t, e)
+	}
+	unreadRow(t, back, "node-x", true)
 	a.beat(false)
 	if stop := a.stop(); stop.By != "" {
 		t.Fatalf("the premise: email is stopped before the node starts again: %+v", stop)

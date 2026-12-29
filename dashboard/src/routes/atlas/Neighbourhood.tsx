@@ -15,7 +15,7 @@ import {
 } from "@crewlethq/ui";
 import type { AtlasMapEdge, AtlasSummary, AtlasTraceAnswer } from "~/contract/atlas.ts";
 import { MAP_LABELS, cardOf, lineOf } from "./graph.tsx";
-import { RELATIONS } from "./words.ts";
+import { RELATIONS, type VendorApps } from "./words.ts";
 
 type Cluster = "used" | "self" | "uses" | "runs" | "around";
 
@@ -151,12 +151,13 @@ export function neighbourhood(
   down: AtlasTraceAnswer | null,
   up: AtlasTraceAnswer | null,
   now: number,
+  apps: VendorApps,
 ): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const { summaries, lines, chosen } = placed(self.id, down, up);
-  const nodes: GraphNode[] = [{ ...cardOf(self, now), lane: "self" }];
+  const nodes: GraphNode[] = [{ ...cardOf(self, now, apps), lane: "self" }];
   for (const [id, { cluster }] of chosen) {
     const summary = summaries.get(id);
-    if (summary) nodes.push({ ...cardOf(summary, now), lane: cluster });
+    if (summary) nodes.push({ ...cardOf(summary, now, apps), lane: cluster });
   }
   return {
     nodes,

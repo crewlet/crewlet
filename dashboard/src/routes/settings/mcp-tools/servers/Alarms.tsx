@@ -84,19 +84,16 @@ function TryAgain({
 function Fix({
   entry,
   title,
-  integration,
   onFlow,
   reload,
 }: {
   entry: McpAlarmEntry;
   title: string;
-  /** The integration a server's page knows the server reads, for `integration`. */
-  integration: string;
   onFlow: OnFlow;
   /** Reads the servers again, once a fix made here has been asked for. */
   reload: () => void;
 }) {
-  const server = entry.fix.server;
+  const { server, integration } = entry.fix;
   switch (entry.fix.kind) {
     case "retry":
       return <TryAgain server={server} title={title} onDone={reload} />;
@@ -107,7 +104,7 @@ function Fix({
           variant="secondary"
           href={href(["company", "integrations", integration], { tab: "agents" })}
         >
-          Open {title}'s Agents tab
+          Open its Agents tab
         </ButtonLink>
       ) : (
         <ButtonLink
@@ -154,7 +151,6 @@ function itemFor(
   entry: McpAlarmEntry,
   data: McpData,
   onServerPage: boolean,
-  integration: string,
   onFlow: OnFlow,
   findingOf: AlarmFindingOf,
 ): AttentionItem {
@@ -193,9 +189,9 @@ function itemFor(
       }`.trim();
       break;
     case "mcp_server_waiting_long":
-      meta = <>Its integration has not minted the credential{since ? <>, {since}</> : null}</>;
+      meta = <>A value it needs is not here yet{since ? <>, {since}</> : null}</>;
       body =
-        "The instance starts once the integration seals the credential it mints for the agent. Its Agents tab says whether the agent is turned on there.";
+        "The instance starts once every value it reads is stored. A value an integration issues for the agent comes once the agent is turned on there.";
       break;
     case "mcp_tools_changed":
       meta = <>Each changed tool asks first{since ? <>, {since}</> : null}</>;
@@ -244,15 +240,7 @@ function itemFor(
     ) : (
       meta
     ),
-    action: (
-      <Fix
-        entry={entry}
-        title={title}
-        integration={integration}
-        onFlow={onFlow}
-        reload={data.reload}
-      />
-    ),
+    action: <Fix entry={entry} title={title} onFlow={onFlow} reload={data.reload} />,
     details: (
       <div className="mcp-alarm">
         {body ? <span>{body}</span> : null}
@@ -272,14 +260,11 @@ export function Alarms({
   data,
   onFlow,
   server,
-  integration = "",
 }: {
   data: McpData;
   onFlow: OnFlow;
   /** On a server's page: its own alarms alone. */
   server?: string;
-  /** The integration the server reads its agents' credentials from, where the page knows it. */
-  integration?: string;
 }) {
   const findingOf = useAlarmFindings(data.admin);
   // ON A SERVER'S PAGE a waiting call is answered in its own row over this
@@ -287,7 +272,7 @@ export function Alarms({
   const items = data.alarms.flatMap((alarm) =>
     alarm.entries
       .filter((entry) => !server || (entry.key === server && alarm.kind !== "mcp_approval_waiting"))
-      .map((entry) => itemFor(alarm, entry, data, Boolean(server), integration, onFlow, findingOf)),
+      .map((entry) => itemFor(alarm, entry, data, Boolean(server), onFlow, findingOf)),
   );
   return <AttentionList items={items} collapseAfter={3} />;
 }

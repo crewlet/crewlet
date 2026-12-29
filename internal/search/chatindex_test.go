@@ -867,6 +867,25 @@ func TestAChatIndexThatTrailsItsTranscriptSaysSo(t *testing.T) {
 	}
 }
 
+// THE CHAT INDEX READS NOTHING WHILE THE COMPANY DOES NOT USE CHATLET, and walks what
+// was said since on its return.
+//
+// Mutation: have a sweep walk whatever the company uses.
+func TestAChatIndexFollowsOnlyAChatInUse(t *testing.T) {
+	t.Parallel()
+	db := openStore(t)
+	ctx, uses := t.Context(), false
+	indexer := search.NewChatIndexer(db, db.Replicated().Reader()).WithUse(func() bool { return uses })
+	writeMessages(t, db, 0, 4, "c1", "the first words")
+	if n := sweepAll(ctx, t, indexer); n != 0 || ready(t, indexer) {
+		t.Fatalf("for a company that does not use Chatlet the index read %d messages (ready: %v)", n, ready(t, indexer))
+	}
+	uses = true
+	if n := sweepAll(ctx, t, indexer); n != 4 || !ready(t, indexer) {
+		t.Errorf("once the company uses Chatlet the index read %d messages of 4 (ready: %v)", n, ready(t, indexer))
+	}
+}
+
 // AN INDEX BEING DROPPED IS NOT READY, WHATEVER THE TRANSCRIPT HOLDS.
 //
 // A rebuild resets both watermarks, so over a transcript with messages in it a

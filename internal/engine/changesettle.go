@@ -26,14 +26,14 @@ import (
 const changeSettleName = "change-settled"
 
 // settleChange records ref's settle on every live task waiting on it, through
-// this node's own tracker: false where this node holds none, whose settle the
-// poll of a node that does makes instead.
+// this node's own copy of Worklet: false where the company does not use it, and
+// on a node without a copy, whose settle the poll of a node with one makes.
 func (e *Engine) settleChange(ctx context.Context, ref string, s worklet.ChangeSettlement) (int, bool, error) {
-	n := e.native.Load()
-	if n == nil || n.writer == nil || n.trackerReader == nil {
+	reader, writer := e.usedTracker()
+	if reader == nil || writer == nil {
 		return 0, false, nil
 	}
-	tasks, err := n.trackerReader.WaitingOnChange(ctx, ref, statelog.DefaultReadLevel(statelog.SurfaceSeat))
+	tasks, err := reader.WaitingOnChange(ctx, ref, statelog.DefaultReadLevel(statelog.SurfaceSeat))
 	if err != nil {
 		return 0, true, err
 	}
@@ -43,7 +43,7 @@ func (e *Engine) settleChange(ctx context.Context, ref string, s worklet.ChangeS
 		// KEYED ON THE HOST'S OWN INSTANT, which the webhook and the poll
 		// both read, so the two (and every app's copy of one delivery) write once.
 		op := statelog.DeriveOpID(s.At, changeSettleName, task.ID, ref, s.State)
-		if _, err := n.writer.SettleChange(ctx, op, task, s); err != nil {
+		if _, err := writer.SettleChange(ctx, op, task, s); err != nil {
 			return settled, true, fmt.Errorf("engine: record %s %s on task %s: %w", ref, s.State, task.ID, err)
 		}
 		settled++
@@ -136,11 +136,11 @@ const (
 // openChangesPending is the poll's gate: a code host, and a change some
 // task still waits on.
 func (e *Engine) openChangesPending(ctx context.Context) (bool, error) {
-	n := e.native.Load()
-	if n == nil || n.trackerReader == nil || !e.codeHosts.Any() {
+	reader, _ := e.usedTracker()
+	if reader == nil || !e.codeHosts.Any() {
 		return false, nil
 	}
-	open, err := n.trackerReader.OpenChanges(ctx, "", 1, statelog.ReadStale)
+	open, err := reader.OpenChanges(ctx, "", 1, statelog.ReadStale)
 	return len(open) > 0, err
 }
 
@@ -151,14 +151,14 @@ func (e *Engine) openChangesPending(ctx context.Context) (bool, error) {
 // it (ADR-0128). A host that asks to wait is asked nothing more in this pass,
 // and the next one starts where it did.
 func (e *Engine) pollChanges(ctx context.Context, now, _ time.Time) (int64, error) {
-	n := e.native.Load()
-	if n == nil || n.trackerReader == nil || !e.codeHosts.Any() {
+	reader, _ := e.usedTracker()
+	if reader == nil || !e.codeHosts.Any() {
 		return 0, nil
 	}
 	e.changePoll.mu.Lock()
 	after, batch := e.changePoll.after, cmp.Or(e.changePoll.batch, changePollBatch)
 	e.changePoll.mu.Unlock()
-	refs, err := n.trackerReader.OpenChanges(ctx, after, batch, statelog.ReadStale)
+	refs, err := reader.OpenChanges(ctx, after, batch, statelog.ReadStale)
 	if err != nil {
 		return 0, err
 	}
@@ -260,11 +260,11 @@ func (e *Engine) pollChange(ctx context.Context, change codehost.Change, now tim
 func (e *Engine) judgeWaits(ctx context.Context, ref string, f codehost.Facts, asked bool,
 	now time.Time) error {
 
-	n := e.native.Load()
-	if n == nil || n.writer == nil || n.trackerReader == nil {
+	reader, writer := e.usedTracker()
+	if reader == nil || writer == nil {
 		return nil
 	}
-	tasks, err := n.trackerReader.WaitingOnChange(ctx, ref, statelog.DefaultReadLevel(statelog.SurfaceSeat))
+	tasks, err := reader.WaitingOnChange(ctx, ref, statelog.DefaultReadLevel(statelog.SurfaceSeat))
 	if err != nil {
 		return err
 	}
@@ -274,14 +274,14 @@ func (e *Engine) judgeWaits(ctx context.Context, ref string, f codehost.Facts, a
 		switch {
 		case !dead && recorded:
 			op := statelog.DeriveOpID(now, deadWaitName, task.ID, ref, "ended")
-			if _, err := n.writer.EndDeadWait(ctx, op, task, ref); err != nil {
+			if _, err := writer.EndDeadWait(ctx, op, task, ref); err != nil {
 				return fmt.Errorf("engine: record %s moving again on task %s: %w", ref, task.ID, err)
 			}
 			log.InfoContext(ctx, "dead_wait_ended", "change", ref, "task", task.Key)
 		case !dead || (recorded && had.Head == f.Head) || now.Sub(waitedSince(task, ref)) < deadWaitGrace:
 		default:
 			op := statelog.DeriveOpID(now, deadWaitName, task.ID, ref, f.Head)
-			if _, err := n.writer.RecordDeadWait(ctx, op, task, worklet.DeadWait{Ref: ref, Head: f.Head,
+			if _, err := writer.RecordDeadWait(ctx, op, task, worklet.DeadWait{Ref: ref, Head: f.Head,
 				Author: f.Author, Draft: f.Draft, At: now.UTC()}); err != nil {
 				return fmt.Errorf("engine: record nothing moving %s on task %s: %w", ref, task.ID, err)
 			}

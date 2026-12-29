@@ -155,6 +155,21 @@ From it the engine makes:
 - **the address** for the app's webhook, and the secret it is proven with;
 - **two tools**, `acme_desk_answer` and `acme_desk_refund`. Each call of the second waits until an administrator allows it.
 
+See it work before you have an account at the app. [`crewlet module try`](../reference/cli.md#crewlet-module-try) shows what the file makes of one call or of one recorded delivery, and sends nothing:
+
+```sh
+crewlet module try . refund -args '{"order": "1042"}'
+crewlet module try . -delivery assigned.txt -account ada=u-81
+```
+
+The first prints the request, what the administrator is asked, and `{agent.token}` where the token goes. The second says that Ada is woken, and why:
+
+```
+Wakes ada, since account u-81 is at ticket.assignee.id
+```
+
+`assigned.txt` is a delivery as the app sent it: its header lines, an empty line and its body. An app often shows its last ones beside the webhook's address. With `-answer FILE`, a call also shows what the agent reads of an answer that the app gave.
+
 ## Decide first who the agents are there
 
 | | Where it fits | In the file |
@@ -258,7 +273,7 @@ program:
 
 What the engine holds a program to, and what it leaves to you:
 
-- **A question that only looks may only look.** GET and HEAD pass. A search by POST has to stand in `program.reads`, and only what changes nothing at the app may stand there. A write that is listed as a read goes out without anybody being asked or anything being counted. It belongs in a tool with `writes: true`, or in the plan of one that asks. If the app has a parameter that turns a read into a write, the program has to refuse it.
+- **A question that only looks may only look.** GET and HEAD pass. A search by POST has to stand in `program.reads`, and only what changes nothing at the app may stand there. A write that is listed as a read goes out without anybody being asked or anything being counted. It belongs in a tool with `writes: true`, or in the plan of one that asks. If the app has a parameter that turns a read into a write, the program has to refuse it. The engine looks right after a save too, and does the work a moment later: say of a webhook that isn't there yet that Crewlet makes it by itself, within minutes, never "once you save".
 - **Nothing in memory lasts.** `run.Remember` keeps a value on one node to save requests, and nothing may rest on it.
 - **A refusal is for somebody who can act on it**: say what the app said, and what to do. An error says that the module's program failed. So an app that is still busy, once the engine has waited as it asked, is a refusal that says to try again later.
 - **An account is read as it is, not as it was made.** Compare all that bounds its rights at each look. Where the app doesn't show something, answer what was last applied, and say so in the README.
@@ -342,7 +357,13 @@ An app with several products that a company wants one by one, such as an adverti
 
 ## Test it
 
-Test a program without the app and without an engine. The library's test kit, `moduletest`, plays the engine by your `module.yaml` against a stand-in for the app:
+[`crewlet module try`](../reference/cli.md#crewlet-module-try) shows what the file does alone, and with `-answers` it runs your built program against answers that you recorded:
+
+```sh
+crewlet module try . find_ticket -args '{"words": "invoice"}' -answers recorded
+```
+
+It names each request that has no recorded answer yet. For tests that stay, the library's test kit, `moduletest`, plays the engine by your `module.yaml` against a stand-in for the app:
 
 ```go
 func TestFindTicket(t *testing.T) {
