@@ -76,6 +76,8 @@ func TestTheFormAsksWhatTheModuleDoes(t *testing.T) {
 	}
 	if r := form["country"]; r.Format != "two small letters" {
 		t.Errorf("the country's form is said as %q", r.Format)
+	} else if r.Pattern == "" {
+		t.Error("the country has no pattern, so a wrong one is first said at the save")
 	}
 	if r := form["tags"]; r.Shape != setup.ShapeLines {
 		t.Errorf("the tags are typed as %q", r.Shape)

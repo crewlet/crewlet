@@ -53,11 +53,11 @@ func (s *stallingJS) stall() bool {
 	return true
 }
 
-func (s *stallingJS) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	if s.stall() {
+func (s *stallingJS) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if infoAsked(subject) != "" && s.stall() {
 		return nil, s.err
 	}
-	return s.JetStream.Stream(ctx, name)
+	return forwards(ctx, s.JetStream, subject, req)
 }
 
 func (s *stallingJS) Consumer(ctx context.Context, stream, name string) (jetstream.Consumer, error) {
@@ -317,11 +317,13 @@ func (d *lookupTermJS) ended(call string) {
 	delete(d.held, call)
 }
 
-func (d *lookupTermJS) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	if err := d.withheld(ctx, "stream "+name); err != nil {
-		return nil, err
+func (d *lookupTermJS) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if name := infoAsked(subject); name != "" {
+		if err := d.withheld(ctx, "stream "+name); err != nil {
+			return nil, err
+		}
 	}
-	return d.JetStream.Stream(ctx, name)
+	return forwards(ctx, d.JetStream, subject, req)
 }
 
 func (d *lookupTermJS) Consumer(ctx context.Context, stream, name string) (jetstream.Consumer, error) {
@@ -429,7 +431,7 @@ func (a answerAfter) wait(ctx context.Context, absent error) error {
 	}
 }
 
-func (a answerAfter) Stream(ctx context.Context, _ string) (jetstream.Stream, error) {
+func (a answerAfter) RequestWithContext(ctx context.Context, _ string, _ []byte) (*nats.Msg, error) {
 	return nil, a.wait(ctx, jetstream.ErrStreamNotFound)
 }
 
@@ -443,13 +445,13 @@ func TestALateReAskOpensNoLookup(t *testing.T) {
 	t.Parallel()
 	for _, method := range []struct {
 		name string
-		ask  func(context.Context, jetstream.JetStream) error
+		ask  func(context.Context, *lookupTermJS) error
 	}{
-		{"stream s", func(ctx context.Context, js jetstream.JetStream) error {
-			_, err := js.Stream(ctx, "s")
+		{"stream s", func(ctx context.Context, js *lookupTermJS) error {
+			_, err := js.RequestWithContext(ctx, "$JS.API.STREAM.INFO.s", nil)
 			return err
 		}},
-		{"consumer c", func(ctx context.Context, js jetstream.JetStream) error {
+		{"consumer c", func(ctx context.Context, js *lookupTermJS) error {
 			_, err := js.Consumer(ctx, "s", "c")
 			return err
 		}},

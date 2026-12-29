@@ -150,7 +150,11 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 	}
 	log.InfoContext(r.Context(), "setup_credential_refused", "kind", state.Kind, "field", field, "seat", seat,
 		"outcome", string(verdict.Outcome), "said", verdict.Said, "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
-	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
+	detail := map[string]string{"detail": inWords(verdict), "field": field}
+	if link := linkOf(verdict); link != "" {
+		detail["action_url"] = link
+	}
+	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, detail)
 	return false
 }
 
@@ -196,6 +200,18 @@ func inWords(v setup.Verdict) string {
 		said = append(said, w.Title, w.Action)
 	}
 	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), " ")
+}
+
+// linkOf is where a verdict is put right, for an answer that holds one address beside its
+// text. THE FIRST WARNING THAT NAMES ONE COUNTS: the text begins with that warning, and an
+// answer with one button has one place to send a person to.
+func linkOf(v setup.Verdict) string {
+	for _, w := range v.Warnings {
+		if w.ActionURL != "" {
+			return w.ActionURL
+		}
+	}
+	return ""
 }
 
 // left is what a teardown would have deleted with the connection, by name: what
