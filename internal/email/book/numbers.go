@@ -195,7 +195,7 @@ func (n *numbers) move(c counter, by int64) error {
 
 // store counts the file of a row, or takes it out of the count again.
 func (n *numbers) store(r Row, by int64) error {
-	for _, s := range SharesOf(r) {
+	for _, s := range sharesOf(r) {
 		if err := n.move(counter{coord.OrgScope, s.Named(CounterBytes)}, by); err != nil {
 			return err
 		}

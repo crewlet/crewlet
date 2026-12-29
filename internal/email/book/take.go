@@ -290,7 +290,7 @@ func (t *arriving) context() error {
 
 // its are the shares of a limit that the email counts in.
 func (t *arriving) its() []Share {
-	return SharesOf(Row{Message: email.Message{Kind: t.a.Kind, Party: t.a.Writer}, New: t.isNew})
+	return SharesOf(t.a.Writer.Who, t.a.Kind, t.isNew)
 }
 
 // domain is the one that the writer counts with, and whether everybody there counts together.

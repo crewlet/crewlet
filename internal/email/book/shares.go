@@ -22,9 +22,10 @@ const (
 	ShareNew Share = "new"
 )
 
-// shares is how much of a limit each one is, the largest first, and which emails use it up. ONE MORE
-// IS ONE MORE LINE: what is received, sent, stored and held for an answer counts in every share that
-// it has and is held to each, and a row says by itself which those are.
+// shares is how much of a limit each one is, the largest first, and which emails use it up: those from
+// or to such a writer, of such a kind, and whether he was new. EVERYBODY WHO ASKS CAN SAY THESE THREE,
+// also of a place that is held and of an email that isn't in the book yet, so ONE MORE IS ONE MORE LINE:
+// what is received, sent, stored and held for an answer counts in every share it has and is held to each.
 //
 // Strangers write from as many addresses as they like, so half is out of their reach. An agent answers
 // by itself, and nobody at the company knows whom it has answered: so a quarter is out of every
@@ -34,12 +35,14 @@ var shares = []struct {
 	share    Share
 	whose    string
 	part, of int64
-	has      func(r Row) bool
+	has      func(who email.Who, kind email.Kind, isNew bool) bool
 }{
-	{ShareAll, "everybody", 1, 1, func(Row) bool { return true }},
+	{ShareAll, "everybody", 1, 1, func(email.Who, email.Kind, bool) bool { return true }},
 	// The email by which an agent begins a thread is the company's own, whoever gets it.
-	{ShareOutsiders, "outsiders", 3, 4, func(r Row) bool { return r.Party.Who == email.WhoOutsider && r.Kind != email.KindFirst }},
-	{ShareNew, "writers no agent has answered yet", 1, 2, func(r Row) bool { return r.New }},
+	{ShareOutsiders, "outsiders", 3, 4, func(who email.Who, kind email.Kind, _ bool) bool {
+		return who == email.WhoOutsider && kind != email.KindFirst
+	}},
+	{ShareNew, "writers no agent has answered yet", 1, 2, func(_ email.Who, _ email.Kind, isNew bool) bool { return isNew }},
 }
 
 // Shares is every [Share], the largest first.
@@ -51,11 +54,20 @@ func Shares() []Share {
 	return all
 }
 
-// SharesOf is what an email counts in, the largest first. rows are the email, and those that it is
-// an answer to: it uses up what was theirs.
-func SharesOf(rows ...Row) (its []Share) {
+// Parts is every [Share] but the whole, the largest first.
+func Parts() []Share { return Shares()[1:] }
+
+// SharesOf is what an email of this kind counts in, from or to who, the largest first. isNew is whether
+// no agent had answered its writer when he wrote.
+func SharesOf(who email.Who, kind email.Kind, isNew bool) []Share {
+	return sharesOf(Row{Message: email.Message{Kind: kind, Party: email.Party{Who: who}}, New: isNew})
+}
+
+// sharesOf is [SharesOf] for an email in the book, and for one that is an answer to others, which uses up
+// what was theirs: rows are itself and those.
+func sharesOf(rows ...Row) (its []Share) {
 	for _, s := range shares {
-		if slices.ContainsFunc(rows, s.has) {
+		if slices.ContainsFunc(rows, func(r Row) bool { return s.has(r.Party.Who, r.Kind, r.New) }) {
 			its = append(its, s.share)
 		}
 	}
@@ -82,8 +94,8 @@ func (s Share) Named(name string) string {
 
 // Whole is the counter or the limit that name is a share of, by its own name.
 func Whole(name string) string {
-	for _, s := range shares {
-		if whole, is := strings.CutSuffix(name, s.share.Named("")); is && s.share != ShareAll {
+	for _, s := range Parts() {
+		if whole, is := strings.CutSuffix(name, s.Named("")); is {
 			return whole
 		}
 	}
@@ -123,8 +135,7 @@ func (s Share) Caps(caps coord.Caps) coord.Caps {
 // among is how many of held have the share.
 func (s Share) among(held []Places) (n int) {
 	for _, p := range held {
-		in := Row{Message: email.Message{Kind: email.KindMail, Party: email.Party{Who: p.Who}}, New: p.New}
-		if slices.Contains(SharesOf(in), s) {
+		if slices.Contains(SharesOf(p.Who, email.KindMail, p.New), s) {
 			n += p.Count
 		}
 	}

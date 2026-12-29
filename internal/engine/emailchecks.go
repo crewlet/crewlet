@@ -101,7 +101,7 @@ func (c emailChecker) off() error {
 // tokens are spent as well. One that nobody could ask is not.
 func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email.Look, error) {
 	isNew := m.Writer.Who == email.WhoOutsider && m.New
-	of := checkFor{rank: checkKnown, shares: book.SharesOf(book.Row{Message: email.Message{Party: m.Writer}, New: isNew})}
+	of := checkFor{rank: checkKnown, shares: book.SharesOf(m.Writer.Who, email.KindMail, isNew)}
 	switch {
 	case m.Writer.Who == email.WhoPerson:
 		of.rank = checkFirst
@@ -122,7 +122,8 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 // Out checks an email that an agent wrote ([mailcheck.Out]), also against what the company
 // says must never leave. Its first model alone reads it.
 func (c emailChecker) Out(ctx context.Context, l email.Letter) (email.Look, error) {
-	of := checkFor{rank: checkFirst, isOwed: true, shares: book.SharesOf(book.Row{Message: email.Message{Kind: l.Kind, Party: l.To}})}
+	// The letter doesn't say whether its reader was new when he wrote, so it counts for all outsiders.
+	of := checkFor{rank: checkFirst, goesOut: true, shares: book.SharesOf(l.To.Who, l.Kind, false)}
 	var look email.Look
 	_, err := c.check(ctx, "out", of, func(ctx context.Context, a checkAsker) (_ email.Word, err error) {
 		look, err = mailcheck.Out(ctx, a.ask, l, a.company.Config.Email.Checks.NeverSend)

@@ -409,7 +409,7 @@ func (d *decision) owed(in Row, given ...uuid.UUID) ([]Row, error) {
 // unpromised is whether there is room for an email that nobody waits for: beside every
 // place that is held for one somebody does.
 func (d *decision) unpromised(r Row) (email.Room, error) {
-	room, err := d.toSend(r.Keys.Agent, SharesOf(r))
+	room, err := d.toSend(r.Keys.Agent, sharesOf(r))
 	if err != nil || r.Kind != email.KindAnswer {
 		return room, err
 	}
@@ -451,7 +451,7 @@ func (d *decision) threadRoom(thread uuid.UUID, who email.Who, isToGo func(r Row
 // answers.
 func (d *decision) first(r *Row, promises []Row) error {
 	r.Sent, r.Reason = d.l.Now, ""
-	if err := d.sent(r.Keys.Agent, SharesOf(slices.Concat(promises, []Row{*r})...)); err != nil {
+	if err := d.sent(r.Keys.Agent, sharesOf(slices.Concat(promises, []Row{*r})...)); err != nil {
 		return err
 	}
 	for _, in := range promises {
@@ -484,7 +484,7 @@ func (d *decision) sentence(in Row) error {
 	}, Sent: d.l.Now}
 	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.messageKey(in.Party, r.MessageID), Address: in.Keys.Address,
 		Writer: in.Keys.Writer, Domain: in.Keys.Domain}
-	if err := d.sent(r.Keys.Agent, SharesOf(in)); err != nil {
+	if err := d.sent(r.Keys.Agent, sharesOf(in)); err != nil {
 		return err
 	}
 	return d.step(&r, email.StateWaiting)

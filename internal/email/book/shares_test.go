@@ -12,33 +12,29 @@ import (
 )
 
 // AN EMAIL SAYS BY ITSELF WHICH PARTS OF A LIMIT IT USES UP, by who wrote it or gets it. One by which an
-// agent begins a thread is the company's own whoever gets it, and an answer uses up what was its writer's.
+// agent begins a thread is the company's own whoever gets it.
 //
-// Mutation: count a listed system or a site as an outsider, an agent's first email as an outsider's, or an
-// answer by its own row alone.
+// Mutation: count a listed system or a site as an outsider, or an agent's first email as an outsider's.
 func TestAnEmailCountsInEachShareItHas(t *testing.T) {
 	t.Parallel()
-	row := func(who email.Who, kind email.Kind, isNew bool) book.Row {
-		return book.Row{Message: email.Message{Kind: kind, Party: email.Party{Who: who}}, New: isNew}
-	}
-	stranger := row(email.WhoOutsider, email.KindMail, true)
-	all, outsiders, isNew := book.ShareAll, book.ShareOutsiders, book.ShareNew
+	all, outsiders, isNew := []book.Share{book.ShareAll}, []book.Share{book.ShareAll, book.ShareOutsiders}, book.Shares()
 	for name, c := range map[string]struct {
-		rows []book.Row
-		want []book.Share
+		who   email.Who
+		kind  email.Kind
+		isNew bool
+		want  []book.Share
 	}{
-		"a new writer's":               {[]book.Row{stranger}, []book.Share{all, outsiders, isNew}},
-		"one whom an agent answered":   {[]book.Row{row(email.WhoOutsider, email.KindMail, false)}, []book.Share{all, outsiders}},
-		"an answer to an outsider":     {[]book.Row{row(email.WhoOutsider, email.KindAnswer, false)}, []book.Share{all, outsiders}},
-		"an answer to a new writer":    {[]book.Row{stranger, row(email.WhoOutsider, email.KindAnswer, false)}, []book.Share{all, outsiders, isNew}},
-		"the fixed sentence":           {[]book.Row{row(email.WhoOutsider, email.KindSentence, false)}, []book.Share{all, outsiders}},
-		"an agent's first to somebody": {[]book.Row{row(email.WhoOutsider, email.KindFirst, false)}, []book.Share{all}},
-		"a colleague's":                {[]book.Row{row(email.WhoPerson, email.KindMail, false)}, []book.Share{all}},
-		"an answer to a colleague":     {[]book.Row{row(email.WhoPerson, email.KindAnswer, false)}, []book.Share{all}},
-		"a listed system's":            {[]book.Row{row(email.WhoSystem, email.KindMail, false)}, []book.Share{all}},
-		"a listed site's":              {[]book.Row{row(email.WhoSite, email.KindMail, false)}, []book.Share{all}},
+		"a new writer's":               {email.WhoOutsider, email.KindMail, true, isNew},
+		"one whom an agent answered":   {email.WhoOutsider, email.KindMail, false, outsiders},
+		"an answer to an outsider":     {email.WhoOutsider, email.KindAnswer, false, outsiders},
+		"the fixed sentence":           {email.WhoOutsider, email.KindSentence, false, outsiders},
+		"an agent's first to somebody": {email.WhoOutsider, email.KindFirst, false, all},
+		"a colleague's":                {email.WhoPerson, email.KindMail, false, all},
+		"an answer to a colleague":     {email.WhoPerson, email.KindAnswer, false, all},
+		"a listed system's":            {email.WhoSystem, email.KindMail, false, all},
+		"a listed site's":              {email.WhoSite, email.KindMail, false, all},
 	} {
-		if got := book.SharesOf(c.rows...); !slices.Equal(got, c.want) {
+		if got := book.SharesOf(c.who, c.kind, c.isNew); !slices.Equal(got, c.want) {
 			t.Errorf("%s counts in %q, want %q", name, got, c.want)
 		}
 	}
@@ -55,6 +51,9 @@ func TestAShareIsAPartOfALimit(t *testing.T) {
 	t.Parallel()
 	if got, want := book.Shares(), []book.Share{book.ShareAll, book.ShareOutsiders, book.ShareNew}; !slices.Equal(got, want) {
 		t.Fatalf("the shares are %q, want %q", got, want)
+	}
+	if got, want := book.Parts(), []book.Share{book.ShareOutsiders, book.ShareNew}; !slices.Equal(got, want) {
+		t.Errorf("those that aren't the whole are %q, want %q", got, want)
 	}
 	for limit, want := range map[int64][3]int64{0: {0, 0, 0}, 1: {1, 1, 1}, 2: {2, 1, 1}, 3: {3, 2, 2}, 4: {4, 3, 2}, 50: {50, 38, 25},
 		200: {200, 150, 100}, 1000: {1000, 750, 500}, math.MaxInt64: {math.MaxInt64, 6917529027641081856, 4611686018427387904}} {

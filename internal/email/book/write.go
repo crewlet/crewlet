@@ -343,10 +343,10 @@ func (w *writing) roomFor(r Row, bytes int64) (room email.Room, saved bool, err 
 	if err != nil || placed {
 		return roomy, placed, err
 	}
-	if room, err = w.toSend(w.d.Agent, SharesOf(r)); err != nil || room.May == email.MayNo {
+	if room, err = w.toSend(w.d.Agent, sharesOf(r)); err != nil || room.May == email.MayNo {
 		return room, false, err
 	}
-	atOnce, err := w.toStore(bytes, SharesOf(r))
+	atOnce, err := w.toStore(bytes, sharesOf(r))
 	if err == nil && atOnce.May == email.MayYes && r.Kind == email.KindAnswer {
 		atOnce, err = w.threadRoom(r.Thread, r.Party.Who, w.isToGo(r.ID))
 	}

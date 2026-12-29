@@ -126,10 +126,8 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 			return engine.BudgetWindows(engine.EmailCheckCaps(company, of), read(of.Named(coord.EmailChecksScope)))
 		}
 		shares := []emailChecksShare{}
-		for _, of := range book.Shares() {
-			if of != book.ShareAll {
-				shares = append(shares, emailChecksShare{of, spent(of)})
-			}
+		for _, of := range book.Parts() {
+			shares = append(shares, emailChecksShare{of, spent(of)})
 		}
 		out["email_checks"] = map[string]any{"windows": spent(book.ShareAll), "shares": shares}
 	}

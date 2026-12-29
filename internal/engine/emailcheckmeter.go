@@ -29,12 +29,12 @@ func EmailCheckCaps(cfg *config.Company, of book.Share) coord.Caps {
 }
 
 // checkFor is whom a check is for: where it stands in the line ([checkLine]), and the shares that its
-// email counts in, beside the whole. An answer that is owed counts in them and is held to the whole
-// alone, as it is in the book: whoever waits for it was let in.
+// email counts in. One that goes out counts in them and is held to the whole alone: its writing is paid
+// for by then, and whether there is room to send it the book has said.
 type checkFor struct {
-	rank   checkRank
-	shares []book.Share
-	isOwed bool
+	rank    checkRank
+	shares  []book.Share
+	goesOut bool
 }
 
 // checkFirstOfAll is a question of the engine's own, or one asked while nobody knows who writes.
@@ -70,12 +70,12 @@ func (c emailChecker) meter(company *Company, of checkFor) checkMeter {
 		meter: &meter{budgets: c.e.budgets(), agentScope: coord.EmailChecksScope, basis: basisOf(company, nil),
 			clock: c.e.budgetClock}}
 	m.basis.seat = EmailCheckCaps(company.Config, book.ShareAll)
-	for _, share := range of.shares {
-		if share == book.ShareAll {
+	for _, share := range book.Parts() {
+		if !slices.Contains(of.shares, share) {
 			continue
 		}
 		its := checkShare{scope: share.Named(coord.EmailChecksScope)}
-		if !of.isOwed {
+		if !of.goesOut {
 			its.caps = EmailCheckCaps(company.Config, share)
 		}
 		m.shares = append(m.shares, its)
@@ -160,8 +160,8 @@ func checkBudget(scope string) string {
 	if scope == checksBudget {
 		return checks
 	}
-	for _, s := range book.Shares() {
-		if s != book.ShareAll && s.Named(coord.EmailChecksScope) == scope {
+	for _, s := range book.Parts() {
+		if s.Named(coord.EmailChecksScope) == scope {
 			return "the part of " + checks + " for " + s.Whose()
 		}
 	}
