@@ -614,29 +614,38 @@ func TestALookSeesWhatWasMendedForAnAgentThatIsOff(t *testing.T) {
 }
 
 // A LOOK CLOSES NO RECORD, since it clears no sealed value: the next writing sync still
-// finds the dead key of an account that is gone, whether its agent is off or has left.
+// finds the dead key of an account that is gone, whether its agent is off or has left, and
+// clears it and closes the record: that of an agent who has left goes altogether.
 //
 // Mutation: let a dry run close the record, and the key stays sealed for good.
 func TestALookLeavesADeadKeyToTheNextSync(t *testing.T) {
 	t.Parallel()
 	left := company(nil)
 	left.Roles = left.Roles[1:]
-	for name, c := range map[string]*config.Company{
-		"the agent is off":               company(&config.RoleConnection{Enabled: no(), Level: "a"}),
-		"the agent has left the company": left,
+	for name, tc := range map[string]struct {
+		company *config.Company
+		kept    bool
+	}{
+		"the agent is off":               {company(&config.RoleConnection{Enabled: no(), Level: "a"}), true},
+		"the agent has left the company": {left, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness()
 			h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 			h.v.Delete("sre")
-			h.look(t, c)
+			h.look(t, tc.company)
 			if rec := h.record(t); !rec.Held() || rec.Credential == nil {
 				t.Errorf("a look left the record as %+v, want its account held and its key named", rec)
 			}
-			h.sync(t, c, nil)
+			h.sync(t, tc.company, nil)
 			if !slices.Contains(h.sink.Forgotten, "ROBOTS_APP_KEY_SRE") {
 				t.Errorf("forgotten = %v, want the dead key cleared by the sync after the look", h.sink.Forgotten)
+			}
+			rec, kept := h.ledger.Record(robotsKind, "sre")
+			if kept != tc.kept || rec.Held() || rec.Credential != nil {
+				t.Errorf("the sync after the look left the record as %+v (kept: %t), want it closed and naming no key "+
+					"(kept: %t)", rec, kept, tc.kept)
 			}
 		})
 	}
