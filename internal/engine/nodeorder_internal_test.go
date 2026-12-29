@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/nodestart"
+	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -46,6 +47,8 @@ type toldFleet struct {
 	record *coordmem.Fleet
 	// unread says while the record can't be read, by any of its nodes.
 	unread atomic.Pointer[func() bool]
+	// files is where its company's files are as each of its nodes has it, nil for a fleet without any.
+	files *objwhereabouts.Whereabouts
 	// seats is every seat of the company its nodes run.
 	seats   []placement.Seat
 	engines map[string]*Engine
@@ -105,7 +108,7 @@ func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership)
 			defer f.mu.Unlock()
 			f.wentDown[id] = stays
 		},
-		backends: &Backends{Queue: hearsAll{q}, Coord: f.leases, Fleet: record, broker: member}}
+		backends: &Backends{Queue: hearsAll{q}, Coord: f.leases, Fleet: record, Objects: f.files, broker: member}}
 	n, err := node.New(node.Config{Queue: q, Coord: f.leases, NodeID: id, Owner: e.incarnation, Profile: profile,
 		Seats:           func() []placement.Seat { return f.seats },
 		Turn:            func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() },

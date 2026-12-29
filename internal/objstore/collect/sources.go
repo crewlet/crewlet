@@ -66,10 +66,16 @@ type Source interface {
 	// Referenced is.
 	Named(ctx context.Context, among []objstore.Key, at statelog.Position) (map[objstore.Key]objstore.Reference, bool, error)
 
-	// StoredBytes is how many bytes the objects the domain's REQUIRED
-	// tables name take, each once, as this node holds them, and whether
-	// that is COMPLETE: what the company's storage limit is held to.
-	StoredBytes(ctx context.Context) (int64, bool, error)
+	// Expendable answers which of among the domain's EXPENDABLE tables name, as this node holds them: what a reader goes on
+	// without, so that a move may leave it behind.
+	Expendable(ctx context.Context, among []objstore.Key) (map[objstore.Key]struct{}, error)
+
+	// Stored is how many objects the domain's tables of these standings name,
+	// each once, and how many bytes they take, as this node holds them, and
+	// whether that is COMPLETE. The company's storage limit is held to its
+	// REQUIRED ones; a store that all of its files go into has to take what is
+	// kept beside them too.
+	Stored(ctx context.Context, of ...objstore.Standing) (objstore.Amount, bool, error)
 }
 
 // References is every source the engine runs.
@@ -147,6 +153,9 @@ func Sources(tables []objstore.ReferenceTable, estates ...Estate) (References, e
 		if objstore.PassMove.Reads(t.Standing) {
 			src.moved = append(src.moved, t)
 		}
+		if t.Standing == objstore.Expendable {
+			src.expendable = append(src.expendable, t)
+		}
 	}
 	out := make(References, 0, len(built))
 	for _, src := range built {
@@ -163,12 +172,14 @@ func Sources(tables []objstore.ReferenceTable, estates ...Estate) (References, e
 // tables is every one of them, each of whose rows keeps the object it names
 // from collection; required is those the audit walks ([objstore.PassAudit]:
 // the Required ones), and moved those a store move walks
-// ([objstore.PassMove]: the Required and the Derived ones).
+// ([objstore.PassMove]: the Required and the Derived ones). expendable is those
+// whose objects a reader goes on without.
 type tableSource struct {
-	estate   Estate
-	tables   []objstore.ReferenceTable
-	required []objstore.ReferenceTable
-	moved    []objstore.ReferenceTable
+	estate     Estate
+	tables     []objstore.ReferenceTable
+	required   []objstore.ReferenceTable
+	moved      []objstore.ReferenceTable
+	expendable []objstore.ReferenceTable
 }
 
 func (s *tableSource) Name() string { return s.estate.Name() }
@@ -180,9 +191,21 @@ func (s *tableSource) Barrier(ctx context.Context) (statelog.Position, error) {
 // Referenced reads every declared table of the domain, whatever its standing.
 func (s *tableSource) Referenced(ctx context.Context, among []objstore.Key,
 	at statelog.Position) (map[objstore.Key]struct{}, bool, error) {
+	return s.naming(ctx, s.tables, among, at)
+}
+
+// Expendable reads the expendable tables alone.
+func (s *tableSource) Expendable(ctx context.Context, among []objstore.Key) (map[objstore.Key]struct{}, error) {
+	named, _, err := s.naming(ctx, s.expendable, among, statelog.Position{})
+	return named, err
+}
+
+// naming is which of among the rows of tables name.
+func (s *tableSource) naming(ctx context.Context, tables []objstore.ReferenceTable, among []objstore.Key,
+	at statelog.Position) (map[objstore.Key]struct{}, bool, error) {
 
 	out := map[objstore.Key]struct{}{}
-	complete, err := s.ask(ctx, s.tables, objstore.ReferenceTable.ObjectsAmong, among, at,
+	complete, err := s.ask(ctx, tables, objstore.ReferenceTable.ObjectsAmong, among, at,
 		func(t objstore.ReferenceTable, rows *sql.Rows) error {
 			return t.ScanObjectsAmong(rows, func(k objstore.Key) error {
 				out[k] = struct{}{}
@@ -263,41 +286,47 @@ func (s *tableSource) Moved(at statelog.Position) []objstore.Walk {
 	return s.walks(s.moved, objstore.PassMove, at)
 }
 
-// StoredBytes counts the bytes the domain's required tables name in one read,
-// so they are counted at one position; with none, the domain stores nothing
-// the company is owed.
-func (s *tableSource) StoredBytes(ctx context.Context) (int64, bool, error) {
-	if len(s.required) == 0 {
-		return 0, true, nil
+// Stored counts what the domain's tables of these standings name in one read,
+// so it is counted at one position; with none, the domain stores nothing of
+// the kind.
+func (s *tableSource) Stored(ctx context.Context, of ...objstore.Standing) (objstore.Amount, bool, error) {
+	var tables []objstore.ReferenceTable
+	for _, t := range s.tables {
+		if slices.Contains(of, t.Standing) {
+			tables = append(tables, t)
+		}
 	}
-	query, err := objstore.StoredBytes(s.required)
+	if len(tables) == 0 {
+		return objstore.Amount{}, true, nil
+	}
+	query, err := objstore.Stored(tables)
 	if err != nil {
-		return 0, false, err
+		return objstore.Amount{}, false, err
 	}
-	var n int64
+	var n objstore.Amount
 	complete, err := s.estate.Read(ctx, statelog.Position{}, func(tx *sql.Tx) error {
-		if scanErr := tx.QueryRowContext(ctx, query).Scan(&n); scanErr != nil {
-			return fmt.Errorf("count the bytes %s names: %w", s.Name(), scanErr)
+		if scanErr := tx.QueryRowContext(ctx, query).Scan(&n.Objects, &n.Bytes); scanErr != nil {
+			return fmt.Errorf("count the objects %s names: %w", s.Name(), scanErr)
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, false, err
+		return objstore.Amount{}, false, err
 	}
 	return n, complete, nil
 }
 
-// StoredBytes is the bytes every source's required tables name, and whether
+// Stored is what every source's tables of these standings name, and whether
 // every source counted completely.
-func (r References) StoredBytes(ctx context.Context) (int64, bool, error) {
-	var total int64
+func (r References) Stored(ctx context.Context, of ...objstore.Standing) (objstore.Amount, bool, error) {
+	var total objstore.Amount
 	whole := true
 	for _, s := range r {
-		n, complete, err := s.StoredBytes(ctx)
+		n, complete, err := s.Stored(ctx, of...)
 		if err != nil {
-			return 0, false, fmt.Errorf("objstore/collect: %s: %w", s.Name(), err)
+			return objstore.Amount{}, false, fmt.Errorf("objstore/collect: %s: %w", s.Name(), err)
 		}
-		total += n
+		total.Add(n.Objects, n.Bytes)
 		whole = whole && complete
 	}
 	return total, whole, nil
@@ -324,6 +353,77 @@ func (r References) Named(ctx context.Context, among []objstore.Key, current boo
 		complete = complete && whole
 	}
 	return all, complete, nil
+}
+
+// Expendable is which of among a row names whose object a reader goes on without ([Source.Expendable]).
+func (r References) Expendable(ctx context.Context, among []objstore.Key) (map[objstore.Key]struct{}, error) {
+	all := map[objstore.Key]struct{}{}
+	for _, s := range r {
+		named, err := s.Expendable(ctx, among)
+		if err != nil {
+			return nil, fmt.Errorf("objstore/collect: read which of %s's objects a reader goes on without: %w", s.Name(), err)
+		}
+		maps.Copy(all, named)
+	}
+	return all, nil
+}
+
+// Lacking hands found each object that a REQUIRED row names and that in doesn't hold as the row says, or doesn't answer for:
+// once, with one of the rows that name it. It reports whether every one of those rows was read, no older than the logs were
+// as it was asked. It asks in as an audit does ([Collector.Audit]) and tells nobody else what it found, since in may be a
+// store that no file is read from yet. An error that found answers ends the walk, and found isn't called again then.
+//
+// WHAT A COORDINATION RECORD NAMES ([Records]) AND in DOESN'T HAVE COMES FIRST, by its key alone: before the tables are
+// pinned, for [References.recordsRead]'s reason.
+func (r References) Lacking(ctx context.Context, in objstore.Backend, found func(objstore.Reference) error) (bool, error) {
+	store, err := objstore.NewStore(in)
+	if err != nil {
+		return false, err
+	}
+	handed := map[objstore.Key]bool{}
+	for _, s := range r {
+		records, ok := s.(recordSource)
+		if !ok {
+			continue
+		}
+		read, unread := records.read(ctx)
+		if unread != nil {
+			return false, fmt.Errorf("objstore/collect: read the records of %s: %w", s.Name(), unread)
+		}
+		for _, key := range slices.SortedFunc(maps.Keys(read.held), objstore.Key.Compare) {
+			if handed[key] {
+				continue
+			}
+			_, err = store.Stat(ctx, key)
+			if errors.Is(err, objstore.ErrNotFound) {
+				handed[key] = true
+				err = found(objstore.Reference{Object: objstore.Object{Key: key}})
+			}
+			if err != nil {
+				return false, err
+			}
+		}
+	}
+	c, err := New(Options{Store: store, References: r})
+	if err != nil {
+		return false, err
+	}
+	ctx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	c.found = func(ref objstore.Reference) {
+		if ctx.Err() != nil || handed[ref.Object.Key] {
+			return
+		}
+		if why := found(ref); why != nil {
+			end(why)
+		}
+	}
+	var report AuditReport
+	_, err = c.audit(ctx, &report)
+	if err != nil && ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
+	return report.Completed, err
 }
 
 // walks is a keyset walk of each of tables for pass, each page read through
@@ -406,7 +506,14 @@ func (recordSource) Named(context.Context, []objstore.Key, statelog.Position) (m
 	return nil, true, nil
 }
 
-func (recordSource) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+// Expendable names none: whoever wrote a record waits for its object.
+func (recordSource) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, nil
+}
+
+func (recordSource) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // readRecords is a [recordSource] over what its records named at one read.
 type readRecords struct {

@@ -148,9 +148,9 @@ describe("a change that the node takes", () => {
         200,
         taken({
           moves: [
-            { path: "node.max_concurrent", class: "open", before: 4 },
-            { path: "stream.store_max_bytes", class: "open", after: 20 * 1024 ** 3 },
-            { path: "logging.level", class: "open", after: "debug" },
+            { path: "node.max_concurrent", class: "open", person: false, before: 4 },
+            { path: "stream.store_max_bytes", class: "open", person: false, after: 20 * 1024 ** 3 },
+            { path: "logging.level", class: "open", person: false, after: "debug" },
           ],
         }),
       ],
@@ -193,7 +193,14 @@ describe("a change that the node takes", () => {
       s.path === "api.external_url" ? { ...s, value: location.origin } : s,
     );
     const answer = taken({
-      moves: [{ path: "api.external_url", class: "person", after: "https://new.example.com/ops/" }],
+      moves: [
+        {
+          path: "api.external_url",
+          class: "person",
+          person: true,
+          after: "https://new.example.com/ops/",
+        },
+      ],
       needs_keeping: true,
     });
     const own = fleetOf([], { this_node: NODE });
