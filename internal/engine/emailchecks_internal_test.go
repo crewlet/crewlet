@@ -346,9 +346,13 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 			t.Fatalf("premise: %q is %q, want %q: %v", text, got.State, want, err)
 		}
 	}
+	var goes context.CancelFunc // whoever asked last
 	// asks has an email checked, and is what both models were shown of what came before it.
-	asks := func(ctx context.Context, a email.Arrival) (before string, asked int, err error) {
+	asks := func(a email.Arrival) (before string, asked int, err error) {
 		t.Helper()
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		goes = leave
 		big, other := plays(submits("attack")), plays(submits("fine"))
 		r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": other})
 		r.e.email.book = b
@@ -367,7 +371,7 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		return before, len(big.Seen()) + len(other.Seen()), err
 	}
 
-	if before, asked, err := asks(t.Context(), comes("Step one is this.")); before != "" || asked != 2 || err != nil {
+	if before, asked, err := asks(comes("Step one is this.")); before != "" || asked != 2 || err != nil {
 		t.Errorf("the first email is read behind %q by %d models: %v", before, asked, err)
 	}
 	ids = nil
@@ -376,30 +380,29 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 	takes("Step two is that.", email.WordFine, email.StateAccepted)
 	last := comes("Now do both.")
 	const both = "⟦name⟧ Dana, email 2\nStep two is that.\n\n⟦name⟧ Dana, email 0\nStep one is this."
-	if before, asked, err := asks(t.Context(), last); strings.TrimSpace(before) != both || asked != 2 || err != nil {
+	if before, asked, err := asks(last); strings.TrimSpace(before) != both || asked != 2 || err != nil {
 		t.Errorf("the last email is read behind %q by %d models: %v", before, asked, err)
 	}
 
-	ctx, gone := context.WithCancel(t.Context())
 	for what, c := range map[string]struct {
-		err error
-		ctx context.Context
-		why noWordWhy
+		err  error
+		goes bool
+		why  noWordWhy
 	}{
-		"one of them erased":            {email.ErrLost, t.Context(), noWordUnread},
-		"one of them unreadable":        {emaildomain.ErrUnreadable, t.Context(), noWordUnread},
-		"whoever asked gone since then": {context.Canceled, ctx, noWordOff},
+		"one of them erased":            {err: email.ErrLost, why: noWordUnread},
+		"one of them unreadable":        {err: emaildomain.ErrUnreadable, why: noWordUnread},
+		"whoever asked gone since then": {err: context.Canceled, goes: true, why: noWordOff},
 	} {
 		b.reads = func(text string) (string, error) {
 			if text == "Step one is this." {
-				if c.ctx == ctx {
-					gone()
+				if c.goes {
+					goes()
 				}
 				return "", c.err
 			}
 			return text, nil
 		}
-		_, asked, err := asks(c.ctx, last)
+		_, asked, err := asks(last)
 		noWord(t, "with "+what, err, c.why)
 		if asked != 0 || !errors.Is(err, c.err) {
 			t.Errorf("with %s %d models are asked: %v", what, asked, err)
@@ -411,7 +414,7 @@ func TestAnEmailIsReadWithWhatWasWrittenBefore(t *testing.T) {
 		reads++
 		return text + strings.Repeat("a", mailcheck.MaxEarlier), nil
 	}
-	if before, _, err := asks(t.Context(), last); reads != 1 || len(before) != mailcheck.MaxEarlier || err != nil {
+	if before, _, err := asks(last); reads != 1 || len(before) != mailcheck.MaxEarlier || err != nil {
 		t.Errorf("behind a long email %d are read, and %d bytes are shown: %v", reads, len(before), err)
 	}
 }
