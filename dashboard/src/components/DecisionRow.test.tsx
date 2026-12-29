@@ -17,6 +17,7 @@ import { ViewerProvider } from "~/lib/viewer.ts";
 import { healthFrame } from "~/test/health.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
+import { buildPageView } from "~/app/assistant/view.ts";
 import { DecisionRow, HeldCallRow, heldCallOf } from "./DecisionRow.tsx";
 import { AnswerRunButton } from "./answers.tsx";
 
@@ -515,4 +516,35 @@ test("a held call waiting on somebody else says whom, and offers the answer only
   expect(screen.queryByText(/you can answer/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+});
+
+// ASK CREWLET READS NO EMAIL, and a call that a run holding one wants to make
+// can repeat it: in its title, in what its delegates said of it, and in what
+// it would send. A person reads all of that, and none goes along with a
+// question to the assistant; another run's does.
+// Mutation: drop the mark from the title or from the delegates' note.
+test("a held call out of an email is told to its person and not to Ask Crewlet", async () => {
+  for (const emails of ["written", undefined]) {
+    const run = escalatedRun();
+    const held = run.held_call!;
+    await mount({
+      ...run,
+      question: "Feed the zebra?",
+      held_arguments: { command: "feed zebra" },
+      held_call: {
+        ...held,
+        delegation: {
+          ...held.delegation!,
+          given: [{ ...held.delegation!.given[0]!, reason: "It names a zebra." }],
+        },
+      },
+      ...(emails ? { emails } : {}),
+    });
+    expect(screen.getByText("Feed the zebra?")).toBeTruthy();
+    expect(screen.getByText(/It names a zebra/)).toBeTruthy();
+    const told = JSON.stringify(buildPageView(document.body));
+    expect(told.includes("zebra"), told).toBe(!emails);
+    expect(told).toContain("Review and allow once");
+    cleanup();
+  }
 });

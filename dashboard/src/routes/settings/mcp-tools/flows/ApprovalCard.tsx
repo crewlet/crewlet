@@ -31,6 +31,7 @@ export function heldCallFrom(
     at: approval.at,
     item: approval.work_item,
     args: approval.args_withheld ? undefined : approval.args,
+    emails: approval.emails,
     acting: approval.acting,
     ...(tool ? { extra: <RiskChips tool={tool} /> } : {}),
     ...(approval.status === "answered"

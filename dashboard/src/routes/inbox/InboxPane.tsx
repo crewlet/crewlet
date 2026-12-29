@@ -1833,6 +1833,7 @@ function HeldRunPane({
               fixed={held.fixed}
               approvers={held.approvers}
               act={held.act}
+              emails={run.emails}
               onAnswered={(words, settled) => {
                 setSaid({ words, settled });
                 onSettled("Answered", undefined, !settled);

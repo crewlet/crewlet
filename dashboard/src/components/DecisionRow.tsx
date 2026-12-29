@@ -47,6 +47,7 @@ import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { href } from "~/app/router.tsx";
 import { inboxRowKey, type InboxRowKey } from "~/app/routes.ts";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { RaiseBudgetButton } from "./budgetWrite.tsx";
 import { CheckGlyph } from "@crewlethq/icons/glyphs";
 import { AnswerAsk, AnswerRunButton, AssignButton, type AskAnswer } from "./answers.tsx";
@@ -660,6 +661,8 @@ export interface HeldCall {
    * where its seal did not open on the node that answered.
    */
   args: Record<string, unknown> | null | undefined;
+  /** What the run holds of its agent's emails, which the call can repeat (`emailWords`). */
+  emails?: string | undefined;
   /** Drawn before the arguments: the tool's risk, where the caller has the tool's row. */
   extra?: ReactNode;
   /** What it was answered, said, where somebody answered it already; absent while it waits. */
@@ -714,6 +717,7 @@ export function heldCallOf(run: ExecutorRow, nameOf: (handle: string) => string)
     at: held.held_at || run.paused_at || run.updated_at,
     item: run.work_item ?? null,
     args: run.held_arguments,
+    emails: run.emails,
     fixed: held.fixed,
     approvers: held.approvers,
     delegation: held.delegation,
@@ -789,10 +793,14 @@ export function HeldCallRow({
             <Text as="p" variant="caption">
               What it would send could not be opened on this node.
             </Text>
-          ) : request ? (
-            <ReleaseRequestFacts request={request} />
           ) : (
-            <CodeBlock language="json" code={JSON.stringify(call.args, null, 2)} />
+            <div {...emailWords(call.emails)}>
+              {request ? (
+                <ReleaseRequestFacts request={request} />
+              ) : (
+                <CodeBlock language="json" code={JSON.stringify(call.args, null, 2)} />
+              )}
+            </div>
           )}
         </Stack>
       </Disclosure>
@@ -806,7 +814,11 @@ export function HeldCallRow({
       who={who}
       status="needs"
       waiting={standing && !standing.needs ? standing.word : undefined}
-      title={<HeldCallTitle call={call} />}
+      title={
+        <span {...emailWords(call.emails)}>
+          <HeldCallTitle call={call} />
+        </span>
+      }
       sub={joined([
         settled ? "" : "its run is parked",
         standing && !standing.needs && answers && !settled ? YOU_CAN_ANSWER : "",
@@ -818,7 +830,9 @@ export function HeldCallRow({
         said || call.extra || args || call.acting || escalated ? (
           <>
             {escalated ? (
-              <EscalationNote delegation={escalated} name={(h) => seatOf(index, h).name} />
+              <div {...emailWords(call.emails)}>
+                <EscalationNote delegation={escalated} name={(h) => seatOf(index, h).name} />
+              </div>
             ) : null}
             {call.acting ? (
               <Text as="p" variant="caption">
@@ -844,6 +858,7 @@ export function HeldCallRow({
             fixed={call.fixed}
             approvers={call.approvers}
             act={call.act}
+            emails={call.emails}
             onAnswered={(words, done) => {
               setSaid({ words, settled: done });
               onAnswered?.();

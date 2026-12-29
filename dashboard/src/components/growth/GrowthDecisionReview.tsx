@@ -12,6 +12,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button, Callout, Inline, Stack, Text } from "@crewlethq/ui";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { HeldCallWhole } from "~/components/HeldCallWhole.tsx";
 import { Modal } from "~/components/Modal.tsx";
 import type { GrowthAct } from "~/contract/growth.ts";
@@ -194,10 +195,13 @@ function WholeCall({
 /** A held growth call decided in a dialog, from a decision row that has no room for its card. */
 export function GrowthDecisionReview({
   id,
+  emails,
   onClose,
   onAnswered,
 }: {
   id: string;
+  /** What the call's run holds of its agent's emails, which the card can repeat (`emailWords`). */
+  emails?: string | undefined;
   onClose: () => void;
   /** What the answer did, said, and whether it is settled. */
   onAnswered: (words: string, settled: boolean) => void;
@@ -211,14 +215,16 @@ export function GrowthDecisionReview({
       onClose={onClose}
       closeDisabledReason={busy ? "Sending your answer." : undefined}
     >
-      <GrowthDecision
-        id={id}
-        onBusy={setBusy}
-        onAnswered={(words, settled) => {
-          onAnswered(words, settled);
-          onClose();
-        }}
-      />
+      <div {...emailWords(emails)}>
+        <GrowthDecision
+          id={id}
+          onBusy={setBusy}
+          onAnswered={(words, settled) => {
+            onAnswered(words, settled);
+            onClose();
+          }}
+        />
+      </div>
     </Modal>
   );
 }
