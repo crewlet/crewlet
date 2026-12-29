@@ -566,9 +566,9 @@ func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
 	}
 }
 
-// TestWhoeverGetsAnEmailDoesNotChooseWhomItNames: Eve chooses the name and the address that Tom's program puts into
-// To, and has him answer her. What no program can read there doesn't say that he wrote to the company, and
-// neither does a name of hers. An address of the company's does that such a line ends in.
+// TestWhoeverGetsAnEmailDoesNotChooseWhomItNames: Eve has Tom answer her, so she chooses the name and the
+// address that his program puts into To. What no program can read there doesn't say that he wrote to the
+// company, and neither does a name of hers. An address of the company's that such a line ends in does.
 func TestWhoeverGetsAnEmailDoesNotChooseWhomItNames(t *testing.T) {
 	t.Parallel()
 	for line, stray := range map[string]bool{
