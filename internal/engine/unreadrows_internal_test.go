@@ -364,8 +364,8 @@ func TestAnEvictionBesideAnUnreadableRowNamesWhatThatRowLastSaid(t *testing.T) {
 }
 
 // A LAST WORD PAST THE LOG'S END HOLDS NOTHING BACK: the log came back from an older copy, so the evicted node's row had it at a place that
-// the log doesn't reach. The eviction names that place, says what is given up with it, and ends the trim's wait; it stands while the row
-// can't be read, as the log grows past the place, and once the row reads again and says the same.
+// the log doesn't reach, in a generation that the copy lacks. The eviction names that place, says what is given up with it, and ends the
+// trim's wait; it stands while the row can't be read, as the log grows past the place, and once the row reads again and says the same.
 //
 // Mutations: name no place past the end; have an evicted node's place count for the trim; let the eviction end once the log holds
 // another record at that place.
@@ -389,7 +389,7 @@ func TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd(t *testing.T) {
 	}
 	readsOne(t, running)
 	s.publishPositions(t.Context())
-	standsX(t, n.back, e.id, false)
+	standsX(t, n.back, e.id, true)
 	row, _, err := n.back.Fleet.PositionsOf(t.Context(), "node-x")
 	if err != nil {
 		t.Fatal(err)
@@ -449,6 +449,7 @@ func TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd(t *testing.T) {
 	if named, err := s.lastStandsOn(running.domain)(t.Context(), "node-x"); err != nil || named.Seq != at.Seq || named.SaidAt.IsZero() {
 		t.Errorf("the record names %+v (%v), want the row's last word at %d", named, err, at.Seq)
 	}
+	s.publishPositions(t.Context()) // takes back the refusal over that generation
 	waitApplied(t, running)
 	trims("once it is evicted", true)
 	gone("while the log ends below that place", true)
