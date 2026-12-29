@@ -3411,9 +3411,10 @@ test("a failure's own words wait behind a disclosure", async () => {
   stubCheck({ outcome: "unreachable", summary: "Pager could not be reached.", said });
   renderCheckable();
   await screen.findByText("Pager could not be reached.");
-  const fold = screen.getByText(said).closest("details");
-  expect(fold?.open).toBe(false);
-  expect(within(fold as HTMLElement).getByText("Details")).toBeTruthy();
+  const words = screen.getByText(said);
+  expect(words.closest("[hidden]")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(words.closest("[hidden]")).toBeNull();
 });
 
 // A TOOL OF SEVERAL SURFACES HAS ONE TEST, which checks each that has what it needs and says

@@ -2,7 +2,7 @@
  * What a credential check found, for every form with a Test control. One
  * renderer, so every vendor's answer reads the same way.
  */
-import { Callout, DescriptionList, StatusDot } from "@crewlethq/ui";
+import { Callout, DescriptionList, Disclosure, StatusDot } from "@crewlethq/ui";
 import type { SetupVerdict, VerifyOutcome } from "~/protocol/index.ts";
 import { marked } from "~/ui/Problems.tsx";
 
@@ -61,9 +61,8 @@ export function VerdictResult({ verdict }: { verdict: SetupVerdict }) {
 /** What a program or a network said of a failure, word for word, folded away under what it comes to. */
 export function WordForWord({ said }: { said: string }) {
   return (
-    <details>
-      <summary className="int-summary">Details</summary>
+    <Disclosure title="Details" size="compact" flush headingLevel="none">
       <p className="mono int-said-words">{said}</p>
-    </details>
+    </Disclosure>
   );
 }
