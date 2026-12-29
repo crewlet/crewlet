@@ -127,7 +127,8 @@ const (
 	// domainPart is the part of the company's day that those of one domain have together who were
 	// answered: a fifth, and never less than the new ones have. Of the 200 emails that a company
 	// receives in a day where it sets no budget (internal/config) that is 40, the days of eight
-	// people, and one firm leaves most of what all outsiders have ([shares]) to the others.
+	// people, and one firm leaves most of what all outsiders have ([shares]) to the others. It is
+	// less while the company's own domain has only begun to send ([slowStart]), ten at first.
 	domainPart = 5
 	// answersInThread is for one outsider: as many as he may write emails.
 	answersInThread = fromOutsider

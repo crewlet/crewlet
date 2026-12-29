@@ -369,7 +369,7 @@ These come on top of the budgets and are no settings.
 | | At most |
 |---|---|
 | One outsider | 5 emails a day. `tom@…` and `tom+news@…` are one, and at Gmail so is every way to set the dots |
-| The outsiders at one domain together | 10 emails a day from writers no agent has answered yet. From the others a fifth of what the company may receive or send that day, whichever is less, and never under 10 |
+| The outsiders at one domain together | 10 emails a day from writers no agent has answered yet. From the others a fifth of what the company may receive or send in a day, whichever is less, and never under 10 |
 | All outsiders together | three quarters of each budget, and writers no agent has answered yet half |
 | One of the company's people, or one system or site that it listed | 100 emails a day |
 | Answers to one outsider in one thread | 5 a day |
@@ -380,7 +380,11 @@ An email that its server brings again counts once. If the writer's name, the sub
 
 **An answer makes known whoever got it, and nobody else at their domain**, since an agent gives it by itself. So the outsiders at one domain share a limit. A mail service that gives anybody an address, such as Gmail, is no such domain: there each address stands for itself. One that hands out addresses by the dozen, such as `duck.com`, is one, and nobody is known by it. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself.
 
-**A firm that writes more waits until the next day**: one from which more than ten emails a day come from writers no agent has answered yet, or more than a fifth of the day's emails from the others, 40 where the company sets no budget. Its mail server is told to come again. A larger `email.budget` raises the fifth: `received.day`, and `sent.day` where that is less. Nothing raises the ten. A program of theirs that writes a lot is no outsider once it is [on your list](#systems-and-sign-ups).
+**A firm that writes more waits until the next day**: one from which more than ten emails a day come from writers no agent has answered yet, or more than a fifth of the day's emails from the others. Its mail server is told to come again. A program of theirs that writes a lot is no outsider once it is [on your list](#systems-and-sign-ups).
+
+- **The fifth begins at ten.** While the company's own mail domain has only begun to send, it is a fifth of what that may send, and no setting raises it: 10 emails at first, 15, 23 and 34 after three, six and nine days on which it sent. After twelve such days it is 40, where the company sets no budget.
+- **From then on a larger `email.budget` raises it**: `received.day`, and `sent.day` where that is less. Nothing raises the ten for new writers.
+- **It goes by the figures for a day.** Of a budget that has one for the week or the month alone, one firm can use up all that outsiders have, so write one for the `day` beside it.
 
 **Whoever writes what the checks stop is shut out.** After three different emails in 30 days that the checks stopped, a writer is refused for seven days. Writers at one domain whom no agent has answered yet are counted together for that, and refused together, unless one of the company's people, a system or a site it listed is there. Nobody else pays for them, and it never happens to the company's own people, or to a system or a site it listed.
 

@@ -146,7 +146,9 @@ Write to one of your agents, such as `maya@agents.example.com`, **from a mailbox
 
 Without a figure of yours the company receives 200 emails a day and sends 1000, and each agent sends 100. A domain that has never sent begins with 50 a day, and that limit rises by itself for some weeks, since others trust a new sender slowly.
 
-A quarter of each budget is kept for your own people and for what you listed. The people of one firm get a fifth of a day's emails together, 40 of 200, and ten more from those no agent has answered yet. What a firm writes beyond that [waits until the next day](../concepts/email.md#limits-that-always-hold), so raise `budget` where a customer writes a lot.
+A quarter of each budget is kept for your own people and for what you listed. The people of one firm get a fifth of a day's emails together, and ten more from those no agent has answered yet. What a firm writes beyond that [waits until the next day](../concepts/email.md#limits-that-always-hold).
+
+That fifth is 40 of 200, but not from the start: it begins at ten a day while your domain is new, and no setting raises it then. After twelve days on which your agents sent something it is the whole 40, and a larger `budget` raises it for a customer who writes a lot.
 
 `crewlet email status` says what is left, and an administrator finds a notice in the Inbox when nothing is. [Email budgets](../concepts/email.md#email-budgets) says how to raise one, for the company or for one agent, and which limits are no settings. `checks.token_budget` limits what the checks themselves may spend.
 

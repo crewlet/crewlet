@@ -270,7 +270,8 @@ func slowly(days int64) (ceiling int, over bool) {
 
 // fromDomain is how many emails a day come in from all outsiders of one domain whom an agent has
 // answered: a part of the smaller of what the company may receive and what it may send in a day, since
-// each of them waits for an answer. Where the company has no ceiling for either, there is none here.
+// each of them waits for an answer. Where neither has a ceiling for a day there is none here, whatever
+// a week or a month may have.
 func (n *numbers) fromDomain() (most int, capped bool, err error) {
 	sent, _, err := n.sentCaps()
 	if err != nil {
