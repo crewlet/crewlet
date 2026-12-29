@@ -272,6 +272,10 @@ type LaunchRequest struct {
 	// its own conversation: in what its brief tells of earlier turns, and in the session it
 	// goes on with ([PendingRun.Emails]).
 	Emails executorkeep.EmailHeld
+	// EmailSight is which of its agent's emails the turn sees, and so which of the agent's other
+	// sessions a harness that searches its own store is handed (searched.go). THE ZERO ONE SEES
+	// NONE HERE: a launch that names none is no turn that sees them all.
+	EmailSight executorkeep.EmailSight
 
 	// RepoConfig reads the seat's trust in repositories' own config for the
 	// harness the launch runs ([RunRequest.RepoConfig]); nil, or answering nil,

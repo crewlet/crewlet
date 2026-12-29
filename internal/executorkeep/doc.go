@@ -216,10 +216,13 @@
 // the seat's own sessions whoever each turn worked for, the ones the seat's
 // list_sessions and read_session read (ADR-0073's amendment): the seat's
 // prompt tells it it judges what of one person's material it passes to
-// another. A company that keeps no session hands none. A searched session is
-// read, never resumed, so it binds to no entry.
+// another. One that holds emails is among them only where the run's turn may
+// see them ([EmailSight]), as for the two tools, and the run's row then holds
+// them before its harness starts. A company that keeps no session hands none. A
+// searched session is read, never resumed, so it binds to no entry.
 //
-// QWEN CODE'S DREAM is handed only what no dream of the seat's was yet, and
+// QWEN CODE'S DREAM is handed only what no dream of the seat's was yet, none
+// that holds emails, since what it writes down every later turn reads, and
 // nothing where it cannot start; its files leave the box with the run
 // (internal/sandbox/executor's qwendream.go). What follows on a store is
 // Hermes's.

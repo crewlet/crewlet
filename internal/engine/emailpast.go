@@ -5,10 +5,14 @@ import (
 	"errors"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // WHAT AN AGENT'S PAST HOLDS OF ITS EMAILS (internal/executorkeep's EmailHeld): each run says it on its
@@ -22,6 +26,45 @@ func (e *Engine) emailRights() builtin.EmailRights {
 // emailPast is what the tools ask about their agent's past.
 func (e *Engine) emailPast() builtin.EmailPast {
 	return builtin.EmailPast{EmailRights: e.emailRights(), Holds: e.holdEmails}
+}
+
+// emailSight is which of its agent's emails turn sees, for what the engine tells a turn of its agent's
+// past unasked, or hands its harness. WHERE THAT CAN'T BE TOLD IT SEES NONE, said in the log: there is
+// nobody here to be told to try again.
+func (e *Engine) emailSight(ctx context.Context, turn *turnctx.Turn) executorkeep.EmailSight {
+	sight, err := builtin.EmailSightOf(ctx, turn, e.emailRights())
+	if err != nil {
+		log.WarnContext(ctx, "agent_past_emails_undecided", "turn_id", turn.RunID, "seat", turn.Handle(),
+			"error", err.Error(), "detail", "whether whoever this turn works for may see its agent's emails can't be told now, "+
+				"so it is told of no earlier turn that holds one")
+		return executorkeep.EmailSight{Scope: executorkeep.EmailsNone, Turn: turn.RunID}
+	}
+	return sight
+}
+
+// emailSightOfRun is [Engine.emailSight] for run's turn, off its row.
+func (e *Engine) emailSightOfRun(ctx context.Context, run sandbox.PendingRun) executorkeep.EmailSight {
+	turn := &turnctx.Turn{RunID: run.TurnID, ConversationKey: run.ConversationKey, Requester: run.Requester,
+		RequesterLogin: run.RequesterLogin, RequesterApps: run.RequesterApps, WorkingFor: run.WorkingFor}
+	if company := e.Company(); company != nil && company.Org != nil {
+		turn.Org, turn.Seat = company.Org, company.Org.AgentSeatByHandle(run.AgentHandle)
+	}
+	if run.CeilingKind == authz.CeilingStranger { // who sent its wake is on no row, but that nobody knows them is
+		turn.Senders = []types.CanonicalIdentity{{}}
+	}
+	return e.emailSight(ctx, turn)
+}
+
+// goesOnWith is which turns of its conversation turn goes on with, and is told of.
+func (e *Engine) goesOnWith(ctx context.Context, turn *turnctx.Turn) executordomain.HeadSight {
+	out := executordomain.HeadSight{Emails: e.emailSight(ctx, turn)}
+	_, worked := sandbox.WorkedOn(sandbox.PendingRun{AgentHandle: turn.Handle(), Requester: turn.Requester,
+		RequesterLogin: turn.RequesterLogin, RequesterApps: turn.RequesterApps, WorkingFor: turn.WorkingFor,
+		CeilingKind: builtin.TurnCeilingKind(turn, turn.Handle())})
+	if worked != nil && worked.Name != "" {
+		out.WorksFor = *worked
+	}
+	return out
 }
 
 // holdEmails says on run's row that it holds held too ([builtin.EmailPast.Holds]).

@@ -475,8 +475,10 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 			return e.launchMemory(ctx, handle, agent.Harness(), workOf(company, l.seat, l.turn))
 		},
 		MemoryAuthors: memoryAuthors(l.turn),
-		// AND WHAT IT HOLDS OF ITS AGENT'S EMAILS from its first launch on (emailpast.go).
-		Emails: l.conversation.holds(),
+		// AND WHAT IT HOLDS OF ITS AGENT'S EMAILS from its first launch on, and
+		// which of them it sees, for the sessions its harness searches (emailpast.go).
+		Emails:     l.conversation.holds(),
+		EmailSight: e.emailSight(ctx, l.turn),
 		// AND ITS TRUST IN REPOSITORIES' OWN CONFIG FOR THAT HARNESS, the
 		// member the launch picked (repoconfigtrust.go), read as its memory is.
 		RepoConfig: func(ctx context.Context) *sandbox.RepoConfigTrusts {
