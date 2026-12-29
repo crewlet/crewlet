@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -593,6 +594,56 @@ func TestAnAppendAppliedBeforeItsAnswerStopsNothing(t *testing.T) {
 				t.Errorf("the next write is refused: %v", err)
 			}
 		})
+	}
+}
+
+// A LOG THAT WAS BUILT AGAIN KEEPS ITS OWN REFUSAL. An eviction is the one write that these rows still make there, and it lands
+// below them by nature: the operator goes on reading that the log was built again, the log line isn't repeated, and the
+// reanchor that follows ends both findings.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: name the log's end before its recreation; keep the end's finding over a reanchor.
+func TestAnEvictionOnALogBuiltAgainLeavesItsRefusal(t *testing.T) {
+	logs := captureLogs(t)
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	s := seamsStateLog(t)
+	s.nodeID = "node-on-a-rebuilt-log"
+	first := time.Date(2026, 1, 1, 0, 0, 1, 0, time.UTC)
+	again := first.Add(time.Hour)
+	at := statelog.Position{Stream: seamsSpec(entry).Name, Generation: 1, Seq: 7}
+	runner := runnerAt(t, s, entry, at, first)
+	s.observeStream(t.Context(), entry.Domain.Name(), runner, runner.Stance(), jetstream.LogStats{CreatedAt: again, LastSeq: 1})
+	if err := runner.StreamIdentity(); !errors.Is(err, statelog.ErrStreamRecreated) {
+		t.Fatalf("before the eviction the runner says %v, want a log built again", err)
+	}
+
+	watched := s.watchesEnd(answersAt{seq: 2}, entry.Domain.Name(), runner)
+	if _, _, err := watched.Append(t.Context(), "subject", "op", nil, nil); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := runner.StreamIdentity(); !errors.Is(err, statelog.ErrStreamRecreated) || errors.Is(err, statelog.ErrAheadOfLog) {
+		t.Errorf("after the eviction the runner says %v, want a log built again and nothing else", err)
+	}
+	said := 0
+	for _, line := range logs.records(t) {
+		if line["msg"] == "statelog_ahead_of_log" && line["node"] == s.nodeID {
+			said++
+		}
+	}
+	if said != 1 {
+		t.Errorf("statelog_ahead_of_log was logged %d times, want the heartbeat's alone", said)
+	}
+
+	at.Generation, at.Seq = 2, 2
+	if err := runner.Reanchored(statelog.Checkpoint{At: at, KeyedTo: again}); err != nil {
+		t.Fatalf("re-anchor: %v", err)
+	}
+	if err := runner.StreamIdentity(); err != nil {
+		t.Errorf("after the reanchor the runner still refuses: %v", err)
 	}
 }
 
