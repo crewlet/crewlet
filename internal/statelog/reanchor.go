@@ -271,6 +271,15 @@ type ReanchorInputs struct {
 	// node included ([WhoHolds]).
 	Kept []LostRecord
 
+	// Others is every other node's row, one that stands evicted included.
+	Others []RegisterRow
+
+	// AfterEviction is what the refusal that sends to evict ReanchoredPeers gives up ([AfterEviction]), JoinsAfter that these rows
+	// go on in what those had opened then, and EachWay the running nodes whose rows would give up what the log holds ([EachWay]).
+	AfterEviction VoidedBy
+	JoinsAfter    bool
+	EachWay       map[string]VoidedBy
+
 	// OnLog is every other peer beside Ahead whose rows are of these rows' log, at the record it stands on:
 	// such a one loses nothing but where a trim took what it read and these didn't.
 	OnLog []GivenUp
@@ -619,7 +628,7 @@ type ReanchoredElsewhere struct {
 // refusal names those peers itself.
 func (in ReanchorInputs) Splitting() error {
 	if splitting := in.splitting(); splitting != nil {
-		return in.unfloored(in.withCameBack(splitting))
+		return in.unfloored(in.withCameBack(in.evictingGivesUp(splitting)))
 	}
 	return nil
 }
@@ -629,7 +638,7 @@ func (in ReanchorInputs) Refused(refused error) error {
 	if len(in.ReanchoredPeers) == 0 {
 		return refused
 	}
-	return in.unfloored(in.withCameBack(refused))
+	return in.unfloored(in.withCameBack(in.evictingGivesUp(refused)))
 }
 
 // splitting is [ReanchorInputs.Splitting] without what isn't known of the evictions it names.
@@ -1366,7 +1375,7 @@ func (in ReanchorInputs) Discarding() error {
 	if in.served() {
 		return in.losing(nil) // no record becomes void
 	}
-	return in.losing(in.behindSaid(in.regaining(in.discarding())))
+	return in.losing(in.evictedRuns(in.behindSaid(in.regaining(in.discarding()))))
 }
 
 // discarding is [ReanchorInputs.Discarding] of the log's records alone.
@@ -1664,7 +1673,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	}
 	// THEN WHAT IT WOULD DISCARD, which only the operator may accept: before
 	// the fleet guards, as a fact about the log whichever node runs the verb.
-	discards := in.behindSaid(in.regaining(in.discarding()))
+	discards := in.evictedRuns(in.behindSaid(in.regaining(in.discarding())))
 	asks := discards != nil && !guard.Discard
 	if asks && in.Skipped.Newest == nil && in.BroughtBack().Newest == nil && in.Behind.Newest() == nil &&
 		!in.unsure() {

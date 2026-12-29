@@ -353,6 +353,7 @@ func (in ReanchorInputs) apart() error {
 		instead = fmt.Sprintf(" To keep that instead, stop this node and re-anchor on %s, whose answer names what of this "+
 			"node's is given up.", words.And(in.partedNodes()))
 	}
+	instead += in.instead(others)
 	named, each, it := others[0], "", "It then takes"
 	if len(others) > 1 {
 		named, each, it = "<node>", " for each", "They then take"
@@ -465,7 +466,10 @@ func (in ReanchorInputs) Passes() []string {
 		past = append(past, peer.Node)
 	}
 	slices.Sort(past)
-	return slices.DeleteFunc(slices.Compact(past), func(node string) bool { return node == "" || node == in.Node })
+	return slices.DeleteFunc(slices.Compact(past), func(node string) bool {
+		_, either := in.EachWay[node] // THE OPERATOR CHOOSES between its rows and these, though it runs
+		return node == "" || node == in.Node || either
+	})
 }
 
 // fuller is the peers whose rows hold what these lack though nothing of theirs lies past these: what a trim took before these

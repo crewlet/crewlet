@@ -1332,6 +1332,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
 		return in, err
 	}
+	if in.JoinsAfter, err = statelog.JoinsAfter(ctx, d, spec, enc, w.standing(), db, in, facts); err != nil {
+		return in, err
+	}
 	said, err := n.registerRows(ctx, register)
 	if err != nil {
 		return in, err
@@ -1340,6 +1343,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		return in, err
 	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
+		return in, err
+	}
+	if in.AfterEviction, err = statelog.AfterEviction(ctx, d, spec, enc, w.standing(), in, n.peerGone); err != nil {
+		return in, err
+	}
+	if in.EachWay, err = statelog.EachWay(ctx, d, spec, enc, w.standing(), in, n.peerGone); err != nil {
 		return in, err
 	}
 	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, w.standing(), in); err != nil {

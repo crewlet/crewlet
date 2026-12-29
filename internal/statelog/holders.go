@@ -49,6 +49,7 @@ func WhoHolds(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if !in.ClaimsIdentity {
 		return nil // every node re-anchors its own copy of such a log
 	}
+	in.Others = register
 	records, err := openersOn(ctx, d, spec, enc, log, 0)
 	if err != nil {
 		return err
@@ -332,6 +333,9 @@ func (f *Followed) held(in ReanchorInputs) string {
 	}
 	if len(unread) > 0 {
 		said = append(said, fmt.Sprintf("Whether %s may isn't known, since the register can't be read about it.", words.Or(unread)))
+	}
+	if way := in.eachWaySaid(); way != "" {
+		said = append(said, way+".")
 	}
 	return strings.Join(append(said, comeBack(away, out)...), " ")
 }
