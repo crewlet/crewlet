@@ -9,10 +9,11 @@ import (
 
 // A READMISSION OUTDATES A ROW ONCE EVERY RECORD THE ROW NAMES IS FROM BEFORE IT: by the log's order, and past its own sequence by the
 // broker's instants, further apart than that clock may go back. A doubt keeps what the row said, and so does a readmission that
-// doesn't say where the node stood.
+// doesn't say where the node stood. How far the node had ever read stays as the row said it.
 //
 // Mutations: judge by the checkpoint alone; by the instants alone, or the order alone; leave the clock no room; count another log's
-// sequences; take a readmission that names no place for one at 0; lose that the row said the log diverged, or carry that elsewhere.
+// sequences; take a readmission that names no place for one at 0; lose that the row said the log diverged, or carry that elsewhere;
+// lose how far the node had ever read.
 func TestWhatAReadmissionOutdates(t *testing.T) {
 	t.Parallel()
 	when := atHour(5)
@@ -44,7 +45,8 @@ func TestWhatAReadmissionOutdates(t *testing.T) {
 		"it had read less":                          {read(2, atHour(2)), &found, true},
 		"it had read nothing":                       {read(0, time.Time{}), &found, true},
 		"it had read more, which the log lost":      {read(9, atHour(4)), &found, true},
-		"it had stood further":                      {with(found, stood(9, atHour(4))), &found, true},
+		"it had stood further":                      {with(found, stood(9, atHour(4))), &found, false},
+		"it had read more, and stood further yet":   {with(read(9, atHour(4)), stood(12, atHour(4))), &found, true},
 		"it was before that by the log's order":     {read(4, when.Add(time.Second)), &found, true},
 		"it says the same":                          {found, &found, false},
 		"it had read the readmission":               {read(6, when), &found, false},
@@ -65,6 +67,7 @@ func TestWhatAReadmissionOutdates(t *testing.T) {
 		want := c.row
 		if c.want {
 			want = found
+			want.Stood = c.row.Stood
 		}
 		if outdated != c.want || now != want {
 			t.Errorf("%s: %+v (outdated: %v), want %+v", name, now, outdated, want)

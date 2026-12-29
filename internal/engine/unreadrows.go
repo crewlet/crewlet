@@ -180,7 +180,9 @@ func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstr
 		}
 		last[i] = moved
 		s.rowsRead.Lock()
-		s.lastRows[row.NodeID] = moved
+		if known, is := s.lastRows[row.NodeID]; is && known.At.Equal(row.At) { // or it was read anew while the logs were asked
+			s.lastRows[row.NodeID] = moved
+		}
 		s.rowsRead.Unlock()
 		log.InfoContext(ctx, "statelog_peer_row_outdated", "node", s.nodeID, "peer", row.NodeID, "domains", on,
 			"detail", fmt.Sprintf("%s was readmitted since this node last read its row, which can't be read now. This node goes by where "+

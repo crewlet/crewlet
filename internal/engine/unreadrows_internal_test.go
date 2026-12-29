@@ -303,24 +303,31 @@ func TestAnEvictionSaysWhetherItsOwnNodesRowCantBeRead(t *testing.T) {
 }
 
 // A LOG THAT DOESN'T ANSWER KEEPS NO OTHER WAITING where this node asks who was readmitted: every other is judged in the same beat, it
-// ends in time for the row that the beat writes, and of the silent one the row's own word stays.
+// ends in time for the row that the beat writes, and of the silent one the row's own word stays. A row that is read anew meanwhile
+// is news to this node all the same.
 //
-// Mutations: ask log after log; give each the broker's own time; judge none where one is silent.
+// Mutations: ask log after log; give each the broker's own time; judge none where one is silent; write over the newer row.
 func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
 	t.Parallel()
 	domains := registeredDomains()
-	for _, silent := range []int{0, len(domains) - 1} {
+	for silent, anew := range map[int]bool{0: false, len(domains) - 1: true} {
 		synctest.Test(t, func(t *testing.T) {
-			s, was := &stateLog{nodeID: "node-0", lastRows: map[string]coord.NodePositions{}}, coord.DomainPosition{Seq: 9}
-			row, logs := coord.NodePositions{NodeID: "node-x", Domains: map[string]coord.DomainPosition{}}, map[string]*jetstream.DomainLog{}
+			was, now, start := coord.DomainPosition{Seq: 9}, coord.DomainPosition{Seq: 3}, time.Now()
+			row, logs := coord.NodePositions{NodeID: "node-x", At: start, Domains: map[string]coord.DomainPosition{}}, map[string]*jetstream.DomainLog{}
 			for _, d := range domains {
 				row.Domains[d.Name()], logs[d.Name()] = was, nil
 			}
-			now, start := coord.DomainPosition{Seq: 3}, time.Now()
+			s := &stateLog{nodeID: "node-0", lastRows: map[string]coord.NodePositions{"node-x": row}}
+			newer := coord.NodePositions{NodeID: "node-x", At: start.Add(time.Second)}
 			got := s.goByReadmissions(t.Context(), logs, registerRows{unread: []string{"node-x"}, last: []coord.NodePositions{row}},
 				func(ctx context.Context, d statelog.Domain, _ *jetstream.DomainLog, _ string, at coord.DomainPosition) (coord.DomainPosition,
 					*statelog.Readmission, error) {
 					if d.Name() == domains[silent].Name() {
+						if anew {
+							s.rowsRead.Lock()
+							s.lastRows["node-x"] = newer
+							s.rowsRead.Unlock()
+						}
 						<-ctx.Done()
 					}
 					if ctx.Err() != nil {
@@ -336,9 +343,14 @@ func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
 				if i == silent {
 					want = was
 				}
-				if at := got.last[0].Domains[d.Name()]; at != want || s.lastRows["node-x"].Domains[d.Name()] != want {
-					t.Errorf("with %s silent %s has node-x at %+v, want %+v", domains[silent].Name(), d.Name(), at, want)
+				at, known := got.last[0].Domains[d.Name()], s.lastRows["node-x"].Domains[d.Name()]
+				if at != want || !anew && known != want {
+					t.Errorf("with %s silent %s has node-x at %+v, and from then on at %+v, want %+v", domains[silent].Name(), d.Name(), at, known, want)
 				}
+			}
+			if known := s.lastRows["node-x"]; anew && !known.At.Equal(newer.At) {
+				t.Errorf("node-x's row was read anew while the logs were asked, and this node goes by the one of %v from then on, want of %v",
+					known.At, newer.At)
 			}
 		})
 	}
@@ -833,11 +845,22 @@ func TestEmailGoesOnBesideARowThatCantBeRead(t *testing.T) {
 }
 
 // A START BESIDE SUCH A ROW KNOWS WHAT IT HAD SAID OF THE EMAIL LOG, though nothing was lost when it went bad: a node that was
-// started again stops email for a loss that this row alone names.
+// started again stops email for a loss that this row alone names. Also where that peer was readmitted since, which doesn't say how
+// far it had ever read.
 //
-// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read.
+// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read; go by a readmission for that too.
 func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.T) {
 	t.Parallel()
+	for name, back := range map[string]bool{"the peer as it was": false, "readmitted since": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stopsEmailStartedAgain(t, back)
+		})
+	}
+}
+
+func stopsEmailStartedAgain(t *testing.T, readmitted bool) {
+	t.Helper()
 	base, cfg := brokertest.TempDir(t), parseCompany(t, emailSettingsDoc(50))
 	node := testBootstrap(t)
 	node.Node.ID = "node-a"
@@ -851,10 +874,15 @@ func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.
 
 	// A LOG THAT ENDS TOO EARLY is looked at twice, so the first look, which this process ends on, stops nothing.
 	had := a.here()
-	had.Stood = coord.StoodIn{StreamCreatedAt: had.StreamCreatedAt, Generation: had.Generation, Seq: had.Seq + 1000, StoredAt: time.Now()}
-	a.reads("node-b", had)
+	had.Stood = coord.StoodIn{StreamCreatedAt: had.StreamCreatedAt, Generation: had.Generation, Seq: had.Seq + 1000,
+		StoredAt: time.Now().UTC().Add(-time.Hour)}
+	a.reads("node-x", had)
 	a.beat(false)
-	unreadRow(t, back, "node-b", true)
+	if readmitted {
+		evictsX(t, e)
+		readmitsX(t, e)
+	}
+	unreadRow(t, back, "node-x", true)
 	a.beat(false)
 	if stop := a.stop(); stop.By != "" {
 		t.Fatalf("the premise: email is stopped before the node starts again: %+v", stop)

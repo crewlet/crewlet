@@ -76,7 +76,8 @@ func ReadmittedOn(ctx context.Context, d Domain, spec StreamSpec, log StandingLo
 // row names was written before the readmission, and at itself otherwise. NEVER BY WHEN THE ROW WAS SAID, which is that node's
 // clock. A readmission that doesn't say where the node stood outdates nothing.
 //
-// That a row said the log diverged stays with the place at which it did.
+// That a row said the log diverged stays with the place at which it did. And the furthest that the node ever read stays as the
+// row said it: a readmission doesn't say it, and what was read stays read, also once the log lost it ([coord.StoodIn]).
 func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bool) {
 	if r.At == nil || r.At.StreamCreatedAt.IsZero() || !r.follows(at.StreamCreatedAt, at.Seq, at.CheckpointStoredAt) ||
 		!r.follows(at.StreamCreatedAt, at.OpenerSeq, at.OpenerStoredAt) ||
@@ -84,6 +85,7 @@ func (r Readmission) Outdates(at coord.DomainPosition) (coord.DomainPosition, bo
 		return at, false
 	}
 	now, was, is := *r.At, at.Judged(), r.At.Judged()
+	now.Stood = at.Stood
 	now.LogDiverged = at.LogDiverged && was.Generation == is.Generation && was.Seq == is.Seq &&
 		SameRecord(was.StreamCreatedAt, is.StreamCreatedAt) && SameRecord(was.CheckpointStoredAt, is.CheckpointStoredAt)
 	return now, !ShownBy("", "", now, time.Time{}).Same(ShownBy("", "", at, time.Time{}))
