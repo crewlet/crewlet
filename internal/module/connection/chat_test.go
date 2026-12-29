@@ -28,8 +28,8 @@ func adaThere() ([]deliver.Agent, bool) {
 }
 
 // loungeOf is the chat of a company that talks at the made-up one, by what its file says,
-// with a vendor and a program of the test's own.
-func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc, agents func() ([]deliver.Agent, bool)) *connection.Chat {
+// with a vendor and a program of the test's own, and with email where that is so.
+func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc, agents func() ([]deliver.Agent, bool), email ...bool) *connection.Chat {
 	t.Helper()
 	installed, connected := "lounge", "{lounge: {}}"
 	if strings.Contains(file, "\nname: acme\n") {
@@ -65,7 +65,7 @@ func loungeOf(t *testing.T, file string, p asktest.Program, api http.HandlerFunc
 	if err != nil {
 		t.Fatal(err)
 	}
-	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker, Agents: agents})
+	return connection.NewChat(c, connection.ChatOptions{Sender: sender, Asker: asker, Agents: agents, Email: slices.Contains(email, true)})
 }
 
 // AN AGENT AT WORK IS SHOWN BY ITS OWN ACCOUNT, where its answer goes and in the words that
@@ -167,6 +167,46 @@ func readsBack(t *testing.T, file string) {
 	answer.Messages = nil
 	if got, ok := c.ReadThread(t.Context(), "ada", "C-1", "2.0"); !ok || len(got.Messages) != 0 {
 		t.Errorf("an empty one is %+v (%v)", got.Messages, ok)
+	}
+}
+
+// WHOM ANOTHER OF THE COMPANY'S AGENTS WROTE FOR IS TOLD OF NONE OF ITS MESSAGES, in a company with email: the app
+// doesn't know, and somebody outside it may have been. It is known by its account, however that is written. What a
+// person wrote, or somebody the company doesn't know, is theirs, and the agent's own stays its own. Without email
+// nobody outside gives an agent work, and nothing is marked.
+//
+// Mutations, each red: mark every message, or the agent's own; compare an account as it is written; mark without
+// email; or mark none.
+func TestWhomAnotherAgentWroteForIsNotTold(t *testing.T) {
+	t.Parallel()
+	thread := asktest.Program{string(ask.DoChatThread): func(context.Context, asktest.Question) (any, error) {
+		return ask.ChatThreadAnswer{Messages: []ask.ChatMessage{{ID: "2.0", By: "u-ben", Text: "Tom wants an answer."}, {ID: "2.1", By: "U-Ada", Text: "I look."},
+			{ID: "2.2", By: "u-7", Text: "Please do."}, {ID: "2.3", By: "U-Ben", Text: "And today."}, {ID: "2.4", Name: "Deploy bot", Text: "Done."}}}, nil
+	}}
+	agents := func() ([]deliver.Agent, bool) {
+		return []deliver.Agent{{Handle: "ben", IDs: []string{"b-1", "u-ben"}}, {Handle: "ada", IDs: []string{"u-ada"}}, {Handle: "cy"}}, true
+	}
+	file := strings.Replace(moduletest.Lounge, "people:\n", "people:\n  ignore_case: true\n", 1)
+	for name, tc := range map[string]struct {
+		email bool
+		want  []string
+	}{"with email": {true, []string{"2.0", "2.3"}}, "without": {false, nil}} {
+		got, ok := loungeOf(t, file, thread, http.NotFound, agents, tc.email).ReadThread(t.Context(), "ada", "C-1", "2.0")
+		if !ok || len(got.Messages) != 5 || got.WorkingForUnread || !got.Messages[1].Own {
+			t.Fatalf("%s: the thread reads as %+v (%v)", name, got, ok)
+		}
+		var untold []string
+		for _, m := range got.Messages {
+			if m.WorkingForUntold {
+				untold = append(untold, m.ID)
+			}
+			if m.WorkingFor != nil {
+				t.Errorf("%s: message %s is said to be written for %+v, and the app doesn't know", name, m.ID, m.WorkingFor)
+			}
+		}
+		if !slices.Equal(untold, tc.want) {
+			t.Errorf("%s: whom they were written for can't be told of %v, want %v", name, untold, tc.want)
+		}
 	}
 }
 

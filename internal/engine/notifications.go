@@ -254,7 +254,7 @@ func (e *Engine) connectedChats(ctx context.Context, c *Company) []*connection.C
 			continue
 		}
 		out = append(out, connection.NewChat(conn,
-			connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name)}))
+			connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name), Email: c.Config.EmailOn()}))
 	}
 	return out
 }

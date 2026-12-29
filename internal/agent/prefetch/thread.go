@@ -388,9 +388,12 @@ func wokenBy(read notify.Transcript, trigger string) int {
 }
 
 // writtenFor is whether m was written for whom the turn works for
-// ([notify.WorkingForKey]), and never where the read could not say.
+// ([notify.WorkingForKey]), and never where nobody could say, of any message of
+// the read's or of this one: not for a turn that works for it can't be told whom
+// either, since those may be two.
 func writtenFor(read notify.Transcript, m notify.Message, workingFor *types.WorkingFor) bool {
-	return !read.WorkingForUnread && notify.WorkingForKey(m.WorkingFor) == notify.WorkingForKey(workingFor)
+	return !read.WorkingForUnread && !m.WorkingForUntold &&
+		notify.WorkingForKey(m.WorkingFor) == notify.WorkingForKey(workingFor)
 }
 
 // waitingMessages marks, by position, the messages waiting for the turn the
@@ -402,7 +405,8 @@ func writtenFor(read notify.Transcript, m notify.Message, workingFor *types.Work
 // came back. Only those for this turn's carrier ([notify.WorkingForKey]), never
 // the trigger document's, which keeps its post's carrier across an edit made
 // for somebody else; nothing if the read could not say
-// ([notify.Transcript.WorkingForUnread]).
+// ([notify.Transcript.WorkingForUnread]), and no message nobody could say it of
+// ([notify.Message.WorkingForUntold]).
 func waitingMessages(read notify.Transcript, trigger string, workingFor *types.WorkingFor) map[int]bool {
 	at := wokenBy(read, trigger)
 	if at < 0 || read.Messages[at].SenderID == "" {
