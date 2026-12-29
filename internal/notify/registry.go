@@ -2,7 +2,6 @@ package notify
 
 import (
 	"fmt"
-	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -31,7 +30,6 @@ type Registry struct {
 
 	// Immutable after construction. No lock guards these.
 	byHandle map[string]Party
-	byRole   map[string]string    // role name  -> handle
 	byID     map[uuid.UUID]string // derived id -> handle
 	byEmail  map[string]string    // matched form (iam.NormalizeEmail) -> handle
 	parties  []Party              // org order, stable
@@ -90,7 +88,6 @@ type identityKey struct{ namespace, externalID string }
 func NewRegistry(o *org.Organization, lookup org.EnvLookup, handleNamespaces ...string) *Registry {
 	r := &Registry{
 		byHandle: make(map[string]Party),
-		byRole:   make(map[string]string),
 		byID:     make(map[uuid.UUID]string),
 		byEmail:  make(map[string]string),
 		handles:  make(map[string]bool, len(handleNamespaces)),
@@ -132,9 +129,6 @@ func NewRegistry(o *org.Organization, lookup org.EnvLookup, handleNamespaces ...
 		}
 		r.byHandle[handle] = p
 		r.parties = append(r.parties, p)
-		if _, dup := r.byRole[role.Name]; !dup {
-			r.byRole[role.Name] = handle
-		}
 		if p.AgentID != uuid.Nil {
 			if _, dup := r.byID[p.AgentID]; !dup {
 				r.byID[p.AgentID] = handle
@@ -195,19 +189,6 @@ func (r *Registry) ByHandle(handle string) (Party, bool) {
 	return p, ok
 }
 
-// ByRole resolves an exact role name to a party.
-//
-// Exact, never fuzzy. Fuzzy matching over role names is what lookup_colleague
-// does for a model that typed a name from memory; a router doing the same
-// would deliver someone else's mail on a typo.
-func (r *Registry) ByRole(name string) (Party, bool) {
-	handle, ok := r.byRole[name]
-	if !ok {
-		return Party{}, false
-	}
-	return r.ByHandle(handle)
-}
-
 // ByAgentID resolves a derived agent id to a party — the inverse of
 // [org.DeriveAgentID].
 //
@@ -256,11 +237,7 @@ func (r *Registry) ByEmail(email string) (Party, bool) {
 	return r.ByHandle(handle)
 }
 
-// All enumerates every addressable party, in the order the org declares
-// them. Agent seats and human seats alike.
-func (r *Registry) All() iter.Seq[Party] { return slices.Values(r.parties) }
-
-// Len is the number of addressable parties.
+// Len is the number of addressable parties, agent seats and human seats alike.
 func (r *Registry) Len() int { return len(r.parties) }
 
 // PlusAddress extracts the handle from a plus-addressed email.

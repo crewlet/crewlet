@@ -318,6 +318,8 @@ func TestConcurrentRegistrationIsSafe(t *testing.T) {
 // rather than defended by a branch at each write site.
 func assertBijection(t *testing.T, r *notify.Registry, namespaces ...string) {
 	t.Helper()
+	o := company()
+	o.Normalize()
 	for _, ns := range namespaces {
 		forward := r.Identities(ns)
 		seen := make(map[string]string, len(forward))
@@ -330,14 +332,14 @@ func assertBijection(t *testing.T, r *notify.Registry, namespaces ...string) {
 				t.Fatalf("%s: %q -> %q, but %q -> %q", ns, id, handle, handle, back)
 			}
 		}
-		for p := range r.All() {
-			id := r.ExternalID(ns, p.Handle)
+		for role := range o.AllRoles() {
+			handle := role.Handle()
+			id := r.ExternalID(ns, handle)
 			if id == "" {
 				continue
 			}
-			if got := forward[id]; got != p.Handle {
-				t.Fatalf("%s: %q -> %q, but %q -> %q",
-					ns, p.Handle, id, id, got)
+			if got := forward[id]; got != handle {
+				t.Fatalf("%s: %q -> %q, but %q -> %q", ns, handle, id, id, got)
 			}
 		}
 	}
