@@ -313,11 +313,17 @@ func (*namedNothing) Named(context.Context, []objstore.Key,
 	return nil, true, nil
 }
 
+func (*namedNothing) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, nil
+}
+
 func (*namedNothing) Required(statelog.Position) []objstore.Walk { return nil }
 
 func (*namedNothing) Moved(statelog.Position) []objstore.Walk { return nil }
 
-func (*namedNothing) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+func (*namedNothing) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 // A NODE NAMING ANOTHER OBJECT STORE IS REFUSED, NAMING BOTH: a node whose
 // store.objects differs from the one the fleet recorded would split the

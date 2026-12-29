@@ -101,9 +101,18 @@ func (s *SettingsInvalid) Why() string {
 	return strings.Join(lines, "\n")
 }
 
-// PersonOnly is a change refused for the settings in it that only a person changes ([config.SettingPerson]), asked for by
+// PersonOnly is a change refused for the settings in it that only a person changes ([config.SettingRule]), asked for by
 // somebody who may not.
 type PersonOnly struct{ Moves []config.SettingMove }
+
+// forPersons is moves refused so, nil where there is none like it among them, or trusted says that whoever asks may.
+func forPersons(moves []config.SettingMove, trusted bool) error {
+	persons := slices.DeleteFunc(slices.Clone(moves), func(m config.SettingMove) bool { return !m.Person })
+	if trusted || len(persons) == 0 {
+		return nil
+	}
+	return &PersonOnly{Moves: persons}
+}
 
 func (p *PersonOnly) Error() string {
 	return "engine: only a person changes " + words.And(settingsSaid(p.Moves))
@@ -163,13 +172,8 @@ func (s *SettingsFile) judge(by settingsReader, c SettingsChange) (settingsJudge
 	if err != nil {
 		return none, refusedSettings(err)
 	}
-	persons := slices.DeleteFunc(slices.Clone(changed.Moves),
-		func(m config.SettingMove) bool { return m.Class != config.SettingPerson })
-	switch {
-	case len(persons) > 0 && !c.Trusted:
-		return none, &PersonOnly{Moves: persons}
-	case len(changed.Moves) == 0:
-		return none, nil
+	if err = forPersons(changed.Moves, c.Trusted); err != nil || len(changed.Moves) == 0 {
+		return none, err
 	}
 	if err = s.Over(changed.Is); err != nil {
 		return none, refusedSettings(err)

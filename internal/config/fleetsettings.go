@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/mergepatch"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -46,18 +47,28 @@ func (f FleetSettings) Text() (json.RawMessage, error) {
 // Values is each of them that this build goes by, by its path.
 func (f FleetSettings) Values() map[string]any {
 	out := map[string]any{}
+	_, _, unread := f.Files()
 	wholeFile().eachSetting(f.given, func(p place, held any) {
-		if p.is != nil && RuleOf(p.setting).Class == SettingFleet && judgeFleetValue(p, held) == nil {
+		if p.is != nil && RuleOf(p.setting).Class == SettingFleet && judgeFleetValue(p, held) == nil &&
+			(unread == nil || !OfFiles(p.setting)) {
 			out[p.setting] = held
 		}
 	})
 	return out
 }
 
-// Over is b with what the fleet has in the place of what this node's own file gives.
+// References is every ${VAR} that they name, by the setting that names it. One that a later build's setting names is among them:
+// whoever is about to remove a secret has to hear of each that needs it.
+func (f FleetSettings) References() []Reference { return References(f.given) }
+
+// Over is b with what the fleet has in the place of what this node's own file gives, but for where the company's files are
+// ([FleetSettings.Files]): a node goes by the fleet's record of that, since they may still be on their way.
 func (f FleetSettings) Over(b *Bootstrap) (*Bootstrap, error) {
 	held := map[string]any{}
 	for path, value := range f.Values() {
+		if OfFiles(path) {
+			continue
+		}
 		at := held
 		blocks := strings.Split(path, ".")
 		for _, block := range blocks[:len(blocks)-1] {
@@ -85,7 +96,10 @@ func (f FleetSettings) Over(b *Bootstrap) (*Bootstrap, error) {
 // of what the node gives of it.
 func (f FleetSettings) InForce(held []SettingInForce) []SettingInForce {
 	values := f.Values()
-	out := slices.DeleteFunc(slices.Clone(held), func(s SettingInForce) bool { return values[s.Path] != nil })
+	files := values[filesBlock+".backend"] != nil
+	out := slices.DeleteFunc(slices.Clone(held), func(s SettingInForce) bool {
+		return values[s.Path] != nil || files && OfFiles(s.Path)
+	})
 	for path, value := range values {
 		out = append(out, SettingInForce{Path: path, Value: value, From: FromFleet})
 	}
@@ -150,10 +164,16 @@ func (f FleetSettings) Change(patch map[string]any) (*FleetChange, error) {
 		return nil, err
 	}
 	is := mergepatch.Apply(was, asked).(map[string]any)
+	dropsBucket(is, asked.(map[string]any))
 	dropEmpty(is, wholeFile())
 	change := &FleetChange{Is: FleetSettings{given: is}, Moves: movesBetween(f.given, is)}
 	for i := range change.Moves {
 		change.Moves[i].SettingRule = RuleOf(change.Moves[i].Path)
+	}
+	if slices.ContainsFunc(change.Moves, func(m SettingMove) bool { return OfFiles(m.Path) }) {
+		if _, _, err = change.Is.Files(); err != nil {
+			return nil, err
+		}
 	}
 	return change, nil
 }
@@ -183,10 +203,26 @@ var settingAt = sync.OnceValue(func() map[string]Setting {
 
 // judgeFleetValue is what keeps value from being what the whole fleet has at p, nil for nothing.
 //
-// WHAT A NODE'S FILE TAKES, AND NEVER A ZERO, by which a file says that it leaves the setting to somebody
-// else: for the fleet that is what null says.
+// WHAT A NODE'S FILE TAKES, AND NEVER A ZERO OR AN EMPTY TEXT, by which a file says that it leaves the setting
+// to somebody else: for the fleet that is what null says.
 func judgeFleetValue(p place, value any) error {
 	s := settingAt()[p.setting]
+	switch s.Type {
+	case SettingString:
+		text, is := value.(string)
+		switch {
+		case !is || strings.TrimSpace(text) == "":
+			return fault(p.path, ErrShape, "must be a text that says something. To have nobody say it, give null")
+		case envref.Has(text) && !namesKey(p.setting):
+			return fault(p.path, ErrShape, "must be the value itself: each node would read a ${NAME} as its own environment has it")
+		}
+		return nil
+	case SettingBoolean:
+		if _, is := value.(bool); !is {
+			return fault(p.path, ErrShape, "must be true or false")
+		}
+		return nil
+	}
 	var number float64
 	switch value := value.(type) {
 	case int64:

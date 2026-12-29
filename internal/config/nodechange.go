@@ -89,7 +89,7 @@ func (f *NodeFile) Change(patch map[string]any, r *Resolver) (*NodeChange, error
 		move := &change.Moves[i]
 		move.SettingRule = ruleBetween(move.Path, f.given, is, r)
 		if move.Class == SettingOpen && t.refers[move.Path] {
-			move.SettingRule = SettingRule{Class: SettingPerson}
+			move.SettingRule = personRule
 		}
 		switch move.Class {
 		case SettingProcedure:

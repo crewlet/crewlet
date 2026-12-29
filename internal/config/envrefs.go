@@ -56,6 +56,21 @@ func References(payload any) []Reference {
 	return out
 }
 
+// ReadBy is, for each of names that refs hold, the paths that read it: one that nothing reads is absent.
+func ReadBy(refs []Reference, names []string) map[string][]string {
+	asked := make(map[string]bool, len(names))
+	for _, name := range names {
+		asked[name] = true
+	}
+	out := map[string][]string{}
+	for _, ref := range refs {
+		if asked[ref.Name] {
+			out[ref.Name] = append(out[ref.Name], ref.Path)
+		}
+	}
+	return out
+}
+
 // VariablesRead is every variable the company reads, paired with the field
 // that reads it: every ${VAR} its document names ([References]), and every
 // variable it reads WITHOUT naming it — a credential field left empty, which

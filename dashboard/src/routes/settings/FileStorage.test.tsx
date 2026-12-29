@@ -10,7 +10,6 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import {
   auditRow,
   auditSummary,
-  backendSummary,
   cadenceWords,
   collectSummary,
   FileStorage,
@@ -18,6 +17,7 @@ import {
 } from "./FileStorage.tsx";
 import { OBJECT_FINDINGS, OBJECTS_STATES } from "~/contract/fleet.ts";
 import { Router } from "~/app/router.tsx";
+import { backendSummary } from "~/lib/fleetFiles.ts";
 import { fmtDate } from "~/lib/format.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
 import { engineFile } from "~/test/engineFiles.ts";
