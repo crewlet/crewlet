@@ -377,6 +377,7 @@ type fleetWorld struct {
 	copies   []*fleetNode // [fleetNode.copied]
 	register map[string]fleetStands
 	unread   bool                    // the register can't be read, by a verb
+	damaged  []string                // whose rows there can't be read, by a verb
 	older    bool                    // rows are written by a build that doesn't say where a node stood
 	facts    statelog.ReanchorInputs // what the last verb was decided from
 	signer   *recordseal.Signer
@@ -1027,6 +1028,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if w.unread {
 		register = nil
 	}
+	if len(w.damaged) > 0 {
+		register = maps.Clone(register)
+		for _, node := range w.damaged {
+			delete(register, node)
+		}
+	}
 	enc := chatlet.GenerationRecord{}
 	db := n.estate.Reader()
 	created, first, last, err := w.log.Span(ctx)
@@ -1035,7 +1042,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	cp, _ := n.checkpoint(ctx)
 	in := statelog.ReanchorInputs{Node: n.id, Stream: spec.Name, StreamCreatedAt: created, KeyedTo: cp.KeyedTo,
-		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true, RegisterReadable: !w.unread}
+		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true,
+		RegisterReadable: !w.unread && len(w.damaged) == 0, UnreadRows: w.damaged}
 	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, w.trimWord()); err != nil {
 		return in, err
 	}

@@ -193,7 +193,11 @@ func TestWhatAReanchorOnTheLogLeftOutIsNotAskedAbout(t *testing.T) {
 // evicted node wrote behind a reanchor that a trim took, or that is over.
 func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ takenBack bool }{"evicted in another history": {}, "taken back on this one": {true}} {
+	for name, tc := range map[string]struct{ takenBack, damaged bool }{
+		"evicted in another history":                            {},
+		"evicted in another history, and its row can't be read": {damaged: true},
+		"taken back on this one":                                {takenBack: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newFleetWorld(t, "a", "b")
@@ -230,7 +234,23 @@ func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 				a.hasRooms("room-0", "room-4", "room-5")
 				return
 			}
-			a.goesOnWithoutTheEvicted("at sequence 6,")
+			if tc.damaged {
+				// EACH OF THE TWO IS ASKED BY ITSELF, for its own flag, and the answer names both.
+				w.damaged = []string{"b"}
+				a.staysOutUnasked(`by "b" (evicted at `, "at sequence 6,", "discard flag")
+				_, err := a.reanchorsAs(false, false, true)
+				if err == nil {
+					w.fails("a goes on by the discard flag alone, and nobody can say how far b had read")
+				}
+				a.says(err.Error(), "b's row in the positions register can't be read", "force flag")
+				plan, err := a.reanchorsAs(true, false, true)
+				if err != nil || plan.Discarded == nil || plan.Discarded.Seq != 6 || !slices.Equal(plan.Unread, w.damaged) {
+					w.fails("with both flags a's answer is %+v (%v), want b's record and its row named", plan, err)
+				}
+				a.sync()
+			} else {
+				a.goesOnWithoutTheEvicted("at sequence 6,")
+			}
 			a.hasRooms("room-0", "room-4")
 		})
 	}
