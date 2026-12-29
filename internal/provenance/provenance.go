@@ -598,19 +598,22 @@ func OneLine(b Boundary, value string, limit int) string {
 	return Neutralise(b, value)
 }
 
-// Quoted is [OneLine] in quotes, which say where a value ends that could read as
-// the engine's own words, "" for nothing to show. A quote or a backslash in it is
-// escaped, and nothing else has to be behind [OneLine]: strconv would spell out a
-// joiner too.
+// Quoted is [OneLine] in quotes ([InQuotes]), which say where a value ends that could
+// read as the engine's own words, "" for nothing to show.
 func Quoted(b Boundary, value string, limit int) string {
 	shown := OneLine(b, value, limit)
 	if shown == "" {
 		return ""
 	}
-	return `"` + inQuotes.Replace(shown) + `"`
+	return InQuotes(shown)
 }
 
-var inQuotes = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+// InQuotes is text in quotes that nothing in it ends: a quote and a backslash are
+// escaped, and nothing else is. strconv would spell out a joiner too, in the middle of
+// a word that is written with it. What no line may hold is [OneLine]'s to take out.
+func InQuotes(text string) string { return `"` + escaped.Replace(text) + `"` }
+
+var escaped = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 // Place is on, the part of an item a comment was written on, as [Quoted] shows it.
 func Place(b Boundary, on string) string {

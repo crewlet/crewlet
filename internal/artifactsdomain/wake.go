@@ -226,7 +226,7 @@ func placeOf(meta map[string]string) string {
 		place = strings.TrimPrefix(place+", version "+version, ", ")
 	}
 	if quote := meta[MetaQuote]; quote != "" {
-		place = strings.TrimPrefix(place+", at the text "+strconv.Quote(quote), ", ")
+		place = strings.TrimPrefix(place+", at the text "+provenance.InQuotes(quote), ", ")
 	}
 	return place
 }
