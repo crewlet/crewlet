@@ -166,7 +166,7 @@ describe("each state has one sentence and one button", () => {
     await open(UNSET, undefined);
     const { lines } = await top("Give every agent an email address of its own");
     expect(lines).toEqual([
-      "Agents answer whoever writes to them, and in the company’s own work they also write first. One model reads every email, in and out, before it goes any further, and a second one has to agree before one that comes in is refused.",
+      "Agents answer whoever writes to them, and in the company’s own work they also write first. One model reads every email that an agent is to read or has written, before it goes any further, and a second one has to agree before one that comes in is refused.",
       expect.stringMatching(
         /^It takes a domain for the agents, a server with a public address and two models\./,
       ),
@@ -409,7 +409,10 @@ describe("the form that sets email up", () => {
     fireEvent.click(await button("Edit checks"));
     const sheet = await screen.findByRole("dialog");
     expect(sheet.textContent).toContain(
-      "One model reads every email, in and out. A second one has to agree before one that comes in is refused.",
+      "One model reads every email that an agent is to read or has written. A second one has to agree before one that comes in is refused.",
+    );
+    expect(sheet.textContent).toContain(
+      "Every email that an agent is to read or has written, before it goes any further.",
     );
     const never = await screen.findByLabelText(/^What must never leave/);
     const described = never.getAttribute("aria-describedby")!.split(" ");

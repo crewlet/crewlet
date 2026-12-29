@@ -457,8 +457,8 @@ function Stand({
           {besides}
           <p>
             Agents answer whoever writes to them, and in the company’s own work they also write
-            first. One model reads every email, in and out, before it goes any further, and a second
-            one has to agree before one that comes in is refused.
+            first. One model reads every email that an agent is to read or has written, before it
+            goes any further, and a second one has to agree before one that comes in is refused.
           </p>
           <p>
             It takes a domain for the agents, a server with a public address and two models.{" "}

@@ -50,7 +50,7 @@ const TITLES: Record<EmailForm, { title: string; subtitle: string }> = {
   checks: {
     title: "Checks",
     subtitle:
-      "One model reads every email, in and out. A second one has to agree before one that comes in is refused.",
+      "One model reads every email that an agent is to read or has written. A second one has to agree before one that comes in is refused.",
   },
   relay: {
     title: "Relay",
@@ -320,7 +320,7 @@ const MODEL_FIELDS = [
   {
     field: "checks.model",
     label: "Reads every email",
-    helper: "Every email, in and out, before it goes any further.",
+    helper: "Every email that an agent is to read or has written, before it goes any further.",
   },
   {
     field: "checks.second_model",
