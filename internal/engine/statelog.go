@@ -273,8 +273,8 @@ type stateLog struct {
 	shown      map[peerOnLog]statelog.PeerShown
 	openers    map[string]openersRead
 
-	// readKept is whether either database still said, as this node started, that it had read any log
-	// ([stateLog.keptRead]). Written once, before the logs start.
+	// readKept is whether either database says that this node had read any log ([stateLog.keptRead]). Written
+	// before the logs are judged, as this node starts and in each beat, NEVER WHILE THEY ARE.
 	readKept bool
 
 	// snapshotDir is where this node keeps its snapshots, whose manifests say it a third time.

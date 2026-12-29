@@ -103,23 +103,31 @@ func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
 // question: a log that has neither rows nor a word beside others that have one is a log that this node never read, as in a
 // company that writes no pages. Only where both databases are empty can that be all that is left.
 func (s *stateLog) keptRead(ctx context.Context) error {
+	rows := false
 	for _, domain := range registeredDomains() {
 		cp, _, err := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
 		if err != nil {
 			return err
 		}
-		if cp.At.Seq > 0 || s.ownRead(domain.Stream().Name).Stood.Seq > 0 {
-			s.keepsRead()
-		}
+		rows = rows || cp.At.Seq > 0
 	}
+	s.keepsRead(rows)
 	return nil
 }
 
-// keepsRead sets [stateLog.readKept].
-func (s *stateLog) keepsRead() {
+// keepsRead sets [stateLog.readKept] where rows says so, or this node's own database as this process last read or wrote it:
+// what it says that this node had read of any log, or gave up.
+//
+// EACH BEAT ASKS IT BEFORE IT JUDGES A LOG, and by that database alone. It judges all of them at once, so set by one of them
+// it would answer another by which came first. And the rows that a beat judges are those of a swap, which say what the donor
+// had read.
+func (s *stateLog) keepsRead(rows bool) {
 	s.knowing.Lock()
 	defer s.knowing.Unlock()
-	s.readKept = true
+	s.readKept = s.readKept || rows
+	for _, own := range s.readTo {
+		s.readKept = s.readKept || own.Stood.Seq > 0 || own.GivenUp.Seq > 0
+	}
 }
 
 // furthestRead is how far this node had read domain's log, created at live, by row, which is what its row in the
@@ -501,7 +509,6 @@ func (s *stateLog) goesOnWithout(ctx context.Context, domain statelog.Domain, ru
 		return fmt.Errorf("%w. Nothing changed; re-run the reanchor", err)
 	}
 	s.setOwnRead(stream, own)
-	s.keepsRead()
 	s.setStoodIn(name, now)
 	runner.GivesUpRead()
 	read := "unknown"

@@ -51,6 +51,7 @@ type logBeat struct {
 
 // beatsOn is what this beat makes of each of held, in held's order, of which looks is what they said.
 func (s *stateLog) beatsOn(ctx context.Context, held []*runningLog, looks []logLook, by beatReading) []logBeat {
+	s.keepsRead(false)
 	found := make([]logBeat, len(held))
 	var all sync.WaitGroup
 	for i, running := range held {

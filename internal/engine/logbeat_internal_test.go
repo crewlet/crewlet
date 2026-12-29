@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,10 +15,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // NO LOG COSTS ANOTHER ITS TURN, in a beat or in the report. A log that says how it stands and answers no read of a
@@ -232,6 +235,103 @@ func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 		if at := row.Domains[name]; at.Asks == nil || !*at.Asks || at.Stood.Seq != read.Seq {
 			t.Errorf("this node's row says of %s %+v, want that it asks, and had read up to %d", name, at, read.Seq)
 		}
+	}
+}
+
+// WHAT ONE LOG IS ASKED NEVER HANGS ON WHETHER ANOTHER IS JUDGED BEFORE IT, since a beat judges them at once. The node came up
+// with nothing in either database, a row of its own that can't be read, and one log that nobody had written to yet. It read
+// another since, which came back from an older copy; it was evicted, and took rows from before the first log's first record.
+// Its own database says that it had read a log, so that row opens no question, WHICHEVER OF THE TWO THE BEAT JUDGES FIRST,
+// though what it had read is given up in that very beat.
+//
+// Mutations: settle what the node had read as a log gives it up, or not at all; go by what it didn't give up alone.
+func TestNoLogsQuestionHangsOnWhichIsJudgedFirst(t *testing.T) {
+	t.Parallel()
+	e, srv := engineWithRecords(t)
+	s := e.core.Load().log
+	holdHeartbeat(t, s) // The beats below are the only ones.
+	quietHeartbeat(s)
+	older, begun := s.Domain(worklet.Domain{}.Name()), s.Domain(iamdomain.Domain{}.Name())
+	appendEviction(t, older, "op-evict", s.nodeID)
+	waitApplied(t, older)
+	s.haltAppliers()
+
+	holdsNothing := func(running *runningLog) {
+		t.Helper()
+		if err := s.db.Replicated().Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `DELETE FROM statelog_cursor WHERE stream = ?`, running.spec.Name)
+			return err
+		}); err != nil {
+			t.Fatalf("take the rows of %s back to before its first record: %v", running.spec.Name, err)
+		}
+	}
+	at := older.runner.Stance()
+	read := coord.StoodIn{StreamCreatedAt: at.KeyedTo, Generation: at.At.Generation, Seq: at.At.Seq + 1000, StoredAt: at.StoredAt.Add(-time.Hour)}
+	readsOne := func() {
+		s.knowing.Lock()
+		defer s.knowing.Unlock()
+		s.stoodUnread, s.readKept = coord.ErrPositionsUnreadable, false
+		s.readTo = map[string]statelog.KnownRead{older.spec.Name: {By: statelog.WitnessNode, Stood: read}}
+	}
+	holdsNothing(begun)
+	for _, order := range [][2]*runningLog{{older, begun}, {begun, older}} {
+		first, second, judged := order[0], order[1], make(chan struct{})
+		readsOne()
+		s.replacesRows()
+		// The second waits for the record at its checkpoint, which a beat reads before it judges a log.
+		held := jsapitest.Hold(t, srv.NATS(), jsapitest.MsgGet(second.spec.Name), nats.Token(externaltest.Token))
+		go func() {
+			for {
+				read, err := held.Next(t.Context())
+				if err != nil {
+					return
+				}
+				select {
+				case <-judged:
+					_ = read.Pass()
+				case <-t.Context().Done():
+					return
+				}
+			}
+		}()
+		over := make(chan struct{})
+		go func() {
+			defer close(over)
+			s.publish(t.Context())
+		}()
+		waitUntil(t, beatTerm, "the beat to judge "+first.spec.Name, func() bool { return !first.unjudged.Load() })
+		if !second.unjudged.Load() {
+			t.Fatalf("%s is judged too, and was to wait for %s", second.spec.Name, first.spec.Name)
+		}
+		close(judged)
+		<-over
+		held.Release()
+		if own := s.ownRead(older.spec.Name); second.unjudged.Load() || own.GivenUp.Seq != read.Seq {
+			t.Fatalf("%s first: the other is unjudged: %v, and the node gave up %+v of %s, want the record at %d",
+				first.spec.Name, second.unjudged.Load(), own.GivenUp, older.spec.Name, read.Seq)
+		}
+		if lost, own := begun.runner.LostRead(), s.ownRead(begun.spec.Name); lost != nil || own.Unread != nil {
+			t.Errorf("%s first: the node asks about %+v on %s, and keeps %v; want nothing asked: its database says that it had read another log",
+				first.spec.Name, lost, begun.spec.Name, own.Unread)
+		}
+	}
+
+	// WHAT A LOG GIVES UP COUNTS FROM THE NEXT BEAT ON, also where the rows hold nothing of that log either.
+	holdsNothing(older)
+	readsOne()
+	if err := s.goesOnWithout(t.Context(), older.domain, older.runner, &statelog.HeldRecord{StreamCreatedAt: read.StreamCreatedAt,
+		Generation: read.Generation, Seq: read.Seq, StoredAt: read.StoredAt}, "the case gives it up"); err != nil {
+		t.Fatal(err)
+	}
+	opens := func() bool {
+		return slices.ContainsFunc(s.knownReads(begun.domain), func(known statelog.KnownRead) bool { return known.Unread != nil })
+	}
+	if !opens() {
+		t.Error("once a log gives up what was read of it, another that the same beat judges goes by that")
+	}
+	s.keepsRead(false)
+	if opens() {
+		t.Error("the next beat doesn't go by what the node had read of a log and gave up")
 	}
 }
 
