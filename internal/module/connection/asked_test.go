@@ -384,7 +384,7 @@ func TestAPassSaysThatTheProgramIsNotReady(t *testing.T) {
 	})
 	l := lookWith(t, ready, variables{"KEY": "k"}, nil, notReady)
 	_, err := l.Converge(t.Context(), l.pass)
-	if plain, ok := errors.AsType[*integration.Plain](err); !ok || plain.Says != "Acme Desk is still getting ready on this server." {
+	if plain, ok := errors.AsType[*integration.Plain](err); !ok || plain.Unreached || plain.Says != "Acme Desk is still getting ready on this server." {
 		t.Errorf("the pass says %#v", err)
 	}
 }
@@ -426,7 +426,7 @@ func TestAVendorOutOfReachIsToldInAPersonsWords(t *testing.T) {
 				}
 			}
 			_, err = l.Converge(t.Context(), l.pass)
-			if plain, ok := errors.AsType[*integration.Plain](err); !ok || plain.Says != want || !strings.Contains(plain.Error(), c.said) {
+			if plain, ok := errors.AsType[*integration.Plain](err); !ok || plain.Says != want || !plain.Unreached || !strings.Contains(plain.Error(), c.said) {
 				t.Errorf("the pass says %#v", err)
 			}
 		})

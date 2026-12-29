@@ -3096,6 +3096,14 @@ when another pass for the same third-party app is already running. That last
 one is a refusal rather than a queue on purpose: a retry should not paper over
 minting twice.
 
+**A pass that failed says what failed**, with the whole `run`: `502
+vendor_unreached` where the app gave no answer (`detail` says it: "Atlassian
+could not be reached: the connection failed. Try again."), `503
+module_not_ready` while a module's program is still getting ready, and `500
+pass_failed` for any other fault. One that writes adds a `hint`, that nothing it
+had already done is undone. A credential the app refused fails no pass: it is
+one of the findings.
+
 `POST /setup/integrations/{kind}/check` runs the **same pass with no sink**,
 which makes it read-only: every vendor gates its registration and minting on
 having somewhere to seal a credential, so a run without one reads and reports

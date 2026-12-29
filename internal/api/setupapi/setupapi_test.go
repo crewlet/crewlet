@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -2088,13 +2089,13 @@ func TestAFailedPassIsRecordedAsAFault(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	pass := &recordingPass{err: errors.New("the desk refused the credential")}
+	pass := &recordingPass{err: errors.New("the desk's program failed")}
 	status, _ := s.withPass(t, pass)
 	s.seedDesk(t)
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/provision", `{}`, nil)
-	if res.Code != http.StatusBadGateway {
-		t.Fatalf("status = %d, want 502: %s", res.Code, res.Body)
+	if res.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: %s", res.Code, res.Body)
 	}
 	state, ok := status.get("desk")
 	if !ok {
@@ -2109,6 +2110,42 @@ func TestAFailedPassIsRecordedAsAFault(t *testing.T) {
 	}
 	if len(state.Findings) != 0 {
 		t.Error("a failed pass kept findings it never observed")
+	}
+}
+
+// NO FAILED PASS SAYS THAT THE APP REFUSED: one nobody reached, a program still getting
+// ready and a fault of the engine's own are each answered as what they are, on a check and
+// on a pass that writes. Mutation: answer every fault as a refusal.
+func TestAFailedPassIsAnsweredAsWhatItWas(t *testing.T) {
+	t.Parallel()
+	const away = "Desk could not be reached: the connection failed."
+	for name, c := range map[string]struct {
+		err    error
+		status int
+		code   httpjson.Code
+		detail any
+	}{
+		"out of reach": {&integration.Plain{Says: away, Err: errors.New("dial tcp"), Unreached: true}, http.StatusBadGateway,
+			httpjson.CodeVendorUnreached, away + " Try again."},
+		"not ready": {&integration.Plain{Says: "Desk is still getting ready.", Err: &host.RunError{Reason: host.NotReady}}, http.StatusServiceUnavailable,
+			httpjson.CodeModuleNotReady, nil},
+		"the engine's own": {errors.New("the ledger is closed"), http.StatusInternalServerError, httpjson.CodePassFailed, nil},
+		"told plainly":     {&integration.Plain{Says: "Desk cannot be read.", Err: errors.New("no table")}, http.StatusInternalServerError, httpjson.CodePassFailed, nil},
+	} {
+		for _, route := range []string{"check", "provision"} {
+			t.Run(name+"/"+route, func(t *testing.T) {
+				t.Parallel()
+				s := newSurface(t)
+				s.seed(t)
+				s.withPass(t, &recordingPass{err: c.err})
+				s.seedDesk(t)
+				res := s.do(t, http.MethodPost, "/setup/integrations/desk/"+route, `{}`, nil)
+				body := decode(t, res)
+				if res.Code != c.status || body["error"] != string(c.code) || body["detail"] != c.detail {
+					t.Errorf("it is answered %d: %s, want %d %s saying %v", res.Code, res.Body, c.status, c.code, c.detail)
+				}
+			})
+		}
 	}
 }
 
