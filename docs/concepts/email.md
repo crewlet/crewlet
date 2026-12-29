@@ -333,7 +333,7 @@ The agent is told once, and may write another email. A notice that is wrong or f
 
 **A shut door holds up nothing that was taken**, unless [the work itself isn't safe](#a-servers-tests) on that server.
 
-The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
+The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit, or fails here each time. Where no server works on emails, it says which test keeps them from it. What waits for a paused agent, for its next try or for a slow receiver is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
 
 ## Email budgets
 

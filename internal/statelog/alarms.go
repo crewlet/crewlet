@@ -673,12 +673,14 @@ type Reading struct {
 	EmailHiddenWhy string
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
-	// though it takes what comes in, in whole sentences, and empty where it
-	// sends. EmailLateStep is the step that an email has waited longest for of
-	// those that this server could take: "agents", "checks" or "deliveries".
+	// though it works on them, in whole sentences, and empty where it sends.
+	// EmailLateStep is the step that an email has waited longest for of those
+	// that this server could take: "agents", "checks" or "deliveries".
 	// EmailLateFor is how long, EmailLateCount how many wait for that step and
 	// EmailLateWhy what keeps the server from it, empty where it knows nothing.
-	// All of them are zero on a node that is no mail server at work.
+	// Where no server works on emails, the mail servers that are meant to say
+	// what is late, and which of their tests keeps them from it. All of them
+	// are zero on every other node.
 	EmailHeldBack               string
 	EmailLateStep, EmailLateWhy string
 	EmailLateFor                time.Duration
@@ -2117,9 +2119,9 @@ var table = []rule{
 			return fmt.Sprintf("%d email(s) of the company wait %s, the first of them for %s. %s",
 				r.EmailLateCount, step, spoken(r.EmailLateFor), why), r.EmailLateFor > EmailLateAlarm
 		},
-		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended, and " +
-			"whoever has no answer a day after they wrote gets a fixed sentence, as soon as one of the " +
-			"company's mail servers may send. A server whose address or DNS " +
+		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended. An " +
+			"answer that a check has let leave then goes, however long it had to wait, and whoever has " +
+			"none a day after they wrote gets a fixed sentence. A server whose address or DNS " +
 			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
 			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
 			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +

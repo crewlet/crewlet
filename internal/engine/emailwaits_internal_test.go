@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/email/mailout"
@@ -61,7 +62,7 @@ func (s *mailLoop) waiting() map[string]float64 {
 // another to the same domain, and whatever waited while email was off.
 //
 // Mutation: count from when an email was due, count what the lane leaves out, keep what waited
-// over a stop, or say that a server whose door is shut holds back its emails.
+// over a stop, or say that a server that works on no emails holds them back.
 func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -161,10 +162,96 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 			t.Errorf("with a changed address: %q", detail)
 		}
 		if _, detail := w.starts("node-b").reads(); detail != "" {
-			t.Errorf("a server whose door has never been open says of its emails: %q", detail)
+			t.Errorf("a server that the name has never led to says of its emails: %q", detail)
 		}
 		stopEmailOf(t, w.fleet)
 		nothing("on a server whose address changed, while email is off")
+	})
+}
+
+// WHAT STANDS STILL BEHIND A SHUT DOOR IS HEARD AS BEHIND AN OPEN ONE: a way out that is shut at once, and
+// after half an hour what waits for a model that can't be asked, though that very model keeps the door shut
+// and nobody else says a word of the emails that were taken before.
+//
+// Mutation: say either behind an open door alone.
+func TestAnOperatorHearsWhatHoldsEmailUpBehindAShutDoor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		model, out := &scriptedTest{answer: coord.MailNo}, &scriptedTest{answer: coord.MailNo}
+		w := wayOutOf(t)
+		s := w.starts("node-a", func(e *Engine) {
+			asked, leaves := model.test(emailModelTest, true, false), out.test(emailOutTest, true, false)
+			leaves.sends, leaves.out = true, true
+			e.email.tests = append(e.email.tests, asked, leaves)
+			e.email.workers = append(e.email.workers, e.emailAsker(asked), e.emailAsker(leaves))
+		})
+		w.toDana("client-1.example")
+		w.sleeps(time.Second)
+		if _, detail := s.reads(); detail != "this mail server sends none of the agents' emails. as told" || s.e.emailDoorOpen() {
+			t.Errorf("with its way out shut an operator hears %q, and the door is open: %t", detail, s.e.emailDoorOpen())
+		}
+		out.says(coord.MailYes)
+		w.sleeps(29 * time.Minute)
+		if _, detail := s.reads(); detail != "" {
+			t.Errorf("after less than half an hour without a model: %s", detail)
+		}
+		w.sleeps(3 * time.Minute)
+		if _, detail := s.reads(); !strings.HasPrefix(detail, "1 email(s) of the company wait for the check that lets them leave, the first of them for 31m") ||
+			!strings.HasSuffix(detail, " as told") {
+			t.Errorf("after half an hour without a model an operator hears %q", detail)
+		}
+	})
+}
+
+// WHERE NO SERVER WORKS ON EMAILS ONE THAT SHOULD SAYS THAT THEY WAIT, and what keeps it from them. It is
+// silent beside a server that works, which says itself what waits there, and where the name of email leads
+// to another one, which says this of itself. What it said stands while the others can't be read.
+//
+// Mutation: say it beside a server at work, or though another one is meant to; fall silent or begin anew
+// where the others can't be read.
+func TestWhatNoServerWorksOnIsHeard(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		boxes, address := &scriptedTest{answer: coord.MailNo}, &scriptedTest{answer: coord.MailYes}
+		others := &flakyLeases{}
+		s := serverOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", boxes, func(e *Engine) []emailWorker {
+			leads := address.test(emailAddressTest, true, false)
+			leads.where = emailWhereServer
+			e.email.tests = append(e.email.tests, leads)
+			others.Backend, e.backends.Coord = e.backends.Coord, others
+			return e.emailWorkers()
+		})
+		s.takes(email.WhoPerson, "maya")
+		// hears lets minutes pass, beside another server where there is one, and holds what an operator hears of
+		// the email to for how long it has waited, "" for silence.
+		hears := func(what string, minutes int, other *coord.MailStatus, long string) {
+			t.Helper()
+			for range 2 * minutes {
+				if other != nil {
+					fleetOf(t, s.e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: other}})
+				}
+				time.Sleep(emailEvery / 2)
+			}
+			want := ""
+			if long != "" {
+				want = "1 email(s) of the company wait to be handed to their agents, the first of them for " + long + ". as told"
+			}
+			if _, detail := s.reads(); detail != want {
+				t.Errorf("%s an operator hears %q, want %q", what, detail, want)
+			}
+		}
+		hears("after less than half an hour", 30, nil, "")
+		hears("after half an hour", 2, nil, "31m")
+		others.fail.Store(true)
+		hears("while the others can't be read", 5, nil, "31m")
+		others.fail.Store(false)
+		hears("once they can be", 1, nil, "37m")
+		hears("beside a server that works", 2, &coord.MailStatus{Carries: 1, State: coord.MailShut, Works: true}, "")
+		hears("half an hour after that one was seen last", 34, nil, "33m")
+		address.says(coord.MailNo)
+		hears("beside a server that the name leads to", 2, &coord.MailStatus{Carries: 1, State: coord.MailShut,
+			Tests: []coord.MailTest{{Name: emailAddressTest, Answer: coord.MailYes}}}, "")
+		hears("with no server that it leads to", 34, nil, "33m")
 	})
 }
 

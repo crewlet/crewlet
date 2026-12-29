@@ -160,8 +160,7 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	}
 	// A SERVER THAT THE NAME DOESN'T LEAD TO opens no email and is asked nothing of its lock, so no trial
 	// would ever end what stood there.
-	elsewhere := emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo
-	if elsewhere {
+	if emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo {
 		told.gotPast("")
 	}
 	told.mu.Lock()
@@ -182,16 +181,22 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	case !e.mailServer():
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
-	case elsewhere && others.meant: // It says it itself, and nobody meant this one to take email.
+	case others.sayFor(own): // Nobody meant this one to take email.
 	default:
 		out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(emailKeptOutBy(own))
 	}
 }
 
 // mailPeers is how the company's email stands on the other live nodes: whether one of them can be a mail
-// server, whether one takes email, and whether one is there that the name leads to, which says itself
-// what keeps it from it.
-type mailPeers struct{ there, take, meant bool }
+// server, whether one takes email, whether one works on what was taken, and whether one is there that the
+// name leads to, which says itself what keeps it from either.
+type mailPeers struct{ there, take, work, meant bool }
+
+// sayFor is whether what keeps the company's email is theirs to say, and not that of this server, which
+// stands as own says: the name leads to one of them and not here.
+func (p mailPeers) sayFor(own *coord.MailStatus) bool {
+	return p.meant && emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo
+}
 
 func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
@@ -206,7 +211,7 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 		if r.Mail == nil || node == e.selfNode() {
 			continue
 		}
-		is.take = is.take || TakesEmail(r.Mail)
+		is.take, is.work = is.take || TakesEmail(r.Mail), is.work || r.Mail.Works
 		is.meant = is.meant || r.Mail.State != coord.MailOff && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
 	}
 	return is, nil
@@ -241,8 +246,19 @@ func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	})
 }
 
-// emailShutWhy is what keeps a server from taking email by its tests: what the first that says no found, or
-// where none does the first that can't tell, and how many more there are like it.
+// emailIdledBy is the tests of m, this server, that keep its loop from running: those that say whether it is
+// safe, and the address where the name doesn't lead here, since hardly anything else is asked then.
+func (e *Engine) emailIdledBy(m *coord.MailStatus) []coord.MailTest {
+	return slices.DeleteFunc(slices.Clone(m.Tests), func(t coord.MailTest) bool {
+		if t.Name == emailAddressTest {
+			return t.Answer != coord.MailNo
+		}
+		return !slices.ContainsFunc(e.emailTests(), func(is emailTest) bool { return is.safe && is.name == t.Name })
+	})
+}
+
+// emailShutWhy is what keeps a server from it by its tests, from taking email or from working on it: what the
+// first that says no found, or where none does the first that can't tell, and how many more there are like it.
 func emailShutWhy(tests []coord.MailTest) string {
 	for _, answer := range []coord.MailAnswer{coord.MailNo, coord.MailCantTell} {
 		var said []string

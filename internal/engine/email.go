@@ -130,6 +130,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 		e.emailKeeper(),
 		e.emailDoorWorker(),
 		e.emailLoopWorker(e.emailLanes),
+		e.emailIdleWorker(e.emailLanes),
 		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
