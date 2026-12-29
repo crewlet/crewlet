@@ -580,8 +580,8 @@ describe("one conversation", () => {
     const texts = () => mail.of("email_message").map((a) => a.params.id);
     expect(texts()).toEqual([id(48), id(49), id(50)]);
     fireEvent.click(within(emails()[0]!).getByRole("button", { name: "Show what it says" }));
-    await waitFor(() => expect(texts()).toContain(id(46)));
-    expect(within(emails()[0]!).getByText(/we have paid invoice 2231 twice/)).toBeTruthy();
+    expect(await within(emails()[0]!).findByText(/we have paid invoice 2231 twice/)).toBeTruthy();
+    expect(texts()).toContain(id(46));
   });
 
   test("a long text is cut, and whole at a press", async () => {
