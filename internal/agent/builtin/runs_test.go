@@ -17,10 +17,10 @@ import (
 
 // sweepRuns is the runs around the sweep's run: one of the same requester
 // whose title carries the sweep's words, one of its seat for another requester,
-// and another seat's for another requester.
+// and another seat's for another requester, on an item so titled.
 type sweepRuns struct{}
 
-func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
+func (sweepRuns) Around(context.Context, *turnctx.Turn) ([]prompts.RunAround, error) {
 	return []prompts.RunAround{
 		{Turn: "0190f3a8-0000-7000-8000-0000000000b1", Seat: "agent-cto", OwnSeat: true, Stage: "running",
 			Item: "ENG-1", SameRequester: true, Conversation: "chatlet", Branch: "logout",
@@ -29,7 +29,8 @@ func (sweepRuns) Around(context.Context, string) ([]prompts.RunAround, error) {
 		{Turn: "0190f3a8-0000-7000-8000-0000000000b2", Seat: "agent-cto", OwnSeat: true, Stage: "running",
 			Item: "ENG-2", ForKind: "seat", For: "bob", Label: provenance.ExecutorSession("agent-cto")},
 		{Turn: "0190f3a8-0000-7000-8000-0000000000b3", Seat: "agent-qa", Stage: "running", Item: "ENG-1",
-			Title: "qa's plan", Conversation: "chatlet", Branch: "plan", ForKind: "seat", For: "bob"},
+			ItemTitle: sweepWords, Relation: prompts.RelationSameTopLevelItem, Title: "qa's plan",
+			Conversation: "chatlet", Branch: "plan", ForKind: "seat", For: "bob"},
 	}, nil
 }
 
@@ -112,7 +113,7 @@ func TestListRunsHandsATitleOverInTheFenceOfWhatItsTurnWasAsked(t *testing.T) {
 // else, with no title.
 type untitledRun struct{ sweepRuns }
 
-func (untitledRun) Around(context.Context, string) ([]prompts.RunAround, error) {
+func (untitledRun) Around(context.Context, *turnctx.Turn) ([]prompts.RunAround, error) {
 	return []prompts.RunAround{{Turn: "0190f3a8-0000-7000-8000-0000000000b2", Seat: "agent-cto", OwnSeat: true,
 		Stage: "launching", ForKind: "seat", For: "bob", Label: provenance.ExecutorSession("agent-cto")}}, nil
 }
