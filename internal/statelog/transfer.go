@@ -296,6 +296,12 @@ type DonorDeps struct {
 	// to donate: a function, because the newest artefact changes under it.
 	Newest func() (Manifest, bool)
 
+	// Left reports an artefact that a log no longer goes on from ([StandingOfCopy]), which
+	// is declined: no joiner could use it, and the next one may be on its way. ASKED AT EVERY
+	// ASK, since a verdict that is kept outlives a restore; it answers false where a log can't
+	// be read, well inside [OfferWindow]. Nil is never.
+	Left func(context.Context, Manifest) bool
+
 	// Path answers where an artefact's bytes are, given its manifest.
 	Path func(Manifest) string
 
@@ -426,8 +432,12 @@ func (d *Donor) Serve(ctx context.Context) error {
 	closed := nc.StatusChanged(nats.CLOSED)
 	defer nc.RemoveStatusListener(closed)
 
+	// EACH ASK BY ITSELF: a subscription hands over one message at a time, and joiners that
+	// ask together would each wait out the logs of those before it ([DonorDeps.Left]).
+	answering, stopAnswering := context.WithCancel(ctx)
+	defer stopAnswering()
 	offers, err := nc.Subscribe(SubjectOffer, func(msg *nats.Msg) {
-		d.answerOffer(ctx, msg)
+		go d.answerOffer(answering, msg)
 	})
 	if err != nil {
 		return fmt.Errorf("statelog: listen for offer requests: %w", err)
@@ -532,7 +542,7 @@ func (d *Donor) confirmListening(ctx context.Context, nc *nats.Conn) error {
 func (d *Donor) Serving() bool { return d.serving.Load() }
 
 // answerOffer replies with this node's artefact, or with a decline when it
-// holds none.
+// holds none, or one that a log no longer goes on from.
 //
 // A DECLINE RATHER THAN SILENCE: a joiner that knows whom to expect stops once
 // each has answered ([CollectOffers]), and silence looks like a donor that has
@@ -545,7 +555,7 @@ func (d *Donor) Serving() bool { return d.serving.Load() }
 // to judge ([Offer.Usable]), and so is a question nobody here could answer.
 func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 	answer := Offer{Donor: d.deps.NodeID}
-	if m, ok := d.deps.Newest(); ok {
+	if m, ok := d.deps.Newest(); ok && (d.deps.Left == nil || !d.deps.Left(ctx, m)) {
 		answer.Manifest, answer.Fetch = m, d.FetchSubject()
 		var req OfferRequest
 		err := json.Unmarshal(msg.Data, &req)
@@ -567,6 +577,9 @@ func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 		d.log.WarnContext(ctx, "statelog_snapshot_offer_failed",
 			"node", d.deps.NodeID, "error", err.Error())
 		return
+	}
+	if ctx.Err() != nil {
+		return // the donor has ended, and its connection with it
 	}
 	if err := msg.Respond(body); err != nil {
 		d.log.WarnContext(ctx, "statelog_snapshot_offer_failed",

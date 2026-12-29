@@ -322,6 +322,10 @@ type SnapshotDeps struct {
 	// ([DonorDeps.Short]), which is then too old whatever its age. Nil is never.
 	Asked func(newest Manifest) bool
 
+	// Left reports that a log no longer goes on from the newest local snapshot, which is then
+	// too old whatever its age ([DonorDeps.Left]). Nil is never.
+	Left func(ctx context.Context, newest Manifest) bool
+
 	// Logger is where this writes. Nil is the package's own component
 	// logger, never silence (see loggerOr).
 	Logger *slog.Logger
@@ -687,11 +691,13 @@ func (s *Snapshotter) gate(ctx context.Context) (map[string]Health, error) {
 	}
 	// Recent means adoptable, not merely young ([Snapshotter.current]): once
 	// a reanchor or adoption moved a domain's generation, or the taking build
-	// ran a domain fewer, no joiner can use the artefact, and the interval
-	// would keep it the node's only one.
+	// ran a domain fewer, or a log was restored from before it, no joiner can
+	// use the artefact, and the interval would keep it the node's only one.
 	if found && s.now().Sub(newest.TakenAt) < s.deps.Interval {
 		asked := s.deps.Asked != nil && s.deps.Asked(newest)
-		if s.current(newest, stood) && !asked {
+		current := s.current(newest, stood)
+		left := current && !asked && s.deps.Left != nil && s.deps.Left(ctx, newest)
+		if current && !asked && !left {
 			return nil, &ErrSkipped{Reason: SkipRecent, Detail: fmt.Sprintf(
 				"the newest local snapshot is %s old, inside the %s interval, and "+
 					"names every domain at the generation this node stands at",
@@ -699,12 +705,12 @@ func (s *Snapshotter) gate(ctx context.Context) (map[string]Health, error) {
 		}
 		covers := slices.Sorted(maps.Keys(newest.Domains))
 		s.log.Info("statelog_snapshot_recent_but_short",
-			"taken_at", newest.TakenAt, "covers", covers, "asked_for", asked,
+			"taken_at", newest.TakenAt, "covers", covers, "asked_for", asked, "left_by_its_log", left,
 			"missing", missingFrom(covers, s.domainNames()),
 			"detail", "taking a complete one now rather than waiting out the "+
 				"interval: an artefact that names no position for a domain this "+
-				"node runs, or names one at a generation it has since left, is "+
-				"refused by every joiner, and one a peer asked for a newer than is "+
+				"node runs, or names one at a generation it has since left or that "+
+				"its log doesn't go on from, is refused by every joiner, and one a peer asked for a newer than is "+
 				"refused by that peer")
 	}
 

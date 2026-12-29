@@ -906,7 +906,11 @@ func TestAFloorIsReadAcrossTheGenerationsOfOneStream(t *testing.T) {
 // transfer a log or a floor that does not answer refuses nothing; after it, it does. A floor
 // above the artefact's generation answered, and refuses before a byte is transferred.
 //
-// Mutation: file that floor under what could not be read.
+// PAST THE END OF ANOTHER LOG IT IS REFUSED TOO: the node would hold records the log doesn't,
+// and apply none that is written up to there. A donor holds its own artefact to the same.
+//
+// Mutations: file that floor under what could not be read; take an artefact past the end for one
+// nothing can be compared with; have a donor go by a log that doesn't answer, or by the usage log.
 func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -963,8 +967,34 @@ func TestAnArtefactIsHeldAgainstEveryLogByTheRecordAtItsCheckpoint(t *testing.T)
 		}
 	}
 
+	if stats, err = s.Domain(tracker).log.Stats(t.Context()); err != nil {
+		t.Fatalf("read the tracker's log: %v", err)
+	}
+	beyond := moved(tracker, func(at *statelog.DomainPosition) { at.Seq = stats.LastSeq + 1 })
+	for name, weigh := range map[string]func(context.Context, map[string]*jetstream.DomainLog,
+		statelog.Manifest) (map[string]statelog.Placement, error){"before": s.weighOffer, "after": s.stillUsable} {
+		if _, err := weigh(t.Context(), s.openLogs(), beyond); err == nil || !strings.Contains(err.Error(), "log ends at") {
+			t.Errorf("%s the transfer, an artefact past the end of the tracker's log answers %v, want a refusal", name, err)
+		}
+	}
+
 	unanswered, cancel := context.WithCancel(t.Context())
 	cancel()
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		m    statelog.Manifest
+		left bool
+	}{
+		"its own positions":                  {t.Context(), artefact, false},
+		"past the end of the tracker's log":  {t.Context(), beyond, true},
+		"another record on it":               {t.Context(), other, true},
+		"past the end of the usage log":      {t.Context(), past, false},
+		"past the end of one that is silent": {unanswered, beyond, false},
+	} {
+		if left := s.leftByItsLog(c.ctx, c.m); left != c.left {
+			t.Errorf("%s: a donor takes its artefact for one its log went on without: %v, want %v", name, left, c.left)
+		}
+	}
 	if _, err := s.weighOffer(unanswered, s.openLogs(), artefact); err != nil {
 		t.Errorf("before the transfer, logs that do not answer refuse the offer: %v", err)
 	}

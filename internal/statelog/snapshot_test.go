@@ -52,6 +52,9 @@ type snapHarness struct {
 	// copied is what happens to the health once a take has copied the rows, nil for nothing.
 	copied func(*statelog.Health)
 
+	// left is whether a log went on without the newest snapshot, nil for never.
+	left func(statelog.Manifest) bool
+
 	// asked is whether a peer needs more than the newest snapshot, nil for nobody.
 	asked func(newest statelog.Manifest) bool
 }
@@ -161,6 +164,7 @@ func (h *snapHarness) rebuildWith(interval time.Duration, domains ...statelog.Do
 		Recipients:    func(context.Context) (int, error) { return h.nodes - 1, nil },
 		Interval:      interval,
 		Asked:         func(newest statelog.Manifest) bool { return h.asked != nil && h.asked(newest) },
+		Left:          func(_ context.Context, newest statelog.Manifest) bool { return h.left != nil && h.left(newest) },
 		Now:           func() time.Time { return h.clock },
 	})
 	if err != nil {
@@ -446,6 +450,24 @@ func TestEverySnapshotPreconditionSaysWhyItSkipped(t *testing.T) {
 			}
 		})
 	}
+
+	// Mutation: go by its age and its generations alone.
+	t.Run("one was taken recently and its log went on without it", func(t *testing.T) {
+		t.Parallel()
+		h := newSnapHarness(t)
+		first, err := h.snap.Take(t.Context())
+		if err != nil {
+			t.Fatalf("the first take: %v", err)
+		}
+		h.clock = h.clock.Add(time.Minute)
+		h.left = func(newest statelog.Manifest) bool { return newest.Artifact == first.Artifact }
+		if second, err := h.snap.Take(t.Context()); err != nil || second.Artifact == first.Artifact {
+			t.Errorf("a snapshot no joiner can use anymore isn't replaced: %q (%v)", second.Artifact, err)
+		}
+		if _, err = h.snap.Take(t.Context()); err == nil {
+			t.Error("the one that replaced it is replaced as well")
+		}
+	})
 
 	// AND THE INTERVAL, which needs a snapshot to already exist.
 	t.Run("one was taken recently", func(t *testing.T) {

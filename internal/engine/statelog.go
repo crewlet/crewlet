@@ -3422,12 +3422,18 @@ func weighOnLog(ctx context.Context, domain statelog.Domain, l *jetstream.Domain
 	var out logWeighed
 	from, consumed := at.Seq, at.CheckpointStoredAt
 	if domain.ClaimsIdentity() {
-		diverged, readErr := statelog.CopyDiverged(ctx, l, at,
+		standing, readErr := statelog.StandingOfCopy(ctx, l, at,
 			statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, removed)
 		switch {
 		case readErr != nil:
 			return logWeighed{unread: readErr}
-		case diverged:
+		case standing == statelog.CopyPastEnd:
+			// A member of the log that lags looks the same for a moment, and the node's next ask
+			// finds it level.
+			return logWeighed{refused: fmt.Errorf("%s's log ends at %d and the artefact's rows at %d, so it was "+
+				"restored from an older copy since and adopting them would install records it does not have",
+				name, stats.LastSeq, at.Seq)}
+		case standing == statelog.CopyDiverged:
 			return logWeighed{refused: fmt.Errorf("%s's log holds another record at %d than the "+
 				"artefact's rows applied there, or held one until it was trimmed, so it was restored from an older copy since "+
 				"and adopting them would install a history it does not have", name, at.Seq)}
@@ -3668,12 +3674,6 @@ func (s *stateLog) registered() map[string]statelog.Registered {
 		if running == nil {
 			// A log this node does not run is one it cannot vouch for.
 			entry.Health = func() statelog.Health { return statelog.Health{} }
-			entry.Known = func() statelog.Health {
-				unjudged := running.unjudged.Load() // first, for [stateLog.observeWith]'s reason
-				known := running.runner.KnownHealth()
-				known.Unjudged = unjudged
-				return known
-			}
 			out[name] = entry
 			continue
 		}
@@ -3694,6 +3694,12 @@ func (s *stateLog) registered() map[string]statelog.Registered {
 				return statelog.Health{Unjudged: unjudged, ReadBefore: running.runner.LostRead() != nil}
 			}
 			return health
+		}
+		entry.Known = func() statelog.Health {
+			unjudged := running.unjudged.Load() // first, for [stateLog.observeWith]'s reason
+			known := running.runner.KnownHealth()
+			known.Unjudged = unjudged
+			return known
 		}
 		out[name] = entry
 	}
@@ -3833,6 +3839,13 @@ func (s *stateLog) donorDeps(root string, dial statelog.Dialer) statelog.DonorDe
 		NodeID: s.nodeID,
 		Dial:   dial,
 		Newest: func() (statelog.Manifest, bool) { return newestSnapshot(root) },
+		Left: func(ctx context.Context, m statelog.Manifest) bool {
+			left := s.leftByItsLog(ctx, m)
+			if left {
+				s.nudgeSnapshot()
+			}
+			return left
+		},
 		Path: func(m statelog.Manifest) string {
 			// The name the manifest carries, never re-derived: a second take
 			// could land on the previous pair's name ([statelog.Manifest.Artifact]).
@@ -3864,6 +3877,7 @@ func (e *Engine) snapshotterOf(s *stateLog, dir string, interval time.Duration) 
 		},
 		Interval: interval,
 		Asked:    s.wantsNewer,
+		Left:     s.leftByItsLog,
 	})
 }
 

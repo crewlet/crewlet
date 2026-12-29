@@ -103,6 +103,9 @@ type joinHarness struct {
 	holding map[string]statelog.AskedRecord
 	holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
 
+	// withheld has the donor decline each ask. It still streams its artefact to who fetches it.
+	withheld bool
+
 	// lost is the last record of each log that the joiner's rows applied and the log lost
 	// since, nil by default.
 	lost map[string]uint64
@@ -208,6 +211,7 @@ func newJoinHarnessFrom(t *testing.T, from joinDonor) *joinHarness {
 		Dial:   func(context.Context) (*nats.Conn, error) { return q.Conn(), nil },
 		Newest: func() (statelog.Manifest, bool) { return h.manifest, true },
 		Path:   func(statelog.Manifest) string { return h.snapPath },
+		Left:   func(context.Context, statelog.Manifest) bool { return h.withheld },
 		Holds: func(ctx context.Context, asked map[string]statelog.AskedRecord) (map[string]bool, error) {
 			if h.holds == nil {
 				return nil, nil

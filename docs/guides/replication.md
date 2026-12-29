@@ -425,6 +425,12 @@ the one it is offered to that again before the transfer and before the install. 
 peer whose rows cover them all takes a newer snapshot for it. Where none does, the
 node keeps its rows and logs which records keep it (`statelog_adoption_undecided`).
 
+Nor does one take **a copy that a log doesn't go on from**. A log restored from an older
+copy can end below the place a snapshot from before that names, or hold another record
+there. The donor doesn't offer it, and the node refuses it before the transfer and
+before the install. It asks again: a member of the log that lags looks the same for a
+moment.
+
 Every data node runs every state-log domain whatever its other roles, so a
 donor's artefact covers everything the recipient applies and is installed whole:
 
