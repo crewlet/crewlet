@@ -147,6 +147,9 @@ func TestAScheduledBackupLeavesWhatTheDiskAlarmAsksFor(t *testing.T) {
 	if room, err := s.Room(root); err != nil || room != want {
 		t.Errorf("the disk weighs %+v (%v), want %+v", room, err, want)
 	}
+	if wants, err := s.Wants(root); err != nil || wants != short.Needs {
+		t.Errorf("the next one is said to want %d (%v), and is refused for %d", wants, err, short.Needs)
+	}
 	if _, err := s.Take(t.Context(), filepath.Join(root, "b")); err != nil {
 		t.Errorf("a backup somebody asked for was held to the schedule's room: %v", err)
 	}
@@ -211,7 +214,8 @@ func TestAScheduledBackupLeavesANewBoxItsRoom(t *testing.T) {
 // nothing.
 //
 // Mutation: count a stream at what it stores and the first backup is refused;
-// ignore the last one's manifest and the second runs without the room.
+// ignore the last one's manifest and the second runs without the room, or is said to want
+// less than it is refused for.
 func TestAStreamIsWeighedAsItsLastSnapshotShrank(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -251,6 +255,9 @@ func TestAStreamIsWeighedAsItsLastSnapshotShrank(t *testing.T) {
 	free = filesOf(t, db) + all - 1
 	if short := refusedFor(t, s, filepath.Join(root, "second")); short.Needs != free+1 {
 		t.Errorf("the second backup needs %d, want the files and the last snapshots: %d", short.Needs, free+1)
+	}
+	if wants, err := s.Wants(root); err != nil || wants != free+1 {
+		t.Errorf("it is said to want %d (%v), want %d", wants, err, free+1)
 	}
 	if err := js.DeleteStream(t.Context(), "CREWLET_GONE"); err != nil {
 		t.Fatal(err)
