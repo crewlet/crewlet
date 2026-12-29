@@ -417,8 +417,11 @@ type Source struct {
 // Body is what an email says. The book keeps it beside its row.
 type Body struct {
 	// Text is the copy the agent read of an email that came in, and the agent's own
-	// words in one that goes out.
+	// words in one that goes out, in the one form that everybody has them in ([mailtext.PlainText]).
 	Text string `untrusted:"fence"`
+	// Unseen is the signs that nobody sees which the agent had written among them and nothing needs, one
+	// behind the other ([mailtext.Unseen]). None of them leaves, and the check is told of all.
+	Unseen string `untrusted:"fence"`
 	// Order is who asked for an email that goes out, and for what. NONE OF IT IS AN OUTSIDER'S:
 	// what whoever asked only quoted or forwarded is in Forwarded, which its check compares the
 	// email with and never reads.
@@ -436,7 +439,7 @@ type Body struct {
 
 // Size is how many bytes b has, as room is kept for them.
 func (b Body) Size() int64 {
-	n := len(b.Text) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes) + len(b.Turn)
+	n := len(b.Text) + len(b.Unseen) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes) + len(b.Turn)
 	for _, s := range b.Sources {
 		n += len(s.Tool) + len(s.Text)
 	}
