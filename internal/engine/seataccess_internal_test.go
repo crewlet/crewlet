@@ -8,12 +8,9 @@ import (
 	"go/token"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -26,7 +23,7 @@ import (
 // tool with the credential its off revoked.
 func TestEveryFlushAfterASealOrAClearRebuilds(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	w := &reloadingWriter{}
 	e.UseConfigWriter(w)
 	armed := func() bool {
@@ -37,19 +34,19 @@ func TestEveryFlushAfterASealOrAClearRebuilds(t *testing.T) {
 
 	sink := &refreshingSink{TokenSink: &failingFlushSink{}, engine: e}
 	ctx := t.Context()
-	if err := sink.Record(ctx, "JIRA_AGENT_TOKEN", "value"); err != nil {
+	if err := sink.Record(ctx, "DESK_AGENT_TOKEN", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	_ = sink.Flush(ctx)
 	w.awaitReloads(t, 1)
-	if err := sink.Record(ctx, "GITLAB_TOKEN_SRE", "value"); err != nil {
+	if err := sink.Record(ctx, "DESK_TOKEN_SRE", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	_ = sink.Flush(ctx)
 	if !armed() {
 		t.Fatal("a second flush after a seal asked for no re-activation")
 	}
-	if err := sink.Forget(ctx, "GITLAB_TOKEN_SRE"); err != nil {
+	if err := sink.Forget(ctx, "DESK_TOKEN_SRE"); err != nil {
 		t.Fatalf("forget: %v", err)
 	}
 	if !sink.changed {
@@ -67,18 +64,15 @@ func TestWithSeatAccessKeepsTheCompanyAnswerWhereNoVendorIsRegistered(t *testing
 	t.Parallel()
 	e := &Engine{}
 	want := []integration.Finding{{Kind: integration.FindingIngressPending, Detail: "hooks pending"}}
-	got, err := e.withSeatAccess(t.Context(), integration.KindJira, setup.PassInput{},
+	got, err := e.withSeatAccess(t.Context(), "desk", setup.PassInput{},
 		func(context.Context, setup.PassInput) ([]integration.Finding, error) { return want, nil })
 	if err != nil || len(got) != 1 || got[0].Detail != "hooks pending" {
 		t.Fatalf("withSeatAccess = %+v, %v; want the company findings as they are", got, err)
 	}
 	boom := errors.New("vendor unreachable")
-	if _, err := e.withSeatAccess(t.Context(), integration.KindJira, setup.PassInput{},
+	if _, err := e.withSeatAccess(t.Context(), "desk", setup.PassInput{},
 		func(context.Context, setup.PassInput) ([]integration.Finding, error) { return nil, boom }); !errors.Is(err, boom) {
 		t.Fatalf("a company-level fault = %v, want it raised", err)
-	}
-	if _, err := e.seatAccessPlan(nil, integration.KindJira); !errors.Is(err, integration.ErrNotConfigured) {
-		t.Fatalf("seatAccessPlan with no vendor = %v, want ErrNotConfigured", err)
 	}
 }
 
@@ -96,12 +90,6 @@ func TestEveryAccessKindHasARegisteredVendor(t *testing.T) {
 		if got := vendor.Catalog().Kind; got != kind {
 			t.Errorf("the %s vendor's catalog names %s", kind, got)
 		}
-		for _, field := range vendor.Catalog().Credentials {
-			if !slices.Contains(config.SeatFields(string(kind)), field) {
-				t.Errorf("%s seals %s, which config.SeatFields does not list, so "+
-					"the document rules would not know it for a seat's own", kind, field)
-			}
-		}
 	}
 }
 
@@ -114,33 +102,31 @@ func TestEveryAccessKindHasARegisteredVendor(t *testing.T) {
 // written by two writers again.
 func TestAPassHasOneWriterOfASeatsCredential(t *testing.T) {
 	t.Parallel()
-	company := specCompany(t, provisioningDoc(true))
-	e := &Engine{backends: &Backends{Fleet: memory.NewFleet()}}
-	e.epoch.current.Store(company)
+	e := connectedEngine(t, atDesk(deskServer(t), "true"))
 	sink := newSealingTestSink()
 
 	mintsTheSeats := func(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-		return nil, in.Sink.Record(ctx, "ATLASSIAN_TOKEN_SWE", "minted-by-the-company-half")
+		return nil, in.Sink.Record(ctx, adasToken, "minted-by-the-company-half")
 	}
-	_, err := e.withSeatAccess(t.Context(), integration.KindAtlassian, setup.PassInput{Sink: sink}, mintsTheSeats)
-	if !errors.Is(err, errSeatCredentialOwned) || !strings.Contains(err.Error(), "swe") {
+	_, err := e.withSeatAccess(t.Context(), "desk", setup.PassInput{Sink: sink}, mintsTheSeats)
+	if !errors.Is(err, errSeatCredentialOwned) || !strings.Contains(err.Error(), "ada") {
 		t.Fatalf("withSeatAccess = %v, want the seat's own credential refused, naming the agent", err)
 	}
-	if v, ok, _ := sink.Value(t.Context(), "ATLASSIAN_TOKEN_SWE"); ok || v != "" {
+	if v, ok, _ := sink.Value(t.Context(), adasToken); ok || v != "" {
 		t.Fatal("the company half sealed the agent's credential")
 	}
 
-	guarded := e.seatCredentialGuard(integration.KindAtlassian, sink)
-	if err := guarded.Record(t.Context(), "JIRA_WEBHOOK_SECRET", "s3cret"); err != nil {
+	guarded := e.seatCredentialGuard("desk", sink)
+	if err := guarded.Record(t.Context(), "MODULE_DESK__SIGNING_SECRET", "s3cret"); err != nil {
 		t.Fatalf("a company credential was refused: %v", err)
 	}
-	if v, _, _ := sink.Value(t.Context(), "JIRA_WEBHOOK_SECRET"); v != "s3cret" {
+	if v, _, _ := sink.Value(t.Context(), "MODULE_DESK__SIGNING_SECRET"); v != "s3cret" {
 		t.Error("a company credential did not reach the sink")
 	}
-	if err := guarded.Forget(t.Context(), "ATLASSIAN_TOKEN_SWE"); !errors.Is(err, errSeatCredentialOwned) {
+	if err := guarded.Forget(t.Context(), adasToken); !errors.Is(err, errSeatCredentialOwned) {
 		t.Errorf("Forget of a seat's credential = %v, want it refused", err)
 	}
-	if got := e.seatCredentialGuard(integration.KindAtlassian, nil); got != nil {
+	if got := e.seatCredentialGuard("desk", nil); got != nil {
 		t.Errorf("a dry run's nil sink became %T, which reads as permission to write", got)
 	}
 }
@@ -211,53 +197,28 @@ func TestEveryAccessPassRunsThroughTheSeatAccessWrapper(t *testing.T) {
 	}
 }
 
-// AN INTEGRATION WHOSE CREDENTIALS ARE HANDED IN IS NEVER SYNCED AT THE VENDOR
-// (D4b): the sync opens no session, writes no ledger record, and says once that
-// the agents' accounts are managed outside Crewlet; the same company on a
-// deployment the engine provisions is synced. Jira without its Atlassian
-// organization is the case.
+// AN INTEGRATION SWITCHED OFF, OR NOT CONNECTED, IS NEVER SYNCED: the sync answers
+// that it is not configured without the ledger or the vendor, and the same company
+// with it on is synced.
 //
-// Mutation: drop the mode gate, and the first company's sync reaches the ledger and
-// the vendor.
-func TestAnExternalIntegrationIsNeverSyncedAtTheVendor(t *testing.T) {
+// Mutation: drop the check of the switch, and the first sync reaches the ledger.
+func TestAnIntegrationSwitchedOffIsNeverSynced(t *testing.T) {
 	t.Parallel()
-	handedIn := specCompany(t, `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_HOOK}"}
-roles:
-  - name: Builder
-    handle: builder
-    llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
-`)
-	// NO FLEET STORE: a sync that got past the gate would fail reading the
-	// ledger, which is how the test tells the two apart without a vendor.
-	managed := &Engine{}
-	managed.epoch.current.Store(handedIn)
-	report, err := managed.syncSeatAccess(t.Context(), integration.KindAtlassian, seatSync{})
-	if err != nil {
-		t.Fatalf("the sync of credentials handed in = %v, want it answered without the vendor", err)
+	// NO FLEET STORE: a sync that got past the switch fails reading the ledger, which
+	// is how the test tells the two apart without a vendor.
+	synced := func(doc string, kind integration.Kind) error {
+		e := &Engine{}
+		e.epoch.current.Store(specCompany(t, doc))
+		_, err := e.syncSeatAccess(t.Context(), kind, seatSync{})
+		return err
 	}
-	if len(report.Findings) != 1 || report.Findings[0].Kind != integration.FindingCoveragePartial ||
-		!strings.Contains(report.Findings[0].Title, "managed outside Crewlet") || len(report.Records) != 0 {
-		t.Fatalf("report = %+v, want the one managed-outside finding and no record", report)
+	if err := synced(strings.Replace(sshPassDoc, "enabled: true", "enabled: false", 1), integration.KindSSH); !errors.Is(err, integration.ErrNotConfigured) {
+		t.Errorf("the sync of an integration switched off = %v, want it not configured", err)
 	}
-	written := &Engine{}
-	written.epoch.current.Store(specCompany(t, sshPassDoc))
-	if _, err := written.syncSeatAccess(t.Context(), integration.KindSSH, seatSync{}); err == nil ||
-		errors.Is(err, integration.ErrNotConfigured) {
-		t.Fatalf("the sync of a company the engine provisions = %v, want it to reach the ledger", err)
+	if err := synced(sshPassDoc, "desk"); !errors.Is(err, integration.ErrNotConfigured) {
+		t.Errorf("an unconnected integration's sync = %v, want it not configured", err)
 	}
-	// AN INTEGRATION THE COMPANY DOES NOT CONNECT is not configured, and
-	// says nothing.
-	if _, err := managed.syncSeatAccess(t.Context(), integration.KindSSH, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
-		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
+	if err := synced(sshPassDoc, integration.KindSSH); err == nil || errors.Is(err, integration.ErrNotConfigured) {
+		t.Errorf("the sync of an integration that is on = %v, want it to reach the ledger", err)
 	}
 }

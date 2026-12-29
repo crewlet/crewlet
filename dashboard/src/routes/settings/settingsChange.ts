@@ -6,7 +6,7 @@
 import type { ChangeGroup, ChangeListRow } from "@crewlethq/ui";
 import { useEffect, useState } from "react";
 import type { NodeSettingMove } from "~/contract/nodeSettings.ts";
-import { docsHref } from "~/lib/docsSite.ts";
+import { DOCS_PAGE, docsHref } from "~/lib/docsSite.ts";
 import { settingCard, settingLabel, settingWords } from "~/lib/nodeSettings.ts";
 import { useRest } from "~/lib/useRest.ts";
 import { RestError } from "~/protocol/index.ts";
@@ -84,7 +84,7 @@ export function useCheckedChange<T>({
 
 /** The setting that a line of the engine's starts with, and a page of the docs that one names. */
 const SETTING_FIRST = /^[a-z_]+(?:\.[a-z0-9_]+)+(?=[ :])/gm;
-const DOCS_PAGE = /\bdocs\/[\w/-]+\.md(?:#[\w-]+)?/g;
+const docsPage = new RegExp(DOCS_PAGE, "g");
 
 /**
  * Why a change isn't taken, each setting by its name on the page and a page of
@@ -94,7 +94,7 @@ export function refusedChange(err: unknown, lost?: string): Refused {
   const refused = refusedBy(err, lost);
   const words = refused.words
     .replace(SETTING_FIRST, (path) => settingLabel(path))
-    .replace(DOCS_PAGE, (page) => `[its page](${docsHref(page)})`);
+    .replace(docsPage, (page) => `[its page](${docsHref(page)})`);
   return { ...refused, words };
 }
 

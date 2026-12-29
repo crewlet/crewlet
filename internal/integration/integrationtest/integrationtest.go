@@ -15,7 +15,7 @@
 // memory backends elsewhere in this tree are certified by the same cases as
 // the real ones. The same argument applies here with more force: the thing
 // being certified is not a data structure but a promise about what a pass
-// does to somebody's Jira site.
+// does to somebody's account.
 //
 // # What the suite can and cannot see
 //
@@ -35,8 +35,8 @@
 // the harness has to see it.
 //
 // It is also NARROWER than "a non-GET request", and getting that wrong pushes
-// in the dangerous direction. Some vendors model a listing as a POST —
-// Atlassian's workspace discovery is one — so a counter keyed on HTTP method
+// in the dangerous direction. Some vendors model a listing as a POST, so a
+// counter keyed on HTTP method
 // makes the clause impossible to satisfy, and a clause that cannot be
 // satisfied is one somebody eventually weakens. Count by ROUTE, and say in the
 // harness which routes those are and why.

@@ -16,7 +16,7 @@
 import type { Vendor } from "@crewlethq/icons";
 import { safeHref } from "@crewlethq/ui";
 import type { LinkForm, LinkHost } from "~/contract/integrations.ts";
-import { addressOf, segments } from "./addressPath.ts";
+import { addressOf, segments, under } from "./addressPath.ts";
 import { linkSegment } from "./segment.ts";
 
 /**
@@ -54,7 +54,11 @@ const PUBLIC_GITHUB: CodeHost = {
     ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
     ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
     ["{owner}/{name}", "{repository}"],
-  ].map(([path, shown]) => ({ address: `https://github.com/${path}`, shown: shown! })),
+  ].map(([path, shown]) => ({
+    address: `https://github.com/${path}`,
+    shown: shown!,
+    change: path!.includes("/pull/"),
+  })),
 };
 
 /** The hosts anybody may read, which a company need not have connected. */
@@ -67,11 +71,51 @@ function ofRepository({ address }: LinkForm): boolean {
 
 /** The code hosts among the company's apps, in the answer's order. */
 export function codeHosts(hosts: readonly LinkHost[]): CodeHost[] {
-  return hosts.flatMap(({ kind, url, owners = [], app }) => {
-    const forms = kind === "module" && app !== undefined ? app.forms.filter(ofRepository) : [];
+  return hosts.flatMap(({ url, owners = [], app }) => {
+    const forms = app?.forms.filter(ofRepository) ?? [];
     if (app === undefined || forms.length === 0) return [];
     return [{ app: { name: app.title, vendor: null, logo: app.logo }, url, forms, owners }];
   });
+}
+
+/**
+ * Whose `url` is rather than the app's at `root`, or null: another connection of
+ * the company's may stand deeper on the same host, a tracker at `/jira` beside the
+ * code at `/`, and `jira/projects` is no repository.
+ *
+ * THE DEEPEST THAT IT IS BELOW, by what each address of `others` begins with. That
+ * is less than where the app is (`/jira/browse`), so its first part under `root`
+ * is the other app's too, unless it is one of `owners`. Where none are named,
+ * nothing tells a folder from a group, and it stays the code host's.
+ */
+export function standsBelow(
+  url: URL,
+  root: string,
+  others: readonly LinkHost[],
+  owners: readonly string[] = [],
+): LinkHost | null {
+  const got = under(url, root);
+  const first = got?.[0]?.toLowerCase();
+  if (got === null || first === undefined) return null;
+  const folder = owners.length > 0 && !owners.some((owner) => owner.toLowerCase() === first);
+  let found: { host: LinkHost; depth: number } | null = null;
+  for (const host of others) {
+    for (const { address } of host.app.forms) {
+      const at = addressOf(beginning(address));
+      const below = at && under(at, root);
+      if (!below || below.length === 0) continue;
+      const whole = below.every((part, i) => part === got[i]);
+      const depth = whole ? below.length : folder && below[0]!.toLowerCase() === first ? 1 : 0;
+      if (depth > (found?.depth ?? 0)) found = { host, depth };
+    }
+  }
+  return found?.host ?? null;
+}
+
+/** What every address of a form begins with, before the first part that varies. */
+export function beginning(address: string): string {
+  const open = address.indexOf("{");
+  return open < 0 ? address : address.slice(0, open);
 }
 
 /** Whether the repository at `path` is under an owner the host names, in any case. */
@@ -151,6 +195,23 @@ function fit(want: readonly string[], path: readonly string[]): Omit<CodePage, "
       path: got.slice(whole, end).join("/"),
       id: shows < 0 ? null : got[end + shows - whole - 1]!,
     };
+  }
+  return null;
+}
+
+/**
+ * The change to a repository of the company's that `url` is a page of, as one name for all
+ * of its pages, or null for any other address: what a room previews.
+ *
+ * THE ENGINE READS IT AGAIN AND DECIDES (`codehost.Hosts.Change`). This keeps the rest off
+ * a message, which carries few links.
+ */
+export function changeAt(url: URL, hosts: readonly LinkHost[]): string | null {
+  for (const host of codeHosts(hosts)) {
+    if (url.protocol !== addressOf(host.url)?.protocol) continue;
+    const page = pageAt(host, url);
+    const { href } = page?.form.change ? drawnPage(host, page) : { href: null };
+    if (href !== null) return href;
   }
   return null;
 }

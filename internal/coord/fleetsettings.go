@@ -281,8 +281,8 @@ type FleetSettingsRecords interface {
 	// writing nothing, where another write moved it first.
 	SetFleetSettings(ctx context.Context, s FleetSettings) (FleetSettings, bool, error)
 
-	// WatchFleetSettings streams what the fleet is to have, the marker, then every write. The channel closes
-	// when ctx ends or the watch stops hearing the store.
+	// WatchFleetSettings streams what the fleet is to have, the marker, then the writes, of which a reader that is
+	// behind may be handed the last alone. The channel closes when ctx ends or the watch stops hearing the store.
 	WatchFleetSettings(ctx context.Context) (<-chan FleetSettingsUpdate, error)
 
 	// FleetSettingsState reads how far it has come, false where no node ever looked.

@@ -348,32 +348,38 @@ func TestARestoreIsRefusedOnANodeThatCannotTakeOneAlone(t *testing.T) {
 	}
 }
 
-// A BACKUP IS REFUSED ON A NODE WHOSE OBJECT STORE IS ANOTHER KIND: files that
-// ride the broker's bucket onto `s3`, and an `s3` backup's directory onto
-// `nats`; and a backup without streams onto a node with no external broker.
+// A BACKUP IS REFUSED ON A NODE THAT CANNOT TAKE ALL OF IT: files that ride the
+// broker's bucket onto `s3`, and onto the node's own broker, one server by
+// itself, a backup without streams or with streams of several copies. Another's
+// broker decides that itself, and files in a directory go wherever the node says.
 func TestABackupThatDoesNotFitTheNodeIsRefused(t *testing.T) {
 	t.Parallel()
-	nats, s3 := testBootstrap(t), testBootstrap(t)
+	nats, s3, external := testBootstrap(t), testBootstrap(t), testBootstrap(t)
 	s3.Store.Objects.Backend = config.ObjectBackendS3
-	streams := []backup.StreamArtifact{{Name: "OBJ_crewlet_files"}}
-	cases := map[string]struct {
-		b *config.Bootstrap
-		m backup.Manifest
+	external.Stream = config.Stream{Type: config.StreamNATS, URL: "nats://broker.example:4222"}
+	streams := func(copies int) []backup.StreamArtifact {
+		return []backup.StreamArtifact{{Name: "CREWLET_A", Config: json.RawMessage("{}"), State: json.RawMessage("{}")},
+			{Name: "OBJ_crewlet_files", Config: json.RawMessage(fmt.Sprintf(`{"num_replicas":%d}`, copies)), State: json.RawMessage("{}")}}
+	}
+	rides, apart := &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}, &backup.ObjectArtifact{Dir: "objects"}
+	for name, c := range map[string]struct {
+		b    *config.Bootstrap
+		m    backup.Manifest
+		want error
 	}{
-		"bucket files onto s3": {&s3, backup.Manifest{Streams: streams,
-			Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}},
-		"an s3 directory onto nats": {&nats, backup.Manifest{Streams: streams,
-			Objects: &backup.ObjectArtifact{Dir: "objects"}}},
-		"no streams onto an embedded broker": {&nats, backup.Manifest{}},
-	}
-	for name, c := range cases {
-		if err := fits(c.b, c.m); !errors.Is(err, ErrRestoreTarget) {
-			t.Errorf("%s = %v, want ErrRestoreTarget", name, err)
+		"bucket files onto s3":                     {&s3, backup.Manifest{Streams: streams(1), Objects: rides}, ErrRestoreTarget},
+		"bucket files onto nats":                   {&nats, backup.Manifest{Streams: streams(1), Objects: rides}, nil},
+		"an s3 directory onto s3":                  {&s3, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
+		"an s3 directory onto nats":                {&nats, backup.Manifest{Streams: streams(1), Objects: apart}, nil},
+		"no streams onto an embedded broker":       {&nats, backup.Manifest{}, ErrRestoreTarget},
+		"no streams onto an external one":          {&external, backup.Manifest{}, nil},
+		"three copies onto an embedded broker":     {&nats, backup.Manifest{Streams: streams(3)}, ErrRestoreTarget},
+		"three copies onto an external one":        {&external, backup.Manifest{Streams: streams(3)}, nil},
+		"an s3 directory onto an external cluster": {&external, backup.Manifest{Objects: apart}, nil},
+	} {
+		if err := fits(c.b, c.m); !errors.Is(err, c.want) {
+			t.Errorf("%s = %v, want %v", name, err, c.want)
 		}
-	}
-	if err := fits(&nats, backup.Manifest{Streams: streams,
-		Objects: &backup.ObjectArtifact{Stream: "OBJ_crewlet_files"}}); err != nil {
-		t.Errorf("bucket files onto nats = %v, want it to fit", err)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -284,7 +283,7 @@ func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 
 // outOfReach is a vendor that gave no answer, whose silence somebody told as said.
 func (c *Connection) outOfReach(no *call.Error, said string) setup.Verdict {
-	v := setup.Judge(setup.Failure{App: c.Module.Title, Err: &url.Error{Op: no.Method, URL: no.Address, Err: no.Err}}, "")
+	v := setup.Unanswered(c.Module.Title, no.Err)
 	v.Said = said
 	return v
 }
@@ -299,9 +298,9 @@ func (c *Connection) plainly(err error) error {
 	case no == nil:
 		return err
 	case errors.Is(no.Err, context.DeadlineExceeded):
-		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err}
+		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err, Unreached: true}
 	}
-	return &integration.Plain{Says: c.outOfReach(no, "").Summary, Err: err}
+	return &integration.Plain{Says: setup.Silence(c.Module.Title, no.Err), Err: err, Unreached: true}
 }
 
 // why is how a finding tells that a run came to nothing: that the vendor is out of reach, or

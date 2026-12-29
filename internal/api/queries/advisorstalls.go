@@ -169,12 +169,10 @@ func (s Sources) uncheckedMerges(ctx context.Context, now time.Time) ([]advisor.
 			if err != nil {
 				continue
 			}
-			change := mergeChange(subject)
-			repo, github, ok := advisor.ChangeRepo(change)
-			if !ok {
-				continue
+			if merge, ok := s.mergeOf(subject); ok {
+				merge.Request = v.Request
+				out = append(out, merge)
 			}
-			out = append(out, advisor.UncheckedMerge{Request: v.Request, Change: change, Repo: repo, GitHub: github})
 		}
 		if verdicts.Next == "" {
 			return out, nil
@@ -183,15 +181,25 @@ func (s Sources) uncheckedMerges(ctx context.Context, now time.Time) ([]advisor.
 	}
 }
 
-// mergeChange is the change a merge's subject names: "merge <change> at
-// <head> (<method>)", as the access log keeps it.
-func mergeChange(subject string) string {
+// mergeOf is the merge that a verdict's subject names (builtin.RequestSubject): of a Gitlet
+// change by its reference (web!42), or of one by its address at a code host of the company's.
+// False for any other, a host that is no longer connected among them, since nobody can be
+// led to the repository there.
+func (s Sources) mergeOf(subject string) (advisor.UncheckedMerge, bool) {
 	rest, ok := strings.CutPrefix(subject, "merge ")
 	if !ok {
-		return ""
+		return advisor.UncheckedMerge{}, false
 	}
-	change, _, _ := strings.Cut(rest, " at ")
-	return change
+	said, _, _ := strings.Cut(rest, " at ")
+	if said = strings.TrimSpace(said); strings.Contains(said, "://") {
+		if s.CodeChanges == nil {
+			return advisor.UncheckedMerge{}, false
+		}
+		c, ok := s.CodeChanges.Change(said)
+		return advisor.UncheckedMerge{Change: c.Address, Repo: c.Path, Host: c.Host, Page: c.RepositoryPage}, ok
+	}
+	name, _, found := strings.Cut(said, "!")
+	return advisor.UncheckedMerge{Change: said, Repo: name}, found && name != ""
 }
 
 // waitingWakes is each agent seat's wakes queued now, by handle, where its

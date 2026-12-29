@@ -28,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/backup"
@@ -526,6 +525,8 @@ type Engine struct {
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// filesSigned is what [Engine.signedUntil] stamped last.
+	filesSigned atomic.Pointer[signedStamp]
 	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
 	// the node keeps for one ([Engine.roomForQuestion]).
 	questionOnLine atomic.Bool
@@ -781,8 +782,8 @@ type Engine struct {
 	// reading. Monotonic like core.
 	native atomic.Pointer[native]
 
-	// remote is native on a node holding no data: which halves its seats'
-	// tools reach through the router. At most one of the two is set, on the
+	// remote is native on a node holding no data, whose seats' tools reach every
+	// service through the router. At most one of the two is set, on the
 	// same terms (remote.go).
 	remote atomic.Pointer[remoteNative]
 
@@ -1034,11 +1035,6 @@ type Engine struct {
 	mcpShared []mcpOutcome
 	mcpSeats  map[string][]mcpOutcome
 
-	// cloudIDs reads the cloud id of a Cloud site the company names by url,
-	// once per process, for the Forge route, the passes and setup. The
-	// integrations answer reads the passes' shared findings instead.
-	cloudIDs *atlassian.CloudIDs
-
 	// maintenance is the retention sweep for the short-horizon tables. On the
 	// engine like the sandbox machinery: a loop this process runs, which an
 	// apply would churn for nothing new to sweep.
@@ -1083,11 +1079,6 @@ type Engine struct {
 	// roster, every irreversible judgement against the active revision, and
 	// this node's lag). An apply is handed a document, not an epoch.
 	reconciler atomic.Pointer[Reconciler]
-
-	// rewired remembers what the last seat-identity retry resolved on each
-	// surface, so recovery is logged on the transition, not every pass
-	// ([rewireLog]).
-	rewired rewireLog
 
 	// retention is the state log's trim: the fleet singleton that decides how
 	// far each domain's log may be purged and publishes what it concluded. On
@@ -1311,7 +1302,7 @@ type Engine struct {
 	intakes intakeMemo
 	// receipts is where a running turn's take of a message is recorded on
 	// its receipt (wakereceipt.go); nil records through this node's chat
-	// writer ([Engine.chatHalves]).
+	// writer ([Engine.chatUsedOrNot]).
 	receipts receiptTaker
 	// codeSearchWire is this node's code search scatter envelopes, both
 	// halves, and codeSearchLocal the answerer its own searches go to where it
@@ -1991,7 +1982,6 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e := &Engine{
 		fleetTime: fleetTime,
 		mint:      mint,
-		cloudIDs:  atlassian.NewCloudIDs(atlassian.CloudIDOptions{}),
 		boot:      opts.Bootstrap,
 		environ:   environ,
 		refusals:  newRefusalLatch(),
@@ -2684,6 +2674,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// loop, as a forgotten publisher breaks the exclusion; it is the LAST thing
 	// in the constructor, so a later loop cannot start by accident.
 	if !e.mode.Publishes() {
+		// WHAT IT IS, IT SAYS IN EVERY MODE, beside its presence: whoever takes a
+		// server out, keeps fewer copies of the logs or moves the files waits for
+		// each node that runs to say so.
+		e.startStatusRecords(ctx)
 		log.InfoContext(ctx, "maintenance_mode_started",
 			"mode", e.mode, "node", nodeID, "incarnation", e.incarnation,
 			"detail", "the broker and the coordination estate are up and no "+
@@ -2819,14 +2813,14 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// service consumes: started after, changes committed in between would reach
 	// the record and wake nobody.
 	e.startNativeFeeds(ctx)
-	// Before notifications too: the Confluence parser hands it every page change
-	// it hears ([Engine.startSkillSync]).
+	// Before notifications too, which hand it every page change they hear
+	// ([Engine.startSkillSync]).
 	e.startSkillSync(ctx)
 	if err := e.startNotifications(ctx, e.Company()); err != nil {
 		return nil, fmt.Errorf("engine: %w", err)
 	}
-	// The source after them, because the Confluence source is read off the
-	// wiring startNotifications just built. This is the boot walk; an apply
+	// The source after them, because a connected knowledge base's source is read
+	// off the wiring startNotifications just built. This is the boot walk; an apply
 	// calls the same for every later epoch.
 	e.reconcileSkills(e.Company())
 

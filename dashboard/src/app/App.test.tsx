@@ -42,7 +42,7 @@ import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import type { ToolRow } from "~/contract/tools.ts";
-import { ADMIN_STATUS } from "~/routes/settings/mcp-tools/fixtures.ts";
+import { ADMIN_STATUS } from "~/routes/settings/mcp-tools/testkit.ts";
 
 class InertWebSocket {
   static CONNECTING = 0;
@@ -377,8 +377,8 @@ describe("routing", () => {
       ["chatlet", "88888888-8888-4888-8888-888888888888"],
       ["settings", "nodes", "node-a"],
       ["settings", "nodes", "node-a", "settings"],
-      ["company", "integrations", "atlassian"],
-      ["settings", "secrets", "JIRA_WEBHOOK_SECRET"],
+      ["company", "integrations", "desk"],
+      ["settings", "secrets", "DESK_WEBHOOK_SECRET"],
       ["settings", "config", "revisions", "77777777-7777-4777-8777-777777777777"],
     ];
     for (const path of routes) {

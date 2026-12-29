@@ -16,9 +16,8 @@ import (
 // (its index must agree that none is), AND CREATES NO CONSUMER.
 //
 // That is why [FleetStore.Floor] exists: the state-log write fence reads a
-// floor on every write at an expectation of zero, and a listing's ordered
-// consumer is, on a clustered broker, two metadata-group proposals a loaded
-// fleet answers late enough to refuse a page create. A tap on `$JS.API.>` sees every API request the read
+// floor on every write at an expectation of zero, and a listing is an index, a
+// consumer and a pass over every floor there is. A tap on `$JS.API.>` sees every API request the read
 // sends. The listing is the control: the tap must see a listing's consumer,
 // or a blind tap would pass a read that lists.
 func TestAFloorReadCreatesNoConsumer(t *testing.T) {

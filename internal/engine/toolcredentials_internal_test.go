@@ -6,12 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"log/slog"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -33,11 +29,10 @@ import (
 // an optional key leaves out, and what starts the server once the credential
 // is there.
 
-// mixedDoc provisions its agents' Atlassian accounts, and its seats' servers
-// (binaries that do not exist) mix what the pass mints with what nothing does:
-// the Atlassian site address is a variable nobody sets, and the CTO names one
-// token under two keys. Its servers' own env passes through, declared optional
-// as the guide does, a host setting no host here sets.
+// mixedDoc is a company whose seats' servers (binaries that do not exist) mix what an
+// integration issues with what nothing supplies: the cloud's address is a variable
+// nobody sets, and the CTO names one token under two keys. Its servers' own env
+// passes through, declared optional as the guide does, a host setting no host here sets.
 const mixedDoc = `
 name: Acme
 providers:
@@ -45,21 +40,14 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
-integrations:
-  atlassian:
-    org_id: "${ATLASSIAN_ORG_ID}"
-    api_key: "${ATLASSIAN_ORG_KEY}"
-  jira:
-    url: https://acme.atlassian.net
-    token: "${JIRA_ORG_TOKEN}"
 mcp_servers:
-  - name: atlassian
+  - name: cloud
     tools: {default: allow}
     shared: false
-    command: "/nonexistent/definitely-not-an-atlassian-server"
+    command: "/nonexistent/definitely-not-a-cloud-server"
     env:
       NPM_CONFIG_REGISTRY: "${HOST_SETTING_NOBODY_SETS}"
-      JIRA_URL: "${JIRA_SITE}"
+      CLOUD_URL: "${CLOUD_SITE}"
     optional_keys: [NPM_CONFIG_REGISTRY]
   - name: notes
     tools: {default: allow}
@@ -77,21 +65,15 @@ roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
     mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ATLASSIAN_EMAIL_CEO}"
-        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_CEO}"
+      cloud:
+        CLOUD_TOKEN: "${FAKECLOUD_TOKEN_CEO}"
   - name: CTO
     handle: cto
     llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
     mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ATLASSIAN_EMAIL_CTO}"
-        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_CTO}"
+      cloud:
+        CLOUD_TOKEN: "${FAKECLOUD_TOKEN_CTO}"
       tracker:
         SEAT_TOKEN: "${CTO_TRACKER_TOKEN}"
         OTHER_TOKEN: "${CTO_TRACKER_TOKEN}"
@@ -110,36 +92,47 @@ func configured(t *testing.T, c *Company, server string) *config.MCPServer {
 }
 
 // missingFor is what of the values one seat's child of a server is started
-// with resolves to nothing under env, judged as a pass judges it before
-// reading any integration.
-func missingFor(t *testing.T, c *Company, handle, server string, env *config.Resolver) *credentialMissing {
+// with resolves to nothing where secrets are what is set, judged as a pass judges it
+// before reading any integration.
+func missingFor(t *testing.T, c *Company, handle, server string, secrets config.MapSource) *credentialMissing {
 	t.Helper()
 	seat := c.Org.AgentSeatByHandle(handle)
+	env, mint := waitingFor(t, c, handle, secrets)
 	_, missing := resolveServer(configured(t, c, server), handle,
-		mcp.InstanceName(server, seat.Name), seat.MCPEnv[server], env, &seatMint{kinds: (&Engine{}).mintedFor(c, handle)})
+		mcp.InstanceName(server, seat.Name), seat.MCPEnv[server], env, mint)
 	return missing
 }
 
-// A BLOCK ONE OF WHOSE VARIABLES A PASS MINTS AND ANOTHER NOTHING DOES IS A
-// FAILURE, and its sentence promises no start: the access sync mints the CEO's
-// Atlassian address and token but never the site address, so a wait would never
-// end, behind a screen saying nothing is wrong.
-func TestABlockMixingAMintedAndAnUnsetVariableIsAFailureNotAWait(t *testing.T) {
+// waitingFor is what the seat with handle resolves its values by where secrets are what
+// is set, and its integration waits on a person's step.
+func waitingFor(t *testing.T, c *Company, handle string, secrets config.MapSource) (*config.Resolver, *seatMint) {
+	t.Helper()
+	e := waitingOn()
+	e.environ = secrets
+	env, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle(handle), toolTokenLife)
+	return env, &seatMint{kinds: e.mintedFor(c, handle), token: tokens}
+}
+
+// A BLOCK ONE OF WHOSE VARIABLES IS ISSUED AND ANOTHER NOBODY SETS IS A FAILURE,
+// and its sentence promises no start: the integration issues the CEO's token but
+// never the cloud's address, so a wait would never end, behind a screen saying
+// nothing is wrong.
+func TestABlockMixingAnIssuedAndAnUnsetVariableIsAFailureNotAWait(t *testing.T) {
 	t.Parallel()
 	c := specCompany(t, mixedDoc)
-	missing := missingFor(t, c, "ceo", "atlassian", config.NewResolver(config.MapSource{}))
+	missing := missingFor(t, c, "ceo", "cloud", config.MapSource{})
 	if missing == nil {
 		t.Fatal("nothing reported missing")
 	}
 	if missing.waiting() {
-		t.Errorf("a block with ${JIRA_SITE} unset reads as waiting: %s", missing.Error())
+		t.Errorf("a block with ${CLOUD_SITE} unset reads as waiting: %s", missing.Error())
 	}
 	sentence := missing.Error()
 	if strings.Contains(sentence, "starts once") {
 		t.Errorf("a failure's sentence promises a start: %s", sentence)
 	}
-	for _, said := range []string{"${JIRA_SITE} is not set", "nothing this engine runs mints it",
-		"waiting for the atlassian integration to mint ${ATLASSIAN_EMAIL_CEO} and ${ATLASSIAN_TOKEN_CEO}"} {
+	for _, said := range []string{"${CLOUD_SITE} is not set", "no integration issues it",
+		"waiting for the fakecloud integration to issue ${FAKECLOUD_TOKEN_CEO}"} {
 		if !strings.Contains(sentence, said) {
 			t.Errorf("the sentence %q does not say %q", sentence, said)
 		}
@@ -151,7 +144,7 @@ func TestABlockMixingAMintedAndAnUnsetVariableIsAFailureNotAWait(t *testing.T) {
 func TestOneVariableTwoKeysPointAtIsNamedOnce(t *testing.T) {
 	t.Parallel()
 	c := specCompany(t, mixedDoc)
-	missing := missingFor(t, c, "cto", "tracker", config.NewResolver(config.MapSource{}))
+	missing := missingFor(t, c, "cto", "tracker", config.MapSource{})
 	if missing == nil {
 		t.Fatal("nothing reported missing")
 	}
@@ -166,8 +159,8 @@ func TestAVariableSetToNothingIsToldFromOneSetNowhere(t *testing.T) {
 	t.Parallel()
 	c := specCompany(t, mixedDoc)
 	empty := missingFor(t, c, "cto", "tracker",
-		config.NewResolver(config.MapSource{"CTO_TRACKER_TOKEN": ""}))
-	unset := missingFor(t, c, "cto", "tracker", config.NewResolver(config.MapSource{}))
+		config.MapSource{"CTO_TRACKER_TOKEN": ""})
+	unset := missingFor(t, c, "cto", "tracker", config.MapSource{})
 	if empty == nil || unset == nil {
 		t.Fatalf("missing = %v, %v: want both reported", empty, unset)
 	}
@@ -180,7 +173,7 @@ func TestAVariableSetToNothingIsToldFromOneSetNowhere(t *testing.T) {
 		t.Errorf("a variable set nowhere reads %q, want it called unset and not empty", got)
 	}
 	if empty.waiting() || unset.waiting() {
-		t.Error("a variable nothing mints reads as waiting")
+		t.Error("a variable no integration issues reads as waiting")
 	}
 }
 
@@ -194,8 +187,7 @@ func TestADeclaredOptionalKeyThatDoesNotResolveIsLeftOutWhole(t *testing.T) {
 	t.Parallel()
 	c := specCompany(t, mixedDoc)
 	env := config.NewResolver(config.MapSource{
-		"ATLASSIAN_EMAIL_CEO": "agent-ceo@example.com", "ATLASSIAN_TOKEN_CEO": "ceo-minted",
-		"JIRA_SITE": "https://acme.example.com",
+		"FAKECLOUD_TOKEN_CEO": "ceo-token", "CLOUD_SITE": "https://acme.example.com",
 	})
 	specs, outcomes := seatSpecs(c, c.Org.AgentSeatByHandle("ceo"), env, nil)
 	if len(specs) != 1 || len(outcomes) != 0 {
@@ -205,7 +197,7 @@ func TestADeclaredOptionalKeyThatDoesNotResolveIsLeftOutWhole(t *testing.T) {
 	if got, present := specs[0].Env["NPM_CONFIG_REGISTRY"]; present {
 		t.Errorf("the optional host setting reached the child as %q, want it left out", got)
 	}
-	if specs[0].Env["JIRA_API_TOKEN"] != "ceo-minted" {
+	if specs[0].Env["CLOUD_TOKEN"] != "ceo-token" {
 		t.Errorf("the seat's own credential did not reach the child: %v", specs[0].Env)
 	}
 
@@ -291,7 +283,7 @@ roles:
 		}
 	}
 	if shared.waiting() {
-		t.Error("a shared server's unset key reads as waiting: no pass mints for nobody")
+		t.Error("a shared server's unset key reads as waiting: no integration issues for nobody")
 	}
 
 	specs, outcomes := seatSpecs(c, c.Org.AgentSeatByHandle("ceo"), env, nil)
@@ -364,79 +356,53 @@ func TestAHeaderIsOneHeaderWhicheverWayItIsSpelled(t *testing.T) {
 	}
 }
 
-// THE REMEDY OFFERS EACH VARIABLE WHAT CAN SUPPLY IT, OR LEAVE IT OUT. The
-// integration's provision command seals only what a seat's own block holds,
-// never a template's site address. The declaration that leaves a key out is
-// offered for the server's own settings, never a seat's block: that is the
-// seat's identity, and without it the child acts as nobody.
-func TestTheRemedyOffersEachVariableWhatCanSupplyItOrLeaveItOut(t *testing.T) {
+// ONLY A SERVER'S OWN SETTING IS OFFERED AS OPTIONAL, never a key of a seat's block:
+// that is the seat's identity, and without it the child acts as nobody.
+func TestOnlyAServersOwnSettingIsOfferedAsOptional(t *testing.T) {
 	t.Parallel()
-	server := &config.MCPServer{Name: "atlassian", Command: "mcp-atlassian",
-		Env: map[string]string{"JIRA_URL": "${JIRA_URL}"}}
-	nothing := config.NewResolver(config.MapSource{})
-	block := map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_CEO}"}
-
-	_, both := resolveServer(server, "ceo", "atlassian::CEO", block, nothing, nil)
-	if both == nil {
+	server := &config.MCPServer{Name: "cloud", Command: "cloud-mcp",
+		Env: map[string]string{"CLOUD_URL": "${CLOUD_URL}"}}
+	_, missing := resolveServer(server, "ceo", "cloud::CEO", map[string]string{"CLOUD_TOKEN": "${CEO_CLOUD_TOKEN}"},
+		config.NewResolver(config.MapSource{}), nil)
+	if missing == nil {
 		t.Fatal("nothing held back")
 	}
-	for _, said := range []string{
-		"seal them (crewlet secrets set, or for ${ATLASSIAN_TOKEN_CEO} the integration's provision command)",
-		"list JIRA_URL under mcp_servers.atlassian.optional_keys",
-	} {
-		if !strings.Contains(both.Error(), said) {
-			t.Errorf("%q does not say %q", both.Error(), said)
+	for _, said := range []string{"${CEO_CLOUD_TOKEN} and ${CLOUD_URL} are not set", "seal them (crewlet secrets set)",
+		"list CLOUD_URL under mcp_servers.cloud.optional_keys"} {
+		if !strings.Contains(missing.Error(), said) {
+			t.Errorf("%q does not say %q", missing.Error(), said)
 		}
 	}
-	if strings.Contains(both.Error(), "list JIRA_API_TOKEN") {
-		t.Errorf("the seat's own credential is offered as optional: %s", both.Error())
-	}
-
-	_, template := resolveServer(server, "ceo", "atlassian::CEO", nil, nothing, nil)
-	if template == nil || strings.Contains(template.Error(), "provision command") {
-		t.Errorf("a template's setting is offered the integration's provision command: %v", template)
-	}
-
-	_, seat := resolveServer(&config.MCPServer{Name: "atlassian", Command: "mcp-atlassian"}, "ceo", "atlassian::CEO", block, nothing, nil)
-	if seat == nil || !strings.Contains(seat.Error(),
-		"seal it (crewlet secrets set, or the integration's provision command)") {
-		t.Errorf("a seat's own credential is not offered the provision command: %v", seat)
+	if strings.Contains(missing.Error(), "list CLOUD_TOKEN") {
+		t.Errorf("the seat's own credential is offered as optional: %s", missing.Error())
 	}
 }
 
-// A KEY A PASS MINTS FOR THE SEAT IS WAITED FOR, WHATEVER ITS DECLARATION:
-// `optional_keys` is for a value nothing will supply, and a token the Atlassian
-// pass is about to mint, left out, starts the child acting as nobody until the
-// seal. A value nothing mints under the same declared key is still left out.
-func TestAKeyAPassMintsIsWaitedForWhateverItsDeclaration(t *testing.T) {
+// A KEY AN INTEGRATION ISSUES THE SEAT IS WAITED FOR, WHATEVER ITS DECLARATION:
+// `optional_keys` is for a value nothing will supply, and a token about to be
+// issued, left out, starts the child acting as nobody until then. A value no
+// integration issues under the same declared key is still left out.
+func TestAKeyAnIntegrationIssuesIsWaitedForWhateverItsDeclaration(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, provisioningDoc(true)+`
-mcp_servers:
-  - name: atlassian
-    tools: {default: allow}
-    shared: false
-    command: "/nonexistent/definitely-not-a-tracker"
-    optional_keys: [JIRA_USERNAME, JIRA_API_TOKEN]
-`)
-	e := &Engine{}
+	c := specCompany(t, strings.Replace(issuedDoc, "    shared: false\n", "    shared: false\n    optional_keys: [CLOUD_TOKEN]\n", 1))
 	seat := c.Org.AgentSeatByHandle("swe")
-	nothing := config.NewResolver(config.MapSource{})
+	env, mint := waitingFor(t, c, "swe", config.MapSource{})
 
-	specs, held := seatSpecs(c, seat, nothing, &seatMint{kinds: e.mintedFor(c, "swe")})
+	specs, held := seatSpecs(c, seat, env, mint)
 	var missing *credentialMissing
 	if len(specs) != 0 || len(held) != 1 || !errors.As(held[0].err, &missing) || !missing.waiting() {
 		t.Fatalf("specs %+v, held %+v: want the child held back, waiting for the token "+
-			"the pass mints, its key's declaration notwithstanding", specs, held)
+			"the integration issues, its key's declaration notwithstanding", specs, held)
 	}
 
-	specs, held = seatSpecs(c, seat, nothing, nil)
+	specs, held = seatSpecs(c, seat, config.NewResolver(config.MapSource{}), nil)
 	for _, h := range held {
-		t.Errorf("held back by %v: a declared key nothing mints holds nothing back", h.err)
+		t.Errorf("held back by %v: a declared key nothing issues holds nothing back", h.err)
 	}
 	if len(specs) != 1 || len(held) != 0 {
-		t.Fatalf("specs %+v, held %+v: a declared key nothing mints holds nothing back", specs, held)
+		t.Fatalf("specs %+v, held %+v: a declared key nothing issues holds nothing back", specs, held)
 	}
-	if value, present := specs[0].Env["JIRA_API_TOKEN"]; present {
+	if value, present := specs[0].Env["CLOUD_TOKEN"]; present {
 		t.Errorf("the declared key reached the child as %q, want it left out", value)
 	}
 }
@@ -453,8 +419,9 @@ func TestAHeldBackServersSentenceReachesTheScreenWhole(t *testing.T) {
 			"TAVILY_API_KEY":      "${TAVILY_API_KEY}",
 			"NPM_CONFIG_REGISTRY": "${NPM_CONFIG_REGISTRY}",
 		}}
-	template := &config.MCPServer{Name: "atlassian", Command: "mcp-atlassian",
-		Env: map[string]string{"JIRA_URL": "${JIRA_URL}"}}
+	template := &config.MCPServer{Name: "cloud", Command: "cloud-mcp",
+		Env: map[string]string{"CLOUD_URL": "${CLOUD_URL}"}}
+	env, mint := waitingFor(t, specCompany(t, issuedDoc), "ceo", config.MapSource{})
 	for _, tc := range []struct {
 		name    string
 		missing func() *credentialMissing
@@ -465,16 +432,11 @@ func TestAHeldBackServersSentenceReachesTheScreenWhole(t *testing.T) {
 				nil, config.NewResolver(config.MapSource{"TAVILY_API_KEY": "tvly-example"}), nil)
 			return m
 		}, "list NPM_CONFIG_REGISTRY under mcp_servers.tavily.optional_keys"},
-		{"a template's setting beside a seat's token being minted", func() *credentialMissing {
-			_, m := resolveServer(template, "ceo", "atlassian::CEO", map[string]string{
-				"JIRA_USERNAME":  "${ATLASSIAN_EMAIL_CEO}",
-				"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_CEO}",
-			}, config.NewResolver(config.MapSource{}), &seatMint{kinds: map[string]integration.Kind{
-				"ATLASSIAN_EMAIL_CEO": integration.KindAtlassian,
-				"ATLASSIAN_TOKEN_CEO": integration.KindAtlassian,
-			}})
+		{"a template's setting beside a seat's token being issued", func() *credentialMissing {
+			_, m := resolveServer(template, "ceo", "cloud::CEO",
+				map[string]string{"CLOUD_TOKEN": "${FAKECLOUD_TOKEN_CEO}"}, env, mint)
 			return m
-		}, "waiting for the atlassian integration to mint ${ATLASSIAN_EMAIL_CEO} and ${ATLASSIAN_TOKEN_CEO}"},
+		}, "waiting for the fakecloud integration to issue ${FAKECLOUD_TOKEN_CEO}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -524,13 +486,13 @@ func statedAs(kind integration.Kind, findings ...integration.Finding) integratio
 	return state
 }
 
-// WHETHER A PASS WILL MINT A SEAT'S CREDENTIAL IS READ OFF THE PASS'S OWN LAST
-// CONCLUSION, by the vocabulary it reported in, so a child is not left waiting
+// WHETHER AN INTEGRATION WILL ISSUE A SEAT'S CREDENTIAL IS READ OFF ITS PASS'S OWN
+// LAST CONCLUSION, by the vocabulary it reported in, so a child is not left waiting
 // for ever, reported as nothing wrong, on a credential the integration's own
 // card says waits on a person. Each case is a record a real pass writes.
 func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *testing.T) {
 	t.Parallel()
-	kind := integration.KindAtlassian
+	const kind = fakeCloud
 	disconnecting := statedAs(kind)
 	disconnecting.Disconnecting = true
 	for name, tc := range map[string]struct {
@@ -542,8 +504,8 @@ func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *tes
 		"the pass found everything fine":             {state: statedAs(kind)},
 		"its own credential does not resolve": {
 			state: statedAs(kind, integration.Finding{Kind: integration.FindingCredentialMissing,
-				Detail: "the Atlassian organization id and its API key did not both resolve"}),
-			stopped: true, says: "organization id and its API key",
+				Detail: "the cloud's organization key did not resolve"}),
+			stopped: true, says: "organization key",
 		},
 		"an administrator has an app to approve": {
 			state: statedAs(kind, integration.Finding{Kind: integration.FindingApprovalRequired,
@@ -559,23 +521,23 @@ func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *tes
 			state: statedAs(kind, integration.Finding{Kind: integration.FindingIdentityFailed,
 				Subject: "cto", Detail: "cto's account could not be made"}),
 		},
-		"this seat's grant is landing": {
-			state: statedAs(kind, integration.Finding{Kind: integration.FindingGrantPending,
+		"this seat's own webhook is the engine's to try again": {
+			state: statedAs(kind, integration.Finding{Kind: integration.FindingIngressPending,
 				Subject: "ceo"}),
 		},
 		"a webhook cannot be registered, after the accounts were made": {
 			state: statedAs(kind, integration.Finding{Kind: integration.FindingIngressBlocked,
 				Detail: "no public base URL"}),
 		},
-		"a credential for something else is missing while this seat's account is being made": {
+		"a credential for something else is missing while the engine works on this seat": {
 			state: statedAs(kind,
 				integration.Finding{Kind: integration.FindingCredentialMissing,
-					Subject: "integrations.jira.webhook_secret", Detail: "no signing secret"},
-				integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "ceo"}),
+					Subject: "integrations.fakecloud.webhook_secret", Detail: "no signing secret"},
+				integration.Finding{Kind: integration.FindingIngressPending, Subject: "ceo"}),
 		},
 		"one finding about this seat is the engine's and another a person's": {
 			state: statedAs(kind,
-				integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "ceo"},
+				integration.Finding{Kind: integration.FindingIngressPending, Subject: "ceo"},
 				integration.Finding{Kind: integration.FindingIdentityFailed, Subject: "ceo",
 					Detail: "the account was refused"}),
 			stopped: true, says: "the account was refused",
@@ -595,9 +557,28 @@ func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *tes
 	}
 }
 
+// A REPORT THAT A PERSON OWES HOLDS EVERY SEAT UP ONLY AT A STATION BEFORE THE
+// PASS READS THE APP: from there on it reached the seats, so what it did not
+// say of one is on its way. A phase that this build does not know is at no
+// station, and stops nothing.
+func TestAReportHoldsEverySeatUpOnlyBeforeThePassReadsTheApp(t *testing.T) {
+	t.Parallel()
+	before := []integration.Phase{integration.PhaseUnconfigured, integration.PhaseAwaitingAdmin}
+	for _, phase := range append([]integration.Phase{"a_newer_builds_phase"}, integration.Phases...) {
+		if phase == integration.PhaseDisconnecting {
+			continue // a disconnect stops them all, whatever is reported
+		}
+		why, stopped := mintStopped(integration.State{Kind: fakeCloud, Report: integration.Report{
+			Phase: phase, Actor: integration.ActorAdmin, Detail: "somebody must act"}}, "ceo")
+		if want := slices.Contains(before, phase); stopped != want {
+			t.Errorf("at %s the seat's server is stopped = %t (%q), want %t", phase, stopped, why, want)
+		}
+	}
+}
+
 // A MINT IS NEVER JUDGED FROM FINDINGS A RECORD CUT AWAY. A pass whose
 // findings outgrow their record (400 agents each waiting on an administrator,
-// and the vendor's findings beside them) still holds up the last agent: the
+// and the engine's findings beside them) still holds up the last agent: the
 // cut keeps every agent's own finding without its words. Where the record cut
 // findings that may name this seat and has no judgement of its own to keep,
 // the child is held on the integration, saying the cut, never waiting; a stop
@@ -612,10 +593,10 @@ func TestAMintIsNeverJudgedFromFindingsARecordCutAway(t *testing.T) {
 		findings = append(findings,
 			integration.Finding{Kind: integration.FindingApprovalRequired, Seat: true,
 				Subject: fmt.Sprintf("agent-%03d", i), Detail: strings.Repeat("a", 400)},
-			integration.Finding{Kind: integration.FindingGrantPending, Subject: fmt.Sprintf("agent-%03d", i),
+			integration.Finding{Kind: integration.FindingIngressPending, Subject: fmt.Sprintf("agent-%03d", i),
 				Detail: strings.Repeat("v", 400), Remedy: strings.Repeat("r", 400)})
 	}
-	state := statedAs(integration.KindAtlassian, findings...)
+	state := statedAs(fakeCloud, findings...)
 	if state.FindingsRecord.SeatOmitted == 0 {
 		t.Fatalf("premise: the record cut nothing (%+v), so no cut is held", state.FindingsRecord)
 	}
@@ -626,12 +607,12 @@ func TestAMintIsNeverJudgedFromFindingsARecordCutAway(t *testing.T) {
 	// A RECORD THAT CUT FINDINGS NAMING SOMETHING, its kept one about
 	// another seat, its report past where a pass reaches seats.
 	kept := []integration.Finding{{Kind: integration.FindingGrantShort, Subject: "cto"}}
-	cut := integration.State{Kind: integration.KindAtlassian, Report: integration.Classify(kept), Findings: kept,
+	cut := integration.State{Kind: fakeCloud, Report: integration.Classify(kept), Findings: kept,
 		FindingsRecord: integration.FindingsRecord{Bytes: 40, SHA256: "aa", Count: 1, PersonOwes: 2, Naming: 2,
 			Omitted: 1, NamesOmitted: 1}}
-	states := map[integration.Kind]integration.State{integration.KindAtlassian: cut}
+	states := map[integration.Kind]integration.State{fakeCloud: cut}
 	fresh := &credentialMissing{seat: "ceo", server: "tracker",
-		minting: map[string]integration.Kind{"TRACKER_TOKEN": integration.KindAtlassian}}
+		minting: map[string]integration.Kind{"TRACKER_TOKEN": fakeCloud}}
 	first := fresh.judged(states)
 	again := first.judged(states)
 	for name, got := range map[string]*credentialMissing{"the pass": first, "the beat after it": again} {
@@ -642,45 +623,46 @@ func TestAMintIsNeverJudgedFromFindingsARecordCutAway(t *testing.T) {
 		}
 	}
 	judged := &credentialMissing{seat: "ceo", server: "tracker", minting: fresh.minting,
-		stopped: map[integration.Kind]string{integration.KindAtlassian: "until a person acts"}}
-	if got := judged.judged(states); got.stopped[integration.KindAtlassian] == "" {
+		stopped: map[integration.Kind]string{fakeCloud: "until a person acts"}}
+	if got := judged.judged(states); got.stopped[fakeCloud] == "" {
 		t.Error("a stop judged before the cut was dropped for a seat the cut may have named")
 	}
 
-	advised := statedAs(integration.KindAtlassian,
+	advised := statedAs(fakeCloud,
 		integration.Finding{Kind: integration.FindingGrantExcess, Subject: "ceo"},
-		integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "cto"})
+		integration.Finding{Kind: integration.FindingIngressPending, Subject: "cto"})
 	if why, stopped := mintStopped(advised, "ceo"); stopped {
 		t.Errorf("an advisory about the seat stopped its mint: %q", why)
 	}
 }
 
-// A CHILD WAITING FOR A PASS THAT CANNOT MINT IS REPORTED FAILED, from the beat
+// A CHILD WAITING FOR AN INTEGRATION THAT CANNOT ISSUE IS REPORTED FAILED, from the beat
 // after the integration says so, and waiting again once it no longer does. The
 // claim's pass runs before the integration's first and can only say waiting;
 // only the status record sees the later report. Read once at the claim, every
 // seat would show waiting for ever beside a card reporting the failure.
-func TestAWaitingChildIsReportedFailedWhileThePassThatMintsItWaitsOnAPerson(t *testing.T) {
+func TestAWaitingChildIsReportedFailedWhileItsIntegrationWaitsOnAPerson(t *testing.T) {
 	t.Parallel()
 	fleet := coordmem.NewFleet()
-	e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{}), backends: &Backends{Fleet: fleet}}
+	e := waitingOn()
+	e.mcp, e.backends = mcp.NewBridge(nil, mcp.Supervision{}), &Backends{Fleet: fleet}
 	company := heldBackCompany(t)
 	e.epoch.current.Store(company)
 	ceo := heldSeatChildren(t, e, "ceo", func() bool { return true })
 	e.convergeSeat(t.Context(), ceo, true)
 
-	atlassianRow := func() coord.MCPServerStatus {
+	cloudRow := func() coord.MCPServerStatus {
 		t.Helper()
 		for _, row := range e.mcpStatus(t.Context()) {
-			if row.Server == "atlassian" {
+			if row.Server == "cloud" {
 				return row
 			}
 		}
-		t.Fatal("no atlassian row")
+		t.Fatal("no cloud row")
 		return coord.MCPServerStatus{}
 	}
-	if row := atlassianRow(); row.Waiting != 1 || row.Failed != 0 {
-		t.Fatalf("before any pass, atlassian row = %+v: want the CEO's child waiting", row)
+	if row := cloudRow(); row.Waiting != 1 || row.Failed != 0 {
+		t.Fatalf("before any pass, cloud row = %+v: want the CEO's child waiting", row)
 	}
 
 	store, err := e.IntegrationStore()
@@ -693,32 +675,32 @@ func TestAWaitingChildIsReportedFailedWhileThePassThatMintsItWaitsOnAPerson(t *t
 			t.Fatalf("save: %v", err)
 		}
 	}
-	save(statedAs(integration.KindAtlassian, integration.Finding{
+	save(statedAs(fakeCloud, integration.Finding{
 		Kind:   integration.FindingCredentialMissing,
-		Detail: "the Atlassian organization id and its API key did not both resolve",
+		Detail: "the cloud's organization key did not resolve",
 	}))
-	row := atlassianRow()
+	row := cloudRow()
 	if row.Failed != 1 || row.Waiting != 0 {
-		t.Fatalf("with the pass refused its own credential, atlassian row = %+v: want "+
+		t.Fatalf("with the pass refused its own credential, cloud row = %+v: want "+
 			"the CEO's child failed, its wait having no end", row)
 	}
-	for _, said := range []string{"the atlassian integration will not mint", "until a person acts",
-		"organization id"} {
+	for _, said := range []string{"the fakecloud integration will not issue", "until a person acts",
+		"organization key"} {
 		if !strings.Contains(row.Error, said) {
 			t.Errorf("the failure %q does not say %q", row.Error, said)
 		}
 	}
 
-	save(statedAs(integration.KindAtlassian, integration.Finding{
-		Kind: integration.FindingIdentityMissing, Subject: "ceo",
+	save(statedAs(fakeCloud, integration.Finding{
+		Kind: integration.FindingIngressPending, Subject: "ceo",
 	}))
-	if row := atlassianRow(); row.Waiting != 1 || row.Failed != 0 {
-		t.Errorf("with the pass making the CEO's account, atlassian row = %+v: want "+
+	if row := cloudRow(); row.Waiting != 1 || row.Failed != 0 {
+		t.Errorf("with the pass at work on the CEO, cloud row = %+v: want "+
 			"waiting again", row)
 	}
 }
 
-// A SEAL THAT REFRESHES THIS NODE'S SNAPSHOT STARTS A CHILD WAITING FOR IT,
+// A SEAL THAT REFRESHES THIS NODE'S SNAPSHOT STARTS A CHILD HELD BACK FOR IT,
 // WITH NO APPLY: the re-activation a seal asks for is a write the node may not
 // get (here, as on a worker-only node, it has no config surface), and a child
 // held back arms no retry.
@@ -738,10 +720,10 @@ func TestASealThatRefreshesThisNodeStartsTheChildItHeldBackWithNoApply(t *testin
 	}
 	company := heldBackCompany(t)
 	e.epoch.current.Store(company)
-	ceo := heldSeatChildren(t, e, "ceo", func() bool { return true })
-	e.convergeSeat(t.Context(), ceo, true)
+	cto := heldSeatChildren(t, e, "cto", func() bool { return true })
+	e.convergeSeat(t.Context(), cto, true)
 	var missing *credentialMissing
-	if outcomes := seatOutcomes(e, "ceo"); len(outcomes) != 1 || !errors.As(outcomes[0].err, &missing) {
+	if outcomes := seatOutcomes(e, "cto"); len(outcomes) != 1 || !errors.As(outcomes[0].err, &missing) {
 		t.Fatalf("before the seal, outcomes = %+v: want the child held back", outcomes)
 	}
 
@@ -749,18 +731,14 @@ func TestASealThatRefreshesThisNodeStartsTheChildItHeldBackWithNoApply(t *testin
 	if err != nil {
 		t.Fatalf("sink: %v", err)
 	}
-	for name, value := range map[string]string{
-		"ATLASSIAN_EMAIL_CEO": "agent-ceo@example.com", "ATLASSIAN_TOKEN_CEO": "ceo-minted",
-	} {
-		if err := sink.Record(t.Context(), name, value); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
+	if err := sink.Record(t.Context(), "CTO_TRACKER_TOKEN", "tracker-cto"); err != nil {
+		t.Fatalf("record: %v", err)
 	}
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
 	pollUntil(t, 10*time.Second, "the held-back child's start to be attempted", func() bool {
-		outcomes := seatOutcomes(e, "ceo")
+		outcomes := seatOutcomes(e, "cto")
 		return len(outcomes) == 1 && outcomes[0].err != nil && !errors.As(outcomes[0].err, &missing)
 	})
 }
@@ -781,39 +759,37 @@ func (g *lookupGate) Lookup(string) (string, bool) {
 	return "", false
 }
 
-// THE SEAL'S APPLY LANDING WHILE THE CLAIM'S PASS IS DECIDING "WAITING" IS
+// THE SEAL'S APPLY LANDING WHILE THE CLAIM'S PASS IS DECIDING IS
 // FOLDED INTO THE CLAIM: the pass has read a snapshot without the credential,
 // and a claim that dropped the apply's ask for a pass would leave the child held
 // back, with no retry armed, until some later apply.
-func TestASealDuringTheClaimsWaitingDecisionStartsTheChild(t *testing.T) {
+func TestASealDuringTheClaimsDecisionStartsTheChild(t *testing.T) {
 	t.Parallel()
 	gate := &lookupGate{entered: make(chan struct{}), released: make(chan struct{})}
 	e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{}), environ: gate}
 	company := heldBackCompany(t)
 	e.epoch.current.Store(company)
-	ceo := heldSeatChildren(t, e, "ceo", func() bool { return true })
+	cto := heldSeatChildren(t, e, "cto", func() bool { return true })
 
 	// THE CLAIM, as claimSeatChildren leaves it: the caller is the runner,
 	// with a pass asked for.
-	ceo.mu.Lock()
-	ceo.running, ceo.again = true, true
-	ceo.mu.Unlock()
+	cto.mu.Lock()
+	cto.running, cto.again = true, true
+	cto.mu.Unlock()
 	done := make(chan struct{})
-	go func() { defer close(done); e.runSeatPasses(t.Context(), ceo) }()
+	go func() { defer close(done); e.runSeatPasses(t.Context(), cto) }()
 
 	<-gate.entered
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{
-		"ATLASSIAN_EMAIL_CEO": "agent-ceo@example.com", "ATLASSIAN_TOKEN_CEO": "ceo-minted",
-	})
+	e.installSecrets(map[string]string{"CTO_TRACKER_TOKEN": "tracker-cto"})
 	e.secretsMu.Unlock()
-	if ceo.ask(true) {
+	if cto.ask(true) {
 		t.Fatal("the apply became the runner while the claim held it")
 	}
 	close(gate.released)
 	<-done
 
-	outcomes := seatOutcomes(e, "ceo")
+	outcomes := seatOutcomes(e, "cto")
 	var missing *credentialMissing
 	if len(outcomes) != 1 || outcomes[0].err == nil || errors.As(outcomes[0].err, &missing) {
 		t.Fatalf("outcomes after the claim = %+v: want the child's start attempted once the "+
@@ -827,14 +803,15 @@ func TestASealDuringTheClaimsWaitingDecisionStartsTheChild(t *testing.T) {
 func TestTheReportedWaitIsTheFirstBySeatID(t *testing.T) {
 	t.Parallel()
 	c := specCompany(t, mixedDoc)
-	e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{})}
+	e := waitingOn()
+	e.mcp = mcp.NewBridge(nil, mcp.Supervision{})
 	e.epoch.current.Store(c)
 	always := func() bool { return true }
 	ceo := heldSeatChildren(t, e, "ceo", always)
 	cto := heldSeatChildren(t, e, "cto", always)
-	// Only what the pass mints left missing on atlassian, for both.
+	// Only what the integration issues left missing on cloud, for both.
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"JIRA_SITE": "https://acme.example.com"})
+	e.installSecrets(map[string]string{"CLOUD_SITE": "https://acme.example.com"})
 	e.secretsMu.Unlock()
 	e.convergeSeat(t.Context(), ceo, true)
 	e.convergeSeat(t.Context(), cto, true)
@@ -845,16 +822,16 @@ func TestTheReportedWaitIsTheFirstBySeatID(t *testing.T) {
 		first, firstHandle = ctoID, "CTO"
 	}
 	for _, row := range e.mcpStatus(t.Context()) {
-		if row.Server != "atlassian" {
+		if row.Server != "cloud" {
 			continue
 		}
 		if row.Waiting != 2 || row.WaitSeat != first ||
-			!strings.Contains(row.Wait, "${ATLASSIAN_TOKEN_"+firstHandle+"}") {
-			t.Errorf("atlassian row = %+v: want 2 waiting, reported as the first seat id %s's", row, first)
+			!strings.Contains(row.Wait, "${FAKECLOUD_TOKEN_"+firstHandle+"}") {
+			t.Errorf("cloud row = %+v: want 2 waiting, reported as the first seat id %s's", row, first)
 		}
 		return
 	}
-	t.Fatal("no atlassian row")
+	t.Fatal("no cloud row")
 }
 
 // engineLogs is every line the process's logger writes while a test runs, as
@@ -914,12 +891,13 @@ func captureEngineLogs(t *testing.T) *engineLogs {
 	return logs
 }
 
-// WAITING IS WRITTEN AT INFO AND A CREDENTIAL NOTHING MINTS AT ERROR, and each
+// WAITING IS WRITTEN AT INFO AND A CREDENTIAL NOTHING ISSUES AT ERROR, and each
 // line names only what applies to it: the level is how an operator watching the
 // log tells a first boot under provisioning from a failure.
 func TestWaitingIsLoggedAtInfoAndAMissingCredentialAtError(t *testing.T) {
 	logs := captureEngineLogs(t)
-	e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{})}
+	e := waitingOn()
+	e.mcp = mcp.NewBridge(nil, mcp.Supervision{})
 	e.epoch.current.Store(heldBackCompany(t))
 	for _, handle := range []string{"ceo", "cto"} {
 		e.convergeSeat(t.Context(), heldSeatChildren(t, e, handle, func() bool { return true }), true)
@@ -936,7 +914,7 @@ func TestWaitingIsLoggedAtInfoAndAMissingCredentialAtError(t *testing.T) {
 		t.Errorf("the CEO's wait was also written as an error: %v", others)
 	}
 	if _, said := missing[0]["awaiting"]; said {
-		t.Errorf("a line about a variable nothing mints names what it awaits: %v", missing[0])
+		t.Errorf("a line about a variable nothing issues names what it awaits: %v", missing[0])
 	}
 }
 
@@ -978,106 +956,24 @@ func TestAChildWhoseCredentialStopsResolvingIsRetiredSayingSo(t *testing.T) {
 	}
 }
 
-// A VENDOR'S PLAN IS READ IN THIS PACKAGE ONLY THROUGH A PASS'S seatPlan, or by
-// a teardown. The plan is what a seat's child waits for ([Engine.mintedFor]),
-// so a pass minting by a plan of its own would mint what no child waits for, or
-// leave a child waiting for what it never mints, with every plan case green. A
-// teardown reads the plan because it removes what may have been made, whatever
-// the company still asks for.
-func TestAVendorPlanIsReadOnlyThroughSeatPlan(t *testing.T) {
-	t.Parallel()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatalf("glob: %v", err)
-	}
-	fset := token.NewFileSet()
-	read := 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		file, err := parser.ParseFile(fset, name, src, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		read++
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			allowed := fn.Recv != nil && (fn.Name.Name == "seatPlan" || fn.Name.Name == "Teardown")
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "PlanFor" {
-					return true
-				}
-				if _, pkg := sel.X.(*ast.Ident); pkg && !allowed {
-					t.Errorf("%s: %s reads a vendor's plan itself; take it from the "+
-						"pass's seatPlan", fset.Position(call.Pos()), fn.Name.Name)
-				}
-				return true
-			})
-		}
-	}
-	if read < 50 {
-		t.Fatalf("read %d source files: the walk did not find this package", read)
-	}
-}
-
-// THE ATLASSIAN SEALING CLOCK COVERS ONLY THE SEATS THIS ENGINE PROVISIONS, the
-// ones the pass's seat plan names: with no `integrations.atlassian` block no
-// account is made, so a refusal minutes after a person sealed a token is the
-// failure it looks like, not a grant this engine never made still landing.
-func TestTheAtlassianSealingClockCoversOnlySeatsThisEngineProvisions(t *testing.T) {
-	t.Parallel()
-	cipher, err := secrets.NewCipher(secrets.Keyring{
-		ActiveID: "k1",
-		Keys:     map[string][]byte{"k1": []byte("crewlet-test-sealing-key-32bytes")},
-	})
-	if err != nil {
-		t.Fatalf("keyring: %v", err)
-	}
-	e := &Engine{backends: &Backends{Fleet: coordmem.NewFleet()}, cipher: cipher}
-	if sealed := e.atlassianCredentialSealed(specCompany(t, provisioningDoc(false))); sealed != nil {
-		t.Error("a company that provisions no Atlassian account was given a sealing clock, " +
-			"so a refusal of a hand-made account's token reads as a grant still landing")
-	}
-	if sealed := e.atlassianCredentialSealed(specCompany(t, provisioningDoc(true))); sealed == nil {
-		t.Error("a company that provisions its Atlassian accounts has no sealing clock")
-	}
-}
-
-// A SERVER WITHHELD FROM A CODING BOX SAYS WHETHER A PASS IS MINTING ITS
+// A SERVER WITHHELD FROM A CODING BOX SAYS WHETHER AN INTEGRATION IS ISSUING ITS
 // CREDENTIAL, by the rule a seat's own child is judged by: the run goes ahead
 // without the server, so the line is all that says why, and a warning to store
-// a token the Atlassian pass is about to mint sends the operator to do the pass's
+// a token that is about to be issued sends the operator to do the integration's
 // work. The run's own environment is judged alike
-// (TestARunWaitingForAMintedCredentialIsRefusedSayingWhenItCanRun).
-func TestABoxServerWithheldForAMintedCredentialIsSaidAtInfo(t *testing.T) {
+// (TestARunWaitingForAnIssuedCredentialSaysWhatItWaitsFor).
+func TestABoxServerWithheldForAnIssuedCredentialIsSaidAtInfo(t *testing.T) {
 	logs := captureEngineLogs(t)
-	// The seat's tracker server, which the box is scoped to below: a name
-	// the company declares no server under is not withheld but unknown.
-	c := specCompany(t, strings.Replace(provisioningDoc(true), "\nroles:\n",
-		"\nmcp_servers:\n  - name: atlassian\n    shared: false\n    tools: {default: allow}\n"+
-			"    command: \"/nonexistent/definitely-not-mcp-atlassian\"\nroles:\n", 1))
+	c := specCompany(t, issuedDoc)
 	seat := c.Org.AgentSeatByHandle("swe")
-	e := &Engine{}
+	e := waitingOn()
 
-	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"atlassian"}}}
+	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"cloud"}}}
 	_, held := e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
 	e.sayServersWithheld(t.Context(), seat, held)
 	withheld := logs.records("sandbox_mcp_server_withheld", "swe")
 	if len(withheld) != 1 || withheld[0]["level"] != "INFO" ||
-		!strings.Contains(withheld[0]["detail"].(string), "a launch made once the seal") {
+		!strings.Contains(withheld[0]["detail"].(string), "a launch made once the agent's fake cloud account is made") {
 		t.Errorf("sandbox_mcp_server_withheld = %v: want one line at INFO saying which launch "+
 			"is given the server", withheld)
 	}

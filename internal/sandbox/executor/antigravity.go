@@ -27,14 +27,13 @@ const AntigravityCLIName = "antigravity-cli"
 // AntigravityCLI drives Google's Antigravity CLI (`agy`) headless, measured on
 // 1.5.30 (docs/concepts/code-sandbox.md, "Antigravity CLI").
 //
-// A run loads what a person's session in a checkout loads, as the same agent
-// ([agyAgent]), its sign-in in its shell; the box is the boundary. It starts
-// in a run directory of its own ([agyRunDir]), each checkout its seat trusts
-// an `--add-dir` root ([agyRoots], ADR-0215), its instructions, servers,
-// hooks and agent written there fresh under names a repository cannot know
-// ([agyNonce]) and the home may not name ([agyHome]). It mints its
-// conversation's id off the stream's `init` ([sessionMinter]); the
-// conversation is one SQLite file, packed and restored by its script
+// A run is a person's session in a checkout: agy's own agent with every tool it has but the
+// few refused by name ([agyRefusals]), what it loads and its sign-in in its shell; the box
+// is the boundary. It starts in a run directory of its own ([agyRunDir]), each checkout its
+// seat trusts an `--add-dir` root ([agyRoots], ADR-0215), its instructions, servers and
+// hooks written there fresh under names a repository cannot know ([agyNonce]) and the home
+// may not name ([agyHome]). It mints its conversation's id off the stream's `init`
+// ([sessionMinter]); the conversation is one SQLite file, packed and restored by its script
 // ([agySessionGate], [agyPackAt]).
 type AntigravityCLI struct{}
 
@@ -110,21 +109,47 @@ func (AntigravityCLI) Script(req sandbox.RunRequest, session Session, paths Path
 	return agyScript(req, session, paths)
 }
 
-// agyDenied is every tool of Antigravity CLI 1.5.30 a run is refused, by the
-// name its stream and hooks give it: the subagent tools, whose requests ride
-// a conversation of their own the stream never shows; the background tools,
-// whose work outlives the turn; ask_question, which nobody answers headless;
-// and search_web, whose own model request neither the stream nor any file agy
-// keeps records (measured: the stand-in served 4 requests for 3 responses), so
-// it would go uncharged and past the cap. permissions.deny reaches none of
-// them and no setting removes one (measured), so a PreToolUse hook denies each
-// ([agyHooks]), and the run's watch stops a run where one ran anyway
-// ([agyWatch]).
-var agyDenied = []string{"ask_question", "define_subagent", "invoke_subagent", "manage_subagents", "manage_task",
-	"run_workflow", "schedule", "search_web", "swarm"}
+// agyRefusal is tools a run is refused by name, and what a call of one answers the model.
+type agyRefusal struct {
+	tools []string
+	why   string
+}
 
-// agyWebSearch is 1.5.30's one web tool, among [agyDenied].
+// agyRefusals is what a run is refused of Antigravity CLI's own tools, BY NAME, everything
+// else its release offers being the run's: a tool a later release adds comes with it. Every
+// run is refused what waits on the person at its terminal, where nobody is, and what starts
+// a workflow (docs/concepts/llm-backends.md, "Workflows"); one whose entry denies the web
+// ([sandbox.RunRequest.WebDenied]) is refused its search too. permissions.deny reaches none
+// of them and no setting removes one (measured), so a PreToolUse hook denies each, a
+// sub-agent's call as the main agent's ([agyHooks]), and a run where one ran anyway is
+// stopped or failed ([agyWatch], [agyEvents.refused]).
+func agyRefusals(webDenied bool) []agyRefusal {
+	refused := []agyRefusal{
+		{[]string{"ask_question"}, "Nobody is at this run's prompt to answer: a question for a person goes through your seat's tools"},
+		{[]string{"run_workflow", "swarm"}, "Workflows are off in every Crewlet run"},
+	}
+	if webDenied {
+		refused = append(refused, agyRefusal{[]string{agyWebSearch}, "This run has its harness's web tools turned off"})
+	}
+	return refused
+}
+
+// agyRefused is the names of [agyRefusals].
+func agyRefused(webDenied bool) (names []string) {
+	for _, r := range agyRefusals(webDenied) {
+		names = append(names, r.tools...)
+	}
+	return names
+}
+
+// agyWebSearch is agy's one web tool. A SEARCH IS A MODEL REQUEST OF ITS OWN,
+// one and never sent again, which neither the stream nor any file agy keeps
+// records (measured on 1.5.30 and 1.6.4), so a run that made one has its spend
+// marked short ([agyEvents.searched]).
 const agyWebSearch = "search_web"
+
+// agySpawnTool is the tool a model starts a sub-agent with.
+const agySpawnTool = "invoke_subagent"
 
 // agyCallMCPTool is the tool a model calls an MCP tool through, naming the
 // server and tool (measured on 1.5.30): every tool of a run's is deferred, its
@@ -136,27 +161,22 @@ const agyCallMCPTool = "call_mcp_tool"
 // agyRunCommand is the tool a model runs a shell command with.
 const agyRunCommand = "run_command"
 
-// agyCapWords is the error the cap's hook stops a run with, which 1.5.30
-// writes as its result's error (internal/notehelper's agy-hook).
-const agyCapWords = "crewlet: the run reached its turn cap"
-
 // agyRelease opens every run's script: `agy --version` read once as v (a bare
 // `1.5.30`), its bare release as rv ([bareReleaseShell]).
 var agyRelease = `v=$(agy --version < /dev/null 2> /dev/null | head -n 1)
 ` + bareReleaseShell("rv")
 
-// agyScript is a run's script, giving its harness the job's grace
-// ([sandbox.JobStopGrace]) to go once asked to end: the end protocol
-// (end.go); the release held to [agyFloor]; the session settled and
-// restored where carried ([agySessionGate]); the home judged and the roots
-// ([agyRoots]); the agent ([Paths.AgyAgent]); a resume refused for a root it
-// no longer adds ([agyGiven], [agyFallBack]); the session recorded
-// ([Paths.SessionRecord]); a fresh run directory ([agyRunDir]), the arguments
-// ([agyArgs]) and the roots ([agyStageRoots]) written; the harness run under
-// the end protocol ([launchHarness]), its id reported off `init` ([reportSession]);
-// then the run directory removed and the conversation packed ([agyCapture]).
-//
-// THE BRIEF IS ONE `stream-json` LINE ON STDIN ([Paths.AgyBrief]).
+// agyScript is a run's script, giving its harness the job's grace ([sandbox.JobStopGrace])
+// to go once asked to end: the end protocol (end.go); the release held to [agyFloor]; the
+// session settled and restored where carried ([agySessionGate]); the home judged and the
+// roots ([agyRoots]); a resume refused for a root it no longer adds ([agyGiven],
+// [agyFallBack]); what its hooks keep emptied ([agyLaunched]); the session recorded
+// ([Paths.SessionRecord]); a fresh run directory ([agyRunDir]), the arguments ([agyArgs])
+// and the roots ([agyStageRoots]) written; the harness run under the end protocol
+// ([launchHarness]), its id reported off `init` ([reportSession]); the commands its stop
+// left ended ([agyEnds]); then what its stream lacks added ([agyLost], [agyRecords]), the
+// run directory removed and the conversation packed ([agyCapture]). THE BRIEF IS ONE
+// `stream-json` LINE ON STDIN ([Paths.AgyBrief]).
 func agyScript(req sandbox.RunRequest, session Session, paths Paths) string {
 	q := shellword.Quote
 	var b strings.Builder
@@ -171,19 +191,16 @@ if %s || %s; then printf 'crewlet: this box runs Antigravity CLI %%s, and this r
 	line(`st=%s`, q(paths.AgyStage()))
 	b.WriteString(agySessionGate(session, paths))
 	b.WriteString(agyRoots(paths))
-	line(`{ IFS= read -r an < %s && [ -n "$an" ]; } || { echo 'crewlet: the run has no agent name to start as' >&2; exit 1; }`,
-		q(paths.AgyAgent()))
 	b.WriteString(agyGiven(session, paths))
 	b.WriteString(agyFallBack(session, paths, req.FreshWiring != nil))
 	b.WriteString(hookHoldGate(req, session, paths))
-	if req.Hold != "" {
-		b.WriteString(agyTranscriptStart(paths))
-	}
+	b.WriteString(agyLaunched(paths))
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nrelease %%s\n' "$s" "$k" "$w" "$refused" "$rv" > %s`,
 		q(paths.SessionRecord()))
 	line(`exec < "$p" || { echo 'crewlet: the brief could not be read' >&2; exit 1; }`)
-	b.WriteString(agyRunDir())
+	b.WriteString(agyRunDir(paths))
 	b.WriteString(agyArgs(paths))
+	line(`agycopies || { echo 'crewlet: the workspaces of its sub-agents could not be brought up to the run' >&2; exit 1; }`)
 	b.WriteString(agyStageRoots(paths))
 	line(`cd "$rd" || { echo 'crewlet: the run directory could not be entered' >&2; exit 1; }`)
 	b.WriteString(agyThread(paths))
@@ -194,22 +211,23 @@ if %s || %s; then printf 'crewlet: this box runs Antigravity CLI %%s, and this r
 	line(`agyquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; %s; %s; agythread || :; agytidy; exit "$1"; }`,
 		strings.TrimSpace(unwatchTools), strings.TrimSpace(unnamed))
 	line(`trap 'agyquit 143' TERM; trap 'agyquit 130' INT; trap 'agyquit 129' HUP`)
-	b.WriteString(agyWatch(paths))
+	b.WriteString(agyWatch(paths, agyRefused(req.WebDenied)))
 	logged, lost := agyLost(paths)
 	b.WriteString(logged)
-	b.WriteString(agyLeft + agyShells)
-	over, endShells := agyOver(paths)
-	watch, unwatch := overWatch(paths, over, endShells)
+	ends, over, stop := agyOver(paths)
+	b.WriteString(ends)
+	watch, unwatch := overWatch(paths, over, stop)
+	b.WriteString(recordsDue())
 	b.WriteString(launchWatched(agyCommand(req), watchTools+watch, paths))
 	b.WriteString(unwatch)
+	b.WriteString(agyEnds(paths))
 	b.WriteString(holdStops(paths))
 	b.WriteString(unwatchTools)
 	b.WriteString(unnamed)
 	line(`agythread || :`)
 	b.WriteString(lost)
-	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)" >> %[3]s`,
-		q(paths.AgyDenied()), agyDeniedEvent, q(paths.Result()))
-	line(`[ -z "$over" ] || %s >> %s`, agySaysOver(paths), q(paths.Result()))
+	b.WriteString(agyRecords(paths))
+	line(`[ ! -s %[1]s ] || printf '{"event":%[2]q,"tool":"%%s"}\n' "$(cat %[1]s)"`, q(paths.AgyDenied()), agyDeniedEvent)
 	line(`agytidy; trap - EXIT TERM INT HUP`)
 	b.WriteString(agyCapture(paths))
 	line(`exit "$code"`)
@@ -244,22 +262,21 @@ const (
 	agyRefusedLine = `failed (Error [0-9]\|: dial tcp`
 )
 
-// agyCommand is the harness's command line: stream-json both ways, every call
-// approved (a headless run asks no one), no slash command or skill expanded
-// from the brief, the sign-in's settings ([agySettings]), the run's agent
-// ([agyAgent], an as [agyScript] reads it), the model and
-// effort, the session it continues where its gate kept one, and the roots.
-// --no-server, since a run needs a process of its own, whatever the home's
-// setting: its key, environment, directory and tools are that run's (1.5.30
-// and 1.6.2 take the flag, and it costs a run no tool: measured).
-// NO --print-timeout: its default waits for the turn, which the turn's own cap
-// bounds, and 1.5.30 exits 0.15 to 0.55 s after its result, a 429 it gave up
-// on included, once it has checkpointed its conversation (measured); a
-// timeout would only cut its own retries short.
+// agyCommand is the harness's command line: stream-json both ways, every call approved (a
+// headless run asks no one), no slash command or skill expanded from the brief, the
+// sign-in's settings ([agySettings]), the model and effort, the session it continues where
+// its gate kept one, and the roots. NO --agent: agy gives a definition of ours the tools it
+// lists and never all it has, `tools: ['*']` refused at the start and no list a shell's or a
+// file's (measured on 1.5.30 and 1.6.4), where its own agent has every one. --no-server,
+// since a run needs a process of its own, whatever the home's setting: its key, environment,
+// directory and tools are that run's (it costs a run no tool: measured). NO --print-timeout:
+// its default waits for the turn, which the turn's own cap bounds, and 1.5.30 exits 0.15 to
+// 0.55 s after its result, a 429 it gave up on included (measured); a timeout would only cut
+// its own retries short.
 func agyCommand(req sandbox.RunRequest) string {
 	q := shellword.Quote
 	parts := []string{"agy", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--no-server", "--dangerously-skip-permissions", "--disable-slash-commands", `--settings "$ag"`, `--agent "$an"`}
+		"--no-server", "--dangerously-skip-permissions", "--disable-slash-commands", `--settings "$ag"`}
 	if req.Model != "" {
 		parts = append(parts, "--model", q(req.Model))
 	}
@@ -288,31 +305,45 @@ const agyRunName = "crewlet-agy-run"
 // agyRunDir is the part of a run's script that makes its run directory, rd:
 // [agyRunName] under the box's temporary directory, outside the home and
 // every checkout, made afresh for this start and removed however it ends
-// short of a kill (agytidy, with the roots, gn, that no conversation took:
-// [agyStageRoots]), its traps, a signal's too ([putOnSignal]), set before it
-// is made. It holds the engine's `.git` file
-// (harnessprofile.ProjectRootGitdir), which ends 1.5.30's walk for rules and
-// hooks there (measured: an AGENTS.md or .agents/hooks.json above it neither
-// loads nor runs), and the staged files ([Paths.AgyStage]), copied fresh so
-// nothing a model wrote there before reaches this start. The sign-in's
-// settings, ag, are chosen here ([agySettings]).
-func agyRunDir() string {
+// short of a kill (agytidy, with the roots, gn, that no conversation took,
+// [agyStageRoots], and what its copies hold of it, [agyCopied]), its traps, a
+// signal's too ([putOnSignal]), set before it is made. It holds the staged files
+// ([Paths.AgyStage]), copied fresh so nothing a model wrote there before
+// reaches this start, and is a git repository of its own ([agyRunRepo]). The
+// sign-in's settings, ag, are chosen here ([agySettings]).
+func agyRunDir(paths Paths) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`rd="${TMPDIR:-/tmp}"/%s gn=; agytidy() { rm -rf "$rd"; [ -z "$gn" ] || rm -f "$gn"; }; trap agytidy EXIT`, agyRunName)
+	b.WriteString(agyCopied(paths))
+	line(`rd="${TMPDIR:-/tmp}"/%s gn=; agytidy() { rm -rf "$rd"; [ -z "$gn" ] || rm -f "$gn"; agycopies || :; }; trap agytidy EXIT`, agyRunName)
 	b.WriteString(putOnSignal("agytidy"))
 	line(`{ rm -rf "$rd" && mkdir -m 700 "$rd"; } || { echo 'crewlet: the run directory could not be made' >&2; exit 1; }`)
-	line(`{ cp -R "$st"/. "$rd"/ && printf '%%s\n' %s > "$rd/.git"; } || { echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`,
-		shellword.Quote(strings.TrimSuffix(harnessprofile.ProjectRootGitdir, "\n")))
+	line(`cp -R "$st"/. "$rd"/ || { echo 'crewlet: the run directory could not be staged' >&2; exit 1; }`)
+	b.WriteString(agyRunRepo)
 	line(`ag=%s; [ -n "${AGY_ADC_AUTH:-}" ] && ag=%s`, shellword.Quote(agyKeySettings), shellword.Quote(agyADCSettings))
 	return b.String()
 }
 
+// agyRunRepo is the part of [agyRunDir] that makes the run directory a repository, which
+// ends agy's walk for rules and hooks there: an AGENTS.md or a .agents/hooks.json above it
+// neither loads nor runs. ONE WITH A COMMIT, or 1.6.4 gives no sub-agent a branched
+// workspace: agy takes a worktree of each root that is a repository, its uncommitted files
+// with it but any ignored, so the sub-agent works under the run's rules and hooks and with
+// its servers ([agyCopied]; all measured on 1.5.30 and 1.6.4). ITS OWN CONFIG IGNORES
+// NOTHING, or a home whose git ignores `.agents` would leave the hooks out. A box with no
+// git takes the `.git` file that ends the walk alone (harnessprofile.ProjectRootGitdir).
+// Neither the box's git config nor a repository its environment names has a part in it.
+var agyRunRepo = fmt.Sprintf(`( unset $(git rev-parse --local-env-vars); GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null; export GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL
+  git init -q --template= "$rd" && git -C "$rd" config core.excludesFile /dev/null &&
+  git -C "$rd" -c user.name=crewlet -c user.email=crewlet@localhost commit -q --allow-empty -m 'The run' ) > /dev/null 2>&1 ||
+  { rm -rf "$rd/.git" && printf '%%s\n' %s > "$rd/.git"; } || { echo 'crewlet: the run directory could not be made a repository' >&2; exit 1; }
+`, shellword.Quote(strings.TrimSuffix(harnessprofile.ProjectRootGitdir, "\n")))
+
 // agyRoots is the part of a run's script that runs checkout-launch, which
 // first refuses the start where the home's config names one of the run's own
-// servers, hook or agent ([agyHome]): a server of its name would shadow the
-// run's, a hook object of its name switch its hooks off, and an agent of its
-// name stand in for its own (measured on 1.5.30). It then decides the roots,
+// servers or its hook ([agyHome]): a server of its name would shadow the
+// run's, and a hook object of its name switch its hooks off (measured on
+// 1.5.30). It then decides the roots,
 // "$ch/roots": each checkout in the workspace whose config its seat trusts at
 // the digest it holds now (ADR-0215), since a root loads all of a checkout's
 // config and a directory that is no root none of it (measured). It writes
@@ -353,7 +384,7 @@ const agyRestartText = "This conversation is new. This run was asked to continue
 	"`" + agyRepoConfigList + "` where it is still here.\n"
 
 // agyWatch is the part of a run's script that defines agywatch, the fail-closed
-// stop behind the hook that refuses the run's tools ([agyDenied]): while the
+// stop behind the hook that refuses the run's tools ([agyRefused]): while the
 // harness runs, each
 // complete line of its stream read, it ends the harness at the first refused
 // tool that ran, its step going on past its start other than to the hook's
@@ -362,7 +393,7 @@ const agyRestartText = "This conversation is new. This run was asked to continue
 // read whole each time, a few megabytes at most, and its tool's work ends
 // with the harness. Its `kill -0 "$harness"` holds only while the harness's
 // parent reaps it, as [overWatch]'s does.
-func agyWatch(paths Paths) string {
+func agyWatch(paths Paths, refused []string) string {
 	q := shellword.Quote
 	prog := `BEGIN { n = split(names, a, "|"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
 { if (p != "") { if (index($0, "\"step_index\":" pi ",\"state\":\"ERROR\"") == 0) { print p; exit } p = "" }
@@ -372,16 +403,17 @@ func agyWatch(paths Paths) string {
   if (f[6] == "ACTIVE") { p = f[14]; pi = i } else if (f[6] != "ERROR") { print f[14]; exit } }`
 	return fmt.Sprintf(`agywatch() { while kill -0 "$harness" 2> /dev/null; do t=$(sed '$d' %[1]s 2> /dev/null | awk -v names=%[2]s %[3]s); if [ -n "$t" ]; then printf '%%s
 ' "$t" > %[4]s; kill -TERM "$harness" 2> /dev/null; return; fi; sleep 0.2; done; }
-`, q(paths.Result()), q(strings.Join(agyDenied, "|")), q(prog), q(paths.AgyDenied()))
+`, q(paths.Result()), q(strings.Join(refused, "|")), q(prog), q(paths.AgyDenied()))
 }
 
 // agyThread is the part of a run's script that defines agythread: the
-// conversation's id off the stream's first line, the `init` 1.5.30 prints
+// conversation's id off agy's first line, the `init` 1.5.30 prints
 // once it has opened the conversation, before its first request (measured),
+// the script's own before it ([recordsDue]),
 // reported for collection ([reportSession]). Whole lines only: the pattern
 // ends at the id's closing quote. False until the line is there.
 func agyThread(paths Paths) string {
-	return fmt.Sprintf(`agythread() { t=$(head -n 1 %s 2> /dev/null | sed -n 's/^{"event":"init","conversation_id":"\([0-9a-f-]*\)".*/\1/p'); [ -n "$t" ] || return 1; s=$t; agygiven || echo 'crewlet: the run could not record which repositories its conversation was given, so a resume of it starts anew' >&2; %s; }
+	return fmt.Sprintf(`agythread() { t=$(head -n 2 %s 2> /dev/null | sed -n 's/^{"event":"init","conversation_id":"\([0-9a-f-]*\)".*/\1/p'); [ -n "$t" ] || return 1; s=$t; agygiven || echo 'crewlet: the run could not record which repositories its conversation was given, so a resume of it starts anew' >&2; %s; }
 `, shellword.Quote(paths.Result()), reportSession(paths, "s"))
 }
 
@@ -435,14 +467,14 @@ func (AntigravityCLI) Parse(stdout []byte) sandbox.Result { return decodeAll(&ag
 // artifactFiles is every file of the run's own the clear removes before the
 // next run ([artifactHolder]).
 func (AntigravityCLI) artifactFiles(p Paths) []string {
-	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyRefusedBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(), p.AgyAgent(),
+	return []string{p.AgyBrief(), p.AgyFreshBrief(), p.AgyRefusedBrief(), p.AgyTakeConfig(), p.AgyTakeConfigFresh(),
 		p.AgyNoteHelper(), p.AgyCheckoutLaunch(), p.AgyCheckoutSections(), p.AgyCheckoutCopied(), p.AgyDenied(),
-		p.AgyAtRest(), p.AgyAtRest() + ".next", p.AgyEnding(), p.AgyFired(), p.AgyGivenStaged()}
+		p.AgyGivenStaged()}
 }
 
 // artifactDirs is every directory of the run's own the clear removes.
 func (AntigravityCLI) artifactDirs(p Paths) []string {
-	return []string{p.AgyStage(), p.AgyStageFresh(), p.AgyCheckouts()}
+	return []string{p.AgyStage(), p.AgyStageFresh(), p.AgyCheckouts(), p.AgyState()}
 }
 
 // agyServerName is name with the run's nonce ([agyNonce]); false for a name
@@ -579,19 +611,14 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 }
 
 // agyHooks is the run directory's `.agents/hooks.json`, every hook under the
-// run's hook name: PreToolUse denying the refused tools ([agyDenied]) with a
-// printf of its own; PreInvocation and Stop saying whether the agent rests
-// ([agyAsks], [agyRests]), running the note helper's agy-hook where the run
-// is capped or wired to its notes; and PreInvocation its agy-nested
-// ([agyCheckouts]). Where hold says so, Stop's
-// agy-hook also asks at the hold route, under [hookHoldSeconds]
-// ([hookHoldArgs]), and marks the engine's `end`, on which the script ends the
-// run ([agyOver]). It reads the transcript past an
-// earlier job's lines ([Paths.AgyTranscriptStart]); a capped run's records each
-// request sent ([Paths.AgyFired]) and counts what is left as the run's live
-// count does ([agyFiredCount]).
-func agyHooks(paths Paths, name string, cap int, notes, hold bool) ([]byte, error) {
-	q := shellword.Quote
+// run's hook name: PreToolUse denying the refused tools ([agyRefusals]), each
+// kind with a printf of its own; PreInvocation and Stop the note helper's agy-hook, which
+// keeps what each of the run's agents does ([Paths.AgyState]), holds them together to cap
+// and hands the main one its notes; and PreInvocation its agy-nested ([agyCheckouts]).
+// Where hold says so, the Stop also asks at the hold route, under [hookHoldSeconds], and
+// marks the engine's `end` ([hookHoldArgs]). EVERY RUN HAS THEM, wired to notes or capped
+// or neither, since its script ends it by what they keep ([agyOver]).
+func agyHooks(paths Paths, name string, webDenied bool, cap int, hold bool) ([]byte, error) {
 	type command struct {
 		Type    string `json:"type"`
 		Command string `json:"command"`
@@ -601,48 +628,34 @@ func agyHooks(paths Paths, name string, cap int, notes, hold bool) ([]byte, erro
 		Matcher string    `json:"matcher"`
 		Hooks   []command `json:"hooks"`
 	}
-	deny, err := shellword.PrintJSON(harnessprofile.Refusal{Decision: "deny", Reason: agyDeniedWhy})
-	if err != nil {
-		return nil, err
+	run := func(timeout int, adapter, config string, more ...string) command {
+		words := append([]string{paths.AgyNoteHelper(), "-adapter", adapter, "-config", config}, more...)
+		for i, word := range words {
+			words[i] = shellword.Quote(word)
+		}
+		return command{Type: "command", Command: strings.Join(words, " "), Timeout: timeout}
 	}
-	events := map[string]any{"PreToolUse": []group{{Matcher: "^(" + strings.Join(agyDenied, "|") + ")$",
-		Hooks: []command{{Type: "command", Command: deny, Timeout: agyHookTimeout}}}}}
-	once := func(shell string) []command {
-		return []command{{Type: "command", Command: shell, Timeout: agyHookTimeout}}
+	turn := func(timeout int, more ...string) command {
+		return run(timeout, "agy-hook", paths.AgyTakeConfig(),
+			append([]string{"-state", paths.AgyState(), "-step-cap", strconv.Itoa(cap)}, more...)...)
 	}
-	run := func(adapter, config string, more ...string) string {
-		return strings.Join(append([]string{q(paths.AgyNoteHelper()), "-adapter", adapter, "-config", q(config)}, more...), " ")
+	var denies []group
+	for _, r := range agyRefusals(webDenied) {
+		deny, err := shellword.PrintJSON(harnessprofile.Refusal{Decision: "deny", Reason: r.why})
+		if err != nil {
+			return nil, err
+		}
+		denies = append(denies, group{Matcher: "^(" + strings.Join(r.tools, "|") + ")$",
+			Hooks: []command{{Type: "command", Command: deny, Timeout: agyHookTimeout}}})
 	}
-	take := run("agy-hook", paths.AgyTakeConfig(), "-step-cap", strconv.Itoa(cap))
-	if cap > 0 {
-		take += " -fired " + q(paths.AgyFired())
-	}
-	before, rests := "", ""
-	if cap > 0 || notes {
-		before = take
-	}
-	if notes {
-		rests = take
-	}
-	events["PreInvocation"] = append(once(agyAsks(paths, before)), once(run("agy-nested", paths.AgyCheckouts()+"/nested.json"))...)
-	events["Stop"] = once(agyRests(paths, rests))
+	rests := turn(agyHookTimeout, "-ended", paths.HoldEnded())
+	events := map[string]any{"PreToolUse": denies, "Stop": []command{rests},
+		"PreInvocation": []command{rests, run(agyHookTimeout, "agy-nested", paths.AgyCheckouts()+"/nested.json")}}
 	if hold {
-		asks := append(hookHoldArgs(paths), "-pointer", paths.AgyTranscriptStart())
-		if cap > 0 {
-			asks = append(asks, "-stream", AntigravityCLI{}.Output(paths).Stdout)
-		}
-		for i, a := range asks {
-			asks[i] = q(a)
-		}
-		rests = take + " " + strings.Join(asks, " ")
-		events["Stop"] = []command{{Type: "command", Command: agyRests(paths, rests), Timeout: hookHoldSeconds}}
+		events["Stop"] = []command{turn(hookHoldSeconds, hookHoldArgs(paths)...)}
 	}
 	return json.Marshal(map[string]any{name: events})
 }
-
-// agyDeniedWhy is what a denied tool's call answers the model.
-const agyDeniedWhy = "Crewlet runs this tool in no run: its work would outlive the run, run unseen, or wait on " +
-	"a person nobody is asking"
 
 // agyStage writes one stage of the run directory into dir ([Paths.AgyStage]):
 // AGENTS.md, the standing instructions; `.agents/mcp_config.json`, the run's
@@ -666,14 +679,12 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 		return nil, fmt.Errorf("executor: the run's standing instructions are %d bytes, past the %d "+
 			"Antigravity CLI keeps of AGENTS.md; shorten the seat's prompt or policies", len(system), agyRuleMax)
 	}
-	hooks, err := agyHooks(paths, agyHookName(nonce), req.Limits.MaxTurns, steer.Set(), req.Hold != "")
+	hooks, err := agyHooks(paths, agyHookName(nonce), req.WebDenied, req.Limits.MaxTurns, req.Hold != "")
 	if err != nil {
 		return nil, err
 	}
-	agent := agyAgentName(nonce)
 	for file, body := range map[string][]byte{dir + "/AGENTS.md": []byte(system + "\n"),
-		dir + "/.agents/mcp_config.json": mcp, dir + "/.agents/hooks.json": hooks,
-		dir + "/.agents/agents/" + agent + ".md": agyAgent(agent)} {
+		dir + "/.agents/mcp_config.json": mcp, dir + "/.agents/hooks.json": hooks} {
 		if err = box.WriteFile(ctx, file, body); err != nil {
 			return nil, fmt.Errorf("executor: writing the run's %s: %w", file[len(dir)+1:], err)
 		}
@@ -683,16 +694,6 @@ func (a AntigravityCLI) agyStage(ctx context.Context, box sandbox.Sandbox, req s
 
 // agyHookName is the run's hook name under nonce.
 func agyHookName(nonce string) string { return "crewlet_" + nonce }
-
-// agyAgentName is the run's agent under nonce, which `--agent` names: drawn
-// for each start, a resumed one included, as the server and hook names are.
-func agyAgentName(nonce string) string { return "crewlet-" + nonce }
-
-// agyBoxTools are the builtins a run's agent lists; agy adds call_mcp_tool,
-// list_resources, read_resource and manage_task to every agent (measured on
-// 1.5.30), so these nine are every builtin its model is declared. The hook
-// still refuses each of [agyDenied] by name.
-var agyBoxTools = []string{"edit_file", "read_file", agyRunCommand, "update_steps", "write_file"}
 
 // agyRootDirs are a root's customization directory, every spelling agy 1.5.30
 // reads (measured): each holds hooks.json, mcp_config.json, agents/ and
@@ -709,29 +710,9 @@ func atAnyDepth(dirs []string) []string {
 	return globs
 }
 
-// agyAgentBody is the agent's prompt: agy's own identity section and its
-// pointer to the conversation's transcript give way to an agent's body
-// (measured), so it says both; the App Data Directory and Conversation ID it
-// refers to are in agy's user_information, which every start keeps.
-const agyAgentBody = "You are a Crewlet seat's agent, doing the work Crewlet hands you.\n" +
-	"Your conversation's transcript is at " +
-	"`<appDataDir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` (the App Data " +
-	"Directory and Conversation ID below): read it to recover what came before when your context was cut.\n"
-
-// agyAgent is the run's agent definition, name its name.
-func agyAgent(name string) []byte {
-	var b strings.Builder
-	b.WriteString("---\nname: " + name + "\ndescription: A Crewlet run.\ntools:\n")
-	for _, tool := range agyBoxTools {
-		b.WriteString("  - " + tool + "\n")
-	}
-	b.WriteString("subagent: false\n---\n" + agyAgentBody)
-	return []byte(b.String())
-}
-
 // WriteConfig writes what a run reads: its stage of the run directory
 // ([AntigravityCLI.agyStage]) and a fresh conversation's beside it
-// ([freshSessionWiring]); the run's agent's name ([Paths.AgyAgent]); the note
+// ([freshSessionWiring]); the note
 // helper and its take configs ([agyHelper]), and its checkout launch, which
 // holds the home and the checkouts it adds to the run's own names
 // ([agyRepoConfig]); and its brief, and the brief a new conversation is handed in a continued
@@ -763,11 +744,8 @@ func (a AntigravityCLI) WriteConfig(ctx context.Context, box sandbox.Sandbox, re
 		names = append(names, more...)
 	}
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
-	if err = box.WriteFile(ctx, paths.AgyAgent(), []byte(agyAgentName(nonce)+"\n")); err != nil {
-		return "", fmt.Errorf("executor: recording the run's agent: %w", err)
-	}
 	spec := agyCheckouts
-	spec.RepoConfig = agyRepoConfig(req, paths, names, agyHookName(nonce), agyAgentName(nonce))
+	spec.RepoConfig = agyRepoConfig(req, paths, names, agyHookName(nonce))
 	launch := a.checkoutHome(paths).launchConfig(paths, spec, req.ReportedRepos)
 	if err = box.WriteFile(ctx, paths.AgyCheckoutLaunch(), launch); err != nil {
 		return "", fmt.Errorf("executor: writing what checks the run's home and hands its checkouts their "+
@@ -802,7 +780,7 @@ func agyHelper(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 
 	if err := writeNoteHelper(ctx, box, paths.AgyNoteHelper()); err != nil {
 		return fmt.Errorf("executor: Antigravity CLI runs only with the note helper, which checks the run's home "+
-			"and its checkouts for the run's own names: %w", err)
+			"and its checkouts for the run's own names and says when the run is over: %w", err)
 	}
 	configs := map[string]*sandbox.Wiring{paths.AgyTakeConfig(): {MCPServers: req.MCPServers, Steer: req.Steer}}
 	if fresh != nil {

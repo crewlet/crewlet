@@ -1,0 +1,32 @@
+{"type":"crewlet.cap","data":{"turns":4}}
+{"type":"session.info","data":{"message":"crewlet: the run's extension is running"}}
+{"type":"assistant.turn_start","data":{"turnId":"0"}}
+{"type":"model.call_start","data":{"turnId":"0"}}
+{"type":"model.call_finished","data":{"turnId":"0","outcome":"success"}}
+{"type":"assistant.message","data":{"content":"","turnId":"0","toolRequests":[{"toolCallId":"call_000008","name":"task"}]}}
+{"type":"tool.execution_start","data":{"toolCallId":"call_000008","toolName":"task","arguments":{"agent_type":"general-purpose","description":"left at work","mode":"background","name":"left","prompt":"SUBTASKMARK-1 run the steps, then answer"},"turnId":"0"}}
+{"type":"subagent.started","data":{"toolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_000008","success":true,"turnId":"0","result":{"content":"Agent started in background with agent_id: 723cc11c-b267-49dc-91fb-24ef46214c16. You'll be notified when it completes. Tell the user you're waiting and end your response, or continue unrelated work until notified. The agent supports multi-turn conversations. Use write_agent only for same-task follow-ups where retained context is useful. For unrelated work or the next independent batch item, use a fresh task when available rather than repurposing an existing agent."}}}
+{"type":"assistant.turn_end","data":{"turnId":"0"}}
+{"type":"assistant.turn_start","data":{"turnId":"1"}}
+{"type":"model.call_start","data":{"turnId":"1"}}
+{"type":"model.call_finished","data":{"turnId":"1","outcome":"success"}}
+{"type":"assistant.message","data":{"content":"MAIN-DONE","turnId":"1","toolRequests":[]}}
+{"type":"assistant.turn_end","data":{"turnId":"1"}}
+{"type":"assistant.turn_start","data":{"turnId":"0","parentToolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"model.call_start","data":{"turnId":"0","parentToolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"model.call_finished","data":{"turnId":"0","outcome":"success"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"assistant.message","data":{"content":"","turnId":"0","toolRequests":[{"toolCallId":"call_000011","name":"bash"}]},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"tool.execution_start","data":{"toolCallId":"call_000011","toolName":"bash","arguments":{"command":"n=0; until [ -e '/box/gate' ] || [ \"$n\" -ge 600 ]; do sleep 0.1; n=$((n + 1)); done; : > '/box/over'","description":"x"},"turnId":"0"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"assistant.idle","data":{}}
+{"type":"tool.execution_complete","data":{"toolCallId":"call_000011","success":true,"turnId":"0","result":{"content":"\n<shellId: 0 completed with exit code 0>","structuredContent":{"shellId":"0"}},"shellExecution":{"exitCode":0}},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"assistant.turn_end","data":{"turnId":"0","parentToolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"assistant.turn_start","data":{"turnId":"1","parentToolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"model.call_start","data":{"turnId":"1","parentToolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"model.call_finished","data":{"turnId":"1","outcome":"success"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"assistant.message","data":{"content":"SUB-DONE","turnId":"1","toolRequests":[]},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"assistant.turn_end","data":{"turnId":"1","parentToolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"subagent.completed","data":{"toolCallId":"call_000008"},"agentId":"723cc11c-b267-49dc-91fb-24ef46214c16"}
+{"type":"session.warning","data":{"warningType":"policy_blocked","message":"crewlet: this run has made every model request its turn cap allows"}}
+{"type":"assistant.idle","data":{}}
+{"type":"result","exitCode":1}

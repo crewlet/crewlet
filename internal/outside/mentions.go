@@ -7,14 +7,6 @@ import (
 	"sync"
 )
 
-// consoleNames are the names a vendor's console goes by in prose, beside its
-// home's own label: proper nouns, matched with their case.
-var consoleNames = map[string][]string{
-	"atlassian":  {"Atlassian Administration", "Atlassian admin"},
-	"jira":       {"Jira"},
-	"confluence": {"Confluence"},
-}
-
 // matcher is the shapes of a route told in words, compiled at first use, and
 // vendorNames what one vendor is recognised by.
 type matcher struct {
@@ -37,44 +29,18 @@ var mentions = sync.OnceValue(func() matcher {
 	}
 })
 
-// builtInNames are what [BuiltIn]'s vendors are recognised by, in its order.
-var builtInNames = sync.OnceValue(func() []vendorNames {
-	var out []vendorNames
-	for _, v := range BuiltIn() {
-		out = append(out, v.recognised())
-	}
-	return out
-})
-
 func (v Vendor) recognised() vendorNames {
 	out := vendorNames{hosts: v.Hosts}
-	for _, n := range v.called() {
+	for _, n := range v.Names {
 		out.names = append(out.names, regexp.MustCompile(`(?:^|\W)`+regexp.QuoteMeta(n)+`(?:\W|$)`))
 	}
 	return out
 }
 
-// called are the names v goes by in prose.
-func (v Vendor) called() []string {
-	out := slices.Concat(v.Names, consoleNames[v.Kind])
-	// A CONNECTION'S OWN NAME IS LEFT OUT of its label: nobody writes
-	// "Cloudflare (second)" for its console.
-	if len(v.Names) == 0 && len(v.Roots) > 0 && len(v.Home().Label) > 0 && !slices.Contains(out, v.Home().Label[0]) {
-		out = append(out, v.Home().Label[0])
-	}
-	return out
-}
-
 // Same reports whether v and o are one app: two connections to a module have its
-// name both, and a link to either answers for a route told in words. Two built-in
-// ones never are, though Jira and Confluence begin at one account page.
+// name both, and a link to either answers for a route told in words.
 func (v Vendor) Same(o Vendor) bool {
-	return v.Kind == o.Kind || v.named(o) || o.named(v)
-}
-
-// named reports whether o goes by the name v's module gives its app.
-func (v Vendor) named(o Vendor) bool {
-	return slices.ContainsFunc(v.Names, func(n string) bool { return slices.Contains(o.called(), n) })
+	return v.Kind == o.Kind || slices.ContainsFunc(v.Names, func(n string) bool { return slices.Contains(o.Names, n) })
 }
 
 // Mentions are the integrations of s whose vendor answer sends a person to in
@@ -86,16 +52,11 @@ func (s Set) Mentions(answer string) []string {
 	m := mentions()
 	var out []Vendor
 	sentences := m.sentences.Split(answer, -1)
-	for i, v := range s {
+	for _, v := range s {
 		if slices.ContainsFunc(out, v.Same) {
 			continue
 		}
-		var by vendorNames
-		if built := BuiltIn(); i < len(built) && built[i].Kind == v.Kind {
-			by = builtInNames()[i]
-		} else {
-			by = v.recognised()
-		}
+		by := v.recognised()
 		if slices.ContainsFunc(sentences, func(sentence string) bool {
 			lower := strings.ToLower(sentence)
 			if slices.ContainsFunc(by.hosts, func(h string) bool { return strings.Contains(lower, h) }) {

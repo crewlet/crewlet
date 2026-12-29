@@ -903,8 +903,6 @@ func TestTheChatPruneIsArmedOnlyWhereTheRoomsAre(t *testing.T) {
 		e.native.Store(&native{chat: &chatlet.Store{}})
 		return e
 	}
-	noChat := &Engine{mode: statelog.ModeNormal}
-	noChat.native.Store(&native{})
 	// A data node running no workers never claims the duty, so arms none:
 	// armed, it would warn every tick about a horizon it could never enforce.
 	noWorkers := rooms(statelog.ModeNormal)
@@ -912,7 +910,6 @@ func TestTheChatPruneIsArmedOnlyWhereTheRoomsAre(t *testing.T) {
 		Roles: placement.Roles(placement.RoleData, placement.RoleSeats)}
 	for name, e := range map[string]*Engine{
 		"an engine with no native backends": {},
-		"a node running no chat domain":     noChat,
 		"a node in maintenance mode":        rooms(statelog.ModeMaintenance),
 		"a data node that runs no workers":  noWorkers,
 	} {

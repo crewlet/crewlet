@@ -6,10 +6,8 @@
 
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-  CONFLUENCE_LANE,
   PAGER_LANE,
   SSH_LANE,
-  JIRA_LANE,
   HARBOR_LANE,
   NEUTRAL_LANE,
   CLOUD_LANE,
@@ -26,16 +24,12 @@ import {
   accessWords,
   availableActions,
   emptyScopeHint,
-  joinLevels,
-  levelName,
   boxSettings,
   ceilingNote,
   changeSummary,
   clockValue,
   credentialNote,
-  noToolRemedy,
   onlyScope,
-  productOnly,
   refusedLevel,
   refusedScope,
   reviewWords,
@@ -82,6 +76,7 @@ describe("a row's status", () => {
       ["in_sync", "In sync", "success"],
       ["off_account_kept", "Off, account kept", "neutral"],
       ["off", "Off", "neutral"],
+      ["unconnected", "Waiting for Pager to be connected", "neutral"],
       ["departed", "Agent left", "warning"],
     ];
     for (const [status, label, tone] of cases) {
@@ -221,12 +216,11 @@ test("an off seat reads as one sentence about what turning it on does", () => {
 });
 
 test("the tool reads as one value", () => {
-  expect(toolWords(PAGER_LANE, sre())).toBe("Live, Called by Crewlet itself");
-  expect(toolWords(PAGER_LANE, { ...sre(), tool: "no_server" })).toBe(
-    "Not set up: no pager tool server is declared",
-  );
-  expect(toolWords(PAGER_LANE, { ...sre(), tool: "server_off" })).toBe(
-    "Not running: the pager tool server is turned off",
+  expect(toolWords(PAGER_LANE, sre())).toBe("Called by Crewlet itself");
+  const off = { ...sre(), tool: "off" as const };
+  expect(toolWords(PAGER_LANE, off)).toBe("None while off");
+  expect(toolWords(PAGER_LANE, { ...off, status: "unconnected" })).toBe(
+    "None until Pager is connected",
   );
 });
 
@@ -254,16 +248,6 @@ test("two desired states are the same whatever order their scope is in", () => {
   ).toBe(false);
 });
 
-test("a credential provided externally is never rotated by Crewlet", () => {
-  const external = sre();
-  external.observed.credential = {
-    variable: "V",
-    minted_at: new Date().toISOString(),
-    source: "external",
-  };
-  expect(availableActions(PAGER_LANE, external, false, false)).toEqual([]);
-});
-
 test("an agent that left the company reads as such, whatever its sync", () => {
   expect(statusOf(PAGER_LANE, { ...sre(), status: "departed" }, true)).toMatchObject({
     label: "Agent left",
@@ -281,79 +265,14 @@ test("an operator-written document holds only a reader who is not an admin; any 
   expect(accessHold(null, true, undefined)).toBeUndefined();
 });
 
-describe("a lane of sets (Confluence by operation)", () => {
-  test("stores the chosen ids sorted, once each, and the empty level as nothing", () => {
-    expect(joinLevels(CONFLUENCE_LANE, ["read:space", "create:page", "read:space"])).toBe(
-      "create:page read:space",
-    );
-    expect(joinLevels(CONFLUENCE_LANE, [""])).toBe("");
-    expect(joinLevels(CONFLUENCE_LANE, [])).toBe("");
-  });
-
-  test("any choice brings the level the engine requires, and none brings nothing", () => {
-    expect(joinLevels(CONFLUENCE_LANE, ["create:page"])).toBe("create:page read:space");
-    // A LANE THE ENGINE REQUIRES NOTHING OF stores what was chosen.
-    expect(joinLevels({ ...CONFLUENCE_LANE, required_level: undefined }, ["create:page"])).toBe(
-      "create:page",
-    );
-  });
-
-  test("a set without the required level is held, in the engine's words", () => {
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "create:page" })).toBe(
-      "Confluence grants nothing else without View. Add it to the set.",
-    );
-    expect(
-      refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "create:page read:space" }),
-    ).toBeNull();
-  });
-
-  test("names the set in the vendor's order, and the empty set as product access only", () => {
-    expect(levelName(CONFLUENCE_LANE, "create:page read:space")).toBe("View, Add pages");
-    expect(levelName(CONFLUENCE_LANE, "")).toBe("Product access only");
-  });
-
-  test("the same set in another order is no change", () => {
-    expect(
-      sameDesired(
-        CONFLUENCE_LANE,
-        { enabled: true, level: "read:space create:page" },
-        { enabled: true, level: "create:page read:space" },
-      ),
-    ).toBe(true);
-  });
-
-  test("product access only is valid, and refused only together with a space list", () => {
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "" })).toBeNull();
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "", scope: ["ENG"] })).toMatch(
-      /takes no spaces/,
-    );
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: false })).toBeNull();
-    expect(refusedLevel(CONFLUENCE_LANE, { enabled: true, level: "read:space" })).toBeNull();
-  });
-});
-
-test("Jira's empty level is product access only, which has no scope", () => {
-  expect(productOnly(JIRA_LANE, "")).toBe("Product access only");
-  expect(productOnly(JIRA_LANE, undefined)).toBe("Product access only");
-  expect(productOnly(JIRA_LANE, "10003")).toBeNull();
-  expect(productOnly(PAGER_LANE, "")).toBeNull();
-  expect(productOnly(CONFLUENCE_LANE, "")).toBe("Product access only");
-  expect(levelName(JIRA_LANE, "")).toBe("Product access only");
-  expect(scopeApplies(JIRA_LANE, { enabled: true, level: "" })).toBe(false);
-  expect(scopeApplies(JIRA_LANE, { enabled: true, level: "10003" })).toBe(true);
-  // A LIST HELD WITH IT is offered, so it can be cleared.
-  expect(scopeApplies(JIRA_LANE, { enabled: true, level: "", scope: ["ENG"] })).toBe(true);
-});
-
-test("a lane with roles and no empty level refuses an agent that is on with none", () => {
+test("a lane with roles refuses an agent that is on with none", () => {
   expect(refusedLevel(PAGER_LANE, { enabled: true })).toBe(
     "Choose a role at Pager for every agent that is on.",
   );
   expect(refusedLevel(PAGER_LANE, { enabled: true, level: "r-ro" })).toBeNull();
   expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
-  // Harbor has permissions rather than levels, and Jira an empty level of its own.
+  // Harbor has permissions rather than levels.
   expect(refusedLevel(HARBOR_LANE, { enabled: true })).toBeNull();
-  expect(refusedLevel(JIRA_LANE, { enabled: true, level: "" })).toBeNull();
 });
 
 test("an agent that left the company reads as such when its details open, not as off", () => {
@@ -371,8 +290,9 @@ test("an agent that left the company reads as such when its details open, not as
 // beneath, and every sentence names it. One the seat holds and the connection
 // no longer reaches is still offered, by its ID, so a person can clear it.
 describe("a scope entry's name", () => {
+  const plain: Lane = { ...CLOUD_LANE, scope: ["ENG", "OPS"], scope_names: undefined };
   const named: Lane = {
-    ...JIRA_LANE,
+    ...plain,
     scope_names: { ENG: "Engineering", OPS: "Operations" },
   };
 
@@ -381,7 +301,7 @@ describe("a scope entry's name", () => {
       { value: "ENG", label: "Engineering", description: "ENG" },
       { value: "OPS", label: "Operations", description: "OPS" },
     ]);
-    expect(scopeChoices(JIRA_LANE, [])).toEqual([
+    expect(scopeChoices(plain, [])).toEqual([
       { value: "ENG", label: "ENG" },
       { value: "OPS", label: "OPS" },
     ]);
@@ -389,7 +309,7 @@ describe("a scope entry's name", () => {
 
   test("adds the vendor's second identifier to the quiet line, as an app's bundle ID", () => {
     const apps: Lane = {
-      ...JIRA_LANE,
+      ...plain,
       scope: ["111", "222", "333"],
       scope_names: { "111": "Notes", "222": "Maps" },
       scope_details: { "111": "com.example.notes", "333": "com.example.bare" },
@@ -408,7 +328,7 @@ describe("a scope entry's name", () => {
   test("names the entries in every sentence", () => {
     expect(scopeWords(named, ["OPS", "ENG"])).toBe("Operations and Engineering");
     expect(scopeWords(named, ["ENG", "OPS", "GONE"])).toBe("Engineering, Operations and GONE");
-    expect(scopeWords(JIRA_LANE, ["ENG"])).toBe("ENG");
+    expect(scopeWords(plain, ["ENG"])).toBe("ENG");
   });
 });
 
@@ -446,8 +366,8 @@ test("a lane whose empty scope reaches nothing refuses an agent that is on with 
 
 // A LANE THAT IS NOT SCOPED offers no scope, whatever an answer lists.
 test("a scope is offered only on a lane that narrows by scope", () => {
-  expect(scopeApplies(HARBOR_LANE, { enabled: true })).toBe(true);
-  expect(scopeApplies({ ...HARBOR_LANE, scoped: false }, { enabled: true })).toBe(false);
+  expect(scopeApplies(HARBOR_LANE)).toBe(true);
+  expect(scopeApplies({ ...HARBOR_LANE, scoped: false })).toBe(false);
 });
 
 // THE ONLY ENTRY THERE IS: on a lane where an empty scope reaches nothing, a
@@ -462,21 +382,6 @@ test("a seat turned on takes the only entry there is, and only then", () => {
   expect(onlyScope({ ...one, scope: ["a/b", "a/c"] }, { enabled: false })).toBeUndefined();
   expect(onlyScope(one, { enabled: true })).toBeUndefined();
   expect(onlyScope(one, { enabled: false, scope: ["acme/backend"] })).toBeUndefined();
-});
-
-// A SEAT WITH NO TOOL IS TOLD ONLY ABOUT A TOOL SERVER: what its box holds is
-// Crewlet's to set, so no remedy ever names a sandbox.env line.
-test("the no-tool remedy names the tool server alone", () => {
-  const boxed = { ...sre(), tool: "no_server" as const };
-  expect(toolWords(PAGER_LANE, boxed)).toBe("Not set up: no pager tool server is declared");
-  expect(noToolRemedy(PAGER_LANE)).toBe(
-    "the company declares no pager tool server. Add it under Settings › MCP & tools as one instance per agent, and each agent's own credential is sent with it.",
-  );
-  // A LANE THAT NAMES NO SERVER is told to add one, and never a sandbox.env line.
-  expect(toolWords(NEUTRAL_LANE, boxed)).toBe("Not set up: no tool server is declared");
-  expect(noToolRemedy(NEUTRAL_LANE)).toBe(
-    "the company declares no tool server for it. Add one under Settings › MCP & tools as one instance per agent, and each agent's own credential is sent with it.",
-  );
 });
 
 // WHAT CREWLET PUTS IN THE BOX FOR A CLI names its files too, after its
@@ -501,8 +406,8 @@ test("the settings Crewlet puts in a box name its files after its variables", ()
 
 // A CREDENTIAL CREWLET ISSUES AT USE has no time any node shares, so it reads
 // as how it is issued, for as long as its lane says one lasts; a minted one
-// keeps its time, and one provided from outside says so.
-test("a credential reads as issued at use, minted when, or provided externally", () => {
+// keeps its time.
+test("a credential reads as issued at use, or minted when", () => {
   // A fixed instant: a day back reads "yesterday" on the reader's calendar.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
@@ -518,13 +423,6 @@ test("a credential reads as issued at use, minted when, or provided externally",
     credential: onLane({ variable: "VENDOR_TOKEN_SRE" }).observed.credential!,
   };
   expect(credentialNote(NEUTRAL_LANE, minted, now)).toBe(", minted yesterday");
-  expect(
-    credentialNote(
-      NEUTRAL_LANE,
-      { ...minted, credential: { ...minted.credential, source: "external" } },
-      now,
-    ),
-  ).toBe(", provided externally");
 });
 
 // A WAIT THE ENGINE CAN NAME says whose it is, so a vendor still applying a

@@ -2,13 +2,10 @@ package collect
 
 import (
 	"errors"
-	"net/http"
 	"net/url"
 	"strings"
-	"sync/atomic"
 
 	"github.com/crewlet/crewlet/internal/atlas"
-	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -96,29 +93,4 @@ func KeySegment(name string) string {
 		}
 	}
 	return out.String()
-}
-
-// Counted is base with every request it sends counted, and the count so far:
-// what a read's standing says the read cost. The copy shares base's transport
-// (the vendor clients' own where base has none) and nothing else.
-func Counted(base *http.Client) (*http.Client, func() int) {
-	var calls atomic.Int64
-	counting := *base
-	next := base.Transport
-	if next == nil {
-		next = httpx.Transport()
-	}
-	counting.Transport = countedTransport{next: next, calls: &calls}
-	return &counting, func() int { return int(calls.Load()) }
-}
-
-// countedTransport counts the requests a read makes.
-type countedTransport struct {
-	next  http.RoundTripper
-	calls *atomic.Int64
-}
-
-func (t countedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	t.calls.Add(1)
-	return t.next.RoundTrip(req)
 }

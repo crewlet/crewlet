@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -47,16 +46,6 @@ func SeatsOf(c *config.Company) []Seat {
 	return out
 }
 
-// OnAt reports whether the seat is on at any of kind's lanes.
-func (s Seat) OnAt(kind integration.Kind) bool {
-	for _, lane := range LanesOf(kind) {
-		if s.Role.SeatAccessEnabled(string(lane)) {
-			return true
-		}
-	}
-	return false
-}
-
 // DesiredOf is what role's block for lane asks for, and whether the block is
 // there at all. An absent block is off (D9), and so is a block whose
 // `enabled` is unset; the document's rules refuse the second on submit.
@@ -70,18 +59,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 	in := role.Integrations
 	var d Desired
 	switch lane {
-	case LaneJira:
-		b := in.Jira
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: strings.TrimSpace(b.ProjectRole)}
-	case LaneConfluence:
-		b := in.Confluence
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: confluenceLevel(b)}
 	case LaneSSH:
 		b := in.SSH
 		if b == nil {
@@ -98,40 +75,25 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
 				d.Level = of.Levels()[0].Value
 			}
-			return d.NormalizedFor(lane), true
+			return d.Keyed(), true
 		}
 		return Desired{}, false
 	}
 	_, d.Scope = role.SeatScope(string(lane))
-	return d.NormalizedFor(lane), true
+	return d.Keyed(), true
 }
 
 // SetDesired writes d into role's block for lane, creating the block where it
-// is absent, and leaves every field the setting does not cover as it was. The block's `enabled` is always
-// written, so the document states it.
+// is absent, and leaves every field the setting does not cover as it was. The
+// block's `enabled` is always written, so the document states it.
 func SetDesired(role *config.Role, lane Lane, d Desired) error {
 	if role == nil {
 		return fmt.Errorf("seataccess: no seat to write the %s setting into", lane)
 	}
-	d = d.NormalizedFor(lane)
+	d = d.Keyed()
 	on := d.Enabled
 	in := &role.Integrations
 	switch lane {
-	case LaneJira:
-		if in.Jira == nil {
-			in.Jira = &config.RoleJira{}
-		}
-		in.Jira.Enabled, in.Jira.ProjectRole, in.Jira.Projects = &on, d.Level, d.Scope
-	case LaneConfluence:
-		if in.Confluence == nil {
-			in.Confluence = &config.RoleConfluence{}
-		}
-		in.Confluence.Enabled, in.Confluence.Spaces = &on, d.Scope
-		if strings.Contains(d.Level, ":") {
-			in.Confluence.SpaceRole, in.Confluence.Operations = "", strings.Fields(d.Level)
-		} else {
-			in.Confluence.SpaceRole, in.Confluence.Operations = d.Level, nil
-		}
 	case LaneSSH:
 		if in.SSH == nil {
 			in.SSH = &config.RoleSSH{}
@@ -159,13 +121,4 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		return fmt.Errorf("seataccess: %q is not a lane this build manages", lane)
 	}
 	return nil
-}
-
-// confluenceLevel is a Confluence block's level: its space role, or its space
-// permissions as sorted `<operation>:<target>` entries.
-func confluenceLevel(b *config.RoleConfluence) string {
-	if role := strings.TrimSpace(b.SpaceRole); role != "" {
-		return role
-	}
-	return strings.Join(normalSet(b.Operations), " ")
 }

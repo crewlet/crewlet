@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -134,11 +135,12 @@ type edge struct {
 	stream     *sink
 	events     *store.EventLog
 	claims     coord.Claims
-	secrets    *webhooks.Secrets
+	company    *connections
 	configured *bool
 }
 
-// newEdge builds a receiver over a real store, with every secret set.
+// newEdge builds a receiver over a real store, for a company connected to the
+// made-up tracker.
 //
 // A REAL store, not a fake: half of what this package promises is about what
 // does and does not reach the event log, and a fake log would only prove that
@@ -163,11 +165,6 @@ func edgeStore(t *testing.T) *store.DB {
 // under all of them changes none of what they serve.
 func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edge {
 	t.Helper()
-	secrets := &webhooks.Secrets{
-		Jira:       "jira-secret",
-		Confluence: "conf-secret", ConfluenceToken: "EXAMPLECONFLUENCETOKEN0000", ForgeAppID: "app-123",
-		ForgeSites: map[string]string{"jira": ownSite, "confluence": ownSite},
-	}
 	configured := true
 	e := &edge{
 		db:         db,
@@ -176,7 +173,7 @@ func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edg
 		stream:     &sink{},
 		events:     db.Events(),
 		claims:     coordmemory.NewFleet(),
-		secrets:    secrets,
+		company:    oneTracker(t),
 		configured: &configured,
 	}
 	// THE NODE: its publish listener writes the row into its own store, and
@@ -190,16 +187,13 @@ func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edg
 		}
 	}
 	options := webhooks.Options{
-		Secrets:    func() webhooks.Secrets { return *secrets },
 		Publisher:  e.published,
 		Claims:     e.claims,
 		Configured: func() bool { return configured },
 		SettingsAt: func() time.Time { return activated },
 		Now:        func() time.Time { return pinned },
-		Keys:       testKeys(t),
-		// No case reaches a site: a Cloud site named by url answers here.
-		CloudIDs: &siteIDs{ids: map[string]string{}},
 	}
+	e.company.option(&options)
 	for _, opt := range opts {
 		opt(&options)
 	}
@@ -253,21 +247,11 @@ func hexMAC(secret string, body []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// jiraDelivery is a signed Jira request. Every source has one of these, so
-// a test that wants "a valid delivery" never hand-assembles a signature.
-func jiraDelivery(body []byte, secret string) map[string]string {
-	return map[string]string{
-		"X-Hub-Signature":                "sha256=" + hexMAC(secret, body),
-		"X-Atlassian-Webhook-Identifier": "jira-delivery-1",
-	}
-}
+// signed is a delivery the tracker signed at the pinned time. Every test that
+// wants "a valid delivery" takes it, so none hand-assembles a signature.
+func signed(body []byte) map[string]string { return trackerDelivery(body, pinned, "d-1") }
 
-func atlassianDelivery(body []byte, secret string) map[string]string {
-	return map[string]string{"X-Hub-Signature": "sha256=" + hexMAC(secret, body)}
-}
-
-var issueBody = []byte(`{"webhookEvent":"jira:issue_created","user":{"displayName":"Sam"},` +
-	`"issue":{"key":"OPS-7","fields":{"summary":"Broken"}}}`)
+var commentBody = []byte(trackerComment)
 
 // --- the invariants every route shares -------------------------------------
 
@@ -286,26 +270,14 @@ func TestAnUnverifiedDeliveryIsNeverParsed(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
 	garbage := []byte("{this is not json")
-
-	for _, route := range []struct{ name, path string }{
-		{"jira", "/webhooks/jira"},
-		{"confluence", "/webhooks/confluence"},
-	} {
-		t.Run(route.name, func(t *testing.T) {
-			t.Parallel()
-			// A wrong signature over a body that could never parse. Both
-			// checks would reject it; only the order decides which does.
-			got := e.post(t, route.path, garbage, map[string]string{
-				"X-Hub-Signature": "sha256=" + hexMAC("wrong", garbage),
-			}).Code
-			if got == http.StatusBadRequest {
-				t.Fatalf("%s answered 400, so it decoded an unverified body "+
-					"before checking the signature", route.name)
-			}
-			if got != http.StatusUnauthorized {
-				t.Fatalf("%s answered %d, want 401", route.name, got)
-			}
-		})
+	// A signature over something else, on a body that could never parse. Both
+	// checks would reject it; only the order decides which does.
+	switch got := e.post(t, "/webhooks/tracker", garbage, signed([]byte("another"))).Code; got {
+	case http.StatusUnauthorized:
+	case http.StatusBadRequest:
+		t.Fatal("answered 400, so it decoded an unverified body before checking the signature")
+	default:
+		t.Fatalf("answered %d, want 401", got)
 	}
 }
 
@@ -316,36 +288,29 @@ func TestAnUnsignedDeliveryReachesNothing(t *testing.T) {
 	// event store would pollute the audit log and inject content into every
 	// connected dashboard — without ever waking an agent, which is what
 	// made this hole invisible when it was open.
-	for _, route := range []struct{ path, header string }{
-		{"/webhooks/jira", "X-Hub-Signature"},
-		{"/webhooks/confluence", "X-Hub-Signature"},
-	} {
-		t.Run(route.path, func(t *testing.T) {
-			t.Parallel()
-			e := newEdge(t)
-			body := []byte(`{"action":"opened","type":"event_callback"}`)
+	e := newEdge(t)
 
-			// Unsigned.
-			if got := e.post(t, route.path, body, nil).Code; got != http.StatusUnauthorized {
-				t.Errorf("an unsigned delivery got %d, want 401", got)
-			}
-			// Signed with the wrong key, which is the case a shape
-			// check alone would let through.
-			forged := map[string]string{route.header: "sha256=" + hexMAC("wrong", body)}
-			if got := e.post(t, route.path, body, forged).Code; got != http.StatusUnauthorized {
-				t.Errorf("a forged delivery got %d, want 401", got)
-			}
+	// Unsigned.
+	if got := e.post(t, "/webhooks/tracker", commentBody, nil).Code; got != http.StatusUnauthorized {
+		t.Errorf("an unsigned delivery got %d, want 401", got)
+	}
+	// Signed with the wrong key, which is the case a shape check alone would
+	// let through.
+	stamp := strconv.FormatInt(pinned.Unix(), 10)
+	forged := map[string]string{"X-Tracker-Signature": "t=" + stamp + ",v1=" +
+		hexMAC("wrong", append([]byte(stamp+"."), commentBody...))}
+	if got := e.post(t, "/webhooks/tracker", commentBody, forged).Code; got != http.StatusUnauthorized {
+		t.Errorf("a forged delivery got %d, want 401", got)
+	}
 
-			if n := e.published.count(); n != 0 {
-				t.Errorf("%d events were published for refused deliveries", n)
-			}
-			if n := e.stream.count(); n != 0 {
-				t.Errorf("%d envelopes reached the dashboard for refused deliveries", n)
-			}
-			if rows := e.rows(t); len(rows) != 0 {
-				t.Errorf("%d rows reached the event store for refused deliveries", len(rows))
-			}
-		})
+	if n := e.published.count(); n != 0 {
+		t.Errorf("%d events were published for refused deliveries", n)
+	}
+	if n := e.stream.count(); n != 0 {
+		t.Errorf("%d envelopes reached the dashboard for refused deliveries", n)
+	}
+	if rows := e.rows(t); len(rows) != 0 {
+		t.Errorf("%d rows reached the event store for refused deliveries", len(rows))
 	}
 }
 
@@ -355,29 +320,18 @@ func TestARouteWithNoSecretHoldsTheDelivery(t *testing.T) {
 	// malformed and should be discarded — and the request is fine; what is
 	// missing is on this side. The delivery waits at the provider and flows
 	// the moment somebody sets the secret.
-	for _, route := range []string{
-		"/webhooks/jira", "/webhooks/confluence", "/webhooks/forge",
-	} {
-		t.Run(route, func(t *testing.T) {
-			t.Parallel()
-			e := newEdge(t)
-			*e.secrets = webhooks.Secrets{}
+	e := newEdge(t)
+	clear(e.company.places)
 
-			res := e.post(t, route, []byte(`{}`), nil)
-			if res.Code != http.StatusServiceUnavailable {
-				t.Fatalf("got %d, want 503", res.Code)
-			}
-			if got := res.Header().Get("Retry-After"); got != "300" {
-				t.Errorf("Retry-After = %q, want the 300 s a human edit needs", got)
-			}
-			var body map[string]string
-			if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
-				t.Fatalf("decode: %v", err)
-			}
-			if body["error"] != string(httpjson.CodeNoWebhookSecret) {
-				t.Errorf("error = %q, which does not say what is missing", body["error"])
-			}
-		})
+	res := e.post(t, "/webhooks/tracker", []byte(`{}`), nil)
+	if res.Code != http.StatusServiceUnavailable {
+		t.Fatalf("got %d, want 503", res.Code)
+	}
+	if got := res.Header().Get("Retry-After"); got != "300" {
+		t.Errorf("Retry-After = %q, want the 300 s a human edit needs", got)
+	}
+	if got := refusalCode(t, res); got != httpjson.CodeNoWebhookSecret {
+		t.Errorf("error = %q, which does not say what is missing", got)
 	}
 }
 
@@ -390,7 +344,7 @@ func TestAnUnconfiguredNodeHoldsTheDeliveryBriefly(t *testing.T) {
 	e := newEdge(t)
 	*e.configured = false
 
-	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
+	res := e.post(t, "/webhooks/tracker", commentBody, signed(commentBody))
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503", res.Code)
 	}
@@ -401,14 +355,14 @@ func TestAnUnconfiguredNodeHoldsTheDeliveryBriefly(t *testing.T) {
 	}
 }
 
-func TestABodyThatIsNotAnObjectIsRefused(t *testing.T) {
+func TestABodyThatIsNoDocumentIsRefused(t *testing.T) {
 	t.Parallel()
-	// A correctly signed list body must be a 400, not a panic on the way to
-	// a 500: every reader downstream immediately asks the body for a field.
+	// A correctly signed body that is neither an object nor a list must be a
+	// 400, not a panic on the way to a 500.
 	e := newEdge(t)
-	for _, body := range []string{`[1,2,3]`, `"a string"`, `null`, `not json`} {
+	for _, body := range []string{`"a string"`, `null`, `7`, `not json`} {
 		raw := []byte(body)
-		res := e.post(t, "/webhooks/jira", raw, jiraDelivery(raw, "jira-secret"))
+		res := e.post(t, "/webhooks/tracker", raw, signed(raw))
 		if res.Code != http.StatusBadRequest {
 			t.Errorf("body %q got %d, want 400", body, res.Code)
 		}
@@ -418,7 +372,7 @@ func TestABodyThatIsNotAnObjectIsRefused(t *testing.T) {
 		}
 	}
 	if e.published.count() != 0 {
-		t.Error("a non-object body was published")
+		t.Error("a body that is no document was published")
 	}
 }
 
@@ -451,7 +405,7 @@ func TestABodyOverTheCapIsRefusedBeforeItIsBuffered(t *testing.T) {
 	for i := range huge {
 		huge[i] = 'x'
 	}
-	res := e.post(t, "/webhooks/jira", huge, jiraDelivery(huge, "jira-secret"))
+	res := e.post(t, "/webhooks/tracker", huge, signed(huge))
 	if res.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("got %d, want 413", res.Code)
 	}
@@ -460,7 +414,7 @@ func TestABodyOverTheCapIsRefusedBeforeItIsBuffered(t *testing.T) {
 func TestAVerifiedDeliveryReachesAllThreeSurfaces(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
-	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
+	res := e.post(t, "/webhooks/tracker", commentBody, signed(commentBody))
 	if res.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200: %s", res.Code, res.Body)
 	}
@@ -472,22 +426,22 @@ func TestAVerifiedDeliveryReachesAllThreeSurfaces(t *testing.T) {
 	if ev.Type != "raw_webhook" {
 		t.Errorf("published %q, want raw_webhook", ev.Type)
 	}
-	if ev.Source != "jira" {
-		t.Errorf("source = %q, want jira", ev.Source)
+	if ev.Source != "tracker" {
+		t.Errorf("source = %q, want the connection's name", ev.Source)
 	}
 
 	rows := e.rows(t)
 	if len(rows) != 1 {
 		t.Fatalf("%d rows in the event log, want 1", len(rows))
 	}
-	if rows[0].Type != "webhook:jira:issue_created" {
-		t.Errorf("row type = %q, want webhook:jira:issue_created", rows[0].Type)
+	if rows[0].Type != "webhook:tracker" {
+		t.Errorf("row type = %q, want webhook:tracker", rows[0].Type)
 	}
 	if rows[0].Category != "webhook" {
 		t.Errorf("row category = %q, want webhook", rows[0].Category)
 	}
-	if !strings.Contains(rows[0].Summary, "Sam") {
-		t.Errorf("summary %q does not name who did it", rows[0].Summary)
+	if !strings.Contains(rows[0].Summary, "Somebody commented") {
+		t.Errorf("summary %q does not say what happened", rows[0].Summary)
 	}
 
 	if e.stream.count() != 1 {
@@ -511,7 +465,7 @@ func TestTheStoredPayloadIsWhatTheProviderSent(t *testing.T) {
 	// be the one that was signed.
 	e := newEdge(t)
 	body := []byte(`{"zeta":1,"alpha":2,"action":"opened"}`)
-	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/tracker", body, signed(body)).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	rows := e.rows(t)
@@ -535,7 +489,7 @@ func TestTheRawBytesTravelWithTheDelivery(t *testing.T) {
 	// formatting are all free in JSON and all inside the provider's HMAC.
 	e := newEdge(t)
 	body := []byte("{\n  \"action\" : \"opened\"\n}")
-	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/tracker", body, signed(body)).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	raw, err := json.Marshal(e.published.last())
@@ -554,7 +508,7 @@ func TestTheRawBytesTravelWithTheDelivery(t *testing.T) {
 	}
 	// The signature header travels too, or the second check has nothing to
 	// check against.
-	if envelope.Headers["x-hub-signature"] == "" {
+	if envelope.Headers["x-tracker-signature"] == "" {
 		t.Error("the signature header did not travel, so a transport cannot re-verify")
 	}
 }
@@ -565,7 +519,7 @@ func TestADeliveryCarriesWhenItsSettingsWereActivated(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
 	body := []byte(`{"action":"opened"}`)
-	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/tracker", body, signed(body)).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	raw, err := json.Marshal(e.published.last())
@@ -583,10 +537,10 @@ func TestADeliveryCarriesWhenItsSettingsWereActivated(t *testing.T) {
 func TestCredentialHeadersAreRedacted(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
-	headers := jiraDelivery(issueBody, "jira-secret")
+	headers := signed(commentBody)
 	headers["Authorization"] = "Bearer super-secret"
 	headers["Cookie"] = "session=abc"
-	if got := e.post(t, "/webhooks/jira", issueBody, headers).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/tracker", commentBody, headers).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	raw, _ := json.Marshal(e.published.last())
@@ -599,16 +553,15 @@ func TestARedeliveryDoesNotWakeTheSeatTwice(t *testing.T) {
 	t.Parallel()
 	// Every provider retry and every replay an operator triggers from the
 	// provider UI arrives with the same delivery id. Without the claim each
-	// one is a fresh wake, and the agent answers again. Jira states one on
-	// both deployments and repeats it on its own retries.
+	// one is a fresh wake, and the agent answers again.
 	e := newEdge(t)
-	headers := jiraDelivery(issueBody, "jira-secret")
+	headers := signed(commentBody)
 
-	first := e.post(t, "/webhooks/jira", issueBody, headers)
+	first := e.post(t, "/webhooks/tracker", commentBody, headers)
 	if first.Code != http.StatusOK {
 		t.Fatalf("first delivery got %d", first.Code)
 	}
-	second := e.post(t, "/webhooks/jira", issueBody, headers)
+	second := e.post(t, "/webhooks/tracker", commentBody, headers)
 	if second.Code != http.StatusOK {
 		t.Fatalf("the retry got %d, want a 200 so the provider stops retrying", second.Code)
 	}
@@ -628,9 +581,9 @@ func TestADeliveryThatCouldNotBeQueuedIsNotClaimed(t *testing.T) {
 	// would be refused by a row nothing clears inside the TTL.
 	e := newEdge(t)
 	e.published.fail(errors.New("broker down"))
-	headers := jiraDelivery(issueBody, "jira-secret")
+	headers := signed(commentBody)
 
-	res := e.post(t, "/webhooks/jira", issueBody, headers)
+	res := e.post(t, "/webhooks/tracker", commentBody, headers)
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503 so the provider retries", res.Code)
 	}
@@ -640,7 +593,7 @@ func TestADeliveryThatCouldNotBeQueuedIsNotClaimed(t *testing.T) {
 	}
 
 	e.published.fail(nil)
-	retry := e.post(t, "/webhooks/jira", issueBody, headers)
+	retry := e.post(t, "/webhooks/tracker", commentBody, headers)
 	if retry.Code != http.StatusOK {
 		t.Fatalf("the retry got %d", retry.Code)
 	}
@@ -657,7 +610,7 @@ func TestAStoreOutageDoesNotSwallowTheWake(t *testing.T) {
 	// or coordination error would drop real work to keep a feed tidy.
 	e := newEdge(t, func(o *webhooks.Options) { o.Claims = unreachableClaims{} })
 	e.closeStore(t)
-	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
+	res := e.post(t, "/webhooks/tracker", commentBody, signed(commentBody))
 	if res.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", res.Code)
 	}
@@ -677,20 +630,6 @@ func (unreachableClaims) Release(context.Context, string) error {
 	return errors.New("the coordination store could not be reached")
 }
 
-func TestGETIsNotAWebhook(t *testing.T) {
-	t.Parallel()
-	// The routes are POST-only. A GET that fell through to a handler would
-	// read an empty body, fail verification and answer 401 — which reads
-	// like a credential problem to whoever is holding the browser.
-	e := newEdge(t)
-	req := httptest.NewRequest(http.MethodGet, "/webhooks/jira", nil)
-	res := httptest.NewRecorder()
-	e.mux.ServeHTTP(res, req)
-	if res.Code != http.StatusMethodNotAllowed {
-		t.Errorf("GET /webhooks/jira got %d, want 405", res.Code)
-	}
-}
-
 func TestAClientThatHangsUpStillLeavesARecord(t *testing.T) {
 	t.Parallel()
 	// The wake is already queued by the time the row is written, so the row
@@ -702,9 +641,9 @@ func TestAClientThatHangsUpStillLeavesARecord(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/jira",
-		bytes.NewReader(issueBody)).WithContext(ctx)
-	for k, v := range jiraDelivery(issueBody, "jira-secret") {
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/tracker",
+		bytes.NewReader(commentBody)).WithContext(ctx)
+	for k, v := range signed(commentBody) {
 		req.Header.Set(k, v)
 	}
 	res := httptest.NewRecorder()
@@ -732,13 +671,13 @@ func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 	e := newEdge(t)
 
 	body := []byte(`{"action":"opened"}`)
-	headers := jiraDelivery(body, "jira-secret")
+	headers := signed(body)
 	// The shapes a credential arrives in.
 	headers["X-Example-Token"] = "the-key-a-plaintext-hook-echoes"
 	headers["X-Example-Secret"] = "the-secret-another-one-echoes"
 	headers["Authorization"] = "Bearer a-real-looking-token"
 	headers["Cookie"] = "session=abc123"
-	if got := e.post(t, "/webhooks/jira", body, headers).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/tracker", body, headers).Code; got != http.StatusOK {
 		t.Fatalf("the delivery was refused with %d", got)
 	}
 
@@ -764,7 +703,7 @@ func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 	// AND THE SIGNATURE SURVIVES. It is an HMAC output rather than a key, and
 	// it is the evidence that tells "the provider did not sign this" from
 	// "the provider signed it with the wrong key".
-	if !strings.Contains(strings.ToLower(string(blob)), "x-hub-signature") {
+	if !strings.Contains(strings.ToLower(string(blob)), "x-tracker-signature") {
 		t.Error("the signature header was stripped, so an operator cannot " +
 			"tell an unsigned delivery from a wrongly-signed one")
 	}
@@ -772,56 +711,40 @@ func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 
 // --- delivery deduplication, for integrations that send no delivery id ----- //
 
-// CONFLUENCE DATA CENTER SENDS THE SAME HEADER ITS JIRA TWIN DOES, and the
-// route ignored it: the claim short-circuits on an empty key, so every
-// Confluence redelivery was handled again.
-func TestConfluenceRetriesAreDedupedOnTheDeliveryHeader(t *testing.T) {
-	t.Parallel()
-	e := newEdge(t)
-	body := []byte(`{"event":"page_updated","page":{"id":"7","title":"Runbook"}}`)
-	for attempt := range 2 {
-		headers := atlassianDelivery(body, "conf-secret")
-		headers["X-Atlassian-Webhook-Identifier"] = "conf-delivery-1"
-		if got := e.post(t, "/webhooks/confluence", body, headers).Code; got != http.StatusOK {
-			t.Fatalf("attempt %d: %d", attempt, got)
-		}
-	}
-	if n := e.published.count(); n != 1 {
-		t.Errorf("%d events for one Confluence delivery and its retry, want 1", n)
-	}
+// unnumbered is a signed delivery that carries no id of its own.
+func unnumbered(body []byte) map[string]string {
+	headers := signed(body)
+	delete(headers, "X-Tracker-Delivery")
+	return headers
 }
 
-// AN INSTANCE THAT SENDS NO HEADER STILL DEDUPES. Which Atlassian builds
-// carry the identifier has moved between versions, and a fallback that
-// answered "no key" would leave those deployments exactly as they were.
-func TestAConfluenceInstanceWithNoDeliveryHeaderStillDedupes(t *testing.T) {
+// A DELIVERY WITH NO ID STILL DEDUPES, on its bytes: an app's retry is the same
+// ones, and an empty key would claim nothing.
+func TestADeliveryWithNoIDStillDedupes(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
-	body := []byte(`{"event":"page_updated","page":{"id":"7","title":"Runbook"}}`)
 	for range 2 {
-		if got := e.post(t, "/webhooks/confluence", body,
-			atlassianDelivery(body, "conf-secret")).Code; got != http.StatusOK {
+		if got := e.post(t, "/webhooks/tracker", commentBody, unnumbered(commentBody)).Code; got != http.StatusOK {
 			t.Fatalf("got %d", got)
 		}
 	}
 	if n := e.published.count(); n != 1 {
-		t.Errorf("%d events for one headerless delivery and its retry, want 1", n)
+		t.Errorf("%d events for one delivery with no id and its retry, want 1", n)
 	}
 }
 
-// TWO CONFLUENCE EVENTS THAT SHARE NO IDENTIFIER ARE BOTH DELIVERED.
-func TestTwoConfluenceEventsAreBothDelivered(t *testing.T) {
+// TWO EVENTS THAT CARRY NO ID ARE BOTH DELIVERED.
+func TestTwoEventsWithNoIDAreBothDelivered(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
 	for _, title := range []string{"Runbook", "Handbook"} {
-		body := []byte(`{"event":"page_updated","page":{"id":"7","title":"` + title + `"}}`)
-		if got := e.post(t, "/webhooks/confluence", body,
-			atlassianDelivery(body, "conf-secret")).Code; got != http.StatusOK {
+		body := []byte(`{"type":"comment","action":"created","issue":{"title":"` + title + `"}}`)
+		if got := e.post(t, "/webhooks/tracker", body, unnumbered(body)).Code; got != http.StatusOK {
 			t.Fatalf("%s: %d", title, got)
 		}
 	}
 	if n := e.published.count(); n != 2 {
-		t.Errorf("%d events for two distinct Confluence events, want 2", n)
+		t.Errorf("%d events for two distinct events, want 2", n)
 	}
 }
 

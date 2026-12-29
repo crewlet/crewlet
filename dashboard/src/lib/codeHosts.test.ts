@@ -36,9 +36,9 @@ function moduleHost(
   const at = ([path, shown]: readonly [string, string]): LinkForm => ({
     address: `${url}/${path}`,
     shown,
+    change: path.includes("/changes/"),
   });
   return {
-    kind: "module",
     url,
     owners,
     app: { title, logo: `<svg id="${title}"/>`, forms: forms.map(at) },
@@ -217,8 +217,15 @@ describe("where a repository points", () => {
   });
 
   test("the owners are every code host's, a module's among them, and no other app's", () => {
-    const tracker: LinkHost = { kind: "jira", url: "https://j.example.com" };
+    const tracker: LinkHost = {
+      url: "https://j.example.com",
+      app: {
+        title: "Acme Tracker",
+        logo: "<svg/>",
+        forms: [{ address: "https://j.example.com/browse/{key}", shown: "{key}", change: false }],
+      },
+    };
     expect(codeHostOwners([GITHUB, tracker, FORGE])).toEqual(new Set(["acme", "labs/web"]));
-    expect(codeHosts([tracker, { kind: "module", url: "https://x.example.com" }])).toEqual([]);
+    expect(codeHosts([tracker])).toEqual([]);
   });
 });

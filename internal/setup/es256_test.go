@@ -22,14 +22,10 @@ var signingKey = setup.Requirement{
 	Shape: setup.ShapeES256Key,
 }
 
-// mintES256 is a key as Save mints one, failing the test where the mint asks
-// for a token instead.
+// mintES256 is a key as Save mints one.
 func mintES256(t *testing.T) (string, *ecdsa.PrivateKey) {
 	t.Helper()
-	value, err := setup.ShapeES256Key.Mint(func() string {
-		t.Fatal("an ES256 key was minted as a token")
-		return ""
-	})
+	value, err := setup.ShapeES256Key.Mint()
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
 	}
@@ -43,6 +39,17 @@ func mintES256(t *testing.T) (string, *ecdsa.PrivateKey) {
 		t.Fatalf("the mint is not a P-256 key: %T, %v", parsed, err)
 	}
 	return value, key
+}
+
+// WHAT ONLY A PERSON HAS IS NEVER MADE UP: a field that takes any string, and a file a
+// vendor hands out, would be sealed with a value no vendor knows and read as filled in.
+func TestOnlyAKeyOfTheEnginesOwnIsMinted(t *testing.T) {
+	t.Parallel()
+	for _, shape := range []setup.Shape{setup.ShapeToken, setup.ShapeLines, setup.ShapePEM} {
+		if value, err := shape.Mint(); err == nil {
+			t.Errorf("a value of the shape %q was made: %q", shape, value)
+		}
+	}
 }
 
 // keySet is the set that holds key's public half, as a vendor is shown it.

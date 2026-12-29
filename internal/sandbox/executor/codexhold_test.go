@@ -111,7 +111,7 @@ func (h *holdRoute) all() []heldReportBody {
 // beat it as heard.
 func TestAHeldCodexRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld}, codexStandInSub)
 	plantFile(t, filepath.Join(record, "shells-"+codexStandInThread), "call_1 make watch\n")
 	plantFile(t, filepath.Join(record, "await-beat"), "")
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
@@ -122,10 +122,10 @@ func TestAHeldCodexRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
 	got := route.all()
 	want := []heldReportBody{
-		{Work: []sandbox.HeldWork{{ID: codexStandInSub, Kind: sandbox.WorkSubagent, Name: "task of " + codexStandInSub},
+		{Work: []sandbox.HeldWork{{ID: codexStandInAgent, Kind: sandbox.WorkSubagent, Name: "survey"},
 			{ID: "call_1", Kind: sandbox.WorkShell, Name: "make watch"}}},
 		{Work: []sandbox.HeldWork{}, Working: true},
-		{Work: []sandbox.HeldWork{{ID: codexStandInSub, Kind: sandbox.WorkSubagent, Name: "task of " + codexStandInSub},
+		{Work: []sandbox.HeldWork{{ID: codexStandInAgent, Kind: sandbox.WorkSubagent, Name: "survey"},
 			{ID: "call_1", Kind: sandbox.WorkShell, Name: "make watch"}}, Said: 1},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -147,17 +147,17 @@ func TestAHeldCodexRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 }
 
 // WHAT FINISHED IS SAID BY THE ENGINE, AND NOTHING RUNNING IS ONLY TOLD: a held
-// run whose sub-agent finishes reports that at once, the engine's note hands the
-// result over, and its end then turns no more; a run with nothing left running
+// run whose sub-agent finishes reports that at once, the engine's note and the result
+// are one message, and its end then turns no more; a run with nothing left running
 // reports that once, and the engine's `finished` leaves it to end as one with no
 // hold route.
 //
-// Mutations: wait out the interval though the work changed; hand the result over
-// again in a further turn; fail the run on the engine's `finished`.
+// Mutations: wait out the interval though the work changed; leave the result out of
+// the note; hand it over again in a further turn; fail the run on the engine's
+// `finished`.
 func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
-	plantFile(t, filepath.Join(record, "note-notifies"), codexNotification(codexStandInSub)+"\n")
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld}, codexStandInSub)
 	route := newHoldRoute(t, `{"do":"hold","wait_seconds":7200}`,
 		`{"do":"say","say":"HOLDNOTE 1: survey finished","said":1,"wait_seconds":7200}`, `{"do":"end","why":"finished"}`)
 	handle, err := runner.Start(t.Context(), box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
@@ -165,9 +165,7 @@ func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T)
 		t.Fatalf("Start: %v", err)
 	}
 	<-route.got
-	if err = os.Remove(filepath.Join(record, "active-"+codexStandInSub)); err != nil {
-		t.Fatal(err)
-	}
+	codexSubAgentEnds(t, box, record, codexStandInSub)
 	res := collected(t, runner, box, handle, "its sub-agent finished")
 	// The note turn's beat is the stand-in's pace, as above.
 	if got := slices.DeleteFunc(route.all(), func(r heldReportBody) bool { return r.Working }); len(got) != 3 || len(got[1].Work) != 0 || got[1].Said != 0 || got[2].Said != 1 {
@@ -175,6 +173,13 @@ func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T)
 	}
 	if execs := recorded(t, record, "execs"); len(execs) != 2 || res.Text != "after-note" || !res.Success {
 		t.Errorf("execs %q, answer %q (%v); want the note's turn alone after the run's", execs, res.Text, res.Success)
+	}
+	if note := strings.Join(recorded(t, record, "stdin-note"), "\n"); !strings.HasPrefix(note, "HOLDNOTE 1: survey finished\n\nSub-agent "+
+		codexStandInAgent+" answered:\n[") || !strings.Contains(note, "]\nSUB-RESULT\n[") {
+		t.Errorf("the note turn's brief is %q; want the engine's note, then its sub-agent's answer, fenced", note)
+	}
+	if res.SubagentGap != "" || subagentsLine(t, box) != subagentsWant(1, 0, 0) {
+		t.Errorf("the run is marked %q, counting %q; want its sub-agent heard", res.SubagentGap, subagentsLine(t, box))
 	}
 
 	runner, box, _ = codexSubAgentBox(t, nil)
@@ -189,6 +194,24 @@ func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T)
 	}
 }
 
+// A HELD CODEX RUN WHOSE ROLLOUT WAS NOT FOUND IS STILL GIVEN THE ENGINE'S NOTE: what
+// its sub-agents answered cannot be judged without it, but what the engine says needs
+// none of that.
+//
+// Mutation: hand codex-hold no number of lines for one not found, which its flags
+// refuse, and the run ends unasked.
+func TestAHeldCodexRunWhoseRolloutWasNotFoundIsStillGivenItsNote(t *testing.T) {
+	t.Parallel()
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld}, codexStandInSub)
+	plantFile(t, filepath.Join(record, "unfound"), "")
+	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
+		`{"do":"end","why":"chosen"}`)
+	runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if note := recorded(t, record, "stdin-note"); len(note) != 1 || note[0] != "HOLDNOTE 1: what becomes of it?" {
+		t.Errorf("the note turn's brief is %q, want the engine's note alone", note)
+	}
+}
+
 // A RUN THAT ASKED A PERSON TAKES NO FURTHER TURN: its sub-agent's result left
 // undelivered would have a turn of its own, but the engine says the run ended
 // for the question once it rests, so the run ends on the answer it gave, and
@@ -198,7 +221,7 @@ func TestWhatFinishedIsSaidByTheEngineAndNothingRunningAsksNothing(t *testing.T)
 func TestACodexRunThatAskedAPersonTakesNoFurtherTurn(t *testing.T) {
 	t.Parallel()
 	for why, turns := range map[string]int{"asked": 1, "finished": 2} {
-		runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+		runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld})
 		route := newHoldRoute(t, `{"do":"end","why":"`+why+`"}`)
 		_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
 		if execs := recorded(t, record, "execs"); len(execs) != turns || !res.Success {
@@ -214,7 +237,7 @@ func TestACodexRunThatAskedAPersonTakesNoFurtherTurn(t *testing.T) {
 // Mutation: mark it as the delivery's failure, or read it as the run's.
 func TestACodexNoteTurnThatFailsKeepsTheAnswerBeforeIt(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld}, codexStandInSub)
 	plantFile(t, filepath.Join(record, "note-fails"), "")
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 1: what becomes of it?","said":1,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
@@ -239,7 +262,7 @@ func TestACodexNoteTurnThatFailsKeepsTheAnswerBeforeIt(t *testing.T) {
 // Mutations: take the lost server for an end; go on to settle.
 func TestAHeldCodexRunWhoseServerDiesFailsSayingItsWorkWasLost(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld}, codexStandInSub)
 	plantFile(t, filepath.Join(record, "server-dies"), "")
 	route := newHoldRoute(t, `{"do":"end","why":"chosen"}`)
 	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
@@ -258,7 +281,7 @@ func TestAHeldCodexRunWhoseServerDiesFailsSayingItsWorkWasLost(t *testing.T) {
 // Mutation: read every failed turn as the note's.
 func TestAHeldCodexRunWhoseServerDiesInItsNoteTurnFailsSayingItsWorkWasLost(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+	runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld}, codexStandInSub)
 	plantFile(t, filepath.Join(record, "note-server-dies"), "")
 	route := newHoldRoute(t, `{"do":"say","say":"HOLDNOTE 3: what becomes of it?","said":3,"wait_seconds":300}`,
 		`{"do":"end","why":"chosen"}`)
@@ -292,7 +315,7 @@ func TestACodexRunWhoseServerDiesInItsDeliveryKeepsItsAnswer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+			runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld})
 			plantFile(t, filepath.Join(record, "follow-server-dies"), "")
 			req := sandbox.RunRequest{Brief: "fan out"}
 			if c.held {
@@ -350,20 +373,16 @@ func TestAHeldCodexRunWhoseServerDiesInANoteOverNoWorkKeepsItsAnswer(t *testing.
 // Mutations: hand codex-hold no turns, no rollout or no cap.
 func TestACappedHeldCodexRunReportsWhatItsCapLeaves(t *testing.T) {
 	t.Parallel()
-	response := func(id string) string {
-		return `{"timestamp":"2026-11-22T09:00:00.500Z","ordinal":89,"type":"token_usage_record","payload":` +
-			`{"turn_id":"t9","response_id":"` + id + `","usage":{"input_tokens":1,"output_tokens":1}}}` + "\n"
-	}
 	for name, c := range map[string]struct {
 		file, body string
 		want       int
 	}{
 		"a turn that states no response": {"no-usage", "", 4},
-		"a turn of three responses":      {"notify-first", response("resp_a") + response("resp_b"), 2},
+		"a turn of three responses":      {"notify-first", codexResponded("resp_a") + codexResponded("resp_b"), 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread}, codexStandInSub)
+			runner, box, record := codexSubAgentBox(t, []string{codexStandInHeld}, codexStandInSub)
 			plantFile(t, filepath.Join(record, c.file), c.body)
 			route := newHoldRoute(t, `{"do":"end","why":"chosen"}`)
 			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url,

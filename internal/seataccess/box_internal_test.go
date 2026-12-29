@@ -176,35 +176,26 @@ func TestABoxListsTheVariableNamingAFilesPath(t *testing.T) {
 	}
 }
 
-// A VENDOR'S BOX DEFAULTS REACH A SEAT WITH ANY OF ITS LANES ON, and
-// no seat with every lane off: its settings and its files alike. Mutation: ask
-// about the vendor's first lane alone, and the seat on the other goes without.
-func TestBoxDefaultsReachASeatWithAnyOfItsVendorsLanesOn(t *testing.T) {
+// A VENDOR'S BOX DEFAULTS REACH A SEAT THAT IS ON THERE, its settings and its files
+// alike, and no seat that is off or has no part in it. Mutation: fill every seat's box,
+// and the one that is off is handed them.
+func TestBoxDefaultsReachASeatThatIsOn(t *testing.T) {
 	t.Parallel()
-	file := BoxFile{Path: ".config/crewlet/token", Content: BoxContent("${ATLASSIAN_TOKEN_QA}"), Rewritten: true}
-	twoLanes := defaulter{cat: Catalog{Kind: integration.KindAtlassian, Credentials: []string{"TOKEN", "EMAIL"},
-		Lanes: []LaneSpec{
-			{Lane: LaneJira}, {Lane: LaneConfluence},
-		}}, vars: map[string]BoxValue{"CLI_SITE": BoxRef("acme")}, files: []BoxFile{file}}
-	on, off := true, false
-	company := func(jira, confluence *bool) *config.Company {
+	file := BoxFile{Path: ".config/crewlet/token", Content: BoxContent("${ROBOTS_TOKEN_QA}"), Rewritten: true}
+	vendor := defaulter{cat: Catalog{Kind: robotsKind, Credentials: []string{"TOKEN"}, Lanes: []LaneSpec{{Lane: robots}}},
+		vars: map[string]BoxValue{"CLI_SITE": BoxRef("acme")}, files: []BoxFile{file}}
+	company := func(there map[string]config.RoleConnection) *config.Company {
 		return &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
-			Integrations: config.RoleIntegrations{
-				Jira: &config.RoleJira{Enabled: jira}, Confluence: &config.RoleConfluence{Enabled: confluence},
-			}}}}
+			Integrations: config.RoleIntegrations{Connections: there}}}}
 	}
-	for name, c := range map[string]*config.Company{
-		"only the second on": company(&off, &on),
-		"only the first on":  company(&on, &off),
-		"both on":            company(&on, &on),
-	} {
-		got := boxDefaults(c, "qa", []Vendor{twoLanes})
-		if len(got) != 2 || got[0].Env != "CLI_SITE" || got[0].Value != BoxRef("acme") ||
-			got[1].File == nil || *got[1].File != file {
-			t.Errorf("%s: defaults = %+v, want the setting and the file", name, got)
+	on, off := true, false
+	got := boxDefaults(company(map[string]config.RoleConnection{"robots": {Enabled: &on}}), "qa", []Vendor{vendor})
+	if len(got) != 2 || got[0].Env != "CLI_SITE" || got[0].Value != BoxRef("acme") || got[1].File == nil || *got[1].File != file {
+		t.Errorf("on, its defaults are %+v, want the setting and the file", got)
+	}
+	for name, there := range map[string]map[string]config.RoleConnection{"off": {"robots": {Enabled: &off}}, "no part in it": nil} {
+		if got := boxDefaults(company(there), "qa", []Vendor{vendor}); got != nil {
+			t.Errorf("%s: a seat got %+v", name, got)
 		}
-	}
-	if got := boxDefaults(company(&off, &off), "qa", []Vendor{twoLanes}); got != nil {
-		t.Errorf("a seat with every lane off got %+v", got)
 	}
 }

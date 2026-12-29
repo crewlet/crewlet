@@ -252,7 +252,7 @@ test("every page of the directory is drawn, walked by its cursor", async () => {
 // value, and the row is an object React cannot draw.
 test("a seat says each place its person is reached on, connected apps included", async () => {
   stubIam((url) => (url.pathname === "/modules" ? json(200, { modules: [PEOPLED_DESK] }) : null));
-  const contact = { atlassian_account_id: "acc-jane", accounts: { desk_eu: "d-2", old: "o-1" } };
+  const contact = { accounts: { desk_eu: "d-2", old: "o-1" } };
   mount(
     ADMIN,
     People,
@@ -261,7 +261,7 @@ test("a seat says each place its person is reached on, connected apps included",
   const chip = await screen.findByText(/^Acme Desk \(desk_eu\)/);
   const row = chip.closest(".crewlet-data-grid__row")!;
   expect(row.textContent).toContain("Jane Founder");
-  for (const reached of ["Atlassian acc-jane", "Acme Desk (desk_eu) d-2", "old o-1"]) {
+  for (const reached of ["Acme Desk (desk_eu) d-2", "old o-1"]) {
     expect(row.textContent, reached).toContain(reached);
   }
 });

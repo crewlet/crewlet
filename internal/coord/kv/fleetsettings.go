@@ -80,7 +80,7 @@ func (f *FleetStore) SetFleetSettings(ctx context.Context, s coord.FleetSettings
 	return fleetSettingsClass.update(ctx, f, fleetSettingsEntry(), s, s.Version)
 }
 
-// WatchFleetSettings streams what the fleet is to have, the marker, then every write.
+// WatchFleetSettings streams what the fleet is to have, the marker, then the writes.
 func (f *FleetStore) WatchFleetSettings(ctx context.Context) (<-chan coord.FleetSettingsUpdate, error) {
 	return watchEntries(ctx, f, fleetSettingsClass,
 		func(v *coord.FleetSettings, _ string, current bool) coord.FleetSettingsUpdate {

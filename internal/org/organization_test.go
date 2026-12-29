@@ -647,25 +647,25 @@ func TestMCPEnvInheritanceAndOverride(t *testing.T) {
 		Name: "T",
 		Units: []*Unit{{
 			Name:   "Engineering",
-			MCPEnv: MCPEnv{"atlassian": {"JIRA_URL": "https://acme.example.com", "JIRA_API_TOKEN": "${TEAM}"}},
+			MCPEnv: MCPEnv{"desk": {"DESK_URL": "https://acme.example.com", "DESK_API_TOKEN": "${TEAM}"}},
 			Roles: []*Role{
 				{Name: "VP Eng"},
-				{Name: "Tech Lead", MCPEnv: MCPEnv{"atlassian": {"JIRA_API_TOKEN": "${MINE}"}}},
+				{Name: "Tech Lead", MCPEnv: MCPEnv{"desk": {"DESK_API_TOKEN": "${MINE}"}}},
 			},
 			// Not inherited across a unit boundary: a child unit declares
 			// what its own team shares.
 			Children: []*Unit{{Name: "Backend", Roles: []*Role{{Name: "Dev"}}}},
 		}},
 	})
-	vp := o.Role("vp-eng").MCPEnv["atlassian"]
-	if vp["JIRA_URL"] != "https://acme.example.com" || vp["JIRA_API_TOKEN"] != "${TEAM}" {
+	vp := o.Role("vp-eng").MCPEnv["desk"]
+	if vp["DESK_URL"] != "https://acme.example.com" || vp["DESK_API_TOKEN"] != "${TEAM}" {
 		t.Errorf("VP Eng inherited %v", vp)
 	}
-	lead := o.Role("tech-lead").MCPEnv["atlassian"]
-	if lead["JIRA_API_TOKEN"] != "${MINE}" {
-		t.Errorf("Tech Lead token = %q, want its own", lead["JIRA_API_TOKEN"])
+	lead := o.Role("tech-lead").MCPEnv["desk"]
+	if lead["DESK_API_TOKEN"] != "${MINE}" {
+		t.Errorf("Tech Lead token = %q, want its own", lead["DESK_API_TOKEN"])
 	}
-	if lead["JIRA_URL"] != "https://acme.example.com" {
+	if lead["DESK_URL"] != "https://acme.example.com" {
 		t.Errorf("Tech Lead lost the variable it did not override: %v", lead)
 	}
 	if got := o.Role("dev").MCPEnv; len(got) != 0 {
@@ -724,7 +724,7 @@ func TestRootSeatMovesIntoItsNamedUnit(t *testing.T) {
 		Roles: []*Role{{Name: "Dev", UnitRef: "Backend"}, {Name: "CEO"}},
 		Units: []*Unit{{
 			Name: "Backend", Lead: "lead",
-			MCPEnv: MCPEnv{"atlassian": {"JIRA_API_TOKEN": "${TEAM}"}},
+			MCPEnv: MCPEnv{"desk": {"DESK_API_TOKEN": "${TEAM}"}},
 			Roles:  []*Role{{Name: "Lead"}},
 		}},
 	})
@@ -735,7 +735,7 @@ func TestRootSeatMovesIntoItsNamedUnit(t *testing.T) {
 	if got := roleNames(o.Roles); !slices.Equal(got, []string{"CEO"}) {
 		t.Errorf("root seats = %v, want only CEO", got)
 	}
-	if got := o.Role("dev").MCPEnv["atlassian"]["JIRA_API_TOKEN"]; got != "${TEAM}" {
+	if got := o.Role("dev").MCPEnv["desk"]["DESK_API_TOKEN"]; got != "${TEAM}" {
 		t.Errorf("moved seat inherited %q, want the unit credential", got)
 	}
 	if !slices.Contains(o.Role("lead").Manages, "dev") {
@@ -775,7 +775,7 @@ func TestNormalizeIsIdempotent(t *testing.T) {
 			Roles: []*Role{{Name: "CEO", Manages: []string{"Engineering"}}, {Name: "Dev C", UnitRef: "Backend"}},
 			Units: []*Unit{{
 				Name: "Engineering", Lead: "vp-eng", Channel: "C_ENG",
-				MCPEnv: MCPEnv{"atlassian": {"JIRA_API_TOKEN": "${TEAM}"}},
+				MCPEnv: MCPEnv{"desk": {"DESK_API_TOKEN": "${TEAM}"}},
 				Roles:  []*Role{{Name: "VP Eng"}, {Name: "Analyst"}},
 				Children: []*Unit{
 					{
@@ -1122,7 +1122,6 @@ roles:
     manages: [chief]
     availability: CET business hours
     contact:
-      atlassian_account_id: acc-founder
       accounts: {hub: JaneDoe}
   - name: Dev C
     unit: backend
@@ -1133,8 +1132,8 @@ units:
     lead: chief
     channel: C_ENG
     mcp_env:
-      atlassian:
-        JIRA_API_TOKEN: "${JIRA_TOKEN_TEAM}"
+      desk:
+        DESK_API_TOKEN: "${DESK_TOKEN_TEAM}"
     roles:
       - name: CEO
         handle: chief
@@ -1188,7 +1187,7 @@ units:
 		ceo.Sandbox.Env["GITHUB_TOKEN"] != "${GITHUB_TOKEN_CEO}" {
 		t.Errorf("sandbox = %+v", ceo.Sandbox)
 	}
-	if got := ceo.MCPEnv["atlassian"]["JIRA_API_TOKEN"]; got != "${JIRA_TOKEN_TEAM}" {
+	if got := ceo.MCPEnv["desk"]["DESK_API_TOKEN"]; got != "${DESK_TOKEN_TEAM}" {
 		t.Errorf("inherited credential = %q", got)
 	}
 

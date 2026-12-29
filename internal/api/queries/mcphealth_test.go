@@ -240,10 +240,12 @@ mcp_servers:
     transport: http
     url: http://10.0.0.5:8080/mcp
     tools: {default: allow}
-  - name: atlassian
+  - name: desk
     shared: false
-    command: mcp-atlassian
+    command: desk-mcp
     args: ["stdio"]
+    env:
+      DESK_TOKEN: "${DESK_TOKEN}"
 roles:
   - name: SWE
     handle: swe
@@ -280,8 +282,8 @@ roles:
 	}
 
 	docs := read("docs")
-	if docs.Auth != queries.MCPAuthHeaders || docs.RunsOn != queries.MCPRunsOnEngineHost || docs.Binding != nil {
-		t.Errorf("docs = %+v, want configured values, on the engine host, no binding", docs)
+	if docs.Auth != queries.MCPAuthHeaders || docs.RunsOn != queries.MCPRunsOnEngineHost {
+		t.Errorf("docs = %+v, want configured values, on the engine host", docs)
 	}
 	if docs.Timeouts != (queries.MCPTimeouts{StartupSeconds: 30, RequestSeconds: mcp.DefaultRequestTimeout.Seconds(),
 		RequestDefault: true}) {
@@ -313,22 +315,19 @@ roles:
 		t.Errorf("intranet's warnings = %+v, want none: a remote server is started by no box", intranet.Warnings)
 	}
 
-	atlassian := read("atlassian")
-	if atlassian.Auth != queries.MCPAuthIntegration || atlassian.Binding == nil ||
-		atlassian.Binding.Vendor != "atlassian" || atlassian.Binding.By != queries.MCPBindingRecognised ||
-		len(atlassian.Binding.Keys) == 0 || atlassian.Binding.Keys[0].Key == "" {
-		t.Errorf("atlassian = %+v (binding %+v), want atlassian's recognised binding", atlassian, atlassian.Binding)
+	desk := read("desk")
+	if desk.Auth != queries.MCPAuthHeaders || desk.RunsOn != queries.MCPRunsOnEngineHost {
+		t.Errorf("desk = %+v, want configured values, on the engine host", desk)
 	}
-	if len(atlassian.BoxSeats) != 0 || len(atlassian.Warnings) != 0 {
-		t.Errorf("atlassian is given to boxes nobody named: %+v", atlassian)
+	if len(desk.BoxSeats) != 0 || len(desk.Warnings) != 0 {
+		t.Errorf("desk is given to boxes nobody named: %+v", desk)
 	}
 }
 
 // THE DETAIL SAYS WHO A SERVER REACHES AND WHY, from the one grant the engine
 // starts and files by ([config.MCPServer.Reach]), so the page never re-derives
 // it: every agent for a server with no access, a unit (the nearest one
-// named) or the seat named, minus the seats left out, and the lane for a
-// server reading each agent's own vendor credential. A box listing the grant
+// named) or the seat named, minus the seats left out. A box listing the grant
 // does not back, which only a stored revision can carry, gives that box
 // nothing, so it is not among the server's boxes.
 //
@@ -342,18 +341,12 @@ providers:
   sandbox: {fake: true}
   llm:
     main: {model: sonnet, run_in: direct}
-integrations:
-  jira: {url: "https://jira.example.com", token: t, webhook_secret: s}
 mcp_servers:
   - {name: search, command: search-mcp}
   - {name: docs, command: docs-mcp, access: {units: [eng], seats: [ceo], except: [intern]}, tools: {default: allow}}
-  - name: chat
-    command: chat-mcp
-    shared: false
-    seat_credentials: [{kind: atlassian, key: JIRA_API_TOKEN}]
 roles:
   - {name: Founder, handle: founder, kind: human}
-  - {name: CEO, handle: ceo, integrations: {jira: {enabled: true}}}
+  - {name: CEO, handle: ceo}
   - {name: Ops, handle: ops, llm: main, sandbox: {mcp: {servers: [docs]}}}
 units:
   - name: Eng
@@ -379,7 +372,6 @@ units:
 		"search": {{Seat: "ceo", Reason: config.MCPReachEveryAgent}, {Seat: "ops", Reason: config.MCPReachEveryAgent},
 			{Seat: "dev", Reason: config.MCPReachEveryAgent}, {Seat: "intern", Reason: config.MCPReachEveryAgent}},
 		"docs": {{Seat: "ceo", Reason: config.MCPReachSeat}, {Seat: "dev", Reason: config.MCPReachUnit, Via: via("eng")}},
-		"chat": {{Seat: "ceo", Reason: config.MCPReachIntegration, Via: via("jira")}},
 	} {
 		got, err := s.MCPServer(t.Context(), name)
 		if err != nil {

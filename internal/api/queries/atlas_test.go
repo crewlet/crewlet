@@ -469,6 +469,29 @@ func rich(t *testing.T) atlas.View {
 	}, atlasNow)
 }
 
+// NO ATLAS ANSWER HAS A LOGO IN IT. An open page asks them again every half minute, and
+// a logo may be hundreds of kilobytes: `link_hosts` has them, asked for once.
+func TestNoAtlasAnswerCarriesALogo(t *testing.T) {
+	t.Parallel()
+	s := atlasSourcesWith(atlasCode(), acmeLog(t))
+	s.ModuleApps = func(context.Context) map[string]queries.ModuleApp {
+		return map[string]queries.ModuleApp{"desk": {Title: "Acme Desk", Logo: "LOGOMARK"}}
+	}
+	desk := map[string]any{"id": entryID(atlas.KindAccount, "desk")}
+	for what, params := range map[string]map[string]any{
+		"atlas_entries": nil, "atlas_map": nil, "atlas_facets": nil, "atlas_log": nil, "atlas_activity": nil,
+		"atlas_review": nil, "atlas_sources": nil, "atlas_entry": desk, "atlas_trace": desk,
+	} {
+		raw, err := json.Marshal(askAtlas(asAtlasReader(t), t, s, what, params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "LOGOMARK") {
+			t.Errorf("%s carries the logo of an app", what)
+		}
+	}
+}
+
 // THE ATLAS ANSWERS ARE THEIR DECLARED SHAPES: every answer and every row
 // the dashboard declares in contract/atlas.ts is what the questions send,
 // both ways, read from the real questions over acme and, for the members only
@@ -531,6 +554,7 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	for iface, rows := range map[string][]map[string]any{
 		"AtlasRead":          answers,
 		"AtlasCoverage":      pluck(answers, "coverage"),
+		"AtlasConnection":    {asMap(t, asMap(t, facets["connections"])["desk"])},
 		"AtlasSummary":       summaries,
 		"AtlasEntriesAnswer": {entries},
 		"AtlasMapLane":       listOf(t, mp["lanes"]),

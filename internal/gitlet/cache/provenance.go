@@ -440,23 +440,31 @@ func (c *Cache) Provenance(s Synced) (Provenance, error) {
 			}
 		}
 		fresh := make(map[uint64]*mappedRun, len(want))
+		var failed error
 		for _, r := range want {
 			m, err := c.mapRun(e, inc, r)
 			if err != nil {
-				letGo(fresh)
-				// An unchecked run has marked the copy for the backfill
-				// already (mapRun), which wakes it to check the run.
-				return Provenance{}, err
+				failed = err
+				break
 			}
 			fresh[r.N] = m
 		}
 		e.mu.Lock()
 		if inc.record() != rec {
 			// The index moved while its runs were mapped: map against the
-			// record that names them now.
+			// record that names them now. ASKED BEFORE A FAILURE IS ANSWERED:
+			// the state a merge writes takes the runs it merged off the disk,
+			// so one gone by now may be no run of the index's.
 			e.mu.Unlock()
 			letGo(fresh)
 			continue
+		}
+		if failed != nil {
+			// An unchecked run has marked the copy for the backfill
+			// already (mapRun), which wakes it to check the run.
+			e.mu.Unlock()
+			letGo(fresh)
+			return Provenance{}, failed
 		}
 		p := Provenance{from: rec.From, cov: rec.coverage(), indexed: true}
 		if c.knobs != nil {
@@ -505,6 +513,7 @@ func (c *Cache) Provenance(s Synced) (Provenance, error) {
 func (c *Cache) mapRun(e *entry, inc *incarnation, r provenanceRun) (*mappedRun, error) {
 	rel := runRel(r.N)
 	path := filepath.Join(inc.dir, rel)
+	c.mapping(path)
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
