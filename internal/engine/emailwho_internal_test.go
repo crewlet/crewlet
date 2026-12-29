@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -363,19 +362,20 @@ func TestAPersonIsKnownOnlyByTheExactAddress(t *testing.T) {
 	}
 }
 
-// sits wants the account in seat to be who, as the turn of an email asks for it.
-func sits(t *testing.T, e *Engine, seat, who string) {
+// sits wants whoever is in seat to act or not, by the account who, as the turn of an email asks for it.
+func sits(t *testing.T, e *Engine, seat, who string, acts bool) {
 	t.Helper()
-	waitFor(t, "the seat "+seat+" to be that of "+cmp.Or(who, "nobody"), func() bool {
-		account, err := e.emailPeople().In(t.Context(), seat)
-		return err == nil && account == who
+	waitFor(t, fmt.Sprintf("the seat %s to act (%v) by %q", seat, acts, who), func() bool {
+		account, may, err := e.emailPeople().In(t.Context(), seat)
+		return err == nil && account == who && may == acts
 	})
 }
 
 // ONLY SOMEBODY ACTIVE WITH BOTH PROOFS IS ONE OF YOUR PEOPLE. One proof alone can be brought
 // about by others, so with one a person is an outsider, as is somebody who was suspended, or
 // whose seat the company has given up or to an agent, and a machine that has an address. The
-// same people are in their seats as a turn starts. Where the second proof can't be told now,
+// same people are in their seats as a turn starts, and there an agent acts too, as somebody does
+// whom the chart knows and who has no account. Where the second proof can't be told now,
 // or this node's copy of the accounts is wrong, nobody is taken for either: the email comes
 // again.
 //
@@ -392,10 +392,10 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 		if account, at, err := e.emailPeople().At(t.Context(), mailAddress(t, people[seat])); err != nil || account != id || at != seat {
 			t.Errorf("%s belongs to %q in the seat %q (%v), want %s in %s", people[seat], account, at, err, id, seat)
 		}
-		sits(t, e, seat, id)
+		sits(t, e, seat, id, true)
 	}
-	sits(t, e, "maya", "") // An agent.
-	sits(t, e, "lee", "")
+	sits(t, e, "maya", "", true) // An agent.
+	sits(t, e, "lee", "", true)
 	join(t, e, iamdomain.Creation{Kind: iam.KindMachine, Email: "robot@example.com", Login: "ci:robot", Seat: "lee"})
 	who.is(t, from(t, "robot@example.com"), outsider("SPF and DKIM"))
 
@@ -418,7 +418,7 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 		t.Fatalf("suspend omar: %v", err)
 	}
 	who.is(t, from(t, "omar@example.com"), outsider("SPF and DKIM"))
-	sits(t, e, "omar", "")
+	sits(t, e, "omar", "", false)
 
 	runs := e.Company()
 	for name, doc := range map[string]string{"gone": twoAgentsDoc, "an agent's": twoAgentsDoc + "  - {name: Kim, llm: big}\n"} {
@@ -435,9 +435,13 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 		if account, seat, err := e.emailPeople().At(t.Context(), mailAddress(t, "kim@example.com")); err == nil {
 			t.Errorf("on a server that is behind the address is %s's in the seat %q", account, seat)
 		}
+		isAgent := name == "an agent's"
+		if account, acts, err := e.emailPeople().In(t.Context(), "kim"); isAgent != (err == nil) {
+			t.Errorf("on a server that is behind %q acts in kim's seat (%v): %v", account, acts, err)
+		}
 		e.epoch.current.Store(&changed)
 		who.is(t, from(t, "kim@example.com"), outsider("SPF and DKIM"))
-		sits(t, e, "kim", "")
+		sits(t, e, "kim", "", isAgent)
 	}
 	e.epoch.current.Store(runs)
 
