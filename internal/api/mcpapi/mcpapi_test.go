@@ -227,7 +227,7 @@ func TestTheCatalogueAnswersEveryFieldOfEveryEntry(t *testing.T) {
 	for _, raw := range entries {
 		e := raw.(map[string]any)
 		holdKeys(t, "an entry", e, "id", "name", "title", "vendor", "description", "transport", "url", "command",
-			"args", "headers", "env", "tool_prefix", "tool_annotations", "auth", "oauth_client", "integration",
+			"args", "headers", "env", "tool_prefix", "tool_annotations", "auth", "oauth_client",
 			"prerequisite", "docs", "read_at", "package", "release", "community", "publisher", "version",
 			"updated_at")
 		for _, list := range []string{"args", "headers", "env", "auth"} {
@@ -241,7 +241,7 @@ func TestTheCatalogueAnswersEveryFieldOfEveryEntry(t *testing.T) {
 		for _, in := range append(e["headers"].([]any), e["env"].([]any)...) {
 			inputs++
 			holdKeys(t, "an input", in.(map[string]any), "name", "description", "required", "secret", "value",
-				"format", "from_integration")
+				"format")
 		}
 	}
 	if inputs == 0 || len(body["community"].([]any)) != 1 {
