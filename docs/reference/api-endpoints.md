@@ -6234,10 +6234,11 @@ replica block.
 records some node's rows hold, as after a broker restored from an older copy, on
 a log that claims identity. It lists each node that counts for the choice of
 where to re-anchor: `node_id`, `seq` (its position), `rows` (`within` the log,
-`past_end`, `other_history` or `other_stream`) and `furthest`, true for the one
-whose rows reach furthest of those the log lost. `read` is how far the node had
-read, where its rows hold less now, as after its database was replaced. While a
-node's `read` is past the rows that reach furthest, no node is `furthest`.
+`past_end`, `other_history`, `other_stream`, or `unread` where the node's row in
+the register can't be read) and `furthest`, true for the one whose rows reach
+furthest of those the log lost. `read` is how far the node had read, where its
+rows hold less now, as after its database was replaced. While a node's `read` is
+past the rows that reach furthest, or a node is `unread`, no node is `furthest`.
 
 Each node's per-domain row carries **`generation_state`**: `current`, `left`
 (a generation the log has since left, or a stream it had before it was built

@@ -23,11 +23,14 @@ const (
 
 	// RowsOtherStream is a log whose stream was deleted and built again.
 	RowsOtherStream RowsStanding = "other_stream"
+
+	// RowsUnread is a node whose row in the register can't be read, so nobody can say how far its rows reach.
+	RowsUnread RowsStanding = "unread"
 )
 
 // RowsStandings is every [RowsStanding] this build names.
 func RowsStandings() []RowsStanding {
-	return []RowsStanding{RowsWithin, RowsPastEnd, RowsOtherHistory, RowsOtherStream}
+	return []RowsStanding{RowsWithin, RowsPastEnd, RowsOtherHistory, RowsOtherStream, RowsUnread}
 }
 
 // Valid reports whether s is one of them.
@@ -35,7 +38,8 @@ func (s RowsStanding) Valid() bool { return slices.Contains(RowsStandings(), s) 
 
 // RowsReach is how far one node's rows reach on a log that lost records some
 // node's rows hold. Furthest marks the one that reaches furthest of those that
-// hold them: re-anchoring any other gives up what only it holds.
+// hold them: re-anchoring any other gives up what only it holds. Nobody is while a
+// node stands [RowsUnread], since that one may reach further.
 type RowsReach struct {
 	NodeID   string       `json:"node_id"`
 	Seq      uint64       `json:"seq"`
@@ -119,7 +123,13 @@ func (in ReportInputs) lostRecords(d DomainInputs) []RowsReach {
 	if first < 0 {
 		return nil
 	}
-	out[first].Furthest = out[first].Seq >= read
+	unread := false
+	for _, id := range in.Unread {
+		if !slices.ContainsFunc(d.Tombstones, func(t Tombstone) bool { return t.NodeID == id }) {
+			out, unread = append(out, RowsReach{NodeID: id, Rows: RowsUnread}), true
+		}
+	}
+	out[first].Furthest = !unread && out[first].Seq >= read
 	slices.SortFunc(out, func(a, b RowsReach) int { return cmp.Compare(a.NodeID, b.NodeID) })
 	return out
 }

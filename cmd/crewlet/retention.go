@@ -468,7 +468,7 @@ func retentionWatermarks(w io.Writer, report retentionReport, only string) {
 // ([statelog.DomainReport.LostRecords]), as it judges the alarm; nothing where there
 // is none.
 func retentionLostTails(w io.Writer, report retentionReport, only string) {
-	headed, read := false, false
+	headed, read, unread := false, false, false
 	for _, d := range report.Domains {
 		if (only != "" && d.Domain != only) || len(d.LostRecords) == 0 {
 			continue
@@ -487,7 +487,11 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 				said += fmt.Sprintf(", had read %d", at.Read)
 				read = true
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", stream, last, at.NodeID, at.Seq, said)
+			reach := strconv.FormatUint(at.Seq, 10)
+			if at.Rows == string(statelog.RowsUnread) {
+				reach, unread = "?", true
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", stream, last, at.NodeID, reach, said)
 			stream, last = "", ""
 		}
 	}
@@ -496,6 +500,10 @@ func retentionLostTails(w io.Writer, report retentionReport, only string) {
 		if read {
 			fmt.Fprintln(w, "A node that had read more than its rows hold may have a snapshot of it. Before you re-anchor "+
 				"anywhere else, look on that node: `crewlet retention reanchor -stream <log>` there says what it can put back.")
+		}
+		if unread {
+			fmt.Fprintln(w, "A node whose row can't be read may reach further than every other here. Start it if it is down, "+
+				"which writes that row again, or upgrade this node if a newer build runs there.")
 		}
 	}
 }
@@ -512,6 +520,8 @@ func rowsStandingText(rows string) string {
 		return "another history"
 	case statelog.RowsOtherStream:
 		return "of the deleted stream"
+	case statelog.RowsUnread:
+		return "unknown, its row can't be read"
 	}
 	return rows
 }

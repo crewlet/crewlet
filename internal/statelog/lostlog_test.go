@@ -127,3 +127,37 @@ func TestTheReportSaysHowFarEachNodeReachesOnALogThatLostRecords(t *testing.T) {
 		})
 	}
 }
+
+// NOBODY IS THE FURTHEST BESIDE A NODE WHOSE ROW CAN'T BE READ, which may reach further: it is listed as that, until it is evicted.
+//
+// Mutations: name the furthest of the others; leave the node out; list it once it is evicted.
+func TestNobodyReachesFurthestBesideANodeWhoseRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		evicted []statelog.Tombstone
+		want    []statelog.RowsReach
+	}{
+		"it counts": {want: []statelog.RowsReach{{NodeID: "node-1", Seq: 107, Rows: statelog.RowsPastEnd},
+			{NodeID: "node-2", Rows: statelog.RowsUnread}, {NodeID: "node-3", Seq: 99, Rows: statelog.RowsWithin}}},
+		"it is evicted": {evicted: []statelog.Tombstone{{NodeID: "node-2", At: reportAt}},
+			want: []statelog.RowsReach{{NodeID: "node-1", Seq: 107, Rows: statelog.RowsPastEnd, Furthest: true},
+				{NodeID: "node-3", Seq: 99, Rows: statelog.RowsWithin}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := healthyDomain("tracker", true)
+			d.Generation, d.LastSeq, d.Replay, d.Tombstones = 1, 100, statelog.ReplayStrict, tc.evicted
+			d.Rewound = &statelog.Rewind{Self: "node-1", Node: "node-1", Last: 100, Ahead: true,
+				At: statelog.Position{Stream: "S", Generation: 1, Seq: 107}}
+			in := statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true, Unread: []string{"node-2"},
+				Domains: []statelog.DomainInputs{d}}
+			for node, seq := range map[string]uint64{"node-1": 107, "node-3": 99} {
+				in.Register = append(in.Register, coord.NodePositions{NodeID: node, At: reportAt, Domains: map[string]coord.DomainPosition{
+					"tracker": {Generation: 1, Seq: seq, StreamCreatedAt: reportAt}}})
+			}
+			if got := statelog.NewReport(in).Domains[0].LostRecords; !slices.Equal(got, tc.want) {
+				t.Errorf("the report says %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

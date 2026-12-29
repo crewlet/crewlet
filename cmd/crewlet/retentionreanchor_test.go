@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -310,6 +312,18 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 		}
 		at = next
 	}
+
+	// NOR IS ANYBODY THE FURTHEST BESIDE A ROW THAT CAN'T BE READ, and it says how that node's reads again.
+	lost := node.report.Domains[0].LostRecords
+	node.report.Domains[0].LostRecords = append(slices.Clone(lost), statelog.RowsReach{NodeID: "node-d", Rows: statelog.RowsUnread})
+	said = prompt()
+	if !regexp.MustCompile(`node-d +\? +unknown, its row can't be read\n`).MatchString(said) {
+		t.Errorf("the prompt doesn't show that nobody knows how far node-d's rows reach:\n%s", said)
+	}
+	if !strings.Contains(said, "may reach further than every other here. Start it") {
+		t.Errorf("the prompt doesn't say how node-d's row reads again:\n%s", said)
+	}
+	node.report.Domains[0].LostRecords = lost
 
 	// NO COMMAND WHERE NONE GETS THROUGH.
 	node.reanchorSplitting = "node-b already re-anchored CREWLET_PAGES_LOG past this node's rows."
