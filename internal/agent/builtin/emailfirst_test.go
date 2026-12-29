@@ -108,9 +108,8 @@ func (m *mails) metIn(of email.Message, agent string, by *types.WorkingFor) *tur
 // people has written to the run herself, whether or not she asked for the work or leads the agent: an
 // agent's word doesn't help, nor what no one can read.
 //
-// Mutation: ask [authz.Ceiling.Unbounded], leave out the kind of any one of these, take a ceiling that
-// can't be read for none, leave the words out, let an agent's answer do for a person's, or ask how a
-// person stands to the run.
+// Mutation: ask [authz.Ceiling.Unbounded], leave out the kind of any one of these, take a ceiling that can't be read
+// for none, leave the words out, let an agent's answer do for a person's, or ask how a person stands to the run.
 func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 	t.Parallel()
 	outsiders := func(m *mails, conversation string) *turnctx.Turn {
