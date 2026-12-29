@@ -1063,6 +1063,7 @@ describe("a model's words", () => {
     '{"outcome": "delivered"}',
     "```",
   ].join("\n");
+  const LINKED = "[Go on here](https://shop.example.net/a) ![Logo](https://shop.example.net/b.png)";
 
   test("a round's speech renders its fence as code and its lines as lines", () => {
     const { container } = render(
@@ -1113,6 +1114,16 @@ describe("a model's words", () => {
       />,
     );
     expect(screen.getByText("the pull request").closest("strong")).not.toBeNull();
+  });
+
+  // A model may have a link from anybody it read. Mutation: read either as a document.
+  test.each([
+    { roundsUsed: 1, narration: [{ round: 1, content: LINKED, declined: false }] },
+    { key: "turn-1|execute|1|job-1", launch: true, launchId: "job-1", response: LINKED },
+  ])("a link it wrote opens nothing and shows where it leads", (over) => {
+    const { container } = render(<PhaseCard record={phase(over)} defaultOpen />);
+    expect(container.querySelector("a[target], img")).toBeNull();
+    expect(container.textContent).toContain("Go on here (shop.example.net/a)");
   });
 });
 

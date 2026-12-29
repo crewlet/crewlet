@@ -17,9 +17,9 @@ import type { ReactNode } from "react";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { AddressLink, TokenScope } from "~/components/InlineToken.tsx";
 import {
-  ASSISTANT_WORDS,
   CHAT_WORDS,
   CHECKED_WORDS,
+  MODEL_WORDS,
   renderMarkdown,
   renderTokens,
   type RenderOptions,
@@ -212,7 +212,7 @@ describe("addresses and links", () => {
     ["a reference", "[acme/backend#14](https://evil.example.net/x)"],
     ["a repository", "[acme/backend](https://evil.example.net/x)"],
   ])("a label that spells %s draws no mark on a link that goes elsewhere", async (_, source) => {
-    for (const options of [{}, ASSISTANT_WORDS, CHECKED_WORDS]) {
+    for (const options of [{}, MODEL_WORDS, CHECKED_WORDS]) {
       const el = await draw(md(source, options), { hosts: ACME });
       expect(el.querySelector("[data-vendor]")).toBeNull();
       expect(el.textContent).not.toContain("GitHub");
@@ -371,13 +371,13 @@ describe("reading order", () => {
   });
 });
 
-// LINKS IN WORDS AN AGENT OR A MODEL WROTE: the assistant's answers read
-// `checked` (ASSISTANT_WORDS), and so do the Inbox and an executor's question
+// LINKS IN WORDS AN AGENT OR A MODEL WROTE: the assistant's answers and a
+// turn's prompts and transcript read `checked` (MODEL_WORDS), and so do the Inbox and an executor's question
 // (CHECKED_WORDS), and the two are one rule. A link is live only where the
 // dashboard built it, from checked parts, to the company's own place; any
 // other address is its words, readable and copyable, and no control.
 describe.each([
-  ["the assistant", ASSISTANT_WORDS],
+  ["a model's words", MODEL_WORDS],
   ["the Inbox", CHECKED_WORDS],
 ])("checked links, in %s", (_, options) => {
   const COMPANY: LinkHost[] = [
@@ -624,7 +624,7 @@ describe("rooms", () => {
 
   test("a room the reader may read links to it, though its name is spelled as a colour or a number", async () => {
     const el = await draw(
-      md("Ask in #e2e, not #2026, about acme/backend; ship #ffe100.", ASSISTANT_WORDS),
+      md("Ask in #e2e, not #2026, about acme/backend; ship #ffe100.", MODEL_WORDS),
       { hosts: ACME, viewer: CHATTER, rooms: ROOMS },
     );
     const links = [...el.querySelectorAll("a")];
@@ -703,7 +703,7 @@ describe("rooms", () => {
   test("after a caller's chip for a room, its later mention is the room's token", async () => {
     const el = await draw(
       md("#e2e is waiting; ask in #e2e again.", {
-        ...ASSISTANT_WORDS,
+        ...MODEL_WORDS,
         prose: (text, key) =>
           text.startsWith("#e2e")
             ? [
