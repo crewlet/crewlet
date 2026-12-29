@@ -586,8 +586,8 @@ type Role struct {
 	DeclaredHandle string `yaml:"handle,omitempty" json:"handle,omitempty"`
 
 	// Email is the seat's address AS WRITTEN in the company document: a
-	// literal, or a `${VAR}` reference to one. Anything that MATCHES on it
-	// reads [Role.ResolvedEmail].
+	// literal, or a `${VAR}` reference to one. A commit names it as its
+	// author and the seat's box gets it; nothing finds a seat by it.
 	Email string `yaml:"email,omitempty" json:"email,omitempty"`
 
 	// UnitRef is a SOFT reference, by unit KEY ([Unit.Key]), to the unit
@@ -772,37 +772,6 @@ func (r *Role) Handle() string {
 		return r.DeclaredHandle
 	}
 	return Slugify(r.Name)
-}
-
-// ResolvedEmail is the address this seat declares, ready to match on: a whole
-// `${VAR}` reference resolved through lookup, a literal trimmed, and "" when
-// the seat has none or its reference does not resolve. A nil lookup reads the
-// process environment, as [HumanContact.ResolvedIdentities] does.
-//
-// A REFERENCE IS AN ORDINARY CASE: a company keeping addresses out of its
-// document writes one per seat. Used as written, no vendor payload can carry
-// it, the failure [HumanContact.ResolvedIdentities] names for a contact id.
-//
-// NOT FOLDED. The form an address is compared in is [iam.NormalizeEmail]'s,
-// and a caller that compares folds both sides with it; this is the value a
-// person would read back.
-func (r *Role) ResolvedEmail(lookup EnvLookup) string {
-	if r == nil {
-		return ""
-	}
-	raw := strings.TrimSpace(r.Email)
-	name, isRef := envref.Whole(raw)
-	if !isRef {
-		return raw
-	}
-	if lookup == nil {
-		lookup = os.LookupEnv
-	}
-	v, ok := lookup(name)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(v)
 }
 
 // humanForbidden is the runtime-only surface a human seat must not carry,

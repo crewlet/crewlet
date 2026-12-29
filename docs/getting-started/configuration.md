@@ -1848,7 +1848,7 @@ units:
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
 | `email_budget` | dict | no | **Agent seats only.** How many emails this seat may receive and send (`received`, `sent`), instead of `email.seat_budget`. See [Agents' email](#agents-email) |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
-| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
+| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. The seat's commits name it as their author, and an agent's box has it as `CREWLET_AGENT_EMAIL`. Several seats may share one. Unset, or a `${VAR}` reference, a commit names the seat's handle at `code.identity_domain` |
 | `unit` | string | no | **Root-level seats only.** The **key** of the unit this seat belongs to; the seat is moved into that unit's members before anything reads the org chart, as if written under the unit. It is what `PUT /config/roles/{handle}` writes, so an API-created seat can land in a team without rewriting the unit's block; a hand-written file normally nests the seat instead. A name matching no unit leaves the seat at the root and `crewlet validate` reports a dangling reference. On a seat already nested in a unit it moves nothing, and one naming a *different* unit is refused |
 | `manages` | list[string] | no | Seat **handles** or unit **keys** this agent manages; a unit key expands to that unit's seats. Never a display name: a name gets renamed, a handle does not |
 | `responsibilities` | list[string] | no | Role responsibilities |
@@ -2114,6 +2114,8 @@ Which **work tracker** this company runs, on the same terms as `knowledge.backen
 
 A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
 
+**Turn agents on at the app first.** A tracker or a knowledge base at which no agent is on is one that no agent works in, and the change is warned of that before it is saved.
+
 The two axes are **separate**: Worklet beside a connected wiki, or a connected tracker beside Doclet, is an ordinary arrangement, with separate routing and lead maps.
 
 **Moving either one to or from the engine's own backend (`worklet`, `doclet`) takes effect when each node restarts**, as moving [`chat.backend`](#chat) to or from `chatlet` does. A node builds Worklet and Doclet once, from the company it started with, so a revision switching one activates normally while the node keeps serving what it was built with (to people: agents leave a service that was turned off at once), warning `native_backend_needs_restart` at every activation until it restarts (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Moving between two vendors needs no restart, nor does a node's first company; but once a node has run a company that kept every half on a vendor, turning one native waits for its restart too.
@@ -2251,7 +2253,7 @@ An installed [module](#modules) can connect an app that people talk on. The ques
 **It becomes the company's chat** when you write the name of the connection (`chat: {backend: slack}`), or choose it under **Company chat** on the app's page in **Company › Integrations**. Then, too:
 
 - A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
-- A person with no account there is told of as somebody that messages don't reach.
+- A person with no account there is told of as somebody that messages don't reach, and a chat at which no agent is on as one where nobody answers. Turn agents on there first.
 - Chatlet is off, at once for agents and on the dashboard. A node that started with it answers other readers until it [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
 - The connection can't be disconnected until another chat is chosen.
 

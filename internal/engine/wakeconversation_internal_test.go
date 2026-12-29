@@ -123,7 +123,7 @@ func withDirector(r *routerRig) {
 		&org.Role{Name: "Director", Kind: org.KindHuman, Manages: []string{"boss"}})}
 	company.Org = chart
 	r.e.epoch.current.Store(&company)
-	r.e.notify.registry = notify.NewRegistry(chart, nil)
+	r.e.notify.registry = notify.NewRegistry(chart)
 }
 
 // runsAlone reports whether ev's delivery still runs as a turn of its own.

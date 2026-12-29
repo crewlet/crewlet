@@ -47,7 +47,7 @@ func company(t *testing.T, handles []string, people ...string) *notify.Registry 
 		o.Roles = append(o.Roles, role)
 	}
 	o.Normalize()
-	return notify.NewRegistry(o, nil)
+	return notify.NewRegistry(o)
 }
 
 // wakes runs one committed record through the feed and then the parser, which

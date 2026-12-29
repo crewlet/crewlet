@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 )
 
@@ -621,6 +622,47 @@ func TestASearchNeverHashesACodeIndex(t *testing.T) {
 	}
 	if got := h.counts(); !maps.Equal(got, want) {
 		t.Errorf("the searches after the verification hashed %v, want nothing more than %v", got, want)
+	}
+}
+
+// AN INDEX DROPPED BESIDE A SEARCH IS NO DAMAGED ONE. A search opens an index's
+// files holding no lock, and a drop (the trim's, or of a repository now searched
+// with grep) takes them off the disk: the search greps, and nothing says an index
+// could not be read.
+//
+// Mutation: answer the opening's failure before asking whether the record moved
+// (codeIndex) — the log calls the dropped index unreadable.
+func TestAnIndexDroppedBesideASearchIsNoDamagedOne(t *testing.T) {
+	t.Parallel()
+	w := newSyncWorld(t, onMemory)
+	repo := w.repo(t, 1)
+	w.push(t, repo, "refs/heads/main", map[string]string{"a.go": "package a\n"})
+	var drop func()
+	c := w.open(t, cache.MappingWith(func(string) {
+		if due := drop; due != nil {
+			drop = nil
+			due()
+		}
+	}))
+	s := w.sync(t, c, repo)
+	indexOf(t, c, s, cache.IndexBuilt)
+	_, files, _ := cache.CodeIndexFiles(c, repo)
+	drop = func() {
+		grepped := s
+		grepped.Repo.Search = gitlet.SearchGrep
+		indexOf(t, c, grepped, cache.IndexNone)
+		if statOK(t, files[0]) {
+			t.Fatalf("the dropped index's %s is still on the disk", files[0])
+		}
+	}
+	if _, read := c.CodeIndex(t.Context(), s); read {
+		t.Error("a search read the index dropped beside it, want it to grep")
+	}
+	if drop != nil {
+		t.Fatal("the search opened no file: nothing was dropped beside it")
+	}
+	if said := w.logs.lines(t, "code_cache_codeindex_unreadable"); len(said) > 0 {
+		t.Errorf("the dropped index is called unreadable: %v", said)
 	}
 }
 

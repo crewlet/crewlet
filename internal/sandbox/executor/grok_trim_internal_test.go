@@ -74,7 +74,10 @@ func TestTheGrokHelperCutsAStoreToWhatAResumeReads(t *testing.T) {
 	node := filepath.Join(rt, "build", "node", "bin", "node")
 	untar(t, grokFixture(t, "compacted.session.tgz"), dir)
 	whole := filepath.Join(dir, grokCompacted, "session.sqlite")
-	record, _ := os.ReadFile(filepath.Join(dir, grokCompacted+".jsonl"))
+	if code, out := grokHelperRun(t, node, "export", whole, dir+"/whole.jsonl"); code != 0 {
+		t.Fatalf("export of the whole exit %d: %s", code, out)
+	}
+	record, _ := os.ReadFile(dir + "/whole.jsonl")
 	if n := grokBlobs(t, node, whole); n != grokCompactedBlobs {
 		t.Fatalf("the fixture holds %d blobs, want %d", n, grokCompactedBlobs)
 	}
