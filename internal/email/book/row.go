@@ -54,8 +54,8 @@ type Row struct {
 	Leaving bool
 }
 
-// Holds is whether somebody still waits for an answer to it, for which a place among the
-// emails that may be sent is kept.
+// Holds is whether a place among the emails that may be sent is kept for an answer to it. Somebody
+// waits for that answer then, unless it is a stray.
 func (r Row) Holds() bool { return !r.AnswerBy.IsZero() }
 
 // Show is what others are shown of a row.
