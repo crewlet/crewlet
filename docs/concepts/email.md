@@ -202,7 +202,7 @@ What the agent itself had said there stands beside the order as its own words. S
 | to somebody who wants no more email, and to an address that doesn't exist | that no agent writes there first any more |
 | to an address of the company's own agents | to reach them where the work is |
 
-To a colleague it can write every day.
+To a colleague it can write every day. Where the check wants other words, those take the place of the first ones. To somebody outside they may go to another spelling of the address too, such as without what stands behind a `+`, since the check judges the address as well.
 
 **The answer starts a turn of the agent in that conversation.** It is an email of somebody outside like any other, so the turn works for whoever wrote it, and they get what somebody outside may get. The turn has never seen the first email. So until the agent has answered once, it is told what it wrote, who had asked for that and for what, and can tell them what came of it.
 
