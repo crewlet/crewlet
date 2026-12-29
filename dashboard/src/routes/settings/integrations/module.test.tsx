@@ -343,7 +343,8 @@ test("an app that keeps work or pages, or that people talk on, has the company's
   expect((await screen.findByRole("row", { name: /Work tracker/ })).textContent).toContain(
     "worklet",
   );
-  expect(screen.getByRole("button", { name: "Change Work tracker" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change Work tracker" }));
+  expect(await screen.findByText(/Worklet starts once each node restarts/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Knowledge base/ })).toBeNull();
   cleanup();
 
@@ -351,7 +352,8 @@ test("an app that keeps work or pages, or that people talk on, has the company's
   expect((await screen.findByRole("row", { name: /Knowledge base/ })).textContent).toContain(
     "doclet",
   );
-  expect(screen.getByRole("button", { name: "Change Knowledge base" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Change Knowledge base" }));
+  expect(await screen.findByText(/Doclet starts once each node restarts/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
   cleanup();
 
@@ -359,7 +361,7 @@ test("an app that keeps work or pages, or that people talk on, has the company's
   const chat = await screen.findByRole("row", { name: /Company chat/ });
   expect(chat.textContent).toContain("chatlet");
   fireEvent.click(within(chat).getByRole("button", { name: "Change Company chat" }));
-  expect(await screen.findByText(/once each node restarts/)).toBeTruthy();
+  expect(await screen.findByText(/Chatlet starts once each node restarts/)).toBeTruthy();
   expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
   cleanup();
 
