@@ -103,7 +103,7 @@ func VerdictProblem(v setup.Verdict, secrets ...string) string {
 		if problem := warningProblem(v.Outcome, warning); problem != "" {
 			return "a warning " + problem + ": " + warning.Title + " " + warning.Action
 		}
-		said = append(said, warning.Title, warning.Action)
+		said = append(said, warning.Title, warning.Action, warning.ActionURL)
 	}
 	for _, secret := range secrets {
 		if secret = strings.TrimSpace(secret); secret == "" {

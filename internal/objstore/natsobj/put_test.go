@@ -251,10 +251,10 @@ func TestAFailedPutsCleanUpTakesNoLaterPut(t *testing.T) {
 			ns := tcpMember(t)
 			l := relay(t, ns.Addr().String())
 			b, direct := open(t, dialThrough(t, l)), openDirect(t, ns)
-			later := &puttingStream{put: func(ctx context.Context) error {
+			later := &puttingClient{put: func(ctx context.Context) error {
 				return direct.Put(ctx, "tried-twice", strings.NewReader("the second"), objstore.PutMeta{})
 			}}
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { later.Stream = s; return later })
+			natsobj.SwapLeader(t, b, func(inner jetstream.JetStream) jetstream.JetStream { later.JetStream = inner; return later })
 			ctx, giveUp := context.WithCancel(t.Context())
 			defer giveUp()
 			l.onUp("$O."+natsobj.Bucket+".M.", func() {
