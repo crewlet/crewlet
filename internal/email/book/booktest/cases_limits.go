@@ -981,8 +981,8 @@ func anAgentsBudgetIsItsOwn(w *world) {
 }
 
 // NOBODY GETS TWO EMAILS THAT HE DID NOT ASK FOR, whichever agents write them: one that still
-// waits for other words stands there too, and what the check stopped is no answer of his. That one
-// has not left, so its limit is another: whoever asked is not told to wait for an answer to it.
+// waits for other words stands there too, and what the check stopped is no answer of his, nor is a stray.
+// That one has not left, so its limit is another: whoever asked is not told to wait for an answer to it.
 func oneFirstEmailUntilTheyAnswer(w *world) {
 	to := outsider("new@fresh.example")
 	bens := func(what string, want email.May, limit ...string) {
@@ -1004,6 +1004,8 @@ func oneFirstEmailUntilTheyAnswer(w *world) {
 	w.pass(time.Minute)
 	w.take(says(answers(w.mail(to, "maya"), w.message(id)), email.WordSpam))
 	bens("after a spam from there", email.MayNo)
+	w.accepted(w.take(fine(w.stray(to, "maya"))))
+	bens("after a stray", email.MayNo)
 	gone := fine(answers(w.mail(to, "maya"), w.message(id)))
 	gone.Gone = true
 	w.take(gone)

@@ -262,11 +262,11 @@ func replaces(r, o Row) bool {
 
 // unanswered is the limit that the last first email to somebody holds another one to, while it
 // waits for their answer or for other words of its agent, and empty where neither is so. rows are
-// all emails to and from him, the newest first. What the check stopped is no answer.
+// all emails to and from him, the newest first. What the check stopped is no answer, nor is a stray.
 func unanswered(rows []Row) string {
 	for _, r := range rows {
 		switch {
-		case !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked:
+		case !r.Out && r.Kind == email.KindMail && !r.Stray && r.Word == email.WordFine && r.State != email.StateChecked:
 			return ""
 		case r.Kind != email.KindFirst:
 		case r.State == email.StateRewrite:
