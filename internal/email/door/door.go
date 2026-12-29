@@ -107,13 +107,15 @@ func New(o Options) *Door {
 		o.Domain == nil || o.Contact == nil || o.Broken == nil || o.Count == nil {
 		panic("door: one of the options is missing")
 	}
-	return &Door{
+	d := &Door{
 		asks:        o,
 		connections: newCrowd(MaxConnections, maxOfNetwork, keptConnections),
 		places:      newCrowd(maxPlaces, placesOfNetwork, keptPlaces),
 		pace:        newPace(newOfNetwork, email.WideShare),
 		lines:       newPace(1, 1),
 	}
+	d.places.atCheck, d.places.short = true, d.connections.short
+	return d
 }
 
 // Talk is what answers for one new connection. Whoever took that connection calls

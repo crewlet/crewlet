@@ -1,12 +1,14 @@
 package door
 
 import (
+	"cmp"
 	"net/netip"
+	"sync"
 	"time"
 )
 
 // WHEN STRANGERS FIND NO ROOM. Who fills this server is the operator's to find out and to shut out,
-// so a [crowd] knows for how long it has been full and from how many networks ([Door.Full]). By
+// so the door knows for how long it has been full and from how many networks ([Door.Full]). By
 // itself it ends the cheapest way to fill it, which is to connect and wait.
 
 const (
@@ -18,44 +20,79 @@ const (
 	// none is lost AS LONG AS IT IS FOR A TIME ONLY (STRESS_README), as it is here: while there is no room,
 	// of which an operator is told after five minutes.
 	quietTime = 10 * time.Second
-	// makesUp is how much room makes up for any time without. Whoever fills a server opens a
-	// connection that he has lost again within seconds.
-	makesUp = 30 * time.Second
+	// makesUp is the most room that it takes to end a shortage, however long that was: half of the five
+	// minutes after which an operator is told. So whoever means to keep it from him has to leave
+	// strangers room for a third of the time. The price is that he hears of its end as much later.
+	makesUp = 150 * time.Second
 )
 
-// shortage is since when strangers have found no room. A PLACE THAT COMES FREE DOES NOT END IT, since
-// it can be gone again a moment later, and neither does somebody who gets in and begins an email: that
-// can be one of those who fill the server. What ends it is as much time with room as there was
-// without, or makesUp.
+// shortage is since when strangers have found no room at a door. IT IS ONE FOR THE PORT AND THE CHECK: an
+// email has to get through both, so whoever fills the one as the other comes free begins nothing new.
+//
+// A PLACE THAT COMES FREE DOES NOT END IT, since it can be gone again a moment later, and neither does
+// somebody who gets in and begins an email: that can be one of those who fill the server. What ends
+// it is as much time with room as there was without, or makesUp.
 type shortage struct {
-	since time.Time     // zero while there is none
-	is    bool          // whether there has been no room since at
-	at    time.Time     // when that was looked at last
-	lasts time.Duration // how long there was none, less how long there was some, and makesUp at most
-	// held and networks are [Full.Held] and [Full.Networks].
-	held, networks int
+	mu          sync.Mutex
+	port, check *Full         // who has the room there, nil while strangers find some
+	last        *Full         // who had it where they found none last
+	since       time.Time     // zero while there is none
+	without     time.Duration // how much of the time since then there was no room
+	lasts       time.Duration // the same, less the time in which there was some, and makesUp at most
+	at          time.Time     // when this was brought up to date
 }
 
-// note says whether there is no room from now on.
-func (s *shortage) note(is bool) {
+// pass brings s up to date. Its caller holds s.mu.
+func (s *shortage) pass() {
 	now := time.Now()
 	passed := now.Sub(s.at)
-	if s.is {
+	s.at = now
+	if s.port != nil || s.check != nil {
+		s.without += passed
 		s.lasts = min(s.lasts+passed, makesUp)
 	} else if s.lasts -= passed; s.lasts <= 0 {
-		s.since, s.lasts = time.Time{}, 0
+		s.since, s.without, s.lasts = time.Time{}, 0, 0
 	}
-	if s.is, s.at = is, now; is && s.since.IsZero() {
-		s.since = now
+}
+
+// note says who has the room at the port or at the check from now on, nil where strangers find some there.
+func (s *shortage) note(atCheck bool, who *Full) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pass()
+	if atCheck {
+		s.check = who
+	} else {
+		s.port = who
 	}
+	if now := cmp.Or(s.port, s.check); now != nil {
+		s.last = now
+		if s.since.IsZero() {
+			s.since = s.at
+		}
+	}
+}
+
+// full is [Door.Full].
+func (s *shortage) full() *Full {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pass(); s.since.IsZero() {
+		return nil
+	}
+	full := *s.last
+	full.Since, full.For = s.since, s.without
+	return &full
 }
 
 // moved is called by whoever let somebody in or out, or got to know him, and holds c.mu.
 func (c *crowd) moved() {
-	c.short.note(c.isShort())
-	if c.short.is {
-		c.short.held, c.short.networks = c.strangers()
+	var who *Full
+	if c.isShort() {
+		who = &Full{AtCheck: c.atCheck, Most: c.most}
+		who.Held, who.Networks = c.strangers()
 	}
+	c.short.note(c.atCheck, who)
 	c.giveWay()
 }
 
@@ -129,35 +166,16 @@ func (p *place) speaks() {
 
 // Full is that strangers find no room at this server, and who has it.
 type Full struct {
-	// AtCheck is whether it is at the check that they find none, and not at the port.
-	AtCheck bool
-	// Since is when that began. For more than half of the time since then there was none.
+	// Since is when that began, and For how long there was none since then. That is less than the time that has
+	// passed where a place was free meanwhile, and more than half of it.
 	Since time.Time
-	// Held is how many of all Most strangers had when there was none last, and Networks from how
-	// many networks they came.
+	For   time.Duration
+	// AtCheck is whether it was at the check that they found none last, and not at the port.
+	AtCheck bool
+	// Held is how many of all Most strangers had there then, and Networks from how many networks they came.
 	Held, Most, Networks int
 }
 
-// Full is since when strangers have found no room here, at the port or else at the check, and nil
-// while they find some.
-func (d *Door) Full() *Full {
-	if f := d.connections.shortFor(); f != nil {
-		return f
-	}
-	f := d.places.shortFor()
-	if f != nil {
-		f.AtCheck = true
-	}
-	return f
-}
-
-// shortFor is [Door.Full] of one crowd.
-func (c *crowd) shortFor() *Full {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.short.note(c.isShort())
-	if c.short.since.IsZero() {
-		return nil
-	}
-	return &Full{Since: c.short.since, Held: c.short.held, Most: c.most, Networks: c.short.networks}
-}
+// Full is since when strangers have found no room here, at the port or at the check, and nil while they
+// find some.
+func (d *Door) Full() *Full { return d.connections.short.full() }

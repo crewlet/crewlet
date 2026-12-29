@@ -84,8 +84,9 @@ func newPace(perMinute, share float64) *costlimit.Limiter {
 
 // crowd is how many are in at the moment, all together and of each network.
 type crowd struct {
-	most, each int // how many may be
-	kept       int // how many of those are for networks that are known
+	most, each int  // how many may be
+	kept       int  // how many of those are for networks that are known
+	atCheck    bool // whether they are the places at the check, and not the connections
 
 	mu       sync.Mutex
 	held     map[*place]struct{}
@@ -95,13 +96,13 @@ type crowd struct {
 	// the budgets let some hundreds in a day.
 	known map[netip.Prefix]bool
 	owes  map[netip.Prefix]time.Time // when a network has paid for what it held
-	short shortage                   // for how long strangers have found no room
+	short *shortage                  // for how long strangers have found no room at the door
 	hurry *time.Timer                // for the next one who gives way ([crowd.giveWay])
 }
 
 func newCrowd(most, each, kept int) *crowd {
 	return &crowd{most: most, each: each, kept: kept, networks: map[netip.Prefix]int{}, known: map[netip.Prefix]bool{},
-		owes: map[netip.Prefix]time.Time{}, held: map[*place]struct{}{}}
+		owes: map[netip.Prefix]time.Time{}, held: map[*place]struct{}{}, short: &shortage{}}
 }
 
 // place is one that is in.

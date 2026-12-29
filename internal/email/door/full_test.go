@@ -16,9 +16,10 @@ import (
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
-// TestAShortageIsAStateAndNoVisitor: strangers find no room from the moment the last place that they can
-// have is taken. One that comes free now and then ends that no more than somebody who gets in, and it is
-// over once there was room for as long as there was none, or for half a minute.
+// TestAShortageIsAStateAndNoVisitor: strangers find no room from the moment on in which the last place that
+// they can have is taken. One that comes free now and then ends that no more than somebody who gets in. It
+// is over once there was room for as long as there was none, or for two and a half minutes. What is told
+// of it is the time in which there was none.
 func TestAShortageIsAStateAndNoVisitor(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -31,52 +32,58 @@ func TestAShortageIsAStateAndNoVisitor(t *testing.T) {
 			}
 			return p
 		}
-		says := func(when string, since time.Time) {
+		says := func(when string, since time.Time, without time.Duration) {
 			t.Helper()
-			got := c.shortFor()
-			if since.IsZero() && got != nil || !since.IsZero() && (got == nil || !got.Since.Equal(since)) {
-				t.Errorf("%s after %v strangers find no room as %+v says, want since %v", when, time.Since(begin), got, since)
+			if got := c.short.full(); got == nil || !got.Since.Equal(since) || got.For != without {
+				t.Errorf("%s after %v strangers find no room as %+v says, want since %v, and for %v", when, time.Since(begin), got, since, without)
 			}
 		}
-		says("before anybody came,", time.Time{})
+		over := func(when string) {
+			t.Helper()
+			if got := c.short.full(); got != nil {
+				t.Errorf("%s after %v strangers find no room as %+v says", when, time.Since(begin), got)
+			}
+		}
+		over("before anybody came,")
 		enter()
-		other, _ := c.enter(ip("94.1.2.1"))
+		c.enter(ip("94.1.2.1"))
 		time.Sleep(time.Hour)
-		says("while one is free,", time.Time{})
+		over("while one is free,")
 
 		third, full := enter(), time.Now()
-		says("as the last is taken,", full)
-		for range 30 { // five minutes in which there is room for a second of each ten
-			time.Sleep(9 * time.Second)
+		says("as the last is taken,", full, 0)
+		var without time.Duration
+		held := func(long, free time.Duration) {
+			time.Sleep(long)
 			third.leave()
-			time.Sleep(time.Second)
-			third = enter()
-			says("where each is taken again,", full)
+			without += long
+			time.Sleep(free)
 		}
-		time.Sleep(9 * time.Second)
-		third.leave()
-		time.Sleep(makesUp - time.Second)
-		says("with room for less than half a minute,", full)
+		for _, free := range []time.Duration{time.Second, time.Minute / 2, makesUp - time.Second} {
+			for range 5 { // five minutes each time, with room at their end
+				held(5*time.Minute-free, free)
+				third = enter()
+				says("where each is taken again,", full, without)
+			}
+		}
+		held(time.Hour, makesUp-time.Second)
+		says("a second before there was room for long enough,", full, without)
 		time.Sleep(time.Second)
-		says("with room for half a minute,", time.Time{})
+		over("once there was room for long enough,")
 
-		third, full = enter(), time.Now()
-		time.Sleep(3 * time.Second)
-		third.leave()
-		time.Sleep(2 * time.Second)
-		says("where some came together a moment ago,", full)
+		third, full, without = enter(), time.Now(), 0
+		held(3*time.Second, 2*time.Second)
+		says("where some came together a moment ago,", full, without)
 		time.Sleep(time.Second)
-		says("where it is as long ago as it lasted,", time.Time{})
+		over("where it is as long ago as it lasted,")
 
 		// Where there is room for more than half of the time it is over again and again.
 		for range 30 {
-			third, full = enter(), time.Now()
-			time.Sleep(10 * time.Second)
-			third.leave()
-			says("where there is room most of the time,", full)
+			third, full, without = enter(), time.Now(), 0
+			held(10*time.Second, 0)
+			says("where there is room most of the time,", full, without)
 			time.Sleep(11 * time.Second)
 		}
-		other.leave()
 	})
 }
 
@@ -262,9 +269,10 @@ func TestWhoIsKnownIsNoStrangerAnyMore(t *testing.T) {
 	})
 }
 
-// TestTheDoorSaysWhoHasItsRoom: since when strangers have found none, at the port before the check, how much
-// of it they had when there was none last, and from how many networks they came, of which a customer's with
-// a /48 is one. One that is known is not among them. A stranger who begins to bring an email changes nothing.
+// TestTheDoorSaysWhoHasItsRoom: how much of it strangers had where they found none last, and from how many
+// networks they came, of which a customer's with a /48 is one. One that is known is not among them, and a
+// stranger who begins to bring an email changes nothing. THE PORT AND THE CHECK ARE ONE SHORTAGE: where the
+// one is full behind the other nothing begins anew, and the port is named first, which nobody gets past.
 func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -273,6 +281,12 @@ func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 		if d.Full() != nil {
 			t.Error("a door that nobody came to is full")
 		}
+		says := func(when string, want Full) {
+			t.Helper()
+			if got := d.Full(); got == nil || *got != want {
+				t.Errorf("%s the door says %+v, want %+v", when, got, want)
+			}
+		}
 		var places []*place
 		for i := range 4 {
 			for _, n := range []email.Network{ip(fmt.Sprintf("2606:4700:%x:1::1", i)), ip(fmt.Sprintf("2606:4700:%x:2::1", i))} {
@@ -280,35 +294,33 @@ func TestTheDoorSaysWhoHasItsRoom(t *testing.T) {
 				places = append(places, p)
 			}
 		}
-		check := time.Now()
-		time.Sleep(time.Minute)
-		if got := d.Full(); got == nil || *got != (Full{AtCheck: true, Since: check, Held: 8, Most: 12, Networks: 4}) {
-			t.Errorf("while strangers have all places at the check the door says %+v", got)
-		}
+		since := time.Now()
+		time.Sleep(10 * time.Minute)
+		check := Full{Since: since, For: 10 * time.Minute, AtCheck: true, Held: 8, Most: 12, Networks: 4}
+		says("while strangers have all places at the check", check)
 
 		d.know(ip("93.184.216.14"))
 		waiting(t, d, "93.184.216.14")
 		talks := fillUp(t, d, 180)
-		port := time.Now()
-		time.Sleep(time.Minute)
 		w.hears(talks[0].Mail(t.Context(), smtptalk.Envelope{}), Open)
-		if got := d.Full(); got == nil || *got != (Full{Since: port, Held: 180, Most: 200, Networks: 18}) {
-			t.Errorf("once strangers have all connections too the door says %+v", got)
-		}
-		for _, talk := range talks[:15] {
-			talk.End()
-		}
-		if got := d.Full(); got == nil || *got != (Full{Since: port, Held: 180, Most: 200, Networks: 18}) {
-			t.Errorf("a moment after fifteen have left the door says %+v", got)
-		}
-		time.Sleep(makesUp)
-		if got := d.Full(); got == nil || !got.AtCheck {
-			t.Errorf("once there is room at the port again the door says %+v", got)
-		}
+		port := Full{Since: since, For: 10 * time.Minute, Held: 180, Most: 200, Networks: 18}
+		says("once they have all connections too", port)
+		talks[0].End()
+		says("while the port has room again", check)
+		talks[0] = fillUp(t, d, 1)[0]
 		for _, p := range places {
 			p.leave()
 		}
-		time.Sleep(makesUp)
+		says("while the check has room again", port)
+
+		time.Sleep(time.Minute)
+		port.For += time.Minute
+		for _, talk := range talks[:15] {
+			talk.End()
+		}
+		time.Sleep(makesUp - time.Second)
+		says("until there was room for long enough", port)
+		time.Sleep(time.Second)
 		if got := d.Full(); got != nil {
 			t.Errorf("once there is room again everywhere the door says %+v", got)
 		}

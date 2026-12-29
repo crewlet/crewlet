@@ -154,14 +154,13 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		told.notTaken(true)
 		return
 	}
-	own := e.mailStatus()
+	own, full := e.mailTested(), e.emailFull()
 	if own.State == coord.MailOpen {
 		if hidden := told.hides(); hidden.clients > 0 {
 			out.EmailHidden, out.EmailHiddenFor, out.EmailHiddenWhy = hidden.clients, time.Since(hidden.first), hidden.why
 		}
 	}
-	// A SERVER THAT IS FULL COUNTS FROM THE FIRST MOMENT ON, a minute before its status says so.
-	if TakesEmail(own) && e.emailFull() == nil {
+	if TakesEmail(own) && full == nil {
 		told.notTaken(true)
 		return
 	}
@@ -190,6 +189,8 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
 	case elsewhere && others.meant: // It says it itself, and nobody meant this one to take email.
+	case TakesEmail(own): // Only who has the room keeps email out, and only as long as there is none for strangers.
+		out.EmailShutFor, out.EmailShutWhy = min(since, full.For), filledBy(full)
 	default:
 		out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(emailKeptOutBy(own))
 	}

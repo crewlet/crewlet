@@ -49,15 +49,19 @@ func (s *crowdedServer) comes(network, host byte) *door.Talk {
 	return talk
 }
 
-// fills has strangers take every connection that they can have.
-func (s *crowdedServer) fills() (talks []*door.Talk) {
+// fills has strangers take every connection that they can have, until they leave.
+func (s *crowdedServer) fills() (talks []*door.Talk, leave func()) {
 	s.Helper()
 	for network := range byte(18) {
 		for host := range byte(10) {
 			talks = append(talks, s.comes(network, host))
 		}
 	}
-	return talks
+	return talks, func() {
+		for _, talk := range talks {
+			talk.End()
+		}
+	}
 }
 
 // letsPass lets time go by, in which the alarms are looked at every ten seconds, and is what an operator is
@@ -84,8 +88,8 @@ func (s *crowdedServer) letsPass(d time.Duration) (first time.Duration, at strin
 // OTHERS WHO HAVE THE WHOLE PORT ARE AN ALARM once strangers have found no room there for five minutes: how
 // many hold it, from how many networks and since when, and what to do. HOW THE PORT STANDS DECIDES THAT, and
 // no visitor: neither does a place that is free for a moment end it, nor a stranger who begins an email.
-// It is over soon after they have left. The server's status, by which the others go too, has it a minute
-// after it began, in the place of the test `room`.
+// It is over within three minutes after they have left. The server's status, by which the others go too,
+// has it a minute after it began, in the place of the test `room`.
 //
 // Mutations, each red: leave a full port out of the status or the alarm; begin the five minutes with the
 // status; end them with whoever begins an email, or as a place comes free; count networks by address; say
@@ -97,7 +101,8 @@ func TestAPortThatOthersHoldIsAnAlarm(t *testing.T) {
 		if _, told := s.letsPass(10 * time.Minute); told != "" {
 			t.Fatalf("premise: before anybody came an operator is told %q", told)
 		}
-		began, talks := time.Now(), s.fills()
+		began := time.Now()
+		talks, leave := s.fills()
 		if s.letsPass(40 * time.Second); !TakesEmail(s.e.mailStatus()) {
 			t.Errorf("after forty seconds the status says %+v", s.e.mailStatus().Tests)
 		}
@@ -127,31 +132,32 @@ func TestAPortThatOthersHoldIsAnAlarm(t *testing.T) {
 			t.Errorf("the status says %+v, and an operator is told %q", said, told)
 		}
 
-		for _, talk := range talks {
-			talk.End()
-		}
-		if _, told := s.letsPass(time.Minute); told != "" || !TakesEmail(s.e.mailStatus()) {
-			t.Errorf("a minute after they left the status says %+v, and an operator is told %q", s.e.mailStatus().Tests, told)
+		leave()
+		if _, told := s.letsPass(3 * time.Minute); told != "" || !TakesEmail(s.e.mailStatus()) {
+			t.Errorf("three minutes after they left the status says %+v, and an operator is told %q", s.e.mailStatus().Tests, told)
 		}
 	})
 }
 
-// FOUR MINUTES ARE NONE, nor is anything while another server takes email: whoever finds no room here goes
-// there. The places at the check are held like the port, and a disk without room is said first, since no
-// firewall helps against that.
+// FOUR MINUTES ARE NONE, however long it takes until they count as over, nor is anything while another server
+// takes email: whoever finds no room here goes there. The places at the check are held like the port, and a
+// disk without room is said first, since no firewall helps against that.
 //
-// Mutations, each red: have what a full port said stand once there is room; go by this server alone; leave
-// out the check; say who fills the server over the no of the disk.
+// Mutations, each red: count the time in which there is room again, in the alarm or in the status; go by
+// this server alone; leave out the check; say who fills the server over the no of the disk.
 func TestAFullPortIsNoAlarmForFourMinutes(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newCrowdedServer(t)
-		talks := s.fills()
-		leave := func() {
-			for _, talk := range talks {
-				talk.End()
-			}
+		_, leave := s.fills()
+		s.letsPass(40 * time.Second)
+		leave()
+		if s.letsPass(30 * time.Second); !TakesEmail(s.e.mailStatus()) {
+			t.Errorf("strangers had no room for forty seconds, and half a minute later the status says %+v", s.e.mailStatus().Tests)
 		}
+		s.letsPass(time.Minute)
+
+		_, leave = s.fills()
 		if first, _ := s.letsPass(4 * time.Minute); first != 0 {
 			t.Errorf("an operator is told after %v", first)
 		}
@@ -160,7 +166,7 @@ func TestAFullPortIsNoAlarmForFourMinutes(t *testing.T) {
 			t.Errorf("strangers had no room for four minutes, and %v later an operator is told %q", first, told)
 		}
 
-		talks = s.fills()
+		_, leave = s.fills()
 		for range 20 {
 			fleetOf(t, s.e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: coord.MailOpen}}})
 			if first, told := s.letsPass(time.Minute / 2); first != 0 { // within the presence of the other one
@@ -177,6 +183,28 @@ func TestAFullPortIsNoAlarmForFourMinutes(t *testing.T) {
 	if len(said) > coord.MaxMailSaidBytes || !strings.Contains(said, "at this server's check: 1 network that it doesn't know has 8 of its 12 places.") {
 		t.Errorf("where strangers have all places at the check the status says %q", said)
 	}
+}
+
+// AN OPERATOR HEARS WHAT KEEPS EMAIL OUT NOW: whoever has filled a server by the time when what kept it shut is
+// mended is named at once, and it counts from when he came.
+//
+// Mutation: say it by the tests, which all say yes by then.
+func TestWhoFillsAServerIsNamedAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newCrowdedServer(t)
+		s.finds(emailModelTest, coord.MailNo, "It is at its limit.")
+		if _, told := s.letsPass(10 * time.Minute); !strings.Contains(told, "It is at its limit.") {
+			t.Fatalf("premise: with a model at its limit an operator is told %q", told)
+		}
+		s.finds(emailModelTest, coord.MailYes, "All is well.")
+		_, leave := s.fills()
+		defer leave()
+		time.Sleep(20 * time.Second)
+		if got := doorReading(t, s.e); got.EmailShutFor != 20*time.Second || !strings.Contains(got.EmailShutWhy, "18 networks that it doesn't know have 180") {
+			t.Errorf("twenty seconds after strangers filled it an operator is told %q for %v", got.EmailShutWhy, got.EmailShutFor)
+		}
+	})
 }
 
 // WHOEVER SAYS NOTHING WHILE OTHERS FIND NO ROOM IS TOLD GOODBYE, as every talk is once what it runs under is

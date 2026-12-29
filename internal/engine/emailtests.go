@@ -302,9 +302,24 @@ func (s *emailServer) holding(tests []emailTest, way emailLeavesBy) *coord.MailT
 
 // mailStatus is this node's part in email as its status record carries it, which every
 // node says, also of a company without email ([coord.MailStatus]).
+//
+// WHO FILLS THIS SERVER STANDS WHERE `room` DOES, and as it is now: what a test found stands until it is
+// asked again, and nobody is turned away any more by those who left meanwhile.
 func (e *Engine) mailStatus() *coord.MailStatus {
+	out := e.mailTested()
+	if full := e.emailFull(); full != nil && full.For >= emailFullCounts {
+		for i, t := range out.Tests {
+			if t.Name == emailRoomTest && t.Answer != coord.MailNo {
+				out.Tests[i].Answer, out.Tests[i].Said = coord.MailNo, filledBy(full)
+			}
+		}
+	}
+	return out
+}
+
+// mailTested is the same by what this server's tests found, whoever is at its door.
+func (e *Engine) mailTested() *coord.MailStatus {
 	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff, Address: e.emailSendsFrom()}
-	full := e.emailFull() // before the lock below, which is taken under the port's own
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -314,16 +329,9 @@ func (e *Engine) mailStatus() *coord.MailStatus {
 	// AN OPEN DOOR COMES FIRST: only behind one does a step of an email run here ([emailNeedsOpen]).
 	out.Sends = s.state == coord.MailOpen && s.holding(e.emailTests(), leavesBy(e.Company())) == nil
 	for _, t := range e.emailTests() {
-		f, asked := s.found[t.name]
-		if !asked {
-			continue
+		if f, asked := s.found[t.name]; asked {
+			out.Tests = append(out.Tests, f.MailTest)
 		}
-		// WHO FILLS THIS SERVER STANDS WHERE `room` DOES, and as it is now: what a test found stands until
-		// it is asked again, and nobody is turned away any more by those who left meanwhile.
-		if t.name == emailRoomTest && f.Answer != coord.MailNo && full != nil && time.Since(full.Since) >= emailFullCounts {
-			f.Answer, f.Said = coord.MailNo, filledBy(full)
-		}
-		out.Tests = append(out.Tests, f.MailTest)
 	}
 	return out
 }
