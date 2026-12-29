@@ -33,6 +33,11 @@ type Row struct {
 	New bool
 	// Own is one that the writer himself was seen to send here then ([email.Arrival.Own]).
 	Own bool
+	// Once is what an email that came in counts as, once a day: a hash as those of Keys, of the email,
+	// of what is asked about it alone and of the ids that it names. IT IS KNOWN FROM THE EMAIL ITSELF,
+	// whatever was let in before it was asked about, or a burst of them would use up their writer's
+	// day. Nothing is found by it.
+	Once string
 	// Shuts is what this email shut out for [ShutOutFor], as the last of too many that
 	// the check stopped.
 	Shuts Shut

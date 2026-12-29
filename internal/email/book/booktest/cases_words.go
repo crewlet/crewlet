@@ -354,10 +354,12 @@ func aWordIsAboutTheLastFifty(w *world) {
 }
 
 // THAT ANOTHER EMAIL WAS LET IN MEANWHILE IS NOTHING THAT ANYBODY DID WITH AN EMAIL, so one that has to be asked
-// about once more for that is still one of its writer's day, and costs no budget again. It counts on another day,
-// as each that a model is asked about then. And the same words are one email that the check stopped, however
-// long the conversation has grown. But whoever has one name other conversations each time has it asked about
-// each time, so that counts anew.
+// about once more for that is still one of its writer's day and of his domain's, and costs no budget again,
+// whatever stood before it when it was first asked about. It counts on another day, as each that a model is asked
+// about then. And the same words are one email that the check stopped, however long the conversation has grown.
+// But whoever has one name other conversations each time has it asked about each time, so that counts anew.
+//
+// Mutation: read what counts from the question, or let one that counts take the ids that it names next.
 func askedAnewSinceAnotherWasLetIn(w *world) {
 	left := func(a email.Arrival, word email.Word) email.Standing { // a model was asked, and the sender hung up
 		s := w.look(again(a))
@@ -377,43 +379,102 @@ func askedAnewSinceAnotherWasLetIn(w *world) {
 		}
 	}
 
+	names := func(a email.Arrival) email.Message { return email.Message{MessageID: a.MessageID} }
+	// burst is a day's five of one writer, all asked about at once: those of all, and others behind an email that
+	// they name. Each that is let in then makes the others another question.
+	burst := func(what string, from email.Party, behind email.Message, all ...email.Arrival) {
+		w.Helper()
+		w.newDayKeeping()
+		for len(all) < 5 {
+			all = append(all, w.goesOn(from, fmt.Sprint("Detail ", len(all)), behind))
+		}
+		for i, next := range all {
+			for _, a := range all[i:] {
+				left(a, email.WordFine)
+			}
+			counts(5, fmt.Sprintf("behind %s, with %d let in", what, i))
+			w.must(w.book.Close(w.Context(), w.accepted(w.take(fine(again(next)))).ID, false), "close") // which gives its place back
+			if s := w.look(again(all[4])); i < 4 && s.Word != "" {
+				w.Fatalf("the premise: behind %s, with %d let in, the last one is no other question: %s", what, i+1, words(s))
+			}
+		}
+		if s := w.look(w.mail(from, "maya")); s.Room.Limit != book.LimitWriter {
+			w.Errorf("behind %s: his day has five emails, and one more stands %s", what, words(s))
+		}
+	}
 	w.seat("maya", caps{received: day(100)})
 	first := w.taken(tom, "maya")
-	late := w.goesOn(tom, "Yes, please do.", first)
-	for i := range 3 {
-		if s := left(late, email.WordFine); s.State != email.StateChecked || len(s.Joins.Emails) != i+1 {
-			w.Fatalf("the premise: behind %d emails it is asked about, and %s", len(s.Joins.Emails), words(s))
-		}
-		counts(i+2, fmt.Sprintf("asked about %d times", i+1))
-		w.accepted(w.take(fine(w.goesOn(tom, fmt.Sprint("Detail ", i), first))))
-	}
-	if s := w.look(w.mail(tom, "maya")); s.Room.Limit != book.LimitWriter {
-		w.Errorf("his day has five emails, and one more stands %s", words(s))
-	}
-	w.accepted(w.take(fine(again(late)))) // one of the five
-	counts(5, "taken")
+	w.must(w.book.Close(w.Context(), first.ID, false), "close")
+	burst("one of his that was let in", tom, first)
+	waits := w.mail(tim, "maya")
+	burst("one that waits for its word as well", tim, names(waits), waits)
+	pat := outsider("pat@second.example")
+	ours := w.written(w.unasked("maya", pat))
+	w.check(ours, email.WordSend)
+	w.deliver(ours)
+	burst("an agent's first email", pat, w.message(ours))
 
-	w.pass(24 * time.Hour)
+	// So five new people at one firm have two each of its ten.
+	w.newDayKeeping()
+	var firm []email.Arrival
+	for i := range 5 {
+		a := w.mail(outsider(fmt.Sprintf("n%d@firm.example", i)), "maya")
+		firm = append(firm, a, w.goesOn(a.Writer, "And this one.", names(a)))
+	}
+	for _, a := range firm {
+		left(a, email.WordFine)
+	}
+	for _, a := range firm {
+		left(a, email.WordFine)
+		w.accepted(w.take(fine(again(a))))
+	}
+	counts(10, "of one firm")
+	w.hears(outsider("n5@firm.example"), "maya", book.LimitDomain)
+
+	w.newDayKeeping()
 	first = w.taken(tom, "maya")
-	late = w.goesOn(tom, "And this one.", first)
+	late := w.goesOn(tom, "And this one.", first)
 	left(late, email.WordFine)
-	w.pass(24 * time.Hour)
+	w.newDayKeeping()
 	w.accepted(w.take(fine(w.goesOn(tom, "Detail 3", first))))
 	left(late, email.WordFine)
 	counts(2, "on the next day")
 
-	// Asked about in vain, it rests as one that was asked about in vain before as well.
-	w.accepted(w.take(fine(w.goesOn(tom, "Detail 4", first))))
+	// Asked about in vain, it rests as one that was asked about in vain before as well, whether its conversation
+	// had begun by then or not.
+	for _, before := range []bool{true, false} {
+		w.newDayKeeping()
+		a := w.mail(tom, "maya")
+		vain, next := w.goesOn(tom, "And this?", names(a)), a
+		if before {
+			next = w.goesOn(tom, "Detail 4", w.accepted(w.take(fine(a))))
+		}
+		w.take(silent(vain))
+		w.pass(20 * time.Minute)
+		w.accepted(w.take(fine(next)))
+		if s := w.take(silent(again(vain))); !s.Rest.Equal(w.time().Add(10 * time.Minute)) {
+			w.Errorf("asked about in vain for 20 minutes it rests until %s, and it is %s", s.Rest, w.time())
+		}
+	}
+
+	// WHAT COUNTS STAYS WHAT IT COUNTED AS, or two of a day would become one by the ids that he names next.
+	w.newDayKeeping()
+	first = w.taken(tom, "maya")
 	vain := w.goesOn(tom, "And this?", first)
 	w.take(silent(vain))
-	w.pass(20 * time.Minute)
 	w.accepted(w.take(fine(w.goesOn(tom, "Detail 5", first))))
-	if s := w.take(silent(again(vain))); !s.Rest.Equal(w.time().Add(10 * time.Minute)) {
-		w.Errorf("asked about in vain for 20 minutes it rests until %s, and it is %s", s.Rest, w.time())
+	more := again(vain)
+	more.Refers = append(slices.Clone(vain.Refers), "nobody@third.example")
+	w.take(silent(more))
+	w.take(silent(again(vain)))
+	counts(4, "with one asked about beside two ids")
+	w.taken(tom, "maya")
+	if s := w.look(w.mail(tom, "maya")); s.Room.Limit != book.LimitWriter {
+		w.Errorf("behind five of a day one more stands %s", words(s))
 	}
 
 	ann := outsider("ann@third.example")
-	w.pass(24 * time.Hour)
+	w.newDayKeeping()
 	one, two := w.taken(ann, "maya"), w.taken(ann, "maya")
 	choice := w.goesOn(ann, "Which one?")
 	for i, names := range [][]string{nil, {one.MessageID}, {one.MessageID, two.MessageID}, {two.MessageID, one.MessageID}, {two.MessageID}} {
@@ -661,18 +722,22 @@ func aModelThatWorksAgainIsAskedAgain(w *world) {
 // one no more than half the time it lasted, and a server that waits twice as long each time, as
 // Postfix does, has it asked again each time.
 //
-// Mutation: rest after silence alone, count a model that broke off as a silent one, or rest
-// for as long as it was asked in vain and not for half of it.
+// Mutation: rest after silence alone, count a model that broke off as a silent one, rest for as long as
+// it was asked in vain and not for half of it, or count one anew for each id that it names.
 func whatIsAskedInVainIsAskedLessAndLess(w *world) {
+	const names = "the model breaks off, and it names another email each time"
 	for name, looks := range map[string][]email.Look{
 		"the first model breaks off":        {{Entry: "a", Broke: true}},
 		"the second breaks off":             {{Entry: "a", Word: email.WordSpam}, {Entry: "b", Broke: true}},
 		"the second model can't be reached": {{Entry: "a", Word: email.WordSpam}},
+		names:                               {{Entry: "a", Broke: true}},
 	} {
 		from := outsider(fmt.Sprintf("eve@example-%d.test", w.next()))
 		vain := func(a email.Arrival) email.Standing {
 			a = again(a)
-			a.Looks = looks
+			if a.Looks = looks; name == names { // none that the book has, so no model reads another question
+				a.Refers = []string{fmt.Sprintf("%d@elsewhere.example", w.next())}
+			}
 			return w.take(a)
 		}
 		// It is brought at the first moment at which it is asked about again, all day long.

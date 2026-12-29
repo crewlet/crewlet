@@ -89,7 +89,7 @@ func letter(t testing.TB, key func(string) string) book.Row {
 			Return: key("return/" + id.String()), Address: key("address:" + theirAddress), Writer: key("writer/" + theirAddress),
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},
 		Word: email.WordFine, Asked: monday, Silent: 1, Counted: monday, Sent: monday.Add(time.Second),
-		New: true, Own: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Told: true, Also: []uuid.UUID{uuid.New(), uuid.New()},
+		New: true, Own: true, Once: key("once"), Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Told: true, Also: []uuid.UUID{uuid.New(), uuid.New()},
 		By: "claim-1", Claims: 4, Copies: 5, Leaving: true,
 	}
 }
@@ -243,8 +243,9 @@ func TestEveryFieldOfARowComesBack(t *testing.T) {
 		"address": func(r *book.Row) { r.Party.Address = address(t, "john@customer.example") },
 		"name":    func(r *book.Row) { r.Party.Name = "John Doe" }, "seat": func(r *book.Row) { r.Party.Seat = "john" },
 		"proof": func(r *book.Row) { r.Party.Proof = "DKIM" }, "doubt": func(r *book.Row) { r.Party.Doubt = email.DoubtDate },
-		"own": func(r *book.Row) { r.Own = false }, "return address": func(r *book.Row) { r.Return = address(t, "r2@agents.example.com") },
-		"subject": func(r *book.Row) { r.Subject = "Invoice 4712" }, "message id": func(r *book.Row) { r.MessageID = "msg-2@customer.example" },
+		"own": func(r *book.Row) { r.Own = false }, "once": func(r *book.Row) { r.Once += "2" },
+		"return address": func(r *book.Row) { r.Return = address(t, "r2@agents.example.com") },
+		"subject":        func(r *book.Row) { r.Subject = "Invoice 4712" }, "message id": func(r *book.Row) { r.MessageID = "msg-2@customer.example" },
 		"thread": func(r *book.Row) { r.Refers = nil },
 	} {
 		if err := n.move(t.Context(), want.ID, func(r *book.Row) { change(r); want = *r }); err != nil {
