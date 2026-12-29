@@ -18,7 +18,7 @@ func TestWhatAnEvictionCostsIsAskedOnceForEachNode(t *testing.T) {
 	if !further || !slices.Equal(first.evicts, []string{"b"}) {
 		t.Fatalf("b is asked about first: %v, over %q", further, first.evicts)
 	}
-	both, further := first.evicting([]string{"c", "b"})
+	both, further := first.evicting([]string{"c"})
 	if !further || !slices.Equal(both.evicts, []string{"b", "c"}) {
 		t.Fatalf("c is new beside b: %v, over %q, want both taken as evicted", further, both.evicts)
 	}

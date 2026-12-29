@@ -673,6 +673,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			"from %s couldn't be read", stream)
 	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
+	if len(in.ReanchoredPeers) > 0 {
+		in.AfterEviction = statelog.VoidedBy{Uncounted: true} // UNTIL IT IS COUNTED: a status can be out of time before that
+	}
 	if err = c.log.weighEvictions(ctx, running, &in, rows, past, openers, evicted); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which peers of %s were evicted couldn't be read", stream)
 	}

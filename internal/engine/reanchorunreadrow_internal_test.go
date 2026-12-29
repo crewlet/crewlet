@@ -32,7 +32,10 @@ func startsOnARecord(t *testing.T) *besidePeer {
 // whole, where it stands further on this log, re-anchored it, or re-anchored another one, which no log shows here. Its
 // row comes before theirs by name, where a listing that ends at it has named none of them yet.
 //
-// Mutations: read the register whole or not at all, for the log or for the others.
+// WHERE THE FACTS NAME ONE THAT WENT PAST THESE ROWS they say already that what its eviction costs isn't counted: a status whose
+// time is up before the count sends the operator to evict it.
+//
+// Mutations: read the register whole or not at all, for the log or for the others; count nothing until the count begins.
 func TestAReanchorCountsEveryRowThatReadsBesideOneThatDoesnt(t *testing.T) {
 	t.Parallel()
 	p := startsOnARecord(t)
@@ -71,6 +74,11 @@ func TestAReanchorCountsEveryRowThatReadsBesideOneThatDoesnt(t *testing.T) {
 		if err != nil || !tc.is(in) {
 			t.Errorf("%s: beside node-a's row that can't be read the reanchor sees node-c as ahead %+v, past %v, elsewhere %+v (%v)",
 				name, in.Ahead, in.ReanchoredPeers, in.Elsewhere, err)
+		}
+		if facts, err := p.e.reanchorFacts(t.Context(), tracker, time.Time{}); err != nil ||
+			facts.AfterEviction.Uncounted != (len(in.ReanchoredPeers) > 0) {
+			t.Errorf("%s: before anything is counted, what evicting %q costs is said as %+v (%v)", name, facts.ReanchoredPeers,
+				facts.AfterEviction, err)
 		}
 		if in.RegisterReadable || !slices.Equal(in.UnreadRows, []string{"node-a"}) {
 			t.Errorf("%s: the register reads whole: %v, but for %v, want node-a's row named", name, in.RegisterReadable, in.UnreadRows)
