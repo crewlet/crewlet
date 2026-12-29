@@ -138,8 +138,10 @@ test("a press on an agent's level opens its row, and one on its switch doesn't",
 // it: focused, and out of sight.
 test("a choice led to on a phone stands clear of the docked bar", async () => {
   await mount(390, cloudGrantsAnswer());
-  // The shell's scroller, with room round the list to put a row where it is wanted.
+  // The shell's scroller and the page, with room round the list to put a row where it is
+  // wanted.
   host!.id = SCREEN_SCROLL_ID;
+  host!.className = "agent-access-page";
   host!.style.cssText += "height: 100dvh; overflow-y: auto;";
   const list = host!.querySelector<HTMLElement>(".agent-access")!;
   list.style.marginBlock = "900px";
@@ -158,7 +160,9 @@ test("a choice led to on a phone stands clear of the docked bar", async () => {
   lead.click();
   await laidOut();
   expect(document.activeElement).toBe(led);
-  expect(box(led).top).toBeGreaterThan(-1);
+  // WITH ITS AGENT'S NAME OVER IT. Mutation: take the scroll margin at its start off.
+  const name = document.querySelector('[aria-label^="Hide PM\'s Acme Cloud"]')!;
+  expect(box(name).top).toBeGreaterThanOrEqual(0);
   expect(box(led).bottom).toBeLessThanOrEqual(box(bar).top);
   // THE SENTENCE HAS A LINE OF ITS OWN, over the review and Discard on one.
   // Mutation: keep the actions a box of their own.
@@ -169,7 +173,7 @@ test("a choice led to on a phone stands clear of the docked bar", async () => {
   expect(box(lead).bottom).toBeLessThanOrEqual(box(review!).top);
   expect(box(lead).right).toBeLessThanOrEqual(box(bar).right);
   expect(box(lead).height).toBeLessThan(56);
-  // THE LIST'S END COMES CLEAR OF THE BAR. Mutation: take the room at its foot away.
+  // THE PAGE'S END COMES CLEAR OF THE BAR. Mutation: take the room at its foot away.
   list.style.marginBlockEnd = "0";
   host!.scrollTop = host!.scrollHeight;
   const table = document.querySelector('[role="table"]')!;
