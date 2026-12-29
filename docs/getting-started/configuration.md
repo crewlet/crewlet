@@ -359,7 +359,7 @@ is for, and what turning email on asks for;
 | Field | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | The one switch. An administrator's [stop](../concepts/email.md#stopping-it-at-once) wins over it. |
-| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. |
+| `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`, or that is set aside for private networks and tests, such as `.internal`. Capitals become small letters, here as in each server's name and the domain of each system and site below. |
 | `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. A name as `domain` is one, and never the domain itself. |
 | `outgoing_name` | `server_name` | The name the mail server says when it sends, where its connections leave from another address than email comes in at, as [on most clusters](../concepts/email.md#on-kubernetes). The reverse name of that address has to be this one. A name as `domain` is one, and neither `domain` nor `server_name`. |
 | `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at none of `domain`, `server_name` and `outgoing_name`. At most 254 characters. |

@@ -222,7 +222,8 @@ func (e Email) validateContact(path Path) error {
 	return p.err()
 }
 
-// isOurs reports whether host is one of the names that the agents' own mail server has.
+// isOurs reports whether host, in small letters, is one of the names that the agents' own mail
+// server has.
 func (e Email) isOurs(host string) bool {
 	return host != "" && slices.Contains([]DomainName{e.Domain, e.ServerName, e.OutgoingName}, DomainName(host))
 }
