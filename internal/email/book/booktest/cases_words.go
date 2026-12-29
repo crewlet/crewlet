@@ -355,11 +355,12 @@ func aWordIsAboutTheLastFifty(w *world) {
 
 // THAT ANOTHER EMAIL WAS LET IN MEANWHILE IS NOTHING THAT ANYBODY DID WITH AN EMAIL, so one that has to be asked
 // about once more for that is still one of its writer's day and of his domain's, and costs no budget again,
-// whatever stood before it when it was first asked about. It counts on another day, as each that a model is asked
-// about then. And the same words are one email that the check stopped, however long the conversation has grown.
+// whatever stood before it when it was first asked about. On another day it costs one only where a model is asked
+// about it then. And the same words are one email that the check stopped, however long the conversation has grown.
 // But whoever has one name other conversations each time has it asked about each time, so that counts anew.
 //
-// Mutation: read what counts from the question, or let one that counts take the ids that it names next.
+// Mutation: read what counts from the question, let one that counts take the ids that it names next, or don't say
+// of the one that is asked about anew that it has counted.
 func askedAnewSinceAnotherWasLetIn(w *world) {
 	left := func(a email.Arrival, word email.Word) email.Standing { // a model was asked, and the sender hung up
 		s := w.look(again(a))
@@ -379,6 +380,11 @@ func askedAnewSinceAnotherWasLetIn(w *world) {
 		}
 	}
 
+	over := func(a email.Arrival) { // it is let in and closed, which gives its place back
+		w.Helper()
+		w.must(w.book.Close(w.Context(), w.accepted(w.take(a)).ID, false), "close")
+	}
+
 	names := func(a email.Arrival) email.Message { return email.Message{MessageID: a.MessageID} }
 	// burst is a day's five of one writer, all asked about at once: those of all, and others behind an email that
 	// they name. Each that is let in then makes the others another question.
@@ -393,7 +399,7 @@ func askedAnewSinceAnotherWasLetIn(w *world) {
 				left(a, email.WordFine)
 			}
 			counts(5, fmt.Sprintf("behind %s, with %d let in", what, i))
-			w.must(w.book.Close(w.Context(), w.accepted(w.take(fine(again(next)))).ID, false), "close") // which gives its place back
+			over(fine(again(next)))
 			if s := w.look(again(all[4])); i < 4 && s.Word != "" {
 				w.Fatalf("the premise: behind %s, with %d let in, the last one is no other question: %s", what, i+1, words(s))
 			}
@@ -439,6 +445,12 @@ func askedAnewSinceAnotherWasLetIn(w *world) {
 	w.accepted(w.take(fine(w.goesOn(tom, "Detail 3", first))))
 	left(late, email.WordFine)
 	counts(2, "on the next day")
+	over(fine(w.goesOn(tom, "Detail 4", first)))
+	left(late, email.WordFine)
+	counts(3, "asked about once more on that day")
+	w.newDayKeeping()
+	over(again(late))
+	counts(0, "taken a day later with the word that it has")
 
 	// Asked about in vain, it rests as one that was asked about in vain before as well, whether its conversation
 	// had begun by then or not.

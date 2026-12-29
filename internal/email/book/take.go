@@ -682,11 +682,14 @@ func (t *arriving) received(agent string) (email.Room, error) {
 }
 
 // count counts the email as received: once for each question that is asked about it, however
-// often it is brought. Where there is no room it is not counted, so that no budget and no day
-// is ever passed: it is then not taken either, and counts when it is.
+// often it is brought, and once for those of one day that differ only in what was let in before.
+// Its row then says when that was, or its word would cost once more on a later day. Where there
+// is no room it is not counted, so that no budget and no day is ever passed: it is then not taken
+// either, and counts when it is.
 func (t *arriving) count(r *Row) error {
 	whose := t.uncounted(r.Agent)
 	if len(whose) == 0 {
+		r.Counted = t.counts[r.Agent]
 		return nil
 	}
 	r.Counted = time.Time{}
