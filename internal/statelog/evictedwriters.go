@@ -18,16 +18,13 @@ type evictedWriters struct {
 	// since is since when these rows hold each evicted, and read what the gates on the log make of that for them.
 	since map[string]time.Time
 	read  map[string][]standingRecord
-
-	// stands is up to where these rows have read. What they lack below it is asked about by itself ([Regained]).
-	stands uint64
 }
 
 // evictedWritersOf reads it, where own is the reanchors that these rows stand after.
 func evictedWritersOf(ctx context.Context, d Domain, spec StreamSpec, log StandingLog, in ReanchorInputs,
 	own reanchorRows) (evictedWriters, error) {
 
-	w := evictedWriters{gates: map[string][]standingRecord{}, since: in.evictedSince(), stands: in.Position}
+	w := evictedWriters{gates: map[string][]standingRecord{}, since: in.evictedSince()}
 	g, gated := gateReaderOf(d, spec, log)
 	if !gated {
 		return w, nil
@@ -97,10 +94,10 @@ func (w evictedWriters) refused(env Envelope, seq uint64) bool {
 	return found && gate.evicts && env.Gen == gate.gen
 }
 
-// drops is whether these rows, which haven't read up to the record, hold its writer evicted, and read no readmission of it
-// below the record: whoever goes on from them drops it, though it may have been accepted ([evictedWriters.refused] is asked first).
+// drops is whether these rows hold the record's writer evicted, and read no readmission of it below the record: whoever goes
+// on from them drops it, though it may have been accepted ([evictedWriters.refused] is asked first).
 func (w evictedWriters) drops(env Envelope, seq uint64) bool {
 	_, evicted := w.since[env.Writer]
 	gate, decided := below(w.read[env.Writer], seq)
-	return seq > w.stands && evicted && (!decided || gate.evicts)
+	return evicted && (!decided || gate.evicts)
 }

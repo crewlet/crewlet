@@ -470,7 +470,7 @@ type VoidBehind struct {
 	GivenUpBy, GivenUpFrom uint32
 
 	// Evicted are of writers whom these rows hold evicted, and nothing shows that they were when they wrote them
-	// ([evictedWriters.drops]). Only past the rows' position.
+	// ([evictedWriters.drops]).
 	Evicted SkippedRecords
 }
 
@@ -556,13 +556,12 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 			kinds = append(kinds, &out.Before, &out.Since)
 		}
 	}
-	// ONE THAT IS REPEATED ASKS TOO, where a trim had passed the rows: the log can hold more by now than when it was asked first.
-	// Rows that lack nothing of this log read each eviction where it stands on it, so what they drop everybody dropped.
-	reads := len(wrote.since) > 0 && (which == ReanchorPassed || which == ReanchorRepeated && len(own.missed()) > 0)
+	// ONE THAT IS REPEATED ASKS TOO: the log can hold more by now than when it was asked first.
+	reads := which != ReanchorRestored && len(wrote.since) > 0
 	if reads {
 		kinds = append(kinds, &out.Evicted)
 	}
-	last, after := behindWithin(over, trimmed, reads, in.Position, ends)
+	last, after := behindWithin(over, trimmed, reads, ends)
 	// ONE WALK FOR ALL OF THEM: each reads every record back, and a status has no time for more.
 	err = walkBack(ctx, log, last, after, func(seq uint64, read loggedRecord) (bool, error) {
 		env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
@@ -604,17 +603,14 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 }
 
 // behindWithin is from where down to right above where [Behind] reads a log that ends as ends say: all of it where a trim took
-// the record of one of trimmed, else what those of over gave up lies in, and with reads all past the rows' position too, for
-// what evicted nodes wrote there: a log can be long.
-func behindWithin(over, trimmed reanchorRows, reads bool, position uint64, ends LogEnds) (last, after uint64) {
+// the record of one of trimmed, or where it looks for what evicted nodes wrote too (reads), and else no more than what those
+// of over gave up lies in, since a log can be long.
+func behindWithin(over, trimmed reanchorRows, reads bool, ends LogEnds) (last, after uint64) {
 	first := max(ends.First, 1) - 1
-	if len(trimmed) > 0 {
+	if len(trimmed) > 0 || reads {
 		return ends.Last, first
 	}
 	after = ends.Last
-	if reads {
-		last, after = ends.Last, min(position, ends.Last)
-	}
 	for _, r := range over {
 		past, to := r.gaveUpWithin()
 		last, after = max(last, to), min(after, past)
