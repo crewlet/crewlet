@@ -58,7 +58,7 @@ const (
 	// by itself.
 	Alone Outcome = "alone"
 	// LaterDirectory, LaterChecks, LaterBook and LaterServer are that [Company], [Checks],
-	// [Book] or [Mail] could not answer.
+	// [Book] or [Mail] could not answer. The book can't yet for a notice whose email is leaving.
 	LaterDirectory Outcome = "later_directory"
 	LaterChecks    Outcome = "later_checks"
 	LaterBook      Outcome = "later_book"
@@ -70,7 +70,8 @@ const (
 	LaterDNS   Outcome = "later_dns"
 	// LaterClosed is [Closed] for an email that was to begin, or to be taken.
 	LaterClosed Outcome = "later_closed"
-	// LaterWord is that the check gave no word, or none in time.
+	// LaterWord is that the check gave no word, none in time, or one that is about too little by now
+	// ([email.Joined]).
 	LaterWord Outcome = "later_word"
 	// LaterFault is a fault in this program, which ended the talk it happened in.
 	LaterFault Outcome = "later_fault"

@@ -525,8 +525,12 @@ func TestNoTextIsTakenWithoutRoomOrACheck(t *testing.T) {
 // says that he was refused.
 func TestRoomCanGoOnTheWay(t *testing.T) {
 	t.Parallel()
-	for may, want := range map[email.May]Outcome{email.MayLater: LaterRoom, email.MayNo: NoRoom} {
-		gone := email.Room{May: may, Limit: book.LimitReceived}
+	for gone, want := range map[email.Room]Outcome{
+		{May: email.MayLater, Limit: book.LimitReceived}: LaterRoom,
+		{May: email.MayNo, Limit: book.LimitReceived}:    NoRoom,
+		{May: email.MayLater, Limit: book.LimitWord}:     LaterWord, // which is no limit, and neither is the next
+		{May: email.MayLater, Limit: book.LimitLeaving}:  LaterBook,
+	} {
 		w := newWorld(t)
 		w.standing(func(s *email.Standing) { s.Room = gone })
 		w.hears(brings(w.door(), letterTo("maya")), want)
@@ -1308,7 +1312,7 @@ func TestWhatComesTogetherIsReadTogether(t *testing.T) {
 		}
 		return email.WordFine, fine, nil
 	}
-	w.hears(brings(d, letterTo("maya")), LaterRoom)
+	w.hears(brings(d, letterTo("maya")), LaterWord) // no limit is used up
 	w.hears(brings(d, letterTo("maya")), Accepted)
 	if len(w.checked) != 3 {
 		t.Fatalf("the models were asked %d times", len(w.checked))

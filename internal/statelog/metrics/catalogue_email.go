@@ -35,7 +35,7 @@ func emailInstruments() []Instrument {
 				"get it), `dropped` (somebody else than the listed system or site wrote to its address, " +
 				"and nothing is kept), `automatic`, `returned` and `again` are a yes. `alone`, " +
 				"`unfinished` and what begins with `later_` are \"try again later\", by who had no " +
-				"answer: `later_dns`, `later_word` (no word from the check in time), `later_checks`, " +
+				"answer: `later_dns`, `later_word` (the check needs more time), `later_checks`, " +
 				"`later_book`, `later_directory`, `later_server`, `later_place`, `later_room`, " +
 				"`later_closed` (this server stopped taking email while it was brought) or " +
 				"`later_fault`, a fault in Crewlet. All others are a no for good, by the rule that said " +

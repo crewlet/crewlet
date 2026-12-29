@@ -270,6 +270,9 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		a.Date = time.Time{}
 	}
 	ofItsDay(&a)
+	if !place.turn(ctx, topicOf(a)) {
+		return tooLate(ctx)
+	}
 
 	// What does the book say of it?
 	if a.With, err = d.asks.Checks.Ready(ctx); err != nil {
@@ -329,6 +332,10 @@ func roomFor(s email.Standing, isProgram bool) verdict {
 		return verdict{}
 	case s.Room.May == email.MayNo && !isProgram:
 		return verdict{Outcome: NoRoom, until: s.Room.Until}
+	case s.Room.Limit == book.LimitWord:
+		return verdict{Outcome: LaterWord}
+	case s.Room.Limit == book.LimitLeaving:
+		return verdict{Outcome: LaterBook}
 	}
 	return verdict{Outcome: LaterRoom}
 }
