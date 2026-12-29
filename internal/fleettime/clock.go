@@ -123,6 +123,32 @@ func (c Clock) AskedAt() (floor, ceiling time.Time) {
 // a [CalendarDeadline].
 func (c Clock) CalendarAt() time.Time { return c.latest() }
 
+// NumberPast is the next number of a counter whose holders keep the number they were given: the
+// fleet's time in milliseconds, or last + 1 where that is not above it. Rows that lost a move, with
+// a restored copy or a log's lost end, would count the lost number out again.
+//
+// THE FLEET'S TIME, OR THE EARLIER OF TWO CLOCKS. While this node's is not measured, as in its first
+// beats, or no closer than objstore.AssumedClockSkew, it is held to stamped: what another clock said
+// just now, as the broker's on a record this node wrote, zero for none. NEVER THE LATER: a number out
+// of a clock years ahead stays in the rows, and after a loss nothing would come out above it for
+// years, where one that is behind costs no more than counting up by one, as with no stamp at all.
+// With no fleet to measure against ([New] with no offset) and no stamp it is this process's own. A
+// tighter cap ([Clock.WithinAtMost]) doesn't apply: a little off is still above every earlier one. A DOOR.
+func (c Clock) NumberPast(last uint64, stamped time.Time) uint64 {
+	c.most = 0
+	t, _, measured := c.read()
+	switch {
+	case measured:
+	case !stamped.IsZero():
+		if stamped.Before(t) {
+			t = stamped
+		}
+	case c.offset != nil:
+		return last + 1
+	}
+	return max(last+1, uint64(max(t.UnixMilli(), 0)))
+}
+
 // Outside is ONE reading of c to judge what somebody outside the engine dates on a
 // clock of their own, as a token's issuer does: neither stamped nor handed on, only
 // taken or refused here (package doc, "Converting at receipt").
