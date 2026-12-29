@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // takeTestBackup boots a node, takes a backup of it into a new directory under
@@ -151,6 +152,32 @@ func TestRestoreFromABucketByTheAddressItLists(t *testing.T) {
 	}
 }
 
+// takeEmail has e's book take a, and asks again while the node can't for now, as
+// whoever brings an email does. On a busy machine what it asks first may not
+// answer in time, and a heartbeat that could not look at the log of emails has
+// it refuse them all for up to half a minute. Any other answer is the case's to
+// judge.
+func takeEmail(t *testing.T, e *engine.Engine, a email.Arrival) (s email.Standing, err error) {
+	t.Helper()
+	book, err := e.EmailBook()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), drainProbeBudget)
+	defer cancel()
+	if never := awaitUntil(ctx, "the node never took the email", func(ctx context.Context) (bool, string) {
+		s, err = book.Take(ctx, a)
+		write, unwritten := errors.AsType[*statelog.Unavailable](err)
+		read, unread := errors.AsType[*statelog.Refused](err)
+		later := unwritten && write.Reason.Retryable() || unread && read.Code.Retryable() ||
+			errors.Is(err, context.DeadlineExceeded)
+		return !later, fmt.Sprint(err)
+	}, func() string { return "nothing" }); never != nil {
+		t.Fatal(never)
+	}
+	return s, err
+}
+
 // `crewlet restore` VERIFIES, THEN RESTORES, THEN REFUSES TO RESTORE AGAIN: the
 // dry run reports and writes nothing, the restore puts the store back and says
 // what to do next, of the agents' email too where the backup holds any, and a
@@ -163,11 +190,7 @@ func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
 	}
 	boot := bootstrapFor(t, 0)
 	e := testEngineWith(t, engine.Options{Bootstrap: boot, Company: company})
-	book, err := e.EmailBook()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s, err := book.Take(t.Context(), email.Arrival{Kind: email.KindMail, Rule: "blocked",
+	if s, err := takeEmail(t, e, email.Arrival{Kind: email.KindMail, Rule: "blocked",
 		To: []email.Target{{Agent: "ceo"}}}); err != nil || s.State != email.StateRefused {
 		t.Fatalf("the premise: an email stands %+v, %v", s, err)
 	}

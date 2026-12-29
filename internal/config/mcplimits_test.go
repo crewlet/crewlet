@@ -202,7 +202,7 @@ func TestARemovalTakesEveryLimitNamingTheServer(t *testing.T) {
 	t.Parallel()
 	cfg := mustCompany(t, limitsDoc)
 	var fields []string
-	for _, ref := range cfg.MCPServerDependants("tracker") {
+	for _, ref := range cfg.MCPServerReferences("tracker") {
 		fields = append(fields, ref.Segments.String())
 	}
 	if want := []string{"units[0].mcp_limits.tracker", "units[0].children[0].mcp_limits.tracker"}; !slices.Equal(fields, want) {
@@ -222,7 +222,7 @@ func TestARemovalTakesEveryLimitNamingTheServer(t *testing.T) {
 		t.Errorf("backend's limits after the removal are %+v, want none", eng.Children[0].MCPLimits)
 	}
 	fields = nil
-	for _, ref := range cfg.MCPServerDependants("docs") {
+	for _, ref := range cfg.MCPServerReferences("docs") {
 		fields = append(fields, ref.Segments.String())
 	}
 	if want := []string{"units[0].children[0].roles[0].mcp_limits.docs"}; !slices.Equal(fields, want) {

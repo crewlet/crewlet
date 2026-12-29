@@ -7,14 +7,13 @@ import (
 )
 
 // referencesDoc names the server `tracker` from every kind of field, at every
-// depth, beside a second server and the `jira` vendor block, which the
-// engine reads by name whatever servers exist.
+// depth, beside two servers of its own.
 const referencesDoc = `
 name: Acme
 mcp_servers:
   - {name: tracker, command: tracker-mcp, shared: false, tools: {default: allow}}
   - {name: search, command: search-mcp, tools: {default: allow}}
-  - {name: jira, transport: http, url: "https://api.example.com/mcp", shared: false, tools: {default: allow}}
+  - {name: issues, transport: http, url: "https://api.example.com/mcp", shared: false, tools: {default: allow}}
 roles:
   - name: CEO
     handle: ceo
@@ -32,10 +31,10 @@ units:
       - name: Dev
         handle: dev
         mcp_env:
-          jira: {Authorization: "Bearer ${DEV_JIRA}"}
+          issues: {Authorization: "Bearer ${DEV_ISSUES}"}
         sandbox:
           max_turns: 40
-          mcp: {servers: [tracker, jira]}
+          mcp: {servers: [tracker, issues]}
     children:
       - name: Core
         id: core
@@ -52,7 +51,6 @@ type referenceRow struct {
 	Field      MCPReferenceField
 	Seat, Unit string
 	Segments   string
-	EngineRead bool
 }
 
 func rowsOf(t *testing.T, refs []MCPServerReference) []referenceRow {
@@ -64,7 +62,7 @@ func rowsOf(t *testing.T, refs []MCPServerReference) []referenceRow {
 			t.Fatal(err)
 		}
 		out = append(out, referenceRow{Field: ref.Field, Seat: ref.Seat, Unit: ref.Unit,
-			Segments: string(segments), EngineRead: ref.EngineRead})
+			Segments: string(segments)})
 	}
 	return out
 }
@@ -73,9 +71,7 @@ func rowsOf(t *testing.T, refs []MCPServerReference) []referenceRow {
 // written, in document order, and only that server's.
 //
 // The walk is what a removal clears and what the reference rule refuses, so a
-// field it misses is one a removal leaves behind naming nothing. A block the
-// engine reads by its name besides the server's is marked, since a removal
-// must leave it.
+// field it misses is one a removal leaves behind naming nothing.
 //
 // Mutation: drop the sandbox walk, or the units walk, and this fails.
 func TestEveryFieldThatNamesAServerIsOneOfItsReferences(t *testing.T) {
@@ -84,29 +80,27 @@ func TestEveryFieldThatNamesAServerIsOneOfItsReferences(t *testing.T) {
 
 	got := rowsOf(t, cfg.MCPServerReferences("tracker"))
 	want := []referenceRow{
-		{MCPReferenceEnv, "ceo", "", `["roles",0,"mcp_env","tracker"]`, false},
-		{MCPReferenceSandbox, "ceo", "", `["roles",0,"sandbox","mcp","servers",1]`, false},
-		{MCPReferenceSandbox, "dev", "", `["units",0,"roles",0,"sandbox","mcp","servers",0]`, false},
+		{MCPReferenceEnv, "ceo", "", `["roles",0,"mcp_env","tracker"]`},
+		{MCPReferenceSandbox, "ceo", "", `["roles",0,"sandbox","mcp","servers",1]`},
+		{MCPReferenceSandbox, "dev", "", `["units",0,"roles",0,"sandbox","mcp","servers",0]`},
 		{MCPReferenceSandbox, "ops", "",
-			`["units",0,"children",0,"roles",0,"sandbox","mcp","servers",0]`, false},
-		{MCPReferenceEnv, "", "eng", `["units",0,"mcp_env","tracker"]`, false},
-		{MCPReferenceEnv, "", "core", `["units",0,"children",0,"mcp_env","tracker"]`, false},
+			`["units",0,"children",0,"roles",0,"sandbox","mcp","servers",0]`},
+		{MCPReferenceEnv, "", "eng", `["units",0,"mcp_env","tracker"]`},
+		{MCPReferenceEnv, "", "core", `["units",0,"children",0,"mcp_env","tracker"]`},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("tracker's references:\n got %+v\nwant %+v", got, want)
 	}
 
-	jira := rowsOf(t, cfg.MCPServerReferences("jira"))
-	if len(jira) != 2 || !jira[0].EngineRead || jira[1].EngineRead {
-		t.Errorf("jira's references = %+v, want dev's block marked as one the engine "+
-			"reads and dev's box entry not", jira)
+	if issues := cfg.MCPServerReferences("issues"); len(issues) != 2 {
+		t.Errorf("issues' references = %+v, want dev's block and dev's box entry", issues)
 	}
 	if refs := cfg.MCPServerReferences("absent"); len(refs) != 0 {
 		t.Errorf("a name nothing writes has references: %+v", refs)
 	}
 }
 
-// A REMOVAL CLEARS EVERY FIELD THAT NAMES THE SERVER ALONE, AND NOTHING ELSE.
+// A REMOVAL CLEARS EVERY FIELD THAT NAMES THE SERVER, AND NOTHING ELSE.
 //
 // The server leaves `mcp_servers`; every seat's and unit's block for it and
 // every box entry listing it go; a mapping left empty is dropped rather than
@@ -114,17 +108,17 @@ func TestEveryFieldThatNamesAServerIsOneOfItsReferences(t *testing.T) {
 // because nothing names what is gone.
 //
 // Mutation: skip the units, or keep an emptied sandbox, and this fails.
-func TestRemovingAServerClearsEveryFieldThatNamesItAlone(t *testing.T) {
+func TestRemovingAServerClearsEveryFieldThatNamesIt(t *testing.T) {
 	t.Parallel()
 	cfg := mustCompany(t, referencesDoc)
-	want := rowsOf(t, cfg.MCPServerDependants("tracker"))
+	want := rowsOf(t, cfg.MCPServerReferences("tracker"))
 
 	cleared, found := cfg.RemoveMCPServer("tracker")
 	if !found {
 		t.Fatal("a declared server was not found")
 	}
 	if got := rowsOf(t, cleared); !slices.Equal(got, want) || len(got) != 6 {
-		t.Errorf("cleared:\n got %+v\nwant every one of tracker's six dependants %+v", got, want)
+		t.Errorf("cleared:\n got %+v\nwant every one of tracker's six references %+v", got, want)
 	}
 	if len(cfg.MCPServerReferences("tracker")) != 0 {
 		t.Errorf("tracker is still named: %+v", cfg.MCPServerReferences("tracker"))
@@ -138,8 +132,8 @@ func TestRemovingAServerClearsEveryFieldThatNamesItAlone(t *testing.T) {
 		t.Errorf("another server's fields moved: %+v %+v", ceo.MCPEnv, ceo.Sandbox)
 	}
 	if dev.Sandbox == nil || dev.Sandbox.MaxTurns == nil ||
-		!slices.Equal(dev.Sandbox.MCP.Servers, []string{"jira"}) {
-		t.Errorf("dev's sandbox = %+v, want its own settings and jira kept", dev.Sandbox)
+		!slices.Equal(dev.Sandbox.MCP.Servers, []string{"issues"}) {
+		t.Errorf("dev's sandbox = %+v, want its own settings and issues kept", dev.Sandbox)
 	}
 	if ops.Sandbox != nil {
 		t.Errorf("ops's sandbox held only tracker and is %+v, want it dropped", ops.Sandbox)
@@ -153,34 +147,6 @@ func TestRemovingAServerClearsEveryFieldThatNamesItAlone(t *testing.T) {
 	if cleared, found := cfg.RemoveMCPServer("tracker"); found || cleared != nil {
 		t.Errorf("a second removal found %v and cleared %+v", found, cleared)
 	}
-}
-
-// A BLOCK THE ENGINE READS BY ITS NAME OUTLIVES THE SERVER OF THAT NAME.
-//
-// A seat's `mcp_env.jira` is its Jira credential as much as the `jira`
-// server's credentials, so removing the server leaves the block for the
-// engine, while the box entry, which only the server answered, goes.
-//
-// Mutation: clear every block named after the server, and dev's token goes.
-func TestRemovingAVendorNamedServerKeepsTheBlockTheEngineReads(t *testing.T) {
-	t.Parallel()
-	cfg := mustCompany(t, referencesDoc)
-
-	cleared, found := cfg.RemoveMCPServer("jira")
-	if !found {
-		t.Fatal("a declared server was not found")
-	}
-	if got := rowsOf(t, cleared); len(got) != 1 || got[0].Field != MCPReferenceSandbox {
-		t.Errorf("cleared = %+v, want dev's box entry alone", got)
-	}
-	dev := &cfg.Units[0].Roles[0]
-	if dev.MCPEnv["jira"]["Authorization"] != "Bearer ${DEV_JIRA}" {
-		t.Errorf("dev's jira block = %v, want it kept for the engine", dev.MCPEnv)
-	}
-	if !slices.Equal(dev.Sandbox.MCP.Servers, []string{"tracker"}) {
-		t.Errorf("dev's box = %v, want jira out of it", dev.Sandbox.MCP.Servers)
-	}
-	assertStillValid(t, cfg)
 }
 
 // assertStillValid holds c, written back out, to every rule a submitted

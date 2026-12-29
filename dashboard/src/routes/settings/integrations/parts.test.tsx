@@ -18,7 +18,7 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
     field: "f",
     label: "F",
     kind: "text",
-    config_path: "integrations.jira.f",
+    config_path: "integrations.ssh.f",
     required: false,
     present: true,
     ...over,
@@ -31,9 +31,9 @@ test("a choice reads in words and an identifier in monospace", () => {
   const tool = {
     sections: [
       {
-        name: "Jira",
+        name: "SSH",
         tool: {
-          key: "jira",
+          key: "ssh",
           configured: true,
           enabled: true,
           satisfied: true,
@@ -64,7 +64,7 @@ test("a choice reads in words and an identifier in monospace", () => {
 /** An app as listed: the hidden toggle, and the same question for each of these accounts. */
 function asksForEach(accounts: string[]): SetupToolState {
   return {
-    key: "atlassian",
+    key: "ssh",
     configured: false,
     enabled: true,
     satisfied: false,
@@ -72,13 +72,13 @@ function asksForEach(accounts: string[]): SetupToolState {
     requirements: [
       req({
         field: "enabled",
-        label: "Connect Atlassian",
+        label: "Connect SSH",
         kind: "toggle",
         hidden: true,
         required: true,
         present: false,
         default: "true",
-        config_path: "integrations.atlassian.enabled",
+        config_path: "integrations.ssh.enabled",
       }),
       ...accounts.map((id) =>
         req({
@@ -88,20 +88,20 @@ function asksForEach(accounts: string[]): SetupToolState {
           connect: true,
           required: true,
           present: false,
-          config_path: `integrations.atlassian.accounts.${id}.client_id`,
+          config_path: `integrations.ssh.accounts.${id}.client_id`,
         }),
       ),
     ],
   };
 }
 
-function atlassianTool(state: SetupToolState): Tool {
+function sshTool(state: SetupToolState): Tool {
   return deriveTool(
-    CATALOG.find((e) => e.key === "atlassian")!,
+    CATALOG.find((e) => e.key === "ssh")!,
     {
       rows: new Map(),
       rollups: undefined,
-      setup: new Map([["atlassian", state]]),
+      setup: new Map([["ssh", state]]),
       guarded: false,
       trafficKnown: true,
       seatOf: () => undefined,
@@ -115,7 +115,7 @@ function atlassianTool(state: SetupToolState): Tool {
 // account's fields one by one, and Have ready reads Client ID twice.
 test("Have ready says each question once, however many accounts it is asked for", () => {
   for (const accounts of [["main"], ["main", "eu"]]) {
-    render(<BeforeYouStart tool={atlassianTool(asksForEach(accounts))} />);
+    render(<BeforeYouStart tool={sshTool(asksForEach(accounts))} />);
     const ready = screen.getByRole("region", { name: "What you need" });
     const items = within(ready).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual(["Client ID"]);

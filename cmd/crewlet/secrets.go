@@ -252,12 +252,10 @@ type secretBackend interface {
 
 	// SetMany stores several values as ONE write: through a node, `PUT
 	// /secrets`, which re-activates the revision that reads any of them
-	// once (or, with deferReload, re-activates nothing, for a writer whose
-	// last write re-activates for every value it sealed: a provisioning
-	// run); directly, each row in turn, since nothing is running to
+	// once; directly, each row in turn, since nothing is running to
 	// re-activate.
 	SetMany(ctx context.Context, values map[string]string, by secrets.Author,
-		source secrets.Source, now time.Time, deferReload bool) (storedSecret, error)
+		source secrets.Source, now time.Time) (storedSecret, error)
 	Get(ctx context.Context, name string) (string, error)
 
 	// Values reads the values held under the names asked for, and no
@@ -417,7 +415,7 @@ func secretsBootstrap(bootstrapPath, apiURL, command string, needsKeyID bool) (*
 //
 // THE WAY PAST A REFUSAL DEPENDS ON WHAT THE RUN DOES WITH THE STORE, and one
 // sentence written for `crewlet secrets` sent every other caller somewhere
-// wrong: a provisioner was told it could take its node down to read a value;
+// wrong: `crewlet llm` was told it could take its node down to read a value;
 // it was offered "an access token", which the node's reveal refuses; and it
 // was told the value could come from the environment, which a routed read
 // never falls back to by design. That last one was wrong for `crewlet secrets`
@@ -428,21 +426,19 @@ type storeRun struct {
 	// command is the command line that was run, which a refusal names.
 	command string
 
-	// reveals reports whether the run reads values back through a node —
-	// the values a command resolves, a seat credential a provisioning sink
-	// reads back, `crewlet secrets get -reveal`. That is the node's
-	// break-glass read, `secrets.reveal`: admin, a recent proof and a person
-	// present, which refuses a machine token from `crewlet iam token` on
-	// every arm — so the bearer such a run needs is one of the node's own
-	// Tier A tokens.
+	// reveals reports whether the run reads values back through a node — the
+	// values a command resolves, `crewlet secrets get -reveal`. That is the
+	// node's break-glass read, `secrets.reveal`: admin, a recent proof and a
+	// person present, which refuses a machine token from `crewlet iam token` on
+	// every arm — so the bearer such a run needs is one of the node's own Tier A
+	// tokens.
 	reveals bool
 
-	// offline reports whether stopping this node's engine is offered as a
-	// way round a running node whose API the run cannot use: with the
-	// engine stopped, the command reaches the fleet's store itself
-	// ([openFleetStore]). Offered to the `crewlet secrets` commands, whose
-	// whole subject is the store. NOT to a run that reads the company to act
-	// on a vendor or a login — a provisioner, `crewlet llm` — where a node
+	// offline reports whether stopping this node's engine is offered as a way
+	// round a running node whose API the run cannot use: with the engine stopped,
+	// the command reaches the fleet's store itself ([openFleetStore]). Offered to
+	// the `crewlet secrets` commands, whose whole subject is the store. NOT to a
+	// run that reads the company to act on a login (`crewlet llm`), where a node
 	// taken down to read a value is an outage to save a token.
 	offline bool
 }
@@ -746,7 +742,7 @@ func setSecrets(ctx context.Context, sv *secretTarget, names []string, in io.Rea
 	if err != nil {
 		return err
 	}
-	written, err := sv.SetMany(ctx, values, hostAuthor(), secrets.SourceCLI, time.Now().UTC(), false)
+	written, err := sv.SetMany(ctx, values, hostAuthor(), secrets.SourceCLI, time.Now().UTC())
 	if err != nil {
 		return err
 	}

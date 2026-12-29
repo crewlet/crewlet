@@ -33,7 +33,6 @@ export const PAGER = "pager";
 
 const PAGER_OPTIONS: AccessOptions = {
   lane: PAGER,
-  tool_server: "pager",
   live: true,
   levelled: true,
   rotatable: true,
@@ -41,13 +40,12 @@ const PAGER_OPTIONS: AccessOptions = {
     { id: "r-ro", name: "Read Only" },
     { id: "r-std", name: "Standard" },
     { id: "r-admin", name: "Admin", administers: true },
-    { id: "r-sre", name: "SRE Responder", custom: true },
+    { id: "r-sre", name: "SRE Responder" },
   ],
 };
 
 const HARBOR_OPTIONS: AccessOptions = {
   lane: "harbor",
-  tool_server: "harbor",
   live: false,
   permissions: [
     { key: "contents", name: "Contents", administers_on_write: true },
@@ -66,7 +64,6 @@ const HARBOR_OPTIONS: AccessOptions = {
 
 const DEPOT_OPTIONS: AccessOptions = {
   lane: "depot",
-  tool_server: "depot",
   live: true,
   rotatable: true,
   levels: [
@@ -87,7 +84,6 @@ const DEPOT_OPTIONS: AccessOptions = {
  */
 const ROBOTS_OPTIONS: AccessOptions = {
   lane: "robots",
-  tool_server: "robots",
   live: false,
   rotatable: true,
   levelled: true,
@@ -121,7 +117,6 @@ const ROBOTS_OPTIONS: AccessOptions = {
 /** A module that gives its agents permissions one by one; the plan has no Workflows yet. */
 const HUB_OPTIONS: AccessOptions = {
   lane: "hub",
-  tool_server: "hub",
   live: false,
   rotatable: true,
   permissions: [
@@ -199,56 +194,13 @@ const laneOf = (options: AccessOptions, name = ""): Lane =>
     kind: options.lane,
     name,
     revision: "",
+    unconnected: false,
     syncing: false,
     options: [options],
     seats: [],
   })[0]!;
 
-/** Confluence on a site without space roles: space permissions by operation, a set per seat. */
-const CONFLUENCE_OPTIONS: AccessOptions = {
-  lane: "confluence",
-  live: false,
-  multiple: true,
-  required_level: "read:space",
-  levels: [
-    {
-      id: "",
-      name: "Product access only",
-      note: "The account has Confluence and no space role or permission of its own: the site's and each space's permissions decide what it sees.",
-    },
-    { id: "read:space", name: "View" },
-    { id: "create:page", name: "Add pages" },
-    { id: "create:blogpost", name: "Add blog posts" },
-    { id: "create:comment", name: "Add comments" },
-    { id: "administer:space", name: "Admin", administers: true },
-  ],
-  scoped: true,
-  scope_live: true,
-  scope: ["ENG", "OPS"],
-};
-
-/** Jira's project roles, read live; a seat may also hold Jira with no role. */
-const JIRA_OPTIONS: AccessOptions = {
-  lane: "jira",
-  live: true,
-  levels: [
-    {
-      id: "",
-      name: "Product access only",
-      note: "The account has Jira and no project role: each project's permission scheme decides what it sees.",
-    },
-    { id: "10002", name: "Viewer" },
-    { id: "10003", name: "Member" },
-    { id: "10004", name: "Administrator", administers: true },
-  ],
-  scoped: true,
-  scope_live: true,
-  scope: ["ENG", "OPS"],
-};
-
 export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
-export const JIRA_LANE = laneOf(JIRA_OPTIONS);
-export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const HARBOR_LANE = laneOf(HARBOR_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
@@ -270,7 +222,7 @@ export function onLane(over: Partial<AccessSeatLane> & { variable: string }): Ac
     status: "in_sync",
     status_label: "In sync",
     plan: [],
-    tool: "live",
+    tool: "builtin",
     ...rest,
   };
 }
@@ -298,6 +250,7 @@ export function pagerAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     kind: "pager",
     name: "Pager",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [PAGER_OPTIONS],
@@ -336,6 +289,7 @@ export function harborAnswer(): AccessAnswer {
     kind: "harbor",
     name: "Harbor",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [HARBOR_OPTIONS],
     seats: [
@@ -364,6 +318,7 @@ export function depotAnswer(): AccessAnswer {
     kind: "depot",
     name: "Depot",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [DEPOT_OPTIONS],
     seats: [
@@ -395,6 +350,7 @@ export function storefrontAnswer(): AccessAnswer {
     kind: "storefront",
     name: "Acme Storefront",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [
       {
@@ -442,6 +398,7 @@ export function kioskAnswer(): AccessAnswer {
     kind: "kiosk",
     name: "Kiosk",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [{ lane: "kiosk", live: false, levels: [{ id: "read", name: "View" }] }],
     seats: [
@@ -461,62 +418,13 @@ export function kioskAnswer(): AccessAnswer {
   };
 }
 
-/** Atlassian's Confluence lane of sets: PM on with View and Add pages, QA off with product access only. */
-export function confluenceAnswer(): AccessAnswer {
-  const held = "create:page read:space";
-  return {
-    kind: "atlassian",
-    name: "Atlassian",
-    revision: "rev-7",
-    syncing: false,
-    options: [CONFLUENCE_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        confluence: onLane({
-          variable: "ATLASSIAN_TOKEN_PM",
-          desired: { enabled: true, level: held, scope: ["ENG"] },
-          observed: {
-            exists: true,
-            enabled: true,
-            level: held,
-            scope: ["ENG"],
-            credential: { variable: "ATLASSIAN_TOKEN_PM", minted_at: ago(DAY) },
-          },
-        }),
-      }),
-      seat("qa", "QA", { confluence: offLane() }),
-    ],
-  };
-}
-
-/** Atlassian's Jira lane: PM on with product access only, QA a Member on ENG. */
-export function jiraAnswer(): AccessAnswer {
-  return {
-    kind: "atlassian",
-    name: "Atlassian",
-    revision: "rev-7",
-    syncing: false,
-    options: [JIRA_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        jira: onLane({ variable: "ATLASSIAN_TOKEN_PM", desired: { enabled: true, level: "" } }),
-      }),
-      seat("qa", "QA", {
-        jira: onLane({
-          variable: "ATLASSIAN_TOKEN_QA",
-          desired: { enabled: true, level: "10003", scope: ["ENG"] },
-        }),
-      }),
-    ],
-  };
-}
-
 /** A module that makes the accounts: SRE on at Operate and its tool live, PM off at the default level. */
 export function robotsAnswer(): AccessAnswer {
   return {
     kind: "robots",
     name: "Acme Robots",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [ROBOTS_OPTIONS],
@@ -546,6 +454,7 @@ export function hubAnswer(): AccessAnswer {
     kind: "hub",
     name: "Acme Hub",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [HUB_OPTIONS],
@@ -711,6 +620,7 @@ export function neutralAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     kind: "neutral",
     name: "neutral",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [NEUTRAL_OPTIONS],
@@ -742,6 +652,7 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     kind: "cloud",
     name: "Acme Cloud",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [CLOUD_OPTIONS],
@@ -782,6 +693,7 @@ export function sshAnswer(options?: Partial<AccessOptions>): AccessAnswer {
     kind: "ssh",
     name: "SSH",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [{ ...SSH_OPTIONS, ...options }],

@@ -59,6 +59,8 @@ func TestAGapItsRunsOwnEndMakesIsExpected(t *testing.T) {
 		"memory uncounted":              {false, cut(types.SpendWhyMemoryUncounted), "", true},
 		"stopped, memory uncounted":     {true, with(cut(types.SpendWhyMemoryUncounted), asked), "", true},
 		"killed, memory uncounted":      {true, with(cut(types.SpendWhyMemoryUncounted), noScript), "", false},
+		"a web search uncounted":        {false, cut(types.SpendWhySearchUncounted), "", true},
+		"killed, a search uncounted":    {true, with(cut(types.SpendWhySearchUncounted), noScript), "", false},
 		"a usage total unread":          {false, cut(types.SpendWhyUsageTotalUnread), "", false},
 		"a request lost":                {false, cut(types.SpendWhyRequestLost), "", false},
 		"a release not read":            {false, cut(types.SpendWhyLostUnread), "", false},

@@ -109,7 +109,7 @@ describe("stranded schedules", () => {
             {
               name: "Head",
               handle: "head",
-              ...(kind === "human" ? { kind, contact: { atlassian_account_id: "acc-h" } } : {}),
+              ...(kind === "human" ? { kind, contact: { accounts: { desk: "acc-h" } } } : {}),
             },
           ],
           children: [

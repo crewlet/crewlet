@@ -99,7 +99,7 @@ type Unit struct {
 	// is org-wide.
 	//
 	// VENDOR-NEUTRAL, because the identity is the company's rather than a
-	// product's: the same key names a Worklet project and a Jira one, and a
+	// product's: the same key names a project of whichever tracker, and a
 	// company that switches backends keeps the org chart it wrote.
 	Project string `yaml:"project,omitempty" json:"project,omitempty"`
 	Space   string `yaml:"space,omitempty" json:"space,omitempty"`

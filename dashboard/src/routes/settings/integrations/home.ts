@@ -12,8 +12,7 @@
  * # One count, of everything in use
  *
  * The count stands beside the In use heading and counts what is under it:
- * every Crewlet service in use and every connected app, Jira and Confluence
- * each as its own product, since each is its own card. What is wrong with an
+ * every Crewlet service in use and every connected app. What is wrong with an
  * app is said under Needs a look, never folded into this number.
  */
 
@@ -21,7 +20,7 @@
 export const CONNECT_HINT = "Apps you add and connect will show here too.";
 
 /** One item in use, as the home counts it. */
-export type InUse = "service" | "app" | "product";
+export type InUse = "service" | "app";
 
 export interface HomeFacts {
   /** How many items are in use: the count beside the heading, and the cards under it. */

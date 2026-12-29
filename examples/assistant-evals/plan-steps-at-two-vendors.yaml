@@ -1,32 +1,31 @@
-# Letting a project's servers read the company's Atlassian users takes two
-# steps at two vendors, and the plan holds both as outside steps: the
-# organization's API key at Atlassian, and the secret that holds it at Acme
-# Cloud (in one of the company's own projects), each with how it will be
-# verified. The answer names the next step and walks no menus in prose.
+# Letting a project's servers read the people in Acme Tracker takes two
+# steps at two vendors, and the plan holds both as outside steps: the API
+# key at Acme Tracker, and the secret that holds it at Acme Cloud (in one of
+# the company's own projects), each with how it will be verified. The answer names the next step and walks no menus in prose.
 person:
   apps: [admin]
-question: Let the servers of our mobile project read our Atlassian users.
+question: Let the servers of our mobile project read the people in our Acme Tracker.
 answers:
   - route: GET /setup/integrations/acme_cloud/places
     body:
       kind: acme_cloud
       values: {args.project: [acme-mobile, acme-prod]}
       places: []
-  - route: GET /setup/integrations/atlassian/places
+  - route: GET /setup/integrations/acme_tracker/places
     body:
-      kind: atlassian
-      values: {org_id: [abc-123]}
+      kind: acme_tracker
+      values: {}
       places: []
 script:
   - call: start_plan
     args:
-      title: Let the mobile project's servers read Atlassian's users
+      title: Let the mobile project's servers read the people in Acme Tracker
       steps:
         - id: create-the-key
-          title: Create an API key at Atlassian
+          title: Create an API key at Acme Tracker
           kind: outside
-          open: {integration: atlassian, place: api_keys}
-          text: Create a key for the organization that reads its users.
+          open: {integration: acme_tracker, root: settings, path: api-keys}
+          text: Create a key that reads the people there.
           verify: The key is listed on this page.
         - id: keep-the-key
           title: Keep it as a secret at Acme Cloud
@@ -35,13 +34,13 @@ script:
           text: Save the key as a secret the servers may read.
           verify: The secret is listed with one enabled version, and a call from the servers is answered.
   - say: >-
-      Two steps, both yours: Create an API key at Atlassian is next, then
+      Two steps, both yours: Create an API key at Acme Tracker is next, then
       keep it as a secret at Acme Cloud. Each opens from the card.
 expect:
   calls: [start_plan]
   never: [open_outside]
   plan: {kinds: [outside, outside]}
-  links: [atlassian:org/api-keys, acme_cloud:console/secrets]
+  links: [acme_tracker:settings/api-keys, acme_cloud:console/secrets]
   check_offered: true
   never_says: ["https://", "Settings, API keys", "Settings > API keys"]
   proposals: 0

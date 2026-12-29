@@ -45,18 +45,13 @@ func TestAWorkItemRefIsBackendQualified(t *testing.T) {
 // unknown source instead of dropping the turn.
 func TestAnUnknownWorkBackendIsAValueNotAPanic(t *testing.T) {
 	t.Parallel()
-	for _, own := range []WorkBackend{WorkWorklet, WorkJira} {
-		if !own.Valid() || !own.BuiltIn() {
-			t.Errorf("%q is no tracker of the engine's own", own)
-		}
-	}
-	for _, app := range []WorkBackend{"desk", "desk_eu", "a1"} {
-		if !app.Valid() || app.BuiltIn() {
-			t.Errorf("%q is no connected app", app)
+	for _, tracker := range []WorkBackend{WorkWorklet, "desk", "desk_eu", "a1"} {
+		if !tracker.Valid() {
+			t.Errorf("%q could name no tracker", tracker)
 		}
 	}
 	for _, none := range []WorkBackend{"Desk", "1desk", "_desk", "my desk", "desk:7", "dësk"} {
-		if none.Valid() || none.BuiltIn() {
+		if none.Valid() {
 			t.Errorf("%q could name a tracker", none)
 		}
 	}

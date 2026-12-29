@@ -170,8 +170,10 @@ type agyEvents struct {
 	// denied is the first of [agyDenied] that ran: one whose step went on
 	// past its start other than to the hook's refusal, the step right after
 	// it ([agyEvents.refused]); the hook that refuses each failed open, so
-	// the run is failed, never collected. starting is such a tool's start,
-	// at its step index, until the next step decides it.
+	// the run is failed, never collected. A run denied the web has its search
+	// named by the script's watch alone ([agyDeniedEvent]), this stream not
+	// saying which run it is. starting is such a tool's start, at its step
+	// index, until the next step decides it.
 	denied, starting string
 	startedAt        int
 
@@ -189,6 +191,9 @@ type agyEvents struct {
 	// it is one that did, broke whether a request failed with no reply of its own,
 	// and again whether another was made after that ([agyEvents.failed]).
 	lost, bare, said, broke, again bool
+	// searched is whether the run searched the web, whose own model request
+	// nothing records ([agyWebSearch]).
+	searched bool
 
 	transcript transcriptLines
 	following  bool
@@ -383,6 +388,7 @@ func (d *agyEvents) tool(s *agyStep) {
 		d.started(s.Index, name, s.Tool.Parameters)
 	case agyDone, agyFailed:
 		d.answer = ""
+		d.searched = d.searched || name == agyWebSearch && agySearched(s)
 		call, ok := d.calls.take(s.Index)
 		if !ok {
 			call = d.started(s.Index, name, s.Tool.Parameters)
@@ -402,6 +408,17 @@ func (d *agyEvents) tool(s *agyStep) {
 		}
 		d.transcript.failed(call.seq, why, activityline.Took{})
 	}
+}
+
+// agyUnspent matches the error of a search that cost nothing: one a hook refused,
+// one of a run whose agent does not list the tool, and one whose request the API
+// refused with a status (measured on 1.5.30 and 1.6.4).
+var agyUnspent = regexp.MustCompile(`^(tool call denied by pre-tool hook|unknown tool|GenerateContent failed: Error [0-9])`)
+
+// agySearched reports whether the ended search_web step s made a request that was
+// answered, or may have been.
+func agySearched(s *agyStep) bool {
+	return s.State == agyDone || s.Tool.Error == nil || !agyUnspent.MatchString(s.Tool.Error.Message)
 }
 
 // agyExit is what the command of a finished run_command exited with and printed,
@@ -525,8 +542,9 @@ func (d *agyEvents) runSpend() (runSpend, bool) {
 // tokens ([usageSkips]); and one short by whatever was in flight where the
 // stream ended with no result, a run killed inside a checkpoint or a response,
 // whose step agy writes only once it is done, or with one that says it was
-// interrupted, which leaves such a request out too (measured on 1.5.30): cut,
-// or unknown where the rest stated nothing.
+// interrupted, which leaves such a request out too (measured on 1.5.30); and one
+// short by what the run's web searches asked a model ([agyWebSearch]): cut, or
+// unknown where the rest stated nothing.
 func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	spent, _ := d.runSpend()
 	switch {
@@ -538,6 +556,8 @@ func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return shortBy(spent, types.SpendWhyEndedUnsaid)
 	case d.finish == agyInterrupted:
 		return shortBy(spent, types.SpendWhyInterrupted)
+	case d.searched:
+		return shortBy(spent, types.SpendWhySearchUncounted)
 	}
 	return "", ""
 }
@@ -556,9 +576,9 @@ func (d *agyEvents) Ended() bool { return d.results > 0 }
 
 // Requests implements [Decoder]: the run's agent steps, one for each
 // `agent_response` step; never a checkpoint's summary requests, which are
-// spend, charged off the checkpoint's usage. A subagent's are in its own
-// conversation, not this stream, and every subagent tool is refused
-// ([agyDenied]).
+// spend, charged off the checkpoint's usage, nor a web search's, which nothing
+// states ([agyWebSearch]). A subagent's are in its own conversation, not this
+// stream, and every subagent tool is refused ([agyDenied]).
 func (d *agyEvents) Requests() int { return d.requests - d.checkpoints }
 
 // InFlight implements [Decoder]: none, as the cap's hook stops the run before
@@ -584,8 +604,8 @@ func (d *agyEvents) Result() sandbox.Result {
 	}
 	switch {
 	case d.denied == agyWebSearch:
-		res.Error = "the run used " + d.denied + ", a tool every run is refused, as the hook that refuses it " +
-			"did not hold: the spend recorded misses the model request it made, which no stream reports"
+		res.Error = "the run used " + d.denied + ", though its model's entry denies the web, as neither the run's " +
+			"agent, which does not list it, nor the hook that refuses it held"
 	case d.denied != "":
 		res.Error = "the run used " + d.denied + ", a tool every run is refused, as the hook that refuses it " +
 			"did not hold: its work may outlive the run, and the spend recorded may miss its model calls, " +

@@ -174,25 +174,15 @@ Crewlet is the engine; you choose the surfaces your agents work on: [Choosing yo
 | | Options |
 |---|---|
 | **LLM** | Every model through the vendor's own [harness](docs/concepts/llm-backends.md): Claude Code for Anthropic's (Claude plan or API key), Codex for OpenAI's, **OpenCode for open models** on OpenRouter, a hosted provider or your own server. Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI runs each seat's executor |
-| **Tracker** | [Jira](docs/integrations/jira.md) (Cloud or Data Center) or [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github) / [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) issues |
-| **Knowledge base** | [Confluence](docs/integrations/confluence.md) (searched on demand, as the asking seat) |
+| **Tracker** | [Worklet, the engine's own](docs/guides/worklet.md) (a board in the dashboard; the default) or another app's: [an installed module that is a tracker](docs/getting-started/configuration.md#tracker), such as [Atlassian's Jira](https://github.com/crewlet/integrations/tree/main/modules/atlassian), or the issues of [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github) / [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) |
+| **Knowledge base** | [Doclet, the engine's own](docs/concepts/knowledge-system.md) (pages in the dashboard; the default) or another app's: [an installed module that is a wiki](docs/getting-started/configuration.md#knowledge), such as [Atlassian's Confluence](https://github.com/crewlet/integrations/tree/main/modules/atlassian), searched as the asking agent |
 | **Code host** | [Gitlet, the engine's own](docs/concepts/gitlet.md) (clone and push over HTTPS, changes reviewed in the dashboard, can run beside a vendor), or from the integration store, [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github) (github.com or Enterprise Server) or [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) |
 | **Chat** | [Chatlet, the engine's own](docs/concepts/chatlet.md) (dashboard rooms; the default where no vendor is declared) or a vendor's: [an installed module that is a chat](docs/getting-started/configuration.md#a-chat-from-a-module), such as [Slack](https://github.com/crewlet/integrations/tree/main/modules/slack) (one app per agent) |
 | **Code sandbox** | [The engine host](docs/concepts/code-sandbox.md), as a process tree or a container, with Claude Code, Codex, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI as the harness |
 
 The knowledge base is **single-homed**: one searcher per company, because two would make the answer to "what do we already know about this" depend on which was asked. It sits behind the backend-neutral `knowledge.Searcher` seam, so a second backend is a new implementation. Everything else composes: a company can run GitHub beside GitLab (a migration, an open-source presence).
 
-Each agent's account at an integration (bot, service account or app), its access and its token are the engine's: turn the agent on, with its access, on the integration's Agents tab, and the reconcile loop creates the account and seals the token under a name it derives for the seat. The command line keeps what is company-wide, such as webhooks, and checks:
-
-```bash
-crewlet jira       provision company.yaml -public-url <url> -env-file .env
-```
-
-The run records what it mints where you send it: an env file (`-env-file`), the fleet's encrypted secret store (`-secret-store`) or your terminal (`-print`); a run that would mint takes exactly one. It reads the company's values as the engine does, the secret store before the environment: through the running engine with `CREWLET_API_TOKEN` set to a Tier A token carrying `admin`, or through the running node `-api URL` names; with the engine stopped, from the fleet's store itself, reached through the node's own broker or the external one. A member of a cluster whose engine is stopped cannot reach the store alone, so a run that reads it is refused before changing anything, naming `-api`: every `jira` run, `-dry-run` included ([where a command reads the company's values](docs/reference/cli.md#where-a-command-reads-the-companys-values)). Beside a running engine, `-secret-store` is the sink the engine reads with no restart, at its next configuration apply; an env file reaches it only when it restarts from a shell that sourced the file.
-
-Jira issues no credential for a provisioner, so this run reports which account each seat's own credential authenticates as and registers the webhook.
-
-With `-secret-store`, minted credentials go straight into the encrypted [secret store](docs/concepts/secret-store.md) the engine reads `${VAR}` from: no env file to source.
+Each agent's account at an integration (bot, service account or app), its access and its token are the engine's: turn the agent on, with its access, on the integration's Agents tab, and the reconcile loop creates the account and seals the token under a name it derives for the seat.
 
 ---
 
@@ -200,7 +190,7 @@ With `-secret-store`, minted credentials go straight into the encrypted [secret 
 
 ```mermaid
 flowchart LR
-    EXT["<b>External surfaces</b><br/>A vendor's chat · Jira / Confluence<br/>GitHub / GitLab"]
+    EXT["<b>External surfaces</b><br/>A vendor's chat · tracker · wiki<br/>GitHub / GitLab"]
     API["<b>REST API + dashboard</b><br/><i>inside the engine's<br/>own process</i>"]
     Q["<b>Event stream</b><br/><i>embedded JetStream,<br/>clustered or external for a fleet</i>"]
     ENG["<b>Engine</b><br/><i>one turn engine<br/>per seat</i>"]
@@ -234,9 +224,6 @@ crewlet secrets keygen                        # a keyring key — REQUIRED on ev
 crewlet secrets set ANTHROPIC_API_KEY         # a secret the engine reads ${VAR} from
 
 crewlet knowledge import docs/                # publish knowledge docs + tool skills
-crewlet jira provision company.yaml -env-file .env
-                                              # register Jira's webhook, its secret
-                                              #   minted into .env
 ```
 
 Full reference: [CLI](docs/reference/cli.md) ·

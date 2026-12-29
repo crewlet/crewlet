@@ -202,10 +202,10 @@ func TestNoReferenceReachesTheEnginesOwnKeys(t *testing.T) {
 	if got, found := e.LookupSecret(key); found || got != "" {
 		t.Errorf("a lookup of the engine's key answered (%q, %t)", got, found)
 	}
-	if got := e.Resolve("${" + key + "}"); strings.Contains(got, "the-blind-index-key") {
+	if got := e.resolver().Value("${" + key + "}"); strings.Contains(got, "the-blind-index-key") {
 		t.Errorf("a reference to the engine's key expanded to %q", got)
 	}
-	if got := e.Resolve("${GL}"); got != "glpat-x" {
+	if got := e.resolver().Value("${GL}"); got != "glpat-x" {
 		t.Errorf("the operator's own ${GL} = %q, want its value", got)
 	}
 }

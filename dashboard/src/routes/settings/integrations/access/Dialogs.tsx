@@ -75,6 +75,7 @@ import type {
 } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { handleLabel } from "~/lib/seats.ts";
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import {
@@ -124,7 +125,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       const held = to.permissions?.[perm.key];
       if (held) out.push({ kind: "fact", label: perm.name, value: PERMISSION_LEVEL_NAMES[held] });
     }
-    if (scopeApplies(lane, to))
+    if (scopeApplies(lane))
       out.push({
         kind: "fact",
         label: laneWords(lane).scope?.noun ?? "Scope",
@@ -160,7 +161,7 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
         to: PERMISSION_LEVEL_NAMES[b],
       });
   }
-  if (scopeApplies(lane, to) && scopeWords(lane, from.scope) !== scopeWords(lane, to.scope)) {
+  if (scopeApplies(lane) && scopeWords(lane, from.scope) !== scopeWords(lane, to.scope)) {
     out.push({
       kind: "changed",
       label: laneWords(lane).scope?.noun ?? "Scope",
@@ -266,7 +267,7 @@ function SeatReview({
   to: AccessDesired;
   /** The next sync's steps for this lane, or undefined while the plan is read. */
   steps: AccessStep[] | undefined;
-  /** The integration has more than one lane (Jira and Confluence), so the card names its own. */
+  /** The integration has more than one lane, so the card names its own. */
   named: boolean;
   name: string;
   avatar: AgentAvatar | null;
@@ -480,8 +481,8 @@ export function ReviewDialog({
         {plan?.step_up && (
           <Callout variant="warning" title="Administration access">
             {raises.length > 0
-              ? `${raises.map(({ seat }) => seat.name).join(", ")} ${raises.length === 1 ? "gets" : "get"} administration access at ${name}. Saving asks you to confirm it is you.`
-              : `This change grants administration access at ${name}. Saving asks you to confirm it is you.`}
+              ? `${raises.map(({ seat }) => seat.name).join(", ")} ${raises.length === 1 ? "gets" : "get"} administration access at ${name}. ${stepUpAhead("Saving")}.`
+              : `This change grants administration access at ${name}. ${stepUpAhead("Saving")}.`}
           </Callout>
         )}
         {reviews.length > 0 && (

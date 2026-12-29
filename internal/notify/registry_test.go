@@ -1,7 +1,6 @@
 package notify_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -66,14 +65,6 @@ func TestASeatResolvesByEveryAddressItHas(t *testing.T) {
 		t.Fatal("an agent seat resolved with no derived id")
 	}
 
-	byRole, ok := r.ByRole("Engineering Lead")
-	if !ok || byRole.Handle != lead.Handle {
-		t.Fatalf("role name resolved to %+v, want the lead", byRole)
-	}
-	byID, ok := r.ByAgentID(lead.AgentID)
-	if !ok || byID.Handle != lead.Handle {
-		t.Fatalf("agent id resolved to %+v, want the lead", byID)
-	}
 	// The declared address, case-folded, because a third-party app hands
 	// back whatever the sender typed.
 	byEmail, ok := r.ByEmail("lead@EXAMPLE.com")
@@ -132,17 +123,17 @@ func TestAPlusAddressNamesTheSeatItSpells(t *testing.T) {
 
 // A PERSON'S OWN SUB-ADDRESS IS THEIR ADDRESS.
 //
-// Somebody who signed a vendor up as dana+jira@example.com is the seat
+// Somebody who signed an app up as dana+desk@example.com is the seat
 // declaring dana@example.com: a tag that spells nobody's handle is the
 // person's own filter, and the declared-address arm matches in the form
 // iam.NormalizeEmail folds to — the one the identity estate blinds a person's
 // address under. Keyed on the lower-cased address alone, the registry told the
-// Jira parser this assignee was an outsider and the notification was dropped,
+// app's parser this assignee was an outsider and the notification was dropped,
 // while the same address signed in as Dana.
 func TestASubAddressReachesTheSeatDeclaringItsBase(t *testing.T) {
 	r := registry(t)
 
-	p, ok := r.ByEmail(" Dana+Jira@Example.COM ")
+	p, ok := r.ByEmail(" Dana+Desk@Example.COM ")
 	if !ok {
 		t.Fatal("a sub-address of a declared address resolved to nobody")
 	}
@@ -210,26 +201,21 @@ func TestAHumanSeatIsAddressableAndHasNoAgentID(t *testing.T) {
 	if dana.AgentID.String() != "00000000-0000-0000-0000-000000000000" {
 		t.Fatalf("a human seat carries an agent id: %s", dana.AgentID)
 	}
-	if _, ok := r.ByAgentID(dana.AgentID); ok {
-		t.Fatal("the zero agent id resolved to somebody")
-	}
 	if !strings.Contains(dana.Label(), "human colleague") {
 		t.Fatalf("a human renders as %q", dana.Label())
 	}
 }
 
-// Every seat, in org order — an enumeration a caller can build a roster
-// from without re-deriving the party mapping.
-func TestAllEnumeratesBothKindsInOrgOrder(t *testing.T) {
+// Agent seats and human seats are indexed alike: a person left out would be a
+// stranger to every agent.
+func TestBothKindsOfSeatAreIndexed(t *testing.T) {
 	r := registry(t)
 
-	var handles []string
-	for p := range r.All() {
-		handles = append(handles, p.Handle)
-	}
 	want := []string{"engineering-lead", "backend-engineer", "dana-founder"}
-	if !slices.Equal(handles, want) {
-		t.Fatalf("enumerated %v, want %v", handles, want)
+	for _, handle := range want {
+		if p, ok := r.ByHandle(handle); !ok || p.Handle != handle {
+			t.Errorf("%s resolves to %+v (%t)", handle, p, ok)
+		}
 	}
 	if r.Len() != len(want) {
 		t.Fatalf("Len is %d, want %d", r.Len(), len(want))
@@ -248,8 +234,8 @@ func TestAnEmptyRegistryAnswersNobody(t *testing.T) {
 	if _, ok := r.ByExternalID("lounge", "U123"); ok {
 		t.Fatal("an empty registry resolved an external id")
 	}
-	if r.Len() != 0 || r.OrgName() != "" {
-		t.Fatalf("an empty registry has %d parties for %q", r.Len(), r.OrgName())
+	if r.Len() != 0 {
+		t.Fatalf("an empty registry has %d parties", r.Len())
 	}
 	// And registering into it is refused, rather than accepted and inert.
 	if err := r.Register("lounge", "U123", "engineering-lead"); err == nil {

@@ -8,10 +8,8 @@
 # needs from outside is a model: Claude Code on the plan you already pay for.
 # examples/nimbus.config.yaml's header has the commands that run it.
 #
-# Every vendor surface is additive and documented on its own page — the
-# tracker and the wiki on Jira and Confluence (docs/integrations/jira.md,
-# docs/integrations/confluence.md), a chat such as Slack or a code host such
-# as GitHub or GitLab from a module
+# Every vendor surface is additive: a tracker, a wiki, a chat such as Slack or
+# a code host such as GitHub or GitLab comes from a module
 # (docs/getting-started/configuration.md#modules).  Chat, the tracker and the
 # wiki are each ONE axis: a vendor there replaces the engine's own
 # (`chat.backend`, `tracker.backend`, `knowledge.backend` below) rather than
@@ -406,9 +404,8 @@ scheduling:
 # NO ``integrations:`` BLOCK, and that is the point of this example: every
 # surface below is the engine's own, so there is no vendor account to
 # provision, no per-seat vendor token to seal and no webhook to register.
-# Each integration a company adds goes here — Jira and Confluence for the
-# tracker and the wiki, a module's connection for a chat or a code host —
-# and its page shows the blocks: docs/integrations/.
+# Each integration a company adds goes here: a module's connection for a
+# tracker, a wiki, a chat or a code host, or SSH (docs/integrations/ssh.md).
 
 # Which chat this company talks on: Chatlet, the engine's own — channels,
 # threads, direct messages, mentions and reactions, held as records on the
@@ -447,16 +444,14 @@ chat:
 # Which tracker and which knowledge base this company runs.  Nimbus runs
 # Worklet and Doclet: its work items and its pages live in the fleet's own
 # store, replicated to every data node, with no third-party account behind
-# either.  ONE OF EACH: naming ``worklet`` or ``doclet`` beside an
-# ``integrations.jira`` or ``integrations.confluence`` block is refused,
-# because work would be filed in two places with nothing keeping them in
-# step.  The two axes are independent: a company may run Worklet against a
-# Confluence wiki, or Jira against Doclet.
+# either.  ONE OF EACH: the name of a connected module that is a tracker or a
+# wiki takes the engine's place, since work filed in two places has nothing
+# keeping them in step.  The two axes are independent: a company may run
+# Worklet against a module's wiki, or a module's tracker against Doclet.
 #
-# An unset ``backend`` DERIVES the same answer from the absence of the
-# vendor block, so both fields could be dropped; they are written out here
-# because this is the reference example and a reader should see the choice
-# rather than infer it.
+# An unset ``backend`` means the same two, so both fields could be dropped;
+# they are written out here because this is the reference example and a
+# reader should see the choice rather than infer it.
 tracker:
   backend: worklet
 
@@ -621,8 +616,8 @@ roles:
                                                #   handle and units by their key, so a
                                                #   changed display name moves no reference
     # NO ``contact`` block.  A contact identity is how agents reach a
-    # person on a VENDOR surface — an Atlassian account, one at a module's app —
-    # and this company runs none: on Chatlet, Worklet, Doclet and Gitlet
+    # person on a VENDOR surface — an account at a module's app — and this
+    # company runs none: on Chatlet, Worklet, Doclet and Gitlet
     # she acts AS this seat, so a mention of
     # ``@jane-founder`` is how she is reached.
     #
@@ -664,7 +659,7 @@ units:
         # mentioned in) routes to the unit lead (Agent CEO), and the
         # container is the team's write / skill-promotion home.  The keys
         # are VENDOR-NEUTRAL: they name a Worklet project and a Doclet space,
-        # or a Jira project and a Confluence space, depending on which
+        # or a project and a space at a module's app, depending on which
         # backends the company runs; the org chart does not change when it
         # switches.
         # NEITHER is a tool credential (a vendor tool's would be per-agent,

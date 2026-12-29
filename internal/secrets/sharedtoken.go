@@ -9,11 +9,10 @@ import (
 
 // The shared-token rule, and the one place that decides what a usable one is.
 //
-// Confluence Cloud, and an installed module's app, may offer no signature, so a shared token IS the whole authentication, and an accepted
-// delivery drives a turn on content the sender chose. A token has no shape
-// ([whsec] holds the signing-secret rule), so the only check is that there is
-// enough of it to be worth guessing; the dashboard mints 26 base32 characters
-// ([MinSharedTokenChars]).
+// An app may offer no signature, so a shared token IS the whole authentication,
+// and an accepted delivery drives a turn on content the sender chose. A token has
+// no shape ([whsec] holds the signing-secret rule), so the only check is that
+// there is enough of it that nobody guesses it ([MinSharedTokenChars]).
 //
 // Enforced in TWO places, for [whsec]'s reason: config refuses a short
 // literal, and the webhook edge refuses a short RESOLVED value, so a `${VAR}`
@@ -21,12 +20,9 @@ import (
 
 // MinSharedTokenChars is the shortest shared token these routes accept.
 //
-// 26 characters, which is what crypto/rand.Text() produces: base32 over 130
-// bits, and the value the dashboard's own mint already hands out. The floor is
-// therefore "at least as strong as what this engine gives you" rather than a
-// number argued from first principles — an operator who took the offered
-// token is already above it, and one who typed a word is the case this exists
-// for.
+// 26 characters, the length of crypto/rand.Text(): 130 random bits in base32,
+// past anybody's guessing. A token that a person took from a generator clears
+// it, and one who typed a word is the case this exists for.
 //
 // Measured in CHARACTERS rather than bytes: what an operator pastes is
 // printable text of some unknown encoding, and a byte count would quietly
@@ -62,9 +58,9 @@ func CheckSharedToken(token string) error {
 			"a shared token must be at least %d characters: it is the whole "+
 				"authentication for this route, because the provider signs "+
 				"nothing, so anything short enough to guess is a way to wake "+
-				"a seat with content somebody else chose. The dashboard mints "+
-				"one of exactly %d",
-			MinSharedTokenChars, MinSharedTokenChars)
+				"a seat with content somebody else chose. Take a random one, "+
+				"never a word",
+			MinSharedTokenChars)
 	}
 	return nil
 }

@@ -1275,6 +1275,13 @@ func stampOrDash(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
 func ageOrDash(at, now time.Time) string {
 	if at.IsZero() {
 		return "-"

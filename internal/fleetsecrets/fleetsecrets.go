@@ -363,6 +363,17 @@ func (s *Store) seal(rec coord.SecretRecord, value string) (coord.SecretRecord, 
 // envelope: a decrypt error that echoed its input would put ciphertext into a
 // log that a keyring might later open.
 func (s *Store) Get(ctx context.Context, name string) (string, error) {
+	return s.value(ctx, name, true)
+}
+
+// Resolve unseals what `${name}` stands for now, a write-only row's value too, which resolving is what that is for: [Store.All]
+// for one name, for whoever can't wait for the next snapshot. Nobody is shown what it answers.
+func (s *Store) Resolve(ctx context.Context, name string) (string, error) {
+	return s.value(ctx, name, false)
+}
+
+// value opens the operator's row called name.
+func (s *Store) value(ctx context.Context, name string, refuseWriteOnly bool) (string, error) {
 	if s == nil || s.cipher == nil {
 		return "", secrets.ErrNoKeyring
 	}
@@ -372,7 +383,7 @@ func (s *Store) Get(ctx context.Context, name string) (string, error) {
 	if namesNoRow(name) {
 		return "", fmt.Errorf("%w: a name of %d bytes", secrets.ErrNotFound, len(name))
 	}
-	return s.get(ctx, name, true)
+	return s.get(ctx, name, refuseWriteOnly)
 }
 
 // get opens one row the caller's view may read, refusing a write-only row
