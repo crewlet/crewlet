@@ -48,7 +48,6 @@ import { href, useNavigator } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import {
   fmtAt,
-  fmtDate,
   fmtDateTime,
   inTime,
   plural,
@@ -216,6 +215,19 @@ export function soonestOf(
 /** Whether an app sends events to the surface a row is of: not where the row has no path for any. */
 export const takesEvents = (row: IntegrationRow | undefined): boolean => row?.inbound_path !== null;
 
+const HOUR_MS = 3_600_000;
+
+/** How far back a count goes, in whole days, or hours where it is less than one day. */
+function within(since: string, now: number): string {
+  const hours = Math.max(1, Math.round((now - Date.parse(since)) / HOUR_MS));
+  const [n, unit] = hours < 24 ? [hours, "hour"] : [Math.round(hours / 24), "day"];
+  return n === 1 ? `in the last ${unit}` : `in the last ${plural(n, unit)}`;
+}
+
+/** When the loop last looked at an integration, or null where it has not yet. */
+export const lastCheckOf = (entry: Entry, rows: Map<string, IntegrationRow>): string | null =>
+  latestOf(presentSurfaces(entry, rows), (r) => r.reconcile?.last_attempt_at);
+
 /**
  * The facts one integration answers, in one order.
  *
@@ -246,13 +258,15 @@ export function integrationFacts(
   traffic: { known: boolean; since?: string | null },
 ): Fact[] {
   const present = presentSurfaces(entry, rows);
-  const last = latestOf(present, (r) => r.reconcile?.last_attempt_at);
+  const last = lastCheckOf(entry, rows);
   const next = soonestOf(present, (r) => r.reconcile?.next_attempt_at);
-  const covered = !traffic.known
-    ? "this node could not read its event log"
-    : traffic.since
-      ? `since ${fmtDate(traffic.since)}`
-      : undefined;
+  const covered = !traffic.known ? (
+    "this node could not read its event log"
+  ) : traffic.since ? (
+    // HOW LONG THE COUNT GOES BACK, never a day: a day before the app was
+    // connected reads as a connection that was silent since.
+    <Clocked text={(now) => within(traffic.since!, now)} />
+  ) : undefined;
   const counted = (pick: (row: IntegrationRow) => number | null | undefined): number | null =>
     traffic.known ? total(present, pick) : null;
   const coalesced = counted((r) => r.coalesced);
