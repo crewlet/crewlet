@@ -34,9 +34,9 @@ const (
 	// is told to come again then gets in at the next try.
 	emailFullCounts = time.Minute
 
-	// namedNetworks is how many of the networks that fill a server are named, those with the most first, since they
-	// make the most room once they are shut out. More of them with their numbers don't fit into what a
-	// test may say ([coord.MaxMailSaidBytes]).
+	// namedNetworks is how many of the networks that fill a server are named. Those with the most come
+	// first, and make the most room once they are shut out. Five of IPv6 with their numbers fit into what
+	// a test may say ([coord.MaxMailSaidBytes]).
 	namedNetworks = 5
 )
 
@@ -194,7 +194,7 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
 			"to `node.roles` in the own settings of one that has `data`, and restart it."
 	case elsewhere && others.meant: // It says it itself, and nobody meant this one to take email.
-	case TakesEmail(own): // Only who has the room keeps email out, and only as long as there is none for strangers.
+	case TakesEmail(own): // Who has the room keeps email out, and only the time counts in which strangers found none.
 		out.EmailShutFor, out.EmailShutWhy = min(since, full.For), filledBy(full)
 	default:
 		out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(emailKeptOutBy(own))
@@ -255,9 +255,9 @@ func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	})
 }
 
-// filledBy is what a server says at which strangers find no room: who has it, and what to do. THE NETWORKS ARE NAMED
-// HERE, since nothing else shows them to an operator: behind a load balancer this server's own connections all
-// come from that.
+// filledBy is what a server says at which strangers find no room: who has it, and what to do. THE NETWORKS
+// ARE NAMED HERE, since nothing else may show them to an operator: behind a load balancer all connections of
+// this server come from that.
 func filledBy(full *door.Full) string {
 	where, what := "strangers find no room at this server's port", "connections"
 	if full.AtCheck {
@@ -266,8 +266,8 @@ func filledBy(full *door.Full) string {
 	const known = "networks from which one of your people, or a system or a site that you listed, has written since its door opened"
 	since := fmt.Sprintf("Since %s UTC %s: ", full.Since.UTC().Format("15:04 on 2 January"), where)
 	if full.Held+full.Kept < full.Most {
-		return fmt.Sprintf("%s%d of its %d %s are taken by %s. That is more email at once than it can take, and nobody to be shut out: "+
-			"wait, or give another server the role `mail`.", since, full.Most-full.Held, full.Most, what, known)
+		return fmt.Sprintf("%s%d of its %d %s are taken by %s. That is more email at once than it can take, and nobody is to be shut "+
+			"out: wait, or give another server the role `mail`.", since, full.Most-full.Held, full.Most, what, known)
 	}
 	from := make([]words.Said, len(full.From))
 	for i, n := range full.From {

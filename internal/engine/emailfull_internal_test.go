@@ -87,7 +87,7 @@ func (s *crowdedServer) letsPass(d time.Duration) (first time.Duration, at strin
 
 // OTHERS WHO HAVE THE WHOLE PORT ARE AN ALARM once strangers have found no room there for five minutes: how
 // many hold it, from which networks and since when, and what to do. HOW THE PORT STANDS DECIDES THAT, and
-// no visitor: neither does a place that is free for a moment end it, nor a stranger who begins an email.
+// no visitor: neither does a place that is free for half a minute end it, nor a stranger who begins an email.
 // It is over within three minutes after they have left. The server's status, by which the others go too,
 // has it a minute after it began, in the place of the test `room`.
 //
@@ -111,14 +111,15 @@ func TestAPortThatOthersHoldIsAnAlarm(t *testing.T) {
 		}
 
 		talks[0].End()
-		time.Sleep(time.Second)
+		time.Sleep(time.Minute / 2)
 		talks[0] = s.comes(200, 1)
 		if said := talks[0].Mail(t.Context(), smtptalk.Envelope{}); said.Code != 250 {
 			t.Fatalf("premise: a stranger who begins an email hears %d %s", said.Code, said.Text)
 		}
 		first, told := s.letsPass(4 * time.Minute)
-		if first += time.Since(began) - 4*time.Minute; first <= statelog.EmailNotTakenAlarm || first > statelog.EmailNotTakenAlarm+20*time.Second {
-			t.Errorf("an operator is told after %v", first)
+		first += time.Since(began) - 4*time.Minute - time.Minute/2 // in which there was room
+		if first <= statelog.EmailNotTakenAlarm || first > statelog.EmailNotTakenAlarm+20*time.Second {
+			t.Errorf("an operator is told after %v without room", first)
 		}
 		for _, want := range []string{
 			began.UTC().Format("Since 15:04 on 2 January UTC"), "19 networks that it doesn't know have 180 of its 200 connections",
@@ -201,7 +202,7 @@ func TestAFullServerNamesWhoCanBeShutOut(t *testing.T) {
 		{door.Full{AtCheck: true, Most: 12, Kept: 4, Held: 8, From: from[:2]}, []string{
 			"at this server's check: 2 networks that it doesn't know have 8 of its 12 places. ", "Shut out ", "The other 4 are kept"}},
 		{door.Full{AtCheck: true, Most: 12, Kept: 4, Held: 1, From: from[:1]}, []string{
-			"11 of its 12 places are taken by networks from which one of your people, ", "nobody to be shut out", "the role `mail`"}},
+			"11 of its 12 places are taken by networks from which one of your people, ", "nobody is to be shut out", "the role `mail`"}},
 	} {
 		said := filledBy(&c.full)
 		if len(said) > coord.MaxMailSaidBytes {
