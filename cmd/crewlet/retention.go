@@ -201,6 +201,9 @@ type retentionNode struct {
 	// Evicted is the node's tombstone, absent when it has none.
 	Evicted *retentionEviction `json:"evicted"`
 
+	// RowUnreadable is that its row can't be read, so that nobody can tell where it stands.
+	RowUnreadable bool `json:"row_unreadable"`
+
 	// Domains is its progress KEYED BY DOMAIN, as the writer keys it; a
 	// domain absent from the map is one the node has not reported on.
 	Domains map[string]retentionNodeSeat `json:"domains"`
@@ -1245,7 +1248,7 @@ func yesNo(v bool) string {
 }
 
 // noteOrStamp is a node row's last column: its tombstone, the absence of any
-// report, or when it last reported.
+// report, one that can't be read, or when it last reported.
 //
 // A NODE THAT HAS NEVER REPORTED is said so rather than printed as `-`: it is
 // counted at position zero and blocks every term derived from the counted
@@ -1261,6 +1264,9 @@ func noteOrStamp(n retentionNode) string {
 		}
 		return fmt.Sprintf("evicted by %s, effective %s", n.Evicted.By,
 			stampOrDash(n.Evicted.EffectiveAt))
+	}
+	if n.RowUnreadable {
+		return "row can't be read"
 	}
 	if n.At.IsZero() {
 		return "no position yet"
