@@ -9,7 +9,7 @@ category: work
 hosts: [api.tracker.example]
 company:
   settings:
-    key: {kind: secret, label: API key, optional: true}
+    key: {kind: secret, label: API key}
   check:
     get: https://api.tracker.example/me
 auth:
