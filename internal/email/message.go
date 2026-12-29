@@ -301,12 +301,12 @@ type Arrival struct {
 	// name is no word about this email.
 	With string
 	// SPF is whether the writer's own domain lists the client's address. Where it doesn't, a
-	// signature alone proves the writer.
+	// signature alone proves the writer, and anybody can have sent the email on.
 	SPF bool
 	// Own is whether the writer himself sent it here now, as far as SPF and the email can say it: a
 	// server that his domain lists brought it, under his own return address, it names whom it came
-	// to, and it is from the last week. ANY OTHER CAN BE A COPY THAT SOMEBODY SENDS ON, and says
-	// nothing against him (internal/email/book).
+	// to, and it is from the last week. Any other can be one that such a server sends on. WHAT CAN BE
+	// SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM (internal/email/book).
 	Own bool
 	// To is whom it was written to. The first of them answers.
 	To   []Target

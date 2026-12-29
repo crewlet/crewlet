@@ -238,11 +238,14 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 	}
 
 	const eves, maya = "eve@evil.example", "maya@" + domain
-	// SHE CAN HAVE THEM SENT ON FROM CUSTOMER.EXAMPLE TOO, where she has a mailbox: SPF proves each then.
+	// SHE CAN HAVE THEM SENT ON FROM CUSTOMER.EXAMPLE TOO, where she has a mailbox: SPF proves each then,
+	// under a return address that isn't the writer's. Many a help desk writes like that itself, and some
+	// people do, so what her own server brings says nothing against those either.
 	for _, on := range []struct {
 		client netip.Addr
 		from   string
-	}{{eve, eves}, {tom, "eve@customer.example"}} {
+		others []string // the return addresses, beside a writer's own, that she holds up nothing of
+	}{{eve, eves, []string{"bounces+17@customer.example", "t.jones@customer.example"}}, {tom, "eve@customer.example", nil}} {
 		w = realWorld(t)
 		w.in = models
 		signed, d = w.signs("From", "To", "Subject", "Date", "Message-ID"), w.door()
@@ -253,6 +256,9 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 		for _, writer := range []string{"help", "tom", "ann"} {
 			brings(tom, writer+"@customer.example", mail(writer, maya, "What does plan B cost?"), Accepted)
 		}
+		for _, other := range on.others {
+			brings(tom, other, mail("help", maya, "What does plan C cost?"), Accepted)
+		}
 
 		w = realWorld(t)
 		signed, d = w.signs("From", "To", "Subject", "Date", "Message-ID"), w.door()
@@ -261,6 +267,9 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 		}
 		brings(on.client, on.from, mail("tom", eves, "Lunch 5"), LaterRoom)
 		brings(tom, "tom@customer.example", mail("tom", maya, "What does plan B cost?"), Accepted)
+		for _, other := range on.others {
+			brings(tom, other, mail("tom", maya, "What does plan C cost?"), Accepted)
+		}
 	}
 }
 
