@@ -924,9 +924,10 @@ func TestARefusedEvictionNamesTheFlagThatForcesIt(t *testing.T) {
 
 // THE LIVE COLUMN READS `no` ONLY OF A NODE THAT IS GONE, which is what a refused eviction has
 // somebody wait for: one that is only away says what it does, whatever the lease its killed
-// process left, and one the node asked couldn't look for says neither.
+// process left, one that somebody removed says so, and one the node asked couldn't look for says neither.
 //
-// Mutation: print the lease alone; print it where nobody could read who is there.
+// Mutation: print the lease alone; print it where nobody could read who is there; call a removed node stopped, or one
+// whose removal isn't over removed.
 func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 	t.Parallel()
 	node := newFakeRetentionNode(t)
@@ -942,7 +943,11 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 	failing.NodeID, failing.Live = "node-9", false
 	failing.Away = &statelog.NodeAwayReport{Reason: coord.AwayRestart, State: coord.AwayFailed,
 		Failed: &statelog.NodeFailedReport{Tries: 3, Since: report.At}}
-	report.Nodes = append(report.Nodes, drained, starting, failing)
+	stopped := &statelog.NodeAwayReport{Reason: coord.AwayStop, State: coord.AwayStopped}
+	removed, leaving := drained, drained
+	removed.NodeID, removed.Away, removed.Removal = "node-3", stopped, coord.RemovalOut
+	leaving.NodeID, leaving.Away, leaving.Removal = "node-5", stopped, coord.RemovalLeaves
+	report.Nodes = append(report.Nodes, drained, starting, failing, removed, leaving)
 	node.report = report
 	const unread = "could not read which nodes are live or away"
 	for _, tc := range []struct {
@@ -950,9 +955,10 @@ func TestTheLiveColumnReadsNoOnlyOfANodeThatIsGone(t *testing.T) {
 		lives  map[string]string
 	}{
 		{false, map[string]string{"node-1": "yes", "node-4": "no", "node-7": "yes",
-			"node-2": "drained", "node-8": "starting", "node-9": "can't run its engine"}},
+			"node-2": "drained", "node-8": "starting", "node-9": "can't run its engine",
+			"node-3": "removed", "node-5": "stopped"}},
 		{true, map[string]string{"node-1": "?", "node-4": "?", "node-7": "?",
-			"node-2": "?", "node-8": "?", "node-9": "?"}},
+			"node-2": "?", "node-8": "?", "node-9": "?", "node-3": "removed", "node-5": "?"}},
 	} {
 		report.PresenceReadable = !tc.unread
 		stdout, _, err := cli(t, "retention", "status", base)

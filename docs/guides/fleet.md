@@ -305,8 +305,9 @@ and the removal names the member as it runs now, so a copy replayed later
 removes nothing, even after that member restarts and the voter has rejoined.
 A member that was taken out and starts again follows the group at once, and
 gets a vote and copies five minutes after it was taken out, at the earliest.
-The **Broker members** panel on **Settings › Nodes** offers the same removal,
-by node id or peer id.
+On the dashboard the **Broker members** panel (**Settings › Nodes**) offers
+**Remove the node** for a dead member, and **Remove from the group** for one that
+no node can be named for.
 
 ## Node roles
 
@@ -944,8 +945,11 @@ crewlet fleet remove node-c
 crewlet fleet remove node-c -confirm node-c -wait
 ```
 
-A node with [`workers`](#node-roles) sees to all of it while the company works, and
-`crewlet fleet removals` says how far it is:
+Or press **Remove** on the node's page (**Settings › Nodes**), which says the same before
+you confirm.
+
+A node with [`workers`](#node-roles) sees to all of it while the company works, and the
+node's page and `crewlet fleet removals` say how far it is:
 
 1. **Others get its copies.** Each stream that the node's broker keeps a copy of moves
    to another server, one after the other, the smallest first. A server takes one only
@@ -1000,6 +1004,7 @@ systemd) has to be told to stop: its machine or pod is yours to take away.
 crewlet fleet readmit node-c -wait
 ```
 
+or **Have it back** on its page, which **Settings › Nodes** lists under **Removed**.
 Where its `crewlet run` still runs, that starts its engine too, or restarts it if it was
 still finishing its work. Anywhere else start it on its machine. Nothing on its disk was
 deleted, so it catches up from there, or

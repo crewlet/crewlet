@@ -301,8 +301,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
 | `POST` | `/fleet/settings/{node}/keep` | Have a node keep a change of its settings that it would go back from. No body. **Takes `admin`** and a recent proof (see [Keeping a change of a node's settings](#keeping-a-change-of-a-nodes-settings)) |
-| `POST` | `/fleet/broker/remove/{node}` | Remove a member from the metadata group through a live member's system account. `?confirm=` repeats the node id; refused while the node holds a live presence lease as a member unless `?force=true`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
-| `POST` | `/fleet/broker/remove-peer/{peer}` | The same removal by the raft peer id `GET /fleet/broker` shows, for a voter whose name no member has heard. `?confirm=` repeats the peer id. **Takes `admin`** and a recent proof |
+| `POST` | `/fleet/broker/remove-peer/{peer}` | Remove a voter from the metadata group through a live member's system account, by the raft peer id `GET /fleet/broker` shows: for one that no node can be named for, since [removing a node](#removing-a-node) takes its voter out too. `?confirm=` repeats the peer id; refused while its node holds a live presence lease as a member unless `?force=true`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
 | `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
 | `GET` | `/fleet/log/{node}` | What one node logged from `since=` until `until=`, the last hour by default: how many lines have each name, and the newest `limit=` of those at least at `level=` that hold every word of `q=`. **Takes `admin`** (see [What a node logged](#what-a-node-logged)) |
@@ -6288,7 +6287,9 @@ engine can't run, `failed` (`tries`, `since`) of its entry in
 [`GET /fleet`'s `away`](#restarting-and-draining-a-node).
 It has the last word where `live` is true beside it, which is then the lease of
 the process before this one. An eviction is refused for either, but for a node that was
-stopped.
+stopped. **`removal`** is present where somebody [removed the node](#removing-a-node): the
+`step` that has come to. Such a node is had back with `POST /fleet/readmit/{node}`, and a
+readmission by itself is refused.
 **`presence_readable`** is `false` where this node could read neither, so no row
 says where its node is.
 
@@ -10081,7 +10082,6 @@ Where the node can't be asked, the answer is what [an order to it](#restarting-a
 
 ```
 GET  /fleet/broker
-POST /fleet/broker/remove/{node}?confirm={node}[&force=true]
 POST /fleet/broker/remove-peer/{peer}?confirm={peer}[&force=true]
 ```
 
@@ -10124,7 +10124,7 @@ The group counts each voter by its raft **peer id**, derived from the server's n
 It is the `fleet_broker` question, so the [socket's query channel](#ws-wsstream) answers it too. An unreachable lease table answers `503
 unavailable` with a `Retry-After`, not a fleet with no nodes.
 
-**`POST /fleet/broker/remove/{node}`** removes a member from the metadata group by the peer id its node id hashes to, so it reaches a member whose name no survivor remembers. nats-server answers that request only on the broker's **system account**, reachable only inside a member's own process, so the receiving node asks a live member (never the one being removed) to carry it. The answer comes once the group has committed, and names the voter, the carrying member and the group as it reads afterwards:
+**`POST /fleet/broker/remove-peer/{peer}`** removes a voter from the metadata group by the `peer` the listing shows, so it reaches one whose name no survivor remembers. [Removing a node](#removing-a-node) takes its voter out too, with everything else that counts it, so this is for one that no node can be named for, or whose node lives on as a leaf or a client. nats-server answers that request only on the broker's **system account**, reachable only inside a member's own process, so the receiving node asks a live member (never the one being removed) to carry it. The answer comes once the group has committed, and names the voter, the carrying member and the group as it reads afterwards; its `node` is empty unless a live node is that voter:
 
 ```json
 {"node": "node-c", "peer": "9iReXzcw", "by": "node-a", "group": {"cluster": "acme", "leader": "node-a", "peers": [...]}}
@@ -10132,14 +10132,12 @@ unavailable` with a `Retry-After`, not a fleet with no nodes.
 
 **What the node asks a member is signed**, removal and group read alike, under the fleet keyring every state-log record is signed under, in a key domain of its own: the broker's admission vouches for a connection, never a request, so unsigned requests could otherwise change the quorum past every check this route makes. Each request is bound to an id and a deadline inside its signature, and a member refuses an id it has taken while that deadline could still admit it. A member restarted inside that window has forgotten its ids, so a request captured off the wire and replayed there asks again for the removal it named (of a voter already removed unless it rejoined meanwhile). The answer is believed only where the fleet signed it for that request. A member that does not hold the signing key runs nothing and says so, and the next member is asked; a request the fleet did not sign is refused and logged at error on the member (`fleet_broker_request_refused`). The carrying member's `fleet_broker_member_removed` line names who asked (author, kind and credential), read off the signed request ([ADR-0031](https://github.com/crewlet/crewlet/blob/main/adr/0031-every-state-log-record-is-signed.md)).
 
-**`POST /fleet/broker/remove-peer/{peer}`** is the same removal naming the voter by the `peer` the listing shows: the form for a voter listed with no name. Its answer's `node` is empty unless a live node is that voter.
-
-A removal is **refused while the voter's node holds a live presence lease as a member**, or without saying what its broker is, or is in `away`, neither `stopped` nor `overdue`: a running member taken out of the group stores and answers nothing until its next start. `force=true` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or a **client** under the voter's name is removed without force: the member it was is gone and its broker never rejoins. The whole gesture is bounded by one wait (the carrying member's commit budget and one round trip); a member that does not answer within it ends the gesture as `outcome_unknown` rather than another member proposing it again. `crewlet fleet broker remove` is a client of the second. [Removing a node](#removing-a-node) takes it out of the group too, with everything else that counts it. **Both take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are), and both are refused during a [drain](#during-a-drain). Every refusal carries `detail` and `hint`:
+A removal is **refused while the voter's node holds a live presence lease as a member**, or without saying what its broker is, or is in `away`, neither `stopped` nor `overdue`: a running member taken out of the group stores and answers nothing until its next start. `force=true` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or a **client** under the voter's name is removed without force: the member it was is gone and its broker never rejoins. The whole gesture is bounded by one wait (the carrying member's commit budget and one round trip); a member that does not answer within it ends the gesture as `outcome_unknown` rather than another member proposing it again. `crewlet fleet broker remove` is a client. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are), and is refused during a [drain](#during-a-drain). Every refusal carries `detail` and `hint`:
 
 | Status | `error` | When |
 |---|---|---|
-| `400` | `confirm_required` | `?confirm=` does not repeat the node id or the peer id |
-| `400` | `voter_invalid` | The name is not a node id (or, on `remove-peer`, not a peer id) |
+| `400` | `confirm_required` | `?confirm=` does not repeat the peer id |
+| `400` | `voter_invalid` | It is not a peer id |
 | `404` | `not_a_member` | The group counts no voter by that peer id: a typo, or a removal already made |
 | `409` | `member_live` | The voter's node holds a live presence lease as a member (or does not say), or is away; stop it first, or `force=true` |
 | `409` | `membership_changing` | Another membership change is still committing; ask again once it has |
