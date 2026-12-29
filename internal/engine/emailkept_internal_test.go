@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/trashreap"
 )
 
@@ -415,6 +416,24 @@ func TestARetiredSeatsEmailsAreFoundByItsHandleOrItsID(t *testing.T) {
 		if got := strings.Join(retiredHandles(known, "Nimbus", seats, c.seat, c.handle), " "); got != c.want {
 			t.Errorf("%s: the emails of %q, want %q", name, got, cmp.Or(c.want, "nobody"))
 		}
+	}
+}
+
+// THE ALARM ABOUT THE ROOM JUDGES EACH PART BY ITSELF: outsiders whose emails find no more room soon are
+// told of while the whole has a lot left.
+//
+// Mutation: hold a part to the room of all.
+func TestTheAlarmAboutTheRoomJudgesEachPartByItself(t *testing.T) {
+	t.Parallel()
+	var r statelog.Reading
+	emailSpaceTaken{Space: emaildomain.Space{Used: map[book.Share]int64{book.ShareAll: 62, book.ShareOutsiders: 61}}, may: 100}.into(&r)
+	want := []statelog.EmailSpace{{Whose: "everybody", Bytes: 62, MaxBytes: 100}, {Whose: "outsiders", Bytes: 61, MaxBytes: 75},
+		{Whose: "writers no agent has answered yet", MaxBytes: 50}}
+	if !slices.Equal(r.EmailSpace, want) {
+		t.Errorf("of a room of 100 the alarm reads %+v, want %+v", r.EmailSpace, want)
+	}
+	if !slices.ContainsFunc(statelog.Evaluate(r), func(a statelog.Alarm) bool { return a.Kind == statelog.KindEmailSpaceNearLimit }) {
+		t.Errorf("with more than four fifths of the outsiders' part taken there is no alarm: %+v", r.EmailSpace)
 	}
 }
 
