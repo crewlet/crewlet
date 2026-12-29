@@ -352,6 +352,12 @@ type Requirement struct {
 	// checks, in words rather than as a regular expression.
 	Format string `json:"format,omitempty"`
 
+	// Pattern is Format for a browser: a regular expression for the `u` flag
+	// that the whole value has to match, so the form marks a wrong one as its
+	// field is left. Empty for a rule no browser can be given, which the save
+	// judges alone, as it judges every value again.
+	Pattern string `json:"pattern,omitempty"`
+
 	// Example is a value as the vendor writes one, which an empty box shows.
 	Example string `json:"example,omitempty"`
 

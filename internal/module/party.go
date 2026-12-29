@@ -182,6 +182,8 @@ type Only struct {
 type Shape struct {
 	Pattern *regexp.Regexp
 	Says    string
+	// source is the pattern as written, its flags before it ([Shape.InBrowser]).
+	source string
 }
 
 // parts are the names of the pattern's groups, each a place of its own.
@@ -536,7 +538,7 @@ func (a at) shapeIn(flags string) *Shape {
 				v.fail("is no pattern: %s", err)
 				return
 			}
-			s.Pattern = re
+			s.Pattern, s.source = re, flags+`(?:`+p+`)`
 		},
 		"says": func(v at) { s.Says = v.phrase(maxLabel) },
 	}, "pattern", "says")

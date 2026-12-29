@@ -80,6 +80,9 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
+			if s.Kind != module.SettingList { // a list's shape is each line's
+				r.Pattern = s.Shape.InBrowser()
+			}
 		}
 		if s.Run != nil {
 			r.PrintedBy = s.Run.Key
