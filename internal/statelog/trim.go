@@ -176,6 +176,9 @@ type NodePosition struct {
 	// NodeID is whose report this is.
 	NodeID string
 
+	// Unread is that its row can't be read, so nothing here says where it stands: it counts, at no known place.
+	Unread bool
+
 	// Generation and Seq are its committed position.
 	Generation uint32
 	Seq        uint64
@@ -347,6 +350,14 @@ func (in TrimInputs) applied() Term {
 	lowest := SeqUnbounded
 	var who string
 	for _, n := range in.Counted {
+		if n.Unread {
+			// NOT AT WHAT ITS ROW LAST SAID: a node goes back where its database is replaced, and what it
+			// has to read again from there would be removed.
+			return Term{Name: TermApplied, Detail: fmt.Sprintf("%s's row in the positions register can't be read, so how "+
+				"far it has applied this log is unknown. Start it once if it is down, which writes that row again, or "+
+				"upgrade this node if a newer build runs there. If it is gone for good, evict it (`crewlet retention "+
+				"evict %s -confirm %s`)", n.NodeID, n.NodeID, n.NodeID)}
+		}
 		if why := in.elsewhere(n); why != "" {
 			// UNKNOWN, NOT OLD, whichever sequence it names. Only the node or its
 			// eviction ends it, so the detail says both.

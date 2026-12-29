@@ -399,6 +399,44 @@ func TestAnotherNodeAnswersAnEvictionBesideARowItNeverRead(t *testing.T) {
 	}
 }
 
+// A READMISSION IS JUDGED BY ITS OWN NODE'S ROW: another's that can't be read stops none, and its own does, saying what writes that
+// row again.
+//
+// Mutations: refuse every readmission beside such a row; judge the node by no row at all.
+func TestAReadmissionWaitsForItsOwnNodesRowAlone(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	s.publishPositions(t.Context())
+	row, _, err := n.back.Fleet.PositionsOf(t.Context(), e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.NodeID = "node-y"
+	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	unreadRow(t, n.back, "node-x", false)
+	back := func(node string) (GateResult, error) {
+		if _, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "evict-"+node),
+			By: gateOperator}); err != nil {
+			t.Fatal(err)
+		}
+		return e.NodeGate().Readmit(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "readmit-"+node), By: gateOperator})
+	}
+	if res, err := back("node-y"); err != nil || !res.Complete() {
+		t.Errorf("node-y's readmission beside node-x's row = %+v (%v), want every log to hold it", res, err)
+	}
+	_, err = back("node-x")
+	var unjudged *ReadmissionUnjudged
+	if !errors.As(err, &unjudged) || !unjudged.RowUnread || !strings.Contains(unjudged.Tell(), "node-x's row in the positions register can't be read") ||
+		!strings.Contains(unjudged.Remedy().Detail, "Start node-x") {
+		t.Errorf("node-x's own readmission = %v, want it refused over that row, with what writes it again", err)
+	}
+}
+
 // countedRegister counts how often the register is listed and how often one row of it is read.
 type countedRegister struct {
 	sharedFleet

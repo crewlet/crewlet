@@ -47,10 +47,13 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// as empty: an empty node block is a fleet with no nodes, which cannot
 	// happen, and it is exactly the rendering somebody gets during the
 	// outage they are running this command in.
-	if positions, err := r.fleet.Positions(ctx); err == nil {
-		in.Register, in.RegisterReadable = positions, true
+	//
+	// A ROW THAT CAN'T BE READ IS ONE NODE'S: it is named, and every other node shows as it is.
+	rows, unread, err := readRegister(ctx, r.fleet)
+	if err == nil {
+		in.Register, in.Unread, in.RegisterReadable = rows, idsOf(unread), true
 	}
-	nodes := nodesRead{self: r.nodeID, rows: in.Register, rowsRead: in.RegisterReadable, evicted: logEvictions{},
+	nodes := nodesRead{self: r.nodeID, rows: withUnread(in.Register, unread), rowsRead: in.RegisterReadable, evicted: logEvictions{},
 		now: fleet, ttl: r.leaseTTL, startWithin: r.cfg.RejoinWindow()}
 	if removals, err := removalsInOrder(ctx, r.fleet); err == nil {
 		nodes.removals, nodes.removalsRead = removals, true
@@ -107,7 +110,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// entries from the broker, and a listing of a feed's only when that count
 	// moved. A read that failed carries the last listing that answered.
 	feedLetters := r.feedLetters.read(ctx, r.feedSources, now)
-	present, upTo := r.presentGenerations(ctx, held, in.Register, read)
+	present, upTo := r.presentGenerations(ctx, held, r.state.asRegister(in.Register, in.Unread), read)
 	for _, running := range held {
 		name := running.domain.Name()
 		d := statelog.DomainInputs{
@@ -280,12 +283,12 @@ func (e *Engine) LogGenerations(ctx context.Context) map[string]uint32 {
 	if r == nil || r.state == nil {
 		return out
 	}
-	rows, err := r.fleet.Positions(ctx)
+	rows, unread, err := r.fleet.ReadablePositions(ctx)
 	if err != nil {
 		return out
 	}
 	held := r.state.running()
-	_, upTo := r.presentGenerations(ctx, held, rows, readFloorsOf(ctx, r.fleet, registeredNames()))
+	_, upTo := r.presentGenerations(ctx, held, r.state.asRegister(rows, unread), readFloorsOf(ctx, r.fleet, registeredNames()))
 	for _, running := range held {
 		if running.domain.ClaimsIdentity() {
 			out[running.spec.Name] = upTo[running.domain.Name()]
@@ -299,7 +302,7 @@ func (e *Engine) LogGenerations(ctx context.Context) map[string]uint32 {
 // is the latest one a backup of it can be of: the same, and any where that is unread, since
 // a copy skipped for a generation nobody could check would leave an older one standing.
 func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
-	rows []coord.NodePositions, floors publishedFloors) (present, upTo map[string]uint32) {
+	rows registerRows, floors publishedFloors) (present, upTo map[string]uint32) {
 
 	own := make(map[string]uint32, len(held))
 	for _, running := range held {
@@ -308,7 +311,7 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	if len(own) == 0 {
 		return own, own
 	}
-	on := r.state.fleetGenerations(ctx, registerRows{read: rows}, floors, r.state.openLogs(), own)
+	on := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), own)
 	fleet, unread := on.newest, on.unread
 	present, upTo = make(map[string]uint32, len(own)), make(map[string]uint32, len(own))
 	for name, generation := range own {

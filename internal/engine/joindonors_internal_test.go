@@ -37,6 +37,7 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 		ownServing bool
 		live       []string
 		rows       []coord.NodePositions
+		unread     []coord.NodePositions
 		want       []string
 	}{
 		"every live data node, whether or not its row names an artefact": {
@@ -88,6 +89,14 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 				At: now.Add(-3 * time.Hour)}},
 			want: []string{"joiner", "unstamped"},
 		},
+		// WHAT A ROW THAT CAN'T BE READ NAMES NOBODY KNOWS: a newer build that drains is waited for, a dead node isn't.
+		"a row that can't be read and that the register took just now, not an old one": {
+			ownServing: true,
+			live:       []string{"joiner"},
+			unread: []coord.NodePositions{{NodeID: "newer", StoredAt: stored(now.Add(-5 * time.Second))},
+				{NodeID: "gone", StoredAt: stored(now.Add(-(donorRowFresh + time.Second)))}},
+			want: []string{"joiner", "newer"},
+		},
 		"not a fresh row naming no artefact": {
 			ownServing: true,
 			live:       []string{"joiner"},
@@ -111,7 +120,7 @@ func TestAJoinNamesEveryNodeThatCanDonate(t *testing.T) {
 			for _, id := range tc.live {
 				live = append(live, statelog.Presence{NodeID: id})
 			}
-			got := joinDonors(coord.StoreNowOn[coord.InPositions](now), "joiner", tc.ownServing, live, tc.rows)
+			got := joinDonors(coord.StoreNowOn[coord.InPositions](now), "joiner", tc.ownServing, live, tc.rows, tc.unread)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("joinDonors = %v, want %v", got, tc.want)
 			}

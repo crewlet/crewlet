@@ -784,10 +784,12 @@ type fleetInputs struct {
 	at        time.Time
 	positions []coord.NodePositions
 	readable  bool
-	holds     []coord.TrimHold
-	silent    map[string]time.Duration
-	backups   []coord.BackupPoint
-	previous  map[string]coord.TrimFloor
+	// unread is the nodes whose row can't be read, which count on every log at no known place.
+	unread   []string
+	holds    []coord.TrimHold
+	silent   map[string]time.Duration
+	backups  []coord.BackupPoint
+	previous map[string]coord.TrimFloor
 
 	// upTo is the latest generation a backup of each log can be of
 	// ([retention.presentGenerations]).
@@ -834,11 +836,10 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 		return in, fmt.Errorf("read the trim holds: %w", err)
 	}
 
-	positions, err := r.fleet.Positions(ctx)
-	if err != nil {
+	if in.positions, in.unread, err = r.fleet.ReadablePositions(ctx); err != nil {
 		return in, fmt.Errorf("read the positions register: %w", err)
 	}
-	in.positions, in.readable = positions, true
+	in.readable = true
 
 	if in.backups, err = r.fleet.BackupPoints(ctx); err != nil {
 		return in, fmt.Errorf("read the backup points: %w", err)
@@ -875,18 +876,18 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 	}
 	in.gone = statelog.EvictedFromAll(r.evictions(ctx))
 	if r.state != nil {
-		_, in.upTo = r.presentGenerations(ctx, r.state.running(), in.positions, floors)
+		_, in.upTo = r.presentGenerations(ctx, r.state.running(), r.state.asRegister(in.positions, in.unread), floors)
 	}
 	return in, nil
 }
 
 // counted is who the trim counts on one log: the positions register's rows
-// naming it, every live data node, less the log's own tombstones past their
+// naming it, or that can't be read, every live data node, less the log's own tombstones past their
 // window on its clock ([statelog.CountedSet]); on a log that carries none, less the
 // nodes every log that does has let go.
 func (shared fleetInputs) counted(running *runningLog, clock coord.LogReading,
 	tombs []statelog.Tombstone) []statelog.NodePosition {
-	reported := reportedPositions(shared.positions, running.domain.Name())
+	reported := reportedBeside(shared.positions, shared.unread, running.domain.Name())
 	if !running.domain.ClaimsIdentity() {
 		return statelog.CountedLess(reported, shared.holders, shared.gone)
 	}
@@ -1175,7 +1176,7 @@ func (r *retention) heldSince(ctx context.Context, domain statelog.Domain, gener
 	if err != nil {
 		return statelog.TrimDecision{}, fmt.Errorf("read the trim holds again before the purge: %w", err)
 	}
-	rows, err := r.fleet.Positions(ctx)
+	rows, unread, err := r.fleet.ReadablePositions(ctx)
 	if err != nil {
 		return statelog.TrimDecision{}, fmt.Errorf("read where the nodes stand again before the purge: %w", err)
 	}
@@ -1189,16 +1190,17 @@ func (r *retention) heldSince(ctx context.Context, domain statelog.Domain, gener
 	}
 	return statelog.TrimInputs{Generation: generation, HoldsReadable: true, HoldStale: statelog.TrimHoldStale,
 		EachOwn: !domain.ClaimsIdentity(), LogEnd: ends.Last, StreamCreatedAt: created, CountedReadable: true,
-		Counted: wentBack(reportedPositions(shared.positions, domain.Name()), reportedPositions(rows, domain.Name())),
-		Holds:   holdsFor(holds, silent, domain.Stream().Name)}.Held(), nil
+		Counted: wentBack(reportedBeside(shared.positions, shared.unread, domain.Name()),
+			reportedBeside(rows, unread, domain.Name())),
+		Holds: holdsFor(holds, silent, domain.Stream().Name)}.Held(), nil
 }
 
 // wentBack is every node of now that was doesn't have as low: its rows are others since, or it has some for the first
-// time. The rest are the tick's own to count.
+// time, or its row can't be read since, or reads again. The rest are the tick's own to count.
 func wentBack(was, now []statelog.NodePosition) []statelog.NodePosition {
 	return slices.DeleteFunc(slices.Clone(now), func(n statelog.NodePosition) bool {
 		i := slices.IndexFunc(was, func(w statelog.NodePosition) bool { return w.NodeID == n.NodeID })
-		return i >= 0 && n.Seq >= was[i].Seq && n.Generation == was[i].Generation && sameStream(n.StreamCreatedAt, was[i].StreamCreatedAt)
+		return i >= 0 && n.Unread == was[i].Unread && n.Seq >= was[i].Seq && n.Generation == was[i].Generation && sameStream(n.StreamCreatedAt, was[i].StreamCreatedAt)
 	})
 }
 
@@ -1475,6 +1477,16 @@ func (r *retention) logs() *slog.Logger {
 		return r.logger
 	}
 	return log
+}
+
+// reportedBeside is [reportedPositions] and the nodes in unread, whose row can't be read: each may be on any log,
+// at no known place.
+func reportedBeside(rows []coord.NodePositions, unread []string, domain string) []statelog.NodePosition {
+	out := reportedPositions(rows, domain)
+	for _, node := range unread {
+		out = append(out, statelog.NodePosition{NodeID: node, Unread: true})
+	}
+	return out
 }
 
 // reportedPositions is every node's committed position on one log, keyed as

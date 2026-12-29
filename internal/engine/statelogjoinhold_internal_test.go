@@ -645,10 +645,10 @@ type handoverFleet struct {
 	handover func()
 }
 
-func (f *handoverFleet) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	rows, err := f.fleetRegister.Positions(ctx)
+func (f *handoverFleet) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	rows, unread, err := f.fleetRegister.ReadablePositions(ctx)
 	f.once.Do(f.handover)
-	return rows, err
+	return rows, unread, err
 }
 
 func (f *handoverFleet) Holds(ctx context.Context) ([]coord.TrimHold, error) {

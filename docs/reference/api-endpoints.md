@@ -6290,6 +6290,11 @@ distinguishable from one with no sequence to give.
 nodes" cannot happen, while "coordination could not be listed" happens during
 exactly the outage somebody is running this in.
 
+**`row_unreadable`** is present on a node whose row in the positions register this node
+can't read, damaged or written by a newer build. It has no `at` and no `domains`, and
+every log that hasn't let go of it counts it
+([what ends that](../guides/retention.md#a-node-whose-row-cant-be-read)).
+
 **Each node row says where its node is.** `live` is that it holds a presence
 lease, so it takes work. **`away`** is present while it takes none and still runs,
 comes back, or was stopped (state `stopped`): the `reason`, the `state` and, where its

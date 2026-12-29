@@ -109,7 +109,7 @@ func (d *seatDirectory) SeatHolders(ctx context.Context) ([]notify.Holder, error
 
 // onlyDataNode is whether this company has no other data node, as the register
 // of positions and the live ones say: a node that is only down has its row and
-// counts, and one every log has let go of ([logEvictions.waitingFor]) does not,
+// counts, whether or not that can be read, and one every log has let go of ([logEvictions.waitingFor]) does not,
 // unless it is live. What can't be read is an error, never nobody. KNOWN: a
 // node let back is still taken for a removed one where it is down, this process has
 // had no answer from it since, and every log here that carries the removals stopped
@@ -118,10 +118,11 @@ func (e *Engine) onlyDataNode(ctx context.Context) (bool, error) {
 	if e.backends == nil || e.backends.Fleet == nil {
 		return false, errors.New("engine: this node has no coordination store to tell which data nodes there are")
 	}
-	rows, err := e.backends.Fleet.Positions(ctx)
+	rows, unread, err := e.backends.Fleet.ReadablePositions(ctx)
 	if err != nil {
 		return false, fmt.Errorf("engine: read the positions register: %w", err)
 	}
+	rows = append(rows, mayHoldEveryLog(unread)...)
 	live, err := e.holdersOf().LiveData(ctx)
 	if err != nil {
 		return false, fmt.Errorf("engine: list the live data nodes: %w", err)

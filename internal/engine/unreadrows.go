@@ -38,6 +38,11 @@ type registerRows struct {
 // judged is the rows that this node judges its logs by.
 func (r registerRows) judged() []coord.NodePositions { return slices.Concat(r.read, r.last) }
 
+// asRegister is rows, read beside the rows of unread that can't be, with what each of those last said.
+func (s *stateLog) asRegister(rows []coord.NodePositions, unread []string) registerRows {
+	return registerRows{read: rows, unread: unread, last: s.lastSaid(unread)}
+}
+
 // idsOf is the node of each of rows.
 func idsOf(rows []coord.NodePositions) []string {
 	ids := make([]string, len(rows))
@@ -45,6 +50,21 @@ func idsOf(rows []coord.NodePositions) []string {
 		ids[i] = row.NodeID
 	}
 	return ids
+}
+
+// readRegister is the positions register's rows, and of each that can't be read its node and when the store took it.
+func readRegister(ctx context.Context, fleet coord.Fleet) (rows, unread []coord.NodePositions, err error) {
+	nodes, err := fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Unread: true})
+	return nodes.Positions, nodes.Unread, err
+}
+
+// withUnread is rows and one for each of unread, which counts as [mayHoldEveryLog] says and was last heard of as the store took it.
+func withUnread(rows, unread []coord.NodePositions) []coord.NodePositions {
+	beside := mayHoldEveryLog(idsOf(unread))
+	for i := range beside {
+		beside[i].StoredAt = unread[i].StoredAt
+	}
+	return slices.Concat(rows, beside)
 }
 
 // mayHoldEveryLog is a row for each of nodes, whose own can't be read, that names every log and no place in one: such a node may
