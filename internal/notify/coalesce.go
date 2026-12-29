@@ -143,8 +143,7 @@ func digest(prompt Prompt, ordered []constituent, shown []int) string {
 	return b.String()
 }
 
-// digestLine renders one earlier constituent as a bullet, with again in place of a
-// text that a later one shows.
+// digestLine renders one earlier constituent as a bullet: again instead of its words, where a later one shows them.
 //
 // NO LENGTH CAP on the body: the seat reads the digest as its trigger, and the
 // line that mattered may be at the end. Continuation lines are indented so a
