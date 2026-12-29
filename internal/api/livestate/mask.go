@@ -1,6 +1,11 @@
 package livestate
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
+)
 
 // WHAT ONE READER MAY SEE OF A SEAT'S LIVE STATE: status vs body, declared once
 // (ADR-0033). Status is everybody's: which seats exist, what each does, what it
@@ -20,6 +25,12 @@ type Reach struct {
 	// Body is whether the reader may read the seat's trail: an admin, or
 	// a principal `audit.seat.read` admits to the seat (its lead).
 	Body bool
+
+	// Emails is whether the reader may read the emails of the seat's agent
+	// (`email.read`). The body of a turn that held any is what those emails say
+	// and what was said of them, so it asks this beside Body; what the seat
+	// does, and how it ended, asks neither.
+	Emails bool
 
 	// Tracker is whether the reader holds Worklet, which a work item
 	// the seat is on belongs to.
@@ -41,6 +52,15 @@ type Reach struct {
 	Record string
 }
 
+// Reads reports whether the reader is shown the words of a turn that holds held of its agent's emails: the seat's
+// body is theirs, and where the turn holds any, those emails are too.
+func (r Reach) Reads(held executorkeep.EmailHeld) bool { return r.Body && r.emails(held) }
+
+// emails reports whether the reader may read held, which nobody has to where a turn holds none.
+func (r Reach) emails(held executorkeep.EmailHeld) bool {
+	return r.Emails || held == executorkeep.EmailNone
+}
+
 // runningArguments is the key of a running tool call's arguments inside each
 // entry of [LiveCall.RunningCalls]: what the tool was asked to do, which is
 // the body.
@@ -56,8 +76,8 @@ const invocationEntry = "provider_key"
 // answer nil; any other dynamic type is withheld whole (nil), which
 // TestMaskRowHandlesEveryShape keeps unreachable.
 //
-// With r.Body the call comes back as it was but for the tracker rule. Without
-// it, a [withheldCall]: no body key, running calls without arguments, every
+// With r.Body, and r.Emails for a turn that holds emails, the call comes back as
+// it was but for the tracker rule. Without it, a [withheldCall]: no body key, running calls without arguments, every
 // body version zero (the rounds' kept) and `body_withheld`; a reader never
 // sent the body must not be told of a newer version, or its tab would loop on
 // `live_call`. Without r.Tracker it carries no work item. It never writes
@@ -82,18 +102,18 @@ func MaskCall(v any, r Reach) any {
 
 // maskWhole masks the projection's own shape.
 func maskWhole(c *LiveCall, r Reach) any {
-	if r.Body && r.Tracker && r.Config {
+	if r.Reads(c.Emails) && r.Tracker && r.Config {
 		return c
 	}
 	dup := *c
+	dup.Error = dup.Error.For(r)
 	if !r.Tracker {
 		dup.WorkItem = nil
 	}
 	if !r.Config {
-		dup.Error = dup.Error.For(r)
 		dup.Invocations = withoutEntries(dup.Invocations)
 	}
-	if r.Body {
+	if r.Reads(c.Emails) {
 		return &dup
 	}
 	// THE ROUNDS AND THE RUNS ARE STATUS and a whole call carries them
@@ -106,22 +126,22 @@ func maskWhole(c *LiveCall, r Reach) any {
 // the push decided which heavy fields to leave out, and a reader with the
 // body is sent exactly those.
 func maskLean(c leanCall, r Reach) any {
-	if r.Body && r.Tracker && r.Config {
+	if r.Reads(c.Emails) && r.Tracker && r.Config {
 		return c
 	}
 	dup := *c.LiveCall
+	dup.Error = dup.Error.For(r)
 	if !r.Tracker {
 		dup.WorkItem = nil
 	}
 	if !r.Config {
-		dup.Error = dup.Error.For(r)
 		dup.Invocations = withoutEntries(dup.Invocations)
 		if c.Invocations != nil {
 			runs := withoutEntries(*c.Invocations)
 			c.Invocations = &runs
 		}
 	}
-	if r.Body {
+	if r.Reads(dup.Emails) {
 		c.LiveCall = &dup
 		return c
 	}
@@ -196,13 +216,17 @@ func withoutEntries(runs []any) []any {
 }
 
 // For is the failure as reader r receives it: without its own text unless
-// they read the company's configuration, as a copy. Nil answers nil.
+// they read the company's configuration, and of a turn that held emails they
+// may not read no more than the engine said of it, as a copy. Nil answers nil.
 func (e *ErrorInfo) For(r Reach) *ErrorInfo {
-	if e == nil || r.Config || e.Detail == "" {
+	if e == nil || r.Config && r.emails(e.Emails) || e.Detail == "" {
 		return e
 	}
 	dup := *e
 	dup.Detail = ""
+	if r.Config {
+		dup.Detail = types.ReasonLine(e.Detail)
+	}
 	return &dup
 }
 
@@ -302,6 +326,7 @@ func maskTurns(turns []LiveTurn, r Reach) []LiveTurn {
 // it parked on, the call it holds included, except to the people the question
 // is put to, who are asked it whatever their reach to the seat that asked, and
 // could not answer what they were not shown. A reader shown neither is told so (`body_withheld`).
+// Of a run that holds emails the body is shown by the right to those too ([Reach.Emails]).
 // The work item is the tracker's, and the entry the run was launched on the
 // company's configuration, an admin's whatever else the reader may read (see
 // the package's doc); the model it runs under stays everybody's.
@@ -313,7 +338,7 @@ func (e ExecutorEntry) For(r Reach) ExecutorEntry {
 	if !r.Config {
 		out.ProviderKey = ""
 	}
-	if r.Body {
+	if r.Reads(e.Emails) {
 		return out
 	}
 	out.Task = ""
