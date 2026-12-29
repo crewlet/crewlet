@@ -896,9 +896,8 @@ function RetireDialog({ entry, onClose }: { entry: AtlasEntry; onClose: () => vo
         }
         onClose();
       }}
-    >
-      <RefusalNote write={write} />
-    </ConfirmModal>
+      outcome={<RefusalNote write={write} />}
+    />
   );
 }
 

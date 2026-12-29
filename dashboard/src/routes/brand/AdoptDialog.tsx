@@ -24,6 +24,15 @@ import {
 import { adoptionProblem } from "~/lib/brand/validate.ts";
 import { WhenYouAdopt } from "./WhenYouAdopt.tsx";
 
+/** What refused a dialog's press, in the engine's words: nothing while none was refused. */
+export function Refused({ children }: { children: ReactNode }) {
+  return children ? (
+    <Text as="p" variant="body" className="brand-refusal" role="alert">
+      {children}
+    </Text>
+  ) : null;
+}
+
 export interface AdoptDialogProps {
   open: boolean;
   onClose: () => void;
@@ -83,6 +92,7 @@ export function AdoptDialog({
           </Button>
         </>
       }
+      outcome={<Refused>{answer}</Refused>}
     >
       <div className="brand-adopt">
         {changes.length > 0 ? (
@@ -128,11 +138,6 @@ export function AdoptDialog({
           </ul>
         ) : null}
         <WhenYouAdopt />
-        {answer ? (
-          <Text as="p" variant="body" className="brand-refusal" role="alert">
-            {answer}
-          </Text>
-        ) : null}
       </div>
     </Modal>
   );

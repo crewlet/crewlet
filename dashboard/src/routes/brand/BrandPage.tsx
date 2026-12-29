@@ -97,7 +97,7 @@ import { PageActions } from "~/app/frame/PageActions.tsx";
 import { useViewer } from "~/lib/viewer.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { fmtDate } from "~/lib/format.ts";
-import { useKeyedGesture } from "~/lib/keyedWrite.ts";
+import { useKeyedGesture, type KeyedAnswer } from "~/lib/keyedWrite.ts";
 import { trashArtifact } from "~/lib/artifacts/api.ts";
 import { useArtifactPeople } from "~/lib/artifacts/people.ts";
 import { actorName, purgeSentence, roleIncludes } from "~/lib/artifacts/words.ts";
@@ -124,7 +124,7 @@ import {
   type BrandEditorProps,
 } from "./BrandEditors.tsx";
 import { BrandBoard } from "./BrandBoard.tsx";
-import { AdoptDialog } from "./AdoptDialog.tsx";
+import { AdoptDialog, Refused } from "./AdoptDialog.tsx";
 import { ReviewAdopt } from "./ReviewAdopt.tsx";
 import { useCompanyKit, type CompanyKit } from "./useCompanyKit.ts";
 
@@ -773,6 +773,9 @@ function SaveDialog({
   );
 }
 
+const refusalOf = (answer: KeyedAnswer | null) =>
+  answer && answer.kind !== "done" ? answer.text : null;
+
 /** Stopping the adopted brand: artifacts return to Crewlet's look. The kit stays. */
 function ClearDialog({
   adoption,
@@ -798,15 +801,12 @@ function ClearDialog({
         }
       }}
       title={`Stop using the ${name} brand?`}
-      message={
-        gesture.answer && gesture.answer.kind !== "done"
-          ? gesture.answer.text
-          : "Docs and dashboards return to Crewlet's look now, and pages and designs when they are next published. Existing decks keep their look, and the brand kit stays in Artifacts to publish again."
-      }
+      message="Docs and dashboards return to Crewlet's look now, and pages and designs when they are next published. Existing decks keep their look, and the brand kit stays in Artifacts to publish again."
       confirmLabel="Stop using it"
       cancelLabel="Keep it"
       destructive
       submitting={gesture.busy}
+      outcome={<Refused>{refusalOf(gesture.answer)}</Refused>}
     />
   );
 }
@@ -845,15 +845,12 @@ function DiscardDialog({
         }
       }}
       title="Discard this draft?"
-      message={
-        gesture.answer && gesture.answer.kind !== "done"
-          ? gesture.answer.text
-          : `This moves ${brand} to the trash in Artifacts. Nothing was published, so artifacts keep Crewlet's look. ${purgeSentence(new Date().toISOString())}`
-      }
+      message={`This moves ${brand} to the trash in Artifacts. Nothing was published, so artifacts keep Crewlet's look. ${purgeSentence(new Date().toISOString())}`}
       confirmLabel="Discard draft"
       cancelLabel="Keep draft"
       destructive
       submitting={gesture.busy}
+      outcome={<Refused>{refusalOf(gesture.answer)}</Refused>}
     />
   );
 }
