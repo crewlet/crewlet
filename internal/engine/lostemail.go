@@ -31,13 +31,18 @@ import (
 // one is past and one that something else wakes at once ([stateLog.heartbeatNudge]) is not.
 const lookAgainAfter = statelog.PositionHeartbeat / 2
 
-// rowsAnewAfter is how long looks have to succeed again, after one that failed, before one that finds nothing counts. THE
-// REGISTER COMES BACK WITH THE BROKER and can be as old as its copy. By then every node that runs has said anew what it
-// had read: within a heartbeat, and half a one for whoever reached the broker later.
+// rowsAnewAfter is how long looks have to succeed again, after one that failed or that met a register older than this node
+// had left it ([stateLog.registerWentBack]), before one that finds nothing counts. THE REGISTER COMES BACK WITH THE BROKER
+// and can be as old as its copy. By then every node that runs has said anew what it had read: within a heartbeat, and half
+// a one for whoever reached the broker later.
 const rowsAnewAfter = statelog.PositionHeartbeat + lookAgainAfter
 
 // lostEmail is what this node knows of records that the log of emails lost. The zero value has not looked, and refuses.
 type lostEmail struct {
+	// wrote is what this node's row in the register says of when it was written, once the store has taken it, zero before
+	// the first. Under [stateLog.publishing].
+	wrote time.Time
+
 	// looking is held through a look, which asks the broker, and is over what one look keeps for the next: what the log
 	// lost and email isn't stopped for, whether the engine's log names it, whether the last look failed, and since when
 	// they succeed again, zero once they have for [rowsAnewAfter].
@@ -139,7 +144,7 @@ func (s *stateLog) lookForLostEmail(ctx context.Context, running *runningLog, ro
 	defer l.looking.Unlock()
 	why := unread
 	if why == nil {
-		if l.unread {
+		if l.unread || s.registerWentBack(rows) {
 			l.again = time.Now()
 		}
 		why = s.lookAt(ctx, running, rows, stats)
@@ -161,6 +166,13 @@ func (s *stateLog) lookForLostEmail(ctx context.Context, running *runningLog, ro
 	}
 	l.unread = failed
 	l.conclude(why)
+}
+
+// registerWentBack is whether rows are older than what this node wrote into the register last, as where its broker came back
+// from an older copy between two beats, neither of which failed.
+func (s *stateLog) registerWentBack(rows []coord.NodePositions) bool {
+	own := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == s.nodeID })
+	return !s.lostEmail.wrote.IsZero() && (own < 0 || rows[own].At.Before(s.lostEmail.wrote))
 }
 
 // lookAt asks the log for every record that a node had read, has email stopped for those it lost and nobody was told of,

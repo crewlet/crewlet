@@ -4471,6 +4471,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	switch {
 	case unpublished == nil:
 		s.clock.wrote(at)
+		s.lostEmail.wrote = row.At
 	case ctx.Err() != nil:
 		return
 	default:

@@ -117,8 +117,8 @@ func TestTheStopReachesANodeThatRanThroughItsBrokersReturn(t *testing.T) {
 // the broker, as old as its copy, so the first look at it finds nothing where a node that runs is about to say more. And
 // each look takes the stop as the store has it: this node hears of none by itself here.
 //
-// Mutations: let the first look after a failed one count; leave out a look that has no register, or one before the first;
-// take what the copy says for how it stands.
+// Mutations: let the first look after a failed one count, or the first at a register that came back older; leave out a look
+// that has no register, or one before the first; take what the copy says for how it stands.
 func TestANodeLooksAnewAfterItCouldNotLook(t *testing.T) {
 	t.Parallel()
 	store := &failingStops{}
@@ -157,6 +157,27 @@ func TestANodeLooksAnewAfterItCouldNotLook(t *testing.T) {
 	b.goesOn(n)
 	b.lift()
 	b.leftAlone("once lifted")
+
+	// THE BROKER WAS GONE BETWEEN TWO BEATS, neither of which failed, and this node's own row came back older.
+	rows, err := b.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.NodeID == b.s.nodeID {
+			row.At = row.At.Add(-time.Hour)
+			if err := b.fleet.PutPositions(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for range 2 {
+		b.beat(true)
+		if n++; b.takes(n) {
+			t.Fatal("on a register that came back older, an email is written before each node has said anew what it had read")
+		}
+	}
+	b.goesOn(n)
 
 	// WHOEVER WAITS IS HELD UP NO LONGER THAN THAT, where nobody has lost a thing.
 	away()
